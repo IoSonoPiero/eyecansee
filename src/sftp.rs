@@ -597,6 +597,7 @@ async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttribu
     let r = loop {
         match c.ask(c.raw.readdir(handle.as_str())).await {
             Ok(name) => {
+                crate::place_watch::arrived(name.files.len() as u64);
                 bytes = name.files.iter().fold(bytes, |n, f| n.saturating_add(f.filename.len() + ITEM_BYTES));
                 if bytes as u64 > crate::ftp::LISTING_MAX {
                     log!("sftp: the listing of {dir:?} is over {} bytes: not read further", crate::ftp::LISTING_MAX);
@@ -691,7 +692,10 @@ async fn read_piece(c: &Conn, handle: &str, at: u64, n: u32) -> Result<Vec<u8>, 
     while data.len() < n as usize {
         match c.ask(c.raw.read(handle, at + data.len() as u64, n - data.len() as u32)).await {
             Ok(d) if d.data.is_empty() => break,
-            Ok(d) => data.extend(d.data),
+            Ok(d) => {
+                crate::place_watch::arrived(d.data.len() as u64);
+                data.extend(d.data);
+            }
             Err(e) if is_eof(&e) => break,
             Err(e) => return Err(e),
         }

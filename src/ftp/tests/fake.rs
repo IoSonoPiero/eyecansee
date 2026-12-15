@@ -13,6 +13,8 @@
 //! - `/shared/`: `a.jpg` and `.a.jpg.eyecansee-new`, the new version of it another computer is
 //!   sending (audit 2.29 (h)), dated as LIST dates it: the server's clock, in its own time zone.
 //! - `/slow/a.png`, a file of 1 MiB that the server sends in 32 s (audit 27/11 V.7), read by RETR only;
+//! - `/slow-list/`, a folder whose LIST sends a line every 2 s, 16 in all, and `/mute-list/`,
+//!   whose LIST sends nothing for 20 s (audit 15/12 T.1);
 //! - `/endless/`, as a hostile server could list it (audit 27/11 S.10): its LIST goes on, a line
 //!   that is no item after another, for `ENDLESS` bytes or until the client stops reading;
 //! - `/long/`, as a hostile server could send a file (audit 27/11 S.10): `declared.png`, whose
@@ -547,6 +549,8 @@ fn special(command: &str, path: &str) -> Option<Sender> {
         ("RETR", "slow/a.png") => Some(slowly),
         ("RETR", p) if p.starts_with("long/") => Some(flood),
         ("LIST", "endless") => Some(endless),
+        ("LIST", "slow-list") => Some(listed_slowly),
+        ("LIST", "mute-list") => Some(mute),
         ("LIST", REFUSED) => Some(refused),
         _ => None,
     }
@@ -588,6 +592,27 @@ fn endless(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListen
     for _ in 0..ENDLESS / mib.len() {
         to.write_all(mib.as_bytes())?;
     }
+    drop(to);
+    say("226 sent")
+}
+
+/// The LIST of `/slow-list/`: a file a line, one every 2 s, 16 in all, or until the client goes.
+fn listed_slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (mut to, _) = listener.accept()?;
+    for i in 0..16 {
+        to.write_all(format!("-rw-r--r--    1 me       users          10 Oct 30 09:10 {i:02}.jpg\r\n").as_bytes())?;
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    drop(to);
+    say("226 sent")
+}
+
+/// The LIST of `/mute-list/`: nothing for 20 s, then an empty folder.
+fn mute(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+    say("150 here it comes")?;
+    let (to, _) = listener.accept()?;
+    std::thread::sleep(std::time::Duration::from_secs(20));
     drop(to);
     say("226 sent")
 }

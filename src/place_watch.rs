@@ -129,18 +129,23 @@ impl Drop for Ticket {
     }
 }
 
-/// A request to `place` run as `f`, watched (`start`, `Ticket::end`).
+tokio::task_local! {
+    /// What the request under way in this task (`watched`) has received so far (`arrived`).
+    static GOT: std::sync::Arc<AtomicU64>;
+}
+
+/// `n` bytes (or items of a listing) came for the request under way in this task (`watched`): a
+/// server or a share that goes on sending answers, however long the whole takes (Piero, 15/12:
+/// «Un server che sta mandando dati sta rispondendo», audit 15/12 T.1). Outside a request, nothing.
+pub(crate) fn arrived(n: u64) {
+    let _ = GOT.try_with(|got| got.fetch_add(n, Ordering::Relaxed));
+}
+
+/// A request to `place` run as `f`, watched (`start`, `Ticket::end`): what it receives meanwhile
+/// (`arrived`) is an answer, as in a copy (`watched_counting`).
 pub(crate) async fn watched<T>(place: Option<String>, f: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
-    #[cfg(test)]
-    if let Some(e) = held(place.as_deref()).await {
-        return Err(e);
-    }
-    let ticket = start(place);
-    let r = f.await;
-    if let Some(t) = ticket {
-        t.end(r.as_ref().err());
-    }
-    r
+    let got = std::sync::Arc::new(AtomicU64::new(0));
+    GOT.scope(got.clone(), watched_counting(place, &got, f)).await
 }
 
 /// `watched` for a request that counts what it has received so far in `got` (a copy): every
@@ -489,6 +494,28 @@ pub(crate) mod tests {
 
     fn place(name: &str) -> String {
         format!("test place {name} {:?}", std::thread::current().id())
+    }
+
+    /// Audit 15/12 T.1: `place` seen while `request` to it goes on, 5 s after its start: at the
+    /// time when the silence from its start would lose it (`GIVE_UP` and a second from the start),
+    /// and at `GIVE_UP` and a second from now, as if nothing came any more. The request is left
+    /// after, and the place forgotten.
+    pub(crate) async fn seen_under_way<T: Send + 'static>(place: &str, request: impl Future<Output = T> + Send + 'static) -> (State, State) {
+        let start = Instant::now();
+        let task = tokio::spawn(request);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let late = Duration::from_secs(1) + GIVE_UP;
+        let seen = (state(place, start + late), state(place, Instant::now() + late));
+        task.abort();
+        forget(place);
+        seen
+    }
+
+    /// `f` run as a request (`watched`), with what it told to have received (`arrived`).
+    pub(crate) async fn counted<T>(f: impl Future<Output = T>) -> (T, u64) {
+        let got = std::sync::Arc::new(AtomicU64::new(0));
+        let r = GOT.scope(got.clone(), f).await;
+        (r, got.load(Ordering::Relaxed))
     }
 
     #[test]
