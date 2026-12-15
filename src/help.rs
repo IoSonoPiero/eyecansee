@@ -995,7 +995,7 @@ mod tests {
             assert!(!h.ctx.input(|i| i.events.iter().any(is_typed)), "{key:?} left in the input for what is under the guide");
             h.frame(Vec::new());
             assert_eq!((h.app.selected, h.app.marked.len(), h.app.dir.clone()), chosen, "{key:?} reached the grid");
-            assert!(h.app.notice.is_some() && h.app.delete_confirm.is_none() && h.app.help.typing, "{key:?} reached the message, or left the field");
+            assert!(h.app.notice.is_some() && h.app.delete_restore.delete_confirm.is_none() && h.app.help.typing, "{key:?} reached the message, or left the field");
         }
         h.key(egui::Key::Enter);
         settle(&mut h);
@@ -1005,7 +1005,7 @@ mod tests {
         h.frame(vec![pressed(egui::Key::Tab, egui::Modifiers::NONE)]);
         h.frame(Vec::new());
         assert_eq!((h.app.selected, h.app.marked.len(), h.app.dir.clone()), chosen, "Tab reached the grid");
-        assert!(h.app.notice.is_some() && h.app.delete_confirm.is_none(), "Tab reached the message");
+        assert!(h.app.notice.is_some() && h.app.delete_restore.delete_confirm.is_none(), "Tab reached the message");
         let guide = egui::LayerId::new(egui::Order::Foreground, window_id());
         assert!(h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).is_some_and(|r| r.layer_id == guide), "Tab left the guide");
         esc_twice(&mut h);
@@ -1037,7 +1037,7 @@ mod tests {
         assert_eq!(h.app.help.query, "elimin");
         h.key(egui::Key::Escape);
         h.frame(Vec::new());
-        assert!(h.app.help.open && !h.app.help.typing && h.app.delete_confirm.is_some(), "one Esc leaves the field only");
+        assert!(h.app.help.open && !h.app.help.typing && h.app.delete_restore.delete_confirm.is_some(), "one Esc leaves the field only");
         // Out of the field the keys are the deletion's again, but Enter and Esc go to the guide.
         // After more than `DOUBLE_ESC`: the next Esc is a first one again.
         for _ in 0..40 {
@@ -1047,10 +1047,10 @@ mod tests {
         assert_eq!(h.app.help.query, "elimin", "typed out of the field");
         enter_answers_nothing(&mut h, &dir);
         esc_twice(&mut h);
-        assert!(h.app.delete_confirm.is_some() && dir.join("a.jpg").exists(), "two Esc close the guide and leave the deletion asked");
+        assert!(h.app.delete_restore.delete_confirm.is_some() && dir.join("a.jpg").exists(), "two Esc close the guide and leave the deletion asked");
         h.key(egui::Key::Escape);
         settle(&mut h);
-        assert!(h.app.delete_confirm.is_none() && dir.join("a.jpg").exists(), "the third Esc cancels the deletion");
+        assert!(h.app.delete_restore.delete_confirm.is_none() && dir.join("a.jpg").exists(), "the third Esc cancels the deletion");
     }
 
     /// Over a page, as before: what is typed goes in the field, one Esc leaves it, and with the
@@ -1090,10 +1090,10 @@ mod tests {
         assert_eq!(h.app.help.page, "delete");
         enter_answers_nothing(&mut h, &dir);
         esc_twice(&mut h);
-        assert!(h.app.delete_confirm.is_some(), "two Esc close the guide and leave the deletion asked");
+        assert!(h.app.delete_restore.delete_confirm.is_some(), "two Esc close the guide and leave the deletion asked");
         h.key(egui::Key::Escape);
         settle(&mut h);
-        assert!(h.app.delete_confirm.is_none() && dir.join("a.jpg").exists(), "the next Esc cancels the deletion");
+        assert!(h.app.delete_restore.delete_confirm.is_none() && dir.join("a.jpg").exists(), "the next Esc cancels the deletion");
     }
 
     /// Enter with the guide over the deletion of a.jpg: a.jpg stays, asked, under the guide open.
@@ -1101,7 +1101,7 @@ mod tests {
         h.key(egui::Key::Enter);
         settle(h);
         assert!(dir.join("a.jpg").exists(), "Enter with the guide on top deleted a.jpg under it");
-        assert!(h.app.delete_confirm.is_some(), "Enter with the guide on top answered the deletion under it");
+        assert!(h.app.delete_restore.delete_confirm.is_some(), "Enter with the guide on top answered the deletion under it");
         assert!(h.app.help.open, "Enter closed the guide");
     }
 
@@ -1126,7 +1126,7 @@ mod tests {
         assert!(h.app.help.open && h.ctx.memory(|m| m.is_above_modal_layer(layer)), "the guide over the deletion");
         enter_answers_nothing(&mut h, &dir);
         esc_twice(&mut h);
-        assert!(h.app.delete_confirm.is_some(), "two Esc close the guide and leave the deletion asked");
+        assert!(h.app.delete_restore.delete_confirm.is_some(), "two Esc close the guide and leave the deletion asked");
     }
 
     /// Open location under the guide, its address filled in, the guide's search field with the

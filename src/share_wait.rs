@@ -638,7 +638,7 @@ mod tests {
         for key in [eframe::egui::Key::Delete, eframe::egui::Key::F2, eframe::egui::Key::Enter] {
             h.key(key);
             h.frame(Vec::new());
-            assert!(h.app.delete_confirm.is_none() && h.app.rename.is_none() && h.app.dir == top, "{key:?} acted on an item not shown");
+            assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.rename.is_none() && h.app.dir == top, "{key:?} acted on an item not shown");
         }
         let copied = h.app.clip.as_ref().map(|c| c.text.clone()).expect("b.png copied");
         h.frame(vec![eframe::egui::Event::Paste(copied)]);

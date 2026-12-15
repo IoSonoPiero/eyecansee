@@ -370,7 +370,7 @@ fn the_pages_press_their_main_button() {
     h.app.first_start = Some(at_page(plan, 0, rows));
     h.frame(Vec::new());
     h.frame(Vec::new());
-    let grid = |a: &crate::App| (a.selected, a.cursor, a.up_selected, a.marked.len(), a.dir.clone(), a.viewing, a.delete_confirm.is_some(), a.rename.is_some());
+    let grid = |a: &crate::App| (a.selected, a.cursor, a.up_selected, a.marked.len(), a.dir.clone(), a.viewing, a.delete_restore.delete_confirm.is_some(), a.rename.is_some());
     let before = grid(&h.app);
     let page = |h: &Harness| h.app.first_start.as_ref().map(|o| o.page);
     // Enter held down on Next: one page on, not through the pages.

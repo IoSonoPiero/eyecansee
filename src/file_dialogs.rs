@@ -10,6 +10,22 @@ use crate::{App, confirm, devices, source, theme, transfer};
 use crate::human::human_time;
 use crate::navigation::shown;
 
+/// The questions of a deletion and the items put back from the trash, one at a time: part of
+/// `App` (moved out of `main.rs` on 2026-12-15, audit A.3).
+#[derive(Default)]
+pub(crate) struct DeleteRestore {
+    /// Item waiting for the user to confirm its deletion: path, size (images only), what deleting
+    /// it does, on an NTFS disk (warning: Nautilus does not restore from there).
+    pub(crate) delete_confirm: Option<crate::delete_plan::DeleteAsk>,
+    /// Check of the folders about to be deleted for what the grid does not show (its button).
+    pub(crate) delete_check: Option<DeleteCheck>,
+    /// Items to put back from the trash, one at a time; one is on its way (`restore_busy`), or its
+    /// name is taken and the user is asked what to do (`restore_conflict`: its path in the trash, the name there).
+    pub(crate) restore_queue: std::collections::VecDeque<String>,
+    pub(crate) restore_busy: bool,
+    pub(crate) restore_conflict: Option<(String, String)>,
+}
+
 /// The number of the last check of the names a paste would take (`App::paste`); 0: none yet.
 static PASTE_CHECK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -368,8 +384,8 @@ impl App {
             DeleteCheck::Checking(stop)
         });
         self.stop_delete_check();
-        self.delete_check = check;
-        self.delete_confirm = Some(crate::delete_plan::DeleteAsk { paths, size, hows, ntfs, off });
+        self.delete_restore.delete_check = check;
+        self.delete_restore.delete_confirm = Some(crate::delete_plan::DeleteAsk { paths, size, hows, ntfs, off });
     }
 
     /// How each of `paths` goes, by its disk (#432 c), and why Windows' Recycle Bin of one going
@@ -394,13 +410,13 @@ impl App {
     /// with a folder chosen Enter cancels too, Delete waits for the reading of the folders' first
     /// level, and a warning appears if they hold something the grid does not show.
     pub(crate) fn delete_window(&mut self, ctx: &egui::Context) {
-        let Some(asked) = self.delete_confirm.clone() else { return };
+        let Some(asked) = self.delete_restore.delete_confirm.clone() else { return };
         let (paths, how) = (&asked.paths, asked.how());
         let folders = paths.iter().any(|p| p.ends_with('/')) && !source::is_trash(&paths[0]);
         // The button says what happens: to the trash, or deleted for good.
         let yes = self.i18n.t(if how == source::Deletion::Permanent { "delete-yes" } else { "delete-move-to-trash" });
         let mut text = self.delete_text(&asked);
-        let reading = matches!(self.delete_check, Some(DeleteCheck::Checking(_)));
+        let reading = matches!(self.delete_restore.delete_check, Some(DeleteCheck::Checking(_)));
         // A folder's check waits for a phone busy copying or moving a file itself: said, or the
         // grey Delete looked broken (Piero, 25/11).
         if reading && let Some((what, name, s)) = self.base.starts_with("mtp://").then(crate::mtp::working).flatten() {
@@ -426,11 +442,11 @@ impl App {
                 self.stop_delete_check();
                 self.start_delete_each(asked.items());
                 self.marked.clear();
-                self.delete_confirm = None;
+                self.delete_restore.delete_confirm = None;
             }
             Some(false) => {
                 self.stop_delete_check();
-                self.delete_confirm = None;
+                self.delete_restore.delete_confirm = None;
             }
             None => {}
         }
@@ -491,7 +507,7 @@ impl App {
     /// The warning when the folders about to be deleted (`folders` of them) hold something the grid
     /// does not show, or could not be read; nothing while reading or when there is nothing.
     fn unseen_text(&self, folders: usize, how: source::Deletion) -> Option<String> {
-        match &self.delete_check {
+        match &self.delete_restore.delete_check {
             Some(DeleteCheck::Done(Ok(Some((name, dir))))) => {
                 let (name, dir, n) = (crate::save_dialogs::md(name), crate::save_dialogs::md(source::name(dir)), folders.to_string());
                 let how = if how == source::Deletion::Permanent { "permanent" } else { "trash" };
@@ -507,10 +523,10 @@ impl App {
 
     /// Stops a check of the folders still running, and forgets its answer.
     pub(crate) fn stop_delete_check(&mut self) {
-        if let Some(DeleteCheck::Checking(stop)) = &self.delete_check {
+        if let Some(DeleteCheck::Checking(stop)) = &self.delete_restore.delete_check {
             stop.store(true, Ordering::Relaxed);
         }
-        self.delete_check = None;
+        self.delete_restore.delete_check = None;
     }
 
     pub(crate) fn ask_rename(&mut self, path: Option<String>) {
@@ -564,18 +580,18 @@ impl App {
                 loader.trash_items(path);
             }
         } else if source::in_trash(&path) {
-            self.restore_queue.push_back(path);
+            self.delete_restore.restore_queue.push_back(path);
         }
     }
 
     /// Sends the next item of the queue, when the previous one is done and nothing is being asked.
     pub(crate) fn next_restore(&mut self) {
-        if self.restore_busy || self.restore_conflict.is_some() {
+        if self.delete_restore.restore_busy || self.delete_restore.restore_conflict.is_some() {
             return;
         }
-        if let (Some(path), Some(loader)) = (self.restore_queue.pop_front(), &self.loader) {
-            self.restore_busy = true;
-            loader.restore(path, source::Conflict::Ask, self.restore_queue.is_empty());
+        if let (Some(path), Some(loader)) = (self.delete_restore.restore_queue.pop_front(), &self.loader) {
+            self.delete_restore.restore_busy = true;
+            loader.restore(path, source::Conflict::Ask, self.delete_restore.restore_queue.is_empty());
         }
     }
 
@@ -583,7 +599,7 @@ impl App {
     /// can merge or be kept both. Cancel also stops the rest of a Restore all.
     pub(crate) fn restore_window(&mut self, ctx: &egui::Context) {
         // The name as it is in the folder: "A.JPG" for "a.jpg" coming back (Q45).
-        let Some((path, there)) = self.restore_conflict.clone() else { return };
+        let Some((path, there)) = self.delete_restore.restore_conflict.clone() else { return };
         let folder = path.ends_with('/');
         let place = source::name(&source::restore_place(&path).0).to_string();
         let text = self.i18n.t_args("restore-taken", &[("name", &crate::save_dialogs::md(&there)), ("folder", &crate::save_dialogs::md(&place))]);
@@ -599,14 +615,14 @@ impl App {
         match confirm::choose(ctx, "restore", confirm::Ask::warning(t("taken-title"), text), buttons, cancel, keys, 1) {
             Some(Some(conflict)) => {
                 if let Some(loader) = &self.loader {
-                    self.restore_busy = true;
-                    loader.restore(path, conflict, self.restore_queue.is_empty());
+                    self.delete_restore.restore_busy = true;
+                    loader.restore(path, conflict, self.delete_restore.restore_queue.is_empty());
                 }
-                self.restore_conflict = None;
+                self.delete_restore.restore_conflict = None;
             }
             Some(None) => {
-                self.restore_conflict = None;
-                self.restore_queue.clear();
+                self.delete_restore.restore_conflict = None;
+                self.delete_restore.restore_queue.clear();
             }
             None => {}
         }

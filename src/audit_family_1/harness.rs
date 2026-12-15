@@ -375,7 +375,7 @@ pub(crate) fn keys_stay_in_window(h: &mut Harness, open: impl Fn(&App) -> bool) 
         let forms = [a.rename.is_some(), a.new_folder.is_some(), a.new_image.is_some(), a.options].iter().filter(|o| **o).count();
         assert!(open(a) && forms == 1, "{key:?} {modifiers:?}: the window closed, or another came");
         assert!((a.cursor, a.selected) == (true, 0) && a.marked.is_empty(), "{key:?}: the grid moved under the window");
-        assert!(a.delete_confirm.is_none() && a.editor.is_none() && a.batch.is_none() && a.duplicates.is_none() && a.viewing.is_none(), "{key:?} {modifiers:?}: reached the app under the window");
+        assert!(a.delete_restore.delete_confirm.is_none() && a.editor.is_none() && a.batch.is_none() && a.duplicates.is_none() && a.viewing.is_none(), "{key:?} {modifiers:?}: reached the app under the window");
     }
 }
 
@@ -464,7 +464,7 @@ pub(crate) fn keys_stay_over_viewer(h: &mut Harness, open: impl Fn(&App) -> bool
         assert!(open(a), "{key:?} {modifiers:?}: the window closed");
         assert_eq!(viewer(a), before, "{key:?} {modifiers:?}: the viewer under the window changed");
         assert!(!h.full_asked, "{key:?} {modifiers:?}: full screen asked under the window");
-        assert!(a.delete_confirm.is_none() && a.editor.is_none() && a.batch.is_none() && a.duplicates.is_none() && a.save_ready.is_none() && a.convert.is_none(), "{key:?} {modifiers:?}: reached the app under the window");
+        assert!(a.delete_restore.delete_confirm.is_none() && a.editor.is_none() && a.batch.is_none() && a.duplicates.is_none() && a.save_ready.is_none() && a.convert.is_none(), "{key:?} {modifiers:?}: reached the app under the window");
         assert!(a.after_turn.is_none() && a.notice.is_none(), "{key:?} {modifiers:?}: a question came over the window");
     }
 }

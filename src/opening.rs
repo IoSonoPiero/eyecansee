@@ -410,7 +410,7 @@ mod tests {
         for key in [eframe::egui::Key::Delete, eframe::egui::Key::F2] {
             h.key(key);
             h.frame(Vec::new());
-            assert!(h.app.delete_confirm.is_none() && h.app.rename.is_none(), "{key:?} acted on an item not shown");
+            assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.rename.is_none(), "{key:?} acted on an item not shown");
         }
         drop(held);
         h.until(|app| !app.opening(), "the share opened");

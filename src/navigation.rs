@@ -165,12 +165,12 @@ impl App {
     fn leave_source(&mut self) {
         log!("another place: closing the windows of {:?}", without_password(&self.base));
         self.stop_delete_check();
-        self.delete_confirm = None;
-        self.restore_conflict = None;
-        self.restore_queue.clear();
+        self.delete_restore.delete_confirm = None;
+        self.delete_restore.restore_conflict = None;
+        self.delete_restore.restore_queue.clear();
         // Their ends, about the place left, are dropped (`Msg::At`, audit 27/11 F.9): nothing
         // else would end them here, and Delete and Restore would wait for them.
-        (self.deleting, self.restore_busy) = (Default::default(), false);
+        (self.deleting, self.delete_restore.restore_busy) = (Default::default(), false);
         self.paste_ask = None;
         (self.batch_turn, self.turn_look) = (None, None);
         self.rename = None;

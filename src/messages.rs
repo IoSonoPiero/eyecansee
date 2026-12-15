@@ -420,27 +420,27 @@ impl App {
         // A RAW photo's sidecars go back with it (`sidecar_follow::restore`).
         let paths = crate::sidecar_follow::without_sidecars(paths);
         log!("restore all: {} items", paths.len());
-        self.restore_queue.extend(paths);
+        self.delete_restore.restore_queue.extend(paths);
     }
 
     fn on_restored(&mut self, path: String, r: Result<String, source::Error>) {
         match (path, r) {
             (path, Ok(to)) => {
                 log!("restored {path:?} -> {to:?}");
-                self.restore_busy = false;
+                self.delete_restore.restore_busy = false;
                 self.listings.retain(|k, _| !(to.ends_with('/') && k.starts_with(&to)));
                 self.remove_item(&path, false);
                 self.relist(source::parent(&to));
             }
             (path, Err(("error-exists", there))) => {
                 log!("restore {path:?}: name taken by {there:?}");
-                self.restore_busy = false;
-                self.restore_conflict = Some((path, there));
+                self.delete_restore.restore_busy = false;
+                self.delete_restore.restore_conflict = Some((path, there));
             }
             (path, Err((id, detail))) => {
                 log!("restore {path:?}: ERROR {id} {detail}");
-                self.restore_busy = false;
-                self.restore_queue.clear();
+                self.delete_restore.restore_busy = false;
+                self.delete_restore.restore_queue.clear();
                 self.error = Some(self.i18n.error(id, &detail));
             }
         }
@@ -701,10 +701,10 @@ impl App {
     /// The answer of the check before deleting folders, if it is still the one waited for.
     fn on_unseen(&mut self, p: &Arc<std::sync::atomic::AtomicBool>, r: Result<Option<(String, String)>, source::Error>) {
         log!("unseen: {r:?}");
-        if let Some(crate::file_dialogs::DeleteCheck::Checking(now)) = &self.delete_check
+        if let Some(crate::file_dialogs::DeleteCheck::Checking(now)) = &self.delete_restore.delete_check
             && Arc::ptr_eq(now, p)
         {
-            self.delete_check = Some(crate::file_dialogs::DeleteCheck::Done(r));
+            self.delete_restore.delete_check = Some(crate::file_dialogs::DeleteCheck::Done(r));
         }
     }
 

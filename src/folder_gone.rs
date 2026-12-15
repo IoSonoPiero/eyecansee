@@ -105,7 +105,7 @@ impl App {
     /// Whether the open folder stays as it is for now, though gone (`folder_gone`).
     fn folder_held(&self) -> bool {
         let moving = self.transfer.as_ref().is_some_and(|(_, cut, ..)| *cut);
-        !self.keys_free() || self.opening() || self.deleting.left > 0 || self.restore_busy || moving || self.undoing_files()
+        !self.keys_free() || self.opening() || self.deleting.left > 0 || self.delete_restore.restore_busy || moving || self.undoing_files()
     }
 }
 

@@ -366,7 +366,7 @@ pub(crate) mod tests {
         assert!(d.rect.right() < c.rect.left(), "Delete not at the left of Cancel");
         h.key(egui::Key::Enter);
         h.frame(Vec::new());
-        assert!(h.app.delete_confirm.is_none(), "Enter did not answer");
+        assert!(h.app.delete_restore.delete_confirm.is_none(), "Enter did not answer");
         assert!(dir.join("a.png").exists(), "Enter deleted the file");
     }
 
