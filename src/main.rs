@@ -534,14 +534,8 @@ struct App {
     saving: HashSet<String>,
     /// The image whose "Save" is being prepared, before the confirmation (status bar).
     preparing: Option<String>,
-    /// Names left out of a "Save" on the grid (animated…), shown once every save is done.
-    skipped: Vec<String>,
-    /// Names left out of a "Save" on the grid as too large for the memory, shown with `skipped`.
-    skipped_large: Vec<String>,
-    /// Files a "Save" on the grid could not read or write, each with its error, shown with `skipped`.
-    not_turned: Vec<(String, source::Error)>,
-    /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
-    batch_saved: Option<(transform::Op, usize, usize)>,
+    /// What a "Save" on the grid left out or saved, shown once every save is done (`save_dialogs`).
+    grid_save: save_dialogs::GridSave,
     /// A picture drawn for a file just saved, until it is read: what the viewer showed, never
     /// "Loading" in its place (`held`).
     held: Option<held::Held>,

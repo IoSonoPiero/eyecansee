@@ -634,7 +634,7 @@ impl App {
             Ok(()) if elsewhere => log!("saved {path:?}, in the editor's place"),
             Ok(()) => {
                 log!("saved {path:?}");
-                if let Some((_, n, videos)) = &mut self.batch_saved {
+                if let Some((_, n, videos)) = &mut self.grid_save.batch_saved {
                     *n += 1;
                     *videos += crate::decode::is_video(&path) as usize;
                 }
@@ -655,25 +655,25 @@ impl App {
                 self.relist(source::parent(&path));
                 self.redo_thumbs(ctx, vec![path]);
             }
-            Err((loader::SKIPPED, detail)) => self.skipped.push(detail),
-            Err((crate::replace::TOO_LARGE, _)) => self.skipped_large.push(source::name(&path).to_string()),
+            Err((loader::SKIPPED, detail)) => self.grid_save.skipped.push(detail),
+            Err((crate::replace::TOO_LARGE, _)) => self.grid_save.skipped_large.push(source::name(&path).to_string()),
             Err((id, detail)) => {
                 log!("save: ERROR {id} {detail}");
                 // A PSD saved over itself without the additional formats: the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
                 // With the image kept, its own window says what happened.
                 if self.kept.iter().any(|k| k.path == path) {
-                } else if self.batch_saved.is_some() {
-                    self.not_turned.push((source::name(&path).to_string(), (id, detail)));
+                } else if self.grid_save.batch_saved.is_some() {
+                    self.grid_save.not_turned.push((source::name(&path).to_string(), (id, detail)));
                 } else {
                     self.error = Some(self.i18n.save_failed(&(id, detail)));
                 }
             }
         }
         if self.saving.is_empty()
-            && let Some((op, n, videos)) = self.batch_saved.take()
+            && let Some((op, n, videos)) = self.grid_save.batch_saved.take()
             // Nothing saved and every failure in its own window (`kept.rs`): "saved: 0" said nothing more.
-            && !(n == 0 && self.skipped.is_empty() && self.skipped_large.is_empty() && self.not_turned.is_empty() && !self.kept.is_empty())
+            && !(n == 0 && self.grid_save.skipped.is_empty() && self.grid_save.skipped_large.is_empty() && self.grid_save.not_turned.is_empty() && !self.kept.is_empty())
         {
             // What was done, in the title and in the text ("Images saved: 2." alone
             // did not say what had happened).
@@ -682,7 +682,7 @@ impl App {
             let args = args.each_ref().map(|(k, v)| (*k, v.as_str()));
             let title = self.i18n.t_args("batch-done-title", &args);
             let text = self.i18n.t_args("batch-done", &args);
-            let (skipped, large, failed) = (std::mem::take(&mut self.skipped), std::mem::take(&mut self.skipped_large), std::mem::take(&mut self.not_turned));
+            let (skipped, large, failed) = (std::mem::take(&mut self.grid_save.skipped), std::mem::take(&mut self.grid_save.skipped_large), std::mem::take(&mut self.grid_save.not_turned));
             self.tell_notice(crate::notice_list::turned(&self.i18n, title, &text, &skipped, &large, &failed));
         }
     }

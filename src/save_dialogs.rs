@@ -6,6 +6,20 @@ use crate::actions::{Act, transform_items};
 use crate::navigation::Go;
 use crate::{App, BOLD, confirm, encode, source, transform};
 
+/// What a "Save" on the grid left out or saved, for the message once every save is done: part
+/// of `App` (moved out of `main.rs` on 2026-12-15, audit A.3).
+#[derive(Default)]
+pub(crate) struct GridSave {
+    /// Names left out of a "Save" on the grid (animated…), shown once every save is done.
+    pub(crate) skipped: Vec<String>,
+    /// Names left out of a "Save" on the grid as too large for the memory, shown with `skipped`.
+    pub(crate) skipped_large: Vec<String>,
+    /// Files a "Save" on the grid could not read or write, each with its error, shown with `skipped`.
+    pub(crate) not_turned: Vec<(String, source::Error)>,
+    /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
+    pub(crate) batch_saved: Option<(transform::Op, usize, usize)>,
+}
+
 /// What was asked while the image in the viewer had flips or turns not saved: done once the
 /// question is answered (`turn_leave_window`).
 #[derive(Clone, Debug)]
@@ -158,7 +172,7 @@ impl App {
                 log!("transform {op:?} on {} images, {how:?}", ok.len());
                 self.saving.extend(ok.iter().cloned());
                 loader.replace(ok, transform::Turn::default().then(op), how);
-                self.batch_saved.get_or_insert((op, 0, 0));
+                self.grid_save.batch_saved.get_or_insert((op, 0, 0));
                 self.batch_turn = None;
             }
             Some(false) => self.batch_turn = None,
