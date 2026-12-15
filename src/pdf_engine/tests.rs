@@ -531,6 +531,28 @@ fn a_line_too_long_ends_the_engine_when_it_passes_the_ceiling() {
     assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Layers(l))) if l.rows[0].name.len() == 100_000));
 }
 
+/// C.1 (audit 15/12): one answer about the text holds at most what the engine ever sends at once:
+/// `found` at most twice `MAX_HITS` results (the engine stops past `MAX_HITS` at the end of a
+/// page), `text` at most `MOST_TEXT` bytes (here a smaller ceiling); past it the engine ends,
+/// before the rest is read.
+#[test]
+fn an_answer_about_the_text_has_a_ceiling_on_the_whole() {
+    let hits = |n: usize| "0 1\n".repeat(n);
+    let pages = |counts: &[usize]| counts.iter().enumerate().map(|(p, n)| format!("{p} 10 {n}\n{}", hits(*n))).collect::<String>();
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nfound 3 3\n{}", pages(&[10_000, 10_000, 10_000])).as_bytes(), &tx);
+    assert!(gone(rx.try_iter().nth(1).as_ref()).is_some(), "30,000 results in one answer taken");
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nfound 2 3\n{}", pages(&[9_999, 10_000])).as_bytes(), &tx);
+    assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Found(f))) if f.pages[1].hits.len() == 10_000), "the most the engine sends");
+
+    let mut big = std::io::Cursor::new(b"0 6\nabcdef1 6\nabcdef2 6\nabcdef".to_vec());
+    assert!(text::text_within("3 1", &mut big, 12).is_err(), "18 bytes in an answer of at most 12");
+    assert_eq!(big.position(), 24, "read past the ceiling");
+    let mut within = std::io::Cursor::new(b"0 6\nabcdef1 6\nabcdef".to_vec());
+    assert!(matches!(text::text_within("2 1", &mut within, 12), Ok(Answer::Text(t)) if t.pages.len() == 2));
+}
+
 /// A file larger than the engine opens is refused as the engine refuses it, with its words.
 #[test]
 fn a_file_too_large_for_the_engine() {
