@@ -260,8 +260,10 @@ pub(crate) fn query(q: &str) -> &str {
     &q[..end]
 }
 
-/// A request about the text, as the viewer asks it of the engine (through the loader).
-#[derive(Clone, Debug, PartialEq)]
+/// A request about the text, as the viewer asks it of the engine (through the loader). Its `{:?}`,
+/// in the log when the engine does not answer, says how long the query of `Find` is, not what it
+/// is (S.3, audit 15/12: no letters typed in a field in the log, #350).
+#[derive(Clone, PartialEq)]
 pub(crate) enum TextAsk {
     /// The characters of a page with their boxes.
     Chars(u32),
@@ -269,6 +271,18 @@ pub(crate) enum TextAsk {
     Text { from: (u32, u32), to: (u32, u32) },
     /// `query` in `count` pages from `first`, with `FIND_FLAGS`.
     Find { first: u32, count: u32, query: String },
+}
+
+impl std::fmt::Debug for TextAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TextAsk::Chars(page) => f.debug_tuple("Chars").field(page).finish(),
+            TextAsk::Text { from, to } => f.debug_struct("Text").field("from", from).field("to", to).finish(),
+            TextAsk::Find { first, count, query } => {
+                f.debug_struct("Find").field("first", first).field("count", count).field("query", &format_args!("{} bytes", query.len())).finish()
+            }
+        }
+    }
 }
 
 /// What the engine answered (`Got::Text`); `None` inside: an engine before 1.2, without text.
