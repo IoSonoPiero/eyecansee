@@ -1,9 +1,10 @@
 //! The last page of the first-start window in a copy that is counted (#443, `copy_count.rs`): one
 //! request, whether to count this copy among those in use, with its box off. Asked once: whoever
 //! starts the first time after the other pages, whoever updates with the new add-ons or alone.
-//! Yes is only the box ticked and Done; anything else is no. That no is saved as soon as the page
-//! is shown, so closing EyeCanSee there does not bring it back. The same answer, to change at any
-//! time, is in Options > General.
+//! Yes is only the box ticked and Done; anything else is no. That no is kept as soon as the page
+//! is shown (`count_shown`) and saved when the window closes, or EyeCanSee does, so closing it
+//! there does not bring the question back; only a crash on that page does, with the box still
+//! off. The same answer, to change at any time, is in Options > General.
 
 use eframe::egui;
 
