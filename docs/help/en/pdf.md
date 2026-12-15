@@ -24,7 +24,7 @@ Double-click a PDF, or select it and press **Enter**. It opens with its pages as
 | **Ctrl + Home**, **Ctrl + End** | First, last file |
 | F9 | Show or hide the page thumbnails |
 | F11 | Full screen |
-| Esc | Back to the grid |
+| Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee when **The window's ✕ goes back to the grid** is off in the [Options](options.md) |
 | Double click outside the text | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 
 On a PDF the mouse wheel always scrolls the pages, also when the [Options](options.md) set it to show the next image; **Ctrl** and the wheel zoom.
@@ -43,7 +43,7 @@ Going back to a PDF you have already looked at, it opens where you left it, as l
 
 Text is selected by dragging or by double clicking a word, copied with **Ctrl + C** and searched with **Ctrl + F** (regardless of capitals and accents). Documents made only of scans, and those EyeCanSee opens with its backup engine, have no text to select or search. Arabic and Hebrew text may come out in the wrong order. If the author of the document does not allow copying, EyeCanSee respects it, unless you choose otherwise in the [Options](options.md), in the **PDF** tab.
 
-While the search is open, a panel on the right of the pages lists every result: a piece of the sentence with the match standing out, and the page number. A click on a row goes to that result. Drag the panel's edge to make it wider; it closes with the search.
+While the search is open, a panel on the right of the pages lists every result: a piece of the sentence with the match standing out, and the page number. A click on a row goes to that result. Drag the panel's edge to make it wider; it closes with the search. A search stops after 1,000,000 results and says **Search stopped: too many results**: the results found until then stay in the list.
 
 ## Layers
 

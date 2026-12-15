@@ -209,7 +209,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Ctrl + P** | Print (see [Printing](print.md)) |
 | F9 | Show or hide the page thumbnails (PDF of more than one page) |
 | **Ctrl + L** | Layers panel (PDF with layers) |
-| Esc | Back to the grid, or closes EyeCanSee as above |
+| Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid |
 
 ## In the slideshow

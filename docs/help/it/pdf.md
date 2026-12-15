@@ -24,7 +24,7 @@ Fai doppio clic su un PDF, oppure selezionalo e premi **Invio**. Si apre con le 
 | **Ctrl + Inizio**, **Ctrl + Fine** | Primo, ultimo file |
 | F9 | Mostra o nasconde le miniature delle pagine |
 | F11 | Schermo intero |
-| Esc | Torna alla griglia |
+| Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee quando **La ✕ della finestra torna alla griglia** è spenta nelle [Opzioni](options.md) |
 | Doppio clic fuori dal testo | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 
 Su un PDF la rotellina scorre sempre le pagine, anche quando nelle [Opzioni](options.md) mostra l'immagine successiva; **Ctrl** e la rotellina ingrandiscono.
@@ -43,7 +43,7 @@ Tornando a un PDF già guardato, si apre dove l'avevi lasciato, finché EyeCanSe
 
 Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni, e in quelli che EyeCanSee apre col motore di scorta, non c'è testo da selezionare o cercare. Il testo arabo ed ebraico può uscire in ordine sbagliato. Se chi ha fatto il documento non permette la copia, EyeCanSee la rispetta, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
 
-Con la ricerca aperta, a destra delle pagine c'è l'elenco di tutti i risultati: un pezzo della frase con la parola trovata in evidenza e il numero della pagina. Un clic su una riga porta a quel risultato. Il riquadro si allarga trascinandone il bordo e si chiude con la ricerca.
+Con la ricerca aperta, a destra delle pagine c'è l'elenco di tutti i risultati: un pezzo della frase con la parola trovata in evidenza e il numero della pagina. Un clic su una riga porta a quel risultato. Il riquadro si allarga trascinandone il bordo e si chiude con la ricerca. Una ricerca si ferma dopo 1.000.000 di risultati e dice **Ricerca interrotta: troppi risultati**: i risultati trovati fin lì restano nell'elenco.
 
 ## Livelli
 

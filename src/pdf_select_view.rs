@@ -186,6 +186,12 @@ impl App {
         }
     }
 
+    /// Text of the PDF shown is selected: Esc takes it away first (`pdf_select_input`), said under
+    /// "Now" in the Keys list (G15.2, audit 15/12).
+    pub(crate) fn pdf_text_selected(&self) -> bool {
+        self.pdf_open().and_then(|p| self.pdf.docs.get(&p)).is_some_and(|o| !o.select.is_empty())
+    }
+
     /// The keyboard is the viewer's: no text box has it, no menu, window or page is over the
     /// viewer: the guide, the Options or a window that asks (`asking`), Measure's results (the same
     /// as `input_hook` asks before it copies the files).

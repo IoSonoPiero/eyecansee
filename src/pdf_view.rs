@@ -23,9 +23,13 @@ pub(crate) struct State {
     pub(crate) find: crate::pdf_find::Find,
     /// The layers panel is open (PDF38), on the PDFs that have layers.
     pub(crate) layers_panel: bool,
-    /// The layers chosen in the panel, by path: kept while EyeCanSee stays open, also when the PDF
-    /// is read again (`Got::Layers`); nothing on disk.
-    pub(crate) layers_chosen: HashMap<String, crate::pdf_layers::Layers>,
+    /// The layers chosen in the panel, by folder address and path, as the passwords (V15.1, audit
+    /// 15/12: two servers or phones with a PDF at the same path): kept while EyeCanSee stays open,
+    /// also when the PDF is read again (`Got::Layers`); nothing on disk.
+    pub(crate) layers_chosen: HashMap<crate::pdf_password::Place, crate::pdf_layers::Layers>,
+    /// The PDFs whose layers kept the engine past its time (S15.5, audit 15/12: a file made on
+    /// purpose can, 20 s each time): not asked again while EyeCanSee stays open, shown without them.
+    pub(crate) layers_too_slow: std::collections::HashSet<crate::pdf_password::Place>,
     /// The window that asks the password of the PDF shown (`pdf_password_view`, PDFPW).
     pub(crate) password: Option<crate::pdf_password_view::Ask>,
     /// The PDF shown whose password was not given (Cancel): not asked again while it is shown.
@@ -65,7 +69,6 @@ pub(crate) struct Open {
     /// The text of the pages and the requests about it (#425).
     pub(crate) text: crate::pdf_text::Texts,
     /// The text selected (`pdf_select`, #425).
-    #[allow(dead_code, reason = "selecting the text of a PDF, still to come (#425)")]
     pub(crate) select: crate::pdf_select::Selection,
     /// The strip of page thumbnails at the left (`pdf_strip_view`, PDF36).
     pub(crate) strip: crate::pdf_strip_view::Strip,
@@ -216,12 +219,15 @@ impl App {
             Got::Layers { path, known } => {
                 let known = known.unwrap_or_else(|e| {
                     log!("pdf: the layers of {path:?} not read: {e}");
+                    if e.starts_with("pdf-error-timeout\u{1}") {
+                        self.pdf.layers_too_slow.insert((self.base.clone(), path.clone()));
+                    }
                     None
                 });
                 // As chosen before, when the file still has the same layers.
-                let known = match (known, self.pdf.layers_chosen.get(&path)) {
-                    (Some(crate::pdf_layers::Known::Some(l)), Some(c)) if l.rows.len() == c.rows.len() => Some(crate::pdf_layers::Known::Some(c.clone())),
-                    (k, _) => k,
+                let known = match known {
+                    Some(crate::pdf_layers::Known::Some(l)) => Some(crate::pdf_layers::Known::Some(crate::pdf_layers::as_chosen(l, self.pdf.layers_chosen.get(&(self.base.clone(), path.clone()))))),
+                    k => k,
                 };
                 if let Some(open) = self.pdf.docs.get_mut(&path) {
                     open.layers = known;

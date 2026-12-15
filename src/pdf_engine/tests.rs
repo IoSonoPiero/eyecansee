@@ -481,6 +481,78 @@ fn numbers_no_pdf_has_end_the_engine() {
     assert!(matches!(said[3], Said::Answer(Answer::Text(_))));
 }
 
+/// Why the engine is taken for gone, or nothing when it is not.
+fn gone(said: Option<&Said>) -> Option<&str> {
+    if let Some(Said::Gone(why)) = said { Some(why) } else { None }
+}
+
+/// C.1 (audit 15/12): a count of lines past `MAX_PAGES` in `sizes`, `text` or `found` ends the
+/// engine before its lines are read, also when they all come (an engine taken by a file made on
+/// purpose could send them until the wait is over, gigabytes in 30 s); `MAX_PAGES` itself is
+/// read.
+#[test]
+fn counts_past_max_pages_end_the_engine_before_their_lines() {
+    let n = MAX_PAGES as usize + 1;
+    let answers = [format!("sizes {n}\n{}", "1 1\n".repeat(n)), format!("text {n} 1\n{}", "0 0\n".repeat(n)), format!("found {n} 1\n{}", "0 0 0\n".repeat(n))];
+    for a in answers {
+        let (tx, rx) = std::sync::mpsc::channel();
+        listen(format!("{HELLO}\n{a}").as_bytes(), &tx);
+        let said: Vec<Said> = rx.try_iter().collect();
+        assert!(gone(said.get(1)).is_some_and(|why| why.starts_with("bad")), "{}: taken", &a[..13]);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nsizes {MAX_PAGES}\n{}", "1 1\n".repeat(MAX_PAGES as usize)).as_bytes(), &tx);
+    assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Sizes(s))) if s.len() == MAX_PAGES as usize));
+}
+
+/// C.1 (audit 15/12): a line of the engine's longer than `MAX_LINE` ends the engine once that much
+/// is read, not at its end: the hello, the first line of an answer, a line of sizes, of a search
+/// and of the layers. A long line within it, a layer's name, is read as always.
+#[test]
+fn a_line_too_long_ends_the_engine_when_it_passes_the_ceiling() {
+    let long = "1".repeat(4 * MAX_LINE as usize);
+    let talks = [
+        format!("{long}\n"),
+        format!("{HELLO}\npages {long}\n"),
+        format!("{HELLO}\nsizes 1\n{long}\n"),
+        format!("{HELLO}\nfound 1 3\n{long}\n"),
+        format!("{HELLO}\nlayers 1 0 0\n0 1 1 0 {long}\n"),
+    ];
+    for (i, talk) in talks.iter().enumerate() {
+        let mut input = std::io::Cursor::new(talk.as_bytes());
+        let (tx, rx) = std::sync::mpsc::channel();
+        listen(&mut input, &tx);
+        assert!(input.position() <= 100 + MAX_LINE, "talk {i}: {} bytes read", input.position());
+        let said: Vec<Said> = rx.try_iter().collect();
+        assert!(gone(said.last()).is_some(), "talk {i}: not gone");
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nlayers 1 0 0\n0 1 1 0 {}\n", "n".repeat(100_000)).as_bytes(), &tx);
+    assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Layers(l))) if l.rows[0].name.len() == 100_000));
+}
+
+/// C.1 (audit 15/12): one answer about the text holds at most what the engine ever sends at once:
+/// `found` at most twice `MAX_HITS` results (the engine stops past `MAX_HITS` at the end of a
+/// page), `text` at most `MOST_TEXT` bytes (here a smaller ceiling); past it the engine ends,
+/// before the rest is read.
+#[test]
+fn an_answer_about_the_text_has_a_ceiling_on_the_whole() {
+    let hits = |n: usize| "0 1\n".repeat(n);
+    let pages = |counts: &[usize]| counts.iter().enumerate().map(|(p, n)| format!("{p} 10 {n}\n{}", hits(*n))).collect::<String>();
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nfound 3 3\n{}", pages(&[10_000, 10_000, 10_000])).as_bytes(), &tx);
+    assert!(gone(rx.try_iter().nth(1).as_ref()).is_some(), "30,000 results in one answer taken");
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nfound 2 3\n{}", pages(&[9_999, 10_000])).as_bytes(), &tx);
+    assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Found(f))) if f.pages[1].hits.len() == 10_000), "the most the engine sends");
+
+    let mut big = std::io::Cursor::new(b"0 6\nabcdef1 6\nabcdef2 6\nabcdef".to_vec());
+    assert!(text::text_within("3 1", &mut big, 12).is_err(), "18 bytes in an answer of at most 12");
+    assert_eq!(big.position(), 24, "read past the ceiling");
+    let mut within = std::io::Cursor::new(b"0 6\nabcdef1 6\nabcdef".to_vec());
+    assert!(matches!(text::text_within("2 1", &mut within, 12), Ok(Answer::Text(t)) if t.pages.len() == 2));
+}
+
 /// A file larger than the engine opens is refused as the engine refuses it, with its words.
 #[test]
 fn a_file_too_large_for_the_engine() {

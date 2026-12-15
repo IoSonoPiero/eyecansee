@@ -76,8 +76,8 @@ pub(crate) fn save_as_id(shown: Option<Kind>, saved: usize, frame: bool) -> Opti
         Some(Kind::Video) if frame => None,
         Some(Kind::Video) => Some("off-save-frame-wait"),
         Some(Kind::Audio) => Some("off-save-as-played"),
-        // A PDF: not yet (#396).
-        Some(Kind::Document) => Some("off-no-kind"),
+        // A PDF: not yet (#396), said as such (A15.2, audit 15/12: it spoke of files selected).
+        Some(Kind::Document) => Some("off-save-as-pdf"),
         Some(_) => None,
         None if saved == 1 => None,
         None => Some("tb-off-one-picture"),
@@ -333,6 +333,8 @@ mod tests {
         assert_eq!(save_as_id(None, 1, false), None);
         assert_eq!(save_as_id(None, 0, false), Some("tb-off-one-picture"));
         assert_eq!(save_as_id(None, 2, false), Some("tb-off-one-picture"));
+        // A PDF in the viewer: its own reason, not one about the files selected (A15.2, audit 15/12).
+        assert_eq!(save_as_id(Some(Kind::Document), 0, false), Some("off-save-as-pdf"));
         // The turns and flips by the kind of the files (#125): a video turns, if its container keeps a rotation.
         assert_eq!(turn_id(true, true, Some(Kind::Video), Some(true)), None);
         assert_eq!(turn_id(false, false, Some(Kind::Video), Some(true)), Some("off-video-flip"));

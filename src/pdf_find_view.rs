@@ -29,6 +29,7 @@ pub(crate) const SEARCHING: &str = "pdf-find-searching";
 pub(crate) const NONE: &str = "pdf-find-none";
 /// The search stopped, the engine not answering (PV.2, audit 8/12).
 pub(crate) const STOPPED: &str = "pdf-find-stopped";
+pub(crate) const TOO_MANY: &str = "pdf-find-too-many";
 pub(crate) const PREV: &str = "pdf-find-prev";
 pub(crate) const NEXT: &str = "pdf-find-next";
 pub(crate) const CLOSE: &str = "pdf-find-close";
@@ -336,7 +337,7 @@ fn find_row(ui: &mut egui::Ui, i18n: &I18n, query: &mut String, shown: &Shown) -
             select_all(ui.ctx(), query);
         }
         clicked.changed = field.changed();
-        let found = matches!(shown.said, Said::Count { .. } | Said::Stopped { total: 1.., .. });
+        let found = matches!(shown.said, Said::Count { .. } | Said::Stopped { total: 1.., .. } | Said::TooMany { .. });
         let prev = ui.add_enabled(found, tool(ui, Line::ChevronUp)).on_hover_text(i18n.t(PREV));
         let next = ui.add_enabled(found, tool(ui, Line::Down)).on_hover_text(i18n.t(NEXT));
         let close = ui.add(tool(ui, Line::Close)).on_hover_text(i18n.t(CLOSE));
@@ -373,7 +374,7 @@ fn progress_line(ui: &mut egui::Ui, progress: Option<f32>) {
 /// triangle: nothing is cut. A search stopped after some results says their count above it.
 fn says(ui: &mut egui::Ui, i18n: &I18n, said: Said) {
     let count = |n: usize, total: usize| i18n.t_args(COUNT, &[("n", &n.to_string()), ("total", &total.to_string())]);
-    if let Said::Stopped { n, total: total @ 1.. } = said {
+    if let Said::Stopped { n, total: total @ 1.. } | Said::TooMany { n, total } = said {
         ui.label(egui::RichText::new(count(n, total)).color(ui.visuals().text_color()));
     }
     let v = ui.visuals();
@@ -383,13 +384,14 @@ fn says(ui: &mut egui::Ui, i18n: &I18n, said: Said) {
         Said::Count { n, total, .. } => (count(n, total), v.text_color()),
         Said::NoResults => (i18n.t(NONE), v.warn_fg_color),
         Said::Stopped { .. } => (i18n.t(STOPPED), v.text_color()),
+        Said::TooMany { .. } => (i18n.t_plain(TOO_MANY, &[]), v.text_color()),
         Said::NoText => (i18n.t(crate::pdf_select_view::NO_TEXT), v.text_color()),
         Said::OldEngine => (i18n.t(crate::pdf_select_view::OLD_ENGINE), v.text_color()),
     };
     let line = ui.text_style_height(&egui::TextStyle::Body);
     ui.horizontal_top(|ui| {
         ui.set_min_height(line);
-        if matches!(said, Said::NoText | Said::OldEngine | Said::Stopped { .. }) {
+        if matches!(said, Said::NoText | Said::OldEngine | Said::Stopped { .. } | Said::TooMany { .. }) {
             crate::theme::warning_icon(ui, line);
         }
         ui.add(egui::Label::new(egui::RichText::new(text).color(colour)).wrap());
