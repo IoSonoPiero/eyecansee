@@ -28,7 +28,7 @@ pub(super) fn answer(kind: &str, rest: &str, output: &mut impl BufRead) -> Resul
 
 fn line(output: &mut impl BufRead) -> Result<String, String> {
     let mut line = String::new();
-    match output.read_line(&mut line) {
+    match super::read_line(output, &mut line) {
         Ok(0) => Err("text answer cut short".into()),
         Err(e) => Err(e.to_string()),
         Ok(_) => Ok(line.trim_end_matches('\n').to_string()),
@@ -83,7 +83,8 @@ fn chars(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
 /// `text <n> <copy>` and, for each page, `<page> <bytes>` and that many bytes of UTF-8.
 fn text(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
     let (n, c) = rest.split_once(' ').ok_or_else(|| format!("bad text {rest:?}"))?;
-    let n: u32 = n.parse().map_err(|_| format!("bad text {rest:?}"))?;
+    // Not past `MAX_PAGES`: its lines are not read (C.1, audit 15/12).
+    let n: u32 = n.parse().ok().filter(|n| *n <= MAX_PAGES).ok_or_else(|| format!("bad text {rest:?}"))?;
     let mut pages = Vec::with_capacity(n.min(4096) as usize);
     for _ in 0..n {
         let l = line(output)?;
@@ -100,7 +101,7 @@ fn text(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
 /// `<first> <count>` and its boxes, four numbers each.
 fn found(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
     let [n, total] = numbers::<u32>(rest, 2)?[..] else { unreachable!("two numbers") };
-    if total > MAX_PAGES {
+    if total > MAX_PAGES || n > MAX_PAGES {
         return Err(format!("bad found {rest:?}"));
     }
     let mut pages = Vec::with_capacity(n.min(4096) as usize);

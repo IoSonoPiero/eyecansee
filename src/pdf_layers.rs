@@ -89,7 +89,7 @@ pub(crate) fn answer(rest: &str, output: &mut impl BufRead) -> Result<Layers, St
     let mut line = String::new();
     let mut next = |line: &mut String| {
         line.clear();
-        match output.read_line(line) {
+        match crate::pdf_engine::read_line(output, line) {
             Ok(0) => Err("layers answer cut short".to_string()),
             Err(e) => Err(e.to_string()),
             Ok(_) => Ok(()),

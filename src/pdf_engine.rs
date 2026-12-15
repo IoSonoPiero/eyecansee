@@ -14,7 +14,7 @@
 #![allow(dead_code, reason = "called by the grid and the viewer, still to come (#396)")]
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -58,6 +58,10 @@ pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// memory for the sizes of every page at once (`pdf::page_sizes`), and a page past it for a sum
 /// past the largest number (the next block of a search).
 const MAX_PAGES: u32 = 1 << 20;
+/// The longest line the engine says (C.1, audit 15/12): its longest are far shorter (a search's
+/// match with a box for each of its lines, the list of a group of layers, tens of KB). Past it the
+/// answer is wrong, not read on into the memory until the wait is over.
+const MAX_LINE: u64 = 1 << 20;
 /// A PDF that asks a password to be opened.
 const PASSWORD: &str = "pdf-error-password";
 /// The errors about the file itself: the engine is fine and stays open.
@@ -683,10 +687,20 @@ fn send(input: &mut ChildStdin, words: &str, path: &[u8]) -> std::io::Result<()>
     input.flush()
 }
 
+/// A line the engine says, added to `line`: at most `MAX_LINE` bytes, one longer is an error once
+/// that much is read (C.1, audit 15/12). As `BufRead::read_line`, 0 at the end.
+pub(crate) fn read_line(output: &mut impl BufRead, line: &mut String) -> std::io::Result<usize> {
+    let n = Read::take(&mut *output, MAX_LINE).read_line(line)?;
+    if n as u64 == MAX_LINE && !line.ends_with('\n') {
+        return Err(std::io::Error::other(format!("a line longer than {MAX_LINE} bytes")));
+    }
+    Ok(n)
+}
+
 /// Reads what the engine says and passes it on, until it ends or says something wrong.
 fn listen(mut output: impl BufRead, tx: &Sender<Said>) {
     let mut line = String::new();
-    let hello = output.read_line(&mut line).is_ok_and(|_| line.trim_end() == HELLO);
+    let hello = read_line(&mut output, &mut line).is_ok_and(|_| line.trim_end() == HELLO);
     let said = if hello { Said::Ready } else { Said::Gone(format!("not the PDF engine this EyeCanSee knows: {:?}", line.trim_end())) };
     if tx.send(said).is_err() || !hello {
         return;
@@ -703,7 +717,7 @@ fn listen(mut output: impl BufRead, tx: &Sender<Said>) {
 /// The next thing the engine says.
 fn next(output: &mut impl BufRead) -> Said {
     let mut line = String::new();
-    match output.read_line(&mut line) {
+    match read_line(output, &mut line) {
         Ok(0) => return Said::Gone("the engine ended".into()),
         Err(e) => return Said::Gone(e.to_string()),
         Ok(_) => {}
@@ -727,9 +741,10 @@ fn next(output: &mut impl BufRead) -> Said {
             }
             _ => Said::Gone(format!("bad image size {line:?}")),
         },
+        // Not past `MAX_PAGES`: its lines are not read (C.1, audit 15/12).
         "sizes" => match num() {
-            Some(n) => sizes(output, n),
-            None => Said::Gone(format!("bad answer {line:?}")),
+            Some(n @ 0..=MAX_PAGES) => sizes(output, n),
+            _ => Said::Gone(format!("bad answer {line:?}")),
         },
         "chars" | "text" | "found" => text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
         "layers" => crate::pdf_layers::answer(rest, output).map_or_else(Said::Gone, |l| Said::Answer(Answer::Layers(l))),
@@ -752,7 +767,7 @@ fn sizes(output: &mut impl BufRead, n: u32) -> Said {
     let mut line = String::new();
     for _ in 0..n {
         line.clear();
-        match output.read_line(&mut line) {
+        match read_line(output, &mut line) {
             Ok(0) => return Said::Gone("sizes cut short".into()),
             Err(e) => return Said::Gone(e.to_string()),
             Ok(_) => {}
