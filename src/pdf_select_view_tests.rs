@@ -89,8 +89,11 @@ fn select_and_copy_the_text_of_a_pdf() {
     assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPIED)));
     let menu: Vec<String> = h.app.pdf_menu_items().into_iter().flatten().map(|(label, _, _)| label).collect();
     assert_eq!(menu, [h.app.i18n.t(COPY_TEXT), h.app.i18n.t(SELECT_ALL)]);
+    // G15.2 (audit 15/12): the Keys list says it under "Now", only while text is selected.
+    assert!(h.app.now_keys(&h.ctx).contains(&"hint-pdf-selected"), "Esc on the selection not under Now");
     h.key(Key::Escape);
     assert!(selected(&h.app, &a).is_none() && h.app.viewing == Some(0), "Esc: the selection away, the viewer open");
+    assert!(!h.app.now_keys(&h.ctx).contains(&"hint-pdf-selected"), "Esc on the selection under Now without one");
     assert_eq!(h.app.pdf_menu_items().len(), 1, "Copy the text without a selection");
 
     // "inter-" and "national": one word, the viewer stays.

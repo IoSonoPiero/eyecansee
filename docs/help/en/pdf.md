@@ -24,7 +24,7 @@ Double-click a PDF, or select it and press **Enter**. It opens with its pages as
 | **Ctrl + Home**, **Ctrl + End** | First, last file |
 | F9 | Show or hide the page thumbnails |
 | F11 | Full screen |
-| Esc | Back to the grid |
+| Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee when **The window's ✕ goes back to the grid** is off in the [Options](options.md) |
 | Double click outside the text | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 
 On a PDF the mouse wheel always scrolls the pages, also when the [Options](options.md) set it to show the next image; **Ctrl** and the wheel zoom.

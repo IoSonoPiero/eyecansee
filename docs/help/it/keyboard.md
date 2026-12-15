@@ -209,7 +209,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Ctrl + P** | Stampa (vedi [Stampare](print.md)) |
 | F9 | Mostra o nasconde le miniature delle pagine (PDF di più pagine) |
 | **Ctrl + L** | Riquadro dei livelli (PDF con livelli) |
-| Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
+| Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia |
 
 ## Nel carosello

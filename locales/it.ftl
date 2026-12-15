@@ -1419,6 +1419,7 @@ hint-options-open = Esc: chiude le Opzioni
 hint-asking = Invio: risponde alla finestra aperta | Esc: la chiude
 hint-address = Tab: scrive la cartella proposta in grigio | Esc: toglie la proposta
 hint-pdf-find = Invio, Maiusc + Invio: risultato successivo, precedente | Esc: chiude la ricerca
+hint-pdf-selected = Esc: toglie la selezione del testo
 hint-print-wait = Esc: annulla la stampa
 keys-double-grid = torna alla griglia
 keys-double-full = entra ed esce dallo schermo intero

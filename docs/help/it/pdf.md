@@ -24,7 +24,7 @@ Fai doppio clic su un PDF, oppure selezionalo e premi **Invio**. Si apre con le 
 | **Ctrl + Inizio**, **Ctrl + Fine** | Primo, ultimo file |
 | F9 | Mostra o nasconde le miniature delle pagine |
 | F11 | Schermo intero |
-| Esc | Torna alla griglia |
+| Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee quando **La ✕ della finestra torna alla griglia** è spenta nelle [Opzioni](options.md) |
 | Doppio clic fuori dal testo | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 
 Su un PDF la rotellina scorre sempre le pagine, anche quando nelle [Opzioni](options.md) mostra l'immagine successiva; **Ctrl** e la rotellina ingrandiscono.

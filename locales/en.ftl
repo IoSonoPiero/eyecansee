@@ -1406,6 +1406,7 @@ hint-options-open = Esc: close the Options
 hint-asking = Enter: answer the open window | Esc: close it
 hint-address = Tab: write the folder proposed in grey | Esc: take the proposal away
 hint-pdf-find = Enter, Shift + Enter: next, previous result | Esc: close the search
+hint-pdf-selected = Esc: deselect the text
 hint-print-wait = Esc: cancel printing
 keys-double-grid = back to the grid
 keys-double-full = enter and leave full screen

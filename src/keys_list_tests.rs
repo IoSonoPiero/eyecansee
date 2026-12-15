@@ -567,7 +567,7 @@ fn double_click_in_the_key_lists() {
 /// (the grid's, the viewer's, the editor's and the duplicates', `group_title`) and those of
 /// "Now". None since #331 of 10/12.
 fn screen_lists() -> Vec<&'static str> {
-    let now = ["hint-address", "hint-pdf-find", "hint-print-wait", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
+    let now = ["hint-address", "hint-pdf-find", "hint-pdf-selected", "hint-print-wait", "hint-jobs", "hint-phone-left", "hint-help-open", "hint-options-open", "hint-asking"];
     let ids = include_str!("../locales/en.ftl").lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id);
     // The lists with Ctrl + P (#385) are texts of the lists above, not lists of their own.
     let grouped = |id: &str| super::group_title(id).is_some() || id.starts_with("hint-grid-");
