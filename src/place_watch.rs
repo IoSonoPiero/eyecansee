@@ -106,10 +106,12 @@ impl Ticket {
     }
 
     /// `end` of a check of the place's folder (`App::watch_place`): an error that says it is out
-    /// of reach, after one before, and the place is lost.
-    fn end_check(self, error: Option<&Error>) {
+    /// of reach, after one before (`doubted`, as when the check started: the check's own request,
+    /// `Store::check_dir`, is watched too, and its error is no error before; audit 15/12 T15.3),
+    /// and the place is lost.
+    fn end_check(self, doubted: bool, error: Option<&Error>) {
         let place = self.place.clone();
-        let doubted = with(|p| p.get(&place).is_some_and(|p| p.doubt && p.waiting.contains_key(&self.id)));
+        let doubted = doubted && with(|p| p.get(&place).is_some_and(|p| p.waiting.contains_key(&self.id)));
         self.end(error);
         with(|p| {
             if let Some(p) = p.get_mut(&place).filter(|p| p.doubt) {
@@ -359,11 +361,17 @@ pub(crate) fn hold(place: &Path, how: Held) -> impl Drop {
 async fn held(place: Option<&str>) -> Option<Error> {
     let how = |p: &str| HELD.lock().unwrap().iter().find(|(h, _)| h == p).map(|(_, how)| *how);
     let place = place?;
-    if how(place) == Some(Held::Failing) {
-        return Some(("error-detail", "Input/output error (os error 5)".into()));
-    }
-    if how(place) == Some(Held::Disconnected) {
-        return Some((crate::mtp::DISCONNECTED, "HRESULT 0x802a0002: shut down".into()));
+    let failed: Option<Error> = match how(place) {
+        Some(Held::Failing) => Some(("error-detail", "Input/output error (os error 5)".into())),
+        Some(Held::Disconnected) => Some((crate::mtp::DISCONNECTED, "HRESULT 0x802a0002: shut down".into())),
+        _ => None,
+    };
+    if let Some(e) = failed {
+        // Through a request of its own, as a real one that fails (audit 15/12 T15.3).
+        if let Some(t) = start(Some(place.to_string())) {
+            t.end(Some(&e));
+        }
+        return Some(e);
     }
     if how(place) == Some(Held::Silent) {
         let _ticket = start(Some(place.to_string()));
@@ -431,18 +439,12 @@ impl App {
             State::Check => {
                 let Some(loader) = &self.loader else { return };
                 let (op, dir, repaint) = (loader.store(), self.dir.clone(), ctx.clone());
+                let doubted = with(|p| p.get(&place).is_some_and(|p| p.doubt));
                 let ticket = start(Some(place));
                 loader.spawn(async move {
-                    #[cfg(test)]
-                    let held = held(op.place(&dir).as_deref()).await;
-                    #[cfg(not(test))]
-                    let held = None;
-                    let r = match held {
-                        Some(e) => Err(e),
-                        None => op.check_dir(&dir).await,
-                    };
+                    let r = op.check_dir(&dir).await;
                     if let Some(t) = ticket {
-                        t.end_check(r.as_ref().err());
+                        t.end_check(doubted, r.as_ref().err());
                     }
                     repaint.request_repaint();
                 });
@@ -601,7 +603,7 @@ pub(crate) mod tests {
         let eio: Error = ("error-detail", if cfg!(windows) { "(os error 53)" } else { "Input/output error (os error 5)" }.into());
         start(Some(p.clone())).unwrap().end(Some(&eio));
         assert_eq!(state(&p, Instant::now()), State::Check);
-        start(Some(p.clone())).unwrap().end_check(Some(&eio));
+        start(Some(p.clone())).unwrap().end_check(true, Some(&eio));
         assert_eq!(state(&p, Instant::now()), State::Lost);
         forget(&p);
     }
@@ -620,7 +622,7 @@ pub(crate) mod tests {
             assert!(matches!(state(&plain, Instant::now()), State::Fine(_)), "{id}: a phone reconnecting doubted");
             start(Some(anew.clone())).unwrap().end(Some(&none));
             assert_eq!(state(&anew, Instant::now()), State::Check, "{id}: the phone opened anew not doubted");
-            start(Some(anew.clone())).unwrap().end_check(Some(&none));
+            start(Some(anew.clone())).unwrap().end_check(true, Some(&none));
             assert_eq!(state(&anew, Instant::now()), State::Lost, "{id}");
             forget(&anew);
             renewed(anew.clone());
@@ -637,7 +639,7 @@ pub(crate) mod tests {
         assert!(matches!(state(&p, Instant::now()), State::Fine(_)));
         let eio: Error = ("error-detail", "Input/output error (os error 5)".into());
         start(Some(p.clone())).unwrap().end(Some(&eio));
-        start(Some(p.clone())).unwrap().end_check(None);
+        start(Some(p.clone())).unwrap().end_check(true, None);
         assert!(matches!(state(&p, Instant::now()), State::Fine(_)), "a check answered keeps the place");
         forget(&p);
     }
@@ -819,7 +821,7 @@ pub(crate) mod tests {
         forget(&p);
         start(Some(p.clone())).unwrap().end(None);
         old.end(Some(&eio));
-        old_check.end_check(Some(&eio));
+        old_check.end_check(true, Some(&eio));
         assert!(matches!(state(&p, Instant::now()), State::Fine(_)), "lost by an answer of before");
         forget(&p);
     }
@@ -837,6 +839,42 @@ pub(crate) mod tests {
     /// How many requests to `place` are waiting.
     fn waiting(place: &str) -> usize {
         with(|p| p.get(place).map_or(0, |p| p.waiting.len()))
+    }
+
+    /// Audit 15/12 T15.3: a check of the folder (`watch_place`) failing once with an error that says
+    /// out of reach only makes the place doubted, the check after it decides («after one before»).
+    /// It was lost at once: the check is a request around another (`Store::check_dir` is watched),
+    /// and the error of the inner one was taken for one before it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn one_failed_check_does_not_lose_the_place() {
+        if crate::audit_family_1::own_folder("place_watch::tests::one_failed_check_does_not_lose_the_place") {
+            return;
+        }
+        let (mut h, dir) = on_share("one-check", &["a.png"]);
+        let place = h.app.place_of(&h.app.dir).expect("not a place");
+        let wait = crate::test_wait::Wait::new();
+        while waiting(&place) > 0 {
+            wait.check(|| format!("requests of the share still under way: {}", describe(&place, Instant::now())));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let held = hold(&dir, Held::Failing);
+        with(|m| m.get_mut(&place).expect("never asked").answered -= CHECK_EVERY);
+        h.frame(Vec::new());
+        let wait = crate::test_wait::Wait::new();
+        while waiting(&place) > 0 || !with(|m| m.get(&place).is_some_and(|p| p.doubt)) {
+            wait.check(|| format!("the check not ended with its error: {}", describe(&place, Instant::now())));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(held);
+        let wait = crate::test_wait::Wait::new();
+        while !at_home(&h.app) && with(|m| m.get(&place).is_some_and(|p| p.doubt)) {
+            wait.check(|| format!("the check after it not ended: {}", describe(&place, Instant::now())));
+            h.frame(Vec::new());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!at_home(&h.app) && h.app.error.is_none(), "one failed check lost the place: {:?}", h.app.error);
+        assert!(with(|m| m.get(&place).is_some_and(|p| !p.doubt)), "the check after it did not clear the doubt: {}", describe(&place, Instant::now()));
     }
 
     /// Piero (11/12 evening): EyeCanSee back in front, the share shown (a NAS, a server) is checked
@@ -932,4 +970,5 @@ pub(crate) mod tests {
         assert_eq!(gvfs_top(p), Some(PathBuf::from("/run/user/1000/gvfs/smb-share:server=nas,share=media")));
         assert_eq!(gvfs_top(Path::new("/home/me/Pictures")), None);
     }
+
 }
