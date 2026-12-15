@@ -71,22 +71,42 @@ pub(crate) fn downloaded() -> Option<PathBuf> {
 }
 
 static SYSTEM: OnceLock<Option<System>> = OnceLock::new();
-static LOOKING: AtomicBool = AtomicBool::new(false);
+static LOOKUP: Lookup = Lookup::new();
 
 /// Whether `system` is known, so `program`, `copier` and `status` answer at once: the window
 /// asks this first, and while it is not, `system` runs in the background and `done` is called
 /// once it is (#398).
 pub(crate) fn system_known(done: impl FnOnce() + Send + 'static) -> bool {
-    if SYSTEM.get().is_some() {
-        return true;
+    LOOKUP.known(|| SYSTEM.get().is_some(), || _ = system(), Box::new(done))
+}
+
+/// What is called once a lookup is done.
+type Done = Box<dyn FnOnce() + Send>;
+
+/// A lookup made once, in the background, and who waits for it.
+struct Lookup {
+    looking: AtomicBool,
+}
+
+impl Lookup {
+    const fn new() -> Self {
+        Lookup { looking: AtomicBool::new(false) }
     }
-    if !LOOKING.swap(true, Ordering::Relaxed) {
-        crate::logging::spawn_named("ffmpeg-system", move || {
-            system();
-            done();
-        });
+
+    /// Whether the lookup is done (`is_done`); if not, `look` runs in the background the first
+    /// time, and `done` is called once it has.
+    fn known(&'static self, is_done: impl Fn() -> bool, look: impl FnOnce() + Send + 'static, done: Done) -> bool {
+        if is_done() {
+            return true;
+        }
+        if !self.looking.swap(true, Ordering::Relaxed) {
+            crate::logging::spawn_named("ffmpeg-system", move || {
+                look();
+                done();
+            });
+        }
+        false
     }
-    false
 }
 
 /// `system_known`, without starting the lookup: for `App::ffmpeg_missing`, which has no window to
