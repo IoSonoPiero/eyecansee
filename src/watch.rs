@@ -469,12 +469,12 @@ impl App {
     /// without a message (Piero, 9/12).
     pub(crate) fn notice_gone(&mut self, ctx: &egui::Context) {
         // The note goes away by itself a while after the message is closed.
-        if let Some(until) = self.note_until {
+        if let Some(until) = self.status.note_until {
             let now = ctx.input(|i| i.time);
             if self.notice.is_some() {
-                self.note_until = Some(now + NOTE_SECS);
+                self.status.note_until = Some(now + NOTE_SECS);
             } else if now >= until {
-                (self.status_note, self.note_until) = (None, None);
+                (self.status.status_note, self.status.note_until) = (None, None);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
             }
@@ -512,8 +512,8 @@ impl App {
     /// while, and in a message to close.
     pub(crate) fn tell_removed(&mut self, ctx: &egui::Context, path: &str) {
         let (line, text) = removed_texts(&self.i18n, path);
-        self.status_note = Some(line);
-        self.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);
+        self.status.status_note = Some(line);
+        self.status.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);
         self.tell("file-removed-title", text);
     }
 
@@ -1132,7 +1132,7 @@ mod tests {
         crate::source::mark_gone(h.app.files()[0].path.clone());
         h.until(read_again, "the folder read again");
         assert_eq!((h.app.files().len(), h.app.viewing), (2, Some(0)), "the grid or the viewer changed");
-        assert!(h.app.notice.is_none() && h.app.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+        assert!(h.app.notice.is_none() && h.app.status.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
         std::fs::rename(&away, &dir).unwrap();
     }
 
@@ -1152,7 +1152,7 @@ mod tests {
         crate::source::mark_gone(h.app.files()[0].path.clone());
         h.until(read_again, "the folder read again");
         assert_eq!((h.app.files().len(), h.app.viewing), (1, Some(0)), "the file gone still in the grid, or the viewer closed");
-        assert!(h.app.notice.is_none() && h.app.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+        assert!(h.app.notice.is_none() && h.app.status.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
     }
 
     /// The turn of the timed reading come, keeping what it knows (`due` starts it anew).

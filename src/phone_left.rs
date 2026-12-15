@@ -196,7 +196,7 @@ mod tests {
         h.frame(Vec::new());
         let files: Vec<_> = h.app.files().iter().map(|f| f.path.clone()).collect();
         assert!(!files.contains(&gone) && files.len() == 1, "{files:?}");
-        assert_eq!(h.app.status_note, None, "the status bar says what the box says");
+        assert_eq!(h.app.status.status_note, None, "the status bar says what the box says");
         let told = |h: &Harness| h.app.phone_left_box.as_ref().map(|b| b.said.clone());
         assert_eq!(told(&h), Some(vec![Tidied::Removed(gone.clone())]), "the box of the copy removed");
         h.frame(Vec::new());
@@ -204,11 +204,11 @@ mod tests {
         // On GNOME the same first listing of the phone says it was taken from the file manager:
         // it stays as it is, the copy said in the box only.
         let taken = h.app.i18n.t("status-taken-from-gvfs");
-        h.app.status_note = Some(taken.clone());
-        h.app.note_until = Some(h.ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        h.app.status.status_note = Some(taken.clone());
+        h.app.status.note_until = Some(h.ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
         h.app.tx.send(Msg::PhoneLeft(vec![Tidied::Removed(gone.clone())])).unwrap();
         h.frame(Vec::new());
-        assert_eq!(h.app.status_note, Some(taken), "the note of the phone opened changed");
+        assert_eq!(h.app.status.status_note, Some(taken), "the note of the phone opened changed");
         assert_eq!(told(&h), Some(vec![Tidied::Removed(gone)]), "the same copy said once");
         h.app.phone_left_box.as_mut().unwrap().until = h.ctx.input(|i| i.time) - 1.0;
         h.frame(Vec::new());

@@ -717,7 +717,7 @@ pub(crate) mod tests {
         let within = crate::test_wait::limit((GIVE_UP + CHECK_EVERY).as_secs() + 2);
         assert!(from.elapsed() < within, "home after {:?}", from.elapsed());
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
-        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
     }
 
     /// Defect A with gvfs' error (os error 5, after its 40 s): the timed reading failing kept the
@@ -737,7 +737,7 @@ pub(crate) mod tests {
         // gvfs' 40 s (audit 15/12 TW15).
         assert!(from.elapsed() < crate::test_wait::limit(5), "home after {:?}", from.elapsed());
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
-        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status_note, h.app.error);
+        assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
     }
 
     /// A subfolder of the share entered from the share itself, no answer: the folder above is of

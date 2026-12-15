@@ -141,7 +141,7 @@ impl App {
                 self.network_folders.loud.clear();
                 self.network_folders.waiting = None;
                 self.error = None;
-                self.status_note = None;
+                self.status.status_note = None;
                 self.set_dir(s.dir);
                 self.start = s.start;
                 if s.home && let Some(loader) = &self.loader {

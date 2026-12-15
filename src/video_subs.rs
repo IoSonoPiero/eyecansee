@@ -104,25 +104,25 @@ impl App {
     /// in the grid's bar, over other videos and folders): for `NOTE_SECS` from `now`, as the other
     /// passing notes, and gone sooner once the viewer leaves the video (`video_note_left`).
     pub(crate) fn say_of_video(&mut self, path: &str, now: f64, note: String) {
-        self.status_note = Some(note.clone());
-        self.note_until = Some(now + crate::watch::NOTE_SECS);
-        self.video_note = Some((path.to_string(), note));
+        self.status.status_note = Some(note.clone());
+        self.status.note_until = Some(now + crate::watch::NOTE_SECS);
+        self.status.video_note = Some((path.to_string(), note));
     }
 
     /// Each frame: the note of a video (`say_of_video`, `frames_back`) goes once the viewer no
     /// longer shows that video (back to the grid, another file, another folder, the slideshow).
     /// A note said since by something else is not the video's: it stays, with its own time.
     pub(crate) fn video_note_left(&mut self) {
-        let Some((path, note)) = &self.video_note else { return };
-        let ours = self.status_note.as_ref() == Some(note);
+        let Some((path, note)) = &self.status.video_note else { return };
+        let ours = self.status.status_note.as_ref() == Some(note);
         let shown = self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| f.path == *path);
         if ours && shown {
             return;
         }
         if ours {
-            (self.status_note, self.note_until) = (None, None);
+            (self.status.status_note, self.status.note_until) = (None, None);
         }
-        self.video_note = None;
+        self.status.video_note = None;
     }
 
     /// The audio track `id` (the bar's menu), its language remembered for the next videos.
@@ -211,20 +211,20 @@ mod tests {
         };
         let now = say(&mut h);
         h.frame(Vec::new());
-        assert_eq!(h.app.status_note.as_deref(), Some(said.as_str()), "said while the video is shown");
-        assert!(h.app.note_until.is_some_and(|until| until <= now + crate::watch::NOTE_SECS), "not a passing note: {:?}", h.app.note_until);
+        assert_eq!(h.app.status.status_note.as_deref(), Some(said.as_str()), "said while the video is shown");
+        assert!(h.app.status.note_until.is_some_and(|until| until <= now + crate::watch::NOTE_SECS), "not a passing note: {:?}", h.app.status.note_until);
         h.app.close_viewer();
         h.frame(Vec::new());
-        assert_eq!((h.app.status_note.as_deref(), h.app.note_until), (None, None), "the note stayed in the grid");
+        assert_eq!((h.app.status.status_note.as_deref(), h.app.status.note_until), (None, None), "the note stayed in the grid");
         say(&mut h);
         h.app.viewing = Some(1);
         h.frame(Vec::new());
-        assert_eq!(h.app.status_note, None, "the note stayed on another file");
+        assert_eq!(h.app.status.status_note, None, "the note stayed on another file");
         say(&mut h);
-        h.app.status_note = Some("another note".into());
+        h.app.status.status_note = Some("another note".into());
         h.app.close_viewer();
         h.frame(Vec::new());
-        assert_eq!(h.app.status_note.as_deref(), Some("another note"), "a note not the video's taken away");
+        assert_eq!(h.app.status.status_note.as_deref(), Some("another note"), "a note not the video's taken away");
     }
 
     /// SV with a real video (libmpv and ffmpeg, skipped without): V says the subtitles in the
@@ -261,13 +261,13 @@ mod tests {
         h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| !p.tracks().is_empty()), "the tracks of the video read");
         h.key(eframe::egui::Key::V);
         let said = [h.app.i18n.t_args("video-subtitles-said", &[("track", &h.app.i18n.t("lang-en"))]), h.app.i18n.t("video-subtitles-said-off")];
-        assert!(h.app.status_note.as_ref().is_some_and(|n| said.contains(n)), "V not said: {:?}", h.app.status_note);
+        assert!(h.app.status.status_note.as_ref().is_some_and(|n| said.contains(n)), "V not said: {:?}", h.app.status.status_note);
         let now = h.ctx.input(|i| i.time);
-        assert!(h.app.note_until.is_some_and(|until| until <= now + crate::watch::NOTE_SECS), "not a passing note: {:?}", h.app.note_until);
+        assert!(h.app.status.note_until.is_some_and(|until| until <= now + crate::watch::NOTE_SECS), "not a passing note: {:?}", h.app.status.note_until);
         h.key(enter());
         h.frame(Vec::new());
         assert!(h.app.viewing.is_none(), "Enter did not go back to the grid");
-        assert_eq!(h.app.status_note, None, "the note of the subtitles stayed in the grid");
+        assert_eq!(h.app.status.status_note, None, "the note of the subtitles stayed in the grid");
     }
 
     #[test]

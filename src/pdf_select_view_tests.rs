@@ -86,7 +86,7 @@ fn select_and_copy_the_text_of_a_pdf() {
     copy(&mut h);
     assert_eq!(h.copied.as_deref(), Some("Page 1 of a fake"));
     assert!(h.app.clip.is_none(), "the file copied as well");
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPIED)));
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t(COPIED)));
     let menu: Vec<String> = h.app.pdf_menu_items().into_iter().flatten().map(|(label, _, _)| label).collect();
     assert_eq!(menu, [h.app.i18n.t(COPY_TEXT), h.app.i18n.t(SELECT_ALL)]);
     // G15.2 (audit 15/12): the Keys list says it under "Now", only while text is selected.
@@ -173,7 +173,7 @@ fn ctrl_c_on_a_pdf_without_a_selection_does_nothing() {
     assert_eq!(keys_of(&h.app, "menu-copy-file"), Some(String::new()), "Copy file on the image");
     copy(&mut h);
     let copied = h.app.i18n.t("status-image-copied");
-    h.until(|app| app.status_note.as_deref() == Some(copied.as_str()), "the image copied");
+    h.until(|app| app.status.status_note.as_deref() == Some(copied.as_str()), "the image copied");
     assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [a.clone()] && c.cut), "Ctrl+C on the image changed the cut");
 }
 
@@ -200,12 +200,12 @@ fn a_pdf_without_text_says_so() {
     let page = h.app.pdf.docs[&a].on_screen[0].1;
     drag(&mut h, page.center(), page.center() + egui::vec2(0.0, -120.0));
     assert!(h.app.pdf.docs[&a].select.is_empty());
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t(OLD_ENGINE)));
-    h.app.status_note = None;
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t(OLD_ENGINE)));
+    h.app.status.status_note = None;
     drag(&mut h, page.center(), page.center() + egui::vec2(0.0, -120.0));
-    assert_eq!(h.app.status_note, None, "said once");
+    assert_eq!(h.app.status.status_note, None, "said once");
     h.key_with(Key::A, Modifiers::COMMAND);
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t(OLD_ENGINE)), "Ctrl+A");
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t(OLD_ENGINE)), "Ctrl+A");
     assert!(h.app.pdf_menu_items().is_empty());
 }
 
@@ -247,10 +247,10 @@ fn select_and_copy_with_the_engine_live() {
         copy(&mut h);
         if allowed {
             assert_eq!(h.copied.as_deref(), Some("internazionale"));
-            assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPIED)));
+            assert_eq!(h.app.status.status_note, Some(h.app.i18n.t(COPIED)));
         } else {
             assert_eq!(h.copied, None, "copied, forbidden by the author");
-            assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPY_DENIED)));
+            assert_eq!(h.app.status.status_note, Some(h.app.i18n.t(COPY_DENIED)));
             assert!(h.app.clip.is_none(), "the file copied instead");
         }
         h.app.close_viewer();
@@ -321,15 +321,15 @@ fn ctrl_c_after_selecting_with_the_search_open() {
             }
             assert_eq!(selected(&h.app, &p).as_deref(), Some(wanted));
             assert!(h.app.pdf_find_open(), "the box closed by selecting");
-            h.app.status_note = None;
+            h.app.status.status_note = None;
             copy(&mut h);
             assert!(h.app.clip.is_none(), "the file copied");
             if allowed {
                 assert_eq!(h.copied.as_deref(), Some(wanted), "Ctrl+C after selecting, the box open");
-                assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPIED)));
+                assert_eq!(h.app.status.status_note, Some(h.app.i18n.t(COPIED)));
             } else {
                 assert_eq!(h.copied, None, "copied, forbidden by the author");
-                assert_eq!(h.app.status_note, Some(h.app.i18n.t(COPY_DENIED)), "Ctrl+C said nothing");
+                assert_eq!(h.app.status.status_note, Some(h.app.i18n.t(COPY_DENIED)), "Ctrl+C said nothing");
             }
             assert!(!focused(&h), "the box kept the keyboard after the selection");
         }
@@ -391,14 +391,14 @@ fn text_copied_goes_after_two_seconds() {
         h.clock = Some(start);
         copy(&mut h);
         let wanted = Some(h.app.i18n.t(note));
-        assert_eq!(h.app.status_note, wanted);
+        assert_eq!(h.app.status.status_note, wanted);
         let mut times = vec![0.1, 1.9, 2.1, secs - 0.1, secs + 0.1];
         times.sort_by(f64::total_cmp);
         times.dedup();
         for after in times {
             h.clock = Some(start + after);
             h.frame(Vec::new());
-            assert_eq!(h.app.status_note == wanted, after < secs, "{note} after {after} s");
+            assert_eq!(h.app.status.status_note == wanted, after < secs, "{note} after {after} s");
         }
         h.clock = None;
         h.app.close_viewer();

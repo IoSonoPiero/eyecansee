@@ -94,8 +94,8 @@ impl App {
         match self.undo_files_off() {
             Some(why) => {
                 // One line: the status bar keeps its height.
-                self.status_note = Some(crate::save_dialogs::plain(&why).replace('\n', " "));
-                self.note_until = Some(ctx.input(|i| i.time) + 6.0);
+                self.status.status_note = Some(crate::save_dialogs::plain(&why).replace('\n', " "));
+                self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
             }
             None => self.undo_files(ctx),
         }
@@ -212,8 +212,8 @@ impl App {
         let dir = crate::navigation::shown(&rec.from_base, &rec.entries.first().map(|e| crate::source::parent(&e.from_path)).unwrap_or_default());
         let intro = undone_text(&self.i18n, rec.cut, report.done, &dir);
         if report.left.is_empty() && report.rest.is_empty() {
-            self.status_note = Some(crate::save_dialogs::plain(&intro));
-            self.note_until = Some(ctx.input(|i| i.time) + 6.0);
+            self.status.status_note = Some(crate::save_dialogs::plain(&intro));
+            self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
             return;
         }
         let n = Notice { job: true, ..undone_notice(&self.i18n, rec.cut, &intro, report) };
@@ -312,13 +312,13 @@ mod tests {
         assert!(dir.join("dest/a.png").exists() && !dir.join("a.png").exists());
         assert!(matches!(h.app.files_undo.last, Last::Local(_)));
         h.key_with(Key::Z, Modifiers::COMMAND);
-        h.until(|app| !app.undoing_files() && app.status_note.is_some(), "the undo done");
+        h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
         assert!(dir.join("a.png").exists() && !dir.join("dest/a.png").exists());
         let said = plain(&undone_text(&h.app.i18n, true, 1, &crate::navigation::shown(&h.app.base, &here)));
-        assert_eq!(h.app.status_note.as_deref(), Some(said.as_str()));
+        assert_eq!(h.app.status.status_note.as_deref(), Some(said.as_str()));
         assert!(said.contains(&*dir.to_string_lossy()), "{said}");
         h.key_with(Key::Z, Modifiers::COMMAND);
-        assert_eq!(h.app.status_note, Some(h.app.i18n.t("off-undo-nothing")));
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("off-undo-nothing")));
         h.until(|app| app.files().len() == 2, "the file back in the grid");
     }
 
@@ -347,7 +347,7 @@ mod tests {
         assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)), "undone behind a message");
         h.app.notice = None;
         h.key_with(Key::Z, Modifiers::COMMAND);
-        h.until(|app| !app.undoing_files() && app.status_note.is_some(), "the undo done");
+        h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
         assert!(!dir.join("dest/a.png").exists() && dir.join("a.png").exists());
         let data = std::path::PathBuf::from(std::env::var("XDG_DATA_HOME").unwrap());
         assert!(data.join("Trash/files/a.png").exists(), "the copy in the trash of the run");
@@ -385,9 +385,9 @@ mod tests {
             assert_eq!(dir.join("a.png").exists(), !cut);
             let kept = |name: &str| std::fs::read(trash.join(name)).ok();
             assert_eq!(kept("a.png").as_deref(), Some(&b"there before"[..]), "the file replaced in the trash of the run");
-            h.app.status_note = None;
+            h.app.status.status_note = None;
             h.key_with(Key::Z, Modifiers::COMMAND);
-            h.until(|app| !app.undoing_files() && app.status_note.is_some(), "the undo done");
+            h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
             assert_eq!(std::fs::read(dir.join("dest/a.png")).unwrap(), b"there before", "cut {cut}: back at its place");
             assert_eq!(std::fs::read(dir.join("a.png")).unwrap(), png);
             assert!(std::fs::read_dir(&trash).unwrap().flatten().all(|e| std::fs::read(e.path()).unwrap() != b"there before"), "still in the trash");
@@ -418,7 +418,7 @@ mod tests {
         assert!(dir.join("f4-held/a.png").exists() && !dir.join("a.png").exists());
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert!(!h.app.undoing_files(), "undone before the undo was made");
-        assert_eq!(h.app.status_note, Some(plain(&h.app.i18n.t("off-undo-busy"))));
+        assert_eq!(h.app.status.status_note, Some(plain(&h.app.i18n.t("off-undo-busy"))));
         gate.notify_one();
         crate::file_undo::HOLD.lock().unwrap().retain(|(k, _)| k != "f4-held/");
         h.until(|app| app.undo_files_off().is_none(), "the undo made");

@@ -247,8 +247,8 @@ impl App {
             ask_to_rewrite(ctx, clip.text, String::new());
         }
         let cut = if clip.cut { "yes" } else { "no" };
-        self.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
-        self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        self.status.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
+        self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
     }
 
     /// Esc in the grid, after the box of the letters and the filter (`name_keys`) left it: the

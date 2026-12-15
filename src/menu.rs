@@ -376,7 +376,7 @@ impl App {
                 ui.label(crate::theme::alert(self.i18n.t_args("status-saving-n", &[("n", &self.saving.len().to_string())])));
                 ui.separator();
             }
-            if let Some(note) = &self.status_note {
+            if let Some(note) = &self.status.status_note {
                 ui.label(crate::theme::alert(note.clone()));
                 ui.separator();
             }

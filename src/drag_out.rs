@@ -254,8 +254,8 @@ impl App {
             if !d.told {
                 d.told = true;
                 log!("drag out: not on this computer, nothing handed over");
-                self.status_note = Some(crate::save_dialogs::plain(&self.i18n.t("drag-out-local")));
-                self.note_until = Some(now + NOTE_SECS);
+                self.status.status_note = Some(crate::save_dialogs::plain(&self.i18n.t("drag-out-local")));
+                self.status.note_until = Some(now + NOTE_SECS);
             }
             return Out::Refused;
         };
@@ -497,7 +497,7 @@ mod tests {
         // No drag of the system.
         drag_to(&mut h, c[0].center(), c[0].center() + vec2(40.0, 40.0));
         h.frame(vec![Event::PointerMoved(pos2(1300.0, 300.0))]);
-        assert!(h.app.drag.now.is_some() && h.app.status_note.is_none(), "outside the window without a drag of the system");
+        assert!(h.app.drag.now.is_some() && h.app.status.status_note.is_none(), "outside the window without a drag of the system");
         h.frame(vec![Event::PointerButton { pos: pos2(1300.0, 300.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
         assert!(h.app.drag.now.is_none());
         // With one.
@@ -506,7 +506,7 @@ mod tests {
         drag_to(&mut h, c[0].center(), c[0].center() + vec2(40.0, 40.0));
         h.frame(vec![Event::PointerMoved(pos2(1300.0, 300.0))]);
         let said = crate::save_dialogs::plain(&h.app.i18n.t("drag-out-local"));
-        assert_eq!(h.app.status_note.as_deref(), Some(said.as_str()));
+        assert_eq!(h.app.status.status_note.as_deref(), Some(said.as_str()));
         assert!(h.app.drag.now.is_some(), "the drag inside ended");
         assert_eq!(h.app.drag.out_test.as_deref(), Some(&[][..]), "a server's file handed over");
         // Back inside, it goes on.

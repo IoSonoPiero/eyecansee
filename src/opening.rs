@@ -185,7 +185,7 @@ impl App {
         let ok = opened.is_ok();
         self.opened(ctx, &p.address, p.back, opened);
         if ok && let Some(note) = p.note {
-            self.status_note = note;
+            self.status.status_note = note;
         }
     }
 
@@ -219,7 +219,7 @@ impl App {
     pub(crate) fn note_after_open(&mut self, note: Option<String>) {
         match &mut self.opening {
             Some(p) => p.note = Some(note),
-            None => self.status_note = note,
+            None => self.status.status_note = note,
         }
     }
 

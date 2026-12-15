@@ -207,8 +207,8 @@ impl App {
             Ok(job) if job.to_read() => self.count_pages(ctx, job),
             Ok(job) => self.print_counted(ctx, job.counted()),
             Err(id) => {
-                self.status_note = Some(self.i18n.t(id));
-                self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+                self.status.status_note = Some(self.i18n.t(id));
+                self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
             }
         }
     }
@@ -222,8 +222,8 @@ impl App {
         (self.print.running, self.print.waiting) = (true, Some(job.stop.clone()));
         // A PDF of a phone or a server is copied first: said until the print window, where
         // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
-        self.status_note = Some(self.i18n.t("status-print-counting"));
-        self.note_until = None;
+        self.status.status_note = Some(self.i18n.t("status-print-counting"));
+        self.status.note_until = None;
         let (tx, ctx, rt, stop) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone(), job.stop.clone());
         self.rt.spawn_blocking(move || {
             let msg = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| count(&rt, &store, job, &listed))) {
@@ -243,8 +243,8 @@ impl App {
             return;
         }
         (self.print.running, self.print.waiting) = (false, None);
-        if self.status_note.as_deref() == Some(self.i18n.t("status-print-counting").as_str()) {
-            self.status_note = None;
+        if self.status.status_note.as_deref() == Some(self.i18n.t("status-print-counting").as_str()) {
+            self.status.status_note = None;
         }
         self.print_counted(ctx, job.counted());
     }
@@ -261,8 +261,8 @@ impl App {
                 _ => Some(self.i18n.t(no_engine_id())),
             };
             if note.is_some() {
-                self.status_note = note;
-                self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+                self.status.status_note = note;
+                self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
             }
             if !job.viewer {
                 self.error = self.not_printed(0, job.locked, false).or(self.error.take());
@@ -343,8 +343,8 @@ impl App {
     /// Windows, where each sheet goes to the printer as soon as it is made.
     pub(crate) fn on_print_preparing(&mut self, n: usize) {
         self.print.waiting = (!cfg!(windows)).then(|| self.print.stop.clone());
-        self.status_note = Some(self.i18n.t_args("status-preparing-print", &[("n", &n.to_string())]));
-        self.note_until = None;
+        self.status.status_note = Some(self.i18n.t_args("status-preparing-print", &[("n", &n.to_string())]));
+        self.status.note_until = None;
     }
 
     /// What the error bar says of the sheets not read, of the PDFs that ask a password and of
@@ -386,8 +386,8 @@ impl App {
                 self.error = self.not_printed(unreadable, locked, not_started).or(self.error.take());
             }
         }
-        self.status_note = (!note.is_empty()).then(|| note.join(" "));
-        self.note_until = self.status_note.is_some().then(|| ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        self.status.status_note = (!note.is_empty()).then(|| note.join(" "));
+        self.status.note_until = self.status.status_note.is_some().then(|| ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
     }
 }
 
@@ -551,9 +551,9 @@ pub(crate) mod tests {
         let mut job = super::Job::new(vec!["x/b.pdf".into()], Default::default(), None, 0, 0);
         job.docs[0] = Some(Err(crate::pdf::ready().unwrap_err()));
         assert_eq!(crate::print::pdf_pages::sheets(job.docs[0].as_ref().unwrap(), true), Counted::NoEngine);
-        h.app.status_note = None;
+        h.app.status.status_note = None;
         h.app.print_counted(&ctx, job.counted());
-        assert_eq!(h.app.status_note.as_deref(), Some(why), "while counting");
+        assert_eq!(h.app.status.status_note.as_deref(), Some(why), "while counting");
         assert!(!h.app.print.running, "a print started");
         // With a PDF that asks a password in the same print: both said, each with its words, with
         // an image that prints and without.
@@ -565,14 +565,14 @@ pub(crate) mod tests {
             job.docs[1] = Some(Err(crate::pdf_password::LOCKED.to_string()));
             let job = job.counted();
             assert_eq!((job.parts.len(), job.no_engine, job.locked), (usize::from(image), 1, 1));
-            (h.app.status_note, h.app.error) = (None, None);
+            (h.app.status.status_note, h.app.error) = (None, None);
             if image {
                 h.app.keep_left_out(&job);
                 h.app.on_printed(&ctx, crate::print::Outcome::Printed { pages: 1, unreadable: 0 });
                 assert_eq!(h.app.error.take(), Some(format!("{locked}\n{why}")), "both, after the image");
             } else {
                 h.app.print_counted(&ctx, job);
-                assert_eq!((h.app.status_note.as_deref(), h.app.error.take()), (Some(why), Some(locked.clone())), "both, no sheet");
+                assert_eq!((h.app.status.status_note.as_deref(), h.app.error.take()), (Some(why), Some(locked.clone())), "both, no sheet");
                 assert!(!h.app.print.running && h.app.print.asking.is_none(), "a print started");
             }
         }
@@ -666,13 +666,13 @@ pub(crate) mod tests {
         let (ctx, preparing) = (h.ctx.clone(), h.app.i18n.t("status-print-counting"));
         h.app.ask_print(&ctx);
         assert!(h.app.print.running);
-        assert_eq!(h.app.status_note.as_ref(), Some(&preparing), "said while the pages are counted");
-        assert_eq!(h.app.note_until, None, "until the pages are counted");
+        assert_eq!(h.app.status.status_note.as_ref(), Some(&preparing), "said while the pages are counted");
+        assert_eq!(h.app.status.note_until, None, "until the pages are counted");
         // Ctrl + P again meanwhile.
         h.app.ask_print(&ctx);
         h.until(|a| a.print.asking.is_some(), "the pages counted");
         assert!(!h.app.print.running);
-        assert_ne!(h.app.status_note.as_ref(), Some(&preparing), "no more once counted");
+        assert_ne!(h.app.status.status_note.as_ref(), Some(&preparing), "no more once counted");
         assert_eq!(h.app.print.asking.as_ref().map(|j| j.parts.len()), Some(25));
         h.app.print.asking = None;
         // A second count would bring its question back.
@@ -708,7 +708,7 @@ pub(crate) mod tests {
         assert_eq!(h.app.print_off(), Some(denied.clone()));
         let ctx = h.ctx.clone();
         h.app.ask_print(&ctx);
-        assert_eq!(h.app.status_note, Some(denied), "Ctrl + P says why");
+        assert_eq!(h.app.status.status_note, Some(denied), "Ctrl + P says why");
         h.app.settings.pdf_print_rule = false;
         assert_eq!(h.app.print_off(), None, "printed with the rule off");
         assert_eq!(h.app.print_job().unwrap().counted().parts.len(), 2);
@@ -728,10 +728,10 @@ pub(crate) mod tests {
         h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| p.ends_with(".pdf")).collect();
         let job = count(&h);
         assert_eq!((job.parts.len(), job.denied), (0, 2));
-        h.app.status_note = None;
+        h.app.status.status_note = None;
         h.app.print_counted(&ctx, job);
         assert!(h.app.print.asking.is_none() && !h.app.print.running, "no print window");
-        assert_eq!(h.app.status_note, Some(h.app.i18n.t_args(super::text::SKIPPED_DENIED, &[("n", "2")])));
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t_args(super::text::SKIPPED_DENIED, &[("n", "2")])));
         h.app.settings.pdf_print_rule = false;
         assert_eq!(count(&h).parts.len(), 4, "printed with the rule off");
     }
