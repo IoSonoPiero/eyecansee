@@ -77,6 +77,22 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `magick_component_live` (src/component.rs): downloads the real component
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 
+## Every release, with the PDF engine of the published add-on
+
+The real engine through EyeCanSee's side (`Engine::start`, the protocol, on Windows the job and the console), on a PDF the test writes, with the engine of the add-on users download: `EYECANSEE_PDF_ENGINE=<components folder>/pdf-engine-<version>/eyecansee-pdf-engine` (`.exe` on Windows), the folder the test copy has downloaded. `cargo test` runs the same tests against a pretend engine (`examples/fake_pdf_engine.rs`) on Linux and Windows (audit 15/12 P.3).
+
+On Linux: `cargo test --release <name> -- --ignored --nocapture`.
+
+- `pdf_engine_live` (src/pdf_engine/tests.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
+- `pdf_engine_text_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
+- `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
+
+On Windows, in the session of the Windows test machine (not through SSH), with the test executable built there with `--no-default-features --features heif,magick,pdf,print`:
+
+- `pdf_engine_held_live` (src/pdf_engine/job_tests.rs): Windows: the PDF engine built from pdf-engine/, counting and drawing inside its job object (#396): EYECANSEE_PDF_ENGINE
+- `pdf_engine_without_a_console_live` (src/pdf_engine/job_tests.rs): Windows, in the session: the PDF engine starts with no console and no window, and answers as before (#396): EYECANSEE_PDF_ENGINE
+- `cancelled_in_the_queue_live` (src/print_win.rs): Windows: a print cancelled in the queue of the printer Microsoft Print to PDF, which must be installed (#385)
+
 ## By hand, when their part changes
 
 Measures (in `--release`), files of one's own or of the private collection, devices other than the test phone. The private collection is the developer's (`notes/test-files`): its tests are left out on purpose, and the public zips of the [`test-files` release](https://github.com/IoSonoPiero/eyecansee/releases/tag/test-files) hold other files.
@@ -100,7 +116,6 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `cad_convert_live` (src/cad_convert.rs): drawings of your own: EYECANSEE_CAD
 - `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `cad_size_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD_SIZE
-- `cancelled_in_the_queue_live` (src/print_win.rs): Windows: a print cancelled in the queue of the printer Microsoft Print to PDF, which must be installed (#385)
 - `copy_jobs_live` (src/audio_job.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
@@ -144,13 +159,8 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `eyecansee_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, in the session: EyeCanSee with a PDF, started where Windows lets its engine in no job, open for 25 s to see what it says (#396): EYECANSEE_EXE, EYECANSEE_TEST_PDF
-- `pdf_engine_held_live` (src/pdf_engine/job_tests.rs): Windows: the PDF engine built from pdf-engine/, counting and drawing inside its job object (#396): EYECANSEE_PDF_ENGINE
 - `pdf_engine_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, started by a program in no job object (a window of the session, not SSH): the PDF engine where Windows lets it in no job: it works with its own block on other programs, or is not used (#396): EYECANSEE_PDF_ENGINE
-- `pdf_engine_without_a_console_live` (src/pdf_engine/job_tests.rs): Windows, in the session: the PDF engine starts with no console and no window, and answers as before (#396): EYECANSEE_PDF_ENGINE
-- `pdf_engine_live` (src/pdf_engine/tests.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
 - `pdf_engine_old_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
-- `pdf_engine_password_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
-- `pdf_engine_text_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_find_live` (src/pdf_find_view_tests.rs): needs the PDF engine 1.2 and the test files (#425): Ctrl+F through the whole app on long-600p.pdf and a scan, and the times on us-budget-1224p.pdf when there: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 - `peak_live_191` (src/model_ply.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
 - `peak_live_d1` (src/model_limit.rs): a measure: one model a process, EYECANSEE_PROBE, in --release
