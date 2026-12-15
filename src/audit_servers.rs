@@ -270,3 +270,62 @@ fn f5_on_a_server_folder_not_allowed_says_it_as_the_double_click() {
     let said = h.app.i18n.fault(crate::fault::Kind::Denied, Some("album"));
     assert_eq!((h.app.dir.clone(), h.app.listings.get(&album).and_then(|r| r.as_ref().err().cloned())), (album, Some(said)), "F5: not said as the double click");
 }
+
+/// Audit 15/12 T.2, point 5: the certificate of an FTPS server changed while it is open (seen at
+/// a new connection, as the user enters another of its folders). It went back to the home
+/// folder, saying the server could not be reached, and the question never came. Piero, 15/12:
+/// the question of a changed certificate, never trusted without it; no, back to the home folder
+/// with the sentence of a certificate not confirmed; yes, the folder entered opens. The change is
+/// made on this side: the certificate confirmed before, in `known_certs`, made another (made up),
+/// which is what the client sees of a server whose certificate changed.
+fn certificate_changed_while_open(trust: bool) {
+    let server = fake_ftps::start("secret");
+    let mut h = asked(&album(&server, "secret"));
+    answer(&mut h, true);
+    h.until(|a| listed_on(a, "ftps://") && a.files().len() == 1, "album/ listed");
+    let path = crate::settings::config_path("known_certs").unwrap();
+    let confirmed = known_certs();
+    let (key, new) = confirmed.trim().split_once(' ').expect("the certificate confirmed");
+    // A made-up fingerprint, of no certificate.
+    let made_up = "AA:01:MADE:UP";
+    std::fs::write(&path, format!("{key} {made_up}\n")).unwrap();
+    h.app.rt.block_on(crate::ftp::disconnect("127.0.0.1".into(), server.port, "tester".into()));
+    let logins = server.logins().len();
+    h.app.go_up();
+    h.until(|a| a.host_ask || !a.base.starts_with("ftps://"), "the question about the certificate");
+    h.frame(Vec::new());
+    let question = h.app.host_question.clone();
+    assert!(h.app.host_ask && question.as_ref().is_some_and(crate::host_question::Question::changed), "not asked as a changed certificate: {:?} {:?}", h.app.base, h.app.error);
+    assert_eq!(server.logins().len(), logins, "a login sent before the certificate was trusted");
+    let (label, fingerprint) = question.unwrap().shown();
+    assert_eq!(fingerprint, new, "the question does not show the certificate the server has now");
+    answer(&mut h, trust);
+    if trust {
+        h.until(|a| listed_on(a, "ftps://") && a.dir.is_empty(), "the folder entered, after Trust");
+        assert_eq!(known_certs(), format!("{key} {new}\n"), "the new certificate not trusted in place of the one before");
+        return;
+    }
+    h.until(|a| !a.base.starts_with("ftps://"), "the home folder, after Cancel");
+    let home = format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
+    assert!(home, "not the home folder: {}{}", h.app.base, h.app.dir);
+    assert_eq!(h.app.error, Some(h.app.i18n.error("error-cert-unknown", &label)), "not said as a certificate not confirmed");
+    assert_eq!(known_certs(), format!("{key} {made_up}\n"), "a certificate trusted after Cancel");
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn an_ftps_certificate_changed_while_open_refused_goes_home() {
+    if own_folder("audit_servers::an_ftps_certificate_changed_while_open_refused_goes_home") {
+        return;
+    }
+    certificate_changed_while_open(false);
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn an_ftps_certificate_changed_while_open_trusted_opens() {
+    if own_folder("audit_servers::an_ftps_certificate_changed_while_open_trusted_opens") {
+        return;
+    }
+    certificate_changed_while_open(true);
+}

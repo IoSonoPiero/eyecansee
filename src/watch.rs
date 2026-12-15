@@ -179,6 +179,9 @@ pub(crate) struct NetworkFolders {
     /// The folders of a share seen in this run, shown at once when entered again by their address
     /// (`share_seen`).
     pub(crate) seen: crate::share_seen::Seen,
+    /// The question about a server's key or certificate came as the user moved inside the server
+    /// open: no goes back to the home folder (`App::trust_refused`).
+    pub(crate) trust_home: bool,
 }
 
 impl NetworkFolders {
