@@ -2,6 +2,7 @@
 //! centre of a circle or arc, where two lines cross), and what is measured from the points
 //! clicked: a distance, an area with its perimeter, an angle. In the drawing's units, Y up.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use crate::cad::{Drawing, Item};
@@ -91,10 +92,15 @@ fn snap_among(d: &Drawing, at: P, radius: f64, runs: Option<&[(u32, u32)]>) -> (
 /// `snap` with the drawing's `Grid`, made at its first point and kept while that drawing is the
 /// one drawn (known by its place, as `model_measure::Memo`). On a drawing of more than `GRID_HERE`
 /// points it is made in a thread of its own (audit M.3): the window did not move while it was.
+/// That thread stops when the grid is no longer wanted (another drawing, the viewer closed), and
+/// lets its drawing go (audit 15/12 M.2).
 #[derive(Default)]
 pub(crate) struct Snapper {
-    grid: Option<(Weak<Drawing>, Arc<OnceLock<Grid>>)>,
+    grid: Option<Made>,
 }
+
+/// The drawing, its grid, and whether it is still wanted.
+type Made = (Weak<Drawing>, Arc<OnceLock<Grid>>, Arc<AtomicBool>);
 
 /// Up to this many points the grid is made at once, on the thread that asks (a few milliseconds).
 const GRID_HERE: usize = 50_000;
@@ -109,31 +115,39 @@ impl Snapper {
     /// The point to snap to, as `snap`; `None` while the grid of a large drawing is being made,
     /// `wake` when it is ready.
     pub(crate) fn snap(&mut self, d: &Arc<Drawing>, at: P, radius: f64, wake: impl FnOnce() + Send + 'static) -> Option<(P, Snap)> {
-        if !self.grid.as_ref().is_some_and(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(d))) {
-            let grid = Arc::new(OnceLock::new());
+        if !self.grid.as_ref().is_some_and(|(of, ..)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(d))) {
+            self.forget();
+            let (grid, wanted) = (Arc::new(OnceLock::new()), Arc::new(AtomicBool::new(true)));
             if d.points <= GRID_HERE {
                 #[cfg(test)]
                 GRIDS_HERE.with(|n| n.set(n.get() + 1));
-                let _ = grid.set(Grid::new(d));
+                if let Some(g) = Grid::new(d, &wanted) {
+                    let _ = grid.set(g);
+                }
             } else {
-                let (to, of) = (grid.clone(), d.clone());
+                let (to, of, still) = (grid.clone(), d.clone(), wanted.clone());
                 crate::logging::spawn_named("snap-grid", move || {
-                    let _ = to.set(Grid::new(&of));
-                    wake();
+                    if let Some(g) = Grid::new(&of, &still) {
+                        let _ = to.set(g);
+                        wake();
+                    }
                 });
             }
-            self.grid = Some((Arc::downgrade(d), grid));
+            self.grid = Some((Arc::downgrade(d), grid, wanted));
         }
-        let grid = self.grid.as_ref().and_then(|(_, g)| g.get())?;
+        let grid = self.grid.as_ref().and_then(|(_, g, _)| g.get())?;
         Some(match grid.near([at[0] - radius, at[1] - radius, at[0] + radius, at[1] + radius]) {
             Some(runs) => snap_among(d, at, radius, Some(&runs)),
             None => snap(d, at, radius),
         })
     }
 
-    /// The grid goes (the viewer closed): it is made again for the next drawing.
+    /// The grid goes (the viewer closed, another drawing): one being made stops; it is made
+    /// again for the next drawing.
     pub(crate) fn forget(&mut self) {
-        self.grid = None;
+        if let Some((_, _, wanted)) = self.grid.take() {
+            wanted.store(false, Ordering::Relaxed);
+        }
     }
 }
 
@@ -143,6 +157,8 @@ const RUN: usize = 64;
 const CELLS: usize = 1024;
 /// A run of segments over more cells than this is looked at for every point instead.
 const WIDE: usize = 64;
+/// Runs gone over between two looks at whether the grid is still wanted.
+const LOOK: usize = 1 << 16;
 
 /// The lines shown, in runs of `RUN` segments (item, run), by the cells of a grid over the
 /// drawing (audit 6.15 c): made once for each drawing drawn, where `snap` looked at every
@@ -184,10 +200,14 @@ fn run(pts: &[P], k: usize) -> &[P] {
 
 impl Grid {
     /// Made in three passes over the lines, without keeping their boxes: a drawing at its
-    /// largest has 10 million runs.
-    fn new(d: &Drawing) -> Grid {
+    /// largest has 10 million runs. `None` as soon as it is no longer `wanted` (audit 15/12 M.2).
+    fn new(d: &Drawing, wanted: &AtomicBool) -> Option<Grid> {
+        let gone = |n: usize| n.is_multiple_of(LOOK) && !wanted.load(Ordering::Relaxed);
         let (mut all, mut count) = ([f64::MAX, f64::MAX, f64::MIN, f64::MIN], 0);
         for (_, b) in boxes(d) {
+            if gone(count) {
+                return None;
+            }
             all = [all[0].min(b[0]), all[1].min(b[1]), all[2].max(b[2]), all[3].max(b[3])];
             count += 1;
         }
@@ -196,7 +216,10 @@ impl Grid {
         let mut g = Grid { lo, cell, side, starts: vec![0; side * side + 1], runs: Vec::new(), wide: Vec::new() };
         // Counted first, then placed.
         let narrow = |r: [usize; 4]| (r[1] - r[0] + 1) * (r[3] - r[2] + 1) <= WIDE;
-        for (id, b) in boxes(d) {
+        for (n, (id, b)) in boxes(d).enumerate() {
+            if gone(n) {
+                return None;
+            }
             let r = g.range(b);
             if narrow(r) {
                 Grid::each(side, r, |c| g.starts[c + 1] += 1);
@@ -209,7 +232,10 @@ impl Grid {
         }
         let mut next: Vec<u32> = g.starts[..side * side].to_vec();
         let mut runs = vec![(0, 0); g.starts[side * side] as usize];
-        for (id, b) in boxes(d) {
+        for (n, (id, b)) in boxes(d).enumerate() {
+            if gone(n) {
+                return None;
+            }
             let r = g.range(b);
             if narrow(r) {
                 Grid::each(side, r, |c| {
@@ -219,7 +245,7 @@ impl Grid {
             }
         }
         g.runs = runs;
-        g
+        Some(g)
     }
 
     /// The cells under the box `b` (x from, x to, y from, y to), within the grid.
@@ -420,9 +446,9 @@ mod tests {
     fn audit_6_15_c_grid_time() {
         let d = std::sync::Arc::new(lines(1415));
         let t = std::time::Instant::now();
-        let (grid, peak) = crate::test_alloc::peak(|| Grid::new(&d));
+        let (grid, peak) = crate::test_alloc::peak(|| Grid::new(&d, &AtomicBool::new(true)).unwrap());
         println!("{} lines: grid in {:.0?}, {} MB at most while made, {} MB kept", d.items.len(), t.elapsed(), peak >> 20, (grid.runs.len() * 8 + grid.starts.len() * 4) >> 20);
-        let mut snapper = Snapper { grid: Some((std::sync::Arc::downgrade(&d), Arc::new(OnceLock::from(grid)))) };
+        let mut snapper = Snapper { grid: Some((std::sync::Arc::downgrade(&d), Arc::new(OnceLock::from(grid)), Arc::new(AtomicBool::new(true)))) };
         EXAMINED.with(|n| n.set(0));
         let t = std::time::Instant::now();
         snapper.snap(&d, [7000.0, 7000.0], 2.0, || {});
@@ -485,6 +511,34 @@ mod tests {
         let small = std::sync::Arc::new(lines(10));
         assert_eq!(snapper.snap(&small, [50.0, 50.0], 2.0, || {}), Some(snap(&small, [50.0, 50.0], 2.0)));
         assert_eq!(GRIDS_HERE.with(|n| n.get()), 1);
+    }
+
+    /// Audit 15/12 M.2: the grid of a large drawing went on being made, holding its drawing, after
+    /// the drawing changed (a layer turned off makes a new one, as the next file) and after the
+    /// viewer closed: one grid and one copy of the drawing more for each change. The grid of the
+    /// drawing left is no longer wanted, and one not wanted stops.
+    #[test]
+    fn m2_a_grid_no_longer_wanted_stops() {
+        let large = |n| {
+            let mut d = lines(n);
+            d.points = d.items.iter().map(|i| if let Item::Line { pts, .. } = i { pts.len() } else { 0 }).sum();
+            assert!(d.points > GRID_HERE, "{}", d.points);
+            std::sync::Arc::new(d)
+        };
+        let (first, second) = (large(200), large(201));
+        let wanted = |s: &Snapper| s.grid.as_ref().map(|(.., w)| w.clone()).expect("a grid under way");
+        let mut snapper = Snapper::default();
+        snapper.snap(&first, [1000.0, 1000.0], 2.0, || {});
+        let of_first = wanted(&snapper);
+        snapper.snap(&second, [1000.0, 1000.0], 2.0, || {});
+        assert!(!of_first.load(Ordering::Relaxed), "the grid of the drawing left still wanted");
+        let of_second = wanted(&snapper);
+        assert!(of_second.load(Ordering::Relaxed));
+        snapper.forget();
+        assert!(!of_second.load(Ordering::Relaxed), "the grid still wanted with the viewer closed");
+        // One not wanted stops before it is made; one wanted is made as before.
+        assert!(Grid::new(&first, &AtomicBool::new(false)).is_none(), "a grid made though no longer wanted");
+        assert!(Grid::new(&first, &AtomicBool::new(true)).is_some());
     }
 
     #[test]
