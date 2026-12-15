@@ -163,6 +163,55 @@ fn svg_depth(doc: &usvg::roxmltree::Document) -> usize {
     levels[doc.root_element().id().get_usize()].unwrap_or(0)
 }
 
+/// What the text of the SVG or SVGZ `bytes` holds, as `svg_tree` reads it (audit 15/12, S15.6):
+/// its length, unzipped if it is an SVGZ, and how many elements it opens (each `<` that closes
+/// none: comments counted too). From `bytes`, the start of a file of `file` bytes, both go by the
+/// same share of the whole. An SVGZ that unzips beyond what `svg_tree` allows it is refused
+/// before it holds anything: (0, 0).
+pub(crate) fn svg_size(bytes: &[u8], file: u64) -> (u64, u64) {
+    let mut text = Counted::default();
+    if bytes.starts_with(&GZIP) {
+        let most = usize::try_from(file).unwrap_or(usize::MAX).saturating_mul(SVG_UNZIPPED_PER_BYTE).max(SVG_UNZIPPED_FLOOR) as u64;
+        // Only the start of a gzip, or a broken one: what came out of it.
+        let _ = std::io::copy(&mut std::io::Read::take(flate2::read::GzDecoder::new(bytes), most + 1), &mut text);
+        if text.len > most {
+            return (0, 0);
+        }
+    } else {
+        std::io::Write::write_all(&mut text, bytes).ok();
+    }
+    let whole = |n: u64| match bytes.len() as u64 {
+        0 => n,
+        read if read < file => (n as u128 * u128::from(file) / u128::from(read)).min(u128::from(u64::MAX)) as u64,
+        _ => n,
+    };
+    (whole(text.len), whole(text.opened))
+}
+
+/// The bytes of a text written to it, counted: all of them, and the `<` that close no element.
+#[derive(Default)]
+struct Counted {
+    len: u64,
+    opened: u64,
+    /// The last byte written was a `<`.
+    after_lt: bool,
+}
+
+impl std::io::Write for Counted {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for &b in buf {
+            self.opened += u64::from(self.after_lt && b != b'/');
+            self.after_lt = b == b'<';
+        }
+        self.len += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::SVG_UNZIPPED_FLOOR;
@@ -354,5 +403,71 @@ mod tests {
             r > 200 && g < 50 && a > 200
         };
         assert_eq!([red(0), red(1), red(2)], [true, true, false]);
+    }
+
+    /// A made-up SVG of 10 × 10 holding `n` empty groups, as dense as an SVG can be: an element
+    /// every 4 bytes (test data, nothing real).
+    fn dense_svg(n: usize) -> String {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{}</svg>"#, "<g/>".repeat(n))
+    }
+
+    /// Audit 15/12, S15.6: the memory the thumbnail of a dense SVG holds stays within what
+    /// `thumb_memory` reserves for it, from an SVG and from the same gzipped (an SVGZ of 19 KB).
+    /// Before, 8 bytes for each byte of the file: 990,000 groups held 365 MiB with 129 reserved,
+    /// and their SVGZ 369 with 96.
+    #[test]
+    fn s15_6_dense_svg_held_within_its_reservation() {
+        use std::io::Write;
+        let text = dense_svg(990_000);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(text.as_bytes()).unwrap();
+        let svgz = gz.finish().unwrap();
+        drop(usvg_options());
+        for (name, bytes) in [("x.svg", text.as_bytes()), ("x.svgz", &svgz[..])] {
+            let (drawn, most) = crate::test_alloc::peak(|| thumbnail(bytes, name, 256).is_ok());
+            let reserved = crate::thumb_memory::estimate(bytes, name);
+            assert!(drawn && most as u64 <= reserved, "{name}: drawn {drawn}, {} MiB held, {} MiB reserved", most >> 20, reserved >> 20);
+        }
+    }
+
+    /// Audit 15/12, S15.6, a known limit (Piero, 15/12): the copies `<use>` makes are not in what
+    /// `thumb_memory` reserves, since they show only once the XML is read. A made-up SVG of about
+    /// 20 KB, 990 `<use>` of one group of 1000 empty groups, held 282 MiB for its thumbnail, with
+    /// 96 reserved (build with the checks of the tests). This test checks that it is still so:
+    /// once the reservation counts those copies, it fails, and is to be turned around.
+    #[test]
+    fn s15_6_use_copies_not_reserved_known_limit() {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><g id="a">{}</g></defs>{}</svg>"##,
+            "<g/>".repeat(1000),
+            r##"<use href="#a"/>"##.repeat(990)
+        );
+        drop(usvg_options());
+        let (drawn, most) = crate::test_alloc::peak(|| thumbnail(svg.as_bytes(), "x.svg", 256).is_ok());
+        let reserved = crate::thumb_memory::estimate(svg.as_bytes(), "x.svg");
+        println!("{} bytes: {} MiB held, {} MiB reserved", svg.len(), most >> 20, reserved >> 20);
+        assert!(drawn && most as u64 > 2 * reserved, "{} MiB held, {} MiB reserved: the limit is gone", most >> 20, reserved >> 20);
+    }
+
+    /// Audit 15/12, S15.6: `svg_size` counts the text of an SVG and the elements it opens (closing
+    /// tags not), from the start of a file as the same share of the whole; of an SVGZ its text
+    /// unzipped, and nothing for one that unzips beyond what `svg_tree` allows (refused before it
+    /// holds anything).
+    #[test]
+    fn s15_6_size_of_an_svg_text() {
+        use std::io::Write;
+        let text = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g><rect width="1" height="1"/></g><!-- a made-up comment --></svg>"#;
+        let len = text.len() as u64;
+        assert_eq!(super::svg_size(text.as_bytes(), len), (len, 4));
+        let dense = dense_svg(1000);
+        let all = dense.len() as u64;
+        let (half_text, half_opened) = super::svg_size(&dense.as_bytes()[..dense.len() / 2], all);
+        assert!(half_text == all && (980..=1020).contains(&half_opened), "half of the file read: {half_text} bytes, {half_opened} elements, of {all} and 1001");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(text.as_bytes()).unwrap();
+        let svgz = gz.finish().unwrap();
+        assert_eq!(super::svg_size(&svgz, svgz.len() as u64), (len, 4));
+        let bomb = padded_svgz(16 * SVG_UNZIPPED_FLOOR);
+        assert_eq!(super::svg_size(&bomb, bomb.len() as u64), (0, 0));
     }
 }

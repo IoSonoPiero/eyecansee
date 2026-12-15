@@ -358,9 +358,17 @@ const DNG: f64 = 56.0;
 /// file's size instead, 17-61 times measured on 44 files (a Canon CR3 the highest).
 const RAW_PER_BYTE: u64 = 72;
 /// An SVG, rasterised at `decode::SVG_SIDE` (12.7 bytes a pixel of the raster measured), and its
-/// tree, several times the file.
+/// tree: several times its text (unzipped, for an SVGZ), and more for each element it opens
+/// (`decode::svg_size`; audit 15/12, S15.6). As dense as an SVG can be, 990,000 empty groups in
+/// 3.8 MB held 365 MiB, 8 bytes a byte reserved 129: 120 to 250 bytes an element more measured.
+/// The copies a `<use>` makes are not counted: they show only once the XML is read.
 const SVG: f64 = 4.0;
 const SVG_PER_BYTE: u64 = 8;
+const SVG_PER_ELEMENT: u64 = 320;
+/// usvg reads no SVG of more elements than these (counted with what each `<use>` copies), and
+/// `decode::svg_tree` none of more nodes than three times as many: the elements beyond are not
+/// held.
+const SVG_MOST_ELEMENTS: u64 = 3_000_000;
 /// A file whose header says no size (formats read only by ImageMagick or the rare decoders, a wrong
 /// extension): 2.3-28 times its size measured (JPEG 2000 the highest), at least `UNKNOWN_FLOOR`.
 const UNKNOWN_PER_BYTE: u64 = 32;
@@ -444,7 +452,9 @@ fn picture(bytes: &[u8], file: u64, name: &str) -> (u64, Basis) {
         }
     } else if crate::decode::is_svg(name) {
         let side = crate::decode::SVG_SIDE as u64;
-        (times(side * side * 4, SVG).saturating_add(file.saturating_mul(SVG_PER_BYTE)), Basis::Size)
+        let (text, elements) = crate::decode::svg_size(bytes, file);
+        let tree = file.max(text).saturating_mul(SVG_PER_BYTE).saturating_add(elements.min(SVG_MOST_ELEMENTS) * SVG_PER_ELEMENT);
+        (times(side * side * 4, SVG).saturating_add(tree), Basis::Size)
     } else {
         match crate::decode::header(bytes, name) {
             Some(h) => (decoded(&h, bytes), Basis::Header),
