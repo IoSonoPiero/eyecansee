@@ -16,7 +16,6 @@ fn scratch(name: &str) -> PathBuf {
 /// `<profile>/examples/`, a folder above this test program (`<profile>/deps/` or, from cargo 1.100,
 /// `<profile>/build/eyecansee/<hash>/out/`). `cargo test <name>` does not build examples:
 /// `cargo test -- <name>` does.
-#[cfg(unix)]
 fn fake_program() -> PathBuf {
     if let Some(p) = std::env::var_os("EYECANSEE_FAKE_PDF_ENGINE") {
         return PathBuf::from(p);
@@ -27,9 +26,11 @@ fn fake_program() -> PathBuf {
     built.unwrap_or_else(|| panic!("no examples/{name} above {}: `cargo test <name>` does not build it, `cargo test -- <name>` and `cargo build --example fake_pdf_engine` do", exe.display()))
 }
 
+/// The error of starting a program that is still being written: ETXTBSY, ERROR_SHARING_VIOLATION.
+const BUSY: i32 = if cfg!(windows) { 32 } else { 26 };
+
 /// A pretend engine of its own (`examples/fake_pdf_engine.rs`): says `hello`, then answers as
 /// `mode` says; each start is a line in `starts` beside it.
-#[cfg(unix)]
 fn fake(name: &str, hello: &str, mode: &str) -> PathBuf {
     let dir = scratch(name);
     let program = dir.join(format!("engine{}", std::env::consts::EXE_SUFFIX));
@@ -42,7 +43,7 @@ fn fake(name: &str, hello: &str, mode: &str) -> PathBuf {
     for _ in 0..100 {
         match Command::new(&program).arg("probe").status() {
             Ok(_) => break,
-            Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) if e.raw_os_error() == Some(BUSY) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => panic!("{e}"),
         }
     }
@@ -50,27 +51,43 @@ fn fake(name: &str, hello: &str, mode: &str) -> PathBuf {
 }
 
 /// How many times the pretend engine `program` was started.
-#[cfg(unix)]
 fn starts_of(program: &Path) -> usize {
     std::fs::read_to_string(program.with_file_name("starts")).map_or(0, |s| s.lines().count())
 }
 
 /// Answers a count of 3, a picture of two pixels (red, blue) and the sizes of three pages.
-#[cfg(unix)]
 const GOOD: &str = "good";
 
 /// As engine 1.0 (add-on 8193-1), which does not know `sizes`: it answers what it does not know
 /// with an error and goes on.
-#[cfg(unix)]
 const OLD: &str = "old";
 
 fn engine(wait: Duration, idle: Duration) -> &'static Engine {
     Box::leak(Box::new(Engine::new(wait, idle)))
 }
 
+/// Whether the process `pid` has ended: gone, or ended and not yet waited for (a zombie).
 #[cfg(unix)]
-fn alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+fn ended(pid: u32) -> bool {
+    !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z"))
+}
+
+/// Whether the process `pid` has ended: gone, or ended and its handle still open.
+#[cfg(windows)]
+fn ended(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+    // SAFETY: a handle opened here only to look whether the process has ended, closed before returning.
+    unsafe {
+        let process = OpenProcess(SYNCHRONIZE, 0, pid);
+        if process.is_null() {
+            return true;
+        }
+        let ended = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+        CloseHandle(process);
+        ended
+    }
 }
 
 /// Waits up to five seconds for `f`.
@@ -85,7 +102,6 @@ fn soon(f: impl Fn() -> bool) -> bool {
     f()
 }
 
-#[cfg(unix)]
 #[test]
 fn answers_come_back() {
     let program = fake("good", HELLO, GOOD);
@@ -100,7 +116,6 @@ fn answers_come_back() {
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-#[cfg(unix)]
 #[test]
 fn sizes_come_back() {
     let program = fake("sizes", HELLO, GOOD);
@@ -112,7 +127,6 @@ fn sizes_come_back() {
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-#[cfg(unix)]
 #[test]
 fn an_older_engine_does_not_know_sizes() {
     let program = fake("old", HELLO, OLD);
@@ -128,7 +142,6 @@ fn an_older_engine_does_not_know_sizes() {
 }
 
 /// An engine before 1.2 (add-on 8193-2) has no text: it says so and goes on, not started again.
-#[cfg(unix)]
 #[test]
 fn an_older_engine_has_no_text() {
     let program = fake("old-text", HELLO, OLD);
@@ -145,7 +158,6 @@ fn an_older_engine_has_no_text() {
 }
 
 /// `find` sends its query before the path, counted in the length; too long, it is not sent.
-#[cfg(unix)]
 #[test]
 fn the_query_goes_before_the_path() {
     let program = fake("query", HELLO, "query");
@@ -160,7 +172,6 @@ fn the_query_goes_before_the_path() {
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), starts, "not sent");
 }
 
-#[cfg(unix)]
 #[test]
 fn wrong_sizes_end_the_engine() {
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
@@ -172,7 +183,6 @@ fn wrong_sizes_end_the_engine() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn the_path_arrives_whole() {
     let program = fake("path", HELLO, "path");
@@ -185,7 +195,6 @@ fn the_path_arrives_whole() {
     assert_eq!(e.pid(), Some(pid));
 }
 
-#[cfg(unix)]
 #[test]
 fn errors_have_their_ids() {
     let program = fake("errors", HELLO, "errors");
@@ -204,7 +213,6 @@ fn errors_have_their_ids() {
     assert_eq!(e.pid(), None);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_crash_is_an_error_and_the_engine_comes_back() {
     // Ends on drawing, answers counts.
@@ -218,7 +226,6 @@ fn a_crash_is_an_error_and_the_engine_comes_back() {
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
-#[cfg(unix)]
 #[test]
 fn an_engine_ended_while_idle_is_started_again() {
     let program = fake("once", HELLO, "once");
@@ -226,13 +233,12 @@ fn an_engine_ended_while_idle_is_started_again() {
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
     let pid = e.pid().unwrap();
-    // The script ends after its answer; the handle keeps it as a zombie until waited for.
-    assert!(soon(|| std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z"))));
+    // It ends after its answer; the handle keeps it (a zombie on Linux) until waited for.
+    assert!(soon(|| ended(pid)));
     assert_eq!(e.count(&program, file).unwrap(), 3);
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_hang_is_a_timeout_and_the_engine_is_ended() {
     let program = fake("hang", HELLO, "hang");
@@ -244,11 +250,10 @@ fn a_hang_is_a_timeout_and_the_engine_is_ended() {
     assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, "pdf-error-timeout");
     assert!(t.elapsed() < Duration::from_secs(10));
     assert_eq!(e.pid(), None);
-    assert!(!alive(pid), "the hung engine is ended");
+    assert!(ended(pid), "the hung engine is ended");
     assert_eq!(e.count(&program, file).unwrap(), 3);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_wrong_program_is_refused() {
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
@@ -265,7 +270,6 @@ fn a_wrong_program_is_refused() {
 /// An engine that ends before its hello with its number for "no protection here" (`UNSAFE_CODE`):
 /// an error of its own, and it is not started again at every PDF; another program is tried, and
 /// one that ends with any other number is an engine that does not work, tried again.
-#[cfg(unix)]
 #[test]
 fn an_engine_without_protection_is_started_once() {
     let ends = |name: &str, how: &str| {
@@ -287,21 +291,23 @@ fn an_engine_without_protection_is_started_once() {
     }
     assert_eq!(starts(), 2);
     // Any other signal is an engine that broke.
-    let (broken, starts) = ends("killed", "signal 9");
-    for _ in 0..2 {
-        assert_eq!(e.count(&broken, file).unwrap_err().0, FAILED);
+    #[cfg(unix)]
+    {
+        let (broken, starts) = ends("killed", "signal 9");
+        for _ in 0..2 {
+            assert_eq!(e.count(&broken, file).unwrap_err().0, FAILED);
+        }
+        assert_eq!(starts(), 2);
+        // Ended by a sandbox as it asked for its protection.
+        let (forbidden, starts) = ends("forbidden", &format!("signal {}", libc::SIGSYS));
+        for _ in 0..2 {
+            assert_eq!(e.count(&forbidden, file).unwrap_err().0, UNSAFE);
+        }
+        assert_eq!(starts(), 1);
     }
-    assert_eq!(starts(), 2);
-    // Ended by a sandbox as it asked for its protection.
-    let (forbidden, starts) = ends("forbidden", &format!("signal {}", libc::SIGSYS));
-    for _ in 0..2 {
-        assert_eq!(e.count(&forbidden, file).unwrap_err().0, UNSAFE);
-    }
-    assert_eq!(starts(), 1);
     assert_eq!(e.count(&fake("updated", HELLO, GOOD), file), Ok(3), "the add-on updated");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_wrong_answer_ends_the_engine() {
     let program = fake("nonsense", HELLO, "nonsense");
@@ -312,7 +318,6 @@ fn a_wrong_answer_ends_the_engine() {
     assert_eq!(e.count(&program, file).unwrap(), 3);
 }
 
-#[cfg(unix)]
 #[test]
 fn an_idle_engine_is_closed() {
     let program = fake("idle", HELLO, GOOD);
@@ -325,7 +330,6 @@ fn an_idle_engine_is_closed() {
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
-#[cfg(unix)]
 #[test]
 fn requests_from_many_threads_take_turns() {
     let program = fake("turns", HELLO, "slow");
@@ -678,11 +682,9 @@ fn the_viewer_s_pages_before_the_thumbnails() {
 
 /// A PDF that asks the password `pässwörd €` (PDFPW): `unlock` reads the password before the
 /// path, and the engine (this process) keeps it; `error password` otherwise.
-#[cfg(unix)]
 const LOCKED: &str = "locked";
 
 /// Set on the copy of the test program `the_password_of_a_pdf` starts, with the log in a file.
-#[cfg(unix)]
 const PASSWORD_CHILD: &str = "EYECANSEE_TEST_PDF_PASSWORD_CHILD";
 
 /// PDFPW: wrong passwords (empty, nearly right, with a NUL, too long) said as wrong and not kept;
@@ -691,7 +693,6 @@ const PASSWORD_CHILD: &str = "EYECANSEE_TEST_PDF_PASSWORD_CHILD";
 /// one after it leaves it; forgotten, the PDF asks again. An engine before 1.4 takes none. Run in
 /// a copy of the test program with the log in a file: neither password is in it, nor in what the
 /// errors say.
-#[cfg(unix)]
 #[test]
 fn the_password_of_a_pdf() {
     let secret_wrong = "s3cret-wrông";
