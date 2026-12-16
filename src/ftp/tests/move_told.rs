@@ -116,3 +116,53 @@ fn mnt_d_ftp_server_gone_while_telling_says_so() {
     assert_eq!(names_on(&seen, "down"), ["a.jpg"]);
     assert!(!seen.deleted("down-to", "a.jpg"), "the file there deleted");
 }
+
+/// D14 of 16/12: (d) where LIST leaves out the names that begin with a dot (vsftpd, with
+/// `force_dot_files` off by default). The server puts the original aside and closes the connection
+/// before its answer; the names of the folder, read again, show neither the old name nor the
+/// hidden one. The move stopped saying the original had stayed where it was, and it stayed hidden
+/// on the server, out of sight. The original asked itself (SIZE): the move goes on.
+#[test]
+fn d14_ftp_answer_lost_where_hidden_names_are_not_listed() {
+    let (seen, gone, r) = moved_on_the_server(&["dotless/a.jpg"], "dotless-to/");
+    assert_eq!(names_on(&seen, "dotless"), Vec::<String>::new(), "left aside (paste: {r:?})");
+    assert_eq!((r, gone), (Ok(()), vec!["dotless/a.jpg".to_string()]));
+    assert!(seen.deleted("dotless-to", "a.jpg"), "the file there replaced");
+    assert_eq!(names_on(&seen, "dotless-to"), ["a.jpg"]);
+}
+
+/// D14 of 16/12: the server refuses to give the original its name back, where LIST leaves out the
+/// names that begin with a dot. The move stops; the next listing of its folder did not show the
+/// original under its hidden name, so it was forgotten and stayed hidden for good. It is asked
+/// itself, and gets its name back.
+#[test]
+fn d14_ftp_name_not_given_back_where_hidden_names_are_not_listed() {
+    let (target, seen) = fake::start();
+    let server = Store::Ftp(crate::ftp::Server::shared(target));
+    let clip = Clip { op: server.clone(), base: "ftp://test-d14/".into(), paths: vec!["dotless-stuck/a.jpg".into()], cut: true, text: String::new() };
+    let replace = [("dotless-stuck/a.jpg".to_string(), Choice::Replace)].into();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (gone, r) = rt.block_on(run(&clip, &server, "ftp://test-d14/", "dotless-stuck-to/", &replace, &Progress::default()));
+    assert!(r.is_err() && gone.is_empty(), "{r:?}, {gone:?}");
+    assert!(!seen.deleted("dotless-stuck-to", "a.jpg"), "the file there deleted");
+    let listed = rt.block_on(server.list("dotless-stuck/")).unwrap();
+    let names: Vec<String> = listed.files.iter().map(|f| crate::source::name(&f.path).to_string()).collect();
+    assert_eq!(names, ["a.jpg"], "still hidden");
+    assert_eq!(names_on(&seen, "dotless-stuck"), ["a.jpg"]);
+}
+
+/// D14 of 16/12, a folder: an original folder this process left aside (`Store::left_aside`),
+/// where LIST leaves out the names that begin with a dot. The next listing of its folder did not
+/// show it, so it was forgotten and stayed hidden for good. It is asked itself (CWD), and gets
+/// its name back, with what is in it.
+#[test]
+fn d14_ftp_folder_left_aside_where_hidden_names_are_not_listed() {
+    let (target, seen) = fake::start();
+    let server = Store::Ftp(crate::ftp::Server::shared(target));
+    server.left_aside("dotless-dir/.album.eyecansee-moving/");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listed = rt.block_on(server.list("dotless-dir/")).unwrap();
+    assert_eq!(listed.dirs, ["dotless-dir/album/"], "still hidden");
+    assert_eq!(names_on(&seen, "dotless-dir"), ["album"]);
+    assert_eq!(names_on(&seen, "dotless-dir/album"), ["b.jpg"]);
+}

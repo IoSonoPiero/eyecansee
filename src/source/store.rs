@@ -74,13 +74,11 @@ impl Store {
                 listing.sort();
                 return Ok(listing);
             }
-            let mut listing = self.list_once(dir).await?;
-            self.seen_aside(dir, &listing.leftovers);
+            let mut listing = self.list_aside(dir).await?;
             // The hidden files of a save on its way are left as they are: no need to read the names.
             let waiting: Vec<File> = listing.leftovers.iter().filter(|f| !crate::trash::being_saved(dir, f)).cloned().collect();
             if !waiting.is_empty() && self.recover(dir, &waiting).await {
-                listing = self.list_once(dir).await?;
-                self.seen_aside(dir, &listing.leftovers);
+                listing = self.list_aside(dir).await?;
             }
             if !listing.trashed.is_empty() {
                 listing.trash.get_or_insert_with(|| format!("{dir}{TRASH_DIR}/"));
@@ -92,6 +90,17 @@ impl Store {
             Ok(listing)
         })
         .await
+    }
+
+    /// `list_once`, with the originals this process left aside in `dir` that the listing does not
+    /// show but are there (`unlisted_aside`, D14 of 16/12) among its hidden files; the others
+    /// forgotten (`seen_aside`).
+    async fn list_aside(&self, dir: &str) -> Result<Listing, Error> {
+        let mut listing = self.list_once(dir).await?;
+        let unlisted = self.unlisted_aside(dir, &listing.leftovers).await;
+        listing.leftovers.extend(unlisted);
+        self.seen_aside(dir, &listing.leftovers);
+        Ok(listing)
     }
 
     async fn list_once(&self, dir: &str) -> Result<Listing, Error> {
@@ -609,6 +618,14 @@ impl Store {
                 phone.upload(path, size, modified, Box::pin(stream)).await
             }
         }
+    }
+
+    /// Whether the item at `path` (a folder's ending in "/") is there, asked of itself, not looked
+    /// for among the names of its folder as `exists` does: an FTP server may leave the hidden
+    /// names out of its listings (vsftpd, `force_dot_files` off by default: D14 of 16/12). A
+    /// folder by entering it, a file by its size. An answer that does not come counts as no.
+    pub(crate) async fn there(&self, path: &str) -> bool {
+        if path.ends_with('/') { self.is_dir(path).await } else { self.size(path).await.is_ok() }
     }
 
     /// Is there an item named `path`? An answer that does not come counts as no.
