@@ -121,6 +121,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
 - `crw_portrait_live` (src/raw_meta.rs): a RAW of the private collection
+- `cups_margins_live` (src/print/cups.rs): needs CUPS on this computer and a print queue: EYECANSEE_PRINTER (and EYECANSEE_PAPER, EYECANSEE_PAPER_MM for a paper other than A4); reads only, prints nothing
 - `devices_now` (src/devices.rs): prints the devices of this computer
 - `draco_opens_in_debug_live` (src/model_gltf_unpack.rs): a model of the private collection: EYECANSEE_FERRARI
 - `draco_without_a_panic_live` (src/model_gltf_unpack.rs): models of your own: EYECANSEE_DRACO

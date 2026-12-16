@@ -4,11 +4,13 @@
 //! (an animation's first frame), one a sheet, laid out by `print_layout`; the pages of a TIFF
 //! chosen in the grid one a sheet (`tiff_pages`), and a PDF's, drawn by the PDF engine as images
 //! (`pdf_pages`), in the order of `sheets`. The system's part shows its print window and prints: on
-//! Linux the desktop's print portal with a PDF (`linux`), on Windows the classic print window
-//! (`print_win`). Those parts have one signature, `print_pages`; the commands, the question and the
-//! messages are in `app`.
+//! Linux the desktop's print portal with a PDF (`linux`), the printer's margins from CUPS
+//! (`cups`), on Windows the classic print window (`print_win`). Those parts have one signature,
+//! `print_pages`; the commands, the question and the messages are in `app`.
 
 mod app;
+#[cfg(target_os = "linux")]
+mod cups;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
