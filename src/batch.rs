@@ -707,6 +707,52 @@ mod tests {
         assert!(taken.contains("a (2).png"), "{taken:?}");
     }
 
+    /// D17 (16/12): a video and an audio file converted by the real FFmpeg through `run`, on this
+    /// computer: each new file is first taken empty with `create_new` (`Output::free`, its handle
+    /// closed before FFmpeg starts, as Windows needs), and FFmpeg's `-y` writes it whole. Clips
+    /// made here by FFmpeg (a test pattern and a tone).
+    /// `cargo test --release convert_through_names_taken_first_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn convert_through_names_taken_first_live() {
+        use std::sync::Arc;
+        crate::ffmpeg::start_probe(|| {});
+        crate::ffmpeg::start_copy_probe(|| {});
+        while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let program = crate::ffmpeg::probed().unwrap().program.clone();
+        let dir = std::env::temp_dir().join(format!("eyecansee-convert-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let make = |args: &[&str], name: &str| {
+            let r = crate::ffmpeg::command(&program).args(["-hide_banner", "-nostdin", "-y", "-v", "error"]).args(args).arg(dir.join(name)).output().unwrap();
+            assert!(r.status.success(), "{name}: {}", String::from_utf8_lossy(&r.stderr));
+        };
+        make(&["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "mpeg4", "-c:a", "aac"], "v.mp4");
+        make(&["-f", "lavfi", "-i", "sine=frequency=440:duration=1"], "s.wav");
+        let op = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let video = crate::ffmpeg::Video { container: 0, encoder: "copy", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let sound = crate::audio_convert::Sound { format: 3, quality: crate::ffmpeg::Quality::Medium };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut made = Vec::new();
+        for (sub, path, job) in [("video/", "v.mp4", super::Job { video: Some(video), ..Default::default() }), ("audio/", "s.wav", super::Job { sound: Some(sound), ..Default::default() })] {
+            let p = Arc::new(super::Progress::default());
+            let dest = super::Dest { op: op.clone(), dir: sub.into(), create: true, home: false };
+            rt.block_on(super::run(&op, vec![path.into()], dest, job, p.clone()));
+            let (saved, failed) = (p.saved.lock().unwrap().clone(), p.failed.lock().unwrap().clone());
+            println!("{sub}: saved {saved:?}, failed {failed:?}");
+            assert!(failed.is_empty() && saved.len() == 1, "{sub}: saved {saved:?}, failed {failed:?}");
+            let file = dir.join(&saved[0]);
+            let about = crate::ffmpeg::command(&program).args(["-hide_banner", "-i"]).arg(&file).output().unwrap();
+            made.push((sub, std::fs::metadata(&file).map_or(0, |m| m.len()), String::from_utf8_lossy(&about.stderr).into_owned()));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (sub, size, about) in made {
+            assert!(size > 0 && about.contains("Audio:"), "{sub}: {size} bytes\n{about}");
+        }
+    }
+
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
     /// `EYECANSEE_META_OUT`, as Convert and resize writes them, to compare the metadata with exiftool:
     /// `EYECANSEE_META_IN=<dir> EYECANSEE_META_OUT=<dir> cargo test --release meta_files_live -- --ignored --nocapture`
