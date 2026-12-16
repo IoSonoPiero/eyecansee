@@ -863,7 +863,7 @@ mod tests {
         go.send(()).unwrap();
         let (subs, on) = subtitles_of(&p);
         drop(p);
-        assert!(wait_closed(Duration::from_secs(10)), "a player still closing");
+        assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "a player still closing");
         assert!(!copy.exists(), "the copy removed");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(subs.len(), 1, "the copy in the menu: {subs:?}");
@@ -893,7 +893,7 @@ mod tests {
         p.add_subtitles(copied(&copies[2]), &choice);
         let (after, on) = subtitles_of(&p);
         drop(p);
-        assert!(wait_closed(Duration::from_secs(10)), "a player still closing");
+        assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "a player still closing");
         let left: Vec<_> = copies.iter().filter(|c| c.exists()).collect();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(before.len(), 1, "two copies before the tracks were chosen: {before:?}");
@@ -1036,7 +1036,7 @@ mod tests {
         assert!((before - chapters[4].start).abs() < 0.05, "previous chapter: at {before:.3} s, the fifth's start {:.3} s", chapters[4].start);
         // mpv's threads end before the test does: cut off by the end of the process, they crashed it.
         drop(p);
-        assert!(wait_closed(Duration::from_secs(10)), "the player still closing");
+        assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "the player still closing");
         if std::env::var("EYECANSEE_CHAPTERS").is_err() {
             let _ = std::fs::remove_dir_all(file.parent().unwrap());
         }
@@ -1083,7 +1083,7 @@ mod tests {
         };
         let infinite = said(f64::INFINITY, "infinite.mkv");
         let huge = said(1e30, "huge.mkv");
-        assert!(wait_closed(Duration::from_secs(10)), "the players still closing");
+        assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "the players still closing");
         let _ = std::fs::remove_dir_all(&dir);
         println!("infinite {infinite:?}, huge {huge:?}");
         assert_eq!(infinite, (Some(f64::INFINITY), 0.0), "mpv's length and the player's");
@@ -1117,14 +1117,14 @@ mod tests {
     /// is not `portrait` (or landscape), as the window would see them. "The first second" starts
     /// at the first frame: under load an opening took more than the 5 s once allowed for its first
     /// size, and was counted as shown unturned though nothing had been shown. An opening with no
-    /// size or no frame in 30 s fails as such.
+    /// size or no frame in 30 s (three times as long on the CI) fails as such.
     fn lying_openings(file: &std::path::Path, times: usize, portrait: bool) -> Vec<(usize, Option<[u32; 2]>, usize)> {
         let wrong_way = |[w, h]: [usize; 2]| if portrait { w > h } else { h > w };
         let mut wrong = Vec::new();
         for n in 0..times {
             let player = Player::open(Input::File(file.to_path_buf()), 0, true, || {}).unwrap();
-            let (t, mut first_size, mut first_frame, mut frames) = (Instant::now(), None, None::<Instant>, Vec::new());
-            while first_frame.is_none_or(|f| f.elapsed() < Duration::from_secs(1)) && t.elapsed() < Duration::from_secs(30) {
+            let (t, wait, mut first_size, mut first_frame, mut frames) = (Instant::now(), Wait::within(30), None, None::<Instant>, Vec::new());
+            while first_frame.is_none_or(|f| f.elapsed() < Duration::from_secs(1)) && !wait.over() {
                 if let Some(size) = player.video_size() {
                     first_size.get_or_insert(size);
                     player.set_size(crate::mpv::fit(size, 400));
@@ -1137,21 +1137,21 @@ mod tests {
             }
             let lying = frames.iter().filter(|f| wrong_way(**f)).count();
             println!("opening {n}: first size {first_size:?}, first frame after {:?}, {} frames, {lying} the wrong way, first {:?}", first_frame.map(|f| f - t), frames.len(), frames.first());
-            assert!(first_size.is_some() && first_frame.is_some(), "opening {n}: no size or no frame in 30 s (size {first_size:?}, error {:?})", player.error());
+            assert!(first_size.is_some() && first_frame.is_some(), "opening {n}: no size or no frame in time (size {first_size:?}, error {:?})", player.error());
             if first_size.is_some_and(|[w, h]| wrong_way([w as usize, h as usize])) || lying > 0 {
                 wrong.push((n, first_size, lying));
             }
         }
         // The players still closing end before the test does: alone, the process ended with an
         // NVDEC thread still decoding, and crashed after the test had passed.
-        wait_closed(Duration::from_secs(10));
+        wait_closed(crate::test_wait::limit(crate::test_wait::SECS));
         wrong
     }
 
     /// The video, audio and subtitle tracks playing (`current-tracks/*/id`), once loaded.
     fn tracks_chosen(mpv: &Mpv) -> [Option<i64>; 3] {
-        let t = Instant::now();
-        while mpv.property::<i64>("current-tracks/video/id", FORMAT_INT64).is_none() && t.elapsed() < Duration::from_secs(5) {
+        let wait = Wait::within(5);
+        while mpv.property::<i64>("current-tracks/video/id", FORMAT_INT64).is_none() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -1228,8 +1228,8 @@ mod tests {
         }
         let stuck = Stuck::new(10_000_000, Duration::from_secs(30));
         let player = Player::open(Input::Stream(stuck.clone()), 0, true, || {}).unwrap();
-        let t = Instant::now();
-        while stuck.reads.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(5) {
+        let wait = Wait::within(5);
+        while stuck.reads.load(std::sync::atomic::Ordering::Relaxed) == 0 && !wait.over() {
             std::thread::sleep(Duration::from_millis(10));
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -1244,7 +1244,7 @@ mod tests {
         assert!(closed < Duration::from_secs(3), "the window waited {closed:?}");
         assert!(read.is_some_and(|r| r < Duration::from_secs(5)), "the read was let go after {read:?}");
         let t = Instant::now();
-        assert!(wait_closed(Duration::from_secs(10)), "mpv not destroyed after {:?}", t.elapsed());
+        assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "mpv not destroyed after {:?}", t.elapsed());
     }
 
     /// What the viewer has, with no time limit, from a stream whose first read never returns,
@@ -1324,8 +1324,8 @@ mod tests {
         let video = concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"); // H.264
         let mut mpv = Mpv::new(&[("hwdec", hwdec()), ("ao", "null"), ("log-file", log.to_str().unwrap())], || {}).unwrap();
         mpv.load(Input::File(video.into())).unwrap();
-        let t = Instant::now();
-        while mpv.string("hwdec-current").is_none() && t.elapsed() < Duration::from_secs(30) {
+        let wait = Wait::within(30);
+        while mpv.string("hwdec-current").is_none() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(mpv.string("hwdec").as_deref(), Some(hwdec()), "mpv refused the list");
