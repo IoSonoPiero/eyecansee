@@ -46,19 +46,25 @@ fn share_of<'a>(shares: &'a [Share], base: &str) -> Option<&'a str> {
     shares.iter().find(|s| s.path.eq_ignore_ascii_case(base)).and_then(|s| s.unc.as_deref())
 }
 
+/// The drives whose share is not the same in the scans `before` and `now`: another one, gone, or
+/// come (`net use Z: /delete`, then a new `net use`, come as two scans): what is remembered of
+/// their folders (`share_seen`) is of a share they may no longer lead to.
+fn drives_changed(before: &[Share], now: &[Share]) -> Vec<String> {
+    let differs = |s: &Share, other: &[Share]| s.unc.as_deref().is_some_and(|unc| !share_of(other, &s.path).is_some_and(|o| crate::network::same(unc, o)));
+    let mut changed: Vec<String> = before.iter().filter(|s| letter_base(&s.path) && differs(s, now)).map(|s| s.path.clone()).collect();
+    for s in now.iter().filter(|s| letter_base(&s.path) && differs(s, before)) {
+        if !changed.contains(&s.path) {
+            changed.push(s.path.clone());
+        }
+    }
+    changed
+}
+
 /// What a new scan of the network (`now`, the one before `before`) says of the place open on
 /// `base`: what to follow next, and whether its drive leads to another share now. The share
 /// followed is the one of the scan before when the place is new (the list does not change between
 /// two scans: it was so when the place opened). A drive gone, or whose share Windows does not
 /// say, changes nothing: `net use Z: /delete` and then a new `net use` come as two scans.
-/// The drives of the scan `before` whose share is another one in the scan `now`, or no longer said
-/// there (the drive gone): what is remembered of their folders (`share_seen`) is of a share they
-/// may no longer lead to.
-fn drives_changed(before: &[Share], now: &[Share]) -> Vec<String> {
-    let changed = |s: &Share| s.unc.as_deref().is_some_and(|old| !share_of(now, &s.path).is_some_and(|new| crate::network::same(old, new)));
-    before.iter().filter(|s| letter_base(&s.path) && changed(s)).map(|s| s.path.clone()).collect()
-}
-
 pub(crate) fn follow(record: Option<(String, String)>, base: &str, before: &[Share], now: &[Share]) -> (Option<(String, String)>, bool) {
     if !letter_base(base) {
         return (None, false);
@@ -224,15 +230,18 @@ pub(crate) mod tests {
         assert_eq!(follow(record("Y:\\", r"\\nas-prova\films"), "Z:\\", &a, &a), (record("Z:\\", r"\\nas-prova\photos"), false));
     }
 
-    /// The drives whose share changed or that are gone: what is remembered of their folders goes.
+    /// The drives whose share changed, that are gone or that came: what is remembered of their
+    /// folders goes.
     #[test]
     fn the_drives_changed_in_a_scan() {
         let a = scan(&[("Z:\\", r"\\nas-prova\photos"), ("Y:\\", r"\\nas-prova\films"), ("X:\\", r"\\nas-prova\music")]);
         let b = scan(&[("Z:\\", r"\\NAS-PROVA\Photos\"), ("Y:\\", r"\\nas-prova\other")]);
         assert_eq!(drives_changed(&a, &b), ["Y:\\", "X:\\"]);
-        assert!(drives_changed(&a, &a).is_empty() && drives_changed(&[], &a).is_empty());
+        assert!(drives_changed(&a, &a).is_empty());
+        assert_eq!(drives_changed(&[], &a), ["Z:\\", "Y:\\", "X:\\"], "drives come");
         let unknown = vec![Share { name: "Z:".into(), path: "Z:\\".into(), unc: None }];
-        assert!(drives_changed(&unknown, &b).is_empty());
+        assert_eq!(drives_changed(&unknown, &b), ["Z:\\", "Y:\\"]);
+        assert!(drives_changed(&a, &unknown).contains(&"Z:\\".to_string()));
     }
 
     /// The place `Z:\<dir>` as `source::on_letter` opens it on a network drive, its share here a
@@ -346,23 +355,29 @@ pub(crate) mod tests {
         let mut h = Harness::start(&format!("{}/", run.display()));
         h.until(|a| a.listing_pending.is_empty() && a.listings.contains_key(&a.dir), "listed");
         let ctx = h.ctx.clone();
-        for left_first in [true, false] {
+        let (photos, other) = (scan(&[("Z:\\", r"\\nas-prova\photos")]), scan(&[("Z:\\", r"\\nas-prova\other")]));
+        // Left, then mapped elsewhere; mapped elsewhere while its folder waits to open again, then
+        // left; taken away (`net use Z: /delete`), left, then mapped elsewhere.
+        for case in ["left first", "left while waiting", "gone, left, mapped again"] {
             h.app.opened(&ctx, "Z:\\foto\\", false, on_drive(&one, "foto/"));
             h.until(|a| a.listing_pending.is_empty() && a.listings.contains_key("foto/"), "Z:\\foto\\ listed");
-            h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\photos")]));
-            if !left_first {
-                // Mapped elsewhere, its folder waiting to open again; then another place opens.
-                h.app.listing_pending.insert("foto/".into());
-                h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\other")]));
+            h.app.on_network(photos.clone());
+            match case {
+                "left while waiting" => {
+                    h.app.listing_pending.insert("foto/".into());
+                    h.app.on_network(other.clone());
+                }
+                "gone, left, mapped again" => h.app.on_network(Vec::new()),
+                _ => {}
             }
             h.app.open_source(&ctx, &format!("{}/", run.display()));
             assert_eq!(h.app.base, "/");
-            assert!(h.app.seen_place("Z:\\foto\\").is_some(), "remembered when left (left first: {left_first})");
-            if left_first {
-                h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\other")]));
+            assert!(h.app.seen_place("Z:\\foto\\").is_some(), "remembered when left ({case})");
+            if case != "left while waiting" {
+                h.app.on_network(other.clone());
             }
             h.frame(vec![]);
-            assert!(h.app.seen_place("Z:\\foto\\").is_none(), "Z:\\foto\\ entered again on the share before (left first: {left_first})");
+            assert!(h.app.seen_place("Z:\\foto\\").is_none(), "Z:\\foto\\ entered again on the share before ({case})");
             h.app.on_network(Vec::new());
         }
         let _ = std::fs::remove_dir_all(&run);
