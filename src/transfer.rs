@@ -1455,6 +1455,7 @@ mod tests {
     /// there) is never written over: the copy stops with "already exists", as on this computer
     /// (#204, `claim`). gvfs made of folders of this computer (a path with `gvfs/mtp:host=`); the
     /// phone's name is made up for the tests.
+    #[cfg(unix)]
     #[test]
     fn gvfs_keep_both_never_writes_over_a_name_taken_meanwhile() {
         let rt = tokio::runtime::Runtime::new().unwrap();

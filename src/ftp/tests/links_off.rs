@@ -175,7 +175,8 @@ fn moved(target: crate::ftp::Target, dir: &str) -> (Result<(), crate::source::Er
     let mut todo = vec![to.clone()];
     while let Some(d) = todo.pop() {
         for e in std::fs::read_dir(&d).unwrap().flatten() {
-            arrived.push(e.path().strip_prefix(&to).unwrap().to_string_lossy().into_owned());
+            // Paths on this computer, written with `/` on every system.
+            arrived.push(e.path().strip_prefix(&to).unwrap().components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
             if e.path().is_dir() {
                 todo.push(e.path());
             }
@@ -191,7 +192,8 @@ fn moved(target: crate::ftp::Target, dir: &str) -> (Result<(), crate::source::Er
 /// the files of the folder it leads to.
 #[test]
 fn ftl_move_of_a_folder_with_a_link_shown_as_a_folder() {
-    for dir in OFF {
+    // `a*b` cannot be a folder's name on Windows: that case only on Linux.
+    for dir in OFF.into_iter().filter(|d| cfg!(unix) || !d.contains('*')) {
         let (target, seen) = fake::start();
         let (r, arrived) = moved(target, &format!("{dir}/"));
         println!("move of {dir}/: {r:?}; arrived {arrived:?}");
