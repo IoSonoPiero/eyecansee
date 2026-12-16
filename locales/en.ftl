@@ -1020,6 +1020,8 @@ update-found-store = A newer EyeCanSee is in the Microsoft Store.
 update-in-store = Update in the Microsoft Store
 update-flatpak = This copy is a Flatpak.
     It is updated through flatpak update or your software centre.
+update-scoop = This copy was installed with Scoop.
+    To update it, run **scoop update eyecansee** in PowerShell or the Command Prompt.
 update-rpm = This copy is the Fedora package.
     It is updated with the rest of the system, by sudo dnf upgrade or by your software centre (GNOME Software, Discover).
 update-rpm-ostree = This copy is the Fedora package, layered with rpm-ostree on Fedora Atomic (Silverblue, Kinoite).

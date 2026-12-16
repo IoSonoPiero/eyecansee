@@ -7,6 +7,7 @@ EyeCanSee può tenersi aggiornato da solo. Come, dipende da come l'hai installat
 - **Installer di Windows, zip di Windows e AppImage**: EyeCanSee si aggiorna da solo, come spiegato sotto.
 - **Microsoft Store**: lo aggiorna lo Store. EyeCanSee chiede allo Store se ha una versione più nuova: se c'è, in alto a destra nella barra dei menu compare un pulsante rosso **Aggiorna nel Microsoft Store**, e facendo clic si apre la pagina di EyeCanSee nello Store, dove lo aggiorni.
 - **Flatpak**: si aggiorna con `flatpak update` o con il centro software del sistema (per esempio GNOME Software, Discover o il Gestore aggiornamenti di Linux Mint).
+- **Scoop**: si aggiorna con `scoop update eyecansee`. Non ha l'opzione **Controlla gli aggiornamenti all'avvio**.
 - **Pacchetto Fedora**: si aggiorna insieme al resto del sistema, con `sudo dnf upgrade` o con il centro software (GNOME Software, Discover). Su Fedora Atomic (Silverblue, Kinoite), dove è sovrapposto con `rpm-ostree`, si aggiorna con `rpm-ostree upgrade` e un riavvio, o con il centro software. Non ha l'opzione **Controlla gli aggiornamenti all'avvio**.
 
 ## Come funziona
@@ -18,7 +19,7 @@ EyeCanSee può tenersi aggiornato da solo. Come, dipende da come l'hai installat
 
 ## Controllare a mano
 
-**Aiuto > Controlla gli aggiornamenti** (![Controlla gli aggiornamenti](icon://download)) fa lo stesso controllo quando vuoi e dice com'è andata: che hai l'ultima versione, che una nuova è pronta (allora fai clic sul pulsante rosso), oppure perché questa copia non viene aggiornata da EyeCanSee (Flatpak, pacchetto Fedora o una versione di sviluppo). Nella copia del Microsoft Store chiede allo Store. Se il controllo non riesce, dice perché.
+**Aiuto > Controlla gli aggiornamenti** (![Controlla gli aggiornamenti](icon://download)) fa lo stesso controllo quando vuoi e dice com'è andata: che hai l'ultima versione, che una nuova è pronta (allora fai clic sul pulsante rosso), oppure perché questa copia non viene aggiornata da EyeCanSee (Flatpak, pacchetto Fedora, Scoop o una versione di sviluppo). Nella copia del Microsoft Store chiede allo Store. Se il controllo non riesce, dice perché.
 
 ## Spegnere il controllo
 

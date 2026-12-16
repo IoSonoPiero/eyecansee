@@ -7,6 +7,7 @@ EyeCanSee can keep itself up to date. How it does so depends on how you installe
 - **Windows installer, Windows zip and AppImage**: EyeCanSee updates itself, as described below.
 - **Microsoft Store**: the Store updates it. EyeCanSee asks the Store whether it has a newer version: if so, a red **Update in the Microsoft Store** button appears at the top right of the menu bar, and clicking it opens EyeCanSee's page in the Store, where you update it.
 - **Flatpak**: it is updated by `flatpak update` or by your software centre (for example GNOME Software, Discover or the Linux Mint Update Manager).
+- **Scoop**: update it with `scoop update eyecansee`. It has no **Check for updates at startup** option.
 - **Fedora package**: it is updated with the rest of the system, by `sudo dnf upgrade` or by your software centre (GNOME Software, Discover). On Fedora Atomic (Silverblue, Kinoite), where it is layered with `rpm-ostree`, it is updated by `rpm-ostree upgrade` and a restart, or by the software center. It has no **Check for updates at startup** option.
 
 ## How it works
@@ -18,7 +19,7 @@ EyeCanSee can keep itself up to date. How it does so depends on how you installe
 
 ## Checking by hand
 
-**Help > Check for updates** (![Check for updates](icon://download)) does the same check at any time and tells you the outcome: that you have the latest version, that a new one is ready (then click the red button), or why this copy is not updated by EyeCanSee (Flatpak, Fedora package, or a development build). In the copy from the Microsoft Store it asks the Store. If the check fails, it says why.
+**Help > Check for updates** (![Check for updates](icon://download)) does the same check at any time and tells you the outcome: that you have the latest version, that a new one is ready (then click the red button), or why this copy is not updated by EyeCanSee (Flatpak, Fedora package, Scoop, or a development build). In the copy from the Microsoft Store it asks the Store. If the check fails, it says why.
 
 ## Turning the check off
 
