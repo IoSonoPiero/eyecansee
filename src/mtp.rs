@@ -1369,6 +1369,7 @@ mod tests {
     /// folder of this computer, `X/link` → `T/`): what the phone shows, and whether deleting it for
     /// good (`Z/link`, another), moving `X/` to the computer or looking for Duplicates touches `T/precious.jpg`. Only
     /// what the virtual phone does (a real phone may show no link at all): printed, for the report.
+    #[cfg(unix)]
     #[test]
     #[ignore = "16/12 FTL: what mtp-rs's virtual phone does with a link to a folder, for the report"]
     fn ftl_link_to_a_folder_on_the_virtual_phone() {

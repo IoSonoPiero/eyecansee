@@ -734,7 +734,9 @@ async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal:
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[cfg(target_os = "linux")]
     use std::path::Path;
+    #[cfg(target_os = "linux")]
     use std::sync::atomic::{AtomicBool, AtomicU64};
 
     use opendal::{Operator, services};
