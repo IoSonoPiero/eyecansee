@@ -115,6 +115,7 @@ impl App {
         self.thumb_state.generated.clear();
         self.thumb_state.thumb_infos.clear();
         self.thumb_state.info_asked.clear();
+        self.thumb_state.info_retried.clear();
         self.thumb_state.thumb_queue_key = None;
         self.full.clear();
         self.pending.clear();
