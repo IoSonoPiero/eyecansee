@@ -422,7 +422,17 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
-    let args = |on_card| crate::ffmpeg::args(&v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, &tags);
+    let r = run_ffmpeg(probe, &v, job, &input, &output, &tags).await;
+    let phases = input.phases.clone();
+    drop(input);
+    deliver(out, &mut output, &phases, r.map_err(failed), failed).await?;
+    Ok(output.name().to_string())
+}
+
+/// FFmpeg's work on one video of `video`, once it is a local file: on the card where the
+/// encoder works there, otherwise or after a failure there on the processor.
+async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: &[(String, String)]) -> Result<(), String> {
+    let args = |on_card| crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, tags);
     let on_card = probe.card.contains(&v.encoder);
     let mut r = input.ffmpeg(&probe.program, args(on_card)).await;
     // A video the card cannot read (a codec or a format it lacks): again as before, on the processor.
@@ -430,10 +440,7 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
         log!("ffmpeg on the card failed ({}), again on the processor", r.as_ref().unwrap_err());
         r = input.ffmpeg(&probe.program, args(false)).await;
     }
-    let phases = input.phases.clone();
-    drop(input);
-    deliver(out, &mut output, &phases, r.map_err(failed), failed).await?;
-    Ok(output.name().to_string())
+    r
 }
 
 /// How the job is going, read by the window; `cancel` stops it after the image under way, and

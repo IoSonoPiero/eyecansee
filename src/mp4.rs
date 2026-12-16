@@ -134,6 +134,15 @@ fn read_at(f: &mut (impl std::io::Read + std::io::Seek), at: u64, size: u64) -> 
     Ok(Some(b))
 }
 
+/// The camera's own preview of the video at `path` (`moov/udta/thmb`, a dashcam's) as a whole
+/// box, read from its `moov` wherever it is in the file.
+fn camera_preview(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let Some((at, size)) = find_in_file(&mut f, len, b"moov")? else { return Ok(None) };
+    Ok(read_at(&mut f, at, size)?.and_then(|m| thmb_box(m.get(8..)?)))
+}
+
 /// What the preview is written into: the copy, read, written over and cut. A file; in the tests
 /// also one whose writes stop half way, as on a full disk.
 pub(crate) trait Rewritten: std::io::Read + std::io::Write + std::io::Seek {
@@ -157,10 +166,7 @@ pub fn copy_preview(original: &std::path::Path, copy: &std::path::Path) -> std::
 /// `copy_preview`, with the copy opened by `open`.
 pub(crate) fn copy_preview_with<C: Rewritten>(original: &std::path::Path, copy: &std::path::Path, open: fn(&std::path::Path) -> std::io::Result<C>) -> std::io::Result<bool> {
     use std::io::SeekFrom;
-    let mut o = std::fs::File::open(original)?;
-    let len = o.metadata()?.len();
-    let Some((at, size)) = find_in_file(&mut o, len, b"moov")? else { return Ok(false) };
-    let Some(thmb) = read_at(&mut o, at, size)?.and_then(|m| thmb_box(m.get(8..)?)) else { return Ok(false) };
+    let Some(thmb) = camera_preview(original)? else { return Ok(false) };
     let mut c = open(copy)?;
     let len = c.seek(SeekFrom::End(0))?;
     let Some((at, size)) = find_in_file(&mut c, len, b"moov")?.filter(|(at, size)| at + size == len) else { return Ok(false) };
