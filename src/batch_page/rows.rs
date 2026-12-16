@@ -186,7 +186,7 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
         let row = ui.add_enabled_ui(on, |ui| {
             ui.horizontal(|ui| {
                 ui.radio_value(&mut f.size, i, t(f.sizes[i].label()));
-                size_fields(ui, &mut f.sizes[i], f.size == i, i18n);
+                size_fields(ui, &mut f.sizes[i], f.size == i, false, i18n);
             })
         });
         row.response.on_disabled_hover_text(t("batch-size-images-only"));
@@ -206,15 +206,19 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
 }
 
 /// The measures of `size`, to change (`on`): a percent, one side or a box, in pixels. Also in
-/// the Options, for the presets of Resize.
-pub(crate) fn size_fields(ui: &mut egui::Ui, size: &mut Size, on: bool, i18n: &I18n) {
-    let side = |ui: &mut egui::Ui, v: &mut u32| ui.add_enabled(on, egui::DragValue::new(v).range(1..=65535));
+/// the Options, for the presets of Resize (`options`: what is typed counts on Enter or leaving
+/// the box, as in every box of the Options, `app_dialogs::typed`).
+pub(crate) fn size_fields(ui: &mut egui::Ui, size: &mut Size, on: bool, options: bool, i18n: &I18n) {
+    fn field(d: egui::DragValue<'_>, options: bool) -> egui::DragValue<'_> {
+        if options { crate::app_dialogs::typed(d) } else { d }
+    }
+    let side = |ui: &mut egui::Ui, v: &mut u32| ui.add_enabled(on, field(egui::DragValue::new(v).range(1..=65535), options));
     // Only a box keeps the proportions.
     let unit = i18n.t(if matches!(size, Size::Fit(..)) { "batch-pixels" } else { "batch-px" });
     match size {
         Size::Same => {}
         Size::Percent(p) => {
-            ui.add_enabled(on, egui::DragValue::new(p).range(1..=1000).suffix(crate::human::suffix(i18n, "unit-percent")));
+            ui.add_enabled(on, field(egui::DragValue::new(p).range(1..=1000).suffix(crate::human::suffix(i18n, "unit-percent")), options));
         }
         Size::Long(n) | Size::Short(n) | Size::Width(n) | Size::Height(n) => {
             side(ui, n);
