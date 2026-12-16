@@ -875,14 +875,16 @@ pub(crate) mod tests {
         while player.error().is_none() && !player.ended() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let (said, at, ended) = (player.error(), player.position(), player.ended());
+        // Without sound the file's time stays at its start: how far it was read says when, by
+        // blocks of 1 MB (2.8 s here), so up to a few of them under load; the end is at 30 s.
+        let (said, read, ended) = (player.error(), player.reader_pts().unwrap_or(0.0), player.ended());
         let wait = crate::test_wait::Wait::new();
         while said.is_some() && !ended && !player.paused() && !wait.over() {
             std::thread::sleep(Duration::from_millis(20));
         }
-        println!("{said:?} at {at:.1} s, ended {ended}: {}", mpv_state(&player));
+        println!("{said:?} with {read:.1} s of the file read, ended {ended}: {}", mpv_state(&player));
         assert_eq!(said, Some(Failure::NoPicture), "{}", mpv_state(&player));
-        assert!(at < 10.0 && !ended, "said only at {at:.1} s of the file, ended {ended}: {}", mpv_state(&player));
+        assert!(read < 20.0 && !ended, "said only with {read:.1} s of the file read, ended {ended}: {}", mpv_state(&player));
         assert!(player.paused(), "the file is read on under the message");
     }
 
@@ -943,6 +945,7 @@ pub(crate) mod tests {
         }
         let out = child.wait_with_output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        println!("{said}");
         assert!(out.status.success() && said.contains("1 passed"), "{said}");
     }
 
