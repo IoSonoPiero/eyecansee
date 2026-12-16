@@ -160,7 +160,14 @@ async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway):
     let too_large = |bytes: &[u8], size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram);
     // Opened before and not changed since: from its copy on this computer, without asking the
     // phone or the server anything (#357); the memory minded as for a file read from there.
-    if let Some(bytes) = listed.and_then(|f| crate::open_copy::reuse(op, f)) {
+    let reused = match listed {
+        Some(f) => {
+            let (op, f) = (op.clone(), f.clone());
+            off_the_runtime(move || crate::open_copy::reuse(&op, &f)).await.flatten()
+        }
+        None => None,
+    };
+    if let Some(bytes) = reused {
         return match if whole { None } else { too_large(&bytes, bytes.len() as u64) } {
             Some(need) => Err(NotRead::TooLarge(need)),
             None => Ok(bytes),
@@ -168,10 +175,26 @@ async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway):
     }
     let r = if whole { op.read(path).await.map_err(NotRead::Failed) } else { read_within(op, path, listed.map(|f| f.size), once, too_large).await };
     // Kept on this computer, for the saves and to be opened again (`open_copy`).
-    if let Ok(bytes) = &r {
-        crate::open_copy::keep(op, path, bytes, listed);
+    let bytes = r?;
+    let (op, path, listed) = (op.clone(), path.to_string(), listed.cloned());
+    off_the_runtime(move || {
+        crate::open_copy::keep(&op, &path, &bytes, listed.as_ref());
+        bytes
+    })
+    .await
+    .ok_or_else(|| NotRead::Failed(("error-detail", "stopped while keeping its copy".into())))
+}
+
+/// `f` on a thread for blocking work, not on a worker of the runtime: `open_copy` writes, reads
+/// and sums a file whole, about 0.2 s for 200 MB, which held a worker, so that on a PC with two
+/// processors the other reads waited (16/12 OC2). `None` when the runtime is closing; a panic
+/// goes on as it would have here.
+async fn off_the_runtime<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(t) => Some(t),
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(_) => None,
     }
-    r
 }
 
 /// The pictures opened anyway since EyeCanSee started (Piero, 21/11/2026): the base of their

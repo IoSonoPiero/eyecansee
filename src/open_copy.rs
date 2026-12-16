@@ -690,25 +690,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
-    /// NV (doubts of 16/12, other 7): `keep` and `reuse` write, read and sum a file whole without
-    /// `spawn_blocking`, inside the viewer's read on the program's runtime, which has one worker
-    /// for each processor (`Runtime::new`). On a PC with two processors, two files of 200 MB
-    /// (the picture and a neighbour, from a phone or a server) hold both workers: a task that
-    /// ticks every millisecond on the same runtime was 100-230 ms late on IronManL with
-    /// `taskset -c 0,1` (16/12/2026, `notes/rapporti/giorno-2026-12-16/provelinux.md`), 2 ms with
-    /// 32 workers. Here the runtime has two workers, as such a PC: the ticker is at most 50 ms late.
-    /// Prints how long each takes. `TMPDIR=<a folder on disk> cargo test --release nv_open_copy -- --ignored --nocapture`
+    /// NV (doubts of 16/12, other 7; 16/12 OC2): `keep` and `reuse` write, read and sum a file whole,
+    /// and the viewer's read called them on the program's runtime, which has one worker for each
+    /// processor (`Runtime::new`). On a PC with two processors, two files of 200 MB (the picture
+    /// and a neighbour, from a phone or a server) held both workers: a task that ticks every
+    /// millisecond on the same runtime was 100-230 ms late on IronManL with `taskset -c 0,1`
+    /// (`notes/rapporti/giorno-2026-12-16/provelinux.md`). Here the runtime has two workers, as
+    /// such a PC, and the files are read as the viewer does, kept the first time and from their
+    /// copy the second: the ticker is at most 50 ms late. Ignored: 1 GB of memory and timing.
+    /// `TMPDIR=<a folder on disk> cargo test --release open_copy_leaves_the_runtime_free -- --ignored --nocapture`
     #[test]
-    #[ignore = "shows NV other 7 (doubts of 16/12): fails until keep and reuse leave the runtime's workers free"]
-    fn nv_open_copy_on_two_processors() {
+    #[ignore = "1 GB of memory and timing: run by hand (16/12 OC2)"]
+    fn open_copy_leaves_the_runtime_free() {
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let mut worst = 0;
         let size = 200 << 20;
-        let files: Vec<(String, Vec<u8>)> = (0..2u8).map(|n| (format!("dcim/big-{n}.jpg"), vec![n; size])).collect();
         let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let files: Vec<File> = (0..2u8)
+            .map(|n| {
+                let path = format!("dcim/big-oc2-{n}.jpg");
+                rt.block_on(dal.write(&path, vec![n; size])).unwrap();
+                listed(&path, size, "2026-11-30T10:00:00Z")
+            })
+            .collect();
         let op = Store::Dal(dal);
-        for round in ["keep", "reuse"] {
+        for round in ["first, kept", "again, from the copy"] {
             for together in [1, 2] {
                 let (stop, late) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicU64::new(0)));
                 let ticker = {
@@ -726,26 +733,19 @@ mod tests {
                 let t = std::time::Instant::now();
                 let jobs: Vec<_> = files[..together]
                     .iter()
-                    .map(|(path, bytes)| {
-                        let (op, path, bytes) = (op.clone(), path.clone(), bytes.clone());
-                        rt.spawn(async move {
-                            let f = listed(&path, bytes.len(), "2026-11-30T10:00:00Z");
-                            let t = std::time::Instant::now();
-                            if round == "keep" {
-                                keep(&op, &path, &bytes, Some(&f));
-                            } else {
-                                assert!(reuse(&op, &f).is_some(), "not reused");
-                            }
-                            t.elapsed()
-                        })
+                    .map(|f| {
+                        let (op, f) = (op.clone(), f.clone());
+                        rt.spawn(async move { view(&op, &f.path, Some(&f), Use::View, true).await.map(|b| b.len()).ok() })
                     })
                     .collect();
-                let each: Vec<_> = jobs.into_iter().map(|j| rt.block_on(j).unwrap()).collect();
+                for j in jobs {
+                    assert_eq!(rt.block_on(j).unwrap(), Some(size), "{round}: not read");
+                }
                 let all = t.elapsed();
                 stop.store(true, Ordering::Relaxed);
                 rt.block_on(ticker).unwrap();
                 let late = late.load(Ordering::Relaxed) / 1000;
-                println!("{round} x{together}: each {each:.2?}, all {all:.2?}; the 1 ms ticker at most {late} ms late");
+                println!("{round} x{together}: {all:.2?}; the 1 ms ticker at most {late} ms late");
                 worst = worst.max(late);
             }
         }
