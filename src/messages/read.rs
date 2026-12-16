@@ -99,11 +99,20 @@ impl App {
         }
     }
 
-    /// The details of `file` for the line under its thumbnail, when it has some.
+    /// The details of `file` for the line under its thumbnail, when it has some. None for a file
+    /// whose thumbnail is made (the cache not open, or not written yet) left it asked, with its
+    /// size only, until the folder was opened again: asked again, once (MIN, 16/12). Before its
+    /// thumbnail none is the answer, and `on_loaded` asks again.
     pub(super) fn on_info(&mut self, file: File, info: Option<crate::thumb_details::Info>) {
-        if let Some(info) = info {
-            self.thumb_state.thumb_infos.insert(crate::thumb_details::version(&file), info);
-        }
+        let v = crate::thumb_details::version(&file);
+        let Some(info) = info else {
+            let made = self.files().iter().position(|f| crate::thumb_details::version(f) == v).is_some_and(|i| self.thumb_state.generated.contains(&i));
+            if made && self.thumb_state.info_retried.insert(v.clone()) {
+                self.thumb_state.info_asked.remove(&v);
+            }
+            return;
+        };
+        self.thumb_state.thumb_infos.insert(v, info);
     }
 
     pub(super) fn on_mesh(&mut self, index: usize, mesh: Arc<crate::model::Mesh>) {
@@ -237,6 +246,84 @@ mod info_tests {
         h.app.swap_listing(&open, changed);
         frames(&mut h);
         h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png after the folder changed");
+    }
+
+    /// MIN (16/12): no details for a file whose thumbnail is made (the cache not open, or not
+    /// written yet) left it asked, with its size only, until the folder was opened again. Asked
+    /// again once; a second answer without details leaves it as it is (not asked at every frame).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn no_details_for_a_thumbnail_made_asks_them_again_once() {
+        if own_folder("messages::read::info_tests::no_details_for_a_thumbnail_made_asks_them_again_once") {
+            return;
+        }
+        let dir = folder("details-none", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        let (file, v) = (h.app.files()[0].clone(), version(&h.app.files()[0]));
+        h.until(|app| app.thumb_state.generated.contains(&0) && app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels).is_some(), "the details of a.png");
+        let none = |h: &mut Harness| {
+            h.app.thumb_state.thumb_infos.clear();
+            h.app.thumb_state.info_asked.insert(v.clone());
+            h.app.tx.send(crate::loader::Msg::Info { generation: h.app.generation, file: file.clone(), info: None }).unwrap();
+            frames(h);
+        };
+        none(&mut h);
+        h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png asked again");
+        none(&mut h);
+        assert!(h.app.thumb_state.info_asked.contains(&v) && !h.app.thumb_state.thumb_infos.contains_key(&v), "asked again a second time");
+    }
+}
+
+#[cfg(test)]
+mod phone_info_tests {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::thumb_details::version;
+
+    /// MIN (16/12) on a phone: a folder never seen of mtp-rs's virtual phone, made of folders of
+    /// this computer, with ten photos made up here (noise, of ten sizes), and a new cache file.
+    /// Its openings answer busy for a while (`thumbcache::Busy`), as when the loader's threads open
+    /// the new file at the same moment (one time in two in the scene of the guide); the opening
+    /// tried then stayed failed for the whole session, and the details never came. Once the ten
+    /// thumbnails are made, the pixels of each must come under it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn details_of_a_new_folder_of_a_phone_come() {
+        if own_folder("messages::read::phone_info_tests::details_of_a_new_folder_of_a_phone_come") {
+            return;
+        }
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = folder("phone-details", &[]);
+        let camera = root.join("phone/DCIM/Camera");
+        std::fs::create_dir_all(&camera).unwrap();
+        for i in 0..10u32 {
+            let (w, h) = (320 + 160 * i, 240 + 120 * i);
+            let noise = |x: u32, y: u32| (x.wrapping_mul(2_654_435_761).wrapping_add(y.wrapping_mul(40_503)).wrapping_mul(i + 1) >> 13) as u8;
+            let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([noise(x, y), noise(y, x), noise(x + 7, y + 3)]));
+            let mut jpeg = Vec::new();
+            image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+            std::fs::write(camera.join(format!("IMG_{i:02}.jpg")), jpeg).unwrap();
+        }
+        // A made-up serial number, of no phone.
+        let serial = format!("eyecansee-test-details-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], ..Default::default() };
+        let device = register_virtual_device(&config);
+        let busy = crate::thumbcache::Busy::for_a_while(std::time::Duration::from_secs(1));
+        let mut h = Harness::start(&format!("mtp://{serial}/Internal storage/DCIM/Camera/"));
+        h.until(|app| app.files().len() == 10, "the folder of the phone listed");
+        h.until_within(120, |app| (0..10).all(|i| app.thumb_state.generated.contains(&i)), "the thumbnails made");
+        let with_pixels = |app: &crate::App| app.files().iter().filter(|f| app.thumb_state.thumb_infos.get(&version(f)).and_then(|i| i.pixels).is_some()).count();
+        let start = std::time::Instant::now();
+        while with_pixels(&h.app) < 10 && start.elapsed() < std::time::Duration::from_secs(10) {
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let got = with_pixels(&h.app);
+        drop(h);
+        drop(busy);
+        unregister_virtual_device(device.location_id);
+        assert!(got == 10, "{} of 10 without pixels, 10 s after the last thumbnail", 10 - got);
     }
 }
 

@@ -27,6 +27,8 @@ pub(crate) struct ThumbState {
     /// The details under the thumbnails (#139) that came, by path, and those asked meanwhile.
     pub(crate) thumb_infos: HashMap<crate::thumb_details::Version, crate::thumb_details::Info>,
     pub(crate) info_asked: HashSet<crate::thumb_details::Version>,
+    /// Those asked again once after an answer without details (`on_info`), in this folder.
+    pub(crate) info_retried: HashSet<crate::thumb_details::Version>,
     /// Last queue sent to the loader: (visible images, selected, generation).
     pub(crate) thumb_queue_key: Option<(std::ops::Range<usize>, Option<usize>, u64)>,
 }
