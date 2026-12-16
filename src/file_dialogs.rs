@@ -394,11 +394,8 @@ impl App {
     fn delete_hows(&self, loader: &crate::loader::Loader, paths: &[String], permanent: bool) -> (Vec<source::Deletion>, Option<crate::recycle_bin::Off>) {
         // The Recycle Bins read again: one switched off meanwhile in Windows counts (#432).
         crate::recycle_bin::forget();
-        let chosen = |p: &str| permanent || source::is_trash(p) || source::in_trash(p);
-        let hows = crate::delete_plan::by_folder(paths, |p| match chosen(p) {
-            true => source::Deletion::Permanent,
-            false => loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Delete),
-        });
+        let chosen = |p: &str| crate::delete_plan::chosen_for_good(permanent, p);
+        let hows = crate::delete_plan::hows(paths, permanent, |p| loader.deletion(p, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Delete));
         let off = match self.settings.local_permanent {
             true => None,
             false => paths.iter().zip(&hows).filter(|(p, how)| **how == source::Deletion::Permanent && !chosen(p)).find_map(|(p, _)| loader.bin_off(p)),
@@ -414,7 +411,8 @@ impl App {
         let (paths, how) = (&asked.paths, asked.how());
         let folders = paths.iter().any(|p| p.ends_with('/')) && !source::is_trash(&paths[0]);
         // The button says what happens: to the trash, or deleted for good.
-        let yes = self.i18n.t(if how == source::Deletion::Permanent { "delete-yes" } else { "delete-move-to-trash" });
+        let words = crate::delete_plan::words(paths, &asked.hows);
+        let yes = self.i18n.t(words.button);
         let mut text = self.delete_text(&asked);
         let reading = matches!(self.delete_restore.delete_check, Some(DeleteCheck::Checking(_)));
         // A folder's check waits for a phone busy copying or moving a file itself: said, or the
@@ -432,7 +430,7 @@ impl App {
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "delete").map(|enter| enter && !folders);
         // Cancel highlighted when the deletion cannot be undone, and for folders (#311).
         let safe = folders || how == source::Deletion::Permanent || source::is_trash(&paths[0]);
-        let title = self.i18n.t(if source::is_trash(&paths[0]) && paths.len() == 1 { "delete-title-empty" } else if how == source::Deletion::Permanent { "delete-title-permanent" } else { "delete-title-trash" });
+        let title = self.i18n.t(words.title);
         // Deleting for good: the triangle, and Delete in red (FD); to a trash, a plain question.
         let permanent = how == source::Deletion::Permanent;
         let ask = confirm::Ask::signed(permanent, title, text);
@@ -475,15 +473,8 @@ impl App {
     fn delete_text(&self, ask: &crate::delete_plan::DeleteAsk) -> String {
         let (paths, how) = (&ask.paths, ask.how());
         let path = &paths[0];
-        let dir = if path.ends_with('/') { "-dir" } else { "" };
-        let (many, k) = crate::delete_plan::many_id(&ask.hows);
-        let id = match how {
-            _ if paths.len() > 1 => many.to_string(),
-            _ if source::is_trash(path) => "delete-confirm-empty-trash".to_string(),
-            source::Deletion::SystemTrash => format!("delete-confirm{dir}-trash"),
-            source::Deletion::TrashFolder => format!("delete-confirm{dir}-folder"),
-            source::Deletion::Permanent => format!("delete-confirm{dir}-permanent"),
-        };
+        let (_, k) = crate::delete_plan::many_id(&ask.hows);
+        let id = crate::delete_plan::words(paths, &ask.hows).question;
         let size = ask.size.map(|s| self.human_size(s)).unwrap_or_default();
         let (n, k) = (paths.len().to_string(), k.to_string());
         let many_folders = match paths.iter().any(|p| p.ends_with('/')) {

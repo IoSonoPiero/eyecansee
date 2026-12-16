@@ -384,6 +384,8 @@ mod window_keys;
 mod win_root;
 #[cfg(test)]
 mod viewer_keys_tests;
+#[cfg(all(test, not(windows)))]
+mod deletion_by_place;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
