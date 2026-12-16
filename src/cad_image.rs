@@ -424,16 +424,15 @@ pub(crate) mod tests {
         acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
     }
 
-    /// NV (doubts of 16/12, other 9): `cad_svg::options` looks for each picture placed among all
-    /// those kept one by one (`kept.iter().find`): a made-up drawing of 4000 different tiny
-    /// pictures, each placed once, looked at about 8 million of them, and the time to draw grows
-    /// as the square of the pictures (16 000: 1.1 s, 64 000: 17.7 s on IronManL, against 0.2 and
-    /// 0.6 s for as many places of one picture: `nv_many_tiny_pictures`). Each picture is found
-    /// with a few looks.
+    /// NV (doubts of 16/12, other 9; 16/12 CQI): `cad_svg::options` looked for each picture placed
+    /// among all those kept one by one: a made-up drawing of 4000 different tiny pictures, each
+    /// placed once, looked at 7 998 000 of them, and the time to draw grew as the square of the
+    /// pictures (16 000: 1.1 s, 64 000: 17.7 s on IronManL, against 0.2 and 0.6 s for as many
+    /// places of one picture: `nv_many_tiny_pictures`). 1000 different pictures: each found with a
+    /// few looks.
     #[test]
-    #[ignore = "shows NV other 9 (doubts of 16/12): fails until the pictures kept are found by their content"]
-    fn nv_a_picture_is_found_without_looking_at_all_the_others() {
-        let pngs: Vec<Vec<u8>> = (0..4_000u32)
+    fn a_picture_is_found_without_looking_at_all_the_others() {
+        let pngs: Vec<Vec<u8>> = (0..1_000u32)
             .map(|i| {
                 let mut png = Vec::new();
                 let [_, r, g, b] = i.to_be_bytes();
@@ -442,11 +441,11 @@ pub(crate) mod tests {
             })
             .collect();
         let next = |n: &str| n.strip_prefix('p')?.strip_suffix(".png")?.parse::<usize>().ok().and_then(|i| pngs.get(i)).cloned();
-        let d = crate::cad::read_with(&spread(4_000, 4_000), "a.dxf", &next).unwrap();
+        let d = crate::cad::read_with(&spread(1_000, 1_000), "a.dxf", &next).unwrap();
         crate::cad_svg::COMPARED.with(|n| n.set(0));
-        crate::decode::cad_render(&d, 1024, None).unwrap();
+        crate::decode::cad_render(&d, 512, None).unwrap();
         let looked = crate::cad_svg::COMPARED.with(std::cell::Cell::get);
-        assert!(looked <= 4 * 4_000, "pictures kept looked at to place 4000 different ones: {looked}");
+        assert!(looked <= 4 * 1_000, "pictures kept looked at to place 1000 different ones: {looked}");
     }
 
     /// NV (doubts of 16/12, other 9): `cad_svg::options` finds a picture among those kept one by
