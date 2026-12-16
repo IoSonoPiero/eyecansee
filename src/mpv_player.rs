@@ -442,6 +442,12 @@ impl Player {
         self.mpv.stream.as_ref().is_some_and(|s| s.stalled())
     }
 
+    /// The tracks are chosen (`open_tracks`): never for a file mpv did not load.
+    #[cfg(test)]
+    pub(crate) fn tracks_ready(&self) -> bool {
+        self.shared.state.lock().unwrap().tracks_ready
+    }
+
     /// Played to the end (the last frame stays, see keep-open).
     pub fn ended(&self) -> bool {
         self.mpv.property::<c_int>("eof-reached", FORMAT_FLAG).unwrap_or(0) != 0
@@ -810,10 +816,14 @@ mod tests {
     /// A player of the site's video held with its tracks read, not yet chosen (`Shared::hold`),
     /// and what lets it go.
     fn held(choice: &Choice) -> (Player, std::sync::mpsc::Sender<()>) {
+        held_on(Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into()), choice)
+    }
+
+    /// `held`, on `video`.
+    fn held_on(video: Input, choice: &Choice) -> (Player, std::sync::mpsc::Sender<()>) {
         let (at, held) = std::sync::mpsc::channel();
         let (go, wait) = std::sync::mpsc::channel();
         let shared = Shared { hold: Some(Hold { at, go: Mutex::new(wait) }), ..Default::default() };
-        let video = Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into());
         let p = Player::open_in(Arc::new(shared), video, 0, true, None, choice.clone(), || {}).unwrap();
         held.recv_timeout(Duration::from_secs(10)).expect("the tracks read");
         (p, go)
@@ -900,6 +910,48 @@ mod tests {
         assert_eq!(after.len(), 1, "one more after: {after:?}");
         assert_eq!(on, Some(after[0].id));
         assert!(left.is_empty(), "copies left: {left:?}");
+    }
+
+    /// MV1 (16/12): a video just opened is not over. Between the file loaded and its tracks chosen
+    /// (`start_tracks`) mpv has nothing to play and says it is at the end (`eof-reached`); `ended`
+    /// said so too, for 2 to 7 ms after the opening at rest and as long as the player's thread is
+    /// late on a busy computer: the slideshow could take the video for over and go on, a Motion
+    /// Photo go back to its photo. Held there (`Shared::hold`), as a late thread, a file and a
+    /// stream (a Motion Photo's, a phone's): not over, not at its end for Save; let go, it plays.
+    /// Skipped without libmpv (the Windows CI).
+    #[test]
+    fn a_video_just_opened_is_not_over() {
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        let bytes = Arc::new(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap());
+        let inputs = [("file", Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into())), ("stream", Input::Stream(Arc::new(crate::motion::Video(bytes))))];
+        let mut seen = Vec::new();
+        for (name, input) in inputs {
+            let (p, go) = held_on(input, &Choice::default());
+            // mpv at its end with nothing to play, as before the tracks are chosen.
+            let at_end = || p.mpv.property::<c_int>("eof-reached", FORMAT_FLAG) == Some(1);
+            let wait = Wait::new();
+            while !at_end() && !wait.over() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let held = (at_end(), p.ended(), p.place().at_end);
+            go.send(()).unwrap();
+            let wait = Wait::new();
+            while p.video_size().is_none() && !wait.over() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            seen.push((name, held, p.video_size().is_some(), p.ended()));
+            drop(p);
+        }
+        assert!(wait_closed(Duration::from_secs(20)), "a player still closing");
+        println!("(source, (mpv at its end, ended, place at end) held, then playing, ended): {seen:?}");
+        for (name, (mpv_end, ended, place_end), playing, ended_after) in seen {
+            assert!(mpv_end, "{name}: mpv never at its end while held, the test shows nothing");
+            assert!(!ended && !place_end, "{name}: over before its tracks were chosen");
+            assert!(playing && !ended_after, "{name}: not playing once let go");
+        }
     }
 
     /// #211: the options that open a video where it was: the time and pause; at the end, the end

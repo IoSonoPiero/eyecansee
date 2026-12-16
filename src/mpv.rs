@@ -999,6 +999,65 @@ pub(crate) mod tests {
             mpv.property::<i64>("frame-drop-count", FORMAT_INT64)
         );
     }
+
+    /// MV1 (16/12), the other way round: a file mpv cannot play, or one with nothing to play,
+    /// still comes to an end or says why, as before. `ended` waits for the tracks to be chosen,
+    /// which a file mpv does not load never gets to: none may stay "playing" with neither, or the
+    /// slideshow would stay on it and a Motion Photo would not go back to its photo. Waited for
+    /// past the tracks chosen, where mpv was at an end before any of them. Skipped without libmpv
+    /// (the Windows CI).
+    #[test]
+    fn a_video_that_cannot_play_still_ends_or_says_why() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-mv1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (noisy, empty, lines) = (dir.join("broken.mp4"), dir.join("empty.mp4"), dir.join("lines.srt"));
+        std::fs::write(&noisy, noise(20_000)).unwrap();
+        std::fs::write(&empty, b"").unwrap();
+        // Subtitles alone: a file mpv loads with no picture and no sound to play.
+        std::fs::write(&lines, "1\n00:00:00,000 --> 00:00:01,000\nMADE UP LINE\n").unwrap();
+        let good = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap();
+        let inputs = [
+            ("noise, file", Input::File(noisy)),
+            ("empty file", Input::File(empty)),
+            ("subtitles only", Input::File(lines)),
+            ("noise, stream", stream(noise(20_000))),
+            ("header and noise", stream(header_and_noise())),
+            ("stream cut", Input::Stream(Arc::new(Failing(Bytes(good), 10_000)))),
+            ("sound only", stream(silence())),
+        ];
+        let mut seen = Vec::new();
+        for (name, input) in inputs {
+            let player = Player::open_silent(input).unwrap();
+            let wait = crate::test_wait::Wait::within(60);
+            while player.error().is_none() && !(player.tracks_ready() && player.ended()) && !wait.over() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            seen.push((name, player.error(), player.ended(), player.tracks_ready(), mpv_state(&player)));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(wait_closed(Duration::from_secs(20)), "a player still closing");
+        for s in &seen {
+            println!("{s:?}");
+        }
+        // As on `main` before MV1 (16/12, `d803087e`): what each says, over or not. One that mpv
+        // does not load says why and is not over; the others come to their end.
+        let read = Failure::Read("error-device-gone\u{1}USB 3-2".into());
+        let expected = [
+            ("noise, file", Some(Failure::NotVideo), false),
+            ("empty file", Some(Failure::NotVideo), false),
+            ("subtitles only", None, true),
+            ("noise, stream", Some(Failure::NotVideo), false),
+            ("header and noise", Some(Failure::NoPicture), true),
+            ("stream cut", Some(read), false),
+            ("sound only", None, true),
+        ];
+        let found: Vec<_> = seen.into_iter().map(|s| (s.0, s.1, s.2)).collect();
+        assert_eq!(found, expected);
+    }
 }
 
 #[cfg(test)]
