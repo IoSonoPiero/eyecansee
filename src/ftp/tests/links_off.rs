@@ -113,18 +113,26 @@ fn ftl_proftpd_live() {
             }
         }
         // Cut and Paste to this computer: `mv/` (a file and `link` to `keep-mv/`), `mvl/link/`
-        // itself (to `keep-mvl/`).
+        // itself (to `keep-mvl/`). With `ShowSymlinks on` the link in `mv/` is told, left out of
+        // the walk and named (#183): `mv/` stays with only the link in it.
         let to = std::env::temp_dir().join(format!("eyecansee-ftl-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&to);
         std::fs::create_dir_all(&to).unwrap();
         let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(to.to_str().unwrap())).unwrap());
         for path in ["mv/", "mvl/link/"] {
             let clip = crate::transfer::Clip { op: op.clone(), base: "ftp://test-ftl-live/".into(), paths: vec![path.into()], cut: true, text: String::new() };
-            let (_, r) = crate::transfer::run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &crate::transfer::Progress::default()).await;
-            println!("{path} (Cut, Paste): {r:?}; still there: {}", server.exists(path.trim_end_matches('/')).await);
-            if r.is_err() || server.exists(path.trim_end_matches('/')).await {
-                lost.push(format!("{path} moved: {r:?}"));
+            let p = crate::transfer::Progress::default();
+            let (_, r) = crate::transfer::run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
+            let left = if server.exists(path.trim_end_matches('/')).await { server.names(path).await.unwrap_or_default() } else { Default::default() };
+            let named = p.links_skipped.lock().unwrap().clone();
+            println!("{path} (Cut, Paste): {r:?}; left there: {left:?}; links left out and named: {named:?}");
+            let only_the_named_link = path == "mv/" && left.len() == 1 && left.contains("link") && named == ["mv/link"];
+            if r.is_err() || !(left.is_empty() || only_the_named_link) {
+                lost.push(format!("{path} moved: {r:?}, left there {left:?}"));
             }
+        }
+        if !to.join("mv/m.txt").exists() {
+            lost.push("mv/m.txt not arrived".into());
         }
         let _ = std::fs::remove_dir_all(&to);
         for kept in ["keep-del/", "keep-foto/", "keep-star/", "keep-tr/", "keep-lnk/", "keep-mv/", "keep-mvl/"] {
