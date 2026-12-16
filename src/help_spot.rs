@@ -43,7 +43,7 @@ impl App {
             (self.phone_copy_modal() || matches!(self.ending.quit_phone.asking, Some(crate::quit_phone::Asked::Phone(..)))).then_some("help:phone"),
             (self.transfer.is_some() || pasting).then_some("help:copy-move"),
             // The ✕ during a conversion (CC): the page that says what Cancel does.
-            self.ending.quit_convert.asking.then_some("help:convert-video"),
+            self.ending.quit_convert.asking.then(|| self.quit_convert_spot()),
             self.unlock.is_some().then_some("help:passwords"),
             self.bookmarks.configuring.then_some("help:bookmarks"),
             self.server_manager.is_some().then_some("help:server-manager"),

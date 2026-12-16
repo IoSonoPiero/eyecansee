@@ -75,6 +75,8 @@ La finestra ricorda le scelte che confermi finché EyeCanSee resta aperto. **Ann
 
 Un riquadro in basso a destra mostra quanti file sono pronti, una barra e il file in lavorazione, con **Annulla**. Intanto puoi continuare a usare EyeCanSee. Annulla si ferma dopo l'immagine in corso.
 
+Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Continua la conversione** (evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: i file già finiti restano, nessun file resta a metà, ed EyeCanSee si chiude appena il lavoro si è fermato. Per i video vedi [Convertire i video](convert-video.md).
+
 Alla fine un riepilogo, con il nome del comando come titolo, dice:
 
 - quanti file sono stati salvati e dove; quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti sono rimasti fuori; quanti non sono stati fatti, se hai fermato il lavoro (un numero zero non compare);

@@ -603,7 +603,7 @@ quit-convert-ask = **Una conversione è ancora in corso.**
 
     Se chiudi adesso, la conversione **viene interrotta**:
     - i file già convertiti **restano**
-    - il file a metà **viene tolto**
+    - nessun file **resta a metà**
 quit-convert-ask-copy = **Una copia è ancora in corso.**
 
     Se chiudi adesso, la copia **viene interrotta**:

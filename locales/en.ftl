@@ -605,7 +605,7 @@ quit-convert-ask = **A conversion is still in progress.**
 
     If you close now, the conversion **is cancelled**:
     - the files already converted **stay**
-    - the file cut short **is removed**
+    - no file **is left half written**
 quit-convert-ask-copy = **A copy is still in progress.**
 
     If you close now, the copy **is cancelled**:
