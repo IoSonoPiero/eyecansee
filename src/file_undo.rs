@@ -332,15 +332,19 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
         Err(e) if e.kind() != std::io::ErrorKind::CrossesDevices => return Err(failed(e)),
         Err(_) => {}
     }
-    // Another disk: copied back whole, then removed; stopped or failed, the copy goes and the
+    // Another disk: copied back whole, then removed; stopped or failed, what the copy made goes
+    // (only that: an item another program put there meanwhile stays, audit of 16/12, D15) and the
     // item stays where it was put.
     u.size.fetch_add(stamp(to).map_or(0, |s| s.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).sum()), Ordering::Relaxed);
-    match copy_all(to, from, u) {
+    let mut made = Vec::new();
+    match copy_all(to, from, u, &mut made) {
         Ok(true) => {}
         stopped => {
-            let _ = if from.is_dir() { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) };
+            take_back(&made);
             return match stopped {
                 Ok(_) => Err(None),
+                // Its place taken after the look above, before the copy made its own item.
+                Err(e) if made.is_empty() && e.kind() == std::io::ErrorKind::AlreadyExists => Err(Some(Why::Taken)),
                 Err(e) => Err(failed(e)),
             };
         }
@@ -349,19 +353,23 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
 }
 
 /// `from` copied to `to` (which is free), folders with all they hold, counting the bytes in `u`;
-/// `Ok(false)`: Cancel. Links are copied as links.
-fn copy_all(from: &Path, to: &Path, u: &Undoing) -> std::io::Result<bool> {
+/// `Ok(false)`: Cancel. Links are copied as links. Each file, link and folder it makes is added to
+/// `made`, parents first (`take_back`).
+fn copy_all(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> std::io::Result<bool> {
     let meta = from.symlink_metadata()?;
     if meta.is_symlink() {
-        return link(&std::fs::read_link(from)?, to).map(|()| true);
+        link(&std::fs::read_link(from)?, to)?;
+        made.push(to.to_path_buf());
+        return Ok(true);
     }
     if !meta.is_dir() {
-        return copy_file(from, to, u);
+        return copy_file(from, to, u, made);
     }
     std::fs::create_dir(to)?;
+    made.push(to.to_path_buf());
     for item in std::fs::read_dir(from)? {
         let item = item?;
-        if !copy_all(&item.path(), &to.join(item.file_name()), u)? {
+        if !copy_all(&item.path(), &to.join(item.file_name()), u, made)? {
             return Ok(false);
         }
     }
@@ -378,9 +386,22 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_file(target, at)
 }
 
-fn copy_file(from: &Path, to: &Path, u: &Undoing) -> std::io::Result<bool> {
+/// What a copy back stopped halfway made (`copy_all`), taken away: its files and links, then its
+/// folders deepest first, each only if empty. What another program put there meanwhile stays,
+/// with the folders that hold it.
+fn take_back(made: &[PathBuf]) {
+    for p in made.iter().rev() {
+        let dir = p.symlink_metadata().is_ok_and(|m| m.is_dir());
+        if let Err(e) = if dir { std::fs::remove_dir(p) } else { std::fs::remove_file(p) } {
+            log!("undo: {p:?} of a copy back stopped, left: {e}");
+        }
+    }
+}
+
+fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> std::io::Result<bool> {
     let mut src = std::fs::File::open(from)?;
     let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    made.push(to.to_path_buf());
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if u.cancel.load(Ordering::Relaxed) {
@@ -669,11 +690,11 @@ mod tests {
         let u = Undoing::default();
         std::fs::create_dir_all(dir.join("b/sub2/in")).unwrap();
         std::fs::write(dir.join("b/sub2/in/z.bin"), vec![3u8; 3 << 20]).unwrap();
-        assert!(copy_all(&dir.join("b/sub2"), &dir.join("a/sub2"), &u).unwrap());
+        assert!(copy_all(&dir.join("b/sub2"), &dir.join("a/sub2"), &u, &mut Vec::new()).unwrap());
         assert_eq!(std::fs::read(dir.join("a/sub2/in/z.bin")).unwrap(), vec![3u8; 3 << 20]);
         assert_eq!(u.bytes.load(Ordering::Relaxed), 3 << 20);
         u.cancel.store(true, Ordering::Relaxed);
-        assert!(!copy_all(&dir.join("b/sub2"), &dir.join("a/sub3"), &u).unwrap());
+        assert!(!copy_all(&dir.join("b/sub2"), &dir.join("a/sub3"), &u, &mut Vec::new()).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -716,6 +737,63 @@ mod tests {
         // Its place taken meanwhile: left, said.
         std::fs::create_dir_all(dir.join("b/sub")).unwrap();
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other), Err(Some(Why::Taken)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D15 (audit of 16/12): another program makes an item with the item's name at its place
+    /// after the look that found it free, before the copy back from another disk makes its own.
+    /// The copy back stopped there, and what it took away was the other program's item, for good:
+    /// a file, or a folder with all it held. It stays now, the undo says the place is taken, and
+    /// the item stays where it was put. The names and contents are made up for the test.
+    #[test]
+    fn d15_a_place_taken_meanwhile_is_not_emptied() {
+        let dir = folder("d15-taken");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        std::fs::write(dir.join("b/sub/z.bin"), b"moved, made up").unwrap();
+        std::fs::write(dir.join("b/one.txt"), b"moved file, made up").unwrap();
+        for (item, theirs) in [("sub", "sub/theirs.txt"), ("one.txt", "one.txt")] {
+            let (from, to) = (dir.join("c").join(item), dir.join("b").join(item));
+            // The rename finds another disk; meanwhile another program makes the item.
+            let other = |_: &Path, _: &Path| {
+                let theirs = dir.join("c").join(theirs);
+                std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+                std::fs::write(&theirs, b"another program's, made up").unwrap();
+                Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+            };
+            let r = back_with(&from, &to, &Undoing::default(), other);
+            assert_eq!(r, Err(Some(Why::Taken)), "{item}");
+            assert_eq!(std::fs::read(dir.join("c").join(theirs)).ok().as_deref(), Some(&b"another program's, made up"[..]), "{item}: the other program's item taken away");
+            assert!(to.exists(), "{item}: the item moved is gone");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D15 (audit of 16/12): the copy back from another disk stopped (Cancel) after another
+    /// program put a file into the folder it was making: that file went with the half copy. Only
+    /// what the copy back made goes now. A FIFO in the item holds the copy at a known point (its
+    /// reading waits for a writer), as a slow disk would. Made-up names and contents.
+    #[cfg(unix)]
+    #[test]
+    fn d15_a_file_put_into_the_half_copy_stays() {
+        let dir = folder("d15-half");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        let fifo = dir.join("b/sub/gate");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(made.success());
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        let u = Arc::new(Undoing::default());
+        let (from, to, task_u) = (dir.join("c/sub"), dir.join("b/sub"), u.clone());
+        let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
+        // Open for writing: back once the copy back opened it for reading, its folder made.
+        let mut gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+        std::fs::write(dir.join("c/sub/theirs.txt"), b"another program's, made up").unwrap();
+        u.cancel.store(true, Ordering::Relaxed);
+        gate.write_all(b"x").unwrap();
+        drop(gate);
+        assert_eq!(undo.join().unwrap(), Err(None));
+        assert_eq!(std::fs::read(dir.join("c/sub/theirs.txt")).ok().as_deref(), Some(&b"another program's, made up"[..]), "the other program's file taken away");
+        assert!(!dir.join("c/sub/gate").exists(), "the half copy left");
+        assert!(dir.join("b/sub/gate").exists(), "the item moved is gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
