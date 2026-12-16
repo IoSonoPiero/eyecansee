@@ -197,7 +197,6 @@ pub fn status() -> crate::engine::Status {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Component, Path};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Every window that asks while the lookup is under way hears when it ends, not only the one
@@ -235,17 +234,18 @@ mod tests {
     #[test]
     fn only_whole_folders_of_path() {
         let name = "made-up-ffmpeg";
-        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-path-{}", std::process::id()));
+        // Under the folder the tests run in, on its drive: on Windows a relative entry cannot reach
+        // another drive (on GitHub the temporary folder is on C: and the sources on D:).
+        let here = std::env::current_dir().unwrap();
+        let dir = here.join("target").join(format!("eyecansee-ffmpeg-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (near, system) = (dir.join("near"), dir.join("system"));
         for folder in [&near, &system] {
             std::fs::create_dir_all(folder).unwrap();
             std::fs::write(folder.join(name), b"made up, never run").unwrap();
         }
-        // `near` as seen from the folder the tests run in, without its beginning.
-        let normal = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
-        let up: PathBuf = (0..normal(&std::env::current_dir().unwrap())).map(|_| "..").collect();
-        let relative = up.join(near.components().filter(|c| matches!(c, Component::Normal(_))).collect::<PathBuf>());
+        // `near` as seen from the folder the tests run in.
+        let relative = near.strip_prefix(&here).unwrap().to_path_buf();
         assert!(relative.is_relative() && relative.join(name).is_file(), "{relative:?}");
         let path = std::env::join_paths([PathBuf::new(), relative.clone(), system.clone()]).unwrap();
         assert_eq!(find_in(&path, name), Some(system.join(name)));
