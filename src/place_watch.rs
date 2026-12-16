@@ -823,6 +823,34 @@ pub(crate) mod tests {
         assert_eq!(h.app.error, said, "something else said over it");
     }
 
+    /// WIN2A (winvm, 9/12; Piero 16/12, also for the network folders GNOME opens): the place left
+    /// for the home folder while a deletion there had no answer, the system gives it up later
+    /// (Windows "not found" after 56 s, gvfs EIO after 40 s). It said the share's folder out of
+    /// reach, read as one of the home folder on Linux, and nothing on Windows: the file not deleted
+    /// is said, with its folder as named before, and nothing deleted again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_deletion_given_up_on_a_place_left_is_said_not_done() {
+        if crate::audit_family_1::own_folder("place_watch::tests::a_deletion_given_up_on_a_place_left_is_said_not_done") {
+            return;
+        }
+        let (mut h, dir) = on_share("lost-delete-late", &["a.png"]);
+        let _held = hold(&dir, Held::Silent);
+        let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+        let folder = h.app.display(&h.app.dir);
+        let said = h.app.i18n.t_plain("delete-not-done-unreached", &[("n", "1"), ("name", "a.png"), ("folder", &folder)]);
+        h.app.start_delete(vec![path.clone()], crate::source::Deletion::Permanent);
+        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
+        assert!(said_unreached(&h.app), "not said: {:?}", h.app.error);
+        let eio = ("error-detail", "Input/output error (os error 5)".to_string());
+        h.app.tx.send(crate::loader::Msg::At(base, Box::new(crate::loader::Msg::Deleted(path, crate::source::Deletion::Permanent, Err(eio))))).unwrap();
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.error, Some(said), "the file not deleted not said");
+        assert!(dir.join("a.png").exists() && h.app.deleting.left == 0, "deleted again");
+    }
+
     /// Defect B (P93 step 5, 10/12): the metadata saved of a file of a share that does not answer
     /// were shown as if it had. None until it answers.
     fn saved_meta_not_shown(name: &str, how: Held) {

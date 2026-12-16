@@ -93,6 +93,10 @@ error-path = Cannot open **{ $detail }**
 error-address-missing = **{ $detail }** does not exist: check the address.
 error-network-unreached = **{ $detail }** can't be reached: it is disconnected or not answering.
 place-unreached-home = **{ $place }** can't be reached: it is disconnected or not answering. The home folder is open now.
+delete-not-done-unreached = { $n ->
+    [one] **{ $name }** was not deleted: **{ $folder }** could not be reached. Try again.
+   *[other] **{ $n } files** were not deleted: **{ $folder }** could not be reached. Try again.
+}
 error-source = Cannot open the folder: { $detail }
 error-detail = { $detail }
 error-login = The server refused the login: wrong user name or password.

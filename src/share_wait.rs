@@ -43,12 +43,21 @@ pub(crate) struct DeletionWait {
     pub(crate) since: Instant,
 }
 
-/// The items of deletions given up, whose answer may still come (`App::came_late`), and what the
-/// bar said of them.
+/// The deletions given up, whose answer may still come (`App::came_late`), and what the bar said
+/// of them.
 #[derive(Default)]
 pub(crate) struct Late {
-    paths: std::collections::HashSet<String>,
+    given: Vec<Given>,
     said: Option<String>,
+}
+
+/// A deletion given up (`give_up_deleting`, or its place left): the base of its place and its
+/// folder as named then, as another place may be open when the system gives it up (Windows after
+/// 56 s, winvm 9/12), and its items with no answer yet.
+struct Given {
+    base: String,
+    folder: String,
+    paths: Vec<String>,
 }
 
 /// What is left of `GIVE_UP` to a wait started `since`, at `now`: zero once over.
@@ -115,7 +124,10 @@ impl App {
     /// of the network.
     /// Any of them given up before is not any more: its answer is this one's.
     pub(crate) fn wait_for_deletion(&mut self, paths: Vec<String>) {
-        self.deleting.late.paths.retain(|p| !paths.contains(p));
+        for g in self.deleting.late.given.iter_mut().filter(|g| g.base == self.base) {
+            g.paths.retain(|p| !paths.contains(p));
+        }
+        self.deleting.late.given.retain(|g| !g.paths.is_empty());
         let folder = paths.iter().map(|p| source::parent(p)).find(|d| self.on_network_share(d));
         self.deleting.wait = folder.map(|folder| DeletionWait { folder, paths, since: Instant::now() });
     }
@@ -132,10 +144,18 @@ impl App {
 
     /// Whether the end of the deletion of `path` (`ok`: done) is the late answer of one given up
     /// (`give_up_deleting`): not counted as under way. Done, it is the deletion's outcome as
-    /// always (the file out of the grid), and the share out of reach is not said any more.
+    /// always (the file out of the grid), and the share out of reach is not said any more; an
+    /// error, its files not deleted are said (`not_deleted_here`).
     pub(crate) fn came_late(&mut self, path: &str, ok: bool) -> bool {
-        if !self.deleting.late.paths.remove(path) {
-            return false;
+        // Done in time: not one of the files not deleted if the deletion is given up after it.
+        if let Some(w) = self.deleting.wait.as_mut().filter(|_| ok) {
+            w.paths.retain(|p| p != path);
+        }
+        let base = self.base.clone();
+        let Some(g) = self.deleting.late.given.iter_mut().find(|g| g.base == base && g.paths.iter().any(|p| p == path)) else { return false };
+        if ok {
+            g.paths.retain(|p| p != path);
+            self.deleting.late.given.retain(|g| !g.paths.is_empty());
         }
         log!("delete {path:?}: answered after it was given up");
         if ok && self.error.is_some() && self.error == self.deleting.late.said {
@@ -161,18 +181,78 @@ impl App {
         let Some(w) = self.deleting.wait.take() else { return };
         let said = self.i18n.error(source::NETWORK_UNREACHED, &self.display(&w.folder));
         log!("delete in {:?}: no answer in {GIVE_UP:?}, given up waiting", w.folder);
-        self.deleting.left = 0;
-        self.deleting.late.paths.extend(w.paths);
+        self.keep_given(w);
         self.deleting.late.said = Some(said.clone());
         self.error = Some(said);
     }
 
-    /// The place left for the home folder (`go_home_lost`): a deletion there no longer waited for,
-    /// nothing more said of it; its answer, late, taken as always (`came_late`).
+    /// The deletion waited for given up (`give_up_deleting`, `drop_deletion_wait`): nothing under
+    /// way, its items kept with its place and its folder as named now.
+    fn keep_given(&mut self, w: DeletionWait) {
+        self.deleting.left = 0;
+        let folder = self.display(&w.folder);
+        self.deleting.late.given.push(Given { base: self.base.clone(), folder, paths: w.paths });
+    }
+
+    /// The answer `m`, late, of the source `base`, another than the one open (`Msg::At`): of a
+    /// deletion given up there, a file done is no longer counted, an error says its files not
+    /// deleted (`not_deleted`). Nothing else: its paths are other items here (audit 27/11 F.9).
+    pub(crate) fn answer_of_place_left(&mut self, base: &str, m: &crate::loader::Msg) {
+        match m {
+            crate::loader::Msg::Deleted(path, _, Ok(())) => {
+                for g in self.deleting.late.given.iter_mut().filter(|g| g.base == base) {
+                    g.paths.retain(|p| p != path);
+                }
+                self.deleting.late.given.retain(|g| !g.paths.is_empty());
+            }
+            crate::loader::Msg::Deleted(path, _, Err((_, detail))) => {
+                self.not_deleted(base, path, detail);
+            }
+            _ => {}
+        }
+    }
+
+    /// `not_deleted` of the source open.
+    pub(crate) fn not_deleted_here(&mut self, path: &str, detail: &str) -> bool {
+        let base = self.base.clone();
+        self.not_deleted(&base, path, detail)
+    }
+
+    /// The error `detail`, late, of the deletion of `path` given up on the source `base`: the
+    /// loader stops at its first error, so none of its items left was deleted. The system gave
+    /// it up, the share out of reach (Windows "not found" after 56 s, gvfs EIO after 40 s): said
+    /// once for all of them, with how many, until something else is done; none is deleted again
+    /// (WIN2A, Piero 16/12: «Nessuna cancellazione riparte da sola»). `false`: not one given up,
+    /// or another error, said as always.
+    fn not_deleted(&mut self, base: &str, path: &str, detail: &str) -> bool {
+        let late = &mut self.deleting.late.given;
+        let Some(g) = late.iter().position(|g| g.base == base && g.paths.iter().any(|p| p == path)).map(|i| late.remove(i)) else { return false };
+        if !crate::fault::unreached(cfg!(windows), detail) {
+            return false;
+        }
+        let n = g.paths.len().to_string();
+        log!("delete {path:?}: given up by the system, {n} not deleted in {:?}", g.folder);
+        self.error = Some(self.i18n.t_plain("delete-not-done-unreached", &[("n", &n), ("name", source::name(path)), ("folder", &g.folder)]));
+        true
+    }
+
+    /// The open folder of a share read again, the share reached (`network_listed`): the deletion
+    /// given up there is no longer said out of reach (WIN2A, winvm 9/12: said on, the NAS back).
+    pub(crate) fn share_answered(&mut self) {
+        if let Some(said) = self.deleting.late.said.take()
+            && self.error.as_ref() == Some(&said)
+        {
+            log!("the share answered: the deletion given up no longer said out of reach");
+            self.error = None;
+        }
+    }
+
+    /// The place left (`go_home_lost`, `leave_source`): a deletion there no longer waited for,
+    /// nothing more said of it now; its answer, late, taken as always (`came_late`), its files not
+    /// deleted said (`not_deleted`).
     pub(crate) fn drop_deletion_wait(&mut self) {
         if let Some(w) = self.deleting.wait.take() {
-            self.deleting.left = 0;
-            self.deleting.late.paths.extend(w.paths);
+            self.keep_given(w);
             self.deleting.late.said = None;
         }
     }
@@ -779,7 +859,8 @@ mod tests {
     }
 
     /// The answer that comes late, after the giving up, is an error of the share out of reach
-    /// (likely on Windows when the NAS stays off): said as such, the file in the grid, Delete free.
+    /// (on Windows when the NAS stays off: "not found" after 56 s, winvm 9/12): the file said not
+    /// deleted (WIN2A, Piero 16/12), in the grid, Delete free, nothing deleted again.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_deletion_given_up_whose_late_answer_is_an_error() {
@@ -793,13 +874,117 @@ mod tests {
         age_deletion(&mut h, super::GIVE_UP);
         h.frame(Vec::new());
         let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&h.app.dir));
-        assert_eq!(h.app.error, Some(said.clone()), "not given up");
-        h.app.error = None;
-        let raw = if cfg!(windows) { "NotFound (permanent) at delete => The network path was not found. (os error 53)" } else { "Unexpected (permanent) at delete => No route to host (os error 113)" };
-        tx.send(crate::loader::Msg::Deleted(a.clone(), crate::source::Deletion::Permanent, Err(("error-detail", raw.into())))).unwrap();
+        assert_eq!(h.app.error, Some(said), "not given up");
+        tx.send(late(&h, &a)).unwrap();
         h.frame(Vec::new());
-        assert_eq!((h.app.error.clone(), h.app.deleting.left), (Some(said), 0), "the late error not said as the share out of reach");
+        assert_eq!((h.app.error.clone(), h.app.deleting.left), (Some(not_done(&h, 1, &a)), 0), "the file not said not deleted");
         assert!(h.app.files().iter().any(|f| f.path == a), "the file out of the grid");
+    }
+
+    /// What a share out of reach answers a deletion: on Windows "not found" (os error 53), as a
+    /// NAS switched off answered after 56 s (winvm, 9/12); on Linux no route to the computer.
+    const UNREACHED: &str = if cfg!(windows) { "NotFound (permanent) at delete => The network path was not found. (os error 53)" } else { "Unexpected (permanent) at delete => No route to host (os error 113)" };
+
+    /// The answer of the deletion of `path`, of the place open, an error of the share out of reach.
+    fn late(h: &Harness, path: &str) -> crate::loader::Msg {
+        let deleted = crate::loader::Msg::Deleted(path.into(), crate::source::Deletion::Permanent, Err(("error-detail", UNREACHED.into())));
+        crate::loader::Msg::At(h.app.base.clone(), Box::new(deleted))
+    }
+
+    /// The bar's sentence of `n` files of the open folder not deleted, the first `path`.
+    fn not_done(h: &Harness, n: usize, path: &str) -> String {
+        let (n, folder) = (n.to_string(), h.app.display(&h.app.dir));
+        h.app.i18n.t_plain("delete-not-done-unreached", &[("n", &n), ("name", crate::source::name(path)), ("folder", &folder)])
+    }
+
+    /// WIN2A (winvm, 9/12): Delete on a photo of a NAS switched off, given up; the NAS on again,
+    /// the folder read again in its time reached it, and the bar still said it out of reach; then
+    /// Windows' own answer to the deletion, 56 s after it ("not found", os error 53), said it out
+    /// of reach again, over the NAS back, the file not deleted. Once the share answers, the giving
+    /// up is not said any more; Windows giving up says the file not deleted, until something else
+    /// is done (Piero, 16/12: «potrei non guardare lo schermo»), and nothing is deleted again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_deletion_given_up_is_said_not_done_once_the_system_gives_up() {
+        if own_folder("share_wait::tests::a_deletion_given_up_is_said_not_done_once_the_system_gives_up") {
+            return;
+        }
+        let mut h = on_share("nas-delete-back", true);
+        let a = h.app.files()[0].path.clone();
+        let listing = h.app.listings.get(&h.app.dir).and_then(|l| l.as_ref().ok()).cloned().expect("not listed");
+        let (base, dir) = (h.app.base.clone(), h.app.dir.clone());
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.start_delete(vec![a.clone()], crate::source::Deletion::Permanent);
+        age_deletion(&mut h, super::GIVE_UP);
+        h.frame(Vec::new());
+        assert!(h.app.error.is_some(), "not given up");
+        // The NAS on again: the folder read again in its time reaches it, the file still there.
+        tx.send(crate::loader::Msg::Listed(base.clone(), dir.clone(), Ok(listing.clone()))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.error, None, "the share out of reach still said, its folder read again");
+        tx.send(late(&h, &a)).unwrap();
+        h.frame(Vec::new());
+        let said = Some(not_done(&h, 1, &a));
+        assert_eq!(h.app.error, said, "the file not said not deleted");
+        tx.send(crate::loader::Msg::Listed(base, dir, Ok(listing))).unwrap();
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.error, said, "the file not deleted no longer said, nothing else done");
+        assert_eq!((h.app.deleting.left, h.app.deleting.wait.is_none()), (0, true), "a deletion under way again");
+        assert!(h.app.files().iter().any(|f| f.path == a), "the file out of the grid");
+    }
+
+    /// Three files chosen, one done, the next left with no answer: given up, the system gives up
+    /// that one and the loader does not try the last. One sentence, with how many (Piero, 16/12:
+    /// «un messaggio solo, col numero dei file non cancellati»); the one done not counted.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn files_given_up_are_said_not_deleted_together() {
+        if own_folder("share_wait::tests::files_given_up_are_said_not_deleted_together") {
+            return;
+        }
+        let mut h = on_share("nas-delete-three", true);
+        let (a, b) = (h.app.files()[0].path.clone(), h.app.files()[1].path.clone());
+        let c = format!("{}c.png", h.app.dir);
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.start_delete(vec![c.clone(), a.clone(), b], crate::source::Deletion::Permanent);
+        tx.send(crate::loader::Msg::At(h.app.base.clone(), Box::new(crate::loader::Msg::Deleted(c, crate::source::Deletion::Permanent, Ok(()))))).unwrap();
+        h.frame(Vec::new());
+        age_deletion(&mut h, super::GIVE_UP);
+        h.frame(Vec::new());
+        assert!(h.app.error.is_some(), "not given up");
+        tx.send(late(&h, &a)).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.error, Some(not_done(&h, 2, &a)), "not one sentence with the files not deleted");
+    }
+
+    /// WIN2A on Windows: given up, the place is left for the home folder within 10 s (another
+    /// source, `C:\`, `place_watch`), and Windows' answer, 56 s after Delete, was dropped as of a
+    /// place left (`Msg::At`): nothing said. The sentence of the files not deleted, with the
+    /// folder as it was named, also from another place.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn files_given_up_are_said_not_deleted_from_another_place() {
+        if own_folder("share_wait::tests::files_given_up_are_said_not_deleted_from_another_place") {
+            return;
+        }
+        let mut h = on_share("nas-delete-elsewhere", true);
+        let a = h.app.files()[0].path.clone();
+        let said = not_done(&h, 1, &a);
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.start_delete(vec![a.clone()], crate::source::Deletion::Permanent);
+        age_deletion(&mut h, super::GIVE_UP);
+        h.frame(Vec::new());
+        assert!(h.app.error.is_some(), "not given up");
+        // The place left, its base (`\\nas\photos\` on Windows) other than the one open.
+        let left = h.app.base.clone();
+        h.app.base = format!("{left}elsewhere/");
+        let deleted = crate::loader::Msg::Deleted(a, crate::source::Deletion::Permanent, Err(("error-detail", UNREACHED.into())));
+        tx.send(crate::loader::Msg::At(left.clone(), Box::new(deleted))).unwrap();
+        h.frame(Vec::new());
+        h.app.base = left;
+        assert_eq!(h.app.error, Some(said), "the files not deleted not said from another place");
     }
 
     /// The 20 s run from the last answer: a slow deletion of several items, each answering within
