@@ -6,7 +6,7 @@
 //! the viewer, and the size of every page (`page_sizes`).
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use eframe::egui::ColorImage;
 
@@ -267,20 +267,22 @@ pub(crate) struct Doc {
     pub(crate) print: bool,
 }
 
-/// What the loader sends of a PDF for the viewer (`Msg::Pdf`).
+/// What the loader sends of a PDF for the viewer (`Msg::Pdf`). All but `Doc` come `from` the PDF
+/// as read when they were asked (D3, 16/12): one read again since (F5 on a PDF of a phone or a
+/// server that changed) leaves them out (`pdf_view::on_pdf`). Weak, so that its copy goes with it.
 pub(crate) enum Got {
     /// Read with its first page (in `Msg::Loaded`): the path and the PDF.
     Doc(String, Arc<Doc>),
     /// A page asked by the viewer at a side (`Loader::pdf_page`), with its smaller copies, drawn
     /// with the layers `hidden` (PDF38).
-    Page { path: String, page: u32, side: u32, hidden: Option<Vec<u32>>, image: Result<crate::mipmap::Halved, String> },
+    Page { path: String, from: Weak<Doc>, page: u32, side: u32, hidden: Option<Vec<u32>>, image: Result<crate::mipmap::Halved, String> },
     /// Its layers (`Loader::pdf_layers`, PDF38).
-    Layers { path: String, known: Result<Option<crate::pdf_layers::Known>, String> },
+    Layers { path: String, from: Weak<Doc>, known: Result<Option<crate::pdf_layers::Known>, String> },
     /// A page's thumbnail for the strip at the pages' left (`Loader::pdf_thumb`, PDF36), drawn with
     /// the layers `hidden` as the pages (PDF38).
-    Thumb { path: String, page: u32, hidden: Option<Vec<u32>>, image: Result<ColorImage, String> },
+    Thumb { path: String, from: Weak<Doc>, page: u32, hidden: Option<Vec<u32>>, image: Result<ColorImage, String> },
     /// The answer to a request about the text (`Loader::pdf_text`, #425), with the request.
-    Text { path: String, ask: TextAsk, answer: Result<TextAnswer, String> },
+    Text { path: String, from: Weak<Doc>, ask: TextAsk, answer: Result<TextAnswer, String> },
 }
 
 #[cfg(test)]

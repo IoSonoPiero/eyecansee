@@ -158,8 +158,20 @@ impl Find {
         (self.open, self.focus, self.select) = (true, true, true);
     }
 
+    /// The PDF at `path`, of `pages` pages, read again (D4, 16/12: opened again, or F5): it may
+    /// have changed, so what was found in it goes, and what was typed is looked for again from the
+    /// page it was looked for from.
+    pub(crate) fn read_again(&mut self, path: &str, pages: u32) {
+        if self.path != path {
+            return;
+        }
+        (self.pages, self.no_text, self.old_engine) = (pages.max(1), false, false);
+        self.search = self.search.take().map(|s| Search::new(&s.query, s.start.min(self.pages - 1)));
+        self.list = Default::default();
+    }
+
     /// Esc or its ✕: the box closed, the results no longer painted. What was typed and found stays
-    /// for Ctrl+F on the same PDF.
+    /// for Ctrl+F on the same PDF, looked for again if it is read again (`read_again`).
     pub(crate) fn close(&mut self) {
         (self.open, self.focus, self.select) = (false, false, false);
     }

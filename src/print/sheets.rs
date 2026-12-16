@@ -56,6 +56,8 @@ pub(crate) enum Counted {
     Denied,
     /// A PDF that asks a password not given for it: no sheet, said (Piero, 12/12).
     Locked,
+    /// A PDF without pages (`/Kids []`, broken or made on purpose): no sheet, said (D5, 16/12).
+    Empty,
 }
 
 /// One sheet of a print: of which file (its place among the files) and what.
@@ -75,7 +77,7 @@ pub(crate) fn parts(counted: &[Counted]) -> Vec<Part> {
             Counted::Image => out.push(Part::Image(file)),
             Counted::Pages(n) | Counted::Cut(n) => out.extend((0..n).map(|page| Part::Page(file, page))),
             Counted::Unreadable => out.push(Part::Unreadable(file)),
-            Counted::NoEngine | Counted::Denied | Counted::Locked => {}
+            Counted::NoEngine | Counted::Denied | Counted::Locked | Counted::Empty => {}
         }
         if let Counted::Cut(_) = c {
             out.push(Part::Unreadable(file));

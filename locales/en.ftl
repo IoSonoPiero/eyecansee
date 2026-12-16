@@ -3096,6 +3096,11 @@ print-skipped-locked = { $n ->
     [one] 1 PDF is protected by a password and was not printed. Open it in the viewer and print it from there.
    *[other] { $n } PDFs are protected by a password and were not printed. Open them in the viewer and print them from there.
 }
+print-off-empty = This PDF document has no pages: there is nothing to print.
+print-skipped-empty = { $n ->
+    [one] One PDF document has no pages and was left out.
+   *[other] { $n } PDF documents have no pages and were left out.
+}
 print-many-confirm = Print { $n } sheets? Each image or page goes on a sheet of its own.
 print-many-confirm-pdf = Print { $n } sheets? Each image or page goes on a sheet of its own.
 print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.

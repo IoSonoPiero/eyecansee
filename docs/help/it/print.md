@@ -28,4 +28,5 @@ Su Windows i fogli vanno alla stampante uno alla volta. Per fermare la stampa an
 - Un'immagine aperta nell'editor si stampa dopo averla salvata e aver chiuso l'editor.
 - I PDF protetti da una password non si stampano dalla griglia, ed EyeCanSee lo dice: aprili nel visore, scrivi la password e stampali da lì.
 - Un PDF il cui autore non permette di stamparlo resta fuori, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**. Anche senza il motore PDF (vedi [Componenti aggiuntivi](components.md)) i documenti PDF restano fuori.
+- Un documento PDF senza pagine resta fuori, ed EyeCanSee lo dice.
 - Su Linux la finestra di stampa è quella del desktop: dove il desktop non ne offre una, EyeCanSee lo dice e non stampa.
