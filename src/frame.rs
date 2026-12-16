@@ -49,6 +49,7 @@ impl App {
         }
         self.receive(ctx);
         self.poll_opening(ctx);
+        self.poll_drive_moved(ctx);
         self.give_up_waiting(ctx);
         self.watch_place(ctx);
         self.poll_bookmark_check(ctx);

@@ -162,7 +162,7 @@ impl App {
     /// new place with the same paths (audit 1.4, #197: a deletion asked on a server sent the
     /// computer's file of the same path to the trash). Save in another format stays on its image,
     /// in the place left, as from the editor; a conversion already started has its own place.
-    fn leave_source(&mut self) {
+    pub(crate) fn leave_source(&mut self) {
         log!("another place: closing the windows of {:?}", without_password(&self.base));
         self.stop_delete_check();
         self.delete_restore.delete_confirm = None;

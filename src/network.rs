@@ -175,7 +175,7 @@ pub fn to_remember(address: &str, base: &str, root: &str) -> Option<String> {
 
 /// The same share, capitals or not: Windows does not tell them apart; also written with "/" or
 /// with "\" at the end (`share_key`).
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase() || share_key(a).is_some_and(|k| share_key(b) == Some(k))
 }
 

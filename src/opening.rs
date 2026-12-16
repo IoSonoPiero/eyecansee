@@ -90,6 +90,12 @@ fn open_here(address: &str, handle: &tokio::runtime::Handle) -> Opened {
 }
 
 impl Job {
+    /// Tests: an opening already done, that gave `opened`.
+    #[cfg(test)]
+    pub(crate) fn done(opened: Opened) -> Self {
+        Self(Arc::new(Slot { result: Mutex::new(Some(opened)), done: Condvar::new() }))
+    }
+
     /// What it gave, if done.
     pub(crate) fn ready(&self) -> Option<Opened> {
         self.0.result.lock().unwrap_or_else(PoisonError::into_inner).clone()
