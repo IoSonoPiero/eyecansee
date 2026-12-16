@@ -37,6 +37,10 @@ pub const SKIPPED: &str = "save-skipped";
 /// Side of the decoded thumbnails; the grid shows them at this size or smaller.
 pub const THUMB_SIDE: u32 = 256;
 
+/// How long the details under the thumbnails wait for the cache's writer (`load_infos`): a
+/// writer held longer (a slow disk, a VACUUM) does not hold them, they are read as they are.
+pub(crate) const WRITTEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// A source error sent as the `String` of `Msg::Loaded` or `Msg::Meta`, with its Fluent id
 /// ("id\u{1}detail"): `on_loaded` and `on_meta` translate it. Of `Msg::Loaded`, only the viewer's
 /// `load_full` sends it; a busy phone showed the raw "device busy" (Windows Photos importing,
@@ -521,6 +525,11 @@ impl Loader {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let current = self.generation.clone();
         self.rt.spawn(async move {
+            // A thumbnail just made comes to the grid before the cache's writer has written it and
+            // its details, which the grid then asks: they are read once written (MIN, 16/12).
+            if !tokio::task::spawn_blocking(|| crate::thumbcache::written(WRITTEN_WITHIN)).await.unwrap_or(true) {
+                log!("thumbnail details: the cache still writing after {WRITTEN_WITHIN:?}, read as it is");
+            }
             for file in files {
                 if current.load(Ordering::Relaxed) != generation {
                     return;
@@ -1601,5 +1610,30 @@ mod tests {
             panic!("no place for the viewer when the two held came back ({made} of 8 slow videos made)");
         };
         drop(place.unwrap());
+    }
+
+    /// MIN (16/12): the details are read once the cache's writer has written what it was sent
+    /// before; held, as on a slow disk, the window does not wait for it (`load_infos` returns at
+    /// once) and the details are answered after `WRITTEN_WITHIN` at most. In its own process: the
+    /// writer is held for that long, and it is the writer of every test of the process.
+    #[test]
+    fn details_asked_while_the_cache_is_held_do_not_wait_for_it() {
+        if crate::audit_family_1::own_folder("loader::tests::details_asked_while_the_cache_is_held_do_not_wait_for_it") {
+            return;
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (loader, rx, dir) = loader_on(&rt, "held-cache");
+        let held = crate::thumbcache::Held::new();
+        let size = std::fs::metadata(dir.join("a.png")).unwrap().len();
+        let start = std::time::Instant::now();
+        loader.load_infos(loader.next_generation(), vec![File { path: "a.png".into(), size, modified: String::new() }]);
+        let asked = start.elapsed();
+        let limit = WRITTEN_WITHIN + std::time::Duration::from_secs(10);
+        let answered = std::iter::from_fn(|| rx.recv_timeout(limit.saturating_sub(start.elapsed())).ok()).find(|m| matches!(m, Msg::Info { .. })).map(|_| start.elapsed());
+        drop(held);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(asked < std::time::Duration::from_millis(500), "the window waited {asked:?} for the cache");
+        let answered = answered.expect("no answer");
+        assert!(answered < WRITTEN_WITHIN + std::time::Duration::from_secs(5), "answered after {answered:?}");
     }
 }
