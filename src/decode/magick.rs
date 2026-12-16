@@ -246,7 +246,7 @@ pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
     x
 }
 
-/// The file pinged for its profiles (`magick_meta`): nothing without ImageMagick (the picture
+/// The file's first picture pinged for its profiles (`magick_meta`): nothing without ImageMagick (the picture
 /// itself is not read either, `MISSING`), without the policy (it is read by its content,
 /// `MAGICK_POLICY`) or when ImageMagick cannot ping it.
 #[cfg(feature = "magick")]
@@ -254,7 +254,10 @@ pub(super) fn meta_ping(bytes: &[u8]) -> Option<magick_rust::MagickWand> {
     if magick_init().is_err() || !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
-    let wand = magick_rust::MagickWand::new();
+    // Only the first picture, the one shown and saved, as `magick_read` reads it: a file of a
+    // few KB can hold thousands (R11N).
+    let mut wand = magick_rust::MagickWand::new();
+    wand.set_filename(FIRST).ok()?;
     wand.ping_image_blob(bytes).is_ok().then_some(wand)
 }
 

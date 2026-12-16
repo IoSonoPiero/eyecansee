@@ -1301,6 +1301,45 @@ pub(crate) mod tests {
         assert_eq!(wand.get_image_width(), 500);
     }
 
+    /// R11N: of a file ImageMagick reads, `magick_meta` (when it is saved or converted) pings only
+    /// the first picture, the one shown: the GIF of 40 frames of
+    /// `audit_r11_magick_reads_the_first_picture_only` was pinged whole, 40 pictures held.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn r11n_magick_meta_pings_the_first_picture_only() {
+        magick_init().unwrap();
+        let frame = |v| image::Frame::new(image::RgbaImage::from_pixel(500, 500, image::Rgba([v, 0, 0, 255])));
+        let mut gif = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut gif).encode_frames((0..40u8).map(frame)).unwrap();
+        let wand = meta_ping(&gif).expect("the GIF pinged");
+        assert_eq!(wand.get_number_images(), 1, "pictures pinged of a GIF of 40 frames");
+    }
+
+    /// R11N: of a file of two pictures, each with its own EXIF (made-up makers), `magick_meta`
+    /// gives the first one's, of the picture shown and saved.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn r11n_magick_meta_of_the_first_picture() {
+        use image::ImageEncoder;
+        magick_init().unwrap();
+        let jpeg = |maker: &str| {
+            let field = exif::Field { tag: exif::Tag::Make, ifd_num: exif::In::PRIMARY, value: exif::Value::Ascii(vec![maker.as_bytes().to_vec()]) };
+            let mut jpeg = Vec::new();
+            let mut e = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+            e.set_exif_metadata(crate::meta::write_exif(&[field], true).unwrap()).unwrap();
+            e.write_image(&[200; 8 * 6 * 3], 8, 6, image::ExtendedColorType::Rgb8).unwrap();
+            jpeg
+        };
+        let both = magick_rust::MagickWand::new();
+        both.read_image_blob(jpeg("First maker")).unwrap();
+        both.read_image_blob(jpeg("Last maker")).unwrap();
+        let miff = both.write_images_blob("miff").unwrap();
+        let exif = magick_meta(&miff).exif.expect("an EXIF");
+        let read = exif::Reader::new().read_raw(exif).unwrap();
+        let make = read.get_field(exif::Tag::Make, exif::In::PRIMARY).unwrap().display_value().to_string();
+        assert_eq!(make, "\"First maker\"");
+    }
+
     /// An XCF (GIMP) of `n` layers of `side` x `side` on a canvas as large: every layer is the
     /// same one, with no pixel data written (ImageMagick fills it with the background), so the
     /// file stays a few KB whatever its layers declare. Padded to `side` bytes: ImageMagick
