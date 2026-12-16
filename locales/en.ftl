@@ -348,6 +348,10 @@ transfer-skipped = { $n ->
     [one] **1 item** skipped: its name was already there.
    *[other] **{ $n } items** skipped: their names were already there.
 }
+transfer-trash-skipped = { $n ->
+    [one] **1 .EyeCanSee-trash folder** skipped: a copy leaves out EyeCanSee's trash.
+   *[other] **{ $n } .EyeCanSee-trash folders** skipped: a copy leaves out EyeCanSee's trash.
+}
 transfer-done-before-cancel = **{ $n } of { $total } files** copied to **{ $dir }** before you cancelled.
 transfer-moved-before-cancel = **{ $n } of { $total } files** moved to **{ $dir }** before you cancelled.
 transfer-done-before-error = **{ $n } of { $total } files** copied to **{ $dir }** before it stopped.
