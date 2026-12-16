@@ -1,19 +1,17 @@
-# Android phones: a real phone (connected, unlocked, in File transfer) opened from the Devices
-# block, in its folder DCIM/EyeCanSee-guida made for the pictures (12 of the free files of
-# SOURCES.txt). Only these folders of the phone are shown, the others stay out; the address bar
-# (with the phone's serial number) is cut away. Before: `pkill -x gvfsd-mtp` (in the namespace the
-# app cannot take the phone from gvfs); after: `gio mount mtp://<the phone>/` gives it back to the
-# desktop. The phone's place in the Devices block (third, after the made-up BACKUP and USB STICK)
-# is clicked.
+# Android phones: the made-up phone of stage.sh (`virtual-phone`, src/shots.rs: no real phone is
+# needed, nor taken from the desktop), opened from the Devices block, in its folder DCIM/Camera
+# (ten of the free photos of SOURCES.txt with a phone's names). The address bar is cut away. The
+# phone's place in the Devices block (first, before the made-up BACKUP and USB STICK) is clicked.
+# The storage keeps its English name in every language, as a phone set in English gives it.
 # The window is 50 points taller, so that the third row of thumbnails shows with its data.
-phone-folders DCIM Documents Download Movies Music Pictures EyeCanSee-guida
+virtual-phone Internal shared storage
 set window_start "remember"
 set window_size [1200, 850]
 width 1000
-3 click 100 163
+3 click 100 117
 6.5 open Internal shared storage
 9.5 open DCIM
-12.5 open EyeCanSee-guida
+12.5 open Camera
 16 click 1100 700
-22 shot phone 0 87 1200 763
-22.5 end
+40 shot phone 0 87 1200 763
+40.5 end
