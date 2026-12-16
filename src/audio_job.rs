@@ -145,10 +145,7 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
         return Err(Ok((NO_AUDIO, name)));
     }
     let names = new_names(job, &name, &codecs, taken);
-    let mut outputs = Vec::with_capacity(names.len());
-    for n in &names {
-        outputs.push(Output::free(out, dest, n, n).await.map_err(Ok)?);
-    }
+    let mut outputs = Output::free_all(out, dest, &names).await.map_err(Ok)?;
     let paths: Vec<String> = outputs.iter().map(|o| o.file.to_string_lossy().into_owned()).collect();
     let source = input.file.to_string_lossy().into_owned();
     // With the data tracks, unless FFmpeg could not copy them.

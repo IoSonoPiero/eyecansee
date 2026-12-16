@@ -121,6 +121,24 @@ impl Output {
         Err(("error-exists", name.to_string()))
     }
 
+    /// `free` for each of `names`, in order. One that cannot be taken: the empty files of those
+    /// taken before it go, and its error comes back.
+    pub(crate) async fn free_all(out: &Store, dest: &str, names: &[String]) -> Result<Vec<Output>, source::Error> {
+        let mut outputs = Vec::with_capacity(names.len());
+        for n in names {
+            match Output::free(out, dest, n, n).await {
+                Ok(o) => outputs.push(o),
+                Err(e) => {
+                    for o in outputs.iter().filter(|o| !o.remote) {
+                        let _ = std::fs::remove_file(&o.file);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(outputs)
+    }
+
     /// The name of the new file in its folder: the one asked, or the one it got (`free`, `send`).
     pub(crate) fn name(&self) -> &str {
         source::name(&self.to)
@@ -300,6 +318,22 @@ mod tests {
         assert_eq!((here, ours), (("out/v (2).mkv".to_string(), Err("ffmpeg failed".to_string())), false), "this computer");
         assert_eq!(there, ("loop/a (2).jpg".to_string(), Ok(())), "the server");
         assert_eq!(*seen.stors.lock().unwrap(), ["/loop/a (2).jpg"], "the server: written over");
+    }
+
+    /// `Output::free_all` with a name that cannot be taken (its folder is not there): the empty
+    /// file taken for the one before it does not stay.
+    #[test]
+    fn names_taken_before_one_that_fails_do_not_stay() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let op = local(&dir);
+        let names = ["a.m4a", "missing/b.m4a"].map(String::from);
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(Output::free_all(&op, "", &names));
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(r.is_err(), "the second name taken");
+        assert!(left.is_empty(), "left behind: {left:?}");
     }
 
     /// The temporary file `what` for `name`.
