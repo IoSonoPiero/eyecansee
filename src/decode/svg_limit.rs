@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn svg_opens_no_file_it_names() {
         use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let dir = dir("pipe");
         let pipe = dir.join("never.png");
         let c_path = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
@@ -290,12 +290,12 @@ mod tests {
             let read = [crate::decode::header(&svg, "a.svg").is_some(), decode(&svg, "a.svg").is_ok(), thumbnail(&svg, "a.svg", 64).is_ok(), usvg::Tree::from_data(&svg, &usvg_options()).is_ok(), usvg::Tree::from_data(&svg, &crate::decode::usvg_plain()).is_ok()];
             let _ = tx.send(read);
         });
-        let (started, mut opened) = (Instant::now(), 0);
+        let (wait, mut opened) = (crate::test_wait::Wait::new(), 0);
         let read = loop {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(read) => break read,
                 // A reader is waiting on the pipe: opened for writing and closed, it gives it an empty file.
-                Err(_) if started.elapsed() > Duration::from_secs(10) => opened += usize::from(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&pipe).is_ok()),
+                Err(_) if wait.over() => opened += usize::from(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&pipe).is_ok()),
                 Err(_) => {}
             }
         };

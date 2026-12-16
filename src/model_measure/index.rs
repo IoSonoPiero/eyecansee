@@ -246,11 +246,12 @@ fn boxes(mesh: &Mesh, order: &[u32], nodes: &mut [Node], wanted: &AtomicBool) ->
 
 #[cfg(test)]
 impl Finder {
-    /// Tests only: until what `hit` uses for `mesh` is ready, 60 s at most.
+    /// Tests only: until what `hit` uses for `mesh` is ready, 60 s at most (three times as long on
+    /// the CI).
     pub(crate) fn wait(&mut self, mesh: &Arc<Mesh>) {
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(60);
         while mesh.tris.len() >= INDEX_FROM && self.index(mesh).is_none() {
-            assert!(start.elapsed().as_secs() < 60, "no index in 60 s");
+            wait.check(|| "the index".into());
             std::thread::yield_now();
         }
     }

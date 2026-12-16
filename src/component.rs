@@ -1382,15 +1382,15 @@ mod tests {
         let other = begin("audit-2-9-other", counted(None), || {});
         let same = std::sync::Arc::ptr_eq(&first, &again);
         go.send(()).unwrap();
-        let started = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(20);
         let ended = |d: &Download| d.result.lock().unwrap().is_some();
         while !(ended(&first) && ended(&again) && ended(&other)) {
-            assert!(started.elapsed().as_secs() < 20, "the downloads did not end");
+            wait.check(|| "the end of the downloads".into());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let after = begin(kind, counted(None), || {});
         while !ended(&after) {
-            assert!(started.elapsed().as_secs() < 20, "the new download did not end");
+            wait.check(|| "the end of the new download".into());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(same, "a second download of the same add-on started");

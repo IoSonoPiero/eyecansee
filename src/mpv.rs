@@ -677,8 +677,8 @@ pub(crate) mod tests {
             }
             n
         };
-        let t = Instant::now();
-        while player.video_size().is_none() && t.elapsed() < Duration::from_secs(5) {
+        let wait = crate::test_wait::Wait::within(5);
+        while player.video_size().is_none() && !wait.over() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let before = frames(1.0);
@@ -839,11 +839,11 @@ pub(crate) mod tests {
                 .spawn()
                 .unwrap();
             // A child that hangs fails the test, instead of holding the whole suite.
-            let start = Instant::now();
+            let wait = crate::test_wait::Wait::within(120);
             while child.try_wait().unwrap().is_none() {
-                if start.elapsed() > Duration::from_secs(120) {
+                if wait.over() {
                     let _ = child.kill();
-                    panic!("the child with no sound output did not end in 120 s");
+                    panic!("the child with no sound output did not end in time");
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -888,8 +888,8 @@ pub(crate) mod tests {
     }
 
     fn player_size(player: &Player) -> [u32; 2] {
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(5) {
+        let wait = crate::test_wait::Wait::within(5);
+        while !wait.over() {
             if let Some(s) = player.video_size() {
                 return s;
             }

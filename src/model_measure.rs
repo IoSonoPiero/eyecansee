@@ -226,14 +226,14 @@ mod tests {
         assert_eq!(cube(false).unit, None);
     }
 
-    /// `memo.get` until the sizes are measured, 30 s at most.
+    /// `memo.get` until the sizes are measured, 30 s at most (three times as long on the CI).
     fn measured(memo: &mut Memo, path: &str, mesh: &Arc<Mesh>) -> Sizes {
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(30);
         loop {
             if let Some(s) = memo.get(path, mesh, || {}) {
                 return s;
             }
-            assert!(start.elapsed().as_secs() < 30, "not measured in 30 s");
+            wait.check(|| "the sizes measured".into());
             std::thread::yield_now();
         }
     }

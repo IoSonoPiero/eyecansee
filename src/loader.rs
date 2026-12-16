@@ -1459,16 +1459,16 @@ mod tests {
         let held = old.full.clone().try_acquire_many_owned(2).unwrap();
         let generation = old.next_generation();
         old.load_full(generation, 0, "a.png".into(), None, crate::view_memory::Wanted::Shown);
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(30);
         while Arc::strong_count(&old.full) == idle + 1 {
-            assert!(start.elapsed().as_secs() < 30, "the request did not start");
+            wait.check(|| "the request's start".into());
             std::thread::yield_now();
         }
         let (new, _rx, b) = loader_on(&rt, "queued-new");
         new.next_generation();
         drop(held);
         while Arc::strong_count(&old.full) > idle {
-            assert!(start.elapsed().as_secs() < 30, "the request did not end");
+            wait.check(|| "the request's end".into());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let read: Vec<usize> = rx.try_iter().filter_map(|m| match m {
@@ -1498,21 +1498,21 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), op, "memory-slow-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, vec![0], || vec![File { path: "a.mp4".into(), size: 4096, modified: String::new() }]);
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(30);
         while loader.queue.lock().unwrap().slow.is_empty() {
-            assert!(start.elapsed().as_secs() < 30, "the video never waited for its turn");
+            wait.check(|| "the video waiting for its turn".into());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
         drop(held);
-        let given = std::time::Instant::now();
+        let (given, wait) = (std::time::Instant::now(), crate::test_wait::Wait::within(40));
         let mut loaded = None;
-        while loaded.is_none() && given.elapsed().as_secs() < 40 {
+        while loaded.is_none() && !wait.over() {
             if let Ok(Msg::Loaded { index: 0, thumb: true, image, .. }) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 loaded = Some(image.map(|_| "made"));
             }
         }
-        assert!(loaded.is_some(), "no thumbnail 40 s after the places were given back");
+        assert!(loaded.is_some(), "no thumbnail {:?} after the places were given back", given.elapsed());
         println!("thumbnail {loaded:?}, {:.2} s after the places were given back", given.elapsed().as_secs_f64());
     }
 
@@ -1533,9 +1533,9 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), Store::Dal(dal), "memory-viewer-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, (0..8).collect(), || videos.clone());
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(30);
         while loader.queue.lock().unwrap().slow.len() < 8 {
-            assert!(start.elapsed().as_secs() < 30, "the videos never waited for their turn");
+            wait.check(|| "the videos waiting for their turn".into());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::thread::sleep(std::time::Duration::from_millis(300));

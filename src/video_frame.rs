@@ -256,9 +256,9 @@ mod tests {
         let video = std::path::PathBuf::from(std::env::var("EYECANSEE_FRAME_VIDEO").expect("EYECANSEE_FRAME_VIDEO"));
         let out = std::env::var("EYECANSEE_FRAME_OUT").expect("EYECANSEE_FRAME_OUT");
         let player = crate::mpv::Player::open(crate::mpv::Input::File(video.clone()), 0, true, || {}).unwrap();
-        let start = Instant::now();
+        let wait = crate::test_wait::Wait::within(20);
         while player.video_size().is_none() {
-            assert!(start.elapsed() < Duration::from_secs(20), "the video does not open");
+            wait.check(|| "the video does not open".into());
             std::thread::sleep(Duration::from_millis(50));
         }
         player.pause();

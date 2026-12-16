@@ -377,7 +377,7 @@ pub(crate) fn ucs_corner(painter: &egui::Painter, rect: egui::Rect) {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use eframe::egui;
 
@@ -387,11 +387,11 @@ mod tests {
     /// A line 100 long and 50 high.
     const LINE: &[u8] = b"0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n0\nENDSEC\n0\nEOF\n";
 
-    /// Waits for `done`, for 30 seconds at most.
+    /// Waits for `done`, for 30 seconds at most (three times as long on the CI).
     fn wait(mut done: impl FnMut() -> bool, what: &str) {
-        let end = Instant::now() + Duration::from_secs(30);
+        let wait = crate::test_wait::Wait::within(30);
         while !done() {
-            assert!(Instant::now() < end, "{what}: not in 30 seconds");
+            wait.check(|| what.to_string());
             std::thread::sleep(Duration::from_millis(5));
         }
     }

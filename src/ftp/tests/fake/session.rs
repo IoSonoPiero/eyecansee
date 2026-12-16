@@ -287,15 +287,16 @@ fn renamed(seen: &Seen, command: &str, path: &str, renaming: &mut Option<String>
     Ok(false)
 }
 
-/// Connections `/meet.jpg` waits for, and for how long at most.
+/// Connections `/meet.jpg` waits for, and for how long at most, in seconds (three times as long
+/// on the CI, `test_wait`).
 const MEET: usize = 2;
-const MEET_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const MEET_WAIT: u64 = 3;
 
 /// Whether the client has opened `MEET` connections, waited for up to `MEET_WAIT`.
 fn met(seen: &Seen) -> bool {
-    let until = std::time::Instant::now() + MEET_WAIT;
+    let wait = crate::test_wait::Wait::within(MEET_WAIT);
     while seen.connections.load(Ordering::SeqCst) < MEET {
-        if std::time::Instant::now() > until {
+        if wait.over() {
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
