@@ -217,7 +217,7 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
         }
-        if let Some(real) = op.real_path(&d).await
+        if let Some(real) = op.identity(&d).await
             && !seen.insert(real)
         {
             continue;
@@ -238,7 +238,8 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
         files.extend(listing.files);
         if sub {
             // Popped in listing order, so a real folder usually comes before a link to it.
-            dirs.extend(listing.dirs.into_iter().rev());
+            // Not the links a listing showed on FTP, where they lead is not known (16/12, FTL).
+            dirs.extend(listing.dirs.into_iter().filter(|d| !op.is_known_link(d)).rev());
         }
     }
     Ok(files)
@@ -250,7 +251,7 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
 async fn distinct(op: &Store, files: Vec<File>, p: &Progress) -> Vec<File> {
     let (mut seen, mut out) = (HashMap::new(), Vec::new());
     for f in files {
-        let Some(real) = op.real_path(&f.path).await else {
+        let Some(real) = op.identity(&f.path).await else {
             out.push(f);
             continue;
         };

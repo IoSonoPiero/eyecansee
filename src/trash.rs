@@ -1019,4 +1019,23 @@ mod tests {
         assert_eq!(back.as_deref(), Some(&b"trashed"[..]), "what the folder held is back");
         assert_eq!(r, Ok("d/sub/".to_string()), "the merge done, the folder left in the trash without an error");
     }
+
+    /// 16/12, FTL (seen on FTP): a link to a folder chosen and deleted for good, as the grid shows
+    /// it (a folder, path ending in "/"): the link goes, not what is in the folder it leads to.
+    #[cfg(unix)]
+    #[test]
+    fn ftl_delete_for_good_of_a_link_to_a_folder() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-ftl-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target/precious.jpg"), b"not a jpeg").unwrap();
+        std::os::unix::fs::symlink("target", dir.join("link")).unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(op.delete("link/", Deletion::Permanent));
+        let kept = std::fs::read(dir.join("target/precious.jpg")).ok();
+        let link = std::fs::symlink_metadata(dir.join("link")).is_ok();
+        std::fs::remove_dir_all(&dir).unwrap();
+        println!("delete of link/: {r:?}; link still there: {link}");
+        assert_eq!(kept.as_deref(), Some(&b"not a jpeg"[..]), "the file where the link leads was deleted");
+    }
 }

@@ -64,6 +64,33 @@ impl Store {
         }
     }
 
+    /// Whether `path` (a folder: "/" at its end) is a link, where that is known: this computer and
+    /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Server::link_gone`),
+    /// nor a phone, which has none.
+    pub async fn is_link(&self, path: &str) -> bool {
+        let link = path.trim_end_matches('/');
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()),
+            Store::Sftp(server) => server.is_link(link).await,
+            _ => false,
+        }
+    }
+
+    /// Whether the folder `path` is a link the last listing of its folder showed: on FTP only,
+    /// where a listing tells links but no real path (Duplicates, 16/12, FTL).
+    pub fn is_known_link(&self, path: &str) -> bool {
+        matches!(self, Store::Ftp(server) if server.is_known_link(path))
+    }
+
+    /// What tells a file or folder from any other, whatever path it is reached by (a link): its
+    /// real path where known (`real_path`); on FTP the `unique` of MLST (16/12, FTL).
+    pub async fn identity(&self, path: &str) -> Option<String> {
+        match self {
+            Store::Ftp(server) => server.unique(path).await.map(|u| format!("ftp unique {u}")),
+            _ => self.real_path(path).await,
+        }
+    }
+
     /// Images and folders of `dir`, after tidying up what an interrupted "Save" left there.
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
         crate::place_watch::watched(self.place(dir), async {

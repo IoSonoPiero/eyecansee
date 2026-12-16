@@ -131,6 +131,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `formats_for_191` (src/model_ply.rs): writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT
 - `formats_outcome_live` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
 - `frame_live` (src/video_frame.rs): needs libmpv and a video: EYECANSEE_FRAME_VIDEO
+- `ftl_link_to_a_folder_on_the_virtual_phone` (src/mtp.rs): what mtp-rs's virtual phone does with a link to a folder, printed only
+- `ftl_proftpd_live` (src/ftp/tests/links_off.rs): needs the ProFTPD of a test container, with ShowSymlinks off and on: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
+- `ftl_walk_leaves_out_a_link_shown_as_a_folder` (src/ftp/tests/links_off.rs): Copy and Merge from FTP with ShowSymlinks off, for the 0.80.0
 - `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
 - `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
 - `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES

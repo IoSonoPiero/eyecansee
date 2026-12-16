@@ -197,7 +197,9 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
     let walked: HashSet<&str> = folders.iter().map(|f| f.as_str()).collect();
     let mut went = false;
     for dir in folders {
-        let gone = if links.top(dir) {
+        let gone = if links.gone.contains(dir) {
+            true
+        } else if links.top(dir) {
             remove_link(from, dir, p).await
         } else if links.through(dir) {
             false
@@ -292,25 +294,73 @@ async fn remove_if_empty(from: &Store, dir: &str, walked: &HashSet<&str>, p: &Pr
 
 /// The folders of a moved folder reached through a link to a folder, which `walk` follows on this
 /// computer and on SFTP: what is in them is not the moved folder's, it is never deleted. Told by
-/// the real paths (`Store::real_path`): a folder whose real path is not the one its path gives.
-/// Nothing where real paths are not known (phones, FTP: no links followed).
-struct Links(HashSet<String>);
+/// the real paths (`Store::real_path`): a folder whose real path is not the one its path gives;
+/// the folder moved itself a link (16/12, FTL: its files, those of the folder it leads to, went).
+/// On FTP, which can show a link as a folder, by DELE (`ftp::Server::link_gone`, `on_ftp`).
+/// Nothing on a phone: no links.
+#[derive(Default)]
+struct Links {
+    through: HashSet<String>,
+    /// The links that went already (FTP, `on_ftp`).
+    gone: HashSet<String>,
+}
 
 impl Links {
     async fn find(from: &Store, src: &str, copied: &[String]) -> Links {
-        let mut through = HashSet::new();
-        let Some(top) = from.real_path(src).await else { return Links(through) };
+        if let Store::Ftp(server) = from {
+            return Links::on_ftp(server, src, copied).await;
+        }
+        let mut links = Links::default();
+        if from.is_link(src).await {
+            links.mark(src, copied);
+            return links;
+        }
+        let Some(top) = from.real_path(src).await else { return links };
         for dir in copied.iter().filter(|f| f.ends_with('/') && f.len() > src.len() && f.starts_with(src)) {
             let wanted = format!("{top}/{}", dir[src.len()..].trim_end_matches('/'));
             if from.real_path(dir).await.as_deref() != Some(wanted.as_str()) {
-                through.insert(dir.clone());
+                links.through.insert(dir.clone());
             }
         }
-        Links(through)
+        links
+    }
+
+    /// On FTP each folder copied, from the top, deleted with DELE before any file goes: a link
+    /// goes, and nothing below it (16/12, FTL: ProFTPD with `ShowSymlinks off` lists a link to a
+    /// folder as the folder, and the move deleted the files of the folder it leads to). A folder
+    /// DELE could not tell (no permission, the connection lost) is not gone down either: it stays,
+    /// named at the end (`remove_link` fails).
+    async fn on_ftp(server: &crate::ftp::Server, src: &str, copied: &[String]) -> Links {
+        let mut links = Links::default();
+        let mut dirs: Vec<&String> = copied.iter().filter(|f| f.ends_with('/') && f.starts_with(src)).collect();
+        dirs.sort_by_key(|d| d.matches('/').count());
+        for dir in dirs {
+            if links.through(dir) {
+                continue;
+            }
+            match server.link_gone(dir).await {
+                Ok(false) => {}
+                Ok(true) => {
+                    links.mark(dir, copied);
+                    links.gone.insert(dir.clone());
+                }
+                Err(e) => {
+                    log!("move: {dir:?} not told from a link: {e:?}; nothing below it goes");
+                    links.mark(dir, copied);
+                }
+            }
+        }
+        links
+    }
+
+    /// The link `link` and the folders copied below it.
+    fn mark(&mut self, link: &str, copied: &[String]) {
+        self.through.extend(copied.iter().filter(|f| f.ends_with('/') && f.starts_with(link)).cloned());
+        self.through.insert(link.to_string());
     }
 
     fn through(&self, dir: &str) -> bool {
-        self.0.contains(dir)
+        self.through.contains(dir)
     }
 
     /// The link itself: reached through a link, its folder is not.
@@ -383,5 +433,27 @@ mod tests {
         assert!(r.is_ok(), "{r:?}");
         assert!(back, "the original back under its name");
         assert_eq!((before, after), (false, true), "lock taken");
+    }
+
+    /// 16/12, FTL (seen on FTP): a link to a folder chosen itself and moved to another device (Cut,
+    /// Paste): what it leads to is copied, then only the link goes, never the files of the folder
+    /// it leads to, as for a link inside a folder moved (`Links`).
+    #[cfg(unix)]
+    #[test]
+    fn ftl_move_of_a_link_to_a_folder_itself() {
+        let (dir, op) = folder("ftl-link");
+        let (other, to) = folder("ftl-link-to");
+        std::os::unix::fs::symlink("m", dir.join("link")).unwrap();
+        let clip = Clip { op, base: "test-from://".into(), paths: vec!["link/".into()], cut: true, text: String::new() };
+        let p = Progress::default();
+        let (_, r) = tokio::runtime::Runtime::new().unwrap().block_on(super::super::run(&clip, &to, "test-to://", "", &HashMap::new(), &p));
+        let kept: Vec<bool> = ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"].iter().map(|f| dir.join(f).exists()).collect();
+        let link = dir.join("link").symlink_metadata().is_ok();
+        let copied = other.join("link/a.jpg").exists();
+        let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&other));
+        println!("move of link/: {r:?}; files of m/ kept {kept:?}; link still there {link}; copied {copied}");
+        assert_eq!(kept, [true, true, true], "the files where the link leads were deleted");
+        assert_eq!(r, Ok(()));
+        assert!(copied && !link, "copied {copied}, the link still there {link}");
     }
 }

@@ -75,6 +75,13 @@ pub(super) fn parse(line: &str, mlsd: bool) -> Option<Item> {
     f.map(Item::from)
 }
 
+/// The `unique` fact of a line of MLST or MLSD (its facts end at the first "; ", before the name).
+pub(super) fn unique(line: &str) -> Option<String> {
+    let (facts, _) = line.trim_start().split_once("; ")?;
+    let fact = facts.split(';').find_map(|f| f.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("unique")))?;
+    Some(fact.1.to_string()).filter(|u| !u.is_empty())
+}
+
 /// The items of a listing's text, "." and ".." left out.
 pub(super) fn items(text: &str, mlsd: bool) -> Vec<Item> {
     read(text, mlsd).0
@@ -194,6 +201,15 @@ mod tests {
         assert_eq!(links(&unread, true), ["link", ".hidden"]);
         assert!(links(&unread, false).is_empty());
         assert!(links(&format!("total 12\r\n{sub}"), true).is_empty());
+    }
+
+    /// 16/12, FTL: the `unique` of MLST as ProFTPD gives it; a name with those words is not read.
+    #[test]
+    fn unique_of_mlst() {
+        let line = " modify=20261216105439;perm=adfrw;size=5;type=file;unique=100000U302993D;UNIX.mode=0644; /del/link/keep.txt";
+        assert_eq!(unique(line).as_deref(), Some("100000U302993D"));
+        assert_eq!(unique(" modify=20261216105439;type=file; /unique=x;y.jpg"), None);
+        assert_eq!(unique("no facts"), None);
     }
 
     /// Audit 27/11 DS7 (Q2): ProFTPD ("OS.unix=symlink", "OS.unix=slink:<where>") and Pure-FTPd
