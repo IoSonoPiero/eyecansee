@@ -167,7 +167,7 @@ fn local(path: &Path) -> Result<Source, Error> {
         true if lossy.contains(char::REPLACEMENT_CHARACTER) => (BAD_NAME, lossy.to_string()), // an argument whose name is not valid UTF-8 (`bad_name`)
         // An address typed, given on the command line or chosen that is not there: said with the
         // address, not as a file gone meanwhile (NT, 5/12); a network one as out of reach (P87).
-        true => (missing(cfg!(windows), &lossy), lossy.to_string()),
+        true => (missing(cfg!(windows), &lossy, crate::network::network_letter), lossy.to_string()),
         false => ("error-path", format!("{}: {e}", path.display())),
     })?;
     let given = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -194,10 +194,12 @@ fn local(path: &Path) -> Result<Source, Error> {
 /// address, `\\server\share\…` (also `\\?\UNC\…`, or typed as `//server/share`), is out of reach
 /// (`NETWORK_UNREACHED`): with the network off Windows answers "not found" at once, and "check the
 /// address" was said of a right one (P87, 9/12); its sentence names the address too, for a
-/// folder mistyped on a share that is on. Any other address, `ADDRESS_MISSING`. On Linux
-/// "//server/share" is a folder of this computer.
-fn missing(windows: bool, address: &str) -> &'static str {
-    match windows && crate::devices::unc_root(&address.replace('/', "\\")) {
+/// folder mistyped on a share that is on. So also a path on a drive letter of the network
+/// (`network_letter`, connected now or not), as its share (ZMSG; Piero, 16/12). Any other
+/// address, a disk's too, `ADDRESS_MISSING`. On Linux "//server/share" is a folder of this computer.
+fn missing(windows: bool, address: &str, network_letter: impl FnOnce(char) -> bool) -> &'static str {
+    let address = address.replace('/', "\\");
+    match windows && (crate::devices::unc_root(&address) || drive_letter(&address).is_some_and(network_letter)) {
         true => NETWORK_UNREACHED,
         false => ADDRESS_MISSING,
     }
@@ -290,12 +292,30 @@ mod tests {
     #[test]
     fn a_network_address_not_there_is_out_of_reach() {
         for unc in [r"\\nas-prova\foto\Film", r"\\nas-prova\foto", r"\\?\UNC\nas-prova\foto\Film", r"\\?\unc\nas-prova\foto", "//nas-prova/foto/Film"] {
-            assert_eq!(missing(true, unc), NETWORK_UNREACHED, "{unc}");
-            assert_eq!(missing(false, unc), ADDRESS_MISSING, "{unc} on Linux");
+            assert_eq!(missing(true, unc, |_| false), NETWORK_UNREACHED, "{unc}");
+            assert_eq!(missing(false, unc, |_| false), ADDRESS_MISSING, "{unc} on Linux");
         }
         for here in [r"C:\foto", r"\\?\C:\foto", r"\\.\X:\", "foto", "/home/anna/foto"] {
-            assert_eq!(missing(true, here), ADDRESS_MISSING, "{here}");
-            assert_eq!(missing(false, here), ADDRESS_MISSING, "{here} on Linux");
+            assert_eq!(missing(true, here, |_| false), ADDRESS_MISSING, "{here}");
+            assert_eq!(missing(false, here, |_| false), ADDRESS_MISSING, "{here} on Linux");
+        }
+    }
+
+    /// ZMSG (9/12; Piero, 16/12): with the network off, `Z:\foto` typed on a network drive said
+    /// "does not exist: check the address", while its share `\\nas\photos\foto` said out of reach.
+    /// A path on a drive letter of the network, connected now or not, is out of reach as one on
+    /// its share, also when only the folder is missing; one on a disk of this computer, and every
+    /// path on Linux, does not exist.
+    #[test]
+    fn a_path_on_a_network_drive_not_there_is_out_of_reach() {
+        // Made-up answer of Windows: Z: is a network drive, every other letter a disk.
+        let z = |l: char| l == 'Z';
+        for on_z in [r"Z:\foto", r"z:\foto\Film", r"\\?\Z:\foto", "Z:/foto", r"Z:\", "Z:foto"] {
+            assert_eq!(missing(true, on_z, z), NETWORK_UNREACHED, "{on_z}");
+            assert_eq!(missing(false, on_z, z), ADDRESS_MISSING, "{on_z} on Linux");
+        }
+        for disk in [r"C:\foto", r"\\?\D:\foto", r"\\.\Z:\", "foto"] {
+            assert_eq!(missing(true, disk, z), ADDRESS_MISSING, "{disk}");
         }
     }
 

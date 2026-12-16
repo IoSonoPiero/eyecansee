@@ -321,6 +321,18 @@ fn drive_share(letter: char) -> Option<String> {
     })
 }
 
+/// Whether a drive letter is one of the network, also a drive not connected now (`drive_share`:
+/// the drive is not read); never off Windows.
+pub fn network_letter(letter: char) -> bool {
+    #[cfg(windows)]
+    return drive_share(letter).is_some();
+    #[cfg(not(windows))]
+    {
+        let _ = letter;
+        false
+    }
+}
+
 /// Checks every 2 s, as `devices::watch`, in a thread of its own (a share that does not answer
 /// holds only this one), and tells the UI only when the list changes.
 pub fn watch(tx: Sender<Msg>, ctx: Context) {
