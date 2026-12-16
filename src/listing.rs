@@ -85,19 +85,39 @@ impl App {
     }
 
     /// A listing in place of none or of an error, as it came: the thumbnail queue copies the files
-    /// again, it kept those of the listing before the error. The open folder read fine in place of
-    /// an error (a phone locked, then unlocked) has no listing to follow its files from: the
-    /// images kept by position, of the listing before the error, are dropped with a new
-    /// generation; they stayed under the positions, now of other files (audit 28/11, R12).
+    /// again, it kept those of the listing before the error. An error in place of the open
+    /// folder's listing keeps that listing aside (`before_error`): read fine again (a phone
+    /// locked, then unlocked), selection, viewer, zoom, turns and images follow their files from
+    /// it, as after any other reading (`swap_listing`); they stayed by position, and Delete or
+    /// Save acted on the file now there (R12N). With none to follow from, the images kept by
+    /// position are dropped with a new generation (audit 28/11, R12).
     pub(crate) fn insert_listing(&mut self, dir: &str, r: Result<Listing, String>) {
         if dir == self.dir
             && let Some(loader) = &self.loader
         {
             loader.forget_thumb_files();
         }
-        let read = r.is_ok();
-        if let Some(Err(_)) = self.listings.insert(dir.to_string(), r)
-            && read
+        let open = dir == self.dir;
+        if let Ok(new) = r {
+            match self.before_error.take_if(|(d, _)| open && d == dir) {
+                Some((_, old)) => {
+                    self.listings.insert(dir.to_string(), Ok(old));
+                    self.swap_listing(dir, new);
+                }
+                None => self.insert_read(dir, new),
+            }
+            return;
+        }
+        if let Some(Ok(old)) = self.listings.insert(dir.to_string(), r)
+            && open
+        {
+            self.before_error = Some((dir.to_string(), old));
+        }
+    }
+
+    /// `insert_listing` of a listing read fine, with none to follow its files from.
+    fn insert_read(&mut self, dir: &str, new: Listing) {
+        if let Some(Err(_)) = self.listings.insert(dir.to_string(), Ok(new))
             && dir == self.dir
         {
             self.drop_images();
@@ -841,6 +861,86 @@ mod tests {
         assert_eq!(wrong(&h.app), Vec::<String>::new(), "thumbnails of other files under these positions");
         h.until(|app| (0..2).all(|i| matches!(app.thumbs.get(&i), Some(Ok(_)))), "the two thumbnails of the new listing");
         assert_eq!(wrong(&h.app), Vec::<String>::new(), "thumbnails of other files under these positions");
+    }
+
+    /// R12N: the viewer on b.png of a folder of `names`, turned and not saved; then the folder
+    /// cannot be read `errors` times (a phone locked, a server not answering), and `meanwhile`
+    /// changes it on the disk before it is read fine again.
+    fn turned_then_unreadable(folder: &str, names: &[&str], errors: usize, meanwhile: impl FnOnce(&std::path::Path)) -> crate::audit_family_1::Harness {
+        use crate::loader::Msg;
+        let images: Vec<(&str, u32, u32)> = names.iter().map(|n| (*n, 8, 6)).collect();
+        let dir = sized(folder, &images);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == names.len() && app.listing_pending.is_empty(), "the folder listed");
+        let b = names.iter().position(|n| *n == "b.png").unwrap();
+        // Selected, then opened: as a double click does.
+        (h.app.selected, h.app.cursor) = (b, true);
+        h.app.activate(b);
+        h.until(|app| app.zoom_of == Some(b) && app.full.contains_key(&b), "b.png shown");
+        h.app.act = Some(crate::actions::Act::Transform(crate::transform::Op::Cw, None));
+        h.frame(Vec::new());
+        assert!(h.app.turn_unsaved(), "b.png turned, not saved");
+        for _ in 0..errors {
+            let (base, here) = (h.app.base.clone(), h.app.dir.clone());
+            h.app.tx.send(Msg::Listed(base, here, Err(("error-device-busy", String::new())))).unwrap();
+            h.frame(Vec::new());
+            assert!(h.app.files().is_empty(), "the error in place of the files");
+        }
+        meanwhile(&dir);
+        h.app.relist(h.app.dir.clone());
+        h
+    }
+
+    /// The paths the viewer, the selection, the zoom, Delete and Save are on, by name.
+    fn on(h: &crate::audit_family_1::Harness) -> [Option<String>; 4] {
+        let app = &h.app;
+        let name = |i: Option<usize>| i.and_then(|i| app.files().get(i)).map(|f| crate::source::name(&f.path).to_string());
+        let delete = app.chosen(None);
+        [name(app.viewing), name(Some(app.selected)), name(app.zoom_of), delete.first().map(|p| crate::source::name(p).to_string())]
+    }
+
+    /// R12N: a file new before the one in the viewer while the folder could not be read. Back,
+    /// the viewer, the selection and the zoom stayed by position, on a.png: Delete asked about
+    /// it, Save wrote the turns of b.png over it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn viewer_and_selection_follow_their_file_after_an_error() {
+        if crate::audit_family_1::own_folder("listing::tests::viewer_and_selection_follow_their_file_after_an_error") {
+            return;
+        }
+        for errors in [1, 2] {
+            let mut h = turned_then_unreadable(&format!("follow-after-error-{errors}"), &["b.png", "c.png"], errors, |dir| {
+                image::DynamicImage::new_rgb8(6, 8).save(dir.join("a.png")).unwrap();
+            });
+            h.until(|app| app.files().len() == 3 && app.listing_pending.is_empty(), "the folder read again");
+            let b = Some("b.png".to_string());
+            assert_eq!(on(&h), [b.clone(), b.clone(), b.clone(), b.clone()], "{errors} errors: viewer, selection, zoom and Delete");
+            assert!(h.app.turn_unsaved(), "{errors} errors: the turns of b.png went");
+            h.app.act = Some(crate::actions::Act::Save);
+            h.until(|app| app.save_ready.is_some(), "the confirmation of Save");
+            let saved = h.app.save_ready.as_ref().map(|s| crate::source::name(&s.0).to_string());
+            assert_eq!(saved, b, "{errors} errors: Save on another file");
+        }
+    }
+
+    /// R12N: the file in the viewer gone while the folder could not be read. Back, the viewer
+    /// shows what took its place, as after any other reading; the turns not saved were of the
+    /// file gone.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn turns_of_a_file_gone_during_an_error() {
+        if crate::audit_family_1::own_folder("listing::tests::turns_of_a_file_gone_during_an_error") {
+            return;
+        }
+        let mut h = turned_then_unreadable("gone-during-error", &["a.png", "b.png", "c.png"], 1, |dir| {
+            std::fs::remove_file(dir.join("b.png")).unwrap();
+        });
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder read again");
+        // The zoom of b.png goes with it; the viewer gives c.png its own once shown.
+        let [viewer, selected, _, delete] = on(&h);
+        let c = Some("c.png".to_string());
+        assert_eq!([viewer, selected, delete], [c.clone(), c.clone(), c], "viewer, selection and Delete");
+        assert!(!h.app.turn_unsaved(), "the turns of b.png shown over c.png");
     }
 
     /// Which listings take the place of the one kept, which go in as they are, which change nothing.

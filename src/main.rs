@@ -429,6 +429,9 @@ struct App {
     dir: String,
     /// Listings already read, used by both the tree and the grid. F5 empties them.
     listings: HashMap<String, Result<Listing, String>>,
+    /// The listing of the open folder an error took the place of (a phone locked, a server not
+    /// answering): read fine again, selection, viewer, zoom and turns follow their files from it (R12N).
+    before_error: Option<(String, Listing)>,
     listing_pending: HashSet<String>,
     generation: u64,
     /// Item selected in the grid: folders first, then images.
