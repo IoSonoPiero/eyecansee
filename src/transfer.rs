@@ -26,6 +26,8 @@ pub(crate) use names::folds;
 mod originals;
 mod progress;
 mod renames;
+#[cfg(test)]
+mod replaced_moved;
 mod through_pc;
 #[cfg(test)]
 pub use by_phone::LONG_SECS;

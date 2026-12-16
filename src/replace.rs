@@ -126,7 +126,7 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
 /// The original `path` renamed `old`; false if it is not there any more (gone since it was seen).
 /// Looked at only when the rename fails: a file already under `old`, put aside by a paste cut
 /// short after its new version took the name, is deleted first, as that paste would have done.
-async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, source::Error> {
+pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, source::Error> {
     let Err(e) = raw_rename(op, path, old).await else { return Ok(true) };
     match (op.exists(path).await, op.exists(old).await) {
         (true, true) => {
