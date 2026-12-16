@@ -188,7 +188,12 @@ impl Kind {
         if exe.components().any(|c| c.as_os_str() == "target") {
             return None;
         }
-        let dir = exe.parent()?;
+        Self::in_folder(exe.parent()?)
+    }
+
+    /// The kind of a Windows copy from the folder `dir` of its exe: the installer leaves its
+    /// uninstaller there, the zip nothing.
+    fn in_folder(dir: &Path) -> Option<Kind> {
         if dir.join("unins000.exe").exists() {
             let program_files = std::env::var_os("ProgramFiles").map(|p| p.to_string_lossy().into_owned());
             let (machine, user) = install_locations();
