@@ -179,6 +179,17 @@ fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListe
     say("226 received")
 }
 
+/// STOR `path`: refused in `IN_REFUSED` (TFD), else received (`receive`).
+fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListener>, path: &str, seen: &Seen) -> std::io::Result<()> {
+    if path.trim_start_matches('/').starts_with(&format!("{}/", super::IN_REFUSED)) {
+        return say("553 not written");
+    }
+    match data {
+        Some(listener) => receive(say, listener, path, seen),
+        None => say("425 no data connection"),
+    }
+}
+
 pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     let mut out = control.try_clone()?;
     let rtt = seen.pace.lock().unwrap().map(|p| p.0);
@@ -242,10 +253,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 }
                 _ => say("550 no such file")?,
             },
-            "STOR" => match data.take() {
-                Some(listener) => receive(&mut say, listener, path, seen)?,
-                None => say("425 no data connection")?,
-            },
+            "STOR" => stor(&mut say, data.take(), path, seen)?,
             "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
             "SIZE" if path.trim_matches('/') == "mute.jpg" => return Ok(()),
             "SIZE" if path.trim_matches('/') == "meet.jpg" => say(if met(seen) { "213 10" } else { "550 the other connection never came" })?,

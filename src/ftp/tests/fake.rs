@@ -48,6 +48,9 @@
 //!   other name than `a.jpg` is refused, as a second step that fails; in `/caps-stuck-back/`
 //!   (`a.jpg`) any RNTO from such a name, the way back too, and so in `/caps-stuck-dir/` (the
 //!   folder `album`), for a folder (audit 15/12 F.1);
+//! - `/in-refused/` (`a.jpg`, `ELSE`), for a move with Replace onto it (TFD, 16/12): RNTO into
+//!   it of an item of another folder is refused ("550"), as a rename that fails, and so is STOR of
+//!   any file there ("553"); renames inside it are made;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -228,9 +231,14 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("caps-stuck-back", "a.jpg", Kind::File(PHOTO)),
     ("", "caps-stuck-dir", Kind::Dir),
     ("caps-stuck-dir", "album", Kind::Dir),
+    ("", IN_REFUSED, Kind::Dir),
+    (IN_REFUSED, "a.jpg", Kind::File(ELSE)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
 ];
+
+/// The folder where a move from elsewhere and a file sent are refused (TFD).
+pub const IN_REFUSED: &str = "in-refused";
 
 /// The folders whose names are found with other capitals too (#433).
 const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd", "caps-ren", "caps-stuck", "caps-stuck-back", "caps-stuck-dir"];
@@ -488,6 +496,9 @@ impl Seen {
     fn fault(&self, from: &str, to: &str) -> Option<Fault> {
         let aside = |p: &str| p.ends_with(".eyecansee-moving");
         let folder = |p: &str| p.trim_start_matches('/').split('/').next().unwrap_or("").to_string();
+        if folder(to) == IN_REFUSED && folder(from) != IN_REFUSED {
+            return Some(Fault::Refused);
+        }
         if folder(to) == "caps-stuck" && from.contains(".eyecansee-rename-") && !to.ends_with("/a.jpg") {
             return Some(Fault::Refused);
         }
