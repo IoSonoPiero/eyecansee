@@ -57,6 +57,18 @@
       <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/rotate.png</image>
       <caption>Rotating and cropping</caption>
     </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/editor.png</image>
+      <caption>The image editor, with the tools in a column on the left</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/pdf.png</image>
+      <caption>A PDF document: the pages with their thumbnails, and a search in its text</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/cad-drawing.png</image>
+      <caption>A CAD drawing (DWG) in the viewer</caption>
+    </screenshot>
   </screenshots>
 
   <url type="homepage">https://github.com/IoSonoPiero/eyecansee</url>
