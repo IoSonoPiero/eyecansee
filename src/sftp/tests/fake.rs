@@ -18,7 +18,11 @@
 //!   and files of `start` without an end (`endless-…`, every read answered in full) or whose size
 //!   the server does not tell (declared `NO_SIZE`);
 //! - as a slow server that goes on sending (audit 15/12 T.1): files of `start` named `slow-…`,
-//!   every read answered after `SLOW`, and `/slow/`, listed as `/endless/`, an answer every `SLOW`.
+//!   every read answered after `SLOW`, and `/slow/`, listed as `/endless/`, an answer every `SLOW`;
+//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2).
+//!
+//! Requests are answered one at a time, in order, as `russh-sftp` serves them (and as OpenSSH's
+//! `sftp-server` does [Inference]).
 //!
 //! The client finds the server's key in a `known_hosts` of its own, in a temporary folder that
 //! takes the place of `~/.ssh` (`Server::with_ssh_dir`): `~/.ssh` is never read nor written, and
@@ -44,8 +48,8 @@ const HOSTILE: &[u8] = b"written by the server";
 pub const SHORT: usize = 1000;
 /// The size declared for a file of `start` whose size the server does not tell.
 pub const NO_SIZE: u64 = u64::MAX;
-/// How long the server takes to answer each read of a file `slow-…` and each part of the
-/// listing of `/slow/`.
+/// How long the server takes to answer each read or write of a file `slow-…` and each part of
+/// the listing of `/slow/`.
 pub const SLOW: std::time::Duration = std::time::Duration::from_millis(500);
 /// Items in each answer of the listing of `/endless/`, and the length of their names.
 const ENDLESS_ITEMS: usize = 500;
@@ -287,6 +291,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
+        if handle.starts_with("/slow-") {
+            tokio::time::sleep(SLOW).await;
+        }
         let mut written = self.world.written.lock().unwrap();
         let content = written.get_mut(&handle).ok_or(StatusCode::OpUnsupported)?;
         let at = usize::try_from(offset).map_err(|_| StatusCode::Failure)?;

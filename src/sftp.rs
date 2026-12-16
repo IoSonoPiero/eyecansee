@@ -725,9 +725,10 @@ impl Pending {
         at
     }
 
-    fn confirmed(&mut self, at: u64) {
-        self.parts.remove(&at);
+    /// The piece at `at` written: its length.
+    fn confirmed(&mut self, at: u64) -> u64 {
         self.tried = false;
+        self.parts.remove(&at).map_or(0, |p| p.len() as u64)
     }
 
     /// Once more on a new connection? Not twice in a row without a piece getting through.
@@ -751,7 +752,7 @@ async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io:
             biased;
             Some((at, r)) = sent.next(), if !sent.is_empty() => {
                 r.map_err(Ok)?;
-                w.confirmed(at);
+                crate::place_watch::arrived(w.confirmed(at));
             }
             chunk = chunks.recv(), if !ended && sent.len() < IN_FLIGHT => match chunk {
                 None => ended = true,
@@ -787,6 +788,7 @@ mod tests {
     mod fake;
     mod key_live;
     mod reads;
+    mod writes;
 
     /// The pieces a dropped connection did not confirm, sent again at their places over what got
     /// through, give the whole file; a new connection only after some progress.

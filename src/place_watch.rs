@@ -138,7 +138,8 @@ tokio::task_local! {
 
 /// `n` bytes (or items of a listing) came for the request under way in this task (`watched`): a
 /// server or a share that goes on sending answers, however long the whole takes (Piero, 15/12:
-/// «Un server che sta mandando dati sta rispondendo», audit 15/12 T.1). Outside a request, nothing.
+/// «Un server che sta mandando dati sta rispondendo», audit 15/12 T.1). Also `n` bytes a write
+/// got through (`writing`, 16/12 D2). Outside a request or a write, nothing.
 pub(crate) fn arrived(n: u64) {
     let _ = GOT.try_with(|got| got.fetch_add(n, Ordering::Relaxed));
 }
@@ -177,6 +178,45 @@ pub(crate) async fn watched_counting<T>(place: Option<String>, got: &AtomicU64, 
     };
     ticket.end(r.as_ref().err());
     r
+}
+
+/// A write to `place` run as `f`: what got through meanwhile (`arrived`: a piece a server
+/// confirmed, or sent on its connection) is an answer of the place, as the pieces of a read. Not
+/// a request waited for: a write that has nothing to send loses no place. Without it the check of
+/// every second, behind the pieces of a paste on the same connection of a server, lost the place
+/// on a slow line out while the data went up (16/12 D2).
+pub(crate) async fn writing<T>(place: Option<String>, f: impl Future<Output = T>) -> T {
+    let Some(place) = place else {
+        return f.await;
+    };
+    let got = std::sync::Arc::new(AtomicU64::new(0));
+    let told = got.clone();
+    GOT.scope(got, async move {
+        let mut f = std::pin::pin!(f);
+        let mut seen = 0;
+        loop {
+            tokio::select! {
+                r = &mut f => break r,
+                () = tokio::time::sleep(Duration::from_millis(500)) => {
+                    let now = told.load(Ordering::Relaxed);
+                    if now != seen {
+                        seen = now;
+                        heard(&place);
+                    }
+                }
+            }
+        }
+    })
+    .await
+}
+
+/// `place`, still watched, answered now (`writing`).
+fn heard(place: &str) {
+    with(|p| {
+        if let Some(p) = p.get_mut(place) {
+            p.answered = Instant::now();
+        }
+    });
 }
 
 /// What the window does about the place shown (`state`).
