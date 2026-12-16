@@ -128,10 +128,6 @@ impl App {
     /// subtitles shown or not (#193), with the time it shows; `None` when `path` is not the video
     /// playing.
     pub(crate) fn convert_frame(&mut self, path: &str, asked: u64, subtitles: bool) -> Option<f64> {
-        self.leave_kept(path);
-        let player = self.player_of(path)?;
-        player.pause();
-        let at = player.position();
         let (tx, rx) = std::sync::mpsc::channel();
         // The player gives the frame as the file has it: the turn not saved yet is added here.
         let turn = self.turn.turns_only();
@@ -140,11 +136,8 @@ impl App {
             turn.apply(&mut image);
             let _ = tx.send(image.into_rgba8());
         };
-        if subtitles {
-            player.grab(done);
-        } else {
-            player.grab_without_subtitles(done);
-        }
+        // Taken now, or once the player is back at a frame kept shown (C9-25: the window waited).
+        let at = self.grab_frame(path, move |player: &crate::mpv::Player| if subtitles { player.grab(done) } else { player.grab_without_subtitles(done) })?;
         self.loader.as_ref()?.frame_original(asked, path.to_string(), at, rx);
         Some(at)
     }
