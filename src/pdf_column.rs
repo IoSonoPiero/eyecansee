@@ -39,6 +39,13 @@ pub(crate) const MOST: u32 = 8192;
 const AHEAD_SIDE: u32 = crate::pdf::PAGE_SIDE;
 /// The memory the drawn pages of a PDF may take; past it the pages farthest from the one shown go.
 pub(crate) const MEMORY: usize = 512 << 20;
+/// The longest side of a page in the column, in screen points (16/12 PNE): a file can say sizes
+/// up to 3e38 points (a MediaBox written as a decimal number, which PDFium passes on). From
+/// about 1.7e10 screen points the column's positions lost their precision (End showed a blank
+/// column, Page Down went round; measured at 100% and 2000%); 2^27 leaves a margin for the
+/// smallest zoom, where a page is ten times shorter. A larger page is drawn smaller, its shape
+/// kept; its size in the status bar stays the file's.
+const LONGEST: f64 = (1u64 << 27) as f64;
 /// Pages farther than this from the one shown go even within `MEMORY`.
 const FAR: usize = 8;
 /// The memory the small copies of the pages drawn may take (`small_copy`), apart from `MEMORY`:
@@ -130,7 +137,7 @@ impl Column {
 
     fn layout_at(&self, zoom: f32) -> Layout {
         let scale = zoom * REAL;
-        let sizes: Vec<[f32; 2]> = self.sizes.iter().map(|s| [s[0] * scale, s[1] * scale]).collect();
+        let sizes: Vec<[f32; 2]> = self.sizes.iter().map(|s| on_screen(*s, scale)).collect();
         let mut tops = Vec::with_capacity(sizes.len());
         let mut y = GAP;
         for s in &sizes {
@@ -155,6 +162,15 @@ impl Column {
         s[1] = height;
         changed
     }
+}
+
+/// A page of `size` points at `scale`, in screen points: within `LONGEST`, its shape kept.
+fn on_screen(size: [f32; 2], scale: f32) -> [f32; 2] {
+    let longest = f64::from(size[0].max(size[1])) * f64::from(scale);
+    if longest <= LONGEST {
+        return size.map(|side| side * scale);
+    }
+    size.map(|side| (f64::from(side) * f64::from(scale) * (LONGEST / longest)) as f32)
 }
 
 /// The width the zoom a PDF opens at fits to the window: the middle one of the pages', so that one
