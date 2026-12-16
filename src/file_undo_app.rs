@@ -17,13 +17,18 @@ use crate::save_dialogs::{Notice, md};
 /// Seconds an undo runs before its box shows: a rename is done before.
 const BOX_AFTER: f64 = 0.5;
 
+/// Seconds after the ✕ during an undo before EyeCanSee closes anyway, the undo not stopped: as a
+/// copy after "Close EyeCanSee" (`quit_phone::AT_MOST`).
+const CLOSE_AT_MOST: f64 = 40.0;
+
 /// What Undo of files can do, and the undo running.
 #[derive(Default)]
 pub(crate) struct Files {
     pub(crate) last: Last,
     running: Option<Running>,
-    /// The window was closed during an undo: it closes once the undo stopped.
-    quit: bool,
+    /// When the window was closed during an undo (egui's clock): it closes once the undo stopped,
+    /// or `CLOSE_AT_MOST` later all the same.
+    quit: Option<f64>,
     /// The last paste, ended, whose undo is still being made (`file_undo::seal`, after the end:
     /// audit 6/12, F.4): Undo waits for it, never undoing the paste before.
     sealing: Option<Arc<crate::transfer::Progress>>,
@@ -64,7 +69,7 @@ impl Files {
     /// the next undo does not close EyeCanSee at its end. One under way keeps it.
     pub(crate) fn stay_open(&mut self) {
         if self.running.is_none() {
-            self.quit = false;
+            self.quit = None;
         }
     }
 }
@@ -138,13 +143,22 @@ impl App {
     }
 
     /// The ✕ during an undo: Cancel, and the window closes once it stopped (a file copied back
-    /// from another disk would be left halfway).
+    /// from another disk would be left halfway). An undo that does not stop (a network folder
+    /// that no longer answers holds a reading in the system, and Cancel is never looked at) kept
+    /// it open for ever (D16, 16/12): `CLOSE_AT_MOST` after the ✕ it closes all the same, the
+    /// undo left to end or stop by itself; the item moved stays whole where it was put.
     pub(crate) fn close_during_undo(&mut self, ctx: &egui::Context) {
-        if let Some(run) = &self.files_undo.running
-            && ctx.input(|i| i.viewport().close_requested())
-        {
+        let Some(run) = &self.files_undo.running else { return };
+        let now = ctx.input(|i| i.time);
+        if self.files_undo.quit.is_some_and(|at| now - at >= CLOSE_AT_MOST) {
+            log!("{}", forced_close(&run.u));
+            self.files_undo.running = None;
+            self.quit(ctx);
+            return;
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
             run.u.cancel.store(true, Ordering::Relaxed);
-            self.files_undo.quit = true;
+            self.files_undo.quit.get_or_insert(now);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
@@ -200,7 +214,7 @@ impl App {
         for (left, why) in &report.left {
             log!("undo: {left:?} left as it is: {why:?}");
         }
-        if self.files_undo.quit {
+        if self.files_undo.quit.is_some() {
             self.quit(ctx);
             return;
         }
@@ -242,6 +256,16 @@ fn undone_text(i18n: &crate::i18n::I18n, cut: bool, n: usize, dir: &str) -> Stri
         true => i18n.t_args("undo-moved", &[("n", &n.to_string()), ("dir", &md(dir))]),
         false => i18n.t_args("undo-trashed", &[("n", &n.to_string())]),
     }
+}
+
+/// The log line of the close that did not wait for the undo `u` (D16, 16/12), with the copy it
+/// leaves halfway at the item's place of origin (Piero, 16/12).
+fn forced_close(u: &Undoing) -> String {
+    let half = match u.half.lock().unwrap().as_ref() {
+        Some(path) => format!("the copy back left halfway: {path:?}"),
+        None => "no copy left halfway".to_string(),
+    };
+    format!("undo: not stopped {CLOSE_AT_MOST} s after the ✕, closing all the same; {half}")
 }
 
 /// The message of an undo that left items as they were, or that Cancel stopped.
@@ -441,7 +465,7 @@ mod tests {
         let u = Arc::new(Undoing { total: 1, ..Default::default() });
         h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
         assert!(!h.close(), "the window closed during the undo");
-        assert!(u.cancel.load(Ordering::Relaxed) && h.app.files_undo.quit, "the ✕ did not cancel the undo");
+        assert!(u.cancel.load(Ordering::Relaxed) && h.app.files_undo.quit.is_some(), "the ✕ did not cancel the undo");
         let _ = u.report.set(Report::default());
         h.frame(Vec::new());
         assert!(h.commands.contains(&egui::ViewportCommand::Close), "no close at the end of the undo");
@@ -461,7 +485,7 @@ mod tests {
         let Last::Local(rec) = record(true) else { unreachable!() };
         let u = Arc::new(Undoing { total: 1, ..Default::default() });
         h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
-        assert!(!h.close() && h.app.files_undo.quit, "the ✕ during the undo");
+        assert!(!h.close() && h.app.files_undo.quit.is_some(), "the ✕ during the undo");
         let _ = u.report.set(Report::default());
         h.frame(Vec::new());
         assert!(h.commands.contains(&egui::ViewportCommand::Close), "no close at the end of the undo");
@@ -469,7 +493,49 @@ mod tests {
         h.key(Key::Escape);
         h.frame(Vec::new());
         assert!(h.app.after_turn.is_none() && h.app.viewing.is_some(), "Cancel: the viewer left");
-        assert!(!h.app.files_undo.quit, "after Cancel the next undo would close EyeCanSee at its end");
+        assert!(h.app.files_undo.quit.is_none(), "after Cancel the next undo would close EyeCanSee at its end");
+    }
+
+    /// D16 (audit of 16/12): the ✕ during an undo that never stops (a network folder that no
+    /// longer answers holds its reading in the system, and Cancel is never looked at) kept the
+    /// window open for ever: every ✕ cancelled again and waited. It closes `CLOSE_AT_MOST` after
+    /// the first ✕, the undo left to end or stop by itself; not before. The clock is egui's.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn d16_the_x_closes_eyecansee_with_an_undo_that_never_stops() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::d16_the_x_closes_eyecansee_with_an_undo_that_never_stops") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("undo-d16", &["a.png"]);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 1 && app.listing_pending.is_empty(), "the folder listed");
+        let Last::Local(rec) = record(true) else { unreachable!() };
+        // An undo whose report never comes.
+        let u = Arc::new(Undoing { total: 1, ..Default::default() });
+        h.clock = Some(1000.0);
+        h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 1000.0 });
+        assert!(!h.close(), "the window closed at once during the undo");
+        assert!(u.cancel.load(Ordering::Relaxed), "the ✕ did not cancel the undo");
+        h.clock = Some(1000.0 + CLOSE_AT_MOST - 1.0);
+        assert!(!h.close(), "a second ✕ closed before the time");
+        h.frame(Vec::new());
+        assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed before the time");
+        h.clock = Some(1000.0 + CLOSE_AT_MOST + 0.1);
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&egui::ViewportCommand::Close), "still open {CLOSE_AT_MOST} s after the ✕, the undo stuck");
+        assert!(h.close(), "the close held back");
+    }
+
+    /// D16 (Piero, 16/12): the close that does not wait for the undo writes in the log the copy
+    /// it leaves halfway at the item's place of origin, if there is one. Made-up path.
+    #[test]
+    fn d16_the_log_names_the_half_copy() {
+        let u = Undoing::default();
+        let none = forced_close(&u);
+        assert!(none.contains("no copy left halfway"), "{none}");
+        *u.half.lock().unwrap() = Some(PathBuf::from("/made-up/a/sub"));
+        let half = forced_close(&u);
+        assert!(half.contains("\"/made-up/a/sub\"") && half.contains(&format!("{CLOSE_AT_MOST}")), "{half}");
     }
 
     /// What was left as it was, under a heading for each reason, the folder in bold; in both

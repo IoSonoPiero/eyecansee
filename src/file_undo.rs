@@ -223,6 +223,9 @@ pub struct Undoing {
     pub current: Mutex<String>,
     pub cancel: AtomicBool,
     pub report: OnceLock<Report>,
+    /// The item a copy back from another disk is making at its place of origin, until it is whole
+    /// or taken away: what a close that does not wait for the undo leaves halfway (D16, 16/12).
+    pub half: Mutex<Option<PathBuf>>,
 }
 
 /// Undoes `rec`: each whole item first, then the folders a merge made, deepest first. `how`:
@@ -337,10 +340,15 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
     // item stays where it was put.
     u.size.fetch_add(stamp(to).map_or(0, |s| s.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).sum()), Ordering::Relaxed);
     let mut made = Vec::new();
-    match copy_all(to, from, u, &mut made) {
+    *u.half.lock().unwrap() = Some(from.to_path_buf());
+    let copied = copy_all(to, from, u, &mut made);
+    if !matches!(copied, Ok(true)) {
+        take_back(&made);
+    }
+    *u.half.lock().unwrap() = None;
+    match copied {
         Ok(true) => {}
         stopped => {
-            take_back(&made);
             return match stopped {
                 Ok(_) => Err(None),
                 // Its place taken after the look above, before the copy made its own item.
@@ -786,11 +794,14 @@ mod tests {
         let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
         // Open for writing: back once the copy back opened it for reading, its folder made.
         let mut gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+        // D16: the copy under way is known, for the log of a close that does not wait for it.
+        assert_eq!(u.half.lock().unwrap().as_deref(), Some(dir.join("c/sub").as_path()));
         std::fs::write(dir.join("c/sub/theirs.txt"), b"another program's, made up").unwrap();
         u.cancel.store(true, Ordering::Relaxed);
         gate.write_all(b"x").unwrap();
         drop(gate);
         assert_eq!(undo.join().unwrap(), Err(None));
+        assert_eq!(*u.half.lock().unwrap(), None, "the half copy taken away, still said");
         assert_eq!(std::fs::read(dir.join("c/sub/theirs.txt")).ok().as_deref(), Some(&b"another program's, made up"[..]), "the other program's file taken away");
         assert!(!dir.join("c/sub/gate").exists(), "the half copy left");
         assert!(dir.join("b/sub/gate").exists(), "the item moved is gone");
