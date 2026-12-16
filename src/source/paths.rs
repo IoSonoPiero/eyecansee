@@ -213,11 +213,7 @@ fn missing(windows: bool, address: &str) -> &'static str {
 /// then shown as its share, as before.
 fn on_letter(given: &str, canonical: &str, drive_root: impl FnOnce(char) -> Option<String>) -> Option<(String, String, Vec<String>)> {
     let starts = |s: &str, prefix: &str| s.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix));
-    let given = given.strip_prefix(r"\\?\").unwrap_or(given);
-    let letter = match given.as_bytes() {
-        [l, b':', ..] if l.is_ascii_alphabetic() => l.to_ascii_uppercase() as char,
-        _ => return None,
-    };
+    let letter = drive_letter(given)?;
     if !starts(canonical, r"\\?\UNC\") {
         return None;
     }
@@ -226,6 +222,15 @@ fn on_letter(given: &str, canonical: &str, drive_root: impl FnOnce(char) -> Opti
     let rest = canonical.get(prefix.len()..).filter(|rest| starts(canonical, prefix) && (rest.is_empty() || rest.starts_with('\\')))?;
     let items = rest.split('\\').filter(|s| !s.is_empty()).map(String::from).collect();
     Some((root, format!(r"{letter}:\"), items))
+}
+
+/// The drive letter of a path of Windows (`Z:\foto`, `\\?\Z:\foto`), in capitals; `None` for a
+/// path without one (`\\server\share`, `\\.\X:\`, `foto`).
+fn drive_letter(path: &str) -> Option<char> {
+    match path.strip_prefix(r"\\?\").unwrap_or(path).as_bytes() {
+        [l, b':', ..] if l.is_ascii_alphabetic() => Some(l.to_ascii_uppercase() as char),
+        _ => None,
+    }
 }
 
 /// The root of a folder of this computer (`root`: the first item of its path made canonical,
