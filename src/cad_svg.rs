@@ -59,6 +59,12 @@ thread_local! {
     pub(crate) static SHARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pictures kept that `options` looked at to find a picture (NV, doubts of 16/12).
+    pub(crate) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Drawing {
     /// Box around what is shown, or the frame kept while layers are turned on and off.
     pub(crate) fn bounds(&self) -> Option<[f64; 4]> {
@@ -190,7 +196,11 @@ pub(crate) fn options() -> resvg::usvg::Options<'static> {
     let kept = std::sync::Mutex::new(Vec::<std::sync::Arc<Vec<u8>>>::new());
     let resolve_data = Box::new(move |mime: &str, data: std::sync::Arc<Vec<u8>>, o: &resvg::usvg::Options| {
         let mut kept = kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let data = match kept.iter().find(|k| **k == data) {
+        let data = match kept.iter().find(|k| {
+            #[cfg(test)]
+            COMPARED.with(|n| n.set(n.get() + 1));
+            **k == data
+        }) {
             Some(k) => {
                 #[cfg(test)]
                 SHARED.with(|n| n.set(n.get() + 1));
