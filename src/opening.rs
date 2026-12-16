@@ -492,7 +492,12 @@ mod tests {
         let mut h = Harness::start(&missing);
         drop(held);
         h.until(|app| !app.opening() && app.error.is_some(), "the share failed");
-        assert!(in_home(&h.app), "home stays");
+        // Home is the place at once; its files come once its listing is read, on the loader's
+        // threads, and that can be after the share's error: let go, the share fails at once. On
+        // the CI the error came first (16/12); here too, with a home slow to list.
+        let place = std::path::PathBuf::from(format!("{}{}", h.app.base, h.app.dir));
+        assert_eq!(place.canonicalize().ok(), home.canonicalize().ok(), "home stays the place");
+        h.until(|app| in_home(app), "home stays, listed");
         assert_eq!(h.app.error, Some(h.app.i18n.error(crate::source::ADDRESS_MISSING, &missing)));
     }
 
