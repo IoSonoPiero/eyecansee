@@ -53,6 +53,8 @@ pub(crate) struct Job {
     denied: usize,
     /// PDFs left out because they ask a password, once counted.
     locked: usize,
+    /// PDFs left out because they have no pages, once counted (D5).
+    empty: usize,
     /// From the viewer: what it shows, alone.
     viewer: bool,
     /// The sheets, in their order, once counted.
@@ -64,9 +66,9 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, locked: 0, viewer: false, parts: Vec::new() };
+        return Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, locked: 0, viewer: false, parts: Vec::new() }
+        Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() }
     }
 
     /// One of the viewer: what it shows alone, no page to look for.
@@ -103,6 +105,7 @@ impl Job {
         self.no_engine += counted.iter().filter(|c| **c == Counted::NoEngine).count();
         self.denied = counted.iter().filter(|c| **c == Counted::Denied).count();
         self.locked = counted.iter().filter(|c| **c == Counted::Locked).count();
+        self.empty = counted.iter().filter(|c| **c == Counted::Empty).count();
         self
     }
 }
@@ -124,6 +127,8 @@ pub(crate) struct State {
     left_out: (usize, usize, usize),
     /// The PDFs left out of it because they ask a password.
     locked: usize,
+    /// The PDFs left out of it because they have no pages (D5).
+    empty: usize,
 }
 
 impl App {
@@ -250,14 +255,15 @@ impl App {
     }
 
     /// The question first above `MANY` sheets, then the print; with only PDFs whose owners forbid
-    /// printing, that ask a password or that the engine does not start for, no print window, said.
+    /// printing, that ask a password, that the engine does not start for or without pages (D5: the
+    /// print window opened on Linux and printed nothing, nothing said), no print window, said.
     fn print_counted(&mut self, ctx: &egui::Context, job: Job) {
-        if job.parts.is_empty() && job.denied + job.locked + job.no_engine > 0 {
-            let denied = || self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &job.denied.to_string())]);
+        if job.parts.is_empty() && job.denied + job.locked + job.no_engine + job.empty > 0 {
             let note = match job.no_engine {
                 // In the viewer not "open it in the viewer".
                 0 if job.viewer && job.locked > 0 => Some(self.i18n.t(text::LOCKED)),
-                0 => (job.denied > 0).then(denied),
+                0 if job.paths.len() == 1 && job.empty == 1 => Some(self.i18n.t(text::EMPTY)),
+                0 => self.left_out_said(job.denied, job.empty),
                 _ => Some(self.i18n.t(no_engine_id())),
             };
             if note.is_some() {
@@ -336,7 +342,14 @@ impl App {
     /// What `job` leaves out, said when its print ends.
     fn keep_left_out(&mut self, job: &Job) {
         self.print.left_out = (job.left_out, job.no_engine, job.denied);
-        self.print.locked = job.locked;
+        (self.print.locked, self.print.empty) = (job.locked, job.empty);
+    }
+
+    /// What the status bar says of the PDFs left out because their owners forbid printing them
+    /// and of those without pages, each in its sentence; `None` with none.
+    fn left_out_said(&self, denied: usize, empty: usize) -> Option<String> {
+        let said: Vec<String> = [(text::SKIPPED_DENIED, denied), (text::SKIPPED_EMPTY, empty)].iter().filter(|s| s.1 > 0).map(|(id, n)| self.i18n.t_args(id, &[("n", &n.to_string())])).collect();
+        (!said.is_empty()).then(|| said.join(" "))
     }
 
     /// The window closed and the pages being made: said until the print ends, or Esc. Not Esc on
@@ -360,7 +373,7 @@ impl App {
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
         (self.print.running, self.print.waiting) = (false, None);
         let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
-        let locked = std::mem::take(&mut self.print.locked);
+        let (locked, empty) = (std::mem::take(&mut self.print.locked), std::mem::take(&mut self.print.empty));
         let n = |v: usize| v.to_string();
         let mut note = Vec::new();
         match outcome {
@@ -380,9 +393,7 @@ impl App {
                 if no_engine > 0 && !not_started {
                     note.push(self.i18n.t_args("print-skipped-no-engine", &[("n", &n(no_engine))]));
                 }
-                if denied > 0 {
-                    note.push(self.i18n.t_args(text::SKIPPED_DENIED, &[("n", &n(denied))]));
-                }
+                note.extend(self.left_out_said(denied, empty));
                 self.error = self.not_printed(unreadable, locked, not_started).or(self.error.take());
             }
         }
@@ -518,6 +529,8 @@ fn turned(picture: Picture, turn: Turn) -> Picture {
 
 mod stop;
 
+#[cfg(all(test, feature = "pdf"))]
+mod empty_tests;
 #[cfg(test)]
 mod fault_tests;
 #[cfg(all(test, feature = "pdf"))]

@@ -28,4 +28,5 @@ On Windows the sheets go to the printer one at a time. To stop a print, cancel i
 - An image open in the editor is printed after saving it and closing the editor.
 - PDFs protected by a password are not printed from the grid, and EyeCanSee says so: open them in the viewer, type the password and print them from there.
 - A PDF whose author does not allow printing it is left out, unless you choose otherwise in the [Options](options.md), in the **PDF** tab. Without the PDF engine (see [Add-ons](components.md)) PDF documents are left out too.
+- A PDF document without pages is left out, and EyeCanSee says so.
 - On Linux the print window is the one of the desktop: where the desktop does not offer one, EyeCanSee says so and does not print.

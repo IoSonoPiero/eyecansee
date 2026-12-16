@@ -55,6 +55,9 @@ pub(crate) mod text {
     /// grid's print.
     pub(crate) const LOCKED: &str = "pdf-error-password";
     pub(crate) const SKIPPED_LOCKED: &str = "print-skipped-locked";
+    /// A PDF without pages printed alone; those left out of a print with other files (D5).
+    pub(crate) const EMPTY: &str = "print-off-empty";
+    pub(crate) const SKIPPED_EMPTY: &str = "print-skipped-empty";
 }
 
 #[cfg(not(feature = "pdf"))]
@@ -72,6 +75,9 @@ pub(crate) mod text {
     /// grid's print.
     pub(crate) const LOCKED: &str = "pdf-error-password";
     pub(crate) const SKIPPED_LOCKED: &str = "print-skipped-locked";
+    /// A PDF without pages printed alone; those left out of a print with other files (D5).
+    pub(crate) const EMPTY: &str = "print-off-empty";
+    pub(crate) const SKIPPED_EMPTY: &str = "print-skipped-empty";
 }
 
 /// One image to print, as it is to be seen: upright and turned as shown, with the density of its
