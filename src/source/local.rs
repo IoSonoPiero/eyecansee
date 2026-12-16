@@ -126,6 +126,13 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
     .map_err(|e| ("error-detail", e.to_string()))?
 }
 
+/// A path of this computer that is there and is neither a file nor a folder, a link followed: a
+/// device such as `/dev/zero`, which never ends, a FIFO, which waits for a writer, a socket. Not
+/// read as a file: a folder from elsewhere can hold one named as a picture (audit 16/12, D1).
+pub(super) fn not_a_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir())
+}
+
 /// A folder `read_dir` did not find (`e`) missing, or not a folder; not when the error says the
 /// share out of reach (`fault::unreached`, by the codes of `windows` or not).
 fn missing(e: &std::io::Error, windows: bool) -> bool {

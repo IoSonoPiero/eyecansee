@@ -42,6 +42,12 @@ impl Store {
         }
     }
 
+    /// `local_file` to read it: `None` also for one that is not a file (`local::not_a_file`), which
+    /// so is read through `read`, `read_range` or a copy, and fails there with "Cannot open".
+    pub fn local_to_read(&self, path: &str) -> Option<PathBuf> {
+        self.local_file(path).filter(|f| !local::not_a_file(f))
+    }
+
     /// Where a path really leads, links resolved, to tell the same file or folder reached by two
     /// paths: on this computer and on SFTP servers; `None` where it is not known or not needed.
     /// Written as the paths of the source (without the final "/"), so a path that goes through
@@ -162,7 +168,10 @@ impl Store {
             let r = match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
-                    read_told(op, path, ..).await.map_err(dal_error)
+                    match a_file(op, path).await {
+                        Ok(()) => read_told(op, path, ..).await.map_err(dal_error),
+                        Err(e) => Err(e),
+                    }
                 }
                 Store::Mtp(phone) => phone.read(path).await,
                 Store::Sftp(server) => server.read(path).await,
@@ -178,10 +187,17 @@ impl Store {
     /// `len` bytes from `offset`: videos are read a piece at a time (`mpv::Reader`).
     pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         crate::place_watch::watched(self.place(path), async {
+            #[cfg(test)]
+            if tests::NEVER_READ.lock().unwrap().iter().any(|p| p == path) {
+                std::future::pending::<()>().await;
+            }
             let r = match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
-                    read_told(op, path, offset..offset + len).await.map_err(dal_error)
+                    match a_file(op, path).await {
+                        Ok(()) => read_told(op, path, offset..offset + len).await.map_err(dal_error),
+                        Err(e) => Err(e),
+                    }
                 }
                 Store::Mtp(phone) => phone.read_range(path, offset, len as u32).await,
                 Store::Sftp(server) => server.read_range(path, offset, len).await,
@@ -382,7 +398,10 @@ impl Store {
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
-                Store::Dal(op) => op.stat(path).await.map(|m| m.content_length()).map_err(dal_error),
+                Store::Dal(op) => match a_file(op, path).await {
+                    Ok(()) => op.stat(path).await.map(|m| m.content_length()).map_err(dal_error),
+                    Err(e) => Err(e),
+                },
                 Store::Mtp(phone) => phone.size(path).await,
                 Store::Sftp(server) => server.size(path).await,
                 Store::Ftp(server) => server.size(path).await,
@@ -536,6 +555,7 @@ impl Store {
         match self {
             Store::Dal(op) => {
                 let _permit = gvfs_permit(op, path).await;
+                a_file(op, path).await?;
                 let reader = op.reader(path).await.map_err(dal_error)?;
                 let mut at = 0;
                 // A file that became shorter meanwhile: nothing more, or a range past its end.
@@ -646,6 +666,19 @@ impl Store {
     }
 }
 
+/// "Cannot open" `path` of this computer's disks when it is not a file (`local::not_a_file`): read,
+/// a link to `/dev/zero` never ended and a FIFO waited for ever (audit 16/12, D1).
+async fn a_file(op: &opendal::Operator, path: &str) -> Result<(), Error> {
+    if op.info().scheme() != "fs" {
+        return Ok(());
+    }
+    let file = local_path(op, path);
+    match tokio::task::spawn_blocking(move || local::not_a_file(&file)).await {
+        Ok(true) => Err(("error-path", name(path).to_string())),
+        _ => Ok(()),
+    }
+}
+
 /// `range` of the file `path`, read as `Operator::read` reads it, a piece at a time (2 MiB on a
 /// share), each piece told to `place_watch::arrived`: a share slow that goes on sending answers
 /// (audit 15/12 T.1).
@@ -661,8 +694,14 @@ async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
     use opendal::{Operator, services};
+
+    /// Paths whose `read_range` never ends: a read that does not end, for a test.
+    pub(crate) static NEVER_READ: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
     /// Audit 15/12 T.1: a file of a share read whole, or a range of it, a piece at a time, tells
     /// every byte that came (`place_watch::arrived`), so that a share slow that goes on sending is
@@ -680,5 +719,68 @@ mod tests {
         let (part, got) = rt.block_on(crate::place_watch::tests::counted(super::read_told(&op, "a.bin", 1_000..3_000_000)));
         assert!(part.unwrap() == data[1_000..3_000_000] && got == 2_999_000, "range: {got} bytes told");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// In `dir`, `zero.jpg`, a link to `/dev/zero` (a device that never ends), and `fifo.jpg`, a
+    /// FIFO nobody writes into (opened for reading, it waits for a writer): what a folder from
+    /// elsewhere can hold, named as pictures (audit 16/12, D1).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn not_files(dir: &Path) {
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero.jpg")).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("fifo.jpg")).status().unwrap().success(), "the FIFO");
+    }
+
+    /// Lets go of a read waiting on the FIFO `fifo` (a writer opened and closed: the read ends),
+    /// then of the runtime `rt`, without waiting for its threads.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn let_go(fifo: &Path, rt: tokio::runtime::Runtime) {
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo);
+        rt.shutdown_background();
+    }
+
+    /// Audit 16/12, D1: on this computer a link to `/dev/zero` or a FIFO named as a picture is
+    /// not read as a file, by a read whole, a range, its size or a copy: each ends at once with
+    /// "Cannot open". Read, `/dev/zero` never ended and filled the memory; the FIFO waited for
+    /// ever. A time limit on each, and the test run inside a memory limit when it fails.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_device_or_a_fifo_is_not_read_as_a_file() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("eyecansee-not-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        not_files(&dir);
+        let op = super::Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        fn limit<F: std::future::Future>(f: F) -> tokio::time::Timeout<F> {
+            tokio::time::timeout(Duration::from_secs(1), f)
+        }
+        // What went wrong, said after the runtime is let go: a panic inside it would wait for
+        // the read held by the FIFO.
+        let wrong = |what: String, r: Result<Result<(), super::Error>, tokio::time::error::Elapsed>| match r {
+            Ok(Err(("error-path", _))) => None,
+            Ok(Err((id, detail))) => Some(format!("{what}: {id} {detail}")),
+            Ok(Ok(())) => Some(format!("{what}: read as a file")),
+            Err(_) => Some(format!("{what}: still reading after 1 s")),
+        };
+        let wrongs = rt.block_on(async {
+            let mut wrongs = Vec::new();
+            for name in ["zero.jpg", "fifo.jpg"] {
+                wrongs.push(wrong(format!("{name}, whole"), limit(async { op.read(name).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, range"), limit(async { op.read_range(name, 0, 64 << 20).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, size"), limit(async { op.size(name).await.map(drop) }).await));
+                // As a copy reads it: the size of its listing, 0.
+                let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+                let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+                let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
+                wrongs.push(wrong(format!("{name}, copy"), limit(op.send_chunks(name, 0, tx, &done, &cancel)).await));
+                drain.abort();
+            }
+            wrongs.into_iter().flatten().collect::<Vec<_>>()
+        });
+        let_go(&dir.join("fifo.jpg"), rt);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrongs.is_empty(), "{wrongs:#?}");
     }
 }

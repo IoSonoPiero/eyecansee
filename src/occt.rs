@@ -123,9 +123,10 @@ thread_local! {
 }
 
 /// The file at `path` on this computer, for `from_file`: not through gvfs, slow and fragile
-/// with a phone (FATTI), where the engine keeps reading a copy.
+/// with a phone (FATTI), nor one that is not a file (`Store::local_to_read`), where the engine
+/// keeps reading a copy.
 pub(crate) fn local(op: &crate::source::Store, path: &str) -> Option<PathBuf> {
-    op.local_file(path).filter(|_| !op.gvfs(path))
+    op.local_to_read(path).filter(|_| !op.gvfs(path))
 }
 
 /// `f` reads one file, whose path on this computer is `file` (`local`): if it is a
