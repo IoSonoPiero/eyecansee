@@ -494,7 +494,11 @@ pub(crate) fn follow_focus(ui: &egui::Ui) {
         return;
     }
     let Some(r) = ctx.read_response(id) else { return };
-    if r.layer_id != ui.layer_id() || !ui.min_rect().contains(r.rect.center()) {
+    // A widget of this list is cut by its clip: its sensitive part is inside it, or nothing when
+    // out of sight. A button under the list that its contents reach past, as Download under the
+    // five add-ons of the first start, is not of the list (IMN: the list ran to its bottom).
+    let of_list = !r.interact_rect.is_positive() || ui.clip_rect().contains_rect(r.interact_rect);
+    if r.layer_id != ui.layer_id() || !ui.min_rect().contains(r.rect.center()) || !of_list {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(seen, id));
