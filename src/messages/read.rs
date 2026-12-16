@@ -180,6 +180,67 @@ mod tests {
 }
 
 #[cfg(test)]
+mod info_tests {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::thumb_details::version;
+
+    /// Some frames, for the answers on their way.
+    fn frames(h: &mut Harness) {
+        for _ in 0..10 {
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    }
+
+    /// Question 5 of 16/12 (MIN): a thumbnail just made comes to the grid before the cache's
+    /// writer has written it and its details; the grid asked its details again at once, found
+    /// nothing in the cache, and the file stayed asked, with its size only, until the folder was
+    /// read again. Here the writer is held, as on a slow disk, until the details are asked again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn details_of_a_thumbnail_just_made_come() {
+        if own_folder("messages::read::info_tests::details_of_a_thumbnail_just_made_come") {
+            return;
+        }
+        let dir = folder("details-just-made", &["a.png"]);
+        let held = crate::thumbcache::Held::new();
+        let mut h = Harness::new(&dir);
+        let v = version(&h.app.files()[0]);
+        h.until(|app| app.thumb_state.generated.contains(&0), "the thumbnail of a.png made");
+        h.until(|app| app.thumb_state.info_asked.contains(&v), "its details asked again");
+        frames(&mut h);
+        drop(held);
+        h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png under its thumbnail");
+    }
+
+    /// MIN, the same seen another way: details on their way when the folder is read again and
+    /// found changed (a new generation) were dropped with the answers of the generation before,
+    /// and their files stayed asked, with their size only, until the folder was opened again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn details_on_their_way_when_the_folder_changes_come() {
+        if own_folder("messages::read::info_tests::details_on_their_way_when_the_folder_changes_come") {
+            return;
+        }
+        let dir = folder("details-folder-changes", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        let v = version(&h.app.files()[0]);
+        h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels).is_some(), "the details of a.png");
+        // As if asked and not answered yet: its answer is of the generation before the new listing.
+        h.app.thumb_state.thumb_infos.clear();
+        h.app.thumb_state.info_asked.insert(v.clone());
+        let Some(Ok(mut changed)) = h.app.listings.get(&h.app.dir).cloned() else { panic!("a.png not listed") };
+        let b = crate::source::File { path: h.app.files()[0].path.replace("a.png", "b.png"), ..h.app.files()[0].clone() };
+        std::fs::copy(dir.join("a.png"), dir.join("b.png")).unwrap();
+        changed.files.push(b);
+        let open = h.app.dir.clone();
+        h.app.swap_listing(&open, changed);
+        frames(&mut h);
+        h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png after the folder changed");
+    }
+}
+
+#[cfg(test)]
 mod meta_tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
 

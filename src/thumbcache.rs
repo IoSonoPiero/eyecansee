@@ -336,6 +336,18 @@ pub fn forget(source: &str, paths: Vec<String>, done: impl FnOnce() + Send + 'st
     }
 }
 
+/// Waits, `within` at most, until the writer has committed everything sent to it before: what was
+/// saved just before (a thumbnail just made and its details) can be read then. False if it was
+/// still busy (a slow disk, a VACUUM). It blocks: never on the window's thread.
+pub fn written(within: Duration) -> bool {
+    let (tx, rx) = channel();
+    // A forget of nothing: its `done` is called after the commit of what came before it.
+    forget("", Vec::new(), move || {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(within).is_ok()
+}
+
 pub fn trim(limit: u64) {
     send(Write::Trim { limit });
 }
@@ -536,6 +548,28 @@ pub fn encode(img: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
         DynamicImage::ImageRgb8(img.to_rgb8()).write_to(&mut out, ImageFormat::Jpeg)?;
     }
     Ok(data)
+}
+
+/// The cache's writer held, for the tests, as on a slow disk: it stops once what was sent to it
+/// before is committed, and writes nothing more until this is dropped. One writer for the whole
+/// test process: held only in a test run in its own process (`own_folder`), or very briefly.
+#[cfg(test)]
+pub(crate) struct Held {
+    _release: Sender<()>,
+}
+
+#[cfg(test)]
+impl Held {
+    pub(crate) fn new() -> Held {
+        let (release, wait) = channel::<()>();
+        let (stopped, held) = channel();
+        forget("", Vec::new(), move || {
+            let _ = stopped.send(());
+            let _ = wait.recv();
+        });
+        held.recv_timeout(Duration::from_secs(30)).expect("the cache's writer not held");
+        Held { _release: release }
+    }
 }
 
 #[cfg(test)]

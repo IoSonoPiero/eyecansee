@@ -237,6 +237,9 @@ impl App {
         if let Some(loader) = &self.loader {
             self.generation = loader.next_generation();
         }
+        // The details on their way are of the generation before, dropped when they come: asked
+        // again, or their files stayed with their size only (MIN, 16/12).
+        self.thumb_state.info_asked.clear();
         self.thumb_state.thumb_queue_key = None;
         self.pending.clear();
         self.meta_asked = None;
