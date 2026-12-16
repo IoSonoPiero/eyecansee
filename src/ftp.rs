@@ -572,7 +572,10 @@ impl Server {
                 once(&began)?;
                 while let Some(chunk) = chunks.recv().await {
                     match chunk {
-                        Ok(chunk) => waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }).await?,
+                        Ok(chunk) => {
+                            waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }).await?;
+                            crate::place_watch::arrived(chunk.len() as u64);
+                        }
                         Err(e) => {
                             *source.lock().unwrap() = Some(("error-detail", e.to_string()));
                             // The transfer ended here, its answer read: the connection stays in step.

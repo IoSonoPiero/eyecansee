@@ -605,30 +605,34 @@ impl Store {
     /// so an item that took it meanwhile is never replaced: "already exists" (Q42), as on this
     /// computer, where `transfer::claim` takes the name first. On phones, SFTP and FTP servers.
     /// `modified`: the date a phone gives the file (`Phone::upload`); elsewhere not used.
+    /// What a server takes meanwhile is an answer of its place (`place_watch::writing`, 16/12 D2).
     pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool, modified: Option<std::time::SystemTime>) -> Result<(), Error> {
         crate::open_copy::forget(self, path);
         let counted = |chunks| sized(name(path), size, chunks);
-        match self {
-            Store::Dal(op) => {
-                let (chunks, relay) = counted(chunks);
-                tokio::join!(write_dal(op, path, chunks), relay).0
-            }
-            Store::Sftp(server) => {
-                let (chunks, relay) = counted(chunks);
-                tokio::join!(server.write_chunks(path, chunks, new), relay).0
-            }
-            Store::Ftp(server) => {
-                let (chunks, relay) = counted(chunks);
-                tokio::join!(server.write_chunks(path, chunks, new), relay).0
-            }
-            Store::Mtp(phone) => {
-                if new {
-                    phone.still_free(path).await?;
+        crate::place_watch::writing(self.place(path), async move {
+            match self {
+                Store::Dal(op) => {
+                    let (chunks, relay) = counted(chunks);
+                    tokio::join!(write_dal(op, path, chunks), relay).0
                 }
-                let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
-                phone.upload(path, size, modified, Box::pin(stream)).await
+                Store::Sftp(server) => {
+                    let (chunks, relay) = counted(chunks);
+                    tokio::join!(server.write_chunks(path, chunks, new), relay).0
+                }
+                Store::Ftp(server) => {
+                    let (chunks, relay) = counted(chunks);
+                    tokio::join!(server.write_chunks(path, chunks, new), relay).0
+                }
+                Store::Mtp(phone) => {
+                    if new {
+                        phone.still_free(path).await?;
+                    }
+                    let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
+                    phone.upload(path, size, modified, Box::pin(stream)).await
+                }
             }
-        }
+        })
+        .await
     }
 
     /// Whether the item at `path` (a folder's ending in "/") is there, asked of itself, not looked
