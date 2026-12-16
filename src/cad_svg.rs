@@ -59,6 +59,12 @@ thread_local! {
     pub(crate) static SHARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pictures kept that `options` looked at to find a picture (NV, doubts of 16/12).
+    pub(crate) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Drawing {
     /// Box around what is shown, or the frame kept while layers are turned on and off.
     pub(crate) fn bounds(&self) -> Option<[f64; 4]> {
@@ -187,17 +193,24 @@ pub(crate) fn options() -> resvg::usvg::Options<'static> {
     let mut options = crate::decode::usvg_options();
     let own = std::mem::take(&mut options.image_href_resolver);
     let (default, resolve_string) = (own.resolve_data, own.resolve_string);
-    let kept = std::sync::Mutex::new(Vec::<std::sync::Arc<Vec<u8>>>::new());
+    // By a hash of their bytes: a drawing of thousands of different pictures looked for each
+    // among all of them, for every place (16/12 CQI: 64 000 took 17.7 s to draw).
+    let kept = std::sync::Mutex::new(std::collections::HashMap::<u64, Vec<std::sync::Arc<Vec<u8>>>>::new());
     let resolve_data = Box::new(move |mime: &str, data: std::sync::Arc<Vec<u8>>, o: &resvg::usvg::Options| {
         let mut kept = kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let data = match kept.iter().find(|k| **k == data) {
+        let same = kept.entry(std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default(), &data[..])).or_default();
+        let data = match same.iter().find(|k| {
+            #[cfg(test)]
+            COMPARED.with(|n| n.set(n.get() + 1));
+            **k == data
+        }) {
             Some(k) => {
                 #[cfg(test)]
                 SHARED.with(|n| n.set(n.get() + 1));
                 k.clone()
             }
             None => {
-                kept.push(data.clone());
+                same.push(data.clone());
                 data
             }
         };
