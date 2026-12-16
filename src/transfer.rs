@@ -695,8 +695,9 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     let cancel = if to_phone { &never } else { &p.cancel };
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let writing = writing_guard(to, dest);
+    // Under gvfs, where nothing takes a name for us, the name is only asked first (question 24).
     if existed == Some(false) {
-        claim(to, dest).map_err(Fail::Stop)?;
+        crate::replace::take_name(to, dest).await.map_err(Fail::Stop)?;
     }
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
@@ -1445,6 +1446,36 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("b/x.jpg")).unwrap(), b"there");
         assert_eq!(std::fs::read(dir.join("a/x.jpg")).unwrap(), b"new");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Question 24 (Piero, 16/12): under gvfs a paste with "Keep both" writes under a name it saw
+    /// free; an item that took that name meanwhile (here a file there that the plan told as not
+    /// there) is never written over: the copy stops with "already exists", as on this computer
+    /// (#204, `claim`). gvfs made of folders of this computer (a path with `gvfs/mtp:host=`); the
+    /// phone's name is made up for the tests.
+    #[test]
+    fn gvfs_keep_both_never_writes_over_a_name_taken_meanwhile() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-claim-gvfs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dcim = "gvfs/mtp:host=Made_up_phone_ABCD1234EFGH/DCIM/";
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join(dcim)).unwrap();
+        std::fs::write(dir.join("a/x.jpg"), b"new").unwrap();
+        std::fs::write(dir.join(dcim).join("x (2).jpg"), b"made meanwhile").unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let dest = format!("{dcim}x (2).jpg");
+        assert!(op.gvfs(&dest));
+        let e = rt.block_on(async {
+            match copy_file(&op, "a/x.jpg", (&op, &dest, Some(false)), 3, &Progress::default()).await {
+                Err(Fail::Stop(e)) => Some(e.0),
+                _ => None,
+            }
+        });
+        let there = std::fs::read(dir.join(&dest)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(there, b"made meanwhile", "the item made meanwhile written over");
+        assert_eq!(e, Some("error-exists"));
     }
 
     /// #204: where the destination ignores capitals, a name with other capitals is the item there:
