@@ -281,6 +281,16 @@ impl App {
             self.cursor = true;
             self.scroll_to_selected = true;
         }
+        self.let_viewed_go();
+        self.zoom_of = None;
+        self.held = None;
+    }
+
+    /// What the viewer read of its files goes, the viewer left: by `close_viewer`, and by another
+    /// folder opened with the viewer open (a folder handed over by another program, a device
+    /// unplugged): a model, a drawing and what Measure made of them stayed in memory until a file
+    /// was opened again (audit 16/12, D6).
+    pub(crate) fn let_viewed_go(&mut self) {
         self.full.clear();
         self.frames.read.clear();
         #[cfg(feature = "pdf")]
@@ -297,8 +307,6 @@ impl App {
         self.model.measure.finder.forget();
         // And the grid a drawing's points snap to (audit M.3).
         self.model.measure.snapper.forget();
-        self.zoom_of = None;
-        self.held = None;
     }
 
     /// Enter and Open: with several images selected the first of them in the grid (the viewer

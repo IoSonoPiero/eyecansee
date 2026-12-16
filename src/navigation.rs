@@ -299,7 +299,9 @@ impl App {
         self.meta = None;
         self.meta_asked = None;
         (self.retry_at, self.phone_reread) = (None, None);
-        self.viewing = None;
+        if self.viewing.take().is_some() {
+            self.let_viewed_go();
+        }
         // The viewer's turns and zoom belong to the image of the folder left: by position, they
         // went to the image opened next at the same place (audit 1.5, #198).
         self.turn = Default::default();
@@ -574,6 +576,65 @@ fn release(editing: bool, held: &mut Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 16/12, D6: with a 3D model or a CAD drawing in the viewer, a folder handed over by
+    /// another program (double click, Open with) opens in the grid without closing the viewer:
+    /// the model, the drawing, the index of the triangles and the grid of the points stayed in
+    /// memory, freed only by `close_viewer`, until a file was opened again; so did the frames of
+    /// an animation, a motion photo's video, a panorama and a PDF (Piero, 16/12: the same defect).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_from_outside_lets_the_viewers_model_go() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use std::sync::Arc;
+        if own_folder("navigation::tests::a_folder_from_outside_lets_the_viewers_model_go") {
+            return;
+        }
+        let other = folder("d6-other", &["b.png"]);
+        let mut h = Harness::new(&folder("d6-model", &["a.stl", "c.dxf"]));
+        let (model, drawing) = (h.app.files()[0].path.clone(), h.app.files()[1].path.clone());
+        let m = Arc::new(crate::model_measure::hills(200));
+        h.app.model.meshes.insert(model.clone(), m.clone());
+        h.app.model.of = Some(model);
+        let d = Arc::new(crate::cad::Drawing::default());
+        h.app.model.cad.drawings.insert(drawing, d.clone());
+        h.app.viewing = Some(0);
+        h.app.model.measure.on = true;
+        h.app.model.measure.finder.wait(&m);
+        h.app.model.measure.snapper.snap(&d, [0.0, 0.0], 1.0, || {});
+        // The other pictures of the viewer, under made-up names: nothing reads them here.
+        h.app.frames.read.insert("made-up.gif".into(), Arc::new(crate::frames::Sequence::TooLarge));
+        h.app.motion.read.insert("made-up.jpg".into(), Arc::new(vec![0; 16]));
+        let view = crate::pano::View { yaw: 0.0, pitch: 0.0, fov: 1.0 };
+        h.app.pano.read.insert("made-up-pano.jpg".into(), crate::pano::Pano { lon0: 0.0, lon_span: 1.0, lat_top: 0.0, lat_span: 1.0, aspect: 2.0, first: view });
+        let ctx = h.ctx.clone();
+        #[cfg(feature = "pdf")]
+        {
+            let file = Arc::new(crate::pdf::OnDisk::local("made-up.pdf".into()));
+            let doc = crate::pdf::Doc { file, pages: 1, sizes: vec![[300.0, 400.0]], guessed: vec![false], print: true };
+            h.app.on_pdf(&ctx, crate::pdf::Got::Doc("made-up.pdf".into(), Arc::new(doc)));
+        }
+        let held = |a: &App| {
+            let mut held = Vec::new();
+            #[cfg(feature = "pdf")]
+            held.extend(a.pdf.docs.keys().map(|k| format!("PDF {k}")));
+            held.extend(a.model.meshes.keys().map(|k| format!("model {k}")));
+            held.extend(a.model.of.iter().map(|k| format!("model's view {k}")));
+            held.extend(a.model.cad.drawings.keys().map(|k| format!("drawing {k}")));
+            held.extend(a.model.measure.finder.holds().then(|| "index of the triangles".to_string()));
+            held.extend(a.model.measure.snapper.holds().then(|| "grid of the points".to_string()));
+            held.extend(a.frames.read.keys().map(|k| format!("frames {k}")));
+            held.extend(a.motion.read.keys().map(|k| format!("motion {k}")));
+            held.extend(a.pano.read.keys().map(|k| format!("panorama {k}")));
+            held
+        };
+        assert_eq!(held(&h.app).len(), 8 + usize::from(cfg!(feature = "pdf")), "nothing to let go: {:?}", held(&h.app));
+        // A folder of this computer opens at once, in this frame.
+        h.app.open_outside(&ctx, &other.to_string_lossy());
+        assert!(h.app.viewing.is_none() && h.app.dir.contains("d6-other"), "{:?}", h.app.dir);
+        assert!(held(&h.app).is_empty(), "kept with the viewer left: {:?}", held(&h.app));
+        h.until(|a| a.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the other folder in the grid");
+    }
 
     /// F5 reads again only the folder open (Piero, 26/11): it emptied every listing read, and the
     /// left panel read again each folder it shows open; on a phone busy with a big file all their

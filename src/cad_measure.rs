@@ -149,6 +149,12 @@ impl Snapper {
             wanted.store(false, Ordering::Relaxed);
         }
     }
+
+    /// Tests only: whether a grid is kept, or being made.
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> bool {
+        self.grid.is_some()
+    }
 }
 
 /// Segments of a line placed in the grid together (`Grid`).
