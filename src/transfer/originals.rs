@@ -106,7 +106,8 @@ async fn aside_and_back(from: &Store, src: &str, to: &Store, dest: &str) -> Resu
         Err(not) => {
             log!("move: {src:?} not put aside to tell it from {dest:?}: {:?}", not.error);
             if !not.read {
-                from.left_aside(&hidden);
+                // A folder's path ends in "/": the listing that looks for it asks it as a folder.
+                from.left_aside(&format!("{hidden}{}", if src.ends_with('/') { "/" } else { "" }));
             }
             return Err(not_told(own, not));
         }
@@ -139,17 +140,24 @@ struct NotRenamed {
 /// the names of the folder, read anew: a server or a phone that renamed and lost its answer (a
 /// connection closed before it; on a server tried again on a new connection, which then found
 /// nothing to rename) said an error for a rename made. The new name there and the old one gone:
-/// made.
+/// made. Both names missing, the new path is asked itself (`Store::there`): a server may leave
+/// the hidden names out of its listings (vsftpd, D14 of 16/12), and the original stayed hidden
+/// there while the move said it had stayed where it was.
 async fn renamed(from: &Store, path: &str, new_name: &str) -> Result<String, NotRenamed> {
     let error = match from.rename(path, new_name).await {
         Ok(to) => return Ok(to),
         Err(e) => e,
     };
     let dir = parent(path);
+    let to = format!("{dir}{new_name}{}", if path.ends_with('/') { "/" } else { "" });
     match from.names(&dir).await {
         Ok(names) if names.contains(new_name) && !names.contains(name(path)) => {
             log!("move: {path:?} renamed {new_name:?}, its answer lost: {error:?}");
-            Ok(format!("{dir}{new_name}{}", if path.ends_with('/') { "/" } else { "" }))
+            Ok(to)
+        }
+        Ok(names) if !names.contains(new_name) && !names.contains(name(path)) && from.there(&to).await => {
+            log!("move: {path:?} renamed {new_name:?}, its answer lost and the new name not listed: {error:?}");
+            Ok(to)
         }
         Ok(_) => Err(NotRenamed { error, read: true }),
         Err(e) => {

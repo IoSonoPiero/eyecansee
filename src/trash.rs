@@ -43,12 +43,13 @@ static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BT
 
 /// Originals of a move this process may have left under their hidden name (`moving_name`,
 /// `transfer::originals`), by server and path (`Store::aside_key`), each with the key of its
-/// folder: theirs is no other computer's move on its way, so `Store::quiet` answers at once for
-/// them, and the next listing of their folder gives the name back instead of one 5 minutes later
-/// (`QUIET`). Each is forgotten as soon as a listing of its folder does not show it (its name
-/// given back, or the rename never made): remembered for ever, the original of another
+/// folder and its path (a folder's ending in "/"): theirs is no other computer's move on its way,
+/// so `Store::quiet` answers at once for them, and the next listing of their folder gives the
+/// name back instead of one 5 minutes later (`QUIET`). Each is forgotten as soon as a listing of
+/// its folder does not show it and, asked itself, it is not there either (`Store::unlisted_aside`:
+/// its name given back, or the rename never made): remembered for ever, the original of another
 /// computer's move with that name would have been given its name back at once, halfway through.
-static LEFT_ASIDE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+static LEFT_ASIDE: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeMap::new());
 
 /// Whether `file` (`key`: its server and path) was seen with the same size and date at least
 /// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
@@ -352,7 +353,7 @@ impl Store {
     pub(crate) fn left_aside(&self, path: &str) {
         if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
             log!("move: {path:?} may be left aside, its name given back at the next listing");
-            LEFT_ASIDE.lock().unwrap().insert(key, folder);
+            LEFT_ASIDE.lock().unwrap().insert(key, (folder, path.to_string()));
         }
     }
 
@@ -363,14 +364,34 @@ impl Store {
     }
 
     /// A listing of `dir` read, with its hidden files `leftovers`: the originals `left_aside` in
-    /// it that it does not show are not hidden there (any longer), and are forgotten.
+    /// it that it does not show are not hidden there (any longer), and are forgotten. The caller
+    /// adds those still there first (`unlisted_aside`).
     pub(crate) fn seen_aside(&self, dir: &str, leftovers: &[File]) {
         if LEFT_ASIDE.lock().unwrap().is_empty() {
             return;
         }
         let Some(folder) = self.aside_key(dir) else { return };
         let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
-        LEFT_ASIDE.lock().unwrap().retain(|key, f| *f != folder || shown.contains(key));
+        LEFT_ASIDE.lock().unwrap().retain(|key, (f, _)| *f != folder || shown.contains(key));
+    }
+
+    /// The originals `left_aside` in `dir` that its listing (`leftovers`, its hidden files) does
+    /// not show, still there under their hidden name, each asked itself (`Store::there`): an FTP
+    /// server may leave the hidden names out of its listings (vsftpd, `force_dot_files` off by
+    /// default: D14 of 16/12), and such an original was forgotten and stayed hidden for good. For
+    /// `recover`, which gives them their name back. Nothing to ask while none is remembered.
+    pub(crate) async fn unlisted_aside(&self, dir: &str, leftovers: &[File]) -> Vec<File> {
+        let Some(folder) = self.aside_key(dir).filter(|_| !LEFT_ASIDE.lock().unwrap().is_empty()) else { return Vec::new() };
+        let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
+        let asked: Vec<String> = LEFT_ASIDE.lock().unwrap().iter().filter(|(key, (f, _))| *f == folder && !shown.contains(*key)).map(|(_, (_, path))| path.clone()).collect();
+        let mut there = Vec::new();
+        for path in asked {
+            if self.there(&path).await {
+                log!("move: {path:?} left aside, not listed but there");
+                there.push(File { path, size: 0, modified: String::new() });
+            }
+        }
+        there
     }
 
     /// What `LEFT_ASIDE` remembers the item at `path` by: its `shared_key`, a folder's without its

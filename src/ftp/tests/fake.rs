@@ -38,6 +38,12 @@
 //!   is refused; in `/down/` (`a.jpg`) the rename aside is not made, the connection closes and
 //!   the server answers no new one any more, as a server gone. `/refuse-to/`, `/hush-to/`,
 //!   `/stuck-to/` and `/down-to/` hold other files with those names (`ELSE`).
+//! - the same faults where LIST leaves out the names that begin with a dot, as vsftpd does with
+//!   `force_dot_files` off, its default (D14 of 16/12; `DOTLESS`): in `/dotless/` (`a.jpg`) as in
+//!   `/hush/`, in `/dotless-stuck/` (`a.jpg`) as in `/stuck/`; `/dotless-to/` and
+//!   `/dotless-stuck-to/` hold another `a.jpg`. SIZE and CWD find a hidden item all the same.
+//!   `/dotless-dir/` holds the folder `album` left aside by a move (`.album.eyecansee-moving`,
+//!   with `b.jpg`), which its LIST does not show.
 //!
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
@@ -113,6 +119,10 @@ const DIALECTS: &[(&str, &str)] = &[
 /// the line of its link (audit 6/12 T.2).
 const REFUSED: &str = "list-refused";
 const UNREAD: &str = "list-unread";
+
+/// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
+/// with `force_dot_files` off (D14 of 16/12).
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir"];
 
 enum Kind {
     Dir,
@@ -212,6 +222,17 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("down", "a.jpg", Kind::File(PHOTO)),
     ("", "down-to", Kind::Dir),
     ("down-to", "a.jpg", Kind::File(ELSE)),
+    ("", "dotless", Kind::Dir),
+    ("dotless", "a.jpg", Kind::File(PHOTO)),
+    ("", "dotless-to", Kind::Dir),
+    ("dotless-to", "a.jpg", Kind::File(ELSE)),
+    ("", "dotless-stuck", Kind::Dir),
+    ("dotless-stuck", "a.jpg", Kind::File(PHOTO)),
+    ("", "dotless-stuck-to", Kind::Dir),
+    ("dotless-stuck-to", "a.jpg", Kind::File(ELSE)),
+    ("", "dotless-dir", Kind::Dir),
+    ("dotless-dir", ".album.eyecansee-moving", Kind::Dir),
+    ("dotless-dir/.album.eyecansee-moving", "b.jpg", Kind::File(PHOTO)),
     ("", "caps", Kind::Dir),
     ("caps", "img_001.jpg", Kind::File(PHOTO)),
     ("caps", "photos", Kind::Dir),
@@ -384,8 +405,9 @@ impl Seen {
     /// date in another form.
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
-        let (go, unread) = (dir == GO, dir == UNREAD);
-        let lines = self.children(&dir).into_iter().map(|(name, kind)| match kind {
+        let (go, unread, dotless) = (dir == GO, dir == UNREAD, DOTLESS.contains(&dir.as_str()));
+        let children = self.children(&dir).into_iter().filter(|(name, _)| !(dotless && name.starts_with('.')));
+        let lines = children.map(|(name, kind)| match kind {
             Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
             Kind::File(c) => format!("-rw-r--r--    1 me       users {:>11} Oct 30 09:10 {name}\r\n", c.len()),
             Kind::Broken(size) => format!("-rw-r--r--    1 me       users {size:>11} Oct 30 09:10 {name}\r\n"),
@@ -511,9 +533,11 @@ impl Seen {
             "hush-back" if aside(from) => (false, Fault::HungUp),
             "stuck" if aside(from) => (false, Fault::Refused),
             "down" if aside(to) => (false, Fault::Gone),
+            "dotless" if aside(to) => (false, Fault::HungUp),
+            "dotless-stuck" if aside(from) => (false, Fault::Refused),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 
