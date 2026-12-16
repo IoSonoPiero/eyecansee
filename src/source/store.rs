@@ -445,10 +445,9 @@ impl Store {
     }
 
     /// Removes the folder `dir` if it is empty, never what it holds: a move deletes only what it
-    /// copied (#194), an emptied trash goes (audit 6/12, F.2). A phone deletes a folder whole:
-    /// there it is looked into just before, under the lock every move into a trash of the phone
-    /// takes (`to_trash_folder`), so nothing deleted meanwhile goes with it; a file that arrives
-    /// in between by another way (a paste, the phone itself) still would [Unverified: not seen].
+    /// copied (#194), an emptied trash goes (audit 6/12, F.2). This computer, its network folders
+    /// and the servers refuse a folder that is not empty, in one step; a phone deletes a folder
+    /// whole, so there it is set aside first and looked into (`mtp/remove.rs`, 16/12 D18).
     pub async fn remove_empty_dir(&self, dir: &str) -> Result<(), Error> {
         crate::place_watch::watched(self.place(dir), async {
             match self {
@@ -463,15 +462,7 @@ impl Store {
                     .map_err(|e| ("error-detail", e.to_string()))
                 }
                 Store::Dal(op) => op.delete(dir).await.map_err(dal_error),
-                Store::Mtp(phone) => {
-                    let _trash = phone.trash_turn.lock().await;
-                    if !phone.names(dir).await?.is_empty() {
-                        return Err(("error-detail", format!("{dir}: not empty")));
-                    }
-                    #[cfg(test)]
-                    removing();
-                    phone.delete(dir).await
-                }
+                Store::Mtp(phone) => phone.remove_empty_dir(dir).await,
                 Store::Sftp(server) => server.remove_dir(dir).await,
                 Store::Ftp(server) => server.remove_dir(dir).await,
             }
