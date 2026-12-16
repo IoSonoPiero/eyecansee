@@ -443,14 +443,15 @@ impl Player {
     }
 
     /// The tracks are chosen (`open_tracks`): never for a file mpv did not load.
-    #[cfg(test)]
     pub(crate) fn tracks_ready(&self) -> bool {
         self.shared.state.lock().unwrap().tracks_ready
     }
 
-    /// Played to the end (the last frame stays, see keep-open).
+    /// Played to the end (the last frame stays, see keep-open). Not before its tracks are chosen:
+    /// until then mpv has nothing to play and says it is at its end, and the slideshow could take
+    /// a video just opened for over (MV1, 16/12).
     pub fn ended(&self) -> bool {
-        self.mpv.property::<c_int>("eof-reached", FORMAT_FLAG).unwrap_or(0) != 0
+        self.tracks_ready() && self.mpv.property::<c_int>("eof-reached", FORMAT_FLAG).unwrap_or(0) != 0
     }
 
     /// How the playback went, in the log when the video closes (#17): frames drawn and lost on
