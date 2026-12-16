@@ -206,8 +206,10 @@ impl App {
 
     pub(crate) fn on_pdf(&mut self, ctx: &egui::Context, got: Got) {
         match got {
-            // Read again (another time in the viewer): its place is kept apart (`places`).
+            // Read again (another time in the viewer): its place is kept apart (`places`); what
+            // was looked for in it with Ctrl+F looked for again (D4).
             Got::Doc(path, doc) => {
+                self.pdf.find.read_again(&path, doc.pages);
                 self.pdf.docs.insert(path, Open::new(doc));
             }
             // Drawn with other layers than those chosen now (PDF38): not kept.
