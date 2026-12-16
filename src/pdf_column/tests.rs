@@ -415,3 +415,38 @@ fn the_layout_is_shared_and_the_pages_on_screen_found_by_halves() {
         }
     }
 }
+
+/// NV (doubts of 16/12, PDF 1): the sizes the real engine (add-on 8193-6, PDFium) said on
+/// 16/12/2026 for made-up PDFs with a huge MediaBox written as a decimal number
+/// (`[0 0 100 300000…0.0]`): PDFium passes them through, up to about 3e38. A tall page among A4
+/// ones: End shows the last page, Page Down from the start goes through every page, the window's
+/// top stays a real number.
+#[test]
+#[ignore = "shows NV PDF 1 (doubts of 16/12): fails until page sizes are capped"]
+fn nv_a_huge_page_keeps_the_column_usable() {
+    let mut wrong = Vec::new();
+    for tall in [3e38_f32, 3e37, 1e12, 3e10] {
+        let mut sizes = vec![A4; 6];
+        sizes[2] = [100.0, tall];
+        let c = column(&sizes);
+        let f = frame(&c);
+        let mut p = Place::default();
+        p.go(&f, Move::Last);
+        let l = p.layout(&f);
+        let top = p.top(&l);
+        let shown = l.visible(top, WINDOW[1]);
+        if !top.is_finite() || !shown.contains(&5) {
+            wrong.push(format!("{tall:e}: after End the top is {top} and the pages shown {shown:?}"));
+        }
+        let mut p = Place::default();
+        let mut seen = vec![];
+        for _ in 0..8 {
+            p.go(&f, Move::Page(1));
+            seen.push(p.shown(&p.layout(&f), WINDOW[1]));
+        }
+        if seen != [1, 2, 3, 4, 5, 5, 5, 5] {
+            wrong.push(format!("{tall:e}: pages shown by Page Down {seen:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
