@@ -34,6 +34,7 @@ mod paced;
 #[cfg(test)]
 mod probe;
 mod refused;
+mod remove;
 #[cfg(test)]
 mod sd_live;
 mod storages;
@@ -84,7 +85,8 @@ pub struct Phone {
     /// per 4 MB). Listings still pass between two windows of the same download.
     downloads: tokio::sync::Mutex<()>,
     /// Held by each move into a trash folder of the phone and by the removal of an empty folder,
-    /// from its check to `DeleteObject`, which takes a folder whole (audit 6/12, F.2).
+    /// from before it is set aside to `DeleteObject`, which takes a folder whole (audit 6/12, F.2;
+    /// `remove.rs`).
     pub(crate) trash_turn: tokio::sync::Mutex<()>,
     /// A read inside a file was slow (Windows, #71): the phone or its driver has no partial reads,
     /// so WPD read the file from the start up to there. Its videos are then copied whole.
@@ -338,10 +340,14 @@ impl Phone {
             listing.add(path, &o.filename, o.is_folder(), o.size, modified, true);
         }
         let stale = aside::left_behind(dir, found.iter().map(|(p, _)| source::name(p.trim_end_matches('/'))));
+        let set_aside = remove::left_aside(&found);
         cache::listed(&mut self.handles.lock().unwrap(), dir, found);
         if let Some(tmp) = stale {
             let r = self.delete(&tmp).await;
             log!("phone {}: {tmp:?} left by a copy broken off, deleted: {r:?}", self.serial);
+        }
+        if self.put_right(dir, &set_aside).await {
+            return Box::pin(self.list(dir)).await;
         }
         listing.sort();
         Ok(listing)
@@ -1298,7 +1304,7 @@ mod tests {
     /// that arrives in it once the move has looked through it (written on the phone's side, as the
     /// camera would), and in another folder a file the listing cannot describe (mtp-rs leaves it
     /// out of the listing). Both stay on the phone, and so does their folder. The last gap, between
-    /// that listing and `DeleteObject`, MTP cannot close: not tested here.
+    /// that listing and `DeleteObject`: `d18_a_photo_arriving_while_an_emptied_phone_folder_goes_stays`.
     #[test]
     fn dc4_a_folder_moved_off_a_phone_keeps_what_it_did_not_copy() {
         let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1359,6 +1365,56 @@ mod tests {
         assert_eq!(left, ["Internal storage/X/late.jpg"], "named at the end");
     }
 
+    /// 16/12, FTL (seen on FTP): a link to a folder on mtp-rs's virtual phone (its storage is a
+    /// folder of this computer, `X/link` → `T/`): what the phone shows, and whether deleting it for
+    /// good (`Z/link`, another), moving `X/` to the computer or looking for Duplicates touches `T/precious.jpg`. Only
+    /// what the virtual phone does (a real phone may show no link at all): printed, for the report.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "16/12 FTL: what mtp-rs's virtual phone does with a link to a folder, for the report"]
+    fn ftl_link_to_a_folder_on_the_virtual_phone() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use crate::source::{Deletion, Store};
+        use crate::transfer::{Clip, Progress, run};
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-ftl-phone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (phone_dir, pc_dir) = (root.join("phone"), root.join("pc"));
+        let make = || {
+            let _ = std::fs::remove_dir_all(&phone_dir);
+            std::fs::create_dir_all(phone_dir.join("T")).unwrap();
+            std::fs::create_dir_all(phone_dir.join("X")).unwrap();
+            std::fs::write(phone_dir.join("T/precious.jpg"), b"not a jpeg").unwrap();
+            std::fs::write(phone_dir.join("X/a.jpg"), b"not a jpeg either").unwrap();
+            std::os::unix::fs::symlink("../T", phone_dir.join("X/link")).unwrap();
+            std::fs::create_dir_all(phone_dir.join("Z")).unwrap();
+            std::os::unix::fs::symlink("../T", phone_dir.join("Z/link")).unwrap();
+        };
+        make();
+        std::fs::create_dir_all(&pc_dir).unwrap();
+        let serial = format!("eyecansee-test-ftl-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: phone_dir.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let phone = Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial)));
+        let pc = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(pc_dir.to_str().unwrap())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let kept = || phone_dir.join("T/precious.jpg").exists();
+        let listed = rt.block_on(phone.list("Internal storage/X/")).map(|l| (l.dirs, l.files.into_iter().map(|f| f.path).collect::<Vec<_>>()));
+        println!("X/ as the phone lists it: {listed:?}");
+        let groups = rt.block_on(crate::duplicates::find(&phone, "Internal storage/", true, &Default::default())).map(|g| g.into_iter().map(|g| g.files.into_iter().map(|f| f.path).collect::<Vec<_>>()).collect::<Vec<_>>());
+        println!("Duplicates of the storage: {groups:?}");
+        let r = rt.block_on(phone.delete("Internal storage/Z/link/", Deletion::Permanent));
+        println!("link deleted for good: {r:?}; T/precious.jpg kept: {}", kept());
+        let clip = Clip { op: phone.clone(), base: format!("mtp://{serial}/"), paths: vec!["Internal storage/X/".into()], cut: true, text: String::new() };
+        let moved = rt.block_on(run(&clip, &pc, "/", "", &std::collections::HashMap::new(), &Progress::default())).1;
+        println!("X/ moved to the computer: {moved:?}; T/precious.jpg kept: {}", kept());
+        drop(phone);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Audit 6/12, F.2: a phone deletes a folder whole, so an emptied trash is looked into and
     /// then deleted; a photo deleted in between went with it. The move into the trash now waits
     /// for the removal, then finds the trash gone and makes it again. On mtp-rs's virtual phone.
@@ -1402,5 +1458,87 @@ mod tests {
         assert!(removed.is_ok(), "the empty trash went: {removed:?}");
         assert!(matches!(deleted, Ok(Ok(()))), "b.jpg deleted: {deleted:?}");
         assert_eq!(kept.as_deref(), Some(&b"deleted meanwhile"[..]), "b.jpg in the trash, not gone with it");
+    }
+
+    /// A phone made of the folders under `root` (mtp-rs's virtual phone), its serial and the
+    /// `Store` that opens it; `unregister_virtual_device` with the first once done.
+    fn virtual_phone(root: &std::path::Path, what: &str) -> (u64, crate::source::Store) {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+        let serial = format!("eyecansee-test-{what}-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.to_path_buf(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        (device.location_id, crate::source::Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial))))
+    }
+
+    /// The names in a folder of this computer, sorted.
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    /// 16/12, D18: a phone deletes a folder whole (`DeleteObject` is recursive), so a folder
+    /// emptied by a move was looked into and then deleted; a photo that arrived in between (the
+    /// camera, another app) went with it. On mtp-rs's virtual phone, made of folders of this
+    /// computer: the photo arrives in `X/` once the removal has started; it stays, in `X/`, and
+    /// so does `X/`. The empty `Y/` goes, and nothing hidden is left beside them.
+    #[test]
+    fn d18_a_photo_arriving_while_an_emptied_phone_folder_goes_stays() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-d18-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["X", "Y"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let (device, op) = virtual_phone(&root, "d18");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt.block_on(op.names("Internal storage/X/")).unwrap().is_empty(), "the phone open, X empty");
+        // Written on the phone's side by its path, as the camera would.
+        let late = root.join("X/late.jpg");
+        crate::source::REMOVING.with(|h| *h.borrow_mut() = Some(Box::new(move || std::fs::write(late, b"taken meanwhile").unwrap())));
+        let x = rt.block_on(op.remove_empty_dir("Internal storage/X/"));
+        let y = rt.block_on(op.remove_empty_dir("Internal storage/Y/"));
+        drop(op);
+        drop(rt);
+        mtp_rs::virtual_device::unregister_virtual_device(device);
+        let kept = std::fs::read(root.join("X/late.jpg")).ok();
+        let left = names_in(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(kept.as_deref(), Some(&b"taken meanwhile"[..]), "the late photo still in X");
+        assert!(x.is_err(), "X not empty, it stays: {x:?}");
+        assert_eq!(y, Ok(()), "the empty Y goes");
+        assert_eq!(left, ["X"], "X back at its name, Y gone, nothing hidden");
+    }
+
+    /// 16/12, D18: a folder set aside to be removed (`.EyeCanSee-removing-<name>`) and left there
+    /// (the phone unplugged, EyeCanSee closed) is put right at the next listing of its parent:
+    /// gone if empty, back at its name with what it holds otherwise, at "<name> (2)" when its
+    /// name was taken meanwhile. On mtp-rs's virtual phone.
+    #[test]
+    fn d18_a_folder_left_aside_is_put_right_at_the_next_listing() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-d18b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (file, text) in [(".EyeCanSee-removing-X/late.jpg", "x"), (".EyeCanSee-removing-W/w.jpg", "w aside"), ("W/w.jpg", "w new")] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        std::fs::create_dir_all(root.join(".EyeCanSee-removing-Z")).unwrap();
+        let (device, op) = virtual_phone(&root, "d18b");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let listed = rt.block_on(op.list("Internal storage/"));
+        drop(op);
+        drop(rt);
+        mtp_rs::virtual_device::unregister_virtual_device(device);
+        let left = names_in(&root);
+        let read = |f: &str| std::fs::read_to_string(root.join(f)).ok();
+        let texts = [read("X/late.jpg"), read("W/w.jpg"), read("W (2)/w.jpg")];
+        std::fs::remove_dir_all(&root).unwrap();
+        let mut dirs = listed.unwrap().dirs;
+        dirs.sort();
+        assert_eq!(left, ["W", "W (2)", "X"], "Z gone, X and W back, nothing hidden");
+        assert_eq!(texts.each_ref().map(Option::as_deref), [Some("x"), Some("w new"), Some("w aside")]);
+        assert_eq!(dirs, ["Internal storage/W (2)/", "Internal storage/W/", "Internal storage/X/"], "the listing shows them as they are now");
     }
 }

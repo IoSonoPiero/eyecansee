@@ -281,6 +281,16 @@ impl App {
             self.cursor = true;
             self.scroll_to_selected = true;
         }
+        self.let_viewed_go();
+        self.zoom_of = None;
+        self.held = None;
+    }
+
+    /// What the viewer read of its files goes, the viewer left: by `close_viewer`, and by another
+    /// folder opened with the viewer open (a folder handed over by another program, a device
+    /// unplugged): a model, a drawing and what Measure made of them stayed in memory until a file
+    /// was opened again (audit 16/12, D6).
+    pub(crate) fn let_viewed_go(&mut self) {
         self.full.clear();
         self.frames.read.clear();
         #[cfg(feature = "pdf")]
@@ -297,8 +307,6 @@ impl App {
         self.model.measure.finder.forget();
         // And the grid a drawing's points snap to (audit M.3).
         self.model.measure.snapper.forget();
-        self.zoom_of = None;
-        self.held = None;
     }
 
     /// Enter and Open: with several images selected the first of them in the grid (the viewer
@@ -357,7 +365,11 @@ impl App {
             // and kept the other, so Measure never came on it again (#348).
             let path = &listing.files[i].path;
             let lost = crate::cad::is_cad(path) && matches!(self.full.get(&i), Some(Ok(_))) && !self.model.cad.drawings.contains_key(path) && !self.comparing(path);
-            if (!self.full.contains_key(&i) || lost) && self.pending.insert(i) {
+            // A drawing not prepared in advance, its pictures over the memory of the drawings
+            // held (M15.1B): asked for again only when shown.
+            let later = i != current && self.model.cad.not_ahead.contains(path);
+            if (!self.full.contains_key(&i) || lost) && !later && self.pending.insert(i) {
+                self.model.cad.not_ahead.remove(path);
                 loader.load_full(self.generation, i, listing.files[i].path.clone(), Some(listing.files[i].clone()), crate::view_memory::Wanted::of(i == current));
             }
         }
@@ -372,6 +384,27 @@ impl App {
         self.pdf.keep_only(&paths);
         self.motion.read.retain(|p, _| paths.contains(&p));
         self.pano.read.retain(|p, _| paths.contains(&p));
+        self.drawings_within(current, &keep);
+    }
+
+    /// The pictures of the drawings held near the one shown (`keep`, nearest first) within
+    /// `view_memory::DRAWINGS`: the farthest let go, with their picture, never the one shown; one
+    /// that comes near again is read as any neighbour (M15.1B).
+    fn drawings_within(&mut self, current: usize, keep: &[usize]) {
+        let files = self.files();
+        let bytes = |i: usize| files.get(i).and_then(|f| self.model.cad.drawings.get(&f.path)).and_then(|d| d.memory.as_ref()).map_or(0, |c| c.bytes);
+        let mut held = vec![(current, bytes(current))];
+        for &i in keep {
+            if held.iter().all(|&(h, _)| h != i) {
+                held.push((i, bytes(i)));
+            }
+        }
+        let gone: Vec<(usize, String)> = crate::view_memory::farther_let_go(&held, crate::view_memory::DRAWINGS).into_iter().filter_map(|i| Some((i, files.get(i)?.path.clone()))).collect();
+        for (i, path) in gone {
+            log!("viewer: drawing {path} let go, the pictures of the drawings held over {} MiB", crate::view_memory::DRAWINGS >> 20);
+            self.model.cad.drawings.remove(&path);
+            self.full.remove(&i);
+        }
     }
 
     pub(crate) fn viewer(&mut self, ui: &mut egui::Ui, current: usize) {
@@ -745,6 +778,50 @@ mod tests {
         h.app.viewing = Some(1);
         h.app.prefetch_full(1);
         assert!(h.app.pending.contains(&1), "the large PDF not asked for when shown");
+    }
+
+    /// M15.1B: a drawing near the one shown not prepared in advance (its pictures over the memory
+    /// of the drawings held) is never an error for the user: nothing kept for it, no message, not
+    /// asked for again while it is a neighbour, asked for once it is shown; the same when the
+    /// answer comes while it is shown already. The loader answers into a channel of its own: the
+    /// answers are made up here.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_drawing_not_prepared_ahead_is_no_error() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::a_drawing_not_prepared_ahead_is_no_error") {
+            return;
+        }
+        let mut h = Harness::new(&folder("viewer-m15-1b", &["a.png"]));
+        let remote = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        let (void, _answers) = std::sync::mpsc::channel();
+        h.app.loader = Some(crate::loader::Loader::new(h.app.rt.handle().clone(), remote, "memory://".into(), void, h.ctx.clone()));
+        let dir = h.app.dir.clone();
+        let files = ["a.png", "b.dxf", "c.dxf"].map(|n| crate::source::File { path: format!("{dir}{n}"), size: 1, modified: String::new() }).to_vec();
+        h.app.listings.insert(dir.clone(), Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.full.clear();
+        h.app.pending.clear();
+        h.app.viewing = Some(0);
+        h.app.prefetch_full(0);
+        assert!(h.app.pending.contains(&1), "the drawing near not asked for: {:?}", h.app.pending);
+        let not_ahead = |h: &mut Harness| {
+            let generation = h.app.generation;
+            h.app.tx.send(crate::loader::Msg::Loaded { generation, index: 1, thumb: false, image: Err(crate::view_memory::NOT_AHEAD.into()), halves: Vec::new() }).unwrap();
+            h.app.receive(&h.ctx.clone());
+            assert!(!h.app.full.contains_key(&1), "kept for the drawing not prepared: {:?}", h.app.full.get(&1).map(|r| r.as_ref().err()));
+        };
+        not_ahead(&mut h);
+        h.app.prefetch_full(0);
+        assert!(!h.app.pending.contains(&1), "the drawing not prepared asked for again as a neighbour");
+        h.app.viewing = Some(1);
+        h.app.prefetch_full(1);
+        assert!(h.app.pending.contains(&1), "the drawing not asked for when shown");
+        assert_eq!(h.app.viewer_error(), None);
+        // The answer of a request made while it was a neighbour, come once it is shown.
+        not_ahead(&mut h);
+        assert_eq!(h.app.viewer_error(), None);
+        h.app.prefetch_full(1);
+        assert!(h.app.pending.contains(&1), "the drawing shown not asked for again");
     }
 
     /// Audit 4.11: the marked files found once are those that would be found again, after every

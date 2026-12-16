@@ -678,7 +678,8 @@ async fn write_free(store: &crate::source::Store, path: &str, data: Vec<u8>) -> 
     let dir = crate::source::parent(path);
     let taken = store.names(&dir).await?;
     let path = format!("{dir}{}", crate::source::free_name(&taken, crate::source::name(path)));
-    crate::replace::write_whole(store, &path, data).await.map(|()| path)
+    // Taken between the reading and the writing: not replaced either (D17).
+    crate::replace::write_beside(store, &path, data).await
 }
 
 #[cfg(test)]
@@ -1068,6 +1069,36 @@ mod tests {
         let (jpg, beside) = (dir.join("clip.jpg"), dir.join("clip (2).jpg"));
         h.until(|_| beside.is_file() || std::fs::read(&jpg).ok() != Some(before.clone()), "the frame written");
         assert_eq!(std::fs::read(&jpg).unwrap(), before, "the file left out by View > Show written over");
+    }
+
+    /// D17 (16/12): Save as… took a name free in the folder's listing as free when writing too.
+    /// A file of that name made after the listing (by another computer, on a server, where the
+    /// grid is not read again by itself, or on a shared folder) was written over, without a
+    /// question and without the trash. It stays; the new file gets the first name free then, as
+    /// Save as… does without a listing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_keeps_a_file_made_after_the_listing() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::save_as_keeps_a_file_made_after_the_listing") {
+            return;
+        }
+        let dir = folder("save-as-late", &["a.jpg"]);
+        let mut h = Harness::new(&dir);
+        h.until(|app| app.files().len() == 1 && app.listing_pending.is_empty(), "the folder listed");
+        // The page of Save frame… of a video of this folder, its frame encoded.
+        let mut w = Window::new(format!("{}clip.mp4", h.app.dir));
+        w.choose(Format::Jpeg);
+        w.result = Some(Ok((Arc::new(b"the frame".to_vec()), None)));
+        let (to, name) = h.app.convert_dest(&w);
+        assert_eq!(name, "clip.jpg", "the name free in the listing");
+        // Made after the listing, no frame between: the grid does not know it.
+        let (jpg, beside) = (dir.join("clip.jpg"), dir.join("clip (2).jpg"));
+        std::fs::write(&jpg, b"made after the listing").unwrap();
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+        h.until(|_| beside.is_file() || std::fs::read(&jpg).ok().as_deref() != Some(&b"made after the listing"[..]), "the frame written");
+        assert_eq!(std::fs::read(&jpg).unwrap(), b"made after the listing", "the file made after the listing written over");
+        h.until(|_| std::fs::read(&beside).ok().as_deref() == Some(&b"the frame"[..]), "the frame written beside it");
     }
 
     /// Save frame with the box of the subtitles changed (#193): the frame grabbed again replaces
@@ -1685,6 +1716,162 @@ mod tests {
         for (name, op, format) in [("save-as-turned-cw", Op::Cw, Format::Jpeg), ("save-as-turned-flip", Op::FlipH, Format::Png), ("save-as-turned-half", Op::Half, Format::Webp), ("save-as-turned-ccw", Op::Ccw, Format::Avif)] {
             save_as_keeps_the_turn(name, "a.png", op, format);
         }
+    }
+
+    /// A photo larger than a texture (16384 px, shown with one of 8192: two pixels of the file for
+    /// each of the texture), zoomed in, then saved with Save as… beside it: the new file is seen
+    /// as closely as the original was, while the page's picture is held for it and once it is
+    /// read, and the status bar says the same zoom all along. Twice: at 1500%, under the 2000% of
+    /// the Options, and at 2000%. The folder read again reaches the app after `ON_ORIGINAL` frames
+    /// on the original, the new file's picture after `HELD` frames on the one held for it, as a
+    /// large photo takes to be read (`hold`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_keeps_the_zoom_of_a_photo_larger_than_a_texture() {
+        if crate::audit_family_1::own_folder("convert::tests::save_as_keeps_the_zoom_of_a_photo_larger_than_a_texture") {
+            return;
+        }
+        let seen: Vec<String> = [("save-as-large-1500", 15.0), ("save-as-large-2000", 20.0)].into_iter().map(|(name, asked)| zoom_through_save_as(name, asked)).collect();
+        println!("{}", seen.join("\n"));
+        let wrong: Vec<&String> = seen.iter().filter(|s| s.contains("WRONG")).collect();
+        assert!(wrong.is_empty(), "the zoom changed with Save as…:\n{}", seen.join("\n"));
+    }
+
+    /// The frames on the picture held for the new file that
+    /// `save_as_keeps_the_zoom_of_a_photo_larger_than_a_texture` checks before the file's own
+    /// picture reaches the app.
+    const HELD: usize = 3;
+
+    /// A photo of 16384 x 64 pixels in a folder `name` of its own, shown at `asked` of its file's
+    /// pixels (15 = 1500%), saved with Save as… beside it as PNG: what the zoom was in each stage
+    /// (on the original, on the picture held for the new file, on the new file read), as the
+    /// scale of the texture and as the status bar says it; "WRONG" where it is not as before.
+    fn zoom_through_save_as(name: &str, asked: f32) -> String {
+        use crate::audit_family_1::{Harness, folder};
+        use crate::loader::Msg;
+        let dir = folder(name, &[]);
+        image::DynamicImage::new_rgb8(16384, 64).save(dir.join("a.png")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.i18n = I18n::new("en");
+        h.app.activate(0);
+        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "the photo shown");
+        let a = h.app.files()[0].path.clone();
+        assert_eq!(h.app.own_sizes.get(&a), Some(&[16384, 64]), "{name}: the photo is not reduced to a texture");
+        // Typed in the status bar.
+        h.app.zoom_bar.ask = Some(crate::zoom::Ask::To(asked));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let before = (h.app.zoom, h.app.zoom_shown);
+        assert_eq!(before, (Some(asked * 2.0), asked), "{name}: not zoomed to {asked}");
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
+        h.app.convert.as_mut().unwrap().choose(Format::Png);
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded as PNG");
+        let mut w = h.app.convert.take().unwrap();
+        assert!(w.from_viewer);
+        let (to, new) = h.app.convert_dest(&w);
+        // From here the app's messages go through the test: the listings of the folder and the
+        // pictures read are kept back (`hold`).
+        let (relay, rx) = std::sync::mpsc::channel();
+        let from_loader = std::mem::replace(&mut h.app.rx, rx);
+        let (folder_open, mut listings, mut pictures) = (h.app.dir.clone(), Vec::new(), Vec::new());
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &new);
+        h.app.convert = Some(w);
+        let saved = format!("{}{new}", h.app.dir);
+        let viewed = |app: &crate::App| app.viewing.and_then(|i| app.files().get(i)).map(|f| f.path.clone());
+        let (mut on_original, mut held, mut read, wait) = (0, 0, None, crate::test_wait::Wait::new());
+        let mut seen: Vec<(&str, Option<f32>, f32, usize)> = Vec::new();
+        while read.is_none_or(|n| n < 10) {
+            for msg in from_loader.try_iter() {
+                match msg {
+                    Msg::Listed(_, ref d, _) if *d == folder_open => listings.push(msg),
+                    Msg::Loaded { thumb: false, .. } => pictures.push(msg),
+                    msg => relay.send(msg).unwrap(),
+                }
+            }
+            if on_original >= ON_ORIGINAL {
+                listings.drain(..).for_each(|msg| relay.send(msg).unwrap());
+            }
+            if held >= HELD {
+                pictures.drain(..).for_each(|msg| relay.send(msg).unwrap());
+            }
+            h.frame(Vec::new());
+            if h.app.convert.is_none() {
+                assert!(!h.visible("Loading the file…"), "{name}: \"Loading\" in place of the photo");
+                let stage = match viewed(&h.app) {
+                    Some(p) if p == a => {
+                        on_original += 1;
+                        "on the original"
+                    }
+                    Some(p) if p == saved && h.app.viewing.is_some_and(|i| h.app.full.contains_key(&i)) => {
+                        read = Some(read.map_or(0, |n| n + 1));
+                        "on the new file read"
+                    }
+                    Some(p) if p == saved => {
+                        held += 1;
+                        "on the picture held for the new file"
+                    }
+                    p => panic!("{name}: the viewer on {p:?}"),
+                };
+                match seen.last_mut() {
+                    Some(last) if (last.0, last.1, last.2) == (stage, h.app.zoom, h.app.zoom_shown) => last.3 += 1,
+                    _ => seen.push((stage, h.app.zoom, h.app.zoom_shown, 1)),
+                }
+            }
+            wait.check(|| format!("{name}: the new file shown, after {seen:?}"));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(on_original >= ON_ORIGINAL && held >= HELD, "{name}: {on_original} frames on the original, {held} on the picture held");
+        let width = image::image_dimensions(dir.join(&new)).map(|(w, _)| w);
+        assert_eq!(width.ok(), Some(16384), "{name}: the new file {saved:?} is not as large as the original");
+        stages_said(name, before, &seen)
+    }
+
+    /// The stages of `zoom_through_save_as` (stage, scale, what the status bar says, frames), one
+    /// line each, "WRONG" where the zoom is not as `before`.
+    fn stages_said(name: &str, before: (Option<f32>, f32), seen: &[(&str, Option<f32>, f32, usize)]) -> String {
+        let line = |&(stage, zoom, shown, frames): &(&str, Option<f32>, f32, usize)| {
+            let wrong = if zoom != before.0 {
+                "  WRONG: the zoom changed"
+            } else if (shown - before.1).abs() > 0.005 {
+                "  WRONG: the status bar says another zoom"
+            } else {
+                ""
+            };
+            format!("  {stage}, {frames} frames: scale {zoom:?}, status bar {:.0}%{wrong}", shown * 100.0)
+        };
+        format!("{name}, at {:.0}% (scale {:?}) before Save as…:\n{}", before.1 * 100.0, before.0, seen.iter().map(line).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The same photo larger than a texture, at 1500% in the viewer, renamed there (F2): its
+    /// picture is not read again and follows it under the new name, seen as closely, and the
+    /// status bar says the same zoom.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn rename_keeps_the_zoom_of_a_photo_larger_than_a_texture() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::rename_keeps_the_zoom_of_a_photo_larger_than_a_texture") {
+            return;
+        }
+        let dir = folder("rename-large", &[]);
+        image::DynamicImage::new_rgb8(16384, 64).save(dir.join("a.png")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(0);
+        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "the photo shown");
+        let a = h.app.files()[0].path.clone();
+        h.app.zoom_bar.ask = Some(crate::zoom::Ask::To(15.0));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let before = (h.app.zoom, h.app.zoom_shown);
+        assert_eq!(before, (Some(30.0), 15.0), "not zoomed to 1500%");
+        h.app.loader.as_ref().unwrap().rename(a, "z.png".into());
+        h.until(|app| app.files().iter().any(|f| f.path.ends_with("z.png")) && app.listing_pending.is_empty(), "the folder read again");
+        for _ in 0..10 {
+            h.frame(Vec::new());
+        }
+        let shown = h.app.viewing.and_then(|i| h.app.files().get(i)).map(|f| f.path.clone());
+        assert!(shown.as_deref().is_some_and(|p| p.ends_with("z.png")) && h.app.zoom_of == h.app.viewing, "the viewer did not follow the photo renamed: {shown:?}");
+        assert_eq!((h.app.zoom, h.app.zoom_shown), before, "the zoom (scale, then what the status bar says) changed with the rename");
     }
 
     /// RF, saved in another folder (`ViewerAfter::Stay`): the viewer stays on the original, which

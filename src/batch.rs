@@ -19,7 +19,7 @@ use crate::transform::Turn;
 
 // Moved to `batch_files.rs` (audit P.8); the rest of the program still finds them here.
 pub use crate::batch_files::writing;
-pub(crate) use crate::batch_files::{Phases, Writing, download, keep_thumbnail, upload};
+pub(crate) use crate::batch_files::{Phases, Writing, download, keep_thumbnail, upload, upload_as};
 
 /// New size of the images. Kept in the settings by the presets of Resize (`presets`).
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -420,7 +420,7 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
         v.container = crate::video_copy::for_file(v.container, &name, &probe.program, &input.file);
     }
     let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
-    let output = Output::new(out, format!("{dest}{new_name}"), &name).map_err(|e| failed(e.to_string()))?;
+    let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
     let args = |on_card| crate::ffmpeg::args(&v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, &tags);
     let on_card = probe.card.contains(&v.encoder);
@@ -432,8 +432,8 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     }
     let phases = input.phases.clone();
     drop(input);
-    deliver(out, &output, &phases, r.map_err(failed), failed).await?;
-    Ok(new_name)
+    deliver(out, &mut output, &phases, r.map_err(failed), failed).await?;
+    Ok(output.name().to_string())
 }
 
 /// How the job is going, read by the window; `cancel` stops it after the image under way, and
@@ -611,11 +611,12 @@ async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut Has
     if let Err(e) = p.fits(&new_name) {
         return p.failed.lock().unwrap().push(e);
     }
-    let to = format!("{dest}{new_name}");
     let after = data.len() as u64;
-    match crate::replace::write_whole(out, &to, data).await {
-        Ok(()) => {
-            taken.insert(new_name);
+    // A name taken since the names were read, at the start (by another program or computer): not
+    // written over, the picture goes under the first name free then (D17).
+    match crate::replace::write_beside(out, &format!("{dest}{new_name}"), data).await {
+        Ok(to) => {
+            taken.insert(source::name(&to).to_string());
             p.sized(Some(before), Some(after));
             p.saved.lock().unwrap().push(to);
             // Saved, without what a JPEG has no room for (#217): the summary says it.
@@ -681,6 +682,76 @@ async fn picture(op: &Store, path: &str, name: String, job: &Job, p: Arc<Progres
 #[cfg(test)]
 mod tests {
     use image::DynamicImage;
+
+    /// D17 (16/12): Convert reads the names of the destination once, at its start. A picture
+    /// written under a name another program took since wrote over that file, without the trash.
+    /// It stays; the picture goes beside it, under the first name free then.
+    #[test]
+    fn a_name_taken_since_the_start_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        // The names read at the start: none. Then "a.png" made by another program.
+        let mut taken = std::collections::HashSet::new();
+        std::fs::write(dir.join("a.png"), b"made after the start").unwrap();
+        let p = super::Progress::default();
+        let made = ("a.png".to_string(), b"converted".to_vec(), 9, Default::default());
+        tokio::runtime::Runtime::new().unwrap().block_on(super::saved_picture(&p, (&out, "", &mut taken), "a.jpg", made));
+        let read = |n: &str| std::fs::read(dir.join(n)).ok();
+        let (there, beside) = (read("a.png"), read("a (2).png"));
+        let (saved, failed) = (p.saved.lock().unwrap().clone(), p.failed.lock().unwrap().clone());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(there.as_deref(), Some(&b"made after the start"[..]), "the file made after the start written over");
+        assert_eq!((beside.as_deref(), saved, failed), (Some(&b"converted"[..]), vec!["a (2).png".to_string()], vec![]));
+        assert!(taken.contains("a (2).png"), "{taken:?}");
+    }
+
+    /// D17 (16/12): a video and an audio file converted by the real FFmpeg through `run`, on this
+    /// computer: each new file is first taken empty with `create_new` (`Output::free`, its handle
+    /// closed before FFmpeg starts, as Windows needs), and FFmpeg's `-y` writes it whole. Clips
+    /// made here by FFmpeg (a test pattern and a tone).
+    /// `cargo test --release convert_through_names_taken_first_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn convert_through_names_taken_first_live() {
+        use std::sync::Arc;
+        crate::ffmpeg::start_probe(|| {});
+        crate::ffmpeg::start_copy_probe(|| {});
+        while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let program = crate::ffmpeg::probed().unwrap().program.clone();
+        let dir = std::env::temp_dir().join(format!("eyecansee-convert-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let make = |args: &[&str], name: &str| {
+            let r = crate::ffmpeg::command(&program).args(["-hide_banner", "-nostdin", "-y", "-v", "error"]).args(args).arg(dir.join(name)).output().unwrap();
+            assert!(r.status.success(), "{name}: {}", String::from_utf8_lossy(&r.stderr));
+        };
+        make(&["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "mpeg4", "-c:a", "aac"], "v.mp4");
+        make(&["-f", "lavfi", "-i", "sine=frequency=440:duration=1"], "s.wav");
+        let op = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let video = crate::ffmpeg::Video { container: 0, encoder: "copy", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let sound = crate::audio_convert::Sound { format: 3, quality: crate::ffmpeg::Quality::Medium };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut made = Vec::new();
+        for (sub, path, job) in [("video/", "v.mp4", super::Job { video: Some(video), ..Default::default() }), ("audio/", "s.wav", super::Job { sound: Some(sound), ..Default::default() })] {
+            let p = Arc::new(super::Progress::default());
+            let dest = super::Dest { op: op.clone(), dir: sub.into(), create: true, home: false };
+            rt.block_on(super::run(&op, vec![path.into()], dest, job, p.clone()));
+            let (saved, failed) = (p.saved.lock().unwrap().clone(), p.failed.lock().unwrap().clone());
+            println!("{sub}: saved {saved:?}, failed {failed:?}");
+            assert!(failed.is_empty() && saved.len() == 1, "{sub}: saved {saved:?}, failed {failed:?}");
+            let file = dir.join(&saved[0]);
+            let about = crate::ffmpeg::command(&program).args(["-hide_banner", "-i"]).arg(&file).output().unwrap();
+            made.push((sub, std::fs::metadata(&file).map_or(0, |m| m.len()), String::from_utf8_lossy(&about.stderr).into_owned()));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (sub, size, about) in made {
+            assert!(size > 0 && about.contains("Audio:"), "{sub}: {size} bytes\n{about}");
+        }
+    }
 
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
     /// `EYECANSEE_META_OUT`, as Convert and resize writes them, to compare the metadata with exiftool:

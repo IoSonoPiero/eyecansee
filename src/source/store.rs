@@ -42,6 +42,12 @@ impl Store {
         }
     }
 
+    /// `local_file` to read it: `None` also for one that is not a file (`local::not_a_file`), which
+    /// so is read through `read`, `read_range` or a copy, and fails there with "Cannot open".
+    pub fn local_to_read(&self, path: &str) -> Option<PathBuf> {
+        self.local_file(path).filter(|f| !local::not_a_file(f))
+    }
+
     /// Where a path really leads, links resolved, to tell the same file or folder reached by two
     /// paths: on this computer and on SFTP servers; `None` where it is not known or not needed.
     /// Written as the paths of the source (without the final "/"), so a path that goes through
@@ -55,6 +61,33 @@ impl Store {
             }
             Store::Sftp(server) => server.real_path(path).await.ok().map(|p| p.trim_start_matches('/').to_string()),
             _ => None,
+        }
+    }
+
+    /// Whether `path` (a folder: "/" at its end) is a link, where that is known: this computer and
+    /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Server::link_gone`),
+    /// nor a phone, which has none.
+    pub async fn is_link(&self, path: &str) -> bool {
+        let link = path.trim_end_matches('/');
+        match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()),
+            Store::Sftp(server) => server.is_link(link).await,
+            _ => false,
+        }
+    }
+
+    /// Whether the folder `path` is a link the last listing of its folder showed: on FTP only,
+    /// where a listing tells links but no real path (Duplicates, 16/12, FTL).
+    pub fn is_known_link(&self, path: &str) -> bool {
+        matches!(self, Store::Ftp(server) if server.is_known_link(path))
+    }
+
+    /// What tells a file or folder from any other, whatever path it is reached by (a link): its
+    /// real path where known (`real_path`); on FTP the `unique` of MLST (16/12, FTL).
+    pub async fn identity(&self, path: &str) -> Option<String> {
+        match self {
+            Store::Ftp(server) => server.unique(path).await.map(|u| format!("ftp unique {u}")),
+            _ => self.real_path(path).await,
         }
     }
 
@@ -74,13 +107,11 @@ impl Store {
                 listing.sort();
                 return Ok(listing);
             }
-            let mut listing = self.list_once(dir).await?;
-            self.seen_aside(dir, &listing.leftovers);
+            let mut listing = self.list_aside(dir).await?;
             // The hidden files of a save on its way are left as they are: no need to read the names.
             let waiting: Vec<File> = listing.leftovers.iter().filter(|f| !crate::trash::being_saved(dir, f)).cloned().collect();
             if !waiting.is_empty() && self.recover(dir, &waiting).await {
-                listing = self.list_once(dir).await?;
-                self.seen_aside(dir, &listing.leftovers);
+                listing = self.list_aside(dir).await?;
             }
             if !listing.trashed.is_empty() {
                 listing.trash.get_or_insert_with(|| format!("{dir}{TRASH_DIR}/"));
@@ -92,6 +123,17 @@ impl Store {
             Ok(listing)
         })
         .await
+    }
+
+    /// `list_once`, with the originals this process left aside in `dir` that the listing does not
+    /// show but are there (`unlisted_aside`, D14 of 16/12) among its hidden files; the others
+    /// forgotten (`seen_aside`).
+    async fn list_aside(&self, dir: &str) -> Result<Listing, Error> {
+        let mut listing = self.list_once(dir).await?;
+        let unlisted = self.unlisted_aside(dir, &listing.leftovers).await;
+        listing.leftovers.extend(unlisted);
+        self.seen_aside(dir, &listing.leftovers);
+        Ok(listing)
     }
 
     async fn list_once(&self, dir: &str) -> Result<Listing, Error> {
@@ -162,7 +204,10 @@ impl Store {
             let r = match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
-                    read_told(op, path, ..).await.map_err(dal_error)
+                    match a_file(op, path).await {
+                        Ok(()) => read_told(op, path, ..).await.map_err(dal_error),
+                        Err(e) => Err(e),
+                    }
                 }
                 Store::Mtp(phone) => phone.read(path).await,
                 Store::Sftp(server) => server.read(path).await,
@@ -178,10 +223,17 @@ impl Store {
     /// `len` bytes from `offset`: videos are read a piece at a time (`mpv::Reader`).
     pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         crate::place_watch::watched(self.place(path), async {
+            #[cfg(test)]
+            if tests::NEVER_READ.lock().unwrap().iter().any(|p| p == path) {
+                std::future::pending::<()>().await;
+            }
             let r = match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
-                    read_told(op, path, offset..offset + len).await.map_err(dal_error)
+                    match a_file(op, path).await {
+                        Ok(()) => read_told(op, path, offset..offset + len).await.map_err(dal_error),
+                        Err(e) => Err(e),
+                    }
                 }
                 Store::Mtp(phone) => phone.read_range(path, offset, len as u32).await,
                 Store::Sftp(server) => server.read_range(path, offset, len).await,
@@ -382,7 +434,10 @@ impl Store {
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
-                Store::Dal(op) => op.stat(path).await.map(|m| m.content_length()).map_err(dal_error),
+                Store::Dal(op) => match a_file(op, path).await {
+                    Ok(()) => op.stat(path).await.map(|m| m.content_length()).map_err(dal_error),
+                    Err(e) => Err(e),
+                },
                 Store::Mtp(phone) => phone.size(path).await,
                 Store::Sftp(server) => server.size(path).await,
                 Store::Ftp(server) => server.size(path).await,
@@ -445,10 +500,9 @@ impl Store {
     }
 
     /// Removes the folder `dir` if it is empty, never what it holds: a move deletes only what it
-    /// copied (#194), an emptied trash goes (audit 6/12, F.2). A phone deletes a folder whole:
-    /// there it is looked into just before, under the lock every move into a trash of the phone
-    /// takes (`to_trash_folder`), so nothing deleted meanwhile goes with it; a file that arrives
-    /// in between by another way (a paste, the phone itself) still would [Unverified: not seen].
+    /// copied (#194), an emptied trash goes (audit 6/12, F.2). This computer, its network folders
+    /// and the servers refuse a folder that is not empty, in one step; a phone deletes a folder
+    /// whole, so there it is set aside first and looked into (`mtp/remove.rs`, 16/12 D18).
     pub async fn remove_empty_dir(&self, dir: &str) -> Result<(), Error> {
         crate::place_watch::watched(self.place(dir), async {
             match self {
@@ -463,15 +517,7 @@ impl Store {
                     .map_err(|e| ("error-detail", e.to_string()))
                 }
                 Store::Dal(op) => op.delete(dir).await.map_err(dal_error),
-                Store::Mtp(phone) => {
-                    let _trash = phone.trash_turn.lock().await;
-                    if !phone.names(dir).await?.is_empty() {
-                        return Err(("error-detail", format!("{dir}: not empty")));
-                    }
-                    #[cfg(test)]
-                    removing();
-                    phone.delete(dir).await
-                }
+                Store::Mtp(phone) => phone.remove_empty_dir(dir).await,
                 Store::Sftp(server) => server.remove_dir(dir).await,
                 Store::Ftp(server) => server.remove_dir(dir).await,
             }
@@ -536,6 +582,7 @@ impl Store {
         match self {
             Store::Dal(op) => {
                 let _permit = gvfs_permit(op, path).await;
+                a_file(op, path).await?;
                 let reader = op.reader(path).await.map_err(dal_error)?;
                 let mut at = 0;
                 // A file that became shorter meanwhile: nothing more, or a range past its end.
@@ -585,30 +632,42 @@ impl Store {
     /// so an item that took it meanwhile is never replaced: "already exists" (Q42), as on this
     /// computer, where `transfer::claim` takes the name first. On phones, SFTP and FTP servers.
     /// `modified`: the date a phone gives the file (`Phone::upload`); elsewhere not used.
+    /// What a server takes meanwhile is an answer of its place (`place_watch::writing`, 16/12 D2).
     pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool, modified: Option<std::time::SystemTime>) -> Result<(), Error> {
         crate::open_copy::forget(self, path);
         let counted = |chunks| sized(name(path), size, chunks);
-        match self {
-            Store::Dal(op) => {
-                let (chunks, relay) = counted(chunks);
-                tokio::join!(write_dal(op, path, chunks), relay).0
-            }
-            Store::Sftp(server) => {
-                let (chunks, relay) = counted(chunks);
-                tokio::join!(server.write_chunks(path, chunks, new), relay).0
-            }
-            Store::Ftp(server) => {
-                let (chunks, relay) = counted(chunks);
-                tokio::join!(server.write_chunks(path, chunks, new), relay).0
-            }
-            Store::Mtp(phone) => {
-                if new {
-                    phone.still_free(path).await?;
+        crate::place_watch::writing(self.place(path), async move {
+            match self {
+                Store::Dal(op) => {
+                    let (chunks, relay) = counted(chunks);
+                    tokio::join!(write_dal(op, path, chunks), relay).0
                 }
-                let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
-                phone.upload(path, size, modified, Box::pin(stream)).await
+                Store::Sftp(server) => {
+                    let (chunks, relay) = counted(chunks);
+                    tokio::join!(server.write_chunks(path, chunks, new), relay).0
+                }
+                Store::Ftp(server) => {
+                    let (chunks, relay) = counted(chunks);
+                    tokio::join!(server.write_chunks(path, chunks, new), relay).0
+                }
+                Store::Mtp(phone) => {
+                    if new {
+                        phone.still_free(path).await?;
+                    }
+                    let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
+                    phone.upload(path, size, modified, Box::pin(stream)).await
+                }
             }
-        }
+        })
+        .await
+    }
+
+    /// Whether the item at `path` (a folder's ending in "/") is there, asked of itself, not looked
+    /// for among the names of its folder as `exists` does: an FTP server may leave the hidden
+    /// names out of its listings (vsftpd, `force_dot_files` off by default: D14 of 16/12). A
+    /// folder by entering it, a file by its size. An answer that does not come counts as no.
+    pub(crate) async fn there(&self, path: &str) -> bool {
+        if path.ends_with('/') { self.is_dir(path).await } else { self.size(path).await.is_ok() }
     }
 
     /// Is there an item named `path`? An answer that does not come counts as no.
@@ -646,6 +705,19 @@ impl Store {
     }
 }
 
+/// "Cannot open" `path` of this computer's disks when it is not a file (`local::not_a_file`): read,
+/// a link to `/dev/zero` never ended and a FIFO waited for ever (audit 16/12, D1).
+async fn a_file(op: &opendal::Operator, path: &str) -> Result<(), Error> {
+    if op.info().scheme() != "fs" {
+        return Ok(());
+    }
+    let file = local_path(op, path);
+    match tokio::task::spawn_blocking(move || local::not_a_file(&file)).await {
+        Ok(true) => Err(("error-path", name(path).to_string())),
+        _ => Ok(()),
+    }
+}
+
 /// `range` of the file `path`, read as `Operator::read` reads it, a piece at a time (2 MiB on a
 /// share), each piece told to `place_watch::arrived`: a share slow that goes on sending answers
 /// (audit 15/12 T.1).
@@ -661,8 +733,16 @@ async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    #[cfg(target_os = "linux")]
+    use std::path::Path;
+    #[cfg(target_os = "linux")]
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
     use opendal::{Operator, services};
+
+    /// Paths whose `read_range` never ends: a read that does not end, for a test.
+    pub(crate) static NEVER_READ: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
     /// Audit 15/12 T.1: a file of a share read whole, or a range of it, a piece at a time, tells
     /// every byte that came (`place_watch::arrived`), so that a share slow that goes on sending is
@@ -680,5 +760,68 @@ mod tests {
         let (part, got) = rt.block_on(crate::place_watch::tests::counted(super::read_told(&op, "a.bin", 1_000..3_000_000)));
         assert!(part.unwrap() == data[1_000..3_000_000] && got == 2_999_000, "range: {got} bytes told");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// In `dir`, `zero.jpg`, a link to `/dev/zero` (a device that never ends), and `fifo.jpg`, a
+    /// FIFO nobody writes into (opened for reading, it waits for a writer): what a folder from
+    /// elsewhere can hold, named as pictures (audit 16/12, D1).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn not_files(dir: &Path) {
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero.jpg")).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("fifo.jpg")).status().unwrap().success(), "the FIFO");
+    }
+
+    /// Lets go of a read waiting on the FIFO `fifo` (a writer opened and closed: the read ends),
+    /// then of the runtime `rt`, without waiting for its threads.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn let_go(fifo: &Path, rt: tokio::runtime::Runtime) {
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo);
+        rt.shutdown_background();
+    }
+
+    /// Audit 16/12, D1: on this computer a link to `/dev/zero` or a FIFO named as a picture is
+    /// not read as a file, by a read whole, a range, its size or a copy: each ends at once with
+    /// "Cannot open". Read, `/dev/zero` never ended and filled the memory; the FIFO waited for
+    /// ever. A time limit on each, and the test run inside a memory limit when it fails.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_device_or_a_fifo_is_not_read_as_a_file() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("eyecansee-not-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        not_files(&dir);
+        let op = super::Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        fn limit<F: std::future::Future>(f: F) -> tokio::time::Timeout<F> {
+            tokio::time::timeout(Duration::from_secs(1), f)
+        }
+        // What went wrong, said after the runtime is let go: a panic inside it would wait for
+        // the read held by the FIFO.
+        let wrong = |what: String, r: Result<Result<(), super::Error>, tokio::time::error::Elapsed>| match r {
+            Ok(Err(("error-path", _))) => None,
+            Ok(Err((id, detail))) => Some(format!("{what}: {id} {detail}")),
+            Ok(Ok(())) => Some(format!("{what}: read as a file")),
+            Err(_) => Some(format!("{what}: still reading after 1 s")),
+        };
+        let wrongs = rt.block_on(async {
+            let mut wrongs = Vec::new();
+            for name in ["zero.jpg", "fifo.jpg"] {
+                wrongs.push(wrong(format!("{name}, whole"), limit(async { op.read(name).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, range"), limit(async { op.read_range(name, 0, 64 << 20).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, size"), limit(async { op.size(name).await.map(drop) }).await));
+                // As a copy reads it: the size of its listing, 0.
+                let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+                let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+                let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
+                wrongs.push(wrong(format!("{name}, copy"), limit(op.send_chunks(name, 0, tx, &done, &cancel)).await));
+                drain.abort();
+            }
+            wrongs.into_iter().flatten().collect::<Vec<_>>()
+        });
+        let_go(&dir.join("fifo.jpg"), rt);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrongs.is_empty(), "{wrongs:#?}");
     }
 }

@@ -44,6 +44,22 @@ pub fn by_folder(paths: &[String], mut how_of: impl FnMut(&str) -> Deletion) -> 
         .collect()
 }
 
+/// Whether `path` goes for good wherever it is: deleting for good chosen (`permanent`: Shift +
+/// Delete, File > Delete for good…), a trash folder emptied, or an item in a trash (there is no
+/// trash of the trash).
+pub fn chosen_for_good(permanent: bool, path: &str) -> bool {
+    permanent || crate::source::is_trash(path) || crate::source::in_trash(path)
+}
+
+/// How each of `paths` goes: for good when chosen so (`chosen_for_good`), else by its place
+/// (`how_of`, asked once for the files of each folder: `by_folder`).
+pub fn hows(paths: &[String], permanent: bool, mut how_of: impl FnMut(&str) -> Deletion) -> Vec<Deletion> {
+    by_folder(paths, |p| match chosen_for_good(permanent, p) {
+        true => Deletion::Permanent,
+        false => how_of(p),
+    })
+}
+
 /// How the window asks for items going `hows`: for good as soon as one does; else as the first.
 pub fn window_how(hows: &[Deletion]) -> Deletion {
     match hows.contains(&Deletion::Permanent) {
@@ -65,6 +81,39 @@ pub fn many_id(hows: &[Deletion]) -> (&'static str, usize) {
         _ if all(Deletion::TrashFolder) => ("delete-confirm-many-folder", 0),
         _ => ("delete-confirm-many-mixed", 0),
     }
+}
+
+/// The words of the confirmation of `paths` going `hows`, by their Fluent ids.
+#[derive(Debug, PartialEq)]
+pub struct Words {
+    pub title: &'static str,
+    pub question: String,
+    /// It says what happens: to a trash, or deleted for good.
+    pub button: &'static str,
+}
+
+/// The title, the question and the button of the confirmation of `paths` going `hows` (the
+/// window asks as `window_how`): several items by `many_id`; one trash folder chosen, emptying
+/// it; else by the way and whether it is a folder.
+pub fn words(paths: &[String], hows: &[Deletion]) -> Words {
+    let (path, how) = (&paths[0], window_how(hows));
+    let title = if crate::source::is_trash(path) && paths.len() == 1 {
+        "delete-title-empty"
+    } else if how == Deletion::Permanent {
+        "delete-title-permanent"
+    } else {
+        "delete-title-trash"
+    };
+    let button = if how == Deletion::Permanent { "delete-yes" } else { "delete-move-to-trash" };
+    let dir = if path.ends_with('/') { "-dir" } else { "" };
+    let question = match how {
+        _ if paths.len() > 1 => many_id(hows).0.to_string(),
+        _ if crate::source::is_trash(path) => "delete-confirm-empty-trash".to_string(),
+        Deletion::SystemTrash => format!("delete-confirm{dir}-trash"),
+        Deletion::TrashFolder => format!("delete-confirm{dir}-folder"),
+        Deletion::Permanent => format!("delete-confirm{dir}-permanent"),
+    };
+    Words { title, question, button }
 }
 
 /// The line that says why an item goes for good: the Recycle Bin switched off for its disk, or

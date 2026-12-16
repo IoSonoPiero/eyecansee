@@ -375,7 +375,10 @@ impl App {
         }
         let (Some(loader), Some(Ok(listing))) = (&self.loader, self.listings.get(&self.dir)) else { return };
         for &i in &keep {
-            if !self.full.contains_key(&i) && self.pending.insert(i) {
+            // A drawing not prepared in advance (M15.1B): asked for again only when shown.
+            let later = Some(i) != cur && self.model.cad.not_ahead.contains(&listing.files[i].path);
+            if !self.full.contains_key(&i) && !later && self.pending.insert(i) {
+                self.model.cad.not_ahead.remove(&listing.files[i].path);
                 loader.load_full(self.generation, i, listing.files[i].path.clone(), Some(listing.files[i].clone()), crate::view_memory::Wanted::of(Some(i) == cur));
             }
         }
@@ -525,7 +528,7 @@ pub fn options_ui(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let t = |id| i18n.t(id);
     ui.horizontal(|ui| {
         ui.label(t("opt-show-secs"));
-        ui.add(egui::DragValue::new(&mut s.slideshow_secs).range(1.0..=600.0).speed(0.2).fixed_decimals(0).suffix(format!(" {}", t("unit-seconds"))));
+        ui.add(crate::app_dialogs::typed(egui::DragValue::new(&mut s.slideshow_secs).range(1.0..=600.0).speed(0.2).fixed_decimals(0).suffix(format!(" {}", t("unit-seconds")))));
     });
     ui.add_space(6.0);
     ui.label(t("opt-show-fade"));

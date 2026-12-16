@@ -38,6 +38,12 @@
 //!   is refused; in `/down/` (`a.jpg`) the rename aside is not made, the connection closes and
 //!   the server answers no new one any more, as a server gone. `/refuse-to/`, `/hush-to/`,
 //!   `/stuck-to/` and `/down-to/` hold other files with those names (`ELSE`).
+//! - the same faults where LIST leaves out the names that begin with a dot, as vsftpd does with
+//!   `force_dot_files` off, its default (D14 of 16/12; `DOTLESS`): in `/dotless/` (`a.jpg`) as in
+//!   `/hush/`, in `/dotless-stuck/` (`a.jpg`) as in `/stuck/`; `/dotless-to/` and
+//!   `/dotless-stuck-to/` hold another `a.jpg`. SIZE and CWD find a hidden item all the same.
+//!   `/dotless-dir/` holds the folder `album` left aside by a move (`.album.eyecansee-moving`,
+//!   with `b.jpg`), which its LIST does not show.
 //!
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
@@ -48,6 +54,19 @@
 //!   other name than `a.jpg` is refused, as a second step that fails; in `/caps-stuck-back/`
 //!   (`a.jpg`) any RNTO from such a name, the way back too, and so in `/caps-stuck-dir/` (the
 //!   folder `album`), for a folder (audit 15/12 F.1);
+//! - `/in-refused/` (`a.jpg`, `ELSE`), for a move with Replace onto it (TFD, 16/12): RNTO into
+//!   it of an item of another folder is refused ("550"), as a rename that fails, and so is STOR of
+//!   any file there ("553"); renames inside it are made;
+//! - for a link to a folder that ProFTPD with `ShowSymlinks off` lists as the folder itself, in
+//!   MLSD and in LIST (seen on a ProFTPD 1.3.9 in podman, 16/12, FTL; `OFF`): `/proftpd-off/`
+//!   above, `/Foto [2024]/` (`in.jpg` and `link`, a link to `/target/`) with `/Foto 0/`,
+//!   `/Foto 2/` and `/Foto 4/` beside it, which its name read as a pattern finds, and `/a*b/`
+//!   (`star.jpg` and `link`, to `/target/` too) with `/axxb/` beside it. As ProFTPD, LIST of a
+//!   path reads the last name as a pattern (`*`, `?`, `[…]`, `glob.rs`); LIST with no path lists
+//!   the folder of the last CWD, its name not read as a pattern;
+//!   For Duplicates, `/dup-off/` (its folder `real/` with `x.jpg`, and `link`, to `real/`, so
+//!   listed). Where there is MLSD (`GO`, `DIALECTS`) there is MLST, its `unique` fact the same
+//!   for an item and for one reached through a link (as ProFTPD, 16/12: the device and inode);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -63,6 +82,7 @@
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
+mod glob;
 mod session;
 
 use std::collections::{HashMap, HashSet};
@@ -104,12 +124,25 @@ const DIALECTS: &[(&str, &str)] = &[
     ("pure-ftpd", "OS.unix=slink:"),
     (REFUSED, "dir"),
     (UNREAD, "dir"),
+    ("Foto [2024]", "dir"),
+    ("a*b", "dir"),
+    ("dup-off", "dir"),
+    ("dup-off/real", "dir"),
 ];
+
+/// The folders whose LIST shows a link to a folder as the folder (`drwxr-xr-x`), as ProFTPD with
+/// `ShowSymlinks off` (16/12, FTL: `drwxr-xr-x   1 ftptest  root   16 Dec 16 09:07 link`); their
+/// MLSD (`DIALECTS`) says `type=dir` too.
+const OFF: &[&str] = &["proftpd-off", "Foto [2024]", "a*b", "dup-off"];
 
 /// A folder of `DIALECTS` whose LIST is refused, and one whose LIST has a line no client reads:
 /// the line of its link (audit 6/12 T.2).
 const REFUSED: &str = "list-refused";
 const UNREAD: &str = "list-unread";
+
+/// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
+/// with `force_dot_files` off (D14 of 16/12).
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir"];
 
 enum Kind {
     Dir,
@@ -189,6 +222,24 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     (UNREAD, "sub", Kind::Dir),
     ("list-unread/sub", "b.jpg", Kind::File(PHOTO)),
     (UNREAD, "link", Kind::Link("target")),
+    ("", "Foto [2024]", Kind::Dir),
+    ("Foto [2024]", "in.jpg", Kind::File(PHOTO)),
+    ("Foto [2024]", "link", Kind::Link("target")),
+    ("", "Foto 0", Kind::Dir),
+    ("Foto 0", "decoy0.jpg", Kind::File(PHOTO)),
+    ("", "Foto 2", Kind::Dir),
+    ("Foto 2", "decoy2.jpg", Kind::File(PHOTO)),
+    ("", "Foto 4", Kind::Dir),
+    ("Foto 4", "decoy4.jpg", Kind::File(PHOTO)),
+    ("", "a*b", Kind::Dir),
+    ("a*b", "star.jpg", Kind::File(PHOTO)),
+    ("a*b", "link", Kind::Link("target")),
+    ("", "axxb", Kind::Dir),
+    ("axxb", "decoyx.jpg", Kind::File(PHOTO)),
+    ("", "dup-off", Kind::Dir),
+    ("dup-off", "real", Kind::Dir),
+    ("dup-off/real", "x.jpg", Kind::File(PHOTO)),
+    ("dup-off", "link", Kind::Link("dup-off/real")),
     ("", "refuse", Kind::Dir),
     ("refuse", "free.jpg", Kind::File(PHOTO)),
     ("refuse", "taken.jpg", Kind::File(PHOTO)),
@@ -209,6 +260,17 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("down", "a.jpg", Kind::File(PHOTO)),
     ("", "down-to", Kind::Dir),
     ("down-to", "a.jpg", Kind::File(ELSE)),
+    ("", "dotless", Kind::Dir),
+    ("dotless", "a.jpg", Kind::File(PHOTO)),
+    ("", "dotless-to", Kind::Dir),
+    ("dotless-to", "a.jpg", Kind::File(ELSE)),
+    ("", "dotless-stuck", Kind::Dir),
+    ("dotless-stuck", "a.jpg", Kind::File(PHOTO)),
+    ("", "dotless-stuck-to", Kind::Dir),
+    ("dotless-stuck-to", "a.jpg", Kind::File(ELSE)),
+    ("", "dotless-dir", Kind::Dir),
+    ("dotless-dir", ".album.eyecansee-moving", Kind::Dir),
+    ("dotless-dir/.album.eyecansee-moving", "b.jpg", Kind::File(PHOTO)),
     ("", "caps", Kind::Dir),
     ("caps", "img_001.jpg", Kind::File(PHOTO)),
     ("caps", "photos", Kind::Dir),
@@ -228,9 +290,14 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("caps-stuck-back", "a.jpg", Kind::File(PHOTO)),
     ("", "caps-stuck-dir", Kind::Dir),
     ("caps-stuck-dir", "album", Kind::Dir),
+    ("", IN_REFUSED, Kind::Dir),
+    (IN_REFUSED, "a.jpg", Kind::File(ELSE)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
 ];
+
+/// The folder where a move from elsewhere and a file sent are refused (TFD).
+pub const IN_REFUSED: &str = "in-refused";
 
 /// The folders whose names are found with other capitals too (#433).
 const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd", "caps-ren", "caps-stuck", "caps-stuck-back", "caps-stuck-dir"];
@@ -373,20 +440,28 @@ impl Seen {
     }
 
     /// The lines of LIST for a folder; in `GO` as SFTPGo writes them; in `UNREAD` a link with a
-    /// date in another form.
+    /// date in another form; in `OFF` a link to a folder as a folder.
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
-        let (go, unread) = (dir == GO, dir == UNREAD);
-        let lines = self.children(&dir).into_iter().map(|(name, kind)| match kind {
-            Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
-            Kind::File(c) => format!("-rw-r--r--    1 me       users {:>11} Oct 30 09:10 {name}\r\n", c.len()),
-            Kind::Broken(size) => format!("-rw-r--r--    1 me       users {size:>11} Oct 30 09:10 {name}\r\n"),
-            Kind::Link(_) | Kind::FileLink(..) if go => format!("Lrwxrwxrwx 1 ftp ftp {:>12} Nov 21 08:25 {name}\r\n", link_size(kind)),
-            Kind::Link(to) if unread => format!("lrwxrwxrwx    1 me       users           1 2026-10-30 09:10 {name} -> /{to}\r\n"),
-            Kind::Link(to) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{to}\r\n"),
-            Kind::FileLink(d, n) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{d}/{n}\r\n"),
-        });
+        let dotless = DOTLESS.contains(&dir.as_str());
+        let lines = self.children(&dir).into_iter().filter(|(name, _)| !(dotless && name.starts_with('.'))).map(|(name, kind)| line(&dir, &name, kind));
         Some(lines.collect())
+    }
+
+    /// The answer to LIST `path`, as ProFTPD gives it (16/12, FTL): the last name read as a
+    /// pattern. The other items of its folder it finds come as items, with their paths ("/Foto 0"
+    /// for "/Foto [2024]"); then, if the name finds itself ("a*b"), its folder, under a line with
+    /// its path. A pattern that finds nothing else lists the folder of that name ("Solo [7]").
+    pub(super) fn list_answer(&self, path: &str) -> Option<String> {
+        let whole = path.trim_end_matches('/');
+        let (parent, name) = whole.rsplit_once('/').unwrap_or(("", whole));
+        let Some(dir) = self.folder(parent).filter(|_| glob::pattern(name)) else { return self.listing(path) };
+        let others: Vec<String> = self.children(&dir).into_iter().filter(|(n, _)| n != name && glob::finds(name, n)).map(|(n, k)| line(&dir, &format!("{parent}/{n}"), k)).collect();
+        if others.is_empty() {
+            return self.listing(path);
+        }
+        let own = glob::finds(name, name).then(|| self.listing(path)).flatten().map(|l| format!("\r\n{whole}:\r\n{l}"));
+        Some(others.concat() + &own.unwrap_or_default())
     }
 
     /// The lines of MLSD for a folder of `GO` or of `DIALECTS`; `None` elsewhere (no MLSD there).
@@ -416,6 +491,28 @@ impl Seen {
             Kind::FileLink(..) | Kind::Broken(_) => unreachable!("not in the folders of DIALECTS"),
         };
         self.children(dir).into_iter().map(|(name, kind)| line(kind, &name)).collect()
+    }
+
+    /// The answer to MLST `path` where it or its folder has MLSD (`has_mlst`): the facts of the item, its
+    /// `unique` that of where it really is (a link followed, as ProFTPD gives it). `None`: no
+    /// MLST there, or nothing at `path`.
+    pub(super) fn mlst(&self, path: &str) -> Option<String> {
+        let (dir, name) = self.split(path)?;
+        if !self.has_mlst(path) {
+            return None;
+        }
+        let unique = match self.folder(path) {
+            Some(real) => format!("d{real}"),
+            None => format!("f{}", real_path(&self.found(&dir, name)?.1)),
+        };
+        let unique: String = unique.bytes().map(|b| format!("{b:02x}")).collect();
+        Some(format!("250-Start of list for {path}\r\n modify=20261203100000;type=file;unique={unique}; {path}\r\n250 End of list"))
+    }
+
+    /// Whether `path`, or the folder holding it, has MLSD, and so MLST (`mlst`).
+    pub(super) fn has_mlst(&self, path: &str) -> bool {
+        let parent = path.trim_end_matches('/').rsplit_once('/').map_or("", |(d, _)| d);
+        self.mlsd(parent).is_some() || self.mlsd(path).is_some()
     }
 
     /// The size of a file that cannot be read (`Kind::Broken`).
@@ -488,6 +585,9 @@ impl Seen {
     fn fault(&self, from: &str, to: &str) -> Option<Fault> {
         let aside = |p: &str| p.ends_with(".eyecansee-moving");
         let folder = |p: &str| p.trim_start_matches('/').split('/').next().unwrap_or("").to_string();
+        if folder(to) == IN_REFUSED && folder(from) != IN_REFUSED {
+            return Some(Fault::Refused);
+        }
         if folder(to) == "caps-stuck" && from.contains(".eyecansee-rename-") && !to.ends_with("/a.jpg") {
             return Some(Fault::Refused);
         }
@@ -500,9 +600,11 @@ impl Seen {
             "hush-back" if aside(from) => (false, Fault::HungUp),
             "stuck" if aside(from) => (false, Fault::Refused),
             "down" if aside(to) => (false, Fault::Gone),
+            "dotless" if aside(to) => (false, Fault::HungUp),
+            "dotless-stuck" if aside(from) => (false, Fault::Refused),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 
@@ -532,6 +634,21 @@ impl Seen {
             moved.insert(new, original);
         }
         true
+    }
+}
+
+/// A line of LIST for the item `name` of the real folder `dir` (`Seen::listing`).
+fn line(dir: &str, name: &str, kind: &Kind) -> String {
+    let (go, unread, off) = (dir == GO, dir == UNREAD, OFF.contains(&dir));
+    match kind {
+        Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
+        Kind::Link(_) if off => format!("drwxr-xr-x    1 me       users          16 Oct 30 09:10 {name}\r\n"),
+        Kind::File(c) => format!("-rw-r--r--    1 me       users {:>11} Oct 30 09:10 {name}\r\n", c.len()),
+        Kind::Broken(size) => format!("-rw-r--r--    1 me       users {size:>11} Oct 30 09:10 {name}\r\n"),
+        Kind::Link(_) | Kind::FileLink(..) if go => format!("Lrwxrwxrwx 1 ftp ftp {:>12} Nov 21 08:25 {name}\r\n", link_size(kind)),
+        Kind::Link(to) if unread => format!("lrwxrwxrwx    1 me       users           1 2026-10-30 09:10 {name} -> /{to}\r\n"),
+        Kind::Link(to) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{to}\r\n"),
+        Kind::FileLink(d, n) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{d}/{n}\r\n"),
     }
 }
 

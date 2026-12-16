@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::{Clip, Planned, Progress, keep_thumbnail, through_pc};
 use crate::replaced::Renamed;
-use crate::source::{Deletion, Error, Store, name};
+use crate::source::{Deletion, Error, SAVING, Store, aside_name, name};
 use crate::thumbcache;
 
 /// Whether a move makes the item `e` of the plan as a rename (`renames`): on the same device,
@@ -26,8 +26,7 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
     let phone = matches!(to, Store::Mtp(_));
     // All the sizes first, so the total is right from the start (it grew file by file). A big
     // file to the phone's other storage is copied through this computer and then deleted
-    // (`through_pc`), decided here: a rename refused later would come after the item it replaces
-    // was deleted.
+    // (`through_pc`), decided here, before anything is renamed or put aside.
     let mut sizes = Vec::new();
     for e in &plan {
         let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { clip.op.size(&e.0).await.unwrap_or(0) } else { 0 };
@@ -73,21 +72,16 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
 /// cannot move is returned to be copied and deleted: the photo with its sidecars, or the sidecars
 /// alone once the photo moved. On FTP the item there was told apart from the original before
 /// (`originals::not_onto_itself`).
-pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str), (src, dest, mut exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
-    // Phones, servers and gvfs rename only onto a free name: what is there goes first.
-    let overwrites = |d: &str| to.local_file(d).is_none() || to.gvfs(d);
+pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str), (src, dest, exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
     // On this computer a rename replaces a file: one not seen as there, as one with other capitals
     // where they do not count, is never renamed over (#204).
     let unseen = |d: &str, there: bool| !there && to.local_file(d).is_some_and(|f| f.symlink_metadata().is_ok());
     if unseen(&dest, exists) || sides.iter().any(|(_, d, there)| unseen(d, *there)) {
         return Err(("error-exists", name(&dest).to_string()));
     }
-    if exists && overwrites(&dest) {
-        to.delete(&dest, Deletion::Permanent).await?;
-        exists = false;
-    }
     let thumb = (!src.ends_with('/')).then(|| thumbcache::stored(&clip.base, &src)).flatten();
-    match crate::replaced::renamed(&clip.op, &src, (to, to_dir, &dest), exists, p).await? {
+    let (renamed, exists) = renamed_over(clip, &src, (to, to_dir, &dest), exists, p).await?;
+    match renamed {
         Renamed::Moved => {}
         Renamed::Copy => return Ok(Some((src, dest, exists, sides))),
         // Left where it is, with its sidecars, and said at the end: nothing to copy.
@@ -97,12 +91,9 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
     gone.push(src.clone());
     p.arrived(&src, &dest);
     let mut left = Vec::new();
-    for (s, d, mut there) in sides {
-        if there && overwrites(&d) {
-            to.delete(&d, Deletion::Permanent).await?;
-            there = false;
-        }
-        match crate::replaced::renamed(&clip.op, &s, (to, to_dir, &d), there, p).await? {
+    for (s, d, there) in sides {
+        let (renamed, there) = renamed_over(clip, &s, (to, to_dir, &d), there, p).await?;
+        match renamed {
             Renamed::Moved => p.arrived(&s, &d),
             Renamed::Copy => left.push((s, d, there)),
             Renamed::Kept => {}
@@ -110,4 +101,50 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
     }
     // The photo moved already: its sidecars are copied alone, as files of no photo, after it.
     Ok((!left.is_empty()).then(|| (String::new(), String::new(), false, left)))
+}
+
+/// `src` renamed `dest` (`replaced::renamed`); `there`: an item is at `dest`. Phones, servers and
+/// gvfs rename only onto a free name: there the item steps aside under its hidden name
+/// (`source::aside_name`) and is deleted only once `src` has its name; a rename that fails gives
+/// it its name back (TFD, Piero, 16/12: it was deleted first, and lost when the rename failed).
+/// With whether an item is at `dest` now, for the copy of what the rename did not move.
+async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
+    if !there || (to.local_file(dest).is_some() && !to.gvfs(dest)) {
+        return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there));
+    }
+    // `Store::recover`, at a listing of the folder meanwhile, would give the item aside its name back.
+    SAVING.lock().unwrap().insert(dest.to_string());
+    let r = renamed_aside(clip, src, (to, to_dir, dest), p).await;
+    SAVING.lock().unwrap().remove(dest);
+    r
+}
+
+/// `renamed_over` with the item at `dest` put aside first.
+async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), p: &Progress) -> Result<(Renamed, bool), Error> {
+    let old = aside_name(dest);
+    match crate::replace::aside(to, dest, &old).await {
+        Ok(true) => {}
+        // Gone since it was seen: the name is free.
+        Ok(false) => return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), false, p).await?, false)),
+        // It stays as it is, and `src` is copied over it as over any file there
+        // (`replace::write_replacing`).
+        Err(e) => {
+            log!("move {src:?}: {dest:?} not put aside ({e:?}), copied over it");
+            return Ok((Renamed::Copy, true));
+        }
+    }
+    let r = crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), false, p).await;
+    if matches!(r, Ok(Renamed::Moved)) {
+        if let Err(e) = to.delete(&old, Deletion::Permanent).await {
+            log!("move {src:?}: the file replaced kept as {old:?}: {e:?}");
+        }
+        return Ok((Renamed::Moved, false));
+    }
+    // Not moved: back under its name, never over an item (`Store::rename`). If that fails it stays
+    // aside, and gets its name back at the next listing of its folder (`Store::recover`).
+    if let Err(e) = to.rename(&old, name(dest)).await {
+        log!("move {src:?}: {dest:?} left as {old:?}, its name not given back: {e:?}");
+        return Err(e);
+    }
+    r.map(|r| (r, true))
 }

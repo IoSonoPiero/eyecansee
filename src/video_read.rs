@@ -159,7 +159,7 @@ pub(crate) async fn video_meta(op: &Store, path: &str) -> Result<Option<crate::m
 pub(crate) async fn track_tags(op: &Store, path: &str) -> Vec<(String, String)> {
     let mut tags = Vec::new();
     let mut located = false;
-    if let Some(file) = op.local_file(path) {
+    if let Some(file) = op.local_to_read(path) {
         let found = tokio::task::spawn_blocking(move || {
             let info = crate::mpv::info(crate::mpv::Input::File(file.clone())).ok()?;
             let mut tags = Vec::new();
@@ -266,7 +266,7 @@ pub(crate) fn video_input_copied(rt: Handle, op: &Store, path: &str, size: u64) 
 }
 
 fn input(rt: Handle, op: &Store, path: &str, size: u64, play: bool) -> (crate::mpv::Input, Option<Arc<AtomicU64>>) {
-    match op.local_file(path) {
+    match op.local_to_read(path) {
         Some(file) => (crate::mpv::Input::File(file), None),
         None => {
             let mut reader = StoreReader::new(rt, op, path, size, whole_only(op));
@@ -1055,7 +1055,7 @@ mod tests {
     #[test]
     fn closing_during_a_whole_copy_stops_it_by_its_own_way() {
         let _copies = shared_copies();
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("eyecansee-closing-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1073,8 +1073,8 @@ mod tests {
         drop(held);
         let key = "closing-copy.mp4\u{0}1000";
         let in_flight = || IN_FLIGHT.lock().unwrap().iter().any(|(k, _)| k == key);
-        let t = Instant::now();
-        while in_flight() && t.elapsed() < Duration::from_secs(2) {
+        let wait = crate::test_wait::Wait::within(2);
+        while in_flight() && !wait.over() {
             std::thread::sleep(Duration::from_millis(10));
         }
         // Its turn come, the copy has seen the close.

@@ -4,7 +4,7 @@
 //! engine's card. The engine is in `pdf.rs` and `pdf_engine.rs`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use eframe::egui::{self, Key, Modifiers};
 
@@ -206,17 +206,22 @@ impl App {
 
     pub(crate) fn on_pdf(&mut self, ctx: &egui::Context, got: Got) {
         match got {
-            // Read again (another time in the viewer): its place is kept apart (`places`).
+            // Read again (another time in the viewer): its place is kept apart (`places`); what
+            // was looked for in it with Ctrl+F looked for again (D4).
             Got::Doc(path, doc) => {
+                self.pdf.find.read_again(&path, doc.pages);
                 self.pdf.docs.insert(path, Open::new(doc));
             }
             // Drawn with other layers than those chosen now (PDF38): not kept.
-            Got::Page { path, page, side, hidden, image } => {
-                if self.pdf.docs.get(&path).is_some_and(|o| o.hidden() == hidden) {
+            Got::Page { path, from, page, side, hidden, image } => {
+                if self.pdf_from(&path, &from).is_some_and(|o| o.hidden() == hidden) {
                     self.pdf_page_arrived(ctx, &path, page as usize, side, image);
                 }
             }
-            Got::Layers { path, known } => {
+            Got::Layers { path, from, known } => {
+                if self.pdf_from(&path, &from).is_none() {
+                    return;
+                }
                 let known = known.unwrap_or_else(|e| {
                     log!("pdf: the layers of {path:?} not read: {e}");
                     if e.starts_with("pdf-error-timeout\u{1}") {
@@ -237,13 +242,23 @@ impl App {
                     }
                 }
             }
-            Got::Thumb { path, page, hidden, image } => {
-                if self.pdf.docs.get(&path).is_some_and(|o| o.hidden() == hidden) {
+            Got::Thumb { path, from, page, hidden, image } => {
+                if self.pdf_from(&path, &from).is_some_and(|o| o.hidden() == hidden) {
                     self.pdf_thumb_arrived(ctx, &path, page as usize, image);
                 }
             }
-            Got::Text { path, ask, answer } => self.pdf_text_arrived(&path, &ask, answer),
+            Got::Text { path, from, ask, answer } => {
+                if self.pdf_from(&path, &from).is_some() {
+                    self.pdf_text_arrived(&path, &ask, answer);
+                }
+            }
         }
+    }
+
+    /// The PDF open at `path`, when it is the one `from` which an answer of the engine comes (D3,
+    /// 16/12): not one read again since, whose pages may be others.
+    fn pdf_from(&self, path: &str, from: &Weak<Doc>) -> Option<&Open> {
+        self.pdf.docs.get(path).filter(|o| std::ptr::eq(Arc::as_ptr(&o.doc), from.as_ptr()))
     }
 
     /// The answer about the text of the PDF at `path` (#425): the characters of a page kept, an
@@ -735,5 +750,57 @@ mod tests {
         let b = h.app.files()[1].path.clone();
         h.until(|app| app.pdf.docs.get(&b).is_some_and(|o| o.text.old_engine), "an engine without text");
         assert!(h.app.pdf.docs[&b].text.pages.is_empty());
+    }
+
+    /// D3 (16/12): the PDF read again while the viewer was asking for its pages (F5 on a PDF of a
+    /// phone or a server that changed): a page, a strip's thumbnail, its layers or an answer about
+    /// its text asked of the PDF as it was, come after, are left out; the page is asked again. Those
+    /// of the PDF read again are kept.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn what_comes_from_the_pdf_before_it_was_read_again_is_left_out() {
+        if own_folder_with("pdf_view::tests::what_comes_from_the_pdf_before_it_was_read_again_is_left_out", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        use crate::pdf::Got;
+        use std::sync::Arc;
+        let dir = folder("pdf-d3", &[]);
+        std::fs::write(dir.join("b.pdf"), fake::file(3, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(0);
+        let b = h.app.files()[0].path.clone();
+        h.until(|a| a.pdf.docs.contains_key(&b), "the PDF shown");
+        let before = h.app.pdf.docs[&b].doc.clone();
+        let again = Arc::new(crate::pdf::Doc { file: before.file.clone(), pages: before.pages, sizes: before.sizes.clone(), guessed: before.guessed.clone(), print: before.print });
+        let ctx = h.ctx.clone();
+        h.app.on_pdf(&ctx, Got::Doc(b.clone(), again.clone()));
+        let red = || egui::ColorImage::new([4, 4], vec![egui::Color32::RED; 16]);
+        let answers = |from: &Arc<crate::pdf::Doc>| {
+            let from = Arc::downgrade(from);
+            let (path, chars) = (b.clone(), crate::pdf_text::TextAsk::Chars(2));
+            [
+                Got::Page { path: path.clone(), from: from.clone(), page: 2, side: 800, hidden: None, image: Ok(crate::mipmap::Halved::of(red())) },
+                Got::Thumb { path: path.clone(), from: from.clone(), page: 2, hidden: None, image: Ok(red()) },
+                Got::Layers { path: path.clone(), from: from.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) },
+                // An engine before 1.2: the text of the PDF stopped for good, were it taken.
+                Got::Text { path, from, ask: chars, answer: Ok(crate::pdf_text::TextAnswer::Chars(None)) },
+            ]
+        };
+        for got in answers(&before) {
+            h.app.on_pdf(&ctx, got);
+        }
+        let open = &h.app.pdf.docs[&b];
+        assert!(open.pages.get(&2).is_none_or(|d| d.picture.is_none() && !d.is_asked()), "the page of the PDF before kept, or not asked again");
+        assert!(!open.strip.thumbs.get(&2).is_some_and(|t| t.picture.is_some()), "the thumbnail of the PDF before kept");
+        assert!(open.layers.is_none(), "the layers of the PDF before kept");
+        assert!(!open.text.old_engine, "the answer about the text of the PDF before taken");
+        // Those of the PDF as read now: kept.
+        for got in answers(&again) {
+            h.app.on_pdf(&ctx, got);
+        }
+        let open = &h.app.pdf.docs[&b];
+        assert!(open.pages.get(&2).is_some_and(|d| d.picture.is_some()), "the page");
+        assert!(open.strip.thumbs.get(&2).is_some_and(|t| t.picture.is_some()), "the thumbnail");
+        assert!(open.layers.is_some() && open.text.old_engine, "the layers and the text");
     }
 }

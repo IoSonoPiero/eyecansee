@@ -128,6 +128,9 @@ impl Default for Input {
 /// picture afterwards, where it is drawn (`shown`).
 pub fn step(view: View, input: Input, turned: [f32; 2], per: f32, b: Bounds) -> View {
     let Input { wheel, pinch, ask, .. } = input;
+    // The largest zoom lowered in the Options: the zoom comes down to it at once, and the steps
+    // go on from there (audit 16/12, D11; it stayed above, drawn so, until the wheel or a key).
+    let view = View { zoom: view.zoom.map(|z| z.min(b.max)), ..view };
     let fit = b.fit;
     let scale = view.zoom.unwrap_or(fit).clamp(b.low, b.max);
     let middle = turned.map(|side| side / 2.0);
@@ -512,6 +515,32 @@ mod tests {
         assert!(near(below.zoom.unwrap(), 0.25 / 1.5) && below.pan == middle.pan, "{below:?}");
         // Nothing asked: nothing changes.
         assert_eq!(step(zoomed, Input::default(), turned, 1.0, b), zoomed);
+    }
+
+    /// The largest zoom lowered in the Options with a picture at 800%: the zoom comes down to it
+    /// at once, and the wheel and the keys go on from there (audit 16/12, D11). Until then it
+    /// stayed at 800%, + did nothing and − jumped to about 133%.
+    #[test]
+    fn a_largest_zoom_lowered_brings_the_zoom_down_to_it() {
+        let (turned, _) = photo();
+        let b = view_bounds([1000.0, 1000.0], turned, 1.0, 200, false);
+        let pan = [1000.0, 700.0];
+        let above = View { zoom: Some(8.0), pan };
+        let now = step(above, Input::default(), turned, 1.0, b);
+        assert_eq!(now, View { zoom: Some(2.0), pan }, "nothing asked");
+        // Up stays at the largest; down goes on from it.
+        assert_eq!(step(above, Input { zoom_in: true, ..Input::default() }, turned, 1.0, b), now);
+        assert_eq!(step(above, Input { wheel: 1.0, pointer: Some([200.0, -100.0]), ..Input::default() }, turned, 1.0, b), now);
+        let minus = step(above, Input { zoom_out: true, ..Input::default() }, turned, 1.0, b);
+        assert!(near(minus.zoom.unwrap(), 2.0 / 1.5) && minus.pan == pan, "{minus:?}");
+        let wheel = step(above, Input { wheel: -1.0, ..Input::default() }, turned, 1.0, b);
+        assert!(near(wheel.zoom.unwrap(), 2.0 / 1.3), "{wheel:?}");
+        // The largest at fitted (never below it): fitted.
+        let at_fit = Bounds { max: b.fit, ..b };
+        assert_eq!(step(above, Input::default(), turned, 1.0, at_fit), View { zoom: None, pan: [2000.0, 1500.0] });
+        // Only the largest: a zoom left under the smallest (a window made larger) stays as it is.
+        let under = View { zoom: Some(b.low / 2.0), pan };
+        assert_eq!(step(under, Input::default(), turned, 1.0, b), under);
     }
 
     #[test]

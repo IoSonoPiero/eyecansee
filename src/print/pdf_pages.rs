@@ -65,11 +65,12 @@ pub(crate) fn counted(file: OnDisk) -> Result<Arc<Doc>, String> {
     Ok(Arc::new(Doc { file: Arc::new(file), pages, sizes, guessed, print }))
 }
 
-/// What a PDF gives the print: its pages, one sheet not read, or nothing when the engine does not
-/// start here, when its owner forbids printing and the rule is kept (`respect`, Options > PDF), or
-/// when it asks a password.
+/// What a PDF gives the print: its pages, one sheet not read, or nothing when it has no pages, when
+/// the engine does not start here, when its owner forbids printing and the rule is kept (`respect`,
+/// Options > PDF), or when it asks a password.
 pub(crate) fn sheets(doc: &Result<Arc<Doc>, String>, respect: bool) -> Counted {
     match doc {
+        Ok(doc) if doc.pages == 0 => Counted::Empty,
         Ok(doc) if respect && !doc.print => Counted::Denied,
         Ok(doc) => Counted::Pages(doc.pages),
         Err(e) if crate::pdf::is_unsafe(e) => Counted::NoEngine,

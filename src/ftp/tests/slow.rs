@@ -82,3 +82,23 @@ fn a_folder_whose_listing_sends_nothing_is_given_up() {
     let (waited, h) = entered("mute-list/");
     assert!(!waited && !h.app.base.starts_with("ftp://") && h.app.error.is_some(), "not given up: {}{} {:?}", h.app.base, h.app.dir, h.app.error);
 }
+
+/// 16/12 D2: what an upload sends on its data connection is told (`place_watch::arrived`), as what
+/// a download receives: while a paste goes up, the place answers (`place_watch::writing`).
+#[test]
+fn an_upload_tells_what_it_sent() {
+    let (target, seen) = fake::start();
+    let server = crate::ftp::Server::shared(target);
+    let data = vec![7u8; 300_000];
+    let (r, told) = rt().block_on(async {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        for piece in data.chunks(100_000) {
+            tx.send(Ok(bytes::Bytes::copy_from_slice(piece))).await.unwrap();
+        }
+        drop(tx);
+        crate::place_watch::tests::counted(server.write_chunks("loop/up.jpg", rx, false)).await
+    });
+    assert_eq!(r, Ok(()));
+    assert_eq!(told, data.len() as u64, "what went up not told");
+    assert!(seen.stored.lock().unwrap().values().any(|d| *d == data), "the file not there whole");
+}

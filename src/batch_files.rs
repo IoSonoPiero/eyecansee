@@ -117,6 +117,12 @@ async fn download_pieces(op: &Store, path: &str, file: &std::path::Path, cancell
 /// read (a few MB ahead of what the server has). Cancelled, it stops at the next MB and the
 /// destination deletes what it had (`write_chunks` does on an error).
 pub(crate) async fn upload(out: &Store, to: &str, file: &std::path::Path, cancelled: impl Fn() -> bool + Send + 'static, progress: impl Fn(f32) + Send + 'static) -> std::io::Result<()> {
+    upload_as(out, to, file, false, cancelled, progress).await
+}
+
+/// `upload`; `new`: under a name seen free, so an item that took it since is never replaced
+/// (`Store::write_chunks_as`): an error of the kind `AlreadyExists` (D17).
+pub(crate) async fn upload_as(out: &Store, to: &str, file: &std::path::Path, new: bool, cancelled: impl Fn() -> bool + Send + 'static, progress: impl Fn(f32) + Send + 'static) -> std::io::Result<()> {
     use std::io::Read;
     let size = std::fs::metadata(file)?.len();
     let mut f = std::fs::File::open(file)?;
@@ -145,7 +151,10 @@ pub(crate) async fn upload(out: &Store, to: &str, file: &std::path::Path, cancel
             progress(sent as f32 / size.max(1) as f32);
         }
     });
-    let r = out.write_chunks(to, size, rx).await.map_err(|(_, d)| std::io::Error::other(d));
+    let r = out.write_chunks_as(to, size, rx, new, None).await.map_err(|(id, d)| match id {
+        "error-exists" => std::io::Error::new(std::io::ErrorKind::AlreadyExists, d),
+        _ => std::io::Error::other(d),
+    });
     let _ = reader.await;
     r
 }

@@ -689,4 +689,66 @@ mod tests {
         assert_eq!(std::fs::read_dir(&c.dir).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>(), [INDEX], "files left");
         let _ = std::fs::remove_dir_all(&c.dir);
     }
+
+    /// NV (doubts of 16/12, other 7; 16/12 OC2): `keep` and `reuse` write, read and sum a file whole,
+    /// and the viewer's read called them on the program's runtime, which has one worker for each
+    /// processor (`Runtime::new`). On a PC with two processors, two files of 200 MB (the picture
+    /// and a neighbour, from a phone or a server) held both workers: a task that ticks every
+    /// millisecond on the same runtime was 100-230 ms late on IronManL with `taskset -c 0,1`
+    /// (`notes/rapporti/giorno-2026-12-16/provelinux.md`). Here the runtime has two workers, as
+    /// such a PC, and the files are read as the viewer does, kept the first time and from their
+    /// copy the second: the ticker is at most 50 ms late. Ignored: 1 GB of memory and timing.
+    /// `TMPDIR=<a folder on disk> cargo test --release open_copy_leaves_the_runtime_free -- --ignored --nocapture`
+    #[test]
+    #[ignore = "1 GB of memory and timing: run by hand (16/12 OC2)"]
+    fn open_copy_leaves_the_runtime_free() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let mut worst = 0;
+        let size = 200 << 20;
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let files: Vec<File> = (0..2u8)
+            .map(|n| {
+                let path = format!("dcim/big-oc2-{n}.jpg");
+                rt.block_on(dal.write(&path, vec![n; size])).unwrap();
+                listed(&path, size, "2026-11-30T10:00:00Z")
+            })
+            .collect();
+        let op = Store::Dal(dal);
+        for round in ["first, kept", "again, from the copy"] {
+            for together in [1, 2] {
+                let (stop, late) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicU64::new(0)));
+                let ticker = {
+                    let (stop, late) = (stop.clone(), late.clone());
+                    rt.spawn(async move {
+                        while !stop.load(Ordering::Relaxed) {
+                            let t = std::time::Instant::now();
+                            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                            late.fetch_max(t.elapsed().as_micros() as u64, Ordering::Relaxed);
+                        }
+                    })
+                };
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                late.store(0, Ordering::Relaxed);
+                let t = std::time::Instant::now();
+                let jobs: Vec<_> = files[..together]
+                    .iter()
+                    .map(|f| {
+                        let (op, f) = (op.clone(), f.clone());
+                        rt.spawn(async move { view(&op, &f.path, Some(&f), Use::View, true).await.map(|b| b.len()).ok() })
+                    })
+                    .collect();
+                for j in jobs {
+                    assert_eq!(rt.block_on(j).unwrap(), Some(size), "{round}: not read");
+                }
+                let all = t.elapsed();
+                stop.store(true, Ordering::Relaxed);
+                rt.block_on(ticker).unwrap();
+                let late = late.load(Ordering::Relaxed) / 1000;
+                println!("{round} x{together}: {all:.2?}; the 1 ms ticker at most {late} ms late");
+                worst = worst.max(late);
+            }
+        }
+        assert!(worst <= 50, "a task of the runtime waited {worst} ms while files were kept or reused");
+    }
 }

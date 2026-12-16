@@ -147,20 +147,26 @@ pub fn start(address: &str) -> Start {
     }
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| token_ok(t));
     log!("single instance: activation token {}", if token.is_some() { "given" } else { "not given" });
+    start_in(route::dir().as_deref(), &socket(), address, token.as_deref(), TIMES)
+}
+
+/// `start` with the list of the windows in `dir` (none: no list) and the first window's name `socket`.
+fn start_in(dir: Option<&std::path::Path>, socket: &str, address: &str, token: Option<&str>, times: Times) -> Start {
     // To the window used last that is not editing (#130); an address with a line end travels to
     // none (`start_within`).
-    if !address.contains(['\n', '\r']) {
-        match route::route(&socket(), address, token.as_deref()) {
+    if let Some(dir) = dir.filter(|_| !address.contains(['\n', '\r'])) {
+        match route::route_in(dir, socket, address, token, times) {
             route::Routed::Taken => return Start::HandedOver,
-            route::Routed::AllEditing => return Start::NextTo,
+            route::Routed::AllEditing | route::Routed::FirstStuck => return Start::NextTo,
             route::Routed::Nobody => {}
         }
     }
-    start_on(&socket(), address, token.as_deref())
+    start_within(socket, address, token, times)
 }
 
 /// `start` on `socket`. Two starts at once both find nobody: one makes the name, the other finds
 /// it taken and hands its address over to it (audit 1.10).
+#[cfg(test)]
 fn start_on(socket: &str, address: &str, token: Option<&str>) -> Start {
     start_within(socket, address, token, TIMES)
 }
@@ -707,7 +713,7 @@ impl App {
     /// The listening started in `main`, taken by the window, and its own name (#130; not with
     /// `EYECANSEE_MULTI` nor for a screenshot, which keep to themselves).
     pub(crate) fn with_single(mut self, ctx: &Context, inbox: Option<Inbox>) -> Self {
-        let own = (!multi() && std::env::var_os("EYECANSEE_SCREENSHOT").is_none()).then(|| route::join(&socket())).flatten();
+        let own = (!multi() && std::env::var_os("EYECANSEE_SCREENSHOT").is_none()).then(|| route::join(&socket(), inbox.is_some())).flatten();
         self.single = Listening { first: inbox, own };
         for inbox in self.single.inboxes() {
             let _ = inbox.shared.ctx.set(ctx.clone());
@@ -749,22 +755,31 @@ mod tests {
     use interprocess::local_socket::{Stream, prelude::*};
 
     use super::{Handover, Inbox, Start};
+    use crate::test_wait::Wait;
 
     /// A name of the test's own, never the user's copy (`socket`).
     fn test_socket(tag: &str) -> String {
         format!("eyecansee-test-{}-{tag}.sock", std::process::id())
     }
 
-    /// The addresses handed over, once `n` have arrived; 10 s at most.
+    /// A folder of the list of the windows of the test's own.
+    fn test_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("eyecansee-single-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The addresses handed over, once `n` have arrived, within `Wait`'s limit.
     fn arrived(inbox: &Inbox, n: usize) -> Vec<String> {
         arrived_with_tokens(inbox, n).into_iter().map(|(address, _)| address).collect()
     }
 
     /// `arrived`, with the token of each.
     fn arrived_with_tokens(inbox: &Inbox, n: usize) -> Vec<(String, Option<String>)> {
-        let start = Instant::now();
+        let wait = Wait::new();
         let mut all = Vec::new();
-        while all.len() < n && start.elapsed() < Duration::from_secs(10) {
+        while all.len() < n && !wait.over() {
             all.extend(inbox.take(false));
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -850,13 +865,42 @@ mod tests {
     #[test]
     fn a_copy_that_does_not_answer_is_not_handed_over() {
         let socket = test_socket("mute");
+        let dir = test_dir("mute");
+        // The first window: on the first window's name and on its own, in the list.
         let inbox = super::listen_on(&socket).unwrap();
+        let own = super::route::join_in(&dir, &socket, "00000000000000a1", true, super::TIMES).unwrap();
         // Its window ran once, then got stuck: no more `wait` (D9).
         assert!(inbox.take(false).is_empty());
+        assert!(own.inbox.as_ref().unwrap().take(false).is_empty());
         let start = Instant::now();
-        assert_ne!(super::hand_over_to(&socket, "/x"), Handover::Done);
-        assert!(matches!(super::start_on(&socket, "/x", None), Start::NextTo));
-        assert!(start.elapsed() < Duration::from_secs(9), "{:?}", start.elapsed());
+        assert!(matches!(super::start_in(Some(&dir), &socket, "/x", None, super::TIMES), Start::NextTo));
+        // D12 (16/12): asked once, not on its own name and then on the first window's name. Each
+        // asking waits `TIMES.answer` less `MARGIN`, 2.5 s; twice was 5 s.
+        assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+        drop((own, inbox));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// D12: the file of a first window closed by force, left in the list, does not make a stuck
+    /// window that is not the first count as the first: the copy now on the first window's name
+    /// (here one of 0.78.0, not in the list) takes the address.
+    #[test]
+    fn a_first_window_closed_by_force_is_not_taken_for_a_stuck_one() {
+        let socket = test_socket("first-gone");
+        let dir = test_dir("first-gone");
+        // Gone without leaving the list: it listens on nothing.
+        std::fs::write(dir.join("00000000000000b1"), b"first").unwrap();
+        let stuck = super::route::join_in(&dir, &socket, "00000000000000b2", false, super::TIMES).unwrap();
+        assert!(stuck.inbox.as_ref().unwrap().take(false).is_empty());
+        let copy = super::listen_on(&socket).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (d, s) = (dir.clone(), socket.clone());
+        std::thread::spawn(move || tx.send(matches!(super::start_in(Some(&d), &s, "/y", None, super::TIMES), Start::HandedOver)));
+        assert_eq!(arrived(&copy, 1), ["/y"]);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(true));
+        assert!(!dir.join("00000000000000b1").exists(), "a window gone left in the list");
+        drop((stuck, copy));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// #192: a name nobody accepts on: the new start waited with no limit (Windows), or handed
@@ -890,13 +934,13 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let s = socket.clone();
         std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/a\nb.png", None), Start::NextTo)));
-        let (mut got, since) = (Vec::new(), Instant::now());
+        let (mut got, wait) = (Vec::new(), Wait::within(15));
         let next_to = loop {
             got.extend(inbox.take(false));
             if let Ok(next_to) = rx.try_recv() {
                 break Some(next_to);
             }
-            if since.elapsed() > Duration::from_secs(15) {
+            if wait.over() {
                 break None;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -924,22 +968,22 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let s = socket.clone();
         std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/edited-elsewhere.png", None), Start::NextTo)));
-        let (mut got, since) = (Vec::new(), Instant::now());
+        let (mut got, wait) = (Vec::new(), Wait::within(15));
         let next_to = loop {
             got.extend(inbox.take(true));
             if let Ok(next_to) = rx.try_recv() {
                 break Some(next_to);
             }
-            if since.elapsed() > Duration::from_secs(15) {
+            if wait.over() {
                 break None;
             }
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!((next_to, got), (Some(true), vec![]));
         let forward = handing(&socket, "");
-        let start = Instant::now();
+        let wait = Wait::new();
         let mut taken = Vec::new();
-        while taken.is_empty() && start.elapsed() < Duration::from_secs(10) {
+        while taken.is_empty() && !wait.over() {
             taken.extend(inbox.take(true));
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1099,8 +1143,8 @@ mod tests {
         let inbox = super::listen_on(&socket).unwrap();
         let s = socket.clone();
         let start = std::thread::spawn(move || super::start_on(&s, "/c", None));
-        let at = Instant::now();
-        while inbox.shared.busy.load(std::sync::atomic::Ordering::SeqCst) == 0 && at.elapsed() < Duration::from_secs(10) {
+        let wait = Wait::new();
+        while inbox.shared.busy.load(std::sync::atomic::Ordering::SeqCst) == 0 && !wait.over() {
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(inbox);
@@ -1127,9 +1171,9 @@ mod tests {
         let (tx, handed) = std::sync::mpsc::channel();
         let (s, t) = (socket.clone(), target.clone());
         std::thread::spawn(move || tx.send(super::hand_over_within(&s, &t, Some("token-1"), super::TIMES)));
-        let start = Instant::now();
+        let wait = Wait::new();
         let mut answer = None;
-        while answer.is_none() && start.elapsed() < Duration::from_secs(10) {
+        while answer.is_none() && !wait.over() {
             eframe::App::logic(&mut h.app, &h.ctx.clone(), &mut eframe::Frame::_new_kittest());
             h.frame(Vec::new());
             answer = handed.try_recv().ok();

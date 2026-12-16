@@ -8,6 +8,11 @@ use crate::audit_family_1::{Harness, folder, own_folder_with};
 use crate::i18n::I18n;
 use crate::pdf::fake;
 
+/// The PDF at `b` as the viewer has it now: what the engine's answers about it come from (D3).
+fn from(h: &Harness, b: &str) -> std::sync::Weak<crate::pdf::Doc> {
+    std::sync::Arc::downgrade(&h.app.pdf.docs[b].doc)
+}
+
 /// The viewer on `b.pdf` with these bytes.
 fn open(name: &str, bytes: Vec<u8>) -> (Harness, String) {
     let dir = folder(name, &["a.png", "c.png"]);
@@ -69,24 +74,24 @@ fn the_layers_of_a_pdf() {
     let ctx = h.ctx.clone();
     h.app.pdf.docs.get_mut(&b).unwrap().strip.thumbs.clear();
     let image = Ok(eframe::egui::ColorImage::new([2, 2], vec![eframe::egui::Color32::RED; 4]));
-    h.app.on_pdf(&ctx, crate::pdf::Got::Thumb { path: b.clone(), page: 0, hidden: None, image });
+    h.app.on_pdf(&ctx, crate::pdf::Got::Thumb { path: b.clone(), from: from(&h, &b), page: 0, hidden: None, image });
     assert!(!h.app.pdf.docs[&b].strip.thumbs.contains_key(&0), "a thumbnail with the file's layers kept");
     // Read again (the PDF shown another time): as chosen.
     let known = Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample())));
-    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known });
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), from: from(&h, &b), known });
     assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]), "the choice forgotten");
     // V15.1 (audit 15/12): another file put in its place, as many layers with other names: its
     // own layers, not the names and the choice of the one before; nor the choice on another
     // server or phone with a PDF at the same path.
     let mut other = crate::pdf_layers::sample();
     other.rows[0].name = "Another file's layer".into();
-    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(other.clone()))) });
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), from: from(&h, &b), known: Ok(Some(crate::pdf_layers::Known::Some(other.clone()))) });
     assert_eq!(h.app.pdf.docs[&b].layers, Some(crate::pdf_layers::Known::Some(other)), "the layers of the file before");
     let here = std::mem::replace(&mut h.app.base, "sftp://made-up-server".into());
-    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), from: from(&h, &b), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
     assert_eq!(h.app.pdf.docs[&b].layers, Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample())), "the choice made in another place");
     h.app.base = here;
-    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), from: from(&h, &b), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
     assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]), "the choice forgotten after another file");
 
     // Ctrl+L closes it, and opens it again.
@@ -126,7 +131,7 @@ fn layers_past_their_time_not_asked_again() {
     h.until(|a| a.pdf_layers().is_some(), "the layers read");
     // The engine past its time on them (made up: the stand-in answers at once).
     let ctx = h.ctx.clone();
-    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Err("pdf-error-timeout\u{1}20".into()) });
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), from: from(&h, &b), known: Err("pdf-error-timeout\u{1}20".into()) });
     assert!(h.app.pdf_layers().is_none());
     // The PDF read again (shown another time): its layers not asked.
     h.app.pdf.docs.get_mut(&b).unwrap().layers_asked = false;
@@ -140,7 +145,7 @@ fn layers_past_their_time_not_asked_again() {
     let (mut h, b) = open("pdf-layers-error", fake::with_layers(fake::file(2, None), false));
     h.until(|a| a.pdf_layers().is_some(), "the layers read");
     let ctx = h.ctx.clone();
-    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Err("pdf-error-read\u{1}made up".into()) });
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), from: from(&h, &b), known: Err("pdf-error-read\u{1}made up".into()) });
     h.app.pdf.docs.get_mut(&b).unwrap().layers_asked = false;
     h.until(|a| a.pdf_layers().is_some(), "the layers asked again after another error");
 }

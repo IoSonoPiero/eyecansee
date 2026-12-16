@@ -160,7 +160,14 @@ async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway):
     let too_large = |bytes: &[u8], size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram);
     // Opened before and not changed since: from its copy on this computer, without asking the
     // phone or the server anything (#357); the memory minded as for a file read from there.
-    if let Some(bytes) = listed.and_then(|f| crate::open_copy::reuse(op, f)) {
+    let reused = match listed {
+        Some(f) => {
+            let (op, f) = (op.clone(), f.clone());
+            off_the_runtime(move || crate::open_copy::reuse(&op, &f)).await.flatten()
+        }
+        None => None,
+    };
+    if let Some(bytes) = reused {
         return match if whole { None } else { too_large(&bytes, bytes.len() as u64) } {
             Some(need) => Err(NotRead::TooLarge(need)),
             None => Ok(bytes),
@@ -168,10 +175,26 @@ async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway):
     }
     let r = if whole { op.read(path).await.map_err(NotRead::Failed) } else { read_within(op, path, listed.map(|f| f.size), once, too_large).await };
     // Kept on this computer, for the saves and to be opened again (`open_copy`).
-    if let Ok(bytes) = &r {
-        crate::open_copy::keep(op, path, bytes, listed);
+    let bytes = r?;
+    let (op, path, listed) = (op.clone(), path.to_string(), listed.cloned());
+    off_the_runtime(move || {
+        crate::open_copy::keep(&op, &path, &bytes, listed.as_ref());
+        bytes
+    })
+    .await
+    .ok_or_else(|| NotRead::Failed(("error-detail", "stopped while keeping its copy".into())))
+}
+
+/// `f` on a thread for blocking work, not on a worker of the runtime: `open_copy` writes, reads
+/// and sums a file whole, about 0.2 s for 200 MB, which held a worker, so that on a PC with two
+/// processors the other reads waited (16/12 OC2). `None` when the runtime is closing; a panic
+/// goes on as it would have here.
+async fn off_the_runtime<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(t) => Some(t),
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(_) => None,
     }
-    r
 }
 
 /// The pictures opened anyway since EyeCanSee started (Piero, 21/11/2026): the base of their
@@ -235,6 +258,116 @@ pub fn need_of(e: &str) -> Option<u64> {
 pub fn gigabytes(i18n: &crate::i18n::I18n, bytes: u64) -> String {
     let n = format!("{:.1}", bytes as f64 / f64::from(1u32 << 30)).replace('.', &i18n.t("decimal-separator"));
     format!("{n}{}{}", crate::human::NBSP, i18n.t("unit-gb"))
+}
+
+/// Bytes of the pictures of all the drawings the viewer holds together, the one shown and those
+/// near it (M15.1B, Piero 16/12/2026: 256 MiB for all of them, as `cad_image::MAX_BYTES` for one
+/// file). Before, each drawing held up to its own 256 MiB, and the viewer holds up to seven.
+pub const DRAWINGS: usize = 256 << 20;
+
+/// The error of a drawing near the one shown not prepared in advance: its pictures do not fit in
+/// `DRAWINGS` with those of the drawings held. Read when it is shown (`App::prefetch_full`).
+pub(crate) const NOT_AHEAD: &str = "viewer: drawing not prepared in advance, its pictures over the memory of the drawings held";
+
+/// Whether `e` is the error of a drawing `NOT_AHEAD`.
+pub fn not_ahead(e: &str) -> bool {
+    e == NOT_AHEAD
+}
+
+/// The bytes of the pictures of the drawings the viewer holds: each charged when read
+/// (`charge`), given back when the drawing is let go.
+#[derive(Debug)]
+pub struct Drawings {
+    cap: usize,
+    used: std::sync::Mutex<usize>,
+}
+
+/// The pictures of a drawing charged in `Drawings`, given back when dropped, with the drawing.
+#[derive(Debug)]
+pub struct Charge {
+    of: std::sync::Arc<Drawings>,
+    pub(crate) bytes: usize,
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        *self.of.used.lock().unwrap() -= self.bytes;
+    }
+}
+
+impl Drawings {
+    pub fn new(cap: usize) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Drawings { cap, used: Default::default() })
+    }
+
+    /// The bytes charged now.
+    pub fn used(&self) -> usize {
+        *self.used.lock().unwrap()
+    }
+
+    /// `bytes` of pictures of a drawing: always for the one shown, which is read as before; for
+    /// one prepared in advance (`ahead`) only within `cap`, else `None`.
+    fn charge(self: &std::sync::Arc<Self>, bytes: usize, ahead: bool) -> Option<Charge> {
+        let mut used = self.used.lock().unwrap();
+        if ahead && bytes > 0 && used.saturating_add(bytes) > self.cap {
+            return None;
+        }
+        *used += bytes;
+        Some(Charge { of: self.clone(), bytes })
+    }
+}
+
+/// The pictures of the viewer's drawings, `DRAWINGS` at most for those prepared in advance.
+pub fn drawings() -> &'static std::sync::Arc<Drawings> {
+    static HELD: std::sync::LazyLock<std::sync::Arc<Drawings>> = std::sync::LazyLock::new(|| Drawings::new(DRAWINGS));
+    &HELD
+}
+
+/// The bytes of the different pictures of `d`, its model and its sheets (PNG in base64).
+pub fn picture_bytes(d: &crate::cad::Drawing) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |d: &crate::cad::Drawing| {
+        for i in &d.items {
+            if let crate::cad::Item::Image { png, .. } = i {
+                seen.insert((png.as_ptr(), png.len()));
+            }
+        }
+    };
+    add(d);
+    for (_, s) in &d.sheets {
+        add(s);
+    }
+    seen.iter().map(|(_, len)| len).sum()
+}
+
+/// The drawing read for the viewer as `wanted`, with its pictures charged in `held`: one near the
+/// one shown, prepared in advance, whose pictures do not fit is let go (`NOT_AHEAD`).
+pub fn charged(mut d: crate::cad::Drawing, path: &str, wanted: Wanted, held: &std::sync::Arc<Drawings>) -> Result<crate::cad::Drawing, String> {
+    let bytes = picture_bytes(&d);
+    let Some(charge) = held.charge(bytes, wanted == Wanted::Ahead) else {
+        log!("{path}: not prepared in advance, {} MiB of pictures over the {} MiB of the drawings held", bytes >> 20, held.used() >> 20);
+        return Err(NOT_AHEAD.into());
+    };
+    d.memory = Some(std::sync::Arc::new(charge));
+    Ok(d)
+}
+
+/// The drawings to let go, of those the viewer holds, `(index, bytes of pictures)` from the
+/// nearest (the one shown first) to the farthest: the farthest ones until the others are within
+/// `cap`, never the one shown.
+pub fn farther_let_go(held: &[(usize, usize)], cap: usize) -> Vec<usize> {
+    let mut total: usize = held.iter().map(|(_, b)| b).sum();
+    let mut gone = Vec::new();
+    for &(i, bytes) in held.iter().skip(1).rev() {
+        if total <= cap {
+            break;
+        }
+        if bytes > 0 {
+            total -= bytes;
+            gone.push(i);
+        }
+    }
+    gone
 }
 
 impl App {
@@ -625,6 +758,27 @@ mod tests {
         assert!(opens(base, "a.tif", Wanted::Shown), "remembered");
         assert!(!opens(base, "a.tif", Wanted::Ahead), "not as a neighbour");
         assert_eq!((Wanted::of(true), Wanted::of(false)), (Wanted::Shown, Wanted::Ahead));
+    }
+
+    /// M15.1B: of the drawings the viewer holds, the farthest are let go until the pictures of
+    /// the others fit, never the one shown (first), even alone over the cap; drawings without
+    /// pictures stay. Indexes and bytes made up.
+    #[test]
+    fn farthest_drawings_let_go_first() {
+        use super::farther_let_go;
+        let held = [(5, 40), (6, 30), (4, 30), (7, 0), (3, 20)];
+        assert_eq!(farther_let_go(&held, 120), Vec::<usize>::new(), "within the cap");
+        assert_eq!(farther_let_go(&held, 110), vec![3]);
+        assert_eq!(farther_let_go(&held, 80), vec![3, 4]);
+        assert_eq!(farther_let_go(&held, 10), vec![3, 4, 6], "all but the one shown");
+        assert_eq!(farther_let_go(&[(5, 140), (6, 30), (4, 0)], 100), vec![6], "the one shown kept, alone over the cap");
+    }
+
+    /// M15.1B: only the error of a drawing not prepared in advance is one.
+    #[test]
+    fn not_ahead_only_of_its_error() {
+        assert!(super::not_ahead(super::NOT_AHEAD));
+        assert!(!super::not_ahead(&super::error(1 << 30)) && !super::not_ahead("viewer: other"));
     }
 
     #[test]

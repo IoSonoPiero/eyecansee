@@ -298,7 +298,7 @@ pub(crate) mod tests {
 
     /// A DXF whose model places the pictures `model` and whose layouts, by name, place theirs on
     /// the sheet (paper space, out of any window); one definition for each file.
-    fn sheets_placing(model: &[&str], layouts: &[(&str, &[&str])]) -> Vec<u8> {
+    pub(crate) fn sheets_placing(model: &[&str], layouts: &[(&str, &[&str])]) -> Vec<u8> {
         use acadrust::entities::{EntityType, RasterImage};
         use acadrust::objects::{ImageDefinition, ObjectType};
         let mut doc = acadrust::CadDocument::new();
@@ -398,5 +398,84 @@ pub(crate) mod tests {
         // A picture from (10, 50) to (30, 40) in pixels (y down): top-left (10, 40).
         let m = super::matrix([(10.0, 50.0), (30.0, 50.0), (30.0, 40.0), (10.0, 40.0)]);
         assert_eq!(m, [20.0, 0.0, 0.0, 10.0, 10.0, 40.0]);
+    }
+
+    /// A made-up DXF with `places` pictures, each from its own file `p<i % files>.png`.
+    fn spread(places: u32, files: u32) -> Vec<u8> {
+        use acadrust::entities::{EntityType, RasterImage};
+        use acadrust::objects::{ImageDefinition, ObjectType};
+        let mut doc = acadrust::CadDocument::new();
+        let defs: Vec<_> = (0..files)
+            .map(|i| {
+                let h = doc.allocate_handle();
+                let mut def = ImageDefinition::new(format!("p{i}.png"));
+                def.handle = h;
+                doc.objects.insert(h, ObjectType::ImageDefinition(def));
+                (format!("p{i}.png"), h)
+            })
+            .collect();
+        for i in 0..places {
+            let (name, h) = &defs[(i % files) as usize];
+            let at = acadrust::types::Vector3::new(f64::from(i % 200) * 2.0, f64::from(i / 200) * 2.0, 0.0);
+            let mut r = RasterImage::new(name, at, 1.0, 1.0);
+            r.definition_handle = Some(*h);
+            doc.add_entity(EntityType::RasterImage(r)).unwrap();
+        }
+        acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
+    }
+
+    /// NV (doubts of 16/12, other 9; 16/12 CQI): `cad_svg::options` looked for each picture placed
+    /// among all those kept one by one: a made-up drawing of 4000 different tiny pictures, each
+    /// placed once, looked at 7 998 000 of them, and the time to draw grew as the square of the
+    /// pictures (16 000: 1.1 s, 64 000: 17.7 s on IronManL, against 0.2 and 0.6 s for as many
+    /// places of one picture: `nv_many_tiny_pictures`). 1000 different pictures: each found with a
+    /// few looks.
+    #[test]
+    fn a_picture_is_found_without_looking_at_all_the_others() {
+        let pngs: Vec<Vec<u8>> = (0..1_000u32)
+            .map(|i| {
+                let mut png = Vec::new();
+                let [_, r, g, b] = i.to_be_bytes();
+                image::RgbaImage::from_pixel(1, 1, image::Rgba([r, g, b, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+                png
+            })
+            .collect();
+        let next = |n: &str| n.strip_prefix('p')?.strip_suffix(".png")?.parse::<usize>().ok().and_then(|i| pngs.get(i)).cloned();
+        let d = crate::cad::read_with(&spread(1_000, 1_000), "a.dxf", &next).unwrap();
+        crate::cad_svg::COMPARED.with(|n| n.set(0));
+        crate::decode::cad_render(&d, 512, None).unwrap();
+        let looked = crate::cad_svg::COMPARED.with(std::cell::Cell::get);
+        assert!(looked <= 4 * 1_000, "pictures kept looked at to place 1000 different ones: {looked}");
+    }
+
+    /// NV (doubts of 16/12, other 9): `cad_svg::options` finds a picture among those kept one by
+    /// one, for every place (`kept.iter().find`). A measure, not a check: a made-up drawing with N
+    /// different tiny pictures (1 × 1, each of its own colour), each placed once, against the
+    /// same N places of one picture; the time to read it (`cad::read_with`) and to draw it as the
+    /// viewer does (`decode::cad_render`, 2048 pixels).
+    /// `cargo test --release nv_many_tiny_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measure for NV other 9 (doubts of 16/12)"]
+    fn nv_many_tiny_pictures() {
+        let pngs: Vec<Vec<u8>> = (0..64_000u32)
+            .map(|i| {
+                let mut png = Vec::new();
+                let [_, r, g, b] = i.to_be_bytes();
+                image::RgbaImage::from_pixel(1, 1, image::Rgba([r, g, b, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+                png
+            })
+            .collect();
+        let next = |n: &str| n.strip_prefix('p')?.strip_suffix(".png")?.parse::<usize>().ok().and_then(|i| pngs.get(i)).cloned();
+        for n in [4_000, 8_000, 16_000, 32_000, 64_000] {
+            for files in [1, n] {
+                let dxf = spread(n, files);
+                let t = std::time::Instant::now();
+                let d = crate::cad::read_with(&dxf, "a.dxf", &next).unwrap();
+                let read = t.elapsed();
+                let t = std::time::Instant::now();
+                crate::decode::cad_render(&d, 2048, None).unwrap();
+                println!("{n} places of {files} pictures: read {read:.2?}, drawn {:.2?}", t.elapsed());
+            }
+        }
     }
 }

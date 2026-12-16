@@ -415,3 +415,52 @@ fn the_layout_is_shared_and_the_pages_on_screen_found_by_halves() {
         }
     }
 }
+
+/// NV (doubts of 16/12, PDF 1; 16/12 PNE): the sizes the real engine (add-on 8193-6, PDFium) said
+/// on 16/12/2026 for made-up PDFs with a huge MediaBox written as a decimal number
+/// (`[0 0 100 300000…0.0]`): PDFium passes them through, up to about 3e38. A tall page among A4
+/// ones, at the zoom a PDF opens at and at 2000%: End shows the last page, Page Down from the
+/// start goes through every page, the window's top stays a real number. The status bar keeps the
+/// page's real size.
+#[test]
+fn a_huge_page_keeps_the_column_usable() {
+    let mut wrong = Vec::new();
+    for zoom in [None, Some(20.0)] {
+        for tall in [3e38_f32, 3e37, 1e12, 3e10] {
+            let mut sizes = vec![A4; 6];
+            sizes[2] = [100.0, tall];
+            let c = column(&sizes);
+            let f = frame(&c);
+            let mut p = Place { zoom, ..Place::default() };
+            p.go(&f, Move::Last);
+            let l = p.layout(&f);
+            let top = p.top(&l);
+            let shown = l.visible(top, WINDOW[1]);
+            if !top.is_finite() || !shown.contains(&5) {
+                wrong.push(format!("{tall:e} at {zoom:?}: after End the top is {top} and the pages shown {shown:?}"));
+            }
+            let mut p = Place { zoom, ..Place::default() };
+            let mut seen = vec![];
+            for _ in 0..8 {
+                p.go(&f, Move::Page(1));
+                seen.push(p.shown(&p.layout(&f), WINDOW[1]));
+            }
+            if seen != [1, 2, 3, 4, 5, 5, 5, 5] {
+                wrong.push(format!("{tall:e} at {zoom:?}: pages shown by Page Down {seen:?}"));
+            }
+            assert_eq!(c.page_mm(2).unwrap()[1], (tall * MM).round() as u32, "the status bar's size of the tall page");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// 16/12 PNE: a page below the column's limit keeps its size on screen, at any zoom: a page of
+/// 5 km at the zoom a PDF opens at, of 14 400 points (the most of the PDF format) at 2000%.
+#[test]
+fn a_page_below_the_limit_keeps_its_size() {
+    for (side, zoom) in [(14_400.0_f32, 20.0_f32), (1.4e7, 1.0)] {
+        let c = column(&[A4, [side, side], A4]);
+        let l = c.layout(zoom);
+        assert_eq!(l.sizes[1], [side * (zoom * REAL); 2], "{side} at {zoom}");
+    }
+}

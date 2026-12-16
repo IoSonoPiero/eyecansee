@@ -442,3 +442,30 @@ fn pdf_find_live() {
         }
     }
 }
+
+/// D4 (16/12): the PDF searched with Ctrl+F changed on the disk and opened again (or read again
+/// with F5): the results and the count found in it before go, what was typed is looked for again
+/// in the PDF as it is now. Here 5 «café» before, 2 after.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_f_on_a_pdf_read_again_looks_for_it_again() {
+    if own_folder_with("pdf_find_view::tests::ctrl_f_on_a_pdf_read_again_looks_for_it_again", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, b, file) = open_pdf("pdf-find-again");
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(vec![egui::Event::Text("cafe".into())]);
+    h.until(|a| a.pdf.find.said() == Said::Count { n: 1, total: 5, searching: false }, "the five «café» found");
+    h.key(Key::Escape);
+    h.app.close_viewer();
+    h.frame(Vec::new());
+    std::fs::write(&file, fake::file(2, None)).unwrap();
+    h.app.activate(1);
+    h.until(|a| a.pdf_open().as_deref() == Some(b.as_str()), "the PDF shown again");
+    assert!(h.app.pdf.find.results().0.len() <= 2, "the results of the PDF before kept: {:?}", h.app.pdf.find.said());
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(h.app.pdf_find_open() && h.app.pdf.find.query == "cafe", "the box, with what was typed");
+    assert!(!matches!(h.app.pdf.find.said(), Said::Count { total: 5, .. }), "the count of the PDF before");
+    h.until(|a| a.pdf.find.said() == Said::Count { n: 1, total: 2, searching: false }, "the two «café» of the PDF as it is now");
+}

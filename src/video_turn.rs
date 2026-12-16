@@ -163,7 +163,7 @@ pub(crate) async fn replace(op: &crate::source::Store, path: &str, quarters: u8,
 
 /// The MP4 or MOV `path` copied into `output`, and the rotation of the copy changed.
 async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quarters: u8) -> Result<(), crate::source::Error> {
-    let (name, local) = (crate::source::name(path), op.local_file(path));
+    let (name, local) = (crate::source::name(path), op.local_to_read(path));
     if local.is_none() {
         crate::batch::download(op, path, output, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string()))?;
     }
@@ -188,7 +188,7 @@ async fn by_ffmpeg(op: &crate::source::Store, path: &str, real: &str, output: &P
     let name = crate::source::name(path);
     // Where none can write its rotation, the one that copies tries, as before (VR2).
     let Some(program) = program(real).or_else(crate::ffmpeg::copier) else { return Err((crate::batch::SKIP_VIDEO, name.to_string())) };
-    let input = match op.local_file(path) {
+    let input = match op.local_to_read(path) {
         Some(file) => (file, false),
         None => {
             let file = temp("in", real).map_err(|e| ("error-detail", e.to_string()))?;

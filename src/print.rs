@@ -4,11 +4,13 @@
 //! (an animation's first frame), one a sheet, laid out by `print_layout`; the pages of a TIFF
 //! chosen in the grid one a sheet (`tiff_pages`), and a PDF's, drawn by the PDF engine as images
 //! (`pdf_pages`), in the order of `sheets`. The system's part shows its print window and prints: on
-//! Linux the desktop's print portal with a PDF (`linux`), on Windows the classic print window
-//! (`print_win`). Those parts have one signature, `print_pages`; the commands, the question and the
-//! messages are in `app`.
+//! Linux the desktop's print portal with a PDF (`linux`), the printer's margins from CUPS
+//! (`cups`), on Windows the classic print window (`print_win`). Those parts have one signature,
+//! `print_pages`; the commands, the question and the messages are in `app`.
 
 mod app;
+#[cfg(target_os = "linux")]
+mod cups;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -55,6 +57,9 @@ pub(crate) mod text {
     /// grid's print.
     pub(crate) const LOCKED: &str = "pdf-error-password";
     pub(crate) const SKIPPED_LOCKED: &str = "print-skipped-locked";
+    /// A PDF without pages printed alone; those left out of a print with other files (D5).
+    pub(crate) const EMPTY: &str = "print-off-empty";
+    pub(crate) const SKIPPED_EMPTY: &str = "print-skipped-empty";
 }
 
 #[cfg(not(feature = "pdf"))]
@@ -72,6 +77,9 @@ pub(crate) mod text {
     /// grid's print.
     pub(crate) const LOCKED: &str = "pdf-error-password";
     pub(crate) const SKIPPED_LOCKED: &str = "print-skipped-locked";
+    /// A PDF without pages printed alone; those left out of a print with other files (D5).
+    pub(crate) const EMPTY: &str = "print-off-empty";
+    pub(crate) const SKIPPED_EMPTY: &str = "print-skipped-empty";
 }
 
 /// One image to print, as it is to be seen: upright and turned as shown, with the density of its

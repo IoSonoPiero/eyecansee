@@ -11,7 +11,7 @@ use eframe::egui::Context;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore};
 
-use crate::replace::{turned, write_whole};
+use crate::replace::turned;
 use crate::source::{self, File, Store};
 use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
@@ -36,6 +36,10 @@ pub const SKIPPED: &str = "save-skipped";
 
 /// Side of the decoded thumbnails; the grid shows them at this size or smaller.
 pub const THUMB_SIDE: u32 = 256;
+
+/// How long the details under the thumbnails wait for the cache's writer (`load_infos`): a
+/// writer held longer (a slow disk, a VACUUM) does not hold them, they are read as they are.
+pub(crate) const WRITTEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// A source error sent as the `String` of `Msg::Loaded` or `Msg::Meta`, with its Fluent id
 /// ("id\u{1}detail"): `on_loaded` and `on_meta` translate it. Of `Msg::Loaded`, only the viewer's
@@ -422,11 +426,13 @@ impl Loader {
         });
     }
 
-    /// A file written whole (an image saved in another format).
+    /// A new file written whole (an image saved in another format), under a name the listing
+    /// shows free: taken since, the file is never replaced, the new one goes under the first name
+    /// free then (D17, `replace::write_beside`); the path written is in `Msg::Saved`.
     pub fn save(&self, path: String, data: Arc<Vec<u8>>) {
         let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let r = write_whole(&op, &path, data.to_vec()).await.map(|()| path.clone());
+            let r = crate::replace::write_beside(&op, &path, data.to_vec()).await;
             let _ = tx.send(Msg::Saved(path, r));
             ctx.request_repaint();
         });
@@ -519,6 +525,11 @@ impl Loader {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let current = self.generation.clone();
         self.rt.spawn(async move {
+            // A thumbnail just made comes to the grid before the cache's writer has written it and
+            // its details, which the grid then asks: they are read once written (MIN, 16/12).
+            if !tokio::task::spawn_blocking(|| crate::thumbcache::written(WRITTEN_WITHIN)).await.unwrap_or(true) {
+                log!("thumbnail details: the cache still writing after {WRITTEN_WITHIN:?}, read as it is");
+            }
             for file in files {
                 if current.load(Ordering::Relaxed) != generation {
                     return;
@@ -615,7 +626,7 @@ impl Loader {
                     match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
                         Ok(bytes) => tokio::task::spawn_blocking(move || {
                             if crate::cad::is_cad(&path) {
-                                let drawing = Arc::new(crate::cad::read_with(&bytes, &path, &sibling)?);
+                                let drawing = viewer_drawing(&bytes, &path, &sibling, wanted, crate::view_memory::drawings())?;
                                 let image = decode::cad_render(&drawing, decode::CAD_SIDE, None)?;
                                 let _ = tx.send(Msg::Drawing { generation, index, drawing });
                                 ctx.request_repaint();
@@ -662,6 +673,14 @@ impl Loader {
     }
 }
 
+/// A drawing read for the viewer (`Loader::load_full`), with the pictures next to it, `wanted`
+/// shown or prepared in advance as a neighbour; its pictures charged in `held`, where one prepared
+/// in advance must fit (M15.1B).
+fn viewer_drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, wanted: crate::view_memory::Wanted, held: &Arc<crate::view_memory::Drawings>) -> Result<Arc<crate::cad::Drawing>, String> {
+    let d = crate::cad::read_with(bytes, path, sibling)?;
+    Ok(Arc::new(crate::view_memory::charged(d, path, wanted, held)?))
+}
+
 /// The frames or pages of an animated or multi-page image, read apart: the first picture is
 /// shown meanwhile.
 fn frames(bytes: Vec<u8>, path: String, tx: Sender<Msg>, ctx: Context) {
@@ -691,9 +710,48 @@ fn at(base: &str, m: Msg) -> Msg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replace::{replace, undo};
+    use crate::replace::{replace, undo, write_whole};
     use super::delete::{first_unseen, goes_on};
     use crate::source::{Deletion, TRASH_DIR};
+
+    /// A made-up picture of 2 × 2 pixels of one colour, `n` of 256, as a PNG.
+    fn made_up_png(n: u8) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([n, 255 - n, 7, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    }
+
+    /// M15.1B: the viewer holds the drawing shown and up to six near it, prepared in advance
+    /// (`AROUND`), and each held up to its own `cad_image::MAX_BYTES` of pictures: 1.8 GB
+    /// together. Now the pictures of all the drawings held stay within one cap
+    /// (`view_memory::DRAWINGS`, here a made-up one): the drawing shown is read whole as before,
+    /// one near it whose pictures do not fit is not prepared, one without pictures always is, and
+    /// the bytes come back when a drawing is let go.
+    #[test]
+    fn m15_1b_drawings_near_share_one_cap() {
+        use crate::view_memory::{Drawings, Wanted, picture_bytes};
+        let names: Vec<String> = (0..6).map(|i| format!("p{i}.png")).collect();
+        let model: Vec<&str> = names.iter().map(String::as_str).collect();
+        let dxf = crate::cad_image::tests::sheets_placing(&model, &[("A", &model[..3])]);
+        // A picture whose file is not there: drawn as its frame, no bytes of pictures.
+        let bare = crate::cad_image::tests::sheets_placing(&["missing.png"], &[]);
+        let next = |n: &str| names.iter().position(|m| m == n).map(|i| made_up_png(40 * i as u8));
+        let one = picture_bytes(&crate::cad::read_with(&dxf, "a.dxf", &next).unwrap());
+        assert!(one > 0, "pictures of a drawing");
+        let held = Drawings::new(one * 3 / 2);
+        let shown = viewer_drawing(&dxf, "a.dxf", &next, Wanted::Shown, &held).expect("the drawing shown");
+        assert_eq!((picture_bytes(&shown), shown.pictures_left_out), (one, false), "the drawing shown, read whole");
+        let near: Vec<_> = ["b.dxf", "c.dxf"].iter().filter_map(|p| viewer_drawing(&dxf, p, &next, Wanted::Ahead, &held).ok()).collect();
+        let all: usize = std::iter::once(&shown).chain(&near).map(|d| picture_bytes(d)).sum();
+        assert!(all <= one * 3 / 2, "{} drawings held with {all} bytes of pictures, over the cap of {}", near.len() + 1, one * 3 / 2);
+        let e = viewer_drawing(&dxf, "b.dxf", &next, Wanted::Ahead, &held).err().unwrap_or_default();
+        assert!(crate::view_memory::not_ahead(&e), "{e}");
+        let without = viewer_drawing(&bare, "d.dxf", &next, Wanted::Ahead, &held);
+        assert!(without.is_ok(), "a drawing without pictures not prepared: {:?}", without.err());
+        drop((shown, near));
+        assert_eq!(held.used(), 0, "bytes not given back");
+        assert!(viewer_drawing(&dxf, "b.dxf", &next, Wanted::Ahead, &held).is_ok(), "a drawing near, with room again");
+    }
 
     /// #432 (b): the deletion goes on after an item done, or cancelled in Windows' own question
     /// (No on a file too big for the Recycle Bin); any other error stops it.
@@ -1459,16 +1517,16 @@ mod tests {
         let held = old.full.clone().try_acquire_many_owned(2).unwrap();
         let generation = old.next_generation();
         old.load_full(generation, 0, "a.png".into(), None, crate::view_memory::Wanted::Shown);
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(30);
         while Arc::strong_count(&old.full) == idle + 1 {
-            assert!(start.elapsed().as_secs() < 30, "the request did not start");
+            wait.check(|| "the request's start".into());
             std::thread::yield_now();
         }
         let (new, _rx, b) = loader_on(&rt, "queued-new");
         new.next_generation();
         drop(held);
         while Arc::strong_count(&old.full) > idle {
-            assert!(start.elapsed().as_secs() < 30, "the request did not end");
+            wait.check(|| "the request's end".into());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let read: Vec<usize> = rx.try_iter().filter_map(|m| match m {
@@ -1498,21 +1556,21 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), op, "memory-slow-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, vec![0], || vec![File { path: "a.mp4".into(), size: 4096, modified: String::new() }]);
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(30);
         while loader.queue.lock().unwrap().slow.is_empty() {
-            assert!(start.elapsed().as_secs() < 30, "the video never waited for its turn");
+            wait.check(|| "the video waiting for its turn".into());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
         drop(held);
-        let given = std::time::Instant::now();
+        let (given, wait) = (std::time::Instant::now(), crate::test_wait::Wait::within(40));
         let mut loaded = None;
-        while loaded.is_none() && given.elapsed().as_secs() < 40 {
+        while loaded.is_none() && !wait.over() {
             if let Ok(Msg::Loaded { index: 0, thumb: true, image, .. }) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 loaded = Some(image.map(|_| "made"));
             }
         }
-        assert!(loaded.is_some(), "no thumbnail 40 s after the places were given back");
+        assert!(loaded.is_some(), "no thumbnail {:?} after the places were given back", given.elapsed());
         println!("thumbnail {loaded:?}, {:.2} s after the places were given back", given.elapsed().as_secs_f64());
     }
 
@@ -1533,9 +1591,9 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), Store::Dal(dal), "memory-viewer-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, (0..8).collect(), || videos.clone());
-        let start = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(30);
         while loader.queue.lock().unwrap().slow.len() < 8 {
-            assert!(start.elapsed().as_secs() < 30, "the videos never waited for their turn");
+            wait.check(|| "the videos waiting for their turn".into());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1552,5 +1610,30 @@ mod tests {
             panic!("no place for the viewer when the two held came back ({made} of 8 slow videos made)");
         };
         drop(place.unwrap());
+    }
+
+    /// MIN (16/12): the details are read once the cache's writer has written what it was sent
+    /// before; held, as on a slow disk, the window does not wait for it (`load_infos` returns at
+    /// once) and the details are answered after `WRITTEN_WITHIN` at most. In its own process: the
+    /// writer is held for that long, and it is the writer of every test of the process.
+    #[test]
+    fn details_asked_while_the_cache_is_held_do_not_wait_for_it() {
+        if crate::audit_family_1::own_folder("loader::tests::details_asked_while_the_cache_is_held_do_not_wait_for_it") {
+            return;
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (loader, rx, dir) = loader_on(&rt, "held-cache");
+        let held = crate::thumbcache::Held::new();
+        let size = std::fs::metadata(dir.join("a.png")).unwrap().len();
+        let start = std::time::Instant::now();
+        loader.load_infos(loader.next_generation(), vec![File { path: "a.png".into(), size, modified: String::new() }]);
+        let asked = start.elapsed();
+        let limit = WRITTEN_WITHIN + std::time::Duration::from_secs(10);
+        let answered = std::iter::from_fn(|| rx.recv_timeout(limit.saturating_sub(start.elapsed())).ok()).find(|m| matches!(m, Msg::Info { .. })).map(|_| start.elapsed());
+        drop(held);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(asked < std::time::Duration::from_millis(500), "the window waited {asked:?} for the cache");
+        let answered = answered.expect("no answer");
+        assert!(answered < WRITTEN_WITHIN + std::time::Duration::from_secs(5), "answered after {answered:?}");
     }
 }

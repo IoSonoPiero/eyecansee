@@ -86,6 +86,10 @@ pub struct Server {
     /// Whether a rename onto a file replaces it here (`UNKNOWN`, `REPLACES`, `REFUSES`): learnt
     /// at the first try (`rename_over`).
     over: AtomicU8,
+    /// The server answered MLST "not implemented" (`unique`): not asked again.
+    no_mlst: AtomicBool,
+    /// The links to folders the listings showed (`is_known_link`).
+    links: Mutex<HashSet<String>>,
 }
 
 const UNKNOWN: u8 = 0;
@@ -305,6 +309,9 @@ macro_rules! with {
     }};
 }
 
+// After `with!`, which it uses.
+mod tree;
+
 impl Server {
     /// The server already in use for this address, or a new one (connected at the first request).
     pub fn shared(target: Target) -> Arc<Server> {
@@ -315,7 +322,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN) });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default() });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -458,17 +465,57 @@ impl Server {
     }
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
-        let mut listing = Listing::default();
+        let (mut listing, mut links) = (Listing::default(), Vec::new());
         for f in self.entries(dir).await? {
             let at = format!("{dir}{}", f.name);
             let is_dir = self.entry_is_dir(&at, &f).await;
             let size = if is_dir { f.size } else { self.file_size(&at, &f).await };
             let path = format!("{at}{}", if is_dir { "/" } else { "" });
             let modified = f.modified.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_default();
+            if is_dir && f.link {
+                links.push(path.clone());
+            }
             listing.add(path, &f.name, is_dir, size, modified, true);
         }
+        self.saw_links(dir, links);
         listing.sort();
         Ok(listing)
+    }
+
+    /// The links to folders the listing of `dir` showed, in place of those it showed before.
+    fn saw_links(&self, dir: &str, links: Vec<String>) {
+        let mut known = self.links.lock().unwrap();
+        known.retain(|l| l.strip_prefix(dir).is_none_or(|name| name.trim_end_matches('/').contains('/')));
+        known.extend(links);
+    }
+
+    /// Whether the folder `path` is a link, as the last listing of its folder showed: Duplicates
+    /// does not go down it (16/12, FTL), as `walk` does not.
+    pub fn is_known_link(&self, path: &str) -> bool {
+        self.links.lock().unwrap().contains(path)
+    }
+
+    /// The `unique` fact of MLST for `path`: the same for a file or folder whatever path it is
+    /// reached by, through a link too (ProFTPD: its device and inode, 16/12, FTL). `None` where the
+    /// server has no MLST (vsftpd) or does not give it.
+    pub async fn unique(&self, path: &str) -> Option<String> {
+        if self.no_mlst.load(Ordering::Relaxed) {
+            return None;
+        }
+        listing::unique(&self.mlst(path).await.ok().flatten()?)
+    }
+
+    /// The line of facts MLST gives for `path`; `None` where it is refused.
+    async fn mlst(&self, path: &str) -> Result<Option<String>, Error> {
+        with!(self, path, |c| match c.s.mlst(Some(&abs(path))).await {
+            Ok(line) => Ok(Some(line)),
+            Err(FtpError::UnexpectedResponse(r)) if matches!(r.status, Status::NotImplemented | Status::BadCommand) => {
+                self.no_mlst.store(true, Ordering::Relaxed);
+                Ok(None)
+            }
+            Err(FtpError::UnexpectedResponse(_)) => Ok(None),
+            Err(e) => Err(e),
+        })
     }
 
     pub async fn names(&self, dir: &str) -> Result<HashSet<String>, Error> {
@@ -572,7 +619,10 @@ impl Server {
                 once(&began)?;
                 while let Some(chunk) = chunks.recv().await {
                     match chunk {
-                        Ok(chunk) => waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }).await?,
+                        Ok(chunk) => {
+                            waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }).await?;
+                            crate::place_watch::arrived(chunk.len() as u64);
+                        }
                         Err(e) => {
                             *source.lock().unwrap() = Some(("error-detail", e.to_string()));
                             // The transfer ended here, its answer read: the connection stays in step.
@@ -644,77 +694,6 @@ impl Server {
         self.names(&crate::source::parent(path)).await.is_ok_and(|n| n.contains(name))
     }
 
-    /// Deletes a file, or a folder with everything inside it.
-    pub async fn delete(&self, path: &str) -> Result<(), Error> {
-        if !path.ends_with('/') {
-            return with!(self, path, |c| c.s.rm(abs(path)).await);
-        }
-        self.delete_but(path, &[]).await.map(|_| ())
-    }
-
-    /// Deletes a folder with everything inside it but the items `kept` (paths as `walk` gives
-    /// them: the links to folders a move left out, #183) and the folders that hold one; whether
-    /// the folder went.
-    pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
-        let mut emptied = true;
-        for f in self.entries_below(path).await? {
-            let child = format!("{path}{}", f.name);
-            if kept.contains(&child) {
-                emptied = false;
-            } else if f.dir && !f.link {
-                // A symlink is removed, never followed.
-                emptied &= Box::pin(self.delete_but(&format!("{child}/"), kept)).await?;
-            } else {
-                with!(self, &child, |c| c.s.rm(abs(&child)).await)?;
-            }
-        }
-        if emptied {
-            self.remove_dir(path).await?;
-        }
-        Ok(emptied)
-    }
-
-    /// Removes an empty folder; the server refuses one that is not.
-    pub async fn remove_dir(&self, path: &str) -> Result<(), Error> {
-        with!(self, path, |c| c.s.rmdir(abs(path)).await)
-    }
-
-    /// Everything below a folder, hidden items and EyeCanSee's trash folders too
-    /// (`transfer::place`), folders before what they contain: path and size (folders end in "/",
-    /// size 0).
-    /// A link to a folder is left out, not gone down (nor do `cp -r` and rsync): FTP cannot tell
-    /// where it leads, and one to the folder itself or to a folder above brought the same files
-    /// again and again (#183).
-    pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
-        let mut found = Vec::new();
-        let mut todo = vec![dir.to_string()];
-        while let Some(d) = todo.pop() {
-            if p.cancel.load(Ordering::Relaxed) {
-                return Err(("error-cancelled", String::new()));
-            }
-            crate::source::too_deep(dir, &d)?;
-            *p.current.lock().unwrap() = d.clone();
-            for f in self.entries_below(&d).await? {
-                let path = format!("{d}{}", f.name);
-                if self.entry_is_dir(&path, &f).await {
-                    if f.link {
-                        log!("ftp: {path:?} left out of the walk: a link to a folder");
-                        p.links_skipped.lock().unwrap().push(path.clone());
-                        continue;
-                    }
-                    found.push((format!("{path}/"), 0));
-                    todo.push(format!("{path}/"));
-                } else {
-                    let size = self.file_size(&path, &f).await;
-                    found.push((path, size));
-                }
-                p.found.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        found.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(found)
-    }
-
     /// Reads a file of `size` bytes from `from` in chunks of `chunk` bytes, handing each to `push`.
     pub async fn send<F, Fut>(&self, path: &str, from: u64, size: u64, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
     where
@@ -773,8 +752,10 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod links_off;
     mod move_told;
     mod pool;
+    mod proftpd_live;
     mod slow;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
@@ -989,12 +970,14 @@ pub(crate) mod tests {
 
     /// Audit 27/11 DS7: the same link gone down by `walk`, so a copy brought the files of the
     /// folder it leads to and a move took them from there. Now it is left out and said (#183).
+    /// Not where LIST too shows the link as a folder (ProFTPD with `ShowSymlinks off`, 16/12, FTL:
+    /// `links_off.rs`, the copy for the 0.80.0).
     #[test]
     fn ds7_walk_leaves_out_a_link_mlsd_calls_a_folder() {
         let (target, _) = fake::start();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let server = super::Server::shared(target);
-            for dir in ["pyftpdlib", "proftpd-off", "pure-ftpd-b"] {
+            for dir in ["pyftpdlib", "pure-ftpd-b"] {
                 let p = crate::transfer::Progress::default();
                 let walked = server.walk(&format!("{dir}/"), &p).await.unwrap();
                 let paths: Vec<&str> = walked.iter().map(|(path, _)| path.as_str()).collect();

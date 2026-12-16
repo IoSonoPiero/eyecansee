@@ -117,20 +117,20 @@ impl Loader {
     /// Page `page` of the PDF `doc` open in the viewer at `path`, its long side `side` at most, the
     /// layers `hidden` off (PDF38), sent as `Got::Page` with its smaller copies.
     pub(crate) fn pdf_page(&self, path: String, doc: Arc<Doc>, page: u32, side: u32, hidden: Option<Vec<u32>>) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), Arc::downgrade(&doc));
         self.rt.spawn_blocking(move || {
             let image = crate::pdf_engine::for_viewer(|| doc.file.page_hiding(page, side, hidden.as_deref())).map(|p| crate::mipmap::Halved::of(picture(p)));
-            let _ = tx.send(Msg::Pdf(Got::Page { path, page, side, hidden, image }));
+            let _ = tx.send(Msg::Pdf(Got::Page { path, from, page, side, hidden, image }));
             ctx.request_repaint();
         });
     }
 
     /// The layers of the PDF `doc` open in the viewer at `path` (PDF38), sent as `Got::Layers`.
     pub(crate) fn pdf_layers(&self, path: String, doc: Arc<Doc>) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), Arc::downgrade(&doc));
         self.rt.spawn_blocking(move || {
             let known = crate::pdf_engine::for_viewer(|| doc.file.layers());
-            let _ = tx.send(Msg::Pdf(Got::Layers { path, known }));
+            let _ = tx.send(Msg::Pdf(Got::Layers { path, from, known }));
             ctx.request_repaint();
         });
     }
@@ -139,10 +139,10 @@ impl Loader {
     /// `side` at most, for the strip at the pages' left (PDF36), sent as `Got::Thumb`; ahead of the
     /// thumbnails of the grid as the pages, with the same layers `hidden` (PDF38).
     pub(crate) fn pdf_thumb(&self, path: String, doc: Arc<Doc>, page: u32, side: u32, hidden: Option<Vec<u32>>) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), Arc::downgrade(&doc));
         self.rt.spawn_blocking(move || {
             let image = crate::pdf_engine::for_viewer(|| doc.file.page_hiding(page, side, hidden.as_deref())).map(picture);
-            let _ = tx.send(Msg::Pdf(Got::Thumb { path, page, hidden, image }));
+            let _ = tx.send(Msg::Pdf(Got::Thumb { path, from, page, hidden, image }));
             ctx.request_repaint();
         });
     }
@@ -150,10 +150,10 @@ impl Loader {
     /// `ask` about the text of the PDF `doc` open in the viewer at `path` (#425), answered as
     /// `Got::Text`, ahead of the thumbnails as its pages.
     pub(crate) fn pdf_text(&self, path: String, doc: Arc<Doc>, ask: crate::pdf_text::TextAsk) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), Arc::downgrade(&doc));
         self.rt.spawn_blocking(move || {
             let answer = crate::pdf_engine::for_viewer(|| doc.file.text(&ask));
-            let _ = tx.send(Msg::Pdf(Got::Text { path, ask, answer }));
+            let _ = tx.send(Msg::Pdf(Got::Text { path, from, ask, answer }));
             ctx.request_repaint();
         });
     }

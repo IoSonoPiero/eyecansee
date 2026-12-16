@@ -9,12 +9,15 @@
 //! each sheet is turned here, like its image; copies, odd or even pages and pages per sheet are
 //! CUPS's, on the file as it is. The paper and its margins come in millimetres, of the paper upright
 //! whatever the orientation chosen (GTK's `gtk_page_setup_get_page_width` takes the top and bottom
-//! margins off the width of a landscape page): `print_layout` turns the sheet with them.
+//! margins off the width of a landscape page): `print_layout` turns the sheet with them. Those
+//! margins are GTK's for the paper, not the printer's (16/12): the printer's come from CUPS
+//! (`cups`), and a file has none.
 
 use std::collections::HashMap;
 
 use zbus::zvariant::{Fd, OwnedValue, Value};
 
+use super::cups;
 use super::pdf::Pdf;
 use super::{Outcome, Picture, Stop};
 use crate::portal_request;
@@ -62,7 +65,8 @@ pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usiz
     let pages = chosen_pages(text(&window.settings, "print-pages"), text(&window.settings, "page-ranges"), count);
     log!("print: {} of {count} chosen, settings {:?}, paper {:?}", pages.len(), window.settings, window.page_setup);
     chosen(pages.len());
-    sheets(&pages, &paper(&window.page_setup), load, stop, |file| rt.block_on(print(&conn, doc_name, file, window.token)))
+    let paper = paper(&window.settings, &window.page_setup, |queue| cups::ppd(cups::LOCAL, queue));
+    sheets(&pages, &paper, load, stop, |file| rt.block_on(print(&conn, doc_name, file, window.token)))
 }
 
 /// The sheets `pages` on `paper` in a file, then `hand_over`, the only thing that prints: not once
@@ -181,12 +185,30 @@ fn text<'a>(map: &'a HashMap<String, OwnedValue>, key: &str) -> Option<&'a str> 
     map.get(key).and_then(|v| <&str>::try_from(v).ok())
 }
 
-/// The paper of the window's page setup, upright, with the printer's margins (`MARGIN` where it
+/// The paper of the window's page setup, upright, with the margins of what it prints on: none for
+/// a file ("Print to file", TPF: a PDF has no edge a printer cannot reach), those of the printer's
+/// PPD (`printer_ppd` of its queue) for the paper chosen (TPM), else the window's (`MARGIN` where it
 /// gives none, A4 where it gives no size).
-fn paper(setup: &HashMap<String, OwnedValue>) -> Sheet {
+fn paper(settings: &HashMap<String, OwnedValue>, setup: &HashMap<String, OwnedValue>, printer_ppd: impl FnOnce(&str) -> Option<String>) -> Sheet {
     let number = |key: &str| setup.get(key).and_then(|v| f64::try_from(v).ok());
-    let margins = ["MarginTop", "MarginRight", "MarginBottom", "MarginLeft"].map(number);
-    paper_of(number("Width"), number("Height"), margins)
+    let (width, height) = (number("Width"), number("Height"));
+    let window = ["MarginTop", "MarginRight", "MarginBottom", "MarginLeft"].map(number);
+    let margins = if text(settings, "output-uri").is_some_and(|uri| !uri.is_empty()) {
+        log!("print: to a file, no margins");
+        [Some(0.0); 4]
+    } else {
+        printer_margins(text(settings, "printer"), text(setup, "PPDName"), width.zip(height), printer_ppd).map_or(window, |m| m.map(Some))
+    };
+    paper_of(width, height, margins)
+}
+
+/// The margins of the printer `queue` for the paper `name` of `size` millimetres, from its PPD;
+/// `None` when something is missing, and the window's margins stay.
+fn printer_margins(queue: Option<&str>, name: Option<&str>, size: Option<(f64, f64)>, printer_ppd: impl FnOnce(&str) -> Option<String>) -> Option<[f64; 4]> {
+    let (Some(queue), Some(name), Some((width, height))) = (queue, name, size) else { return None };
+    let margins = cups::margins(&printer_ppd(queue)?, name, width, height);
+    log!("print: margins of {queue} for {name} from CUPS: {margins:?}");
+    margins
 }
 
 /// `paper` from its numbers, in millimetres.
@@ -315,9 +337,79 @@ mod tests {
         let settings = HashMap::from([("print-pages".to_string(), ov(Value::from("ranges"))), ("page-ranges".to_string(), ov(Value::from("1-2")))]);
         assert_eq!(chosen_pages(text(&settings, "print-pages"), text(&settings, "page-ranges"), 5), [1, 2]);
         let setup = HashMap::from([("Width".to_string(), ov(Value::from(210.0))), ("Height".to_string(), ov(Value::from(297.0))), ("MarginBottom".to_string(), ov(Value::from(14.224))), ("Orientation".to_string(), ov(Value::from("landscape")))]);
-        let s = paper(&setup);
+        let s = paper(&settings, &setup, |_| None);
         assert!(s.width < s.height, "upright whatever the orientation");
         assert!((s.height - s.printable.y - s.printable.height - mm(14.224)).abs() < 1e-9);
+    }
+
+    /// The window's answer as it came on 16/12 from GNOME's portal 51 for a printer, `ov` of it:
+    /// the margins are GTK's own for A4 paper (6.35 mm, 14.224 mm at the bottom), not the printer's;
+    /// with `to_file`, as "Print to file" (an `output-uri`).
+    fn window_for_a4(to_file: bool) -> (HashMap<String, OwnedValue>, HashMap<String, OwnedValue>) {
+        let ov = |v: Value| OwnedValue::try_from(v).unwrap();
+        let mut settings = HashMap::from([("printer".to_string(), ov(Value::from("Made-up_printer")))]);
+        if to_file {
+            settings.insert("output-uri".into(), ov(Value::from("file:///made-up/output.pdf")));
+        }
+        let mm = [("Width", 210.0), ("Height", 297.0), ("MarginTop", 6.35), ("MarginRight", 6.35), ("MarginBottom", 14.224), ("MarginLeft", 6.35)];
+        let mut setup: HashMap<String, OwnedValue> = mm.into_iter().map(|(k, v)| (k.to_string(), ov(Value::from(v)))).collect();
+        setup.insert("PPDName".into(), ov(Value::from("A4")));
+        (settings, setup)
+    }
+
+    /// The PPD of a made-up printer, not a real one: on A4, 5 mm on each side (14.17 points), as
+    /// the printer of the 16/12 print says in its own.
+    const FIVE_MM_PPD: &str = "*ImageableArea A4/A4: \"14.173228346457 14.173228346457 581.102362204724 827.716535433071\"\n*PaperDimension A4/A4: \"595.275590551181 841.889763779528\"\n";
+
+    /// An A4 page at 300 dpi, `Shrink`, on `sheet`.
+    fn a4_page_on(sheet: &Sheet) -> crate::print_layout::Rect {
+        use crate::encode::density::{Density, Unit};
+        let page = Picture { pixels: image::RgbaImage::new(2480, 3508), density: Some(Density { unit: Unit::Inch, x: (300, 1), y: (300, 1) }), scaling: crate::settings::PrintScaling::Shrink };
+        super::super::page_for(&page, sheet).unwrap().image
+    }
+
+    /// An A4 page with Shrink is reduced to the area the printer prints on, from its PPD (95 %),
+    /// with as much white above as below; with the window's margins it was reduced to 93 % and
+    /// pushed up, 18 points of white above and 40 below (16/12, Fable). The scale is the one of
+    /// the same page printed by Evince; where Evince puts it upright is not known.
+    #[test]
+    fn shrink_to_the_printers_own_area() {
+        let (settings, setup) = window_for_a4(false);
+        let mut asked = None;
+        let sheet = paper(&settings, &setup, |queue| {
+            asked = Some(queue.to_string());
+            Some(FIVE_MM_PPD.into())
+        });
+        let got = a4_page_on(&sheet);
+        let (above, below) = (got.y, sheet.height - got.y - got.height);
+        assert!((got.width / sheet.width - 0.9524).abs() < 0.001, "scale {:.4} instead of 0.9524; {above:.1} points of white above, {below:.1} below; {got:?}", got.width / sheet.width);
+        assert!((above - below).abs() < 0.5, "{above:.1} points of white above, {below:.1} below");
+        assert_eq!(asked.as_deref(), Some("Made-up_printer"), "the PPD of the queue chosen");
+    }
+
+    /// When CUPS gives nothing, or a PPD without the paper chosen, or the window names no printer,
+    /// the window's margins stay, as before.
+    #[test]
+    fn the_windows_margins_unless_the_printers() {
+        let (mut settings, setup) = window_for_a4(false);
+        for ppd in [None, Some("*ImageableArea Letter: \"18 36 594 756\"\n*PaperDimension Letter: \"612 792\"\n".to_string())] {
+            let sheet = paper(&settings, &setup, |_| ppd);
+            assert!((sheet.height - sheet.printable.y - sheet.printable.height - mm(14.224)).abs() < 1e-9);
+        }
+        settings.remove("printer");
+        let sheet = paper(&settings, &setup, |_| panic!("CUPS asked with no printer"));
+        assert!((sheet.printable.x - mm(6.35)).abs() < 1e-9);
+    }
+
+    /// "Print to file" with Shrink: the whole page, an A4 at its size, since a PDF has no edge a
+    /// printer cannot reach (TPF, Piero, 16/12); it was 93 %, inside GTK's margins for A4.
+    #[test]
+    fn print_to_file_on_the_whole_page() {
+        let (settings, setup) = window_for_a4(true);
+        let sheet = paper(&settings, &setup, |_| panic!("CUPS asked for a file"));
+        assert_eq!(sheet.printable, crate::print_layout::Rect { x: 0.0, y: 0.0, width: sheet.width, height: sheet.height });
+        let got = a4_page_on(&sheet);
+        assert!((got.width / sheet.width - 1.0).abs() < 0.001 && got.y.abs() < 0.01, "{got:?}");
     }
 
     /// A file with no name still reads through its descriptor.

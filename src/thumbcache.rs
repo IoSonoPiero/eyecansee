@@ -10,11 +10,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{LazyLock, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::cell::RefCell;
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::{DynamicImage, ImageFormat};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 use crate::source::File;
 
@@ -63,15 +64,68 @@ fn open() -> rusqlite::Result<Connection> {
     open_at(db_path().ok_or(rusqlite::Error::InvalidQuery)?)
 }
 
+/// One opening of the cache at a time in the app: the first, on a new file, turns it to WAL and
+/// makes its tables alone. Opened at the same moment by the loader's threads (the first folder
+/// of a session), the step to WAL answered "database is locked" to some (MIN, 16/12).
+static OPENING: Mutex<()> = Mutex::new(());
+
+/// How long an opening tries a step answered busy again (another copy of the program opening the
+/// same file): SQLite answers the step to WAL at once, without the wait of `busy_timeout`.
+const BUSY_FOR: Duration = Duration::from_secs(5);
+
 /// The cache file at `path`, as the app keeps it (WAL).
 fn open_at(path: &std::path::Path) -> rusqlite::Result<Connection> {
+    let _one = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
     let conn = Connection::open(path)?;
-    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.busy_timeout(BUSY_FOR)?;
+    let start = Instant::now();
+    loop {
+        match set_up(&conn) {
+            Err(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) && start.elapsed() < BUSY_FOR => std::thread::sleep(Duration::from_millis(20)),
+            done => return done.map(|()| conn),
+        }
+    }
+}
+
+/// WAL, its limits and the tables: each step can be done again.
+fn set_up(conn: &Connection) -> rusqlite::Result<()> {
+    #[cfg(test)]
+    Busy::now()?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "journal_size_limit", WAL_LIMIT)?;
-    create(&conn)?;
-    Ok(conn)
+    create(conn)
+}
+
+/// How long after a failed opening the cache is not tried again: one that cannot be opened (a
+/// full disk, a folder without rights) is not tried, nor said in the log, at every thumbnail.
+const OPEN_AGAIN_AFTER: Duration = Duration::from_secs(5);
+
+/// The writer's channel, or a reader, opened at first use. An opening failed is said in the log
+/// and tried again `OPEN_AGAIN_AFTER` later: kept failed, that thread (or, for the writer, the
+/// whole session) stayed without the cache (MIN, 16/12).
+struct Opened<T> {
+    value: Option<T>,
+    failed: Option<Instant>,
+}
+
+impl<T> Opened<T> {
+    const fn new() -> Self {
+        Opened { value: None, failed: None }
+    }
+
+    fn get<E: std::fmt::Display>(&mut self, what: &str, open: impl FnOnce() -> Result<T, E>) -> Option<&T> {
+        if self.value.is_none() && self.failed.is_none_or(|at| at.elapsed() >= OPEN_AGAIN_AFTER) {
+            match open() {
+                Ok(value) => (self.value, self.failed) = (Some(value), None),
+                Err(e) => {
+                    log!("thumbnail cache: the {what} not opened, tried again in {OPEN_AGAIN_AFTER:?}: {e}");
+                    self.failed = Some(Instant::now());
+                }
+            }
+        }
+        self.value.as_ref()
+    }
 }
 
 fn create(conn: &Connection) -> rusqlite::Result<()> {
@@ -182,16 +236,17 @@ enum Write {
 /// What waits for a purge: it gets the line for the log.
 type Purged = Box<dyn FnOnce(String) + Send>;
 
-/// Channel to the writer thread, started on first use.
-fn writer() -> Option<&'static Sender<Write>> {
-    static TX: OnceLock<Option<Sender<Write>>> = OnceLock::new();
-    TX.get_or_init(|| {
-        let conn = open().ok()?;
+/// Channel to the writer thread, started on first use; one only, as the lock is held until it is.
+fn writer() -> Option<Sender<Write>> {
+    static TX: Mutex<Opened<Sender<Write>>> = Mutex::new(Opened::new());
+    let mut tx = TX.lock().unwrap_or_else(PoisonError::into_inner);
+    tx.get("writer", || {
+        let conn = open().map_err(|e| e.to_string())?;
         let (tx, rx) = channel();
-        std::thread::Builder::new().name("thumbcache".into()).spawn(move || write_loop(conn, rx)).ok()?;
-        Some(tx)
+        std::thread::Builder::new().name("thumbcache".into()).spawn(move || write_loop(conn, rx)).map_err(|e| e.to_string())?;
+        Ok::<_, String>(tx)
     })
-    .as_ref()
+    .cloned()
 }
 
 #[cfg(test)]
@@ -336,6 +391,18 @@ pub fn forget(source: &str, paths: Vec<String>, done: impl FnOnce() + Send + 'st
     }
 }
 
+/// Waits, `within` at most, until the writer has committed everything sent to it before: what was
+/// saved just before (a thumbnail just made and its details) can be read then. False if it was
+/// still busy (a slow disk, a VACUUM). It blocks: never on the window's thread.
+pub fn written(within: Duration) -> bool {
+    let (tx, rx) = channel();
+    // A forget of nothing: its `done` is called after the commit of what came before it.
+    forget("", Vec::new(), move || {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(within).is_ok()
+}
+
 pub fn trim(limit: u64) {
     send(Write::Trim { limit });
 }
@@ -372,7 +439,12 @@ pub fn stats() -> (u64, u64) {
 
 thread_local! {
     /// Readers, one per thread (WAL: they do not wait for the writer).
-    static READ: Option<Connection> = open().ok();
+    static READ: RefCell<Opened<Connection>> = const { RefCell::new(Opened::new()) };
+}
+
+/// `query` with this thread's reader; `None` without it.
+fn read<T>(query: impl FnOnce(&Connection) -> Option<T>) -> Option<T> {
+    READ.with(|r| query(r.borrow_mut().get("reader", open)?))
 }
 
 /// The key a phone's date without its zone had before #335: Unix seconds, the phone's clock time
@@ -421,14 +493,13 @@ pub fn load_meta(source: &str, file: &File) -> Option<String> {
 }
 
 fn load_meta_exact(source: &str, file: &File) -> Option<String> {
-    READ.with(|conn| {
-        conn.as_ref()?
-            .query_row(
-                "SELECT data FROM meta WHERE source = ?1 AND path = ?2 AND size = ?3 AND modified = ?4",
-                params![source, file.path, file.size as i64, file.modified],
-                |r| r.get(0),
-            )
-            .ok()
+    read(|conn| {
+        conn.query_row(
+            "SELECT data FROM meta WHERE source = ?1 AND path = ?2 AND size = ?3 AND modified = ?4",
+            params![source, file.path, file.size as i64, file.modified],
+            |r| r.get(0),
+        )
+        .ok()
     })
 }
 
@@ -439,14 +510,13 @@ pub fn load_info(source: &str, file: &File) -> Option<crate::thumb_details::Info
 }
 
 fn load_info_exact(source: &str, file: &File) -> Option<crate::thumb_details::Info> {
-    READ.with(|conn| {
-        conn.as_ref()?
-            .query_row(
-                "SELECT data FROM info WHERE source = ?1 AND path = ?2 AND size = ?3 AND modified = ?4",
-                params![source, file.path, file.size as i64, file.modified],
-                |r| r.get::<_, String>(0),
-            )
-            .ok()
+    read(|conn| {
+        conn.query_row(
+            "SELECT data FROM info WHERE source = ?1 AND path = ?2 AND size = ?3 AND modified = ?4",
+            params![source, file.path, file.size as i64, file.modified],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
     })
     .as_deref()
     .and_then(crate::thumb_details::Info::from_json)
@@ -489,23 +559,20 @@ pub fn take(path: &str, size: u64) -> Option<Vec<u8>> {
 /// The thumbnail saved for `path` of `source`, whichever version: the file's size and the
 /// encoded image. For a copy or a move: the new file has the same content.
 pub fn stored(source: &str, path: &str) -> Option<(u64, Vec<u8>)> {
-    READ.with(|conn| {
-        conn.as_ref()?
-            .query_row("SELECT size, data FROM thumbs WHERE source = ?1 AND path = ?2", params![source, path], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))
-            .ok()
+    read(|conn| {
+        conn.query_row("SELECT size, data FROM thumbs WHERE source = ?1 AND path = ?2", params![source, path], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?))).ok()
     })
 }
 
 pub fn load(source: &str, file: &File) -> Option<DynamicImage> {
     let data: Vec<u8> = found(source, file, |file| {
-        READ.with(|conn| {
-            conn.as_ref()?
-                .query_row(
-                    "SELECT data FROM thumbs WHERE source = ?1 AND path = ?2 AND size = ?3 AND modified = ?4",
-                    params![source, file.path, file.size as i64, file.modified],
-                    |r| r.get(0),
-                )
-                .ok()
+        read(|conn| {
+            conn.query_row(
+                "SELECT data FROM thumbs WHERE source = ?1 AND path = ?2 AND size = ?3 AND modified = ?4",
+                params![source, file.path, file.size as i64, file.modified],
+                |r| r.get(0),
+            )
+            .ok()
         })
     })?;
     send(Write::Touch { source: source.to_string(), path: file.path.clone() });
@@ -538,9 +605,128 @@ pub fn encode(img: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
     Ok(data)
 }
 
+/// The cache's writer held, for the tests, as on a slow disk: it stops once what was sent to it
+/// before is committed, and writes nothing more until this is dropped. One writer for the whole
+/// test process: held only in a test run in its own process (`own_folder`), or very briefly.
+#[cfg(test)]
+pub(crate) struct Held {
+    _release: Sender<()>,
+}
+
+#[cfg(test)]
+impl Held {
+    pub(crate) fn new() -> Held {
+        let (release, wait) = channel::<()>();
+        let (stopped, held) = channel();
+        forget("", Vec::new(), move || {
+            let _ = stopped.send(());
+            let _ = wait.recv();
+        });
+        held.recv_timeout(Duration::from_secs(30)).expect("the cache's writer not held");
+        Held { _release: release }
+    }
+}
+
+/// The step to WAL of every opening of the cache answering SQLITE_BUSY, for the tests, for a
+/// while from the first opening tried: as when other threads open a new cache file at the same
+/// moment (16/12, MIN). For the whole test process: only in a test run in its own process.
+#[cfg(test)]
+pub(crate) struct Busy;
+
+#[cfg(test)]
+static BUSY: Mutex<Option<(Duration, Option<std::time::Instant>, std::ffi::c_int)>> = Mutex::new(None);
+
+#[cfg(test)]
+impl Busy {
+    /// Openings answer busy for `long` from the first one.
+    pub(crate) fn for_a_while(long: Duration) -> Busy {
+        *BUSY.lock().unwrap() = Some((long, None, rusqlite::ffi::SQLITE_BUSY));
+        Busy
+    }
+
+    /// Openings fail for `long` from the first one, with an error that is not "busy" (a folder
+    /// without rights, say): not tried again at once.
+    fn failing_for(long: Duration) -> Busy {
+        *BUSY.lock().unwrap() = Some((long, None, rusqlite::ffi::SQLITE_CANTOPEN));
+        Busy
+    }
+
+    fn now() -> rusqlite::Result<()> {
+        let mut busy = BUSY.lock().unwrap();
+        let Some((long, from, code)) = busy.as_mut() else { return Ok(()) };
+        if from.get_or_insert_with(std::time::Instant::now).elapsed() >= *long {
+            return Ok(());
+        }
+        Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(*code), Some("made up for the tests".into())))
+    }
+}
+
+#[cfg(test)]
+impl Drop for Busy {
+    fn drop(&mut self) {
+        *BUSY.lock().unwrap() = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MIN (16/12): the cache file, not there yet, opened by many threads at the same moment, as
+    /// the loader's threads do at the first folder of a session (`READ` of each thread, the
+    /// writer). The step to WAL answered "database is locked" to some, in less than 1 ms, and
+    /// that thread stayed without the cache.
+    #[test]
+    fn a_new_cache_opened_by_many_threads_at_once() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-min-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        const THREADS: usize = 8;
+        let mut failed = Vec::new();
+        for round in 0..50 {
+            let path = dir.join(format!("{round}.db"));
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+            let threads: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    let (path, barrier) = (path.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        open_at(&path)
+                    })
+                })
+                .collect();
+            // Kept open until all have tried, as the app keeps them.
+            let opened: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+            failed.extend(opened.iter().filter_map(|r| r.as_ref().err().map(|e| format!("round {round}: {e}"))));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(failed.is_empty(), "{} of {} openings failed:\n{}", failed.len(), 50 * THREADS, failed.join("\n"));
+    }
+
+    /// MIN (16/12): an opening of the cache that failed (here a made-up error, for a moment) stayed
+    /// failed for the session: the reader of that thread, and the writer, for every file after.
+    /// Tried again later, they read and write.
+    #[test]
+    fn an_opening_failed_is_tried_again_later() {
+        if crate::audit_family_1::own_folder("thumbcache::tests::an_opening_failed_is_tried_again_later") {
+            return;
+        }
+        use crate::thumb_details::Info;
+        // Made-up file and details, of no real picture.
+        let (source, file) = ("test-again://", File { path: "again.jpg".into(), size: 30, modified: "made up".into() });
+        let info = Info { pixels: Some([30, 20]), ..Default::default() };
+        let failing = Busy::failing_for(Duration::from_millis(300));
+        assert_eq!(load_info(source, &file), None);
+        save_info(source, &file, &info);
+        std::thread::sleep(Duration::from_secs(6));
+        drop(failing);
+        save_info(source, &file, &info);
+        let start = std::time::Instant::now();
+        while load_info(source, &file).is_none() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(load_info(source, &file), Some(info), "not written, or not read, once the cache opens");
+    }
 
     /// A cache made before #139 (thumbnails and metadata only) opens as it is: its rows stay, the
     /// table of details is added empty, and they are read from the files when wanted.

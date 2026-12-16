@@ -5,12 +5,9 @@ use super::*;
 
 mod fake_engine;
 
-/// A folder of the test's own, in the temporary folder.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("eyecansee-pdf-engine-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A folder of the test's own, in the temporary folder, removed at the end of the test (TD24).
+fn scratch(name: &str) -> crate::test_folders::Scratch {
+    crate::test_folders::Scratch::new(&format!("eyecansee-pdf-engine-{name}"))
 }
 
 /// The folder of the pretend engines, beside this test program: a hard link to it there takes no
@@ -271,7 +268,8 @@ fn a_wrong_program_is_refused() {
     assert_eq!(id, FAILED);
     assert!(detail.contains("eyecansee-pdf-engine 2"), "{detail}");
     assert_eq!(e.pid(), None);
-    let missing = scratch("missing").join("engine");
+    let dir = scratch("missing");
+    let missing = dir.join("engine");
     assert_eq!(e.count(&missing, file).unwrap_err().0, FAILED);
 }
 
@@ -654,7 +652,8 @@ fn pdf_engine_text_live() {
         crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
         return;
     };
-    let pdf = scratch("text-live").join("words.pdf");
+    let dir = scratch("text-live");
+    let pdf = dir.join("words.pdf");
     std::fs::write(&pdf, text_pdf(&[(72.0, 700.0, "La cooperazione inter-"), (72.0, 676.0, "nazionale \\350 Perch\\351 no"), (72.0, 652.0, "fine")])).unwrap();
     let e = engine(WAIT, IDLE);
     let page = e.chars(&program, &pdf, 0).unwrap().expect("engine 1.2");
@@ -788,7 +787,8 @@ const PASSWORD_CHILD: &str = "EYECANSEE_TEST_PDF_PASSWORD_CHILD";
 fn the_password_of_a_pdf() {
     let secret_wrong = "s3cret-wrông";
     if std::env::var_os(PASSWORD_CHILD).is_none() {
-        let log = scratch("password-log").join("log.txt");
+        let dir = scratch("password-log");
+        let log = dir.join("log.txt");
         let name = format!("{}::the_password_of_a_pdf", module_path!().split_once("::").unwrap().1);
         let out = Command::new(std::env::current_exe().unwrap()).args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"]).env(PASSWORD_CHILD, "1").env("EYECANSEE_LOG", &log).output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -849,7 +849,8 @@ fn pdf_engine_password_live() {
         crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
         return;
     };
-    let pdf = scratch("password-live").join("locked.pdf");
+    let dir = scratch("password-live");
+    let pdf = dir.join("locked.pdf");
     std::fs::write(&pdf, include_bytes!("../../pdf-engine/src/fixtures/locked-r6.pdf")).unwrap();
     let e = engine(WAIT, Duration::from_millis(300));
     assert_eq!(e.count(&program, &pdf).unwrap_err().0, PASSWORD);

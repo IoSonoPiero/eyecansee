@@ -27,6 +27,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `system_ffmpeg_live` (src/ffmpeg.rs): needs the system's FFmpeg
 - `system_mpv_live` (src/mpv_load.rs): needs the system's libmpv
 - `audio_jobs_live` (src/audio_job.rs): needs FFmpeg
+- `convert_through_names_taken_first_live` (src/batch.rs): needs FFmpeg
 - `heic_live` (src/heic_write/live.rs): needs FFmpeg with libx265 or libkvazaar
 - `video_turn_live` (src/video_turn.rs): needs FFmpeg
 - `video_saved_turned_live` (src/video_turn.rs): needs FFmpeg
@@ -120,6 +121,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
 - `crw_portrait_live` (src/raw_meta.rs): a RAW of the private collection
+- `cups_margins_live` (src/print/cups.rs): needs CUPS on this computer and a print queue: EYECANSEE_PRINTER (and EYECANSEE_PAPER, EYECANSEE_PAPER_MM for a paper other than A4); reads only, prints nothing
 - `devices_now` (src/devices.rs): prints the devices of this computer
 - `draco_opens_in_debug_live` (src/model_gltf_unpack.rs): a model of the private collection: EYECANSEE_FERRARI
 - `draco_without_a_panic_live` (src/model_gltf_unpack.rs): models of your own: EYECANSEE_DRACO
@@ -131,6 +133,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `formats_for_191` (src/model_ply.rs): writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT
 - `formats_outcome_live` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
 - `frame_live` (src/video_frame.rs): needs libmpv and a video: EYECANSEE_FRAME_VIDEO
+- `ftl_link_to_a_folder_on_the_virtual_phone` (src/mtp.rs): what mtp-rs's virtual phone does with a link to a folder, printed only
+- `ftl_proftpd_live` (src/ftp/tests/links_off.rs): needs the ProFTPD of a test container, with ShowSymlinks off and on: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
+- `ftl_walk_leaves_out_a_link_shown_as_a_folder` (src/ftp/tests/links_off.rs): Copy and Merge from FTP with ShowSymlinks off, for the 0.80.0
 - `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
 - `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
 - `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES
@@ -156,9 +161,11 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mtp_two_storages_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
+- `nv_many_tiny_pictures` (src/cad_image.rs): a measure for NV other 9 (doubts of 16/12): by name, in --release, --nocapture
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `eyecansee_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, in the session: EyeCanSee with a PDF, started where Windows lets its engine in no job, open for 25 s to see what it says (#396): EYECANSEE_EXE, EYECANSEE_TEST_PDF
+- `open_copy_leaves_the_runtime_free` (src/open_copy.rs): 16/12 OC2, 1 GB of memory and timing (a task of the runtime at most 50 ms late): --release, TMPDIR on a disk, --nocapture
 - `pdf_engine_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, started by a program in no job object (a window of the session, not SSH): the PDF engine where Windows lets it in no job: it works with its own block on other programs, or is not used (#396): EYECANSEE_PDF_ENGINE
 - `pdf_engine_old_live` (src/pdf_engine/tests.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
 - `pdf_find_live` (src/pdf_find_view_tests.rs): needs the PDF engine 1.2 and the test files (#425): Ctrl+F through the whole app on long-600p.pdf and a scan, and the times on us-budget-1224p.pdf when there: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
@@ -167,6 +174,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `phone_move_of_300_files_timed` (src/audit_family_1.rs): measure (#194): needs the phone, EYECANSEE_MTP=<serial>
 - `phone_samples` (src/edit/save/tests.rs): phone photos of the private collection
 - `pictures_time_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
+- `proftpd_links_live` (src/ftp/tests/proftpd_live.rs): a ProFTPD in a throwaway container on this computer, made-up user and data: EYECANSEE_FTP_HOST, EYECANSEE_FTP_PORT, EYECANSEE_FTP_USER, EYECANSEE_FTP_PASSWORD; with ShowSymlinks off it shows NV FTP 1 (doubts of 16/12)
+- `proftpd_patterns_live` (src/ftp/tests/proftpd_live.rs): a ProFTPD in a throwaway container on this computer, made-up user and data: EYECANSEE_FTP_HOST, EYECANSEE_FTP_PORT, EYECANSEE_FTP_USER, EYECANSEE_FTP_PASSWORD; NV FTP 2 (doubts of 16/12)
+- `proftpd_trash_live` (src/ftp/tests/proftpd_live.rs): a ProFTPD in a throwaway container on this computer, made-up user and data: EYECANSEE_FTP_HOST, EYECANSEE_FTP_PORT, EYECANSEE_FTP_USER, EYECANSEE_FTP_PASSWORD; with ShowSymlinks off it shows NV FTP 1 (doubts of 16/12)
 - `psd_live` (src/psd.rs): files of your own: EYECANSEE_PSD
 - `quebec_city_live` (src/meta.rs): a photo of the private collection
 - `r1_measure_a_large_paste` (src/edit_page/frame_work.rs): a measure: by name, in --release

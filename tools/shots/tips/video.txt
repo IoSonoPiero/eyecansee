@@ -5,6 +5,10 @@ set window_start "remember"
 set window_size [800, 540]
 width 640
 2 open Bees on flowers.webm
-6 move 400 300 0.3
-7 shot video 0 65 800 450
-7.5 end
+# The moment of the pictures of 30 November, with a click on the timeline (shorter in Italian,
+# Finisce alle): 1:00 of 1:40 in English (60 %), 0:21 in Italian (21 %).
+en: 6 click 410 487
+it: 6 click 375 487
+6.1 move 400 300 0.3
+6.6 shot video 0 65 800 450
+7 end

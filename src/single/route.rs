@@ -5,7 +5,9 @@
 //! last used (made, or brought to the front). A start hands its address to the windows of the
 //! list in that order (`route`): the first that takes it says `ok`, one editing says `own`. A
 //! window gone without leaving the list (closed by force) answers nobody: its file is removed.
-//! The name of the first window stays as before, for the starts of 0.78.0 and before.
+//! The name of the first window stays as before, for the starts of 0.78.0 and before. The first
+//! window, which listens on that name too, writes `first` in its file of the list: stuck, it is
+//! not asked again on that name (one wait, not two).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +16,7 @@ use std::time::SystemTime;
 use super::{Handover, Inbox, TIMES, Times, hand_over_within, listen_within};
 
 /// The folder of the list.
-fn dir() -> Option<PathBuf> {
+pub(super) fn dir() -> Option<PathBuf> {
     crate::thumbcache::cache_dir().map(|d| d.join("windows"))
 }
 
@@ -32,15 +34,15 @@ pub(super) enum Routed {
     AllEditing,
     /// No window answered (none listed, or all gone): as before #130, by the first window's name.
     Nobody,
+    /// No window took it, and the first window, which holds the first window's name too, did not
+    /// answer in time: asked again on that name, it would hold the start as long again (check of
+    /// 16/12, D12). A window of its own.
+    FirstStuck,
 }
 
-/// The start: `address` to the windows of the list, the one used last first.
-pub(super) fn route(base: &str, address: &str, token: Option<&str>) -> Routed {
-    dir().map_or(Routed::Nobody, |dir| route_in(&dir, base, address, token, TIMES))
-}
-
-fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str>, times: Times) -> Routed {
-    let mut editing = false;
+/// The start: `address` to the windows of the list in `dir`, the one used last first.
+pub(super) fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str>, times: Times) -> Routed {
+    let (mut editing, mut first_stuck) = (false, false);
     for id in by_use(dir) {
         match hand_over_within(&own_socket(base, &id), address, token, times) {
             Handover::Done => {
@@ -52,11 +54,30 @@ fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str>, times: T
                 let line = off_the_list(&dir.join(&id));
                 log!("{line}");
             }
-            // Stuck, closing, or another user's: the next one.
-            Handover::Silent | Handover::Again | Handover::Foreign => {}
+            // Stuck: the next one, and not asked again on the first window's name if it is that one.
+            // A window gone keeps no listening, so a file of a first window closed by force
+            // answers `Nobody` above, never this.
+            Handover::Silent => first_stuck |= is_first(&dir.join(&id)),
+            // Closing, or another user's: the next one.
+            Handover::Again | Handover::Foreign => {}
         }
     }
-    if editing { Routed::AllEditing } else { Routed::Nobody }
+    match (editing, first_stuck) {
+        (true, _) => Routed::AllEditing,
+        (false, true) => {
+            log!("single instance: the first window did not answer, not asked again");
+            Routed::FirstStuck
+        }
+        (false, false) => Routed::Nobody,
+    }
+}
+
+/// What the first window writes in its file of the list.
+const FIRST: &[u8] = b"first";
+
+/// Whether `window`, a file of the list, is the first window's.
+fn is_first(window: &Path) -> bool {
+    std::fs::read(window).is_ok_and(|text| text == FIRST)
 }
 
 /// The ids in the list, the one used last first.
@@ -86,16 +107,17 @@ impl Drop for Listed {
     }
 }
 
-/// At the making of the window: it listens on its own name and joins the list, as used now.
-pub(super) fn join(base: &str) -> Option<Listed> {
-    join_in(&dir()?, base, crate::other_windows::id(), TIMES)
+/// At the making of the window: it listens on its own name and joins the list, as used now;
+/// `first`: it holds the first window's name too.
+pub(super) fn join(base: &str, first: bool) -> Option<Listed> {
+    join_in(&dir()?, base, crate::other_windows::id(), first, TIMES)
 }
 
-fn join_in(dir: &Path, base: &str, id: &str, times: Times) -> Option<Listed> {
+pub(super) fn join_in(dir: &Path, base: &str, id: &str, first: bool, times: Times) -> Option<Listed> {
     let inbox = listen_within(&own_socket(base, id), times).map_err(|e| log!("single instance: own name not made ({e})")).ok()?;
     std::fs::create_dir_all(dir).ok()?;
     let file = dir.join(id);
-    std::fs::write(&file, b"").ok()?;
+    std::fs::write(&file, if first { FIRST } else { b"" }).ok()?;
     Some(Listed { inbox: Some(inbox), file })
 }
 
@@ -129,10 +151,11 @@ fn off_the_list(window: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, SystemTime};
 
     use super::{Routed, join_in, own_socket, route_in};
     use crate::single::TIMES;
+    use crate::test_wait::Wait;
 
     fn test_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("eyecansee-route-{tag}-{}", std::process::id()));
@@ -172,9 +195,9 @@ mod tests {
         let dir = test_dir("last");
         let base = format!("eyecansee-test-{}-route.sock", std::process::id());
         let (old, before, last) = ("000000000000000a", "000000000000000b", "000000000000000c");
-        let old = join_in(&dir, &base, old, TIMES).unwrap();
-        let before = join_in(&dir, &base, before, TIMES).unwrap();
-        let last = join_in(&dir, &base, last, TIMES).unwrap();
+        let old = join_in(&dir, &base, old, false, TIMES).unwrap();
+        let before = join_in(&dir, &base, before, false, TIMES).unwrap();
+        let last = join_in(&dir, &base, last, false, TIMES).unwrap();
         let t = SystemTime::now();
         for (listed, ago) in [(&old, 30), (&before, 20), (&last, 10)] {
             std::fs::File::options().write(true).open(&listed.file).unwrap().set_modified(t - Duration::from_secs(ago)).unwrap();
@@ -184,7 +207,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (d, b) = (dir.clone(), base.clone());
         std::thread::spawn(move || tx.send(route_in(&d, &b, "/a.png", None, TIMES)));
-        let (mut got, since) = ((Vec::new(), Vec::new(), Vec::new()), Instant::now());
+        let (mut got, wait) = ((Vec::new(), Vec::new(), Vec::new()), Wait::within(20));
         let routed = loop {
             got.0.extend(last.inbox.as_ref().unwrap().take(true));
             got.1.extend(before.inbox.as_ref().unwrap().take(false));
@@ -192,7 +215,7 @@ mod tests {
             if let Ok(r) = rx.try_recv() {
                 break Some(r);
             }
-            if since.elapsed() > Duration::from_secs(20) {
+            if wait.over() {
                 break None;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -204,7 +227,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (d, b) = (dir.clone(), base.clone());
         std::thread::spawn(move || tx.send(route_in(&d, &b, "/b.png", None, TIMES)));
-        let since = Instant::now();
+        let wait = Wait::within(20);
         let routed = loop {
             for listed in [&old, &before, &last] {
                 assert!(listed.inbox.as_ref().unwrap().take(true).is_empty());
@@ -212,7 +235,7 @@ mod tests {
             if let Ok(r) = rx.try_recv() {
                 break Some(r);
             }
-            if since.elapsed() > Duration::from_secs(20) {
+            if wait.over() {
                 break None;
             }
             std::thread::sleep(Duration::from_millis(10));
