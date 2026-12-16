@@ -26,13 +26,13 @@ pub(crate) struct Follow {
     step: Option<Step>,
 }
 
-/// The place open on a drive that leads to another share now: opened again at `address` (its
-/// folder) once nothing holds it (`Wait`), then the opening on its way (`Opening`), at the drive's
-/// root (`root`) if the folder was not there. Dropped if the user goes elsewhere meanwhile (`at`,
-/// the place and folder when it was asked).
+/// The place open on the drive `base` that leads to another share now: its folder opened again
+/// once nothing holds it (`Wait`), then the opening of the folder `dir` at `address` on its way
+/// (`Opening`), at the drive's root (`root`) if the folder was not there. Another folder of the
+/// drive open meanwhile is the one opened again; another place open, nothing is.
 enum Step {
-    Wait { at: String, address: String },
-    Opening { at: String, address: String, root: bool, job: Job },
+    Wait { base: String },
+    Opening { base: String, dir: String, address: String, root: bool, job: Job },
 }
 
 /// A base on a drive letter, as `source::on_letter` gives it: "Z:\".
@@ -51,6 +51,14 @@ fn share_of<'a>(shares: &'a [Share], base: &str) -> Option<&'a str> {
 /// followed is the one of the scan before when the place is new (the list does not change between
 /// two scans: it was so when the place opened). A drive gone, or whose share Windows does not
 /// say, changes nothing: `net use Z: /delete` and then a new `net use` come as two scans.
+/// The drives of the scan `before` whose share is another one in the scan `now`, or no longer said
+/// there (the drive gone): what is remembered of their folders (`share_seen`) is of a share they
+/// may no longer lead to.
+fn drives_changed(before: &[Share], now: &[Share]) -> Vec<String> {
+    let changed = |s: &Share| s.unc.as_deref().is_some_and(|old| !share_of(now, &s.path).is_some_and(|new| crate::network::same(old, new)));
+    before.iter().filter(|s| letter_base(&s.path) && changed(s)).map(|s| s.path.clone()).collect()
+}
+
 pub(crate) fn follow(record: Option<(String, String)>, base: &str, before: &[Share], now: &[Share]) -> (Option<(String, String)>, bool) {
     if !letter_base(base) {
         return (None, false);
@@ -66,13 +74,20 @@ pub(crate) fn follow(record: Option<(String, String)>, base: &str, before: &[Sha
 impl App {
     /// A new scan of the network (`on_network`, before the list kept changes): if the drive of
     /// the place open leads to another share now, its folder opens again (`poll_drive_moved`).
+    /// What is remembered of the folders of every drive that changed goes, also of a drive not
+    /// open now: entered again by its address, it was entered on the share before (`seen_place`).
     pub(crate) fn follow_drive(&mut self, shares: &[Share]) {
+        for drive in drives_changed(&self.shares.network, shares) {
+            log!("drive {drive:?} changed: what is remembered of its folders forgotten");
+            self.forget_seen(&drive);
+        }
         let (record, moved) = follow(self.drive_moved.record.take(), &self.base, &self.shares.network, shares);
         self.drive_moved.record = record;
         if moved {
-            let address = self.display(&self.dir);
-            log!("drive {:?} leads to another share now: {address:?} opened again there", self.base);
-            self.drive_moved.step = Some(Step::Wait { at: self.drive_place(), address });
+            log!("drive {:?} leads to another share now: its folder {:?} opened again there", self.base, self.dir);
+            let base = self.base.clone();
+            self.forget_seen(&base);
+            self.drive_moved.step = Some(Step::Wait { base });
         }
     }
 
@@ -80,27 +95,36 @@ impl App {
     /// holds it; at the drive's root if its folder is not there.
     pub(crate) fn poll_drive_moved(&mut self, ctx: &egui::Context) {
         let Some(step) = self.drive_moved.step.take() else { return };
-        let (Step::Wait { at, .. } | Step::Opening { at, .. }) = &step;
-        if *at != self.drive_place() {
-            log!("drive changed: the user went elsewhere, {at:?} not opened again");
-            return;
+        let (Step::Wait { base } | Step::Opening { base, .. }) = &step;
+        if *base != self.base {
+            // Left with the listings of the share before, kept by `opened` (`keep_seen`).
+            log!("drive changed: another place open, {base:?} not opened again; what is remembered of it forgotten");
+            let base = base.clone();
+            return self.forget_seen(&base);
         }
         if self.drive_held() {
             self.drive_moved.step = Some(step);
             return;
         }
         match step {
-            Step::Wait { at, address } => {
+            Step::Wait { base } => {
+                let (dir, address) = (self.dir.clone(), self.display(&self.dir));
                 let job = self.drive_opening(&address, ctx);
-                self.drive_moved.step = Some(Step::Opening { at, address, root: false, job });
+                self.drive_moved.step = Some(Step::Opening { base, dir, address, root: false, job });
             }
-            Step::Opening { at, address, root, job } => match job.ready() {
-                None => self.drive_moved.step = Some(Step::Opening { at, address, root, job }),
+            // Another folder of the drive open meanwhile: that one.
+            Step::Opening { base, dir, .. } if dir != self.dir => {
+                log!("drive changed: {:?} open now instead of {dir:?}", self.dir);
+                self.drive_moved.step = Some(Step::Wait { base });
+                ctx.request_repaint();
+            }
+            Step::Opening { base, dir, address, root, job } => match job.ready() {
+                None => self.drive_moved.step = Some(Step::Opening { base, dir, address, root, job }),
                 Some(Err((id, _))) if !root => {
                     let address = self.base.clone();
                     log!("drive changed: the folder is not on the new share ({id}), {address:?} opened");
                     let job = self.drive_opening(&address, ctx);
-                    self.drive_moved.step = Some(Step::Opening { at, address, root: true, job });
+                    self.drive_moved.step = Some(Step::Opening { base, dir, address, root: true, job });
                 }
                 Some(opened) => self.reopen_moved(ctx, &address, opened),
             },
@@ -129,11 +153,6 @@ impl App {
             self.forget_seen(&base);
         }
         self.opened(ctx, address, false, opened);
-    }
-
-    /// The place and folder open, to tell whether the user went elsewhere.
-    fn drive_place(&self) -> String {
-        format!("{}{}", self.base, self.dir)
     }
 
     /// Whether the place open waits before it opens again on the new share: the viewer, the
@@ -203,6 +222,17 @@ pub(crate) mod tests {
             assert_eq!(follow(None, base, &a, &b), (None, false), "{base}");
         }
         assert_eq!(follow(record("Y:\\", r"\\nas-prova\films"), "Z:\\", &a, &a), (record("Z:\\", r"\\nas-prova\photos"), false));
+    }
+
+    /// The drives whose share changed or that are gone: what is remembered of their folders goes.
+    #[test]
+    fn the_drives_changed_in_a_scan() {
+        let a = scan(&[("Z:\\", r"\\nas-prova\photos"), ("Y:\\", r"\\nas-prova\films"), ("X:\\", r"\\nas-prova\music")]);
+        let b = scan(&[("Z:\\", r"\\NAS-PROVA\Photos\"), ("Y:\\", r"\\nas-prova\other")]);
+        assert_eq!(drives_changed(&a, &b), ["Y:\\", "X:\\"]);
+        assert!(drives_changed(&a, &a).is_empty() && drives_changed(&[], &a).is_empty());
+        let unknown = vec![Share { name: "Z:".into(), path: "Z:\\".into(), unc: None }];
+        assert!(drives_changed(&unknown, &b).is_empty());
     }
 
     /// The place `Z:\<dir>` as `source::on_letter` opens it on a network drive, its share here a
@@ -288,17 +318,53 @@ pub(crate) mod tests {
         h.app.on_network(scan(&[("Z:\\", unc_one)]));
         h.until(|a| a.dir.is_empty() && a.listing_pending.is_empty() && a.listings.contains_key(""), "Z:\\ open");
         assert_eq!(h.app.error, None);
-        // The user gone elsewhere meanwhile: nothing opens again.
-        GIVEN.with(|g| g.borrow_mut().clear());
+        // Another folder of the drive entered while it waits: that one opens on the new share.
+        GIVEN.with(|g| g.borrow_mut().insert("Z:\\foto\\".into(), on_drive(&two, "foto/")));
         h.app.listing_pending.insert(String::new());
         h.app.on_network(scan(&[("Z:\\", unc_two)]));
         h.frame(vec![]);
-        h.app.dir = "foto/".into();
-        h.app.listing_pending.clear();
-        for _ in 0..5 {
-            h.frame(vec![]);
+        h.app.set_dir("foto/".into());
+        h.app.listing_pending.remove("");
+        h.until(|a| a.listing_pending.is_empty() && matches!(a.listings.get("foto/"), Some(Ok(l)) if l.files.iter().any(|f| f.path.ends_with("b.png"))), "the folder entered meanwhile, on the new share");
+        assert_eq!((h.app.base.as_str(), h.app.dir.as_str(), h.app.drive_moved.step.is_none()), ("Z:\\", "foto/", true));
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    /// C9-17: `Z:` mapped to another share while another place is open, or left before its folder
+    /// opened again there: `Z:\foto\` typed again was entered on the share before, from what was
+    /// remembered of it (`seen_place`).
+    #[test]
+    fn a_drive_mapped_elsewhere_is_not_entered_again_on_the_share_before() {
+        if crate::audit_family_1::own_folder("drive_moved::tests::a_drive_mapped_elsewhere_is_not_entered_again_on_the_share_before") {
+            return;
         }
-        assert_eq!((h.app.dir.as_str(), h.app.drive_moved.step.is_none()), ("foto/", true));
+        crate::watch::AS_NETWORK.set(true);
+        let run = folder("drive-moved-seen", &["c.png"]);
+        let one = run.join("one");
+        std::fs::create_dir_all(one.join("foto")).unwrap();
+        std::fs::copy(run.join("c.png"), one.join("foto/a.png")).unwrap();
+        let mut h = Harness::start(&format!("{}/", run.display()));
+        h.until(|a| a.listing_pending.is_empty() && a.listings.contains_key(&a.dir), "listed");
+        let ctx = h.ctx.clone();
+        for left_first in [true, false] {
+            h.app.opened(&ctx, "Z:\\foto\\", false, on_drive(&one, "foto/"));
+            h.until(|a| a.listing_pending.is_empty() && a.listings.contains_key("foto/"), "Z:\\foto\\ listed");
+            h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\photos")]));
+            if !left_first {
+                // Mapped elsewhere, its folder waiting to open again; then another place opens.
+                h.app.listing_pending.insert("foto/".into());
+                h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\other")]));
+            }
+            h.app.open_source(&ctx, &format!("{}/", run.display()));
+            assert_eq!(h.app.base, "/");
+            assert!(h.app.seen_place("Z:\\foto\\").is_some(), "remembered when left (left first: {left_first})");
+            if left_first {
+                h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\other")]));
+            }
+            h.frame(vec![]);
+            assert!(h.app.seen_place("Z:\\foto\\").is_none(), "Z:\\foto\\ entered again on the share before (left first: {left_first})");
+            h.app.on_network(Vec::new());
+        }
         let _ = std::fs::remove_dir_all(&run);
     }
 }
