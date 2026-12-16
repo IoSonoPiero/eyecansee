@@ -294,9 +294,9 @@ mod tests {
         h.frame(Vec::new());
         close_eyecansee(&mut h);
         h.until_within(20, |_| own_ffmpegs().is_empty(), "FFmpeg stopped");
-        let t = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::within(20);
         while !h.commands.contains(&ViewportCommand::Close) {
-            assert!(t.elapsed().as_secs() < 20, "the window not closed after FFmpeg stopped");
+            wait.check(|| "the window closed after FFmpeg stopped".into());
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

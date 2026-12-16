@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn every_window_waiting_hears_the_end() {
         use std::sync::atomic::AtomicUsize;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         static LOOK: Lookup = Lookup::new();
         static DONE: AtomicBool = AtomicBool::new(false);
         static HEARD: AtomicUsize = AtomicUsize::new(0);
@@ -219,9 +219,9 @@ mod tests {
         assert!(!LOOK.known(is_done, look, ear()), "the first window");
         assert!(!LOOK.known(is_done, || panic!("looked for twice"), ear()), "the second window");
         open.send(()).unwrap();
-        let since = Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while HEARD.load(Ordering::SeqCst) < 2 {
-            assert!(since.elapsed() < Duration::from_secs(10), "heard by {} window(s) of 2", HEARD.load(Ordering::SeqCst));
+            wait.check(|| format!("heard by {} window(s) of 2", HEARD.load(Ordering::SeqCst)));
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(LOOK.known(is_done, || panic!("looked for again"), ear()), "known now");

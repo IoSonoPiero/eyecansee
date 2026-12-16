@@ -382,9 +382,9 @@ mod tests {
 
     /// Until the server has been asked.
     fn wait_asked(seen: &Mutex<Vec<String>>) {
-        let since = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while seen.lock().unwrap().is_empty() {
-            assert!(since.elapsed() < SOON, "the server was never asked");
+            wait.check(|| "the server was never asked".into());
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -392,9 +392,9 @@ mod tests {
     /// What the thread `t` gives. A thread stuck (a lock it waits for and holds itself, say) fails
     /// the test instead of stopping it.
     fn ended<T>(t: JoinHandle<T>) -> T {
-        let since = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while !t.is_finished() {
-            assert!(since.elapsed() < SOON, "still under way after {SOON:?}");
+            wait.check(|| "the thread's end".into());
             std::thread::sleep(Duration::from_millis(5));
         }
         t.join().unwrap()
@@ -410,8 +410,6 @@ mod tests {
     const TODAY: u64 = 20_000;
     /// Long for a server on this computer, also with the machine busy.
     const LONG: Duration = Duration::from_secs(20);
-    /// What does not wait for a server ends within this, also with the machine busy.
-    const SOON: Duration = Duration::from_secs(10);
 
     /// A settings.json with this answer and this day, and the settings a window reads from it.
     fn saved(dir: &Path, count_copy: Option<bool>, count_day: Option<u64>) -> (PathBuf, Settings) {

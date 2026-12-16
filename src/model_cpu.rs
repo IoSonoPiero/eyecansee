@@ -57,21 +57,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use eframe::egui;
 
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::render3d::View;
 
-    /// Calls `ask` until it gives a picture, for 30 seconds at most.
+    /// Calls `ask` until it gives a picture, for 30 seconds at most (three times as long on the CI).
     fn picture(mut ask: impl FnMut() -> Option<egui::TextureId>, what: &str) -> egui::TextureId {
-        let end = Instant::now() + Duration::from_secs(30);
+        let wait = crate::test_wait::Wait::within(30);
         loop {
             if let Some(t) = ask() {
                 return t;
             }
-            assert!(Instant::now() < end, "{what}: no picture in 30 seconds");
+            wait.check(|| format!("{what}: a picture"));
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -134,9 +134,9 @@ mod tests {
         let first = picture(|| h.app.model_cpu_picture(&ctx, "a", &mesh, view, [64, 40]), "the first picture");
         let near = View { zoom: 2.0, ..view };
         assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, near, [64, 40]), Some(first));
-        let end = Instant::now() + Duration::from_secs(30);
+        let wait = crate::test_wait::Wait::within(30);
         while h.app.model.cpu.job.is_some() {
-            assert!(Instant::now() < end, "still drawing 30 seconds after the panic");
+            wait.check(|| "the end of the drawing after the panic".into());
             assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, near, [64, 40]), Some(first));
             std::thread::sleep(Duration::from_millis(5));
         }

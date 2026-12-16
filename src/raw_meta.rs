@@ -631,9 +631,9 @@ mod tests {
                 calls.push((format!("{way} {cut:?}"), ended));
             }
         }
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::test_wait::limit(crate::test_wait::SECS);
         let held: Vec<_> = calls.into_iter().filter(|(_, ended)| ended.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) != Ok(true)).map(|(call, _)| call).collect();
-        assert!(held.is_empty(), "not ended in 10 s, or read: {held:?}");
+        assert!(held.is_empty(), "not ended in time, or read: {held:?}");
     }
 
     /// A file `raw_decoder` turns away gets the very error rawler gives a file it does not know:
