@@ -678,7 +678,8 @@ async fn write_free(store: &crate::source::Store, path: &str, data: Vec<u8>) -> 
     let dir = crate::source::parent(path);
     let taken = store.names(&dir).await?;
     let path = format!("{dir}{}", crate::source::free_name(&taken, crate::source::name(path)));
-    crate::replace::write_whole(store, &path, data).await.map(|()| path)
+    // Taken between the reading and the writing: not replaced either (D17).
+    crate::replace::write_beside(store, &path, data).await
 }
 
 #[cfg(test)]
@@ -1068,6 +1069,36 @@ mod tests {
         let (jpg, beside) = (dir.join("clip.jpg"), dir.join("clip (2).jpg"));
         h.until(|_| beside.is_file() || std::fs::read(&jpg).ok() != Some(before.clone()), "the frame written");
         assert_eq!(std::fs::read(&jpg).unwrap(), before, "the file left out by View > Show written over");
+    }
+
+    /// D17 (16/12): Save as… took a name free in the folder's listing as free when writing too.
+    /// A file of that name made after the listing (by another computer, on a server, where the
+    /// grid is not read again by itself, or on a shared folder) was written over, without a
+    /// question and without the trash. It stays; the new file gets the first name free then, as
+    /// Save as… does without a listing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_keeps_a_file_made_after_the_listing() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::save_as_keeps_a_file_made_after_the_listing") {
+            return;
+        }
+        let dir = folder("save-as-late", &["a.jpg"]);
+        let mut h = Harness::new(&dir);
+        h.until(|app| app.files().len() == 1 && app.listing_pending.is_empty(), "the folder listed");
+        // The page of Save frame… of a video of this folder, its frame encoded.
+        let mut w = Window::new(format!("{}clip.mp4", h.app.dir));
+        w.choose(Format::Jpeg);
+        w.result = Some(Ok((Arc::new(b"the frame".to_vec()), None)));
+        let (to, name) = h.app.convert_dest(&w);
+        assert_eq!(name, "clip.jpg", "the name free in the listing");
+        // Made after the listing, no frame between: the grid does not know it.
+        let (jpg, beside) = (dir.join("clip.jpg"), dir.join("clip (2).jpg"));
+        std::fs::write(&jpg, b"made after the listing").unwrap();
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+        h.until(|_| beside.is_file() || std::fs::read(&jpg).ok().as_deref() != Some(&b"made after the listing"[..]), "the frame written");
+        assert_eq!(std::fs::read(&jpg).unwrap(), b"made after the listing", "the file made after the listing written over");
+        h.until(|_| std::fs::read(&beside).ok().as_deref() == Some(&b"the frame"[..]), "the frame written beside it");
     }
 
     /// Save frame with the box of the subtitles changed (#193): the frame grabbed again replaces

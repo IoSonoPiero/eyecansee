@@ -620,7 +620,7 @@ fn writing_guard(to: &Store, dest: &str) -> Option<crate::batch::Writing> {
 /// A new file of this computer takes its name only while it is free, as the disk tells names
 /// (`create_new`): a file there that the folder's names did not show, as one with other capitals
 /// where they do not count, is never written over (#204). Not under gvfs.
-fn claim(to: &Store, dest: &str) -> Result<(), Error> {
+pub(crate) fn claim(to: &Store, dest: &str) -> Result<(), Error> {
     let Some(file) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return Ok(()) };
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
         Ok(_) => Ok(()),

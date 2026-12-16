@@ -1063,6 +1063,20 @@ mod tests {
         });
     }
 
+    /// D17 (16/12): Save as… under a name free in a listing read before, taken since by another
+    /// computer (`album/a.jpg`): it stays, the new file is tried under the first name free then.
+    /// The fake server makes no new files: that one is refused as "not found".
+    #[test]
+    fn d17_save_as_onto_a_name_taken_since_goes_beside() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, world) = fake::start(&[]).await;
+            let op = Store::Sftp(server);
+            let written = crate::replace::write_beside(&op, "album/a.jpg", b"ours".to_vec()).await;
+            assert_eq!(written, Err(("error-not-found", "album/a (2).jpg".to_string())));
+            assert_eq!(*world.written.lock().unwrap(), Default::default(), "album/a.jpg written over");
+        });
+    }
+
     /// A link to a folder already walked, left out, is counted for the end of the copy (#183).
     /// Server: `tests/fake.rs` (`loop/again` → `loop/`).
     #[test]

@@ -145,7 +145,10 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
         return Err(Ok((NO_AUDIO, name)));
     }
     let names = new_names(job, &name, &codecs, taken);
-    let outputs = names.iter().map(|n| Output::new(out, format!("{dest}{n}"), n)).collect::<std::io::Result<Vec<Output>>>().map_err(|e| Err(e.to_string()))?;
+    let mut outputs = Vec::with_capacity(names.len());
+    for n in &names {
+        outputs.push(Output::free(out, dest, n, n).await.map_err(Ok)?);
+    }
     let paths: Vec<String> = outputs.iter().map(|o| o.file.to_string_lossy().into_owned()).collect();
     let source = input.file.to_string_lossy().into_owned();
     // With the data tracks, unless FFmpeg could not copy them.
@@ -163,11 +166,11 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
     if r.is_ok() && job == AudioJob::Strip {
         (r, without_preview) = with_preview(program, input, &outputs[0], (&source, data), thumb, put).await;
     }
-    send(out, &outputs, &input.phases, r.map_err(Err), Err).await?;
+    send(out, &mut outputs, &input.phases, r.map_err(Err), Err).await?;
     if without_preview {
-        input.phases.p.no_preview.lock().unwrap().push(names[0].clone());
+        input.phases.p.no_preview.lock().unwrap().push(outputs[0].name().to_string());
     }
-    taken.extend(names);
+    taken.extend(outputs.iter().map(|o| o.name().to_string()));
     Ok(outputs.iter().map(|o| o.to.clone()).collect())
 }
 

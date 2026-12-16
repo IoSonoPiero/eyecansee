@@ -104,7 +104,7 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
     p.fits(&new_name(&name, s))?;
     let input = Input::fetch(op, path, (out, dest), p).await?;
     let new_name = source::free_name(taken, &new_name(&name, s));
-    let output = Output::new(out, format!("{dest}{new_name}"), &name).map_err(|e| failed(&name, e.to_string()))?;
+    let mut output = Output::free(out, dest, &new_name, &name).await?;
     let mut r = Err(String::new());
     // With the cover, then without it: a cover the format cannot take (a BMP into M4A) does not
     // stop the conversion.
@@ -121,8 +121,8 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
     let phases = input.phases.clone();
     drop(input);
     let r = r.map_err(|e| failed(&name, e));
-    deliver(out, &output, &phases, r, |e| failed(&new_name, e)).await?;
-    Ok(new_name)
+    deliver(out, &mut output, &phases, r, |e| failed(&new_name, e)).await?;
+    Ok(output.name().to_string())
 }
 
 /// `ffmpeg -i` of a file: its streams and tags, as FFmpeg prints them.
