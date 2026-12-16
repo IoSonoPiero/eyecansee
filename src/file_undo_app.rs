@@ -29,6 +29,8 @@ pub(crate) struct Files {
     /// When the window was closed during an undo (egui's clock): it closes once the undo stopped,
     /// or `CLOSE_AT_MOST` later all the same.
     quit: Option<f64>,
+    /// The question of the ✕ during an undo is open (LL, 16/12).
+    asking: bool,
     /// The last paste, ended, whose undo is still being made (`file_undo::seal`, after the end:
     /// audit 6/12, F.4): Undo waits for it, never undoing the paste before.
     sealing: Option<Arc<crate::transfer::Progress>>,
@@ -77,6 +79,11 @@ impl Files {
 impl App {
     pub(crate) fn undoing_files(&self) -> bool {
         self.files_undo.running.is_some()
+    }
+
+    /// The question of the ✕ during an undo is open.
+    pub(crate) fn undo_quit_asking(&self) -> bool {
+        self.files_undo.asking
     }
 
     pub(crate) fn undo_files_off(&self) -> Option<String> {
@@ -142,13 +149,19 @@ impl App {
         self.files_undo.running = Some(Running { u, rec, since: ctx.input(|i| i.time) });
     }
 
-    /// The ✕ during an undo: Cancel, and the window closes once it stopped (a file copied back
-    /// from another disk would be left halfway). An undo that does not stop (a network folder
-    /// that no longer answers holds a reading in the system, and Cancel is never looked at) kept
-    /// it open for ever (D16, 16/12): `CLOSE_AT_MOST` after the ✕ it closes all the same, the
-    /// undo left to end or stop by itself; the item moved stays whole where it was put.
+    /// The ✕ during an undo: it asks first (LL, 16/12: stopped without a word, the files were left
+    /// part back, part where they were put, and no Ctrl+Z for them after the close), in the window
+    /// of the question of a copy (`quit_undo_window`). After "Close EyeCanSee", or with the undo
+    /// cancelled already by its Cancel, nothing is asked: the window closes once it stopped (a file
+    /// copied back from another disk would be left halfway). An undo that does not stop (a network
+    /// folder that no longer answers holds a reading in the system, and Cancel is never looked at)
+    /// kept it open for ever (D16, 16/12): `CLOSE_AT_MOST` after the answer it closes all the same,
+    /// the undo left to end or stop by itself; the item moved stays whole where it was put.
     pub(crate) fn close_during_undo(&mut self, ctx: &egui::Context) {
-        let Some(run) = &self.files_undo.running else { return };
+        let Some(run) = &self.files_undo.running else {
+            self.files_undo.asking = false;
+            return;
+        };
         let now = ctx.input(|i| i.time);
         if self.files_undo.quit.is_some_and(|at| now - at >= CLOSE_AT_MOST) {
             log!("{}", forced_close(&run.u));
@@ -157,9 +170,38 @@ impl App {
             return;
         }
         if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.files_undo.quit.is_none() && !run.u.cancel.load(Ordering::Relaxed) {
+                log!("close during an undo: asking first");
+                self.files_undo.asking = true;
+                return;
+            }
             run.u.cancel.store(true, Ordering::Relaxed);
             self.files_undo.quit.get_or_insert(now);
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+    }
+
+    /// The question of the ✕ during an undo. "Close EyeCanSee": the undo stopped, as by its
+    /// Cancel, and EyeCanSee closed once it has (`close_during_undo`). "Keep undoing" (the one
+    /// highlighted, and Esc): nothing changes.
+    pub(crate) fn quit_undo_window(&mut self, ctx: &egui::Context) {
+        if !self.files_undo.asking {
+            return;
+        }
+        let Some(u) = self.files_undo.running.as_ref().map(|r| r.u.clone()) else {
+            self.files_undo.asking = false;
+            return;
+        };
+        let question = (self.i18n.t("quit-copy-title"), self.i18n.t("quit-undo-ask"));
+        match self.quit_question(ctx, question, (self.i18n.t("quit-copy-yes"), self.i18n.t("quit-undo-no"))) {
+            Some(true) => {
+                log!("close during an undo: stopping it, closing at its end");
+                u.cancel.store(true, Ordering::Relaxed);
+                self.files_undo.quit.get_or_insert(ctx.input(|i| i.time));
+                self.files_undo.asking = false;
+            }
+            Some(false) => self.files_undo.asking = false,
+            None => {}
         }
     }
 
@@ -297,6 +339,17 @@ mod tests {
     use crate::i18n::I18n;
     use crate::save_dialogs::plain;
     use std::path::PathBuf;
+
+    /// The ✕ during an undo, then "Close EyeCanSee" to its question (LL), the button not
+    /// highlighted: whether the window stayed.
+    fn close_and_answer(h: &mut crate::audit_family_1::Harness) -> bool {
+        let held = !h.close();
+        h.frame(Vec::new());
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        held && !h.commands.contains(&egui::ViewportCommand::Close)
+    }
 
     fn record(cut: bool) -> Last {
         let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
@@ -464,8 +517,8 @@ mod tests {
         let Last::Local(rec) = record(true) else { unreachable!() };
         let u = Arc::new(Undoing { total: 1, ..Default::default() });
         h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
-        assert!(!h.close(), "the window closed during the undo");
-        assert!(u.cancel.load(Ordering::Relaxed) && h.app.files_undo.quit.is_some(), "the ✕ did not cancel the undo");
+        assert!(close_and_answer(&mut h), "the window closed during the undo");
+        assert!(u.cancel.load(Ordering::Relaxed) && h.app.files_undo.quit.is_some(), "Close EyeCanSee did not cancel the undo");
         let _ = u.report.set(Report::default());
         h.frame(Vec::new());
         assert!(h.commands.contains(&egui::ViewportCommand::Close), "no close at the end of the undo");
@@ -485,7 +538,7 @@ mod tests {
         let Last::Local(rec) = record(true) else { unreachable!() };
         let u = Arc::new(Undoing { total: 1, ..Default::default() });
         h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
-        assert!(!h.close() && h.app.files_undo.quit.is_some(), "the ✕ during the undo");
+        assert!(close_and_answer(&mut h) && h.app.files_undo.quit.is_some(), "the ✕ during the undo");
         let _ = u.report.set(Report::default());
         h.frame(Vec::new());
         assert!(h.commands.contains(&egui::ViewportCommand::Close), "no close at the end of the undo");
@@ -499,7 +552,7 @@ mod tests {
     /// D16 (audit of 16/12): the ✕ during an undo that never stops (a network folder that no
     /// longer answers holds its reading in the system, and Cancel is never looked at) kept the
     /// window open for ever: every ✕ cancelled again and waited. It closes `CLOSE_AT_MOST` after
-    /// the first ✕, the undo left to end or stop by itself; not before. The clock is egui's.
+    /// "Close EyeCanSee" (LL), the undo left to end or stop by itself; not before. The clock is egui's.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn d16_the_x_closes_eyecansee_with_an_undo_that_never_stops() {
@@ -514,8 +567,8 @@ mod tests {
         let u = Arc::new(Undoing { total: 1, ..Default::default() });
         h.clock = Some(1000.0);
         h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 1000.0 });
-        assert!(!h.close(), "the window closed at once during the undo");
-        assert!(u.cancel.load(Ordering::Relaxed), "the ✕ did not cancel the undo");
+        assert!(close_and_answer(&mut h), "the window closed at once during the undo");
+        assert!(u.cancel.load(Ordering::Relaxed), "Close EyeCanSee did not cancel the undo");
         h.clock = Some(1000.0 + CLOSE_AT_MOST - 1.0);
         assert!(!h.close(), "a second ✕ closed before the time");
         h.frame(Vec::new());
@@ -524,6 +577,66 @@ mod tests {
         h.frame(Vec::new());
         assert!(h.commands.contains(&egui::ViewportCommand::Close), "still open {CLOSE_AT_MOST} s after the ✕, the undo stuck");
         assert!(h.close(), "the close held back");
+    }
+
+    /// LL (Piero, 16/12): the ✕ during an undo stopped it without a word, and EyeCanSee closed:
+    /// part of the files back, the rest where they were put, and no more Ctrl+Z for them. It asks
+    /// first, as a copy does. "Keep undoing" (highlighted, and Esc): nothing changes, and the ✕
+    /// again asks again. "Close EyeCanSee": stopped as by its Cancel, closed once it has stopped.
+    /// An undo ended while the question is open takes it away. Cancelled already: no question.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll_the_x_asks_during_an_undo() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::ll_the_x_asks_during_an_undo") {
+            return;
+        }
+        let undoing = |h: &mut crate::audit_family_1::Harness| {
+            let Last::Local(rec) = record(true) else { unreachable!() };
+            let u = Arc::new(Undoing { total: 2, ..Default::default() });
+            h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
+            u
+        };
+        let dir = crate::audit_family_1::folder("undo-ll", &["a.png"]);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        let u = undoing(&mut h);
+        assert!(!h.close(), "the window closed during the undo");
+        assert!(!u.cancel.load(Ordering::Relaxed) && h.app.asking(), "the ✕ stopped the undo without asking");
+        h.frame(Vec::new());
+        assert_eq!(h.app.help_spot(&h.ctx), "help:copy-move", "F1 on the question");
+        for key in [Key::Enter, Key::Escape] {
+            h.key(key);
+            h.frame(Vec::new());
+            assert!(!u.cancel.load(Ordering::Relaxed) && !h.app.asking(), "{key:?}: keep undoing");
+            assert!(!h.close() && h.app.asking(), "{key:?}: the ✕ again did not ask");
+            h.frame(Vec::new());
+        }
+        // Close EyeCanSee, the button not highlighted.
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert!(u.cancel.load(Ordering::Relaxed) && !h.app.asking(), "Close EyeCanSee: the undo not stopped");
+        assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed before the undo stopped");
+        let _ = u.report.set(Report::default());
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&egui::ViewportCommand::Close), "not closed when the undo stopped");
+
+        // The undo ends while the question is open: the question goes, EyeCanSee stays.
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        let u = undoing(&mut h);
+        assert!(!h.close() && h.app.asking(), "the ✕ did not ask");
+        let _ = u.report.set(Report::default());
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(!h.app.asking() && !h.commands.contains(&egui::ViewportCommand::Close), "the question stayed, or EyeCanSee closed");
+
+        // Cancel pressed in its box: no question, closed once it has stopped.
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        let u = undoing(&mut h);
+        u.cancel.store(true, Ordering::Relaxed);
+        assert!(!h.close() && !h.app.asking(), "cancelled already: asked, or closed at once");
+        let _ = u.report.set(Report::default());
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&egui::ViewportCommand::Close), "not closed when the cancelled undo stopped");
     }
 
     /// D16 (Piero, 16/12): the close that does not wait for the undo writes in the log the copy

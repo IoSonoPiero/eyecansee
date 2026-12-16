@@ -613,6 +613,12 @@ quit-convert-ask-copy = **A copy is still in progress.**
     - the file cut short **is removed**
 quit-convert-no = Keep converting
 quit-convert-no-copy = Keep copying
+quit-undo-ask = **An undo is still in progress.**
+
+    If you close now, the undo **is stopped**:
+    - what has already been undone **stays undone**
+    - the rest **stays where it is**, and **can no longer be undone**
+quit-undo-no = Keep undoing
 quit-copy-yes = Close EyeCanSee
 quit-copy-no = { $what ->
         [move] Keep moving

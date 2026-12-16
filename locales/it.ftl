@@ -611,6 +611,12 @@ quit-convert-ask-copy = **Una copia è ancora in corso.**
     - il file a metà **viene tolto**
 quit-convert-no = Continua la conversione
 quit-convert-no-copy = Continua la copia
+quit-undo-ask = **Un annullamento è ancora in corso.**
+
+    Se chiudi adesso, l'annullamento **viene interrotto**:
+    - ciò che è già stato annullato **resta così**
+    - il resto **resta dov'è**, e **non si potrà più annullare**
+quit-undo-no = Continua l'annullamento
 quit-copy-yes = Chiudi EyeCanSee
 quit-copy-no = { $what ->
         [move] Continua lo spostamento
