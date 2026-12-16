@@ -12,6 +12,19 @@ use crate::{App, meta};
 
 impl App {
     pub(super) fn on_loaded(&mut self, ctx: &egui::Context, index: usize, thumb: bool, image: Result<ColorImage, String>, halves: Vec<ColorImage>) {
+        // A drawing near the one shown not prepared in advance (M15.1B): no error, nothing kept;
+        // read when it is shown, also if it is shown already.
+        if !thumb
+            && let Err(e) = &image
+            && crate::view_memory::not_ahead(e)
+        {
+            self.pending.remove(&index);
+            if let Some(f) = self.files().get(index) {
+                log!("image {index} {:?}: not prepared in advance", f.path);
+                self.model.cad.not_ahead.insert(f.path.clone());
+            }
+            return;
+        }
         let image = image.map_err(|e| super::kept_error(&self.i18n, e, thumb));
         let name = self.files().get(index).map(|f| f.path.clone()).unwrap_or_default();
         match &image {

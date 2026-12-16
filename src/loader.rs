@@ -615,7 +615,7 @@ impl Loader {
                     match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
                         Ok(bytes) => tokio::task::spawn_blocking(move || {
                             if crate::cad::is_cad(&path) {
-                                let drawing = viewer_drawing(&bytes, &path, &sibling, wanted)?;
+                                let drawing = viewer_drawing(&bytes, &path, &sibling, wanted, crate::view_memory::drawings())?;
                                 let image = decode::cad_render(&drawing, decode::CAD_SIDE, None)?;
                                 let _ = tx.send(Msg::Drawing { generation, index, drawing });
                                 ctx.request_repaint();
@@ -663,9 +663,11 @@ impl Loader {
 }
 
 /// A drawing read for the viewer (`Loader::load_full`), with the pictures next to it, `wanted`
-/// shown or prepared in advance as a neighbour.
-fn viewer_drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, _wanted: crate::view_memory::Wanted) -> Result<Arc<crate::cad::Drawing>, String> {
-    Ok(Arc::new(crate::cad::read_with(bytes, path, sibling)?))
+/// shown or prepared in advance as a neighbour; its pictures charged in `held`, where one prepared
+/// in advance must fit (M15.1B).
+fn viewer_drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, wanted: crate::view_memory::Wanted, held: &Arc<crate::view_memory::Drawings>) -> Result<Arc<crate::cad::Drawing>, String> {
+    let d = crate::cad::read_with(bytes, path, sibling)?;
+    Ok(Arc::new(crate::view_memory::charged(d, path, wanted, held)?))
 }
 
 /// The frames or pages of an animated or multi-page image, read apart: the first picture is
@@ -700,6 +702,45 @@ mod tests {
     use crate::replace::{replace, undo};
     use super::delete::{first_unseen, goes_on};
     use crate::source::{Deletion, TRASH_DIR};
+
+    /// A made-up picture of 2 × 2 pixels of one colour, `n` of 256, as a PNG.
+    fn made_up_png(n: u8) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([n, 255 - n, 7, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    }
+
+    /// M15.1B: the viewer holds the drawing shown and up to six near it, prepared in advance
+    /// (`AROUND`), and each held up to its own `cad_image::MAX_BYTES` of pictures: 1.8 GB
+    /// together. Now the pictures of all the drawings held stay within one cap
+    /// (`view_memory::DRAWINGS`, here a made-up one): the drawing shown is read whole as before,
+    /// one near it whose pictures do not fit is not prepared, one without pictures always is, and
+    /// the bytes come back when a drawing is let go.
+    #[test]
+    fn m15_1b_drawings_near_share_one_cap() {
+        use crate::view_memory::{Drawings, Wanted, picture_bytes};
+        let names: Vec<String> = (0..6).map(|i| format!("p{i}.png")).collect();
+        let model: Vec<&str> = names.iter().map(String::as_str).collect();
+        let dxf = crate::cad_image::tests::sheets_placing(&model, &[("A", &model[..3])]);
+        // A picture whose file is not there: drawn as its frame, no bytes of pictures.
+        let bare = crate::cad_image::tests::sheets_placing(&["missing.png"], &[]);
+        let next = |n: &str| names.iter().position(|m| m == n).map(|i| made_up_png(40 * i as u8));
+        let one = picture_bytes(&crate::cad::read_with(&dxf, "a.dxf", &next).unwrap());
+        assert!(one > 0, "pictures of a drawing");
+        let held = Drawings::new(one * 3 / 2);
+        let shown = viewer_drawing(&dxf, "a.dxf", &next, Wanted::Shown, &held).expect("the drawing shown");
+        assert_eq!((picture_bytes(&shown), shown.pictures_left_out), (one, false), "the drawing shown, read whole");
+        let near: Vec<_> = ["b.dxf", "c.dxf"].iter().filter_map(|p| viewer_drawing(&dxf, p, &next, Wanted::Ahead, &held).ok()).collect();
+        let all: usize = std::iter::once(&shown).chain(&near).map(|d| picture_bytes(d)).sum();
+        assert!(all <= one * 3 / 2, "{} drawings held with {all} bytes of pictures, over the cap of {}", near.len() + 1, one * 3 / 2);
+        let e = viewer_drawing(&dxf, "b.dxf", &next, Wanted::Ahead, &held).err().unwrap_or_default();
+        assert!(crate::view_memory::not_ahead(&e), "{e}");
+        let without = viewer_drawing(&bare, "d.dxf", &next, Wanted::Ahead, &held);
+        assert!(without.is_ok(), "a drawing without pictures not prepared: {:?}", without.err());
+        drop((shown, near));
+        assert_eq!(held.used(), 0, "bytes not given back");
+        assert!(viewer_drawing(&dxf, "b.dxf", &next, Wanted::Ahead, &held).is_ok(), "a drawing near, with room again");
+    }
 
     /// #432 (b): the deletion goes on after an item done, or cancelled in Windows' own question
     /// (No on a file too big for the Recycle Bin); any other error stops it.

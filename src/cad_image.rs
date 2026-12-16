@@ -298,7 +298,7 @@ pub(crate) mod tests {
 
     /// A DXF whose model places the pictures `model` and whose layouts, by name, place theirs on
     /// the sheet (paper space, out of any window); one definition for each file.
-    fn sheets_placing(model: &[&str], layouts: &[(&str, &[&str])]) -> Vec<u8> {
+    pub(crate) fn sheets_placing(model: &[&str], layouts: &[(&str, &[&str])]) -> Vec<u8> {
         use acadrust::entities::{EntityType, RasterImage};
         use acadrust::objects::{ImageDefinition, ObjectType};
         let mut doc = acadrust::CadDocument::new();

@@ -66,6 +66,9 @@ pub(crate) struct State {
     chosen: Option<(SheetKey, Arc<Drawing>)>,
     /// Two drawings compared, shown in place of the first (`cad_compare_view`).
     pub(crate) compare: Option<crate::cad_compare_view::Comparison>,
+    /// Drawings near the one shown not prepared in advance, their pictures over the memory of the
+    /// drawings held (M15.1B): not asked for again until shown.
+    pub(crate) not_ahead: std::collections::HashSet<String>,
 }
 
 impl State {
@@ -75,6 +78,7 @@ impl State {
     /// graphics card (audit 6.9). The layers chosen stay: they are the user's for the session.
     pub(crate) fn keep_only(&mut self, paths: &[&String]) {
         self.sheets.retain(|k, _| paths.contains(&&k.0));
+        self.not_ahead.retain(|p| paths.contains(&p));
         if self.chosen.as_ref().is_some_and(|(k, _)| !paths.contains(&&k.0)) {
             self.chosen = None;
         }
