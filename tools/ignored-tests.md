@@ -157,6 +157,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
 - `nv_a_huge_page_keeps_the_column_usable` (src/pdf_column/tests.rs): shows NV PDF 1 (doubts of 16/12), fails until page sizes are capped
+- `nv_open_copy_on_two_processors` (src/open_copy.rs): shows NV other 7 (doubts of 16/12), fails until keep and reuse leave the runtime's workers free; 1 GB of memory: --release, TMPDIR on a disk
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `eyecansee_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, in the session: EyeCanSee with a PDF, started where Windows lets its engine in no job, open for 25 s to see what it says (#396): EYECANSEE_EXE, EYECANSEE_TEST_PDF
