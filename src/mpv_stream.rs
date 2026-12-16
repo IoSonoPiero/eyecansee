@@ -121,6 +121,17 @@ impl Stream {
         }
     }
 
+    /// The log line of a read that failed: an error, unless it failed because the player closed.
+    /// A video from a phone or a server ends with a failed read every time it closes (a read under
+    /// way let go, "error-cancelled", the next ones "closed"): 46 "ERROR" lines in 70 s for
+    /// thumbnails that all worked (23/11, TD25). Any other failure stays an error, also after the
+    /// close.
+    fn failed_line(&self, e: &str) -> String {
+        let stopped = e == "closed" || e.split('\u{1}').next() == Some("error-cancelled");
+        let e = e.replace('\u{1}', ": ");
+        if stopped && self.closed.load(Ordering::Relaxed) { format!("video stream: read stopped, the player closed ({e})") } else { format!("video stream: ERROR {e}") }
+    }
+
     pub(crate) fn last_error(&self) -> Option<String> {
         self.failed.lock().unwrap().clone()
     }
@@ -197,7 +208,7 @@ unsafe extern "C" fn stream_read(cookie: *mut c_void, buf: *mut c_char, n: u64) 
     match cursor.read(out) {
         Ok(n) => n as i64,
         Err(e) => {
-            log!("video stream: ERROR {}", e.replace('\u{1}', ": "));
+            log!("{}", cursor.stream.failed_line(&e));
             -1
         }
     }
@@ -316,6 +327,58 @@ mod tests {
         assert!(!f.stalled(at(30)), "the read has just started");
         assert!(!f.stalled(at(49)));
         assert!(f.stalled(at(50)), "20 s waiting without data");
+    }
+
+    /// A phone or a server whose read waits until the player closes, then gives up as `StoreReader`
+    /// does ("error-cancelled"); `fails` instead fails every read (an unplugged phone).
+    struct Waiting {
+        cancelled: Mutex<bool>,
+        woken: std::sync::Condvar,
+        fails: bool,
+    }
+
+    impl Reader for Waiting {
+        fn size(&self) -> u64 {
+            100
+        }
+        fn read(&self, _offset: u64, _len: u64) -> Result<Vec<u8>, String> {
+            if self.fails {
+                return Err("error-device-gone\u{1}USB".into());
+            }
+            let cancelled = self.woken.wait_while(self.cancelled.lock().unwrap(), |c| !*c).unwrap();
+            assert!(*cancelled);
+            Err("error-cancelled\u{1}".into())
+        }
+        fn cancel(&self) {
+            *self.cancelled.lock().unwrap() = true;
+            self.woken.notify_all();
+        }
+    }
+
+    /// TD25 (23/11): the reads that fail because the player closed (the one under way, the next
+    /// ones) are not errors in the log; a phone or server that fails is, before and after the close.
+    #[test]
+    fn closing_is_not_an_error() {
+        let waiting = |fails| Arc::new(Stream::new(Arc::new(Waiting { cancelled: Mutex::new(false), woken: std::sync::Condvar::new(), fails })));
+        let stream = waiting(false);
+        let mut c = Cursor::new(stream.clone());
+        let under_way = std::thread::spawn(move || c.read(&mut [0; 10]).map(|_| ()).unwrap_err());
+        while stream.flow.lock().unwrap().waiting == 0 {
+            std::thread::yield_now();
+        }
+        stream.cancel();
+        let let_go = under_way.join().unwrap();
+        let next = Cursor::new(stream.clone()).read(&mut [0; 10]).unwrap_err();
+        for e in [let_go, next] {
+            let line = stream.failed_line(&e);
+            assert!(line.starts_with("video stream: read stopped, the player closed (") && !line.contains("ERROR"), "{e:?}: {line}");
+        }
+
+        let gone = waiting(true);
+        let e = Cursor::new(gone.clone()).read(&mut [0; 10]).unwrap_err();
+        assert_eq!(gone.failed_line(&e), "video stream: ERROR error-device-gone: USB");
+        gone.cancel();
+        assert_eq!(gone.failed_line(&e), "video stream: ERROR error-device-gone: USB", "a failure that is not the close");
     }
 
     /// #209: the error of the last read is kept for the player, until a read succeeds again; the
