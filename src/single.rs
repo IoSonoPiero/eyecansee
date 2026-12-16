@@ -749,22 +749,23 @@ mod tests {
     use interprocess::local_socket::{Stream, prelude::*};
 
     use super::{Handover, Inbox, Start};
+    use crate::test_wait::Wait;
 
     /// A name of the test's own, never the user's copy (`socket`).
     fn test_socket(tag: &str) -> String {
         format!("eyecansee-test-{}-{tag}.sock", std::process::id())
     }
 
-    /// The addresses handed over, once `n` have arrived; 10 s at most.
+    /// The addresses handed over, once `n` have arrived, within `Wait`'s limit.
     fn arrived(inbox: &Inbox, n: usize) -> Vec<String> {
         arrived_with_tokens(inbox, n).into_iter().map(|(address, _)| address).collect()
     }
 
     /// `arrived`, with the token of each.
     fn arrived_with_tokens(inbox: &Inbox, n: usize) -> Vec<(String, Option<String>)> {
-        let start = Instant::now();
+        let wait = Wait::new();
         let mut all = Vec::new();
-        while all.len() < n && start.elapsed() < Duration::from_secs(10) {
+        while all.len() < n && !wait.over() {
             all.extend(inbox.take(false));
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -890,13 +891,13 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let s = socket.clone();
         std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/a\nb.png", None), Start::NextTo)));
-        let (mut got, since) = (Vec::new(), Instant::now());
+        let (mut got, wait) = (Vec::new(), Wait::within(15));
         let next_to = loop {
             got.extend(inbox.take(false));
             if let Ok(next_to) = rx.try_recv() {
                 break Some(next_to);
             }
-            if since.elapsed() > Duration::from_secs(15) {
+            if wait.over() {
                 break None;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -924,22 +925,22 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let s = socket.clone();
         std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/edited-elsewhere.png", None), Start::NextTo)));
-        let (mut got, since) = (Vec::new(), Instant::now());
+        let (mut got, wait) = (Vec::new(), Wait::within(15));
         let next_to = loop {
             got.extend(inbox.take(true));
             if let Ok(next_to) = rx.try_recv() {
                 break Some(next_to);
             }
-            if since.elapsed() > Duration::from_secs(15) {
+            if wait.over() {
                 break None;
             }
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!((next_to, got), (Some(true), vec![]));
         let forward = handing(&socket, "");
-        let start = Instant::now();
+        let wait = Wait::new();
         let mut taken = Vec::new();
-        while taken.is_empty() && start.elapsed() < Duration::from_secs(10) {
+        while taken.is_empty() && !wait.over() {
             taken.extend(inbox.take(true));
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1099,8 +1100,8 @@ mod tests {
         let inbox = super::listen_on(&socket).unwrap();
         let s = socket.clone();
         let start = std::thread::spawn(move || super::start_on(&s, "/c", None));
-        let at = Instant::now();
-        while inbox.shared.busy.load(std::sync::atomic::Ordering::SeqCst) == 0 && at.elapsed() < Duration::from_secs(10) {
+        let wait = Wait::new();
+        while inbox.shared.busy.load(std::sync::atomic::Ordering::SeqCst) == 0 && !wait.over() {
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(inbox);
@@ -1127,9 +1128,9 @@ mod tests {
         let (tx, handed) = std::sync::mpsc::channel();
         let (s, t) = (socket.clone(), target.clone());
         std::thread::spawn(move || tx.send(super::hand_over_within(&s, &t, Some("token-1"), super::TIMES)));
-        let start = Instant::now();
+        let wait = Wait::new();
         let mut answer = None;
-        while answer.is_none() && start.elapsed() < Duration::from_secs(10) {
+        while answer.is_none() && !wait.over() {
             eframe::App::logic(&mut h.app, &h.ctx.clone(), &mut eframe::Frame::_new_kittest());
             h.frame(Vec::new());
             answer = handed.try_recv().ok();
