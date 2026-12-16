@@ -168,6 +168,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `phone_move_of_300_files_timed` (src/audit_family_1.rs): measure (#194): needs the phone, EYECANSEE_MTP=<serial>
 - `phone_samples` (src/edit/save/tests.rs): phone photos of the private collection
 - `pictures_time_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
+- `proftpd_links_live` (src/ftp/tests/proftpd_live.rs): a ProFTPD in a throwaway container on this computer, made-up user and data: EYECANSEE_FTP_HOST, EYECANSEE_FTP_PORT, EYECANSEE_FTP_USER, EYECANSEE_FTP_PASSWORD; with ShowSymlinks off it shows NV FTP 1 (doubts of 16/12)
+- `proftpd_patterns_live` (src/ftp/tests/proftpd_live.rs): a ProFTPD in a throwaway container on this computer, made-up user and data: EYECANSEE_FTP_HOST, EYECANSEE_FTP_PORT, EYECANSEE_FTP_USER, EYECANSEE_FTP_PASSWORD; NV FTP 2 (doubts of 16/12)
+- `proftpd_trash_live` (src/ftp/tests/proftpd_live.rs): a ProFTPD in a throwaway container on this computer, made-up user and data: EYECANSEE_FTP_HOST, EYECANSEE_FTP_PORT, EYECANSEE_FTP_USER, EYECANSEE_FTP_PASSWORD; with ShowSymlinks off it shows NV FTP 1 (doubts of 16/12)
 - `psd_live` (src/psd.rs): files of your own: EYECANSEE_PSD
 - `quebec_city_live` (src/meta.rs): a photo of the private collection
 - `r1_measure_a_large_paste` (src/edit_page/frame_work.rs): a measure: by name, in --release
