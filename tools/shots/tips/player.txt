@@ -6,6 +6,7 @@ set window_size [800, 540]
 width 640
 2 open Bees, in chapters.mkv
 5 key L
-6 click 745 480
+# The gear stands at 687 since the bar keeps the room of its widest speed beside it (4b76782d).
+6 click 687 487
 7 shot player 0 65 800 450
 7.5 end
