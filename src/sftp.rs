@@ -388,13 +388,20 @@ impl Server {
         matches!(self.lstat(path).await, Err((NOT_FOUND, _)))
     }
 
+    /// Whether `path` is a link (`lstat`); not when it cannot be read.
+    pub async fn is_link(&self, path: &str) -> bool {
+        self.lstat(path).await.is_ok_and(|a| a.file_type().is_symlink())
+    }
+
     async fn lstat(&self, path: &str) -> Result<FileAttributes, Error> {
         retry!(self, path, READ_TRIES, |c| c.ask(c.raw.lstat(abs(path))).await.map(|a| a.attrs))
     }
 
     /// Deletes a file, or a folder with everything inside it.
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
-        if !path.ends_with('/') {
+        // A link to a folder, shown as a folder: the link goes, never what is in the folder it
+        // leads to (16/12, FTL).
+        if !path.ends_with('/') || self.is_link(path).await {
             return retry!(self, path, |c| c.ask(c.raw.remove(abs(path))).await).map(|_| ());
         }
         self.delete_but(path, &[]).await.map(|_| ())
@@ -1060,6 +1067,64 @@ mod tests {
             // A file replaced on purpose (`write_chunks`) is written over on the fake server.
             op.write_chunks("loop/a.jpg", 6, chunks()).await.unwrap();
             assert_eq!(world.written.lock().unwrap().get("/loop/a.jpg").map(Vec::as_slice), Some(&b"pasted"[..]));
+        });
+    }
+
+    /// 16/12, FTL (seen on FTP): the link to a folder itself chosen and deleted, as the grid shows
+    /// it (a folder): the link goes, not what is in the folder it leads to. Server: `tests/fake.rs`
+    /// (`move/out` → `loop/`).
+    #[test]
+    fn ftl_delete_of_a_link_to_a_folder_itself() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let r = server.delete("move/out/").await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            println!("delete of move/out/: {r:?}; loop/ holds {left:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert_eq!(r, Ok(()));
+            assert!(!server.names("move/").await.unwrap().contains("out"), "the link is still there");
+        });
+    }
+
+    /// 16/12, FTL (seen on FTP): the link to a folder itself moved to another device (Cut, Paste):
+    /// what it leads to is copied, then only the link goes. Server: `tests/fake.rs` (`move/out`
+    /// → `loop/`).
+    #[test]
+    fn ftl_move_of_a_link_to_a_folder_itself() {
+        use crate::transfer::{Clip, Progress, run};
+        let dir = std::env::temp_dir().join(format!("eyecansee-sftp-ftl-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-move/".into(), paths: vec!["move/out/".into()], cut: true, text: String::new() };
+            let p = Progress::default();
+            let (_, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            println!("move of move/out/: {r:?}; loop/ holds {left:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert_eq!(r, Ok(()));
+            assert_eq!(std::fs::read(dir.join("out/a.jpg")).unwrap(), b"not a jpeg");
+            assert!(!server.names("move/").await.unwrap().contains("out"), "the link is still there");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 16/12, FTL (seen on FTP): Duplicates with the subfolders: one file reached by two paths
+    /// (`move/a.jpg` and `move/keep/back/a.jpg`, `back` a link to `move/`) is one file, not a copy.
+    /// Server: `tests/fake.rs`.
+    #[test]
+    fn ftl_duplicates_one_file_through_a_link() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let groups = crate::duplicates::find(&Store::Sftp(server), "move/", true, &Default::default()).await.unwrap();
+            let paths: Vec<Vec<String>> = groups.iter().map(|g| g.files.iter().map(|f| f.path.clone()).collect()).collect();
+            println!("groups: {paths:?}");
+            assert!(!paths.iter().flatten().any(|p| p.starts_with("move/keep/back/")), "a file through the link given as a copy: {paths:?}");
         });
     }
 

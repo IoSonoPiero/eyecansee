@@ -1359,6 +1359,55 @@ mod tests {
         assert_eq!(left, ["Internal storage/X/late.jpg"], "named at the end");
     }
 
+    /// 16/12, FTL (seen on FTP): a link to a folder on mtp-rs's virtual phone (its storage is a
+    /// folder of this computer, `X/link` → `T/`): what the phone shows, and whether deleting it for
+    /// good (`Z/link`, another), moving `X/` to the computer or looking for Duplicates touches `T/precious.jpg`. Only
+    /// what the virtual phone does (a real phone may show no link at all): printed, for the report.
+    #[test]
+    #[ignore = "16/12 FTL: what mtp-rs's virtual phone does with a link to a folder, for the report"]
+    fn ftl_link_to_a_folder_on_the_virtual_phone() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use crate::source::{Deletion, Store};
+        use crate::transfer::{Clip, Progress, run};
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-ftl-phone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (phone_dir, pc_dir) = (root.join("phone"), root.join("pc"));
+        let make = || {
+            let _ = std::fs::remove_dir_all(&phone_dir);
+            std::fs::create_dir_all(phone_dir.join("T")).unwrap();
+            std::fs::create_dir_all(phone_dir.join("X")).unwrap();
+            std::fs::write(phone_dir.join("T/precious.jpg"), b"not a jpeg").unwrap();
+            std::fs::write(phone_dir.join("X/a.jpg"), b"not a jpeg either").unwrap();
+            std::os::unix::fs::symlink("../T", phone_dir.join("X/link")).unwrap();
+            std::fs::create_dir_all(phone_dir.join("Z")).unwrap();
+            std::os::unix::fs::symlink("../T", phone_dir.join("Z/link")).unwrap();
+        };
+        make();
+        std::fs::create_dir_all(&pc_dir).unwrap();
+        let serial = format!("eyecansee-test-ftl-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: phone_dir.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let phone = Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial)));
+        let pc = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(pc_dir.to_str().unwrap())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let kept = || phone_dir.join("T/precious.jpg").exists();
+        let listed = rt.block_on(phone.list("Internal storage/X/")).map(|l| (l.dirs, l.files.into_iter().map(|f| f.path).collect::<Vec<_>>()));
+        println!("X/ as the phone lists it: {listed:?}");
+        let groups = rt.block_on(crate::duplicates::find(&phone, "Internal storage/", true, &Default::default())).map(|g| g.into_iter().map(|g| g.files.into_iter().map(|f| f.path).collect::<Vec<_>>()).collect::<Vec<_>>());
+        println!("Duplicates of the storage: {groups:?}");
+        let r = rt.block_on(phone.delete("Internal storage/Z/link/", Deletion::Permanent));
+        println!("link deleted for good: {r:?}; T/precious.jpg kept: {}", kept());
+        let clip = Clip { op: phone.clone(), base: format!("mtp://{serial}/"), paths: vec!["Internal storage/X/".into()], cut: true, text: String::new() };
+        let moved = rt.block_on(run(&clip, &pc, "/", "", &std::collections::HashMap::new(), &Progress::default())).1;
+        println!("X/ moved to the computer: {moved:?}; T/precious.jpg kept: {}", kept());
+        drop(phone);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Audit 6/12, F.2: a phone deletes a folder whole, so an emptied trash is looked into and
     /// then deleted; a photo deleted in between went with it. The move into the trash now waits
     /// for the removal, then finds the trash gone and makes it again. On mtp-rs's virtual phone.

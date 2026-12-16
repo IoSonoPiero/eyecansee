@@ -86,6 +86,10 @@ pub struct Server {
     /// Whether a rename onto a file replaces it here (`UNKNOWN`, `REPLACES`, `REFUSES`): learnt
     /// at the first try (`rename_over`).
     over: AtomicU8,
+    /// The server answered MLST "not implemented" (`unique`): not asked again.
+    no_mlst: AtomicBool,
+    /// The links to folders the listings showed (`is_known_link`).
+    links: Mutex<HashSet<String>>,
 }
 
 const UNKNOWN: u8 = 0;
@@ -318,7 +322,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN) });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default() });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -461,17 +465,57 @@ impl Server {
     }
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
-        let mut listing = Listing::default();
+        let (mut listing, mut links) = (Listing::default(), Vec::new());
         for f in self.entries(dir).await? {
             let at = format!("{dir}{}", f.name);
             let is_dir = self.entry_is_dir(&at, &f).await;
             let size = if is_dir { f.size } else { self.file_size(&at, &f).await };
             let path = format!("{at}{}", if is_dir { "/" } else { "" });
             let modified = f.modified.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_default();
+            if is_dir && f.link {
+                links.push(path.clone());
+            }
             listing.add(path, &f.name, is_dir, size, modified, true);
         }
+        self.saw_links(dir, links);
         listing.sort();
         Ok(listing)
+    }
+
+    /// The links to folders the listing of `dir` showed, in place of those it showed before.
+    fn saw_links(&self, dir: &str, links: Vec<String>) {
+        let mut known = self.links.lock().unwrap();
+        known.retain(|l| l.strip_prefix(dir).is_none_or(|name| name.trim_end_matches('/').contains('/')));
+        known.extend(links);
+    }
+
+    /// Whether the folder `path` is a link, as the last listing of its folder showed: Duplicates
+    /// does not go down it (16/12, FTL), as `walk` does not.
+    pub fn is_known_link(&self, path: &str) -> bool {
+        self.links.lock().unwrap().contains(path)
+    }
+
+    /// The `unique` fact of MLST for `path`: the same for a file or folder whatever path it is
+    /// reached by, through a link too (ProFTPD: its device and inode, 16/12, FTL). `None` where the
+    /// server has no MLST (vsftpd) or does not give it.
+    pub async fn unique(&self, path: &str) -> Option<String> {
+        if self.no_mlst.load(Ordering::Relaxed) {
+            return None;
+        }
+        listing::unique(&self.mlst(path).await.ok().flatten()?)
+    }
+
+    /// The line of facts MLST gives for `path`; `None` where it is refused.
+    async fn mlst(&self, path: &str) -> Result<Option<String>, Error> {
+        with!(self, path, |c| match c.s.mlst(Some(&abs(path))).await {
+            Ok(line) => Ok(Some(line)),
+            Err(FtpError::UnexpectedResponse(r)) if matches!(r.status, Status::NotImplemented | Status::BadCommand) => {
+                self.no_mlst.store(true, Ordering::Relaxed);
+                Ok(None)
+            }
+            Err(FtpError::UnexpectedResponse(_)) => Ok(None),
+            Err(e) => Err(e),
+        })
     }
 
     pub async fn names(&self, dir: &str) -> Result<HashSet<String>, Error> {
@@ -705,6 +749,7 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod links_off;
     mod move_told;
     mod pool;
     mod slow;
@@ -921,12 +966,14 @@ pub(crate) mod tests {
 
     /// Audit 27/11 DS7: the same link gone down by `walk`, so a copy brought the files of the
     /// folder it leads to and a move took them from there. Now it is left out and said (#183).
+    /// Not where LIST too shows the link as a folder (ProFTPD with `ShowSymlinks off`, 16/12, FTL:
+    /// `links_off.rs`, the copy for the 0.80.0).
     #[test]
     fn ds7_walk_leaves_out_a_link_mlsd_calls_a_folder() {
         let (target, _) = fake::start();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let server = super::Server::shared(target);
-            for dir in ["pyftpdlib", "proftpd-off", "pure-ftpd-b"] {
+            for dir in ["pyftpdlib", "pure-ftpd-b"] {
                 let p = crate::transfer::Progress::default();
                 let walked = server.walk(&format!("{dir}/"), &p).await.unwrap();
                 let paths: Vec<&str> = walked.iter().map(|(path, _)| path.as_str()).collect();

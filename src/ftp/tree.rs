@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use super::{Conn, Server, abs, after, error, waited};
-use crate::source::Error;
+use crate::source::{Error, NOT_FOUND};
 
 impl Server {
     /// Deletes a file, or a folder with everything inside it.
@@ -19,6 +19,9 @@ impl Server {
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
     /// the folder went.
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
+        if self.link_gone(path).await? {
+            return Ok(true);
+        }
         let mut emptied = true;
         for f in self.entries_below(path).await? {
             let child = format!("{path}{}", f.name);
@@ -35,6 +38,23 @@ impl Server {
             self.remove_dir(path).await?;
         }
         Ok(emptied)
+    }
+
+    /// `dir`, listed as a folder, deleted with DELE, where it goes anyway: whether it went, so it
+    /// was a link. A server may show a link to a folder as the folder itself, in MLSD and in LIST
+    /// alike (ProFTPD with `ShowSymlinks off`, 16/12, FTL), and going down it deleted the files of
+    /// the folder it leads to. DELE takes a link away, never a folder ("550 Is a directory"): a
+    /// folder refused so is one, to go down. Any other answer (no permission, the connection
+    /// lost) stops here, before anything below it goes.
+    pub(crate) async fn link_gone(&self, dir: &str) -> Result<bool, Error> {
+        match with!(self, dir, |c| c.s.rm(abs(dir)).await) {
+            Ok(()) => {
+                log!("ftp: {dir:?} was a link, listed as a folder: removed, what it leads to not touched");
+                Ok(true)
+            }
+            Err((NOT_FOUND, _)) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// Removes an empty folder; the server refuses one that is not.

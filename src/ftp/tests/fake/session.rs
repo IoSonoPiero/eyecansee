@@ -192,9 +192,14 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     let mut data: Option<TcpListener> = None;
     let mut renaming: Option<String> = None;
     let mut rest = 0;
+    // The folder of the last CWD, for a LIST with no path.
+    let mut cwd = "/".to_string();
     for line in BufReader::new(control).lines() {
         let line = line?;
         let (command, path) = line.split_once(' ').unwrap_or((&line, ""));
+        let bare = command.eq_ignore_ascii_case("LIST") && path.is_empty();
+        let path = if bare { cwd.clone() } else { path.to_string() };
+        let path = path.as_str();
         if ["SIZE", "CWD"].contains(&command.to_ascii_uppercase().as_str()) {
             seen.asked.lock().unwrap().push(format!("{} {path}", command.to_ascii_uppercase()));
         }
@@ -208,18 +213,13 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             "PWD" => say("257 \"/\" is the current folder")?,
             "QUIT" => return say("221 bye"),
             "PASV" => data = Some(passive(&mut say)?),
-            "CWD" => say(if seen.folder(path).is_some() { "250 fine" } else { "550 no such folder" })?,
+            "CWD" => say(changed(seen, path, &mut cwd))?,
             c if special(c, path).is_some() => match (special(c, path), data.take()) {
                 (Some(send), Some(listener)) => send(&mut say, listener)?,
                 _ => say("425 no data connection")?,
             },
-            "LIST" => match (seen.listing(path), data.take()) {
-                (Some(lines), Some(listener)) => {
-                    seen.listed.lock().unwrap().push(path.to_string());
-                    send(&mut say, listener, lines.as_bytes())?;
-                }
-                _ => say("550 no such folder")?,
-            },
+            "LIST" => listed(seen, path, bare, data.take(), &mut say)?,
+            "MLST" => say(&seen.mlst(path).unwrap_or_else(|| if seen.has_mlst(path) { "550 no such item" } else { "500 unknown command" }.into()))?,
             "MLSD" => match (seen.mlsd(path), data.take()) {
                 (Some(lines), Some(listener)) => {
                     seen.listed.lock().unwrap().push(format!("MLSD {path}"));
@@ -260,6 +260,26 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// CWD `path`: the folder of a LIST with no path (`cwd`), if it is one.
+fn changed(seen: &Seen, path: &str, cwd: &mut String) -> &'static str {
+    if seen.folder(path).is_none() {
+        return "550 no such folder";
+    }
+    *cwd = path.to_string();
+    "250 fine"
+}
+
+/// LIST `path`; `bare`: with no path, the folder of the last CWD, its name not read as a pattern.
+fn listed(seen: &Seen, path: &str, bare: bool, data: Option<TcpListener>, say: &mut impl FnMut(&str) -> std::io::Result<()>) -> std::io::Result<()> {
+    match (if bare { seen.listing(path) } else { seen.list_answer(path) }, data) {
+        (Some(lines), Some(listener)) => {
+            seen.listed.lock().unwrap().push(path.to_string());
+            send(say, listener, lines.as_bytes())
+        }
+        _ => say("550 no such folder"),
+    }
 }
 
 /// RNFR `path`, or RNTO `path` after it (`renaming`), with the faults of MNT (`Seen::fault`):
