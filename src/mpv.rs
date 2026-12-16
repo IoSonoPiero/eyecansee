@@ -762,6 +762,23 @@ pub(crate) mod tests {
         assert!(said.1.is_some() && said.1 != Some(Failure::NoSound), "with sound: {:?}", said.1);
     }
 
+    /// 30 s of a Matroska video with sound whose frames all fail to decode: an H.264 track marked
+    /// as MPEG-4 Part 2, the decoder opens and no frame comes out (audit 27/11 V.2a). Needs an
+    /// ffmpeg with libx264 and libopus (`test_skip::ffmpeg_lacks`).
+    fn picture_that_does_not_decode() -> Vec<u8> {
+        let dir = std::env::temp_dir().join(format!("eyecansee-v2a-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sound.mkv");
+        let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=30:s=160x120:r=10", "-f", "lavfi", "-i", "sine=d=30", "-c:a", "libopus", "-c:v", "libx264"];
+        let made = std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success());
+        let bytes = std::fs::read(&file).ok().filter(|_| made);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut bytes = bytes.expect("ffmpeg made no video");
+        let at = bytes.windows(15).position(|w| w == b"V_MPEG4/ISO/AVC").expect("the codec of the track");
+        bytes[at..at + 15].copy_from_slice(b"V_MPEG4/ISO/ASP");
+        bytes
+    }
+
     /// Audit 27/11 V.2a (#209): a video whose frames all fail to decode, with sound (here a
     /// Matroska H.264 track marked as MPEG-4 Part 2: the decoder opens, no frame comes out). The
     /// sound played under a spinner to the end of the file, and only then was it said. Said a few
@@ -777,17 +794,7 @@ pub(crate) mod tests {
             crate::test_skip::skip(&why);
             return;
         }
-        let dir = std::env::temp_dir().join(format!("eyecansee-v2a-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("sound.mkv");
-        let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=30:s=160x120:r=10", "-f", "lavfi", "-i", "sine=d=30", "-c:a", "libopus", "-c:v", "libx264"];
-        let made = std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success());
-        let bytes = std::fs::read(&file).ok().filter(|_| made);
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut bytes = bytes.expect("ffmpeg made no video");
-        let at = bytes.windows(15).position(|w| w == b"V_MPEG4/ISO/AVC").expect("the codec of the track");
-        bytes[at..at + 15].copy_from_slice(b"V_MPEG4/ISO/ASP");
-        let player = Player::open_silent(stream(bytes)).unwrap();
+        let player = Player::open_silent(stream(picture_that_does_not_decode())).unwrap();
         // Before its tracks are chosen (`start_tracks`) mpv is at an end too, with nothing to
         // play (see `settled`): the wait below ended there under load, before anything was said.
         let wait = crate::test_wait::Wait::new();
@@ -811,6 +818,39 @@ pub(crate) mod tests {
         assert!(player.paused(), "the sound plays on under the message");
     }
 
+    /// Runs the test `name` again in a child process whose sound server cannot be reached, with
+    /// `flag` set for it to know, and fails if it fails: the variables are the whole process's,
+    /// and the sound of this computer is not touched.
+    #[cfg(target_os = "linux")]
+    fn in_a_child_without_sound(name: &str, flag: &str) {
+        // ALSA with no configuration at all: mpv cannot reach the sound card either. Through
+        // it mpv once opened the card itself, which waited for ever while it was busy (the whole
+        // suite with other builds, 24/11/2026), and it must not touch this computer's sound.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--test-threads", "1", "--nocapture"])
+            .env(flag, "1")
+            .env("PIPEWIRE_REMOTE", "nowhere")
+            .env("PULSE_SERVER", "unix:/nowhere")
+            .env("ALSA_CONFIG_PATH", "/dev/null")
+            .env("JACK_NO_START_SERVER", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A child that hangs fails the test, instead of holding the whole suite.
+        let wait = crate::test_wait::Wait::within(120);
+        while child.try_wait().unwrap().is_none() {
+            if wait.over() {
+                let _ = child.kill();
+                panic!("the child with no sound output did not end in time");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let out = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    }
+
     /// #327: a file with sound only, with no sound output that opens, says why instead of a
     /// spinner forever (mpv loads it, then drops it with `AO_INIT_FAILED`). In a child process
     /// whose sound server cannot be reached: the variables are the whole process's, and the
@@ -824,32 +864,7 @@ pub(crate) mod tests {
             return;
         }
         if std::env::var_os(CHILD).is_none() {
-            // ALSA with no configuration at all: mpv cannot reach the sound card either. Through
-            // it mpv once opened the card itself, which waited for ever while it was busy (the whole
-            // suite with other builds, 24/11/2026), and it must not touch this computer's sound.
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "mpv::tests::sound_without_an_output_says_why", "--test-threads", "1", "--nocapture"])
-                .env(CHILD, "1")
-                .env("PIPEWIRE_REMOTE", "nowhere")
-                .env("PULSE_SERVER", "unix:/nowhere")
-                .env("ALSA_CONFIG_PATH", "/dev/null")
-                .env("JACK_NO_START_SERVER", "1")
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A child that hangs fails the test, instead of holding the whole suite.
-            let wait = crate::test_wait::Wait::within(120);
-            while child.try_wait().unwrap().is_none() {
-                if wait.over() {
-                    let _ = child.kill();
-                    panic!("the child with no sound output did not end in time");
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            let out = child.wait_with_output().unwrap();
-            let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            in_a_child_without_sound("mpv::tests::sound_without_an_output_says_why", CHILD);
             return;
         }
         let audio = Player::open(stream(silence()), 0, true, || {}).unwrap();
