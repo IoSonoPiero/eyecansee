@@ -11,7 +11,7 @@ use eframe::egui::Context;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore};
 
-use crate::replace::{turned, write_whole};
+use crate::replace::turned;
 use crate::source::{self, File, Store};
 use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
@@ -422,11 +422,13 @@ impl Loader {
         });
     }
 
-    /// A file written whole (an image saved in another format).
+    /// A new file written whole (an image saved in another format), under a name the listing
+    /// shows free: taken since, the file is never replaced, the new one goes under the first name
+    /// free then (D17, `replace::write_beside`); the path written is in `Msg::Saved`.
     pub fn save(&self, path: String, data: Arc<Vec<u8>>) {
         let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let r = write_whole(&op, &path, data.to_vec()).await.map(|()| path.clone());
+            let r = crate::replace::write_beside(&op, &path, data.to_vec()).await;
             let _ = tx.send(Msg::Saved(path, r));
             ctx.request_repaint();
         });
@@ -699,7 +701,7 @@ fn at(base: &str, m: Msg) -> Msg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replace::{replace, undo};
+    use crate::replace::{replace, undo, write_whole};
     use super::delete::{first_unseen, goes_on};
     use crate::source::{Deletion, TRASH_DIR};
 

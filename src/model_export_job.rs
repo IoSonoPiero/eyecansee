@@ -80,13 +80,14 @@ pub(crate) async fn run(op: Store, jobs: Vec<(String, String)>, kind: Kind, p: A
         let r = if p.stopped() { Err(CANCELLED.to_string()) } else { one(&op, &path, &to, kind, &p).await };
         p.done.fetch_add(1, Ordering::Relaxed);
         p.part.store(0, Ordering::Relaxed);
-        send(r.map(|notes| (to, path.clone(), notes)).map_err(|e| (path, e)));
+        send(r.map(|(to, notes)| (to, path.clone(), notes)).map_err(|e| (path, e)));
     }
 }
 
 /// One model read, turned into `kind` and written as `to`, with the files that go next to it
-/// (an OBJ's materials and pictures) before it; what to say of the new file.
-async fn one(op: &Store, path: &str, to: &str, kind: Kind, p: &Arc<Progress>) -> Result<Vec<&'static str>, String> {
+/// (an OBJ's materials and pictures) before it; the path written (`to`, or the next free name
+/// when a file took `to` during the export, D17) and what to say of the new file.
+async fn one(op: &Store, path: &str, to: &str, kind: Kind, p: &Arc<Progress>) -> Result<(String, Vec<&'static str>), String> {
     let bytes = op.read(path).await.map_err(|(_, detail)| detail)?;
     p.at(0.0, READ, 1.0);
     let (sibling, local, name, q) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path), path.to_string(), p.clone());
@@ -104,21 +105,41 @@ async fn one(op: &Store, path: &str, to: &str, kind: Kind, p: &Arc<Progress>) ->
     let dir = crate::source::parent(to);
     let total = (made.beside.iter().map(|(_, d)| d.len()).sum::<usize>() + made.main.len()).max(1) as f32;
     let (mut at, mut written) = (0, Vec::<String>::new());
-    let files = made.beside.into_iter().map(|(name, data)| (format!("{dir}{name}"), data)).chain([(to.to_string(), made.main)]);
-    for (path, data) in files {
-        let span = (BUILT + (1.0 - BUILT) * at as f32 / total, BUILT + (1.0 - BUILT) * (at + data.len()) as f32 / total);
-        at += data.len();
-        if let Err(e) = write(op, &path, data, p, span).await {
-            // Nothing of a model half there: the files next to it written so far go too.
-            for path in written {
-                let gone = op.delete(&path, crate::source::Deletion::Permanent).await;
-                log!("export: {path:?} removed after {e:?}: {gone:?}");
-            }
-            return Err(e);
+    let span = |at: usize, len: usize| (BUILT + (1.0 - BUILT) * at as f32 / total, BUILT + (1.0 - BUILT) * (at + len) as f32 / total);
+    // The names beside are written inside the model (`mtllib`, `map_Kd`): one taken meanwhile
+    // stops the export, nothing written over.
+    for (name, data) in made.beside {
+        let path = format!("{dir}{name}");
+        let len = data.len();
+        if let Err(e) = write(op, &path, data.into(), p, span(at, len)).await {
+            return Err(undo(op, written, e).await);
         }
+        at += len;
         written.push(path);
     }
-    Ok(notes)
+    let (main, mut to) = (bytes::Bytes::from(made.main), to.to_string());
+    for tries in 1.. {
+        match write(op, &to, main.clone(), p, span(at, main.len())).await {
+            Err(e) if e.starts_with(TAKEN) && tries < crate::replace::BESIDE_TRIES => {
+                let taken = op.names(&dir).await.map_err(|(_, detail)| detail)?;
+                let wanted = to.strip_prefix(&dir).unwrap_or(&to).to_string();
+                to = format!("{dir}{}", crate::source::free_name(&taken, &wanted));
+                log!("export: {wanted:?} taken meanwhile, written as {to:?}");
+            }
+            Err(e) => return Err(undo(op, written, e).await),
+            Ok(()) => break,
+        }
+    }
+    Ok((to, notes))
+}
+
+/// `e`, with the files next to the model written so far removed: nothing of a model half there.
+async fn undo(op: &Store, written: Vec<String>, e: String) -> String {
+    for path in written {
+        let gone = op.delete(&path, crate::source::Deletion::Permanent).await;
+        log!("export: {path:?} removed after {e:?}: {gone:?}");
+    }
+    e
 }
 
 /// `to`, or the next free name in its folder when a file has that name.
@@ -151,12 +172,18 @@ fn free_names(op: Store, to: &str) -> impl Fn(&str) -> String + Send + 'static {
     }
 }
 
-/// `data` written as `path` in pieces, telling how far along `span` of the model's part; at
-/// Cancel the file is removed, as a write that fails (`replace::write_file`), and the error is
-/// `CANCELLED`.
-async fn write(op: &Store, to: &str, data: Vec<u8>, p: &Arc<Progress>, span: (f32, f32)) -> Result<(), String> {
+/// The start of the error of a name taken since it was found free (`TAKEN` + "\u{1}" + name, said
+/// as `error-exists`).
+const TAKEN: &str = "error-exists\u{1}";
+
+/// `data` written as the new file `to` in pieces, telling how far along `span` of the model's
+/// part; at Cancel the file is removed, as a write that fails (`replace::write_file`), and the
+/// error is `CANCELLED`. A file that took `to` since its name was found free is never written
+/// over (D17): the name is taken on the spot (`replace::take_name`), then a write that fails on
+/// a file there; the error starts with `TAKEN`.
+async fn write(op: &Store, to: &str, data: bytes::Bytes, p: &Arc<Progress>, span: (f32, f32)) -> Result<(), String> {
+    crate::replace::take_name(op, to).await.map_err(|(id, detail)| format!("{id}\u{1}{detail}"))?;
     let size = data.len() as u64;
-    let data = bytes::Bytes::from(data);
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     let feed = async move {
         let mut at = 0;
@@ -178,9 +205,10 @@ async fn write(op: &Store, to: &str, data: Vec<u8>, p: &Arc<Progress>, span: (f3
         }
         false
     };
-    let (written, cancelled) = tokio::join!(crate::replace::write_file(op, to, size, rx, None), feed);
+    let (written, cancelled) = tokio::join!(crate::replace::write_file(op, to, size, rx, Some(false)), feed);
     match written {
         Err(_) if cancelled => Err(CANCELLED.to_string()),
+        Err((id @ "error-exists", detail)) => Err(format!("{id}\u{1}{detail}")),
         Err((_, detail)) => Err(detail),
         Ok(()) => Ok(()),
     }
@@ -330,6 +358,29 @@ mod tests {
             }
         });
         assert_eq!(names, ["my a.glb", "my_a.png"], "{got:?}");
+    }
+
+    /// D17 (16/12): the new file's name is asked of the folder before the model is converted,
+    /// then written over whatever took it meanwhile (another program, another computer on a
+    /// server), without the trash. Here "my a.obj" made while the files beside it are written
+    /// (the picture, then the `.mtl`): it stays as it was.
+    #[test]
+    fn a_name_taken_during_the_export_is_never_written_over() {
+        let glb = crate::model_export::export(&crate::model_export::tests::pictured(), Kind::Glb);
+        let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-meanwhile", std::process::id()));
+        let obj = dir.join("my a.obj");
+        let pieces = AtomicUsize::new(0);
+        let (got, _, _) = export_in("meanwhile", vec![("my a.glb".to_string(), glb)], vec![("my a.glb".to_string(), "my a.obj".to_string())], move |_| {
+            if pieces.fetch_add(1, Ordering::Relaxed) + 1 == 2 {
+                std::fs::write(&obj, b"made meanwhile").unwrap();
+            }
+        });
+        // `export_in` removed the folder: what "my a.obj" held is in the outcome's path.
+        let kept = match &got[0] {
+            Ok((to, _, _)) => to != "my a.obj",
+            Err(_) => true,
+        };
+        assert!(kept, "the file made meanwhile written over: {got:?}");
     }
 
     /// #312: a new name already taken in the folder (the grid had not read it yet: the PLY

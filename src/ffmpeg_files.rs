@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::batch::{Phases, Progress, Writing, download, keep_thumbnail, upload};
+use crate::batch::{Phases, Progress, Writing, download, keep_thumbnail, upload_as};
 use crate::source::{self, Store};
 
 /// A new temporary file, empty, for the file `name`: `eyecansee-in-<process>-<random>.<ext>` for
@@ -100,6 +100,49 @@ impl Output {
         let _writing = Writing::start(file.clone());
         Ok(Output { to, file, remote, _writing })
     }
+
+    /// `new` for the file `name` in `dest` of `out`, a name free in the names read at the start
+    /// of the job. On this computer it is taken first (`replace::take_name`): FFmpeg's `-y` then
+    /// writes only over the empty file made here, and an item that took the name since (another
+    /// program or computer, D17) is neither written over nor deleted after an error; the new file
+    /// gets the first name free then. A phone or a server is asked as the file is sent (`send`).
+    pub(crate) async fn free(out: &Store, dest: &str, name: &str, temp_name: &str) -> Result<Output, source::Error> {
+        let mut to = format!("{dest}{name}");
+        for _ in 0..crate::replace::BESIDE_TRIES {
+            match crate::replace::take_name(out, &to).await {
+                Err(("error-exists", _)) => {
+                    let taken = out.names(dest).await?;
+                    to = format!("{dest}{}", source::free_name(&taken, name));
+                }
+                Err(e) => return Err(e),
+                Ok(()) => return Output::new(out, to, temp_name).map_err(|e| crate::fault::job_failed(name, &e.to_string())),
+            }
+        }
+        Err(("error-exists", name.to_string()))
+    }
+
+    /// `free` for each of `names`, in order. One that cannot be taken: the empty files of those
+    /// taken before it go, and its error comes back.
+    pub(crate) async fn free_all(out: &Store, dest: &str, names: &[String]) -> Result<Vec<Output>, source::Error> {
+        let mut outputs = Vec::with_capacity(names.len());
+        for n in names {
+            match Output::free(out, dest, n, n).await {
+                Ok(o) => outputs.push(o),
+                Err(e) => {
+                    for o in outputs.iter().filter(|o| !o.remote) {
+                        let _ = std::fs::remove_file(&o.file);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(outputs)
+    }
+
+    /// The name of the new file in its folder: the one asked, or the one it got (`free`, `send`).
+    pub(crate) fn name(&self) -> &str {
+        source::name(&self.to)
+    }
 }
 
 impl Drop for Output {
@@ -112,21 +155,21 @@ impl Drop for Output {
 }
 
 /// The one new file of a conversion after ffmpeg: its thumbnail kept, then `send`.
-pub(crate) async fn deliver<E>(out: &Store, output: &Output, phases: &Phases, r: Result<(), E>, failed: impl Fn(String) -> E) -> Result<(), E> {
+pub(crate) async fn deliver<E>(out: &Store, output: &mut Output, phases: &Phases, r: Result<(), E>, failed: impl Fn(String) -> E) -> Result<(), E> {
     if r.is_ok() {
         keep_thumbnail(&output.to, &output.file).await;
     }
-    send(out, std::slice::from_ref(output), phases, r, failed).await
+    send(out, std::slice::from_mut(output), phases, r, failed).await
 }
 
 /// The new files sent to their phone or server while `r` is good (Cancel stops an upload),
 /// `failed` making the error of an upload; then the temporary ones removed, and every one after
-/// an error: nothing half written stays.
-pub(crate) async fn send<E>(out: &Store, outputs: &[Output], phases: &Phases, mut r: Result<(), E>, failed: impl Fn(String) -> E) -> Result<(), E> {
-    for o in outputs {
+/// an error: nothing half written stays. A name taken there since the job read the names is
+/// never written over: the file goes under the first name free then, in `to` (D17).
+pub(crate) async fn send<E>(out: &Store, outputs: &mut [Output], phases: &Phases, mut r: Result<(), E>, failed: impl Fn(String) -> E) -> Result<(), E> {
+    for o in outputs.iter_mut() {
         if r.is_ok() && o.remote {
-            let (ph, last, p) = (phases.clone(), phases.count - 1, phases.p.clone());
-            r = upload(out, &o.to, &o.file, move || p.cancel.load(Ordering::Relaxed), move |f| ph.set(last, f)).await.map_err(|e| failed(e.to_string()));
+            r = send_one(out, o, phases).await.map_err(|e| failed(e.to_string()));
         }
     }
     for o in outputs {
@@ -135,6 +178,29 @@ pub(crate) async fn send<E>(out: &Store, outputs: &[Output], phases: &Phases, mu
         }
     }
     r
+}
+
+/// The temporary file of `o` sent as its `to`, or, taken there since, under the first name free
+/// then; its kept thumbnail goes with it (`keep_thumbnail`), not to the other file.
+async fn send_one(out: &Store, o: &mut Output, phases: &Phases) -> std::io::Result<()> {
+    for _ in 0..crate::replace::BESIDE_TRIES {
+        let (ph, last, p) = (phases.clone(), phases.count - 1, phases.p.clone());
+        match upload_as(out, &o.to, &o.file, true, move || p.cancel.load(Ordering::Relaxed), move |f| ph.set(last, f)).await {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let (dir, name) = (source::parent(&o.to), o.name().to_string());
+                let taken = out.names(&dir).await.map_err(|(_, d)| std::io::Error::other(d))?;
+                let to = format!("{dir}{}", source::free_name(&taken, &name));
+                log!("convert: {:?} taken since the start, sent as {to:?}", o.to);
+                let size = std::fs::metadata(&o.file).map_or(0, |m| m.len());
+                if let Some(thumb) = crate::thumbcache::take(&o.to, size) {
+                    crate::thumbcache::keep(&to, size, thumb);
+                }
+                o.to = to;
+            }
+            r => return r,
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, o.name().to_string()))
 }
 
 #[cfg(test)]
@@ -176,14 +242,14 @@ mod tests {
             let input = Input::fetch(&op, "a.mp4", (&op, "out/"), &progress()).await.unwrap();
             assert_eq!((input.name.as_str(), input.phases.count), ("a.mp4", 1));
             assert_eq!(input.file.canonicalize().unwrap(), dir.join("a.mp4").canonicalize().unwrap());
-            let output = Output::new(&op, "out/a.mkv".into(), "a.mp4").unwrap();
+            let mut output = Output::new(&op, "out/a.mkv".into(), "a.mp4").unwrap();
             assert!(!output.remote && crate::batch::writing(&dir.join("out").join("a.mkv")));
             convert(&input, &output).unwrap();
-            send(&op, std::slice::from_ref(&output), &input.phases, Ok::<(), String>(()), |e| e).await.unwrap();
+            send(&op, std::slice::from_mut(&mut output), &input.phases, Ok::<(), String>(()), |e| e).await.unwrap();
             // Failed: what ffmpeg wrote is removed.
-            let half = Output::new(&op, "out/b.mkv".into(), "a.mp4").unwrap();
+            let mut half = Output::new(&op, "out/b.mkv".into(), "a.mp4").unwrap();
             std::fs::write(&half.file, b"half").unwrap();
-            let r = send(&op, std::slice::from_ref(&half), &input.phases, Err("ffmpeg failed".to_string()), |e| e).await;
+            let r = send(&op, std::slice::from_mut(&mut half), &input.phases, Err("ffmpeg failed".to_string()), |e| e).await;
             assert_eq!(r, Err("ffmpeg failed".into()));
             assert!(!half.file.exists());
             drop(half);
@@ -205,17 +271,69 @@ mod tests {
             let input = Input::fetch(&op, "v/clip-remote.mp4", (&out, "dest/"), &progress()).await.unwrap();
             assert!(input.file.file_name().unwrap().to_string_lossy().starts_with(&format!("{}-in-", crate::test_copy::NAME)));
             assert_eq!((std::fs::read(&input.file).unwrap(), input.phases.count), (b"the video".to_vec(), 3));
-            let output = Output::new(&out, "dest/clip-remote.mkv".into(), "clip-remote.mp4").unwrap();
+            let mut output = Output::new(&out, "dest/clip-remote.mkv".into(), "clip-remote.mp4").unwrap();
             assert!(output.remote && output.file.file_name().unwrap().to_string_lossy().starts_with(&format!("{}-out-", crate::test_copy::NAME)));
             convert(&input, &output).unwrap();
             let (phases, copy) = (input.phases.clone(), input.file.clone());
             drop(input);
             assert!(!copy.exists());
-            send(&out, std::slice::from_ref(&output), &phases, Ok::<(), String>(()), |e| e).await.unwrap();
+            send(&out, std::slice::from_mut(&mut output), &phases, Ok::<(), String>(()), |e| e).await.unwrap();
             assert!(!output.file.exists());
             assert_eq!(out.read("dest/clip-remote.mkv").await.unwrap(), b"the video");
             assert_eq!(phases.p.part.load(Ordering::Relaxed), 1000);
         });
+    }
+
+    /// D17 (16/12): Convert reads the names of the destination once, at its start. On this
+    /// computer FFmpeg wrote with `-y` over a file that took the new file's name since, and after
+    /// an error deleted it; on a server the upload wrote over it. Both stay; the new file goes
+    /// under the first name free then. Server: `ftp::tests::fake`, `/loop/a.jpg`.
+    #[test]
+    fn d17_a_name_taken_since_the_start_is_neither_written_over_nor_deleted() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("out/v.mkv"), b"made after the start").unwrap();
+        let op = local(&dir);
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let ftp = Store::Ftp(crate::ftp::Server::shared(target));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (here, there) = rt.block_on(async {
+            let p = progress();
+            let phases = Phases { p: p.clone(), count: 1 };
+            // This computer: FFmpeg fails after writing into its file.
+            let mut output = Output::free(&op, "out/", "v.mkv", "v.mp4").await.unwrap();
+            std::fs::write(&output.file, b"half").unwrap();
+            let r = send(&op, std::slice::from_mut(&mut output), &phases, Err("ffmpeg failed".to_string()), |e| e).await;
+            let here = (output.to.clone(), r);
+            // A server: the new file sent.
+            let mut output = Output::free(&ftp, "loop/", "a.jpg", "a.jpg").await.unwrap();
+            std::fs::write(&output.file, b"converted").unwrap();
+            let r = send(&ftp, std::slice::from_mut(&mut output), &phases, Ok::<(), String>(()), |e| e).await;
+            (here, (output.to.clone(), r))
+        });
+        let (theirs, ours) = (std::fs::read(dir.join("out/v.mkv")).ok(), dir.join("out/v (2).mkv").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(theirs.as_deref(), Some(&b"made after the start"[..]), "this computer: written over or deleted");
+        assert_eq!((here, ours), (("out/v (2).mkv".to_string(), Err("ffmpeg failed".to_string())), false), "this computer");
+        assert_eq!(there, ("loop/a (2).jpg".to_string(), Ok(())), "the server");
+        assert_eq!(*seen.stors.lock().unwrap(), ["/loop/a (2).jpg"], "the server: written over");
+    }
+
+    /// `Output::free_all` with a name that cannot be taken (its folder is not there): the empty
+    /// file taken for the one before it does not stay.
+    #[test]
+    fn names_taken_before_one_that_fails_do_not_stay() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let op = local(&dir);
+        let names = ["a.m4a", "missing/b.m4a"].map(String::from);
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(Output::free_all(&op, "", &names));
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(r.is_err(), "the second name taken");
+        assert!(left.is_empty(), "left behind: {left:?}");
     }
 
     /// The temporary file `what` for `name`.
@@ -289,16 +407,16 @@ mod tests {
             let p = progress();
             let input = Input::fetch(&op, "clip-cancel.mp4", (&out, ""), &p).await.unwrap();
             // ffmpeg failed: nothing sent, the temporary file removed.
-            let output = Output::new(&out, "a.mkv".into(), "clip-cancel.mp4").unwrap();
+            let mut output = Output::new(&out, "a.mkv".into(), "clip-cancel.mp4").unwrap();
             convert(&input, &output).unwrap();
-            let r = send(&out, std::slice::from_ref(&output), &input.phases, Err(failed("clip-cancel.mp4", "no".into())), |e| failed("x", e)).await;
+            let r = send(&out, std::slice::from_mut(&mut output), &input.phases, Err(failed("clip-cancel.mp4", "no".into())), |e| failed("x", e)).await;
             assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
             assert!(!output.file.exists() && !out.exists("a.mkv").await);
             // Cancel before the upload: stopped, nothing half written there or here.
-            let output = Output::new(&out, "b.mkv".into(), "clip-cancel.mp4").unwrap();
+            let mut output = Output::new(&out, "b.mkv".into(), "clip-cancel.mp4").unwrap();
             convert(&input, &output).unwrap();
             p.cancel.store(true, Ordering::Relaxed);
-            let r = send(&out, std::slice::from_ref(&output), &input.phases, Ok(()), |e| failed("clip-cancel.mp4", e)).await;
+            let r = send(&out, std::slice::from_mut(&mut output), &input.phases, Ok(()), |e| failed("clip-cancel.mp4", e)).await;
             assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
             assert!(!output.file.exists() && !out.exists("b.mkv").await);
             // Cancel during the download: the half copy removed.

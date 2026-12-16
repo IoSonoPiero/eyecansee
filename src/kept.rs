@@ -133,7 +133,9 @@ async fn create(store: &Store, path: &str, data: Vec<u8>) -> Result<(), source::
     if store.names(&source::parent(path)).await?.contains(source::name(path)) {
         return Err(("error-exists", source::name(path).to_string()));
     }
-    crate::replace::write_whole(store, path, data).await
+    // Asked again where it goes as it is written: an item that took the name since, or one
+    // with other capitals where they do not count, is not written over (D17).
+    crate::replace::write_new(store, path, data).await
 }
 
 /// `send`, keeping the image in `root` when there is one.
@@ -500,6 +502,18 @@ pub(crate) mod tests {
         assert!(!k.file.parent().unwrap().exists());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// D17 (16/12): the editor's copy onto a server that does not tell capitals apart, as Windows
+    /// does not: "IMG_001.JPG" was free among the names read ("img_001.jpg"), and STOR wrote over
+    /// that file. Refused now, as a name taken. Server: `ftp::tests::fake`, `/caps/`.
+    #[test]
+    fn d17_a_copy_never_goes_over_a_name_with_other_capitals() {
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(create(&op, "caps/IMG_001.JPG", b"copy".to_vec()));
+        assert_eq!(r, Err(("error-exists", "IMG_001.JPG".to_string())));
+        assert!(seen.stors.lock().unwrap().is_empty(), "written over: {:?}", seen.stors.lock().unwrap());
     }
 
     /// The editor's copy: a new file, kept on the computer until it is there; never over an item

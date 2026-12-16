@@ -22,10 +22,53 @@ mod like {
 
 pub(crate) use local::{closed_folder, copy_in_place};
 
-/// Writes a file whole: as `write_file`, nothing half written left at a failure.
+/// Writes a file whole: as `write_file`, nothing half written left at a failure. The program
+/// writes new files with `write_new` and `write_beside` (D17); the tests put their files so.
+#[cfg(test)]
 pub(crate) async fn write_whole(op: &Store, path: &str, data: Vec<u8>) -> Result<(), source::Error> {
     let size = data.len() as u64;
     write_file(op, path, size, whole(data), None).await
+}
+
+/// Writes a new file whole under a name seen free, from a listing that may be old: an item that
+/// took the name since (another computer, after the folder was read) is never replaced, the
+/// answer is "already exists" (D17, 16/12; Q42 for a paste). Asked where the file goes, at the
+/// moment of writing: on this computer the name is taken first (`claim`); servers and phones
+/// refuse a name taken (`Store::write_chunks_as`); under gvfs the name is only asked first.
+pub(crate) async fn write_new(op: &Store, path: &str, data: Vec<u8>) -> Result<(), source::Error> {
+    take_name(op, path).await?;
+    let size = data.len() as u64;
+    write_file(op, path, size, whole(data), Some(false)).await
+}
+
+/// On this computer, `path` taken for a new file while it is free, as the disk tells (an empty
+/// file made with `create_new`, `transfer::claim`); under gvfs only asked. Elsewhere nothing:
+/// servers and phones are asked as the file is written (`Store::write_chunks_as` with `new`).
+pub(crate) async fn take_name(op: &Store, path: &str) -> Result<(), source::Error> {
+    if op.gvfs(path) && op.exists(path).await {
+        return Err(("error-exists", source::name(path).to_string()));
+    }
+    crate::transfer::claim(op, path)
+}
+
+/// How many times `write_beside` looks for another name, each taken as it wrote.
+pub(crate) const BESIDE_TRIES: usize = 4;
+
+/// `write_new` as `path`, or, taken meanwhile, under the first name free there then (read
+/// again), as Save as… names a file whose name is taken: the path written returned.
+pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Result<String, source::Error> {
+    let (dir, wanted) = (source::parent(path), source::name(path).to_string());
+    let mut path = path.to_string();
+    for _ in 1..BESIDE_TRIES {
+        match write_new(op, &path, data.clone()).await {
+            Err(("error-exists", _)) => {
+                let taken = op.names(&dir).await?;
+                path = format!("{dir}{}", source::free_name(&taken, &wanted));
+            }
+            r => return r.map(|()| path),
+        }
+    }
+    write_new(op, &path, data).await.map(|()| path)
 }
 
 /// The chunks of `data`, all of it in one.
@@ -384,6 +427,60 @@ async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Re
 mod tests {
     use super::*;
     use crate::source::Deletion;
+
+    /// D17 (16/12): Save as… under a name free in a listing read before, taken since by another
+    /// computer: on this computer, on an FTP server and on a phone what is there stays, the new
+    /// file goes under the first name free then (on SFTP: `sftp::tests`). FTP: `ftp::tests::fake`,
+    /// `/loop/a.jpg`; phone: mtp-rs's virtual phone, made of a folder of this computer.
+    #[test]
+    fn d17_save_as_onto_a_name_taken_since_goes_beside() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // This computer: `a.jpg` there, and `a (2).jpg` too, taken as the first one was refused.
+        let dir = std::env::temp_dir().join(format!("eyecansee-d17-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        std::fs::write(dir.join("p/a.jpg"), b"theirs").unwrap();
+        let disk = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let written = rt.block_on(write_beside(&disk, "p/a.jpg", b"ours".to_vec()));
+        let read = |n: &str| std::fs::read(dir.join(n)).ok();
+        let on_disk = (written, read("p/a.jpg"), read("p/a (2).jpg"));
+        // Free: written under its name, nothing read.
+        let free = rt.block_on(write_beside(&disk, "p/b.jpg", b"ours".to_vec()));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(on_disk, (Ok("p/a (2).jpg".to_string()), Some(b"theirs".to_vec()), Some(b"ours".to_vec())), "this computer");
+        assert_eq!(free, Ok("p/b.jpg".to_string()));
+        // FTP.
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let ftp = Store::Ftp(crate::ftp::Server::shared(target));
+        let written = rt.block_on(write_beside(&ftp, "loop/a.jpg", b"ours".to_vec()));
+        assert_eq!(written, Ok("loop/a (2).jpg".to_string()), "FTP");
+        assert_eq!(*seen.stors.lock().unwrap(), ["/loop/a (2).jpg"], "FTP: written over");
+    }
+
+    /// `d17_save_as_onto_a_name_taken_since_goes_beside` on mtp-rs's virtual phone.
+    #[test]
+    fn d17_save_as_onto_a_name_taken_since_goes_beside_on_a_phone() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-d17-phone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("phone/Pictures")).unwrap();
+        std::fs::write(root.join("phone/Pictures/x.jpg"), "theirs").unwrap();
+        let serial = format!("eyecansee-test-d17-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let written = rt.block_on(write_beside(&phone, "Internal storage/Pictures/x.jpg", b"ours".to_vec()));
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        let read = |n: &str| std::fs::read_to_string(root.join("phone/Pictures").join(n)).ok();
+        let there = (read("x.jpg"), read("x (2).jpg"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(written, Ok("Internal storage/Pictures/x (2).jpg".to_string()));
+        assert_eq!(there, (Some("theirs".to_string()), Some("ours".to_string())));
+    }
 
     /// A picture open from a phone or a server (here a store that is not this computer's disk) is
     /// kept on this computer while it is open: Save of the viewer turns it from that copy, without
