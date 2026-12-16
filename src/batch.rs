@@ -422,25 +422,76 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
-    let r = run_ffmpeg(probe, &v, job, &input, &output, &tags).await;
+    let r = run_ffmpeg(probe, &v, job, &input, &output, &tags, crate::mp4::copy_preview).await;
     let phases = input.phases.clone();
     drop(input);
-    deliver(out, &mut output, &phases, r.map_err(failed), failed).await?;
+    match r {
+        // The grid reads the camera's preview from the file: no frame kept as its thumbnail.
+        Ok(CameraPreview::Copied) => crate::ffmpeg_files::send(out, std::slice::from_mut(&mut output), &phases, Ok(()), failed).await?,
+        r => {
+            let lost = matches!(r, Ok(CameraPreview::Lost));
+            deliver(out, &mut output, &phases, r.map(|_| ()).map_err(failed), failed).await?;
+            if lost {
+                p.no_preview.lock().unwrap().push(output.name().to_string());
+            }
+        }
+    }
     Ok(output.name().to_string())
 }
 
+/// What became of the camera's own preview of a video converted (TD1).
+#[derive(Debug, PartialEq)]
+enum CameraPreview {
+    /// None to keep: the video converted as before.
+    None,
+    /// Written into the new file.
+    Copied,
+    /// Not written: the new file made again as before, without it.
+    Lost,
+}
+
+/// The camera's own preview (a dashcam's `moov/udta/thmb`, `mp4::copy_preview`) goes into a
+/// video converted with `v`: only MP4 and MOV can hold it.
+fn keeps_camera_preview(v: &crate::ffmpeg::Video) -> bool {
+    matches!(crate::ffmpeg::CONTAINERS[v.container].muxer, "mp4" | "mov")
+}
+
 /// FFmpeg's work on one video of `video`, once it is a local file: on the card where the
-/// encoder works there, otherwise or after a failure there on the processor.
-async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: &[(String, String)]) -> Result<(), String> {
-    let args = |on_card| crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, tags);
-    let on_card = probe.card.contains(&v.encoder);
-    let mut r = input.ffmpeg(&probe.program, args(on_card)).await;
+/// encoder works there, otherwise or after a failure there on the processor. A video with the
+/// camera's own preview that the new file can hold (`keeps_camera_preview`) is written with
+/// `moov` last, without `+faststart`, and gets the preview from `put`, as Copy without sound
+/// does (#216); if that fails, the new file is made again as before, without it. Every other
+/// video is converted as before.
+#[allow(clippy::too_many_arguments)]
+async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: &[(String, String)], put: crate::audio_job::PutPreview) -> Result<CameraPreview, String> {
+    let preview = keeps_camera_preview(v) && {
+        let file = input.file.clone();
+        tokio::task::spawn_blocking(move || crate::mp4::has_camera_preview(&file)).await.unwrap_or(false)
+    };
+    let args = |on_card, moov_last: bool| {
+        let a = crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, tags);
+        if moov_last { crate::ffmpeg::without_faststart(a) } else { a }
+    };
+    let mut on_card = probe.card.contains(&v.encoder);
+    let mut r = input.ffmpeg(&probe.program, args(on_card, preview)).await;
     // A video the card cannot read (a codec or a format it lacks): again as before, on the processor.
     if on_card && r.is_err() && !input.cancelled() {
         log!("ffmpeg on the card failed ({}), again on the processor", r.as_ref().unwrap_err());
-        r = input.ffmpeg(&probe.program, args(false)).await;
+        on_card = false;
+        r = input.ffmpeg(&probe.program, args(false, preview)).await;
     }
-    r
+    r?;
+    if !preview {
+        return Ok(CameraPreview::None);
+    }
+    match crate::audio_job::preview(&input.file, output, put).await {
+        Ok(true) => Ok(CameraPreview::Copied),
+        not => {
+            log!("ffmpeg: the camera's preview not copied ({not:?}): the video made again without it");
+            input.ffmpeg(&probe.program, args(on_card, false)).await?;
+            Ok(CameraPreview::Lost)
+        }
+    }
 }
 
 /// How the job is going, read by the window; `cancel` stops it after the image under way, and
@@ -758,6 +809,120 @@ mod tests {
         for (sub, size, about) in made {
             assert!(size > 0 && about.contains("Audio:"), "{sub}: {size} bytes\n{about}");
         }
+    }
+
+    /// A folder of its own for a test of the videos, with the store on it and a script that runs
+    /// the real FFmpeg after writing down its arguments (`ran`). `None`: skipped, without FFmpeg
+    /// or its MPEG-4 encoder.
+    #[cfg(unix)]
+    fn ffmpeg_folder(what: &str) -> Option<(std::path::PathBuf, super::Store, crate::ffmpeg::Probe)> {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4"]) {
+            crate::test_skip::skip(&why);
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-{what}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let script = dir.join("ffmpeg");
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let op = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let probe = crate::ffmpeg::Probe { program: script, video: vec!["mpeg4"], card: Vec::new(), audio: vec!["aac".into()] };
+        Some((dir, op, probe))
+    }
+
+    /// A one-second clip with sound made by FFmpeg as `name` in `dir`, `moov` last; with `preview`,
+    /// the made-up preview of a dashcam put in as such a camera stores it (`moov/udta/thmb`).
+    #[cfg(unix)]
+    fn clip(dir: &std::path::Path, name: &str, preview: Option<&[u8]>) {
+        let made = std::process::Command::new("ffmpeg").current_dir(dir).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1"]).args(["-c:v", "mpeg4", "-c:a", "aac", name]).status();
+        assert!(made.unwrap().success());
+        if let Some(jpeg) = preview {
+            crate::mp4::tests::put_camera_preview(&dir.join(name), jpeg);
+        }
+    }
+
+    /// `name` of `dir` converted by `run_ffmpeg` with `v` (and `turn`) into `out/` as `new`, the
+    /// preview written by `put`; the arguments FFmpeg ran with last.
+    #[cfg(unix)]
+    fn converted_with(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), (v, turn): (&crate::ffmpeg::Video, Turn), put: crate::audio_job::PutPreview) -> (CameraPreview, Vec<String>) {
+        use crate::ffmpeg_files::{Input, Output};
+        let job = Job { video: Some(v.clone()), turn, ..Default::default() };
+        let p = Arc::new(Progress::default());
+        let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
+            let output = Output::free(op, "out/", new, new).await.unwrap();
+            run_ffmpeg(probe, v, &job, &input, &output, &[], put).await.unwrap()
+        });
+        (preview, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(String::from).collect())
+    }
+
+    /// `converted_with` the preview written as Convert writes it.
+    #[cfg(unix)]
+    fn converted(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), v: &crate::ffmpeg::Video, turn: Turn) -> Vec<String> {
+        converted_with(dir, op, probe, (name, new), (v, turn), crate::mp4::copy_preview).1
+    }
+
+    /// TD1 (16/12): a dashcam's video converted, or copied with the metadata ("Same as the
+    /// original"), into MP4 or MOV lost the camera's own preview (`moov/udta/thmb`): the grid
+    /// showed a frame of the video in place of the camera's picture. A video without such a
+    /// preview is converted as before: the same arguments, `moov` first (`+faststart`).
+    #[cfg(unix)]
+    #[test]
+    fn camera_preview_kept() {
+        use crate::ffmpeg::{Quality, Video};
+        use crate::mp4::tests::{camera_preview_of, top_boxes};
+        let Some((dir, op, probe)) = ffmpeg_folder("preview") else { return };
+        // A made-up preview: the start of a JPEG and a few bytes, as the tests of `mp4` use.
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        clip(&dir, "cam.mp4", Some(&jpeg));
+        clip(&dir, "phone.mp4", None);
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("cam.mp4", "a.mp4", mp4.clone()), ("cam.mp4", "b.mp4", Video { encoder: "copy", ..mp4.clone() }), ("cam.mp4", "c.mov", Video { container: 3, encoder: "copy", ..mp4.clone() })];
+        for (name, new, v) in cases {
+            converted(&dir, &op, &probe, (name, new), &v, Turn::default());
+            let file = dir.join("out").join(new);
+            assert_eq!(camera_preview_of(&file).as_deref(), Some(&jpeg[..]), "{new} ({}): the camera's preview lost", v.encoder);
+            assert_eq!(top_boxes(&file).last().map(String::as_str), Some("moov"), "{new}");
+        }
+        // Without the camera's preview: as before.
+        for (new, v) in [("d.mp4", mp4.clone()), ("e.mp4", Video { encoder: "copy", ..mp4.clone() }), ("f.mov", Video { container: 3, encoder: "copy", ..mp4.clone() })] {
+            let ran = converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
+            let (input, file) = (dir.join("phone.mp4"), dir.join("out").join(new));
+            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            assert_eq!(ran, before, "{new}: not as before");
+            let boxes = top_boxes(&file);
+            assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{new}: {boxes:?}");
+            assert_eq!(camera_preview_of(&file), None, "{new}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The camera's preview that cannot be written into the new file (a disk that fills up half
+    /// way through `moov`): the new file is made again as before, whole and with `moov` first,
+    /// and said as saved without the preview (`summary-no-preview`), as Copy without sound does.
+    #[cfg(unix)]
+    #[test]
+    fn camera_preview_not_written_leaves_a_whole_video() {
+        use crate::mp4::tests::{camera_preview_of, top_boxes};
+        let Some((dir, op, probe)) = ffmpeg_folder("preview-full") else { return };
+        clip(&dir, "cam.mp4", Some(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]));
+        /// Writes a few bytes over the new file, then stops: a made-up full disk.
+        fn full_disk(_: &std::path::Path, copy: &std::path::Path) -> std::io::Result<bool> {
+            std::fs::write(copy, b"cut off")?;
+            Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
+        }
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", "a.mp4"), (&v, Turn::default()), full_disk);
+        let (input, file) = (dir.join("cam.mp4"), dir.join("out").join("a.mp4"));
+        let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+        let (boxes, kept) = (top_boxes(&file), camera_preview_of(&file));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(preview, CameraPreview::Lost);
+        assert_eq!(ran, before, "made again as before");
+        assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{boxes:?}");
+        assert_eq!(kept, None);
     }
 
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
