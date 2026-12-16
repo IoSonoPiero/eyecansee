@@ -178,7 +178,7 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
         let sizes = ui.horizontal(|ui| size_fields(ui, f, i18n)).inner;
         ui.end_row();
         ui.label(t("new-dpi"));
-        let dpi = ui.add_enabled(f.unit != Unit::Px, egui::DragValue::new(&mut f.dpi).range(10.0..=2400.0).suffix(format!(" {}", t("unit-dpi")))).on_disabled_hover_text(t("new-dpi-off"));
+        let dpi = ui.add_enabled(f.unit != Unit::Px, crate::human::decimals(egui::DragValue::new(&mut f.dpi).range(10.0..=2400.0).suffix(format!(" {}", t("unit-dpi"))), i18n)).on_disabled_hover_text(t("new-dpi-off"));
         ui.end_row();
         ui.label(t("new-background"));
         ui.horizontal(|ui| background_choice(ui, f, i18n));
@@ -209,7 +209,11 @@ fn size_fields(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> [egui::Response;
     // One's own size once a number or the unit changes.
     let unit = f.unit;
     let speed = if f.unit == Unit::Px { 1.0 } else { 0.1 };
-    let (w, _, h) = (ui.add(egui::DragValue::new(&mut f.w).range(0.1..=100_000.0).speed(speed)), ui.label("×"), ui.add(egui::DragValue::new(&mut f.h).range(0.1..=100_000.0).speed(speed)));
+    // The language's decimal separator, shown and typed (MBN).
+    fn field<'a>(v: &'a mut f32, speed: f64, i18n: &I18n) -> egui::DragValue<'a> {
+        crate::human::decimals(egui::DragValue::new(v).range(0.1..=100_000.0).speed(speed), i18n)
+    }
+    let (w, _, h) = (ui.add(field(&mut f.w, speed, i18n)), ui.label("×"), ui.add(field(&mut f.h, speed, i18n)));
     let edited = w.changed() || h.changed();
     egui::ComboBox::from_id_salt("new-unit").width(60.0).selected_text(t(f.unit.id())).show_list(ui, |ui| {
         for u in Unit::ALL {
@@ -266,6 +270,39 @@ fn form_buttons(ui: &mut egui::Ui, create: Result<(), &str>, enter_creates: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MBN: the sizes in cm and the resolution with the language's decimal separator, shown and
+    /// typed (in Italian a dot works too); before, "21.0 × 29.7" in Italian, and "12,5" typed
+    /// was not taken.
+    #[test]
+    fn numbers_in_the_language() {
+        for (lang, sep) in [("en", "."), ("it", ",")] {
+            let i18n = I18n::new(lang);
+            let mut f = Form { preset: None, w: 21.0, h: 29.7, unit: Unit::Cm, dpi: 72.5, ..Form::new() };
+            let shown = crate::human::type_in_first_field(
+                |ui| {
+                    new_image_form(ui, &mut f, &i18n);
+                },
+                &format!("12{sep}5"),
+            );
+            let other = if sep == "." { "," } else { "." };
+            for n in [format!("21{sep}0"), format!("29{sep}7"), format!("72{sep}5")] {
+                assert!(shown.iter().any(|t| t.starts_with(&n)), "{lang}: no {n} in {shown:?}");
+            }
+            assert!(!shown.iter().any(|t| t.starts_with(&format!("21{other}0")) || t.starts_with(&format!("72{other}5"))), "{lang}: {shown:?}");
+            assert_eq!(f.w, 12.5, "{lang}: the width typed");
+        }
+        // A dot typed in Italian is a decimal point too.
+        let i18n = I18n::new("it");
+        let mut f = Form { preset: None, w: 21.0, h: 29.7, unit: Unit::Cm, ..Form::new() };
+        crate::human::type_in_first_field(
+            |ui| {
+                new_image_form(ui, &mut f, &i18n);
+            },
+            "12.5",
+        );
+        assert_eq!(f.w, 12.5);
+    }
 
     /// A4 at 300 dpi is 2480 × 3508, as every program makes it; pixels stay pixels; never more
     /// than the largest side.
