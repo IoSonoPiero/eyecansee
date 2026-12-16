@@ -545,6 +545,19 @@ pub(crate) mod tests {
 
     struct Slow(Bytes, bool);
 
+    /// The bytes of `Bytes`, read at `.1` bytes a second, as a phone or a server.
+    struct Paced(Bytes, f64);
+
+    impl Reader for Paced {
+        fn size(&self) -> u64 {
+            self.0.size()
+        }
+        fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+            std::thread::sleep(Duration::from_secs_f64(len as f64 / self.1));
+            self.0.read(offset, len)
+        }
+    }
+
     /// The bytes of `Bytes`, failing from `from` on, as a phone unplugged while it plays.
     struct Failing(Bytes, u64);
 
@@ -763,14 +776,14 @@ pub(crate) mod tests {
     }
 
     /// 30 s of a Matroska video with sound whose frames all fail to decode: an H.264 track marked
-    /// as MPEG-4 Part 2, the decoder opens and no frame comes out (audit 27/11 V.2a). Needs an
-    /// ffmpeg with libx264 and libopus (`test_skip::ffmpeg_lacks`).
-    fn picture_that_does_not_decode() -> Vec<u8> {
-        let dir = std::env::temp_dir().join(format!("eyecansee-v2a-{}", std::process::id()));
+    /// as MPEG-4 Part 2, the decoder opens and no frame comes out (audit 27/11 V.2a); `video`, more
+    /// options of its encoding. Needs an ffmpeg with libx264 and libopus (`test_skip::ffmpeg_lacks`).
+    fn picture_that_does_not_decode(video: &[&str]) -> Vec<u8> {
+        let dir = std::env::temp_dir().join(format!("eyecansee-v2a-{}-{}", std::process::id(), video.len()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("sound.mkv");
         let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=30:s=160x120:r=10", "-f", "lavfi", "-i", "sine=d=30", "-c:a", "libopus", "-c:v", "libx264"];
-        let made = std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success());
+        let made = std::process::Command::new("ffmpeg").args(args).args(video).arg(&file).status().is_ok_and(|s| s.success());
         let bytes = std::fs::read(&file).ok().filter(|_| made);
         let _ = std::fs::remove_dir_all(&dir);
         let mut bytes = bytes.expect("ffmpeg made no video");
@@ -794,7 +807,7 @@ pub(crate) mod tests {
             crate::test_skip::skip(&why);
             return;
         }
-        let player = Player::open_silent(stream(picture_that_does_not_decode())).unwrap();
+        let player = Player::open_silent(stream(picture_that_does_not_decode(&[]))).unwrap();
         // Before its tracks are chosen (`start_tracks`) mpv is at an end too, with nothing to
         // play (see `settled`): the wait below ended there under load, before anything was said.
         let wait = crate::test_wait::Wait::new();
@@ -816,6 +829,88 @@ pub(crate) mod tests {
         assert_eq!(said, Some(Failure::NoPicture), "{}", mpv_state(&player));
         assert!(at < 10.0, "said only at {at:.1} s of the file");
         assert!(player.paused(), "the sound plays on under the message");
+    }
+
+    /// NOAO (winvm, 9/12): such a video on a computer with no sound output at all. mpv turns the
+    /// sound off, and with nothing to keep time it runs through the frames that do not decode as
+    /// fast as it reads them: the rule of `sound_under_a_picture_that_does_not_decode` (seconds
+    /// of sound with no picture) never began, and it was said only at the end of the file, once
+    /// all of it had been read (a file here at once, from a phone or a server as long as reading
+    /// all of it takes; here 11 MB read in about 6 s). Said a few seconds in here too, and
+    /// paused. On Linux in a child process whose sound server cannot be reached
+    /// (`in_a_child_without_sound`); elsewhere only on a computer with no sound output (winvm).
+    /// Skipped without libmpv or ffmpeg.
+    #[test]
+    fn no_sound_output_and_a_picture_that_does_not_decode() {
+        const CHILD: &str = "EYECANSEE_TEST_NO_SOUND_NO_PICTURE";
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264", "libopus"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if std::env::var_os(CHILD).is_none() {
+            in_a_child_without_sound("mpv::tests::no_sound_output_and_a_picture_that_does_not_decode", CHILD);
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        if sound_output() {
+            crate::test_skip::skip("a sound output here: only on a computer without one");
+            return;
+        }
+        let _ = CHILD;
+        // 3 Mbit/s: 11 MB, read through a phone or a server at about 2 MB/s.
+        let bytes = picture_that_does_not_decode(&["-b:v", "3M", "-minrate", "3M", "-maxrate", "3M", "-bufsize", "1M", "-x264-params", "nal-hrd=cbr", "-s", "320x240"]);
+        let rate = bytes.len() as f64 / 6.0;
+        let player = Player::open(Input::Stream(Arc::new(Paced(Bytes(bytes), rate))), 0, true, || {}).unwrap();
+        // Tracks chosen first, as in `sound_under_a_picture_that_does_not_decode`.
+        let wait = crate::test_wait::Wait::new();
+        while player.error().is_none() && player.tracks().is_empty() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let wait = crate::test_wait::Wait::within(60);
+        while player.error().is_none() && !player.ended() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (said, at, ended) = (player.error(), player.position(), player.ended());
+        let wait = crate::test_wait::Wait::new();
+        while said.is_some() && !ended && !player.paused() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        println!("{said:?} at {at:.1} s, ended {ended}: {}", mpv_state(&player));
+        assert_eq!(said, Some(Failure::NoPicture), "{}", mpv_state(&player));
+        assert!(at < 10.0 && !ended, "said only at {at:.1} s of the file, ended {ended}: {}", mpv_state(&player));
+        assert!(player.paused(), "the file is read on under the message");
+    }
+
+    /// NOAO, the other way: a good video with no sound track, at its start and at a place (#211,
+    /// opened after a jump that mpv makes before its first frame), is never said to have no
+    /// picture while it opens and plays. Skipped without libmpv.
+    #[test]
+    fn a_good_video_without_sound_is_no_error() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        let file = || Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into());
+        for at in [None, Some(Place { time: 4.5, paused: false, at_end: false })] {
+            let player = Player::open_at(file(), 0, true, at, || {}).unwrap();
+            let (wait, mut first) = (crate::test_wait::Wait::new(), None);
+            while first.is_none_or(|f: Instant| f.elapsed() < Duration::from_secs(1)) && !wait.over() {
+                assert_eq!(player.error(), None, "opened at {at:?}: {}", mpv_state(&player));
+                if let Some(size) = player.video_size() {
+                    player.set_size(fit(size, 200));
+                }
+                if player.frame().is_some() {
+                    first.get_or_insert_with(Instant::now);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(first.is_some() && !player.paused(), "opened at {at:?}, no frame or paused: {}", mpv_state(&player));
+        }
     }
 
     /// Runs the test `name` again in a child process whose sound server cannot be reached, with
