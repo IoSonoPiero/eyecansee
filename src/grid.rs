@@ -597,18 +597,18 @@ impl App {
         let end = (visible.start.saturating_sub(MAX_THUMBS / 2) + MAX_THUMBS).min(nfiles);
         let keep = end.saturating_sub(MAX_THUMBS)..end;
         self.thumbs.retain(|i, _| keep.contains(i));
-        self.thumb_keep = keep.clone();
+        self.thumb_state.thumb_keep = keep.clone();
 
         let selected = self.selected.checked_sub(ndirs).filter(|&i| i < nfiles);
         let key = (visible.clone(), selected, self.generation);
-        if self.thumb_queue_key.as_ref() == Some(&key) {
+        if self.thumb_state.thumb_queue_key.as_ref() == Some(&key) {
             return;
         }
         let order = thumb_order(selected, visible, near, keep, nfiles, |i| self.thumbs.contains_key(&i), |i| {
-            self.generated.contains(&i)
+            self.thumb_state.generated.contains(&i)
         });
         loader.set_thumb_queue(self.generation, order, || listing.files.clone());
-        self.thumb_queue_key = Some(key);
+        self.thumb_state.thumb_queue_key = Some(key);
     }
 }
 

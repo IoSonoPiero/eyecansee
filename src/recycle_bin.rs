@@ -288,20 +288,20 @@ mod tests {
         for off in [Off::Disk, Off::Policy] {
             test_bin(Some(Bin::Off(off)));
             h.app.ask_delete_paths(vec![a.clone()], false, None);
-            let how = h.app.delete_confirm.as_ref().map(|c| c.how());
+            let how = h.app.delete_restore.delete_confirm.as_ref().map(|c| c.how());
             assert_eq!(how, Some(Deletion::Permanent), "{off:?}: Move to trash, and Windows deletes for good");
             // The reason said in the window (#432 d); not when deleting for good is chosen.
-            assert_eq!(h.app.delete_confirm.as_ref().and_then(|c| c.off), Some(off));
+            assert_eq!(h.app.delete_restore.delete_confirm.as_ref().and_then(|c| c.off), Some(off));
             h.app.ask_delete_paths(vec![a.clone()], true, None);
-            assert_eq!(h.app.delete_confirm.as_ref().map(|c| (c.how(), c.off)), Some((Deletion::Permanent, None)), "Shift + Del");
-            h.app.delete_confirm = None;
+            assert_eq!(h.app.delete_restore.delete_confirm.as_ref().map(|c| (c.how(), c.off)), Some((Deletion::Permanent, None)), "Shift + Del");
+            h.app.delete_restore.delete_confirm = None;
             let loader = h.app.loader.as_ref().unwrap();
             assert_eq!(loader.deletion(&a, false, crate::settings::RemoteDelete::default(), Check::Keep), Deletion::TrashFolder, "Save's original");
         }
         test_bin(Some(Bin::On));
         h.app.ask_delete_paths(vec![a.clone()], false, None);
-        assert_eq!(h.app.delete_confirm.as_ref().map(|c| c.how()), Some(Deletion::SystemTrash));
-        h.app.delete_confirm = None;
+        assert_eq!(h.app.delete_restore.delete_confirm.as_ref().map(|c| c.how()), Some(Deletion::SystemTrash));
+        h.app.delete_restore.delete_confirm = None;
         test_bin(None);
     }
 
@@ -328,14 +328,14 @@ mod tests {
         // For good: the window opens on Cancel (#311): Tab to Delete, then Enter.
         h.key(egui::Key::Tab);
         h.key(enter());
-        h.until(|app| app.delete_confirm.is_none() && app.deleting.left == 0, "the deletion done");
+        h.until(|app| app.delete_restore.delete_confirm.is_none() && app.deleting.left == 0, "the deletion done");
         test_bin(None);
         assert!(!dir.join("a.png").exists(), "a.png not deleted");
         assert!(dir.join("sub").join(crate::source::TRASH_DIR).join("c.png").exists(), "c.png not in its folder's trash");
         // To the Recycle Bin and to a stick's folder: each said, no reason line.
         test_bins(vec![(dir.join("sub"), Bin::Missing), (std::path::PathBuf::new(), Bin::On)]);
         h.app.ask_delete_paths(vec![format!("{}b.png", h.app.dir), format!("{}sub/", h.app.dir)], false, None);
-        let ask = h.app.delete_confirm.take().unwrap();
+        let ask = h.app.delete_restore.delete_confirm.take().unwrap();
         test_bin(None);
         assert_eq!((ask.hows.as_slice(), ask.off), ([Deletion::SystemTrash, Deletion::TrashFolder].as_slice(), None));
         assert_eq!(crate::delete_plan::many_id(&ask.hows).0, "delete-confirm-many-mixed");

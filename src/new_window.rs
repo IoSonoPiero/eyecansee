@@ -62,8 +62,25 @@ fn way() -> std::io::Result<Way> {
     if let Some(appimage) = crate::update::appimage() {
         return Ok(Way::AppImage(appimage));
     }
-    let exe = std::env::current_exe()?;
+    let exe = this_program()?;
     Ok(if std::env::var_os("FLATPAK_ID").is_some() { Way::Flatpak(exe) } else { Way::Exe(exe) })
+}
+
+/// The file of this program, to start it again (`way`, `update::restarted`) or to know which
+/// desktop file starts it (`pdf_default::here`).
+pub(crate) fn this_program() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(program_of)
+}
+
+/// `exe` as the system would start it now. Updated under the program that runs (`dnf`, `rpm -U`
+/// with EyeCanSee open), Linux names the file replaced `/usr/bin/eyecansee (deleted)`, a file that
+/// is not there: the new one, at the name it had, is what starts (audit 15/12 A.1). A file that
+/// is really named so stays as it is.
+fn program_of(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|e| e.strip_suffix(" (deleted)")).map(PathBuf::from) {
+        Some(was) if !exe.exists() && was.exists() => was,
+        _ => exe,
+    }
 }
 
 /// The program and its arguments for `way`, opening `address`, with the activation token `token`
@@ -176,7 +193,7 @@ mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    use super::{Way, command_line, opened_in_new};
+    use super::{Way, command_line, opened_in_new, program_of};
 
     /// The AppImage file, not the program inside its mount; Flatpak through the portal, with the
     /// variables given to it; the token only when there is one.
@@ -211,5 +228,57 @@ mod tests {
         for address in ["/home/u/Pictures/", "sftp://me@nas/photos/", r"D:\Photos", ""] {
             assert_eq!(opened_in_new(address.into(), home), address);
         }
+    }
+
+    /// Audit 15/12 A.1: the program replaced under this one is started at the name it had, where
+    /// the new one is; a file really named so, or a program not replaced, as it is.
+    #[test]
+    fn the_program_updated_under_this_one_is_started_at_its_name() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-new-window-deleted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("eyecansee"), "").unwrap();
+        assert_eq!(program_of(dir.join("eyecansee (deleted)")), dir.join("eyecansee"));
+        assert_eq!(program_of(dir.join("eyecansee")), dir.join("eyecansee"));
+        std::fs::write(dir.join("other (deleted)"), "").unwrap();
+        std::fs::write(dir.join("other"), "").unwrap();
+        assert_eq!(program_of(dir.join("other (deleted)")), dir.join("other (deleted)"), "a file named so");
+        assert_eq!(program_of(dir.join("gone (deleted)")), dir.join("gone (deleted)"), "nothing at its name either");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 15/12 A.1 and RV15, as Linux has it: a copy of this test program, replaced while it
+    /// runs (as `dnf` does), starts the new file at its name for File > New window and Restart.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_replaced_while_it_runs_starts_the_new_one() {
+        const CHILD: &str = "EYECANSEE_NEW_WINDOW_REPLACED_CHILD";
+        let name = "new_window::tests::a_program_replaced_while_it_runs_starts_the_new_one";
+        if std::env::var_os(CHILD).is_some() {
+            let me = std::env::current_exe().unwrap();
+            std::fs::remove_file(&me).unwrap();
+            std::fs::write(&me, "a made-up new version").unwrap();
+            let seen = std::env::current_exe().unwrap();
+            assert!(seen.to_string_lossy().ends_with(" (deleted)"), "{seen:?}");
+            assert_eq!(super::way().unwrap(), Way::Exe(me.clone()));
+            // Restart, after the video engine is downloaded (audit 15/12 RV15).
+            assert_eq!(crate::update::restarted().unwrap(), me, "restart");
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        // Next to it, on the same disk: a link to it, not a copy.
+        let copy = exe.with_file_name(format!("eyecansee-new-window-replaced-{}", std::process::id()));
+        let _ = std::fs::remove_file(&copy);
+        std::fs::hard_link(&exe, &copy).unwrap();
+        let out = std::process::Command::new(&copy)
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .env_remove("APPIMAGE")
+            .env_remove("APPDIR")
+            .env_remove("FLATPAK_ID")
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&copy);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
 }

@@ -157,8 +157,8 @@ impl App {
                 Tell::OldEngine => self.i18n.t(OLD_ENGINE),
                 Tell::Busy(n) => busy(n),
                 Tell::Gathered(n) => {
-                    if self.status_note == Some(busy(n)) {
-                        (self.status_note, self.note_until) = (None, None);
+                    if self.status.status_note == Some(busy(n)) {
+                        (self.status.status_note, self.status.note_until) = (None, None);
                     }
                     continue;
                 }
@@ -172,8 +172,8 @@ impl App {
     /// selecting and for finding in a PDF. Not seen at full screen, where the bar is not shown.
     /// It stays `secs` ("Text copied" less, `COPIED_SECS`); `notice_gone` takes it away.
     fn pdf_note(&mut self, ctx: &egui::Context, note: String, secs: f64) {
-        self.status_note = Some(note);
-        self.note_until = Some(ctx.input(|i| i.time) + secs);
+        self.status.status_note = Some(note);
+        self.status.note_until = Some(ctx.input(|i| i.time) + secs);
         ctx.request_repaint();
     }
 
@@ -184,6 +184,12 @@ impl App {
             self.pdf_select_all();
             ctx.request_repaint();
         }
+    }
+
+    /// Text of the PDF shown is selected: Esc takes it away first (`pdf_select_input`), said under
+    /// "Now" in the Keys list (G15.2, audit 15/12).
+    pub(crate) fn pdf_text_selected(&self) -> bool {
+        self.pdf_open().and_then(|p| self.pdf.docs.get(&p)).is_some_and(|o| !o.select.is_empty())
     }
 
     /// The keyboard is the viewer's: no text box has it, no menu, window or page is over the

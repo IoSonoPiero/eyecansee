@@ -105,20 +105,20 @@ impl App {
     /// (`on_close`), and the close that comes `AT_MOST` after the answer.
     pub(crate) fn close_during_copy(&mut self, ctx: &egui::Context) {
         let Some((p, ..)) = &self.transfer else {
-            self.quit_phone = Quit::default();
+            self.ending.quit_phone = Quit::default();
             return;
         };
         let working = mtp::working_long();
         // The phone starts to work alone while the question of the copy is open: its question,
         // whose answer leaves the wait (#354); the other one would wait for the phone.
-        if self.quit_phone.asking == Some(Asked::Copy)
+        if self.ending.quit_phone.asking == Some(Asked::Copy)
             && let Some((what, name)) = working.clone()
         {
-            self.quit_phone.asking = Some(Asked::Phone(what, name));
+            self.ending.quit_phone.asking = Some(Asked::Phone(what, name));
         }
         let asked = ctx.input(|i| i.viewport().close_requested());
         if !asked {
-            if self.quit_phone.confirmed.is_some_and(|at| at.elapsed() >= AT_MOST) {
+            if self.ending.quit_phone.confirmed.is_some_and(|at| at.elapsed() >= AT_MOST) {
                 log!("close during a copy: the copy has not let go in {} s, closing now", AT_MOST.as_secs());
                 self.quit(ctx);
             }
@@ -127,16 +127,16 @@ impl App {
         // The copy's own flag: `quit_after_transfer` can outlive a close that did not happen (the
         // viewer takes the ✕ back to the grid), and would make the next copy cancelled unasked.
         let cancelled = p.cancel.load(Ordering::Relaxed);
-        match on_close(working.is_some(), self.quit_phone.confirmed.is_some(), cancelled) {
+        match on_close(working.is_some(), self.ending.quit_phone.confirmed.is_some(), cancelled) {
             Close::Now => log!("close during a copy: asked again after the answer, closing now"),
             Close::Ask => {
                 log!("close during a copy the phone makes alone: asking first");
-                self.quit_phone.asking = working.map(|(what, name)| Asked::Phone(what, name));
+                self.ending.quit_phone.asking = working.map(|(what, name)| Asked::Phone(what, name));
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
             Close::AskCopy => {
                 log!("close during a copy: asking first");
-                self.quit_phone.asking = Some(Asked::Copy);
+                self.ending.quit_phone.asking = Some(Asked::Copy);
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
             // Closed in the middle, a phone kept half an operation and the next session got its
@@ -144,7 +144,7 @@ impl App {
             Close::AtEnd => {
                 log!("close during a copy cancelled already: closing at its end");
                 p.cancel.store(true, Ordering::Relaxed);
-                self.quit_after_transfer = true;
+                self.ending.quit_after_transfer = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
@@ -162,7 +162,7 @@ impl App {
     /// The copy `p` cancelled, and EyeCanSee closed at its end (`on_pasted`).
     fn quit_at_end(&mut self, p: &transfer::Progress) {
         p.cancel.store(true, Ordering::Relaxed);
-        self.quit_after_transfer = true;
+        self.ending.quit_after_transfer = true;
     }
 
     /// The question of the ✕ during a copy: the phone's while it works alone, the copy's otherwise.
@@ -170,7 +170,7 @@ impl App {
     /// left and the program closes at once, otherwise when the copy lets go. "Keep waiting" ("Keep
     /// copying" in the copy's question; the one highlighted, and Esc): nothing changes.
     pub(crate) fn quit_phone_window(&mut self, ctx: &egui::Context) {
-        let (Some((p, cut, base, _)), Some(asked)) = (&self.transfer, &self.quit_phone.asking) else { return };
+        let (Some((p, cut, base, _)), Some(asked)) = (&self.transfer, &self.ending.quit_phone.asking) else { return };
         let phone = matches!(asked, Asked::Phone(..));
         let (question, (yes, no)) = match asked {
             Asked::Phone(what, name) => {
@@ -185,16 +185,16 @@ impl App {
                 log!("close during a copy the phone makes alone: closing, the wait for the phone left");
                 self.quit_at_end(&p);
                 mtp::leave();
-                self.quit_phone = Quit { asking: None, confirmed: Some(Instant::now()) };
+                self.ending.quit_phone = Quit { asking: None, confirmed: Some(Instant::now()) };
                 // At once, as the question says (Piero, 27/11: it went on copying up to `AT_MOST`).
                 self.quit(ctx);
             }
             Some(true) => {
                 log!("close during a copy: cancelling it, closing at its end");
                 self.quit_at_end(&p);
-                self.quit_phone.asking = None;
+                self.ending.quit_phone.asking = None;
             }
-            Some(false) => self.quit_phone.asking = None,
+            Some(false) => self.ending.quit_phone.asking = None,
             None => {}
         }
     }
@@ -306,7 +306,7 @@ mod tests {
         crate::mtp::stay();
         let closes = |h: &Harness| h.commands.contains(&ViewportCommand::Close);
         let (mut h, p) = copying_here("quit-copy-wait", false);
-        let state = |h: &Harness, p: &crate::transfer::Progress| (h.app.quit_phone.asking.is_some(), p.cancel.load(Ordering::Relaxed), h.app.quit_after_transfer);
+        let state = |h: &Harness, p: &crate::transfer::Progress| (h.app.ending.quit_phone.asking.is_some(), p.cancel.load(Ordering::Relaxed), h.app.ending.quit_after_transfer);
         assert!(!h.close(), "the window closed during the copy");
         assert_eq!(state(&h, &p), (true, false, false), "the ✕ asks, and cancels nothing yet");
         h.frame(Vec::new());
@@ -320,28 +320,28 @@ mod tests {
             h.frame(Vec::new());
             assert_eq!(state(&h, &p), (false, false, false), "{key:?}: keep waiting");
             assert!(!h.close(), "{key:?}: the window closed");
-            assert!(h.app.quit_phone.asking.is_some(), "{key:?}: the ✕ again did not ask");
+            assert!(h.app.ending.quit_phone.asking.is_some(), "{key:?}: the ✕ again did not ask");
             h.frame(Vec::new());
         }
         h.key(Key::Escape);
         // The copy ends: the program stays open.
         h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Ok(()))).unwrap();
         h.until(|a| a.transfer.is_none(), "the copy ended");
-        assert!(!closes(&h) && !h.app.quit_after_transfer, "the program closed at the end of the copy after Keep copying");
+        assert!(!closes(&h) && !h.app.ending.quit_after_transfer, "the program closed at the end of the copy after Keep copying");
         h.frame(Vec::new());
-        assert!(!closes(&h) && h.app.quit_phone.asking.is_none());
+        assert!(!closes(&h) && h.app.ending.quit_phone.asking.is_none());
         // A copy after a close that did not happen (the viewer took it back to the grid, the flag
         // left on) asks too: it is not cancelled unasked.
         let p = Arc::new(crate::transfer::Progress::default());
         h.app.transfer = Some((p.clone(), false, h.app.base.clone(), h.app.dir.clone()));
-        h.app.quit_after_transfer = true;
-        assert!(!h.close() && h.app.quit_phone.asking.is_some(), "the next copy: no question");
+        h.app.ending.quit_after_transfer = true;
+        assert!(!h.close() && h.app.ending.quit_phone.asking.is_some(), "the next copy: no question");
         h.key(Key::Escape);
 
         // A move: Close EyeCanSee, the other button, cancels it and closes at its end, not before
         // (closed in the middle, a file cut short would stay half written).
         let (mut h, p) = copying_here("quit-copy-close", true);
-        assert!(!h.close() && h.app.quit_phone.asking.is_some(), "a move: no question");
+        assert!(!h.close() && h.app.ending.quit_phone.asking.is_some(), "a move: no question");
         h.frame(Vec::new());
         h.key(Key::ArrowLeft);
         h.key(Key::Enter);
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(state(&h, &p), (false, true, true), "Close EyeCanSee: the move cancelled, closing at its end");
         assert!(!sent.contains(&ViewportCommand::Close), "closed before the move let go: {sent:?}");
         // A ✕ while it lets go: no question again, and still not closed in the middle.
-        assert!(!h.close() && h.app.quit_phone.asking.is_none(), "asked again after the answer");
+        assert!(!h.close() && h.app.ending.quit_phone.asking.is_none(), "asked again after the answer");
         h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-cancelled", String::new())))).unwrap();
         h.frame(Vec::new());
         assert!(closes(&h), "not closed when the move let go");
@@ -372,12 +372,12 @@ mod tests {
     /// The ✕ during the copy, "Close EyeCanSee", and the copy lets go: EyeCanSee sends its close.
     fn close_at_the_end(h: &mut Harness, what: &str) {
         let p = copy_under(h);
-        assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "{what}: the ✕ did not ask");
+        assert!(!h.close() && h.app.ending.quit_phone.asking == Some(Asked::Copy), "{what}: the ✕ did not ask");
         h.frame(Vec::new());
         h.key(Key::ArrowLeft);
         h.key(Key::Enter);
         h.frame(Vec::new());
-        assert!(p.cancel.load(Ordering::Relaxed) && h.app.quit_after_transfer, "{what}: Close EyeCanSee not answered");
+        assert!(p.cancel.load(Ordering::Relaxed) && h.app.ending.quit_after_transfer, "{what}: Close EyeCanSee not answered");
         h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-cancelled", String::new())))).unwrap();
         h.until(|a| a.transfer.is_none(), "the copy let go");
         assert!(h.commands.contains(&ViewportCommand::Close), "{what}: no close at the end of the copy");
@@ -412,7 +412,7 @@ mod tests {
         h.frame(Vec::new());
         h.app.quit(&h.ctx);
         assert!(!h.close() && h.app.editor.is_none(), "the editor did not close");
-        h.until(|a| a.quit_after_editor.is_none(), "the editor closed");
+        h.until(|a| a.ending.quit_after_editor.is_none(), "the editor closed");
         assert!(h.commands.contains(&ViewportCommand::Close), "EyeCanSee not closed after the editor");
         assert!(h.close(), "the close after the editor held back");
 
@@ -433,7 +433,7 @@ mod tests {
         assert!(matches!(h.app.after_turn, Some(crate::save_dialogs::After::Quit)), "not asked before closing EyeCanSee");
         h.key(Key::Escape);
         h.frame(Vec::new());
-        assert!(h.app.after_turn.is_none() && h.app.quitting.is_none() && !h.app.quit_after_transfer, "Cancel: still closing");
+        assert!(h.app.after_turn.is_none() && h.app.ending.quitting.is_none() && !h.app.ending.quit_after_transfer, "Cancel: still closing");
         assert!(!h.close() && h.app.viewing.is_some(), "the next ✕ closed EyeCanSee");
         assert!(matches!(h.app.after_turn, Some(crate::save_dialogs::After::Close)), "the next ✕ does not go back to the grid");
         h.key(Key::Escape);
@@ -451,7 +451,7 @@ mod tests {
         crate::mtp::stay();
         for (cut, name) in [(false, "fd-close-copy"), (true, "fd-close-move")] {
             let (mut h, _p) = copying_here(name, cut);
-            assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "{name}: the ✕ did not ask");
+            assert!(!h.close() && h.app.ending.quit_phone.asking == Some(Asked::Copy), "{name}: the ✕ did not ask");
             h.keep_painted = true;
             // Until the window has faded in: its colours whole.
             for _ in 0..30 {
@@ -499,23 +499,23 @@ mod tests {
         }
         crate::mtp::stay();
         let (mut h, p) = pasting("quit-phone-other");
-        assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "no phone at work: the question of the copy (CQ), and the window stays");
-        assert!(!p.cancel.load(Ordering::Relaxed) && !h.app.quit_after_transfer, "the copy cancelled before the answer");
+        assert!(!h.close() && h.app.ending.quit_phone.asking == Some(Asked::Copy), "no phone at work: the question of the copy (CQ), and the window stays");
+        assert!(!p.cancel.load(Ordering::Relaxed) && !h.app.ending.quit_after_transfer, "the copy cancelled before the answer");
         // The phone starts to work alone with that question open: its question takes the place.
         let _working = crate::mtp::copying_for_tests("Internal storage/DCIM/big.mp4", 40);
         h.frame(Vec::new());
-        assert!(matches!(h.app.quit_phone.asking, Some(Asked::Phone(..))), "the question of the copy stayed with the phone at work");
+        assert!(matches!(h.app.ending.quit_phone.asking, Some(Asked::Phone(..))), "the question of the copy stayed with the phone at work");
         drop(_working);
 
         let (mut h, p) = pasting("quit-phone");
         // A file the phone has just been given (a photo is done in less): the question of the copy.
         let just = crate::mtp::copying_for_tests("Internal storage/DCIM/small.jpg", 0);
-        assert!(!h.close() && h.app.quit_phone.asking == Some(Asked::Copy), "a file just given to the phone: the question of the copy");
-        assert!(!p.cancel.load(Ordering::Relaxed) && !h.app.quit_after_transfer, "the copy cancelled before the answer");
+        assert!(!h.close() && h.app.ending.quit_phone.asking == Some(Asked::Copy), "a file just given to the phone: the question of the copy");
+        assert!(!p.cancel.load(Ordering::Relaxed) && !h.app.ending.quit_after_transfer, "the copy cancelled before the answer");
         drop(just);
         h.key(Key::Escape);
         let _working = crate::mtp::copying_for_tests("Internal storage/DCIM/big.mp4", 40);
-        let state = |h: &Harness, p: &crate::transfer::Progress| (h.app.quit_phone.asking.is_some(), p.cancel.load(Ordering::Relaxed), crate::mtp::leaving(), h.app.quit_after_transfer);
+        let state = |h: &Harness, p: &crate::transfer::Progress| (h.app.ending.quit_phone.asking.is_some(), p.cancel.load(Ordering::Relaxed), crate::mtp::leaving(), h.app.ending.quit_after_transfer);
         assert!(!h.close(), "the window closed with the phone at work");
         assert_eq!(state(&h, &p), (true, false, false, false), "the ✕ asks, and nothing else yet");
         h.frame(Vec::new());
@@ -541,7 +541,7 @@ mod tests {
         // The close that follows is not held back for the copy.
         assert!(h.close(), "the window did not close after Close EyeCanSee");
         // The time is up with the copy still there: the window is told to close.
-        h.app.quit_phone.confirmed = Instant::now().checked_sub(AT_MOST);
+        h.app.ending.quit_phone.confirmed = Instant::now().checked_sub(AT_MOST);
         h.frame(Vec::new());
         assert!(h.commands.contains(&ViewportCommand::Close), "not closed {} s after the answer", AT_MOST.as_secs());
         assert!(h.close(), "the ✕ after the answer did not close the window");

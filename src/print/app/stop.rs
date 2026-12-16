@@ -71,7 +71,7 @@ impl App {
         (self.print.waiting, self.print.running) = (None, false);
         // Not let go in this same pass.
         self.print.esc_held = !ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: false, .. })));
-        self.status_note = Some(self.i18n.t("error-cancelled"));
-        self.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        self.status.status_note = Some(self.i18n.t("error-cancelled"));
+        self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
     }
 }

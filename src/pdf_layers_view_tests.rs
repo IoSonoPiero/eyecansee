@@ -75,6 +75,19 @@ fn the_layers_of_a_pdf() {
     let known = Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample())));
     h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known });
     assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]), "the choice forgotten");
+    // V15.1 (audit 15/12): another file put in its place, as many layers with other names: its
+    // own layers, not the names and the choice of the one before; nor the choice on another
+    // server or phone with a PDF at the same path.
+    let mut other = crate::pdf_layers::sample();
+    other.rows[0].name = "Another file's layer".into();
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(other.clone()))) });
+    assert_eq!(h.app.pdf.docs[&b].layers, Some(crate::pdf_layers::Known::Some(other)), "the layers of the file before");
+    let here = std::mem::replace(&mut h.app.base, "sftp://made-up-server".into());
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
+    assert_eq!(h.app.pdf.docs[&b].layers, Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample())), "the choice made in another place");
+    h.app.base = here;
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Ok(Some(crate::pdf_layers::Known::Some(crate::pdf_layers::sample()))) });
+    assert_eq!(h.app.pdf.docs[&b].hidden(), Some(vec![0, 1, 2]), "the choice forgotten after another file");
 
     // Ctrl+L closes it, and opens it again.
     h.key_with(Key::L, Modifiers::COMMAND);
@@ -98,6 +111,38 @@ fn the_layers_of_a_pdf() {
     // The View menu's entry, as the button.
     h.app.layers_clicked();
     assert!(!h.app.pdf_layers_shown());
+}
+
+/// S15.5 (audit 15/12, choice B of Piero): a file whose layers kept the engine past its time (a
+/// PDF made on purpose can, 20 s each time) does not have them asked again while EyeCanSee stays
+/// open: its pages are shown without the Layers button, as when they cannot be read.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn layers_past_their_time_not_asked_again() {
+    if own_folder_with("pdf_layers_view::tests::layers_past_their_time_not_asked_again", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, b) = open("pdf-layers-slow", fake::with_layers(fake::file(2, None), false));
+    h.until(|a| a.pdf_layers().is_some(), "the layers read");
+    // The engine past its time on them (made up: the stand-in answers at once).
+    let ctx = h.ctx.clone();
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Err("pdf-error-timeout\u{1}20".into()) });
+    assert!(h.app.pdf_layers().is_none());
+    // The PDF read again (shown another time): its layers not asked.
+    h.app.pdf.docs.get_mut(&b).unwrap().layers_asked = false;
+    h.until(|a| a.pdf.docs[&b].layers_asked, "the layers' turn");
+    for _ in 0..30 {
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(h.app.pdf_layers().is_none(), "asked again");
+    // Another error, not a time past: asked again as before.
+    let (mut h, b) = open("pdf-layers-error", fake::with_layers(fake::file(2, None), false));
+    h.until(|a| a.pdf_layers().is_some(), "the layers read");
+    let ctx = h.ctx.clone();
+    h.app.on_pdf(&ctx, crate::pdf::Got::Layers { path: b.clone(), known: Err("pdf-error-read\u{1}made up".into()) });
+    h.app.pdf.docs.get_mut(&b).unwrap().layers_asked = false;
+    h.until(|a| a.pdf_layers().is_some(), "the layers asked again after another error");
 }
 
 #[test]

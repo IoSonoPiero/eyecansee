@@ -7,6 +7,28 @@ use eframe::egui;
 
 use crate::App;
 
+/// The ✕ and the closes held back by a copy, a phone, a conversion or the editor: part of `App`
+/// (moved out of `main.rs` on 2026-12-15, audit A.3).
+#[derive(Default)]
+pub(crate) struct Ending {
+    /// Window closed during a copy: it closes when the copy has stopped.
+    pub(crate) quit_after_transfer: bool,
+    /// The ✕ while a phone copies by itself: its question, and its answer.
+    pub(crate) quit_phone: crate::quit_phone::Quit,
+    /// The ✕ during a conversion of videos or audio files: its question, and its answer (CC).
+    pub(crate) quit_convert: crate::quit_convert::Quit,
+    /// "Don't save" before quitting: the turned picture stays as shown until the window goes,
+    /// and the ✕ that follows does not ask again (a frame of the picture not turned showed first).
+    pub(crate) quit_dropped_turn: bool,
+    /// The window's ✕ over the editor with "goes back to the grid" off: EyeCanSee closes once the
+    /// editor has (`window_close`); `Some(true)`: the editor asked about its changes.
+    pub(crate) quit_after_editor: Option<bool>,
+    /// EyeCanSee closes itself (`App::quit`), from this frame on: the close that egui gives back
+    /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
+    /// the close is held back.
+    pub(crate) quitting: Option<u64>,
+}
+
 /// What is in front when the ✕ is clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -115,7 +137,7 @@ impl App {
 
     /// The ✕ goes one step at a time: chosen in the Options, and not while EyeCanSee closes itself.
     pub(crate) fn step_back(&self) -> bool {
-        self.settings.close_to_grid && self.quitting.is_none()
+        self.settings.close_to_grid && self.ending.quitting.is_none()
     }
 
     /// EyeCanSee closes itself: at the end of a copy after "Close EyeCanSee" (CQ), after the
@@ -124,7 +146,7 @@ impl App {
     /// test of 5/12). Marked, it closes EyeCanSee from any page, as the ✕ with the option off,
     /// still asking first about changes not saved.
     pub(crate) fn quit(&mut self, ctx: &egui::Context) {
-        self.quitting = Some(ctx.cumulative_frame_nr());
+        self.ending.quitting = Some(ctx.cumulative_frame_nr());
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
@@ -135,17 +157,17 @@ impl App {
     /// the close waits for a question, a save or the editor. The pages over the window read it
     /// (`theme::page_title`).
     pub(crate) fn quit_held_back(&mut self, ctx: &egui::Context, asked: bool) {
-        let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.quit_after_editor.is_some();
-        let later = self.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
+        let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.ending.quit_after_editor.is_some();
+        let later = self.ending.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
         if later && !asked && !waiting {
             log!("close: held back, EyeCanSee stays open");
-            self.quitting = None;
+            self.ending.quitting = None;
             if self.transfer.is_none() {
-                self.quit_after_transfer = false;
+                self.ending.quit_after_transfer = false;
             }
             self.files_undo.stay_open();
         }
-        crate::theme::set_quitting(ctx, self.quitting.is_some());
+        crate::theme::set_quitting(ctx, self.ending.quitting.is_some());
     }
 
     /// The ✕ clicked over the editor with the option off (`quit_after_editor`): EyeCanSee closes
@@ -153,10 +175,10 @@ impl App {
     /// viewer's turned image (the editor started from it), so it is not asked again. Cancelled, or
     /// a save that failed, and the editor stays open: nothing more.
     pub(crate) fn quit_after_editor(&mut self, ctx: &egui::Context) {
-        let Some(asked) = self.quit_after_editor else { return };
+        let Some(asked) = self.ending.quit_after_editor else { return };
         match &self.editor {
             None => {
-                self.quit_after_editor = None;
+                self.ending.quit_after_editor = None;
                 if asked {
                     self.turn = Default::default();
                 }
@@ -165,7 +187,7 @@ impl App {
             }
             Some(w) if !w.on_the_way_out() => {
                 log!("close: the editor stays open, EyeCanSee too");
-                self.quit_after_editor = None;
+                self.ending.quit_after_editor = None;
             }
             Some(_) => {}
         }

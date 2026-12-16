@@ -55,7 +55,7 @@ Where the original cannot be overwritten (a format EyeCanSee does not write back
 
 Close, the window's ✕ or Esc first ask what to do:
 
-- **Save…**: the main save: a copy, as Save copy does, or over the original when that is the main button (Save as… for a new image). Once you confirm, the page closes as soon as the file is written. If saving fails, the page stays open with your changes.
+- **Save**: the main save: a copy, as Save copy does, or over the original when that is the main button (Save as… for a new image). Once you confirm, the page closes as soon as the file is written. If saving fails, the page stays open with your changes.
 - **Save as…**: opens the Save as page. The page closes once the file is saved; if you close Save as without saving, you are back in the page with your changes.
 - **Don't save**: closes and forgets the changes.
 - **Cancel**: back to the page.

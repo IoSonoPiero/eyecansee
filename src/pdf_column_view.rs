@@ -157,9 +157,12 @@ impl App {
                 open.asking = Some((page, side));
                 loader.pdf_page(path.to_string(), open.doc.clone(), page as u32, side, open.hidden());
             } else if let Some(loader) = self.loader.as_ref().filter(|_| !open.layers_asked) {
-                // Its layers (PDF38), once, before the strip and the text.
+                // Its layers (PDF38), once, before the strip and the text; not those that kept the
+                // engine past its time before (S15.5).
                 open.layers_asked = true;
-                loader.pdf_layers(path.to_string(), open.doc.clone());
+                if !self.pdf.layers_too_slow.contains(&(self.base.clone(), path.to_string())) {
+                    loader.pdf_layers(path.to_string(), open.doc.clone());
+                }
             } else if let Some(loader) = &self.loader
                 && !(strip && crate::pdf_strip_view::ask(open, loader, path, ppp))
             {

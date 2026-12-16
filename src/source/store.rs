@@ -162,7 +162,7 @@ impl Store {
             let r = match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
-                    op.read(path).await.map(|b| b.to_vec()).map_err(dal_error)
+                    read_told(op, path, ..).await.map_err(dal_error)
                 }
                 Store::Mtp(phone) => phone.read(path).await,
                 Store::Sftp(server) => server.read(path).await,
@@ -181,7 +181,7 @@ impl Store {
             let r = match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
-                    op.read_with(path).range(offset..offset + len).await.map(|b| b.to_vec()).map_err(dal_error)
+                    read_told(op, path, offset..offset + len).await.map_err(dal_error)
                 }
                 Store::Mtp(phone) => phone.read_range(path, offset, len as u32).await,
                 Store::Sftp(server) => server.read_range(path, offset, len).await,
@@ -373,7 +373,7 @@ impl Store {
                 log!("rename {path:?} to {new_name:?}: {e:?}; its name back: {back:?}");
                 match back {
                     Ok(_) => Err(e),
-                    Err(_) => Err((crate::fault::RENAME_LEFT, format!("{}\u{1}", name(&step)))),
+                    Err(_) => Err((if path.ends_with('/') { crate::fault::RENAME_LEFT_FOLDER } else { crate::fault::RENAME_LEFT }, format!("{}\u{1}", name(&step)))),
                 }
             }
         }
@@ -643,5 +643,42 @@ impl Store {
             }
         })
         .await
+    }
+}
+
+/// `range` of the file `path`, read as `Operator::read` reads it, a piece at a time (2 MiB on a
+/// share), each piece told to `place_watch::arrived`: a share slow that goes on sending answers
+/// (audit 15/12 T.1).
+async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal::BytesRange>) -> opendal::Result<Vec<u8>> {
+    use futures_util::TryStreamExt;
+    let mut stream = op.reader(path).await?.into_stream(range).await?;
+    let mut pieces = Vec::new();
+    while let Some(piece) = stream.try_next().await? {
+        crate::place_watch::arrived(piece.len() as u64);
+        pieces.push(piece);
+    }
+    Ok(pieces.into_iter().flatten().collect::<opendal::Buffer>().to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use opendal::{Operator, services};
+
+    /// Audit 15/12 T.1: a file of a share read whole, or a range of it, a piece at a time, tells
+    /// every byte that came (`place_watch::arrived`), so that a share slow that goes on sending is
+    /// answering. Over 2 MiB, more than one piece.
+    #[test]
+    fn a_read_tells_what_came() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-read-told-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(dir.join("a.bin"), &data).unwrap();
+        let op = Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (whole, got) = rt.block_on(crate::place_watch::tests::counted(super::read_told(&op, "a.bin", ..)));
+        assert!(whole.unwrap() == data && got == data.len() as u64, "whole: {got} bytes told");
+        let (part, got) = rt.block_on(crate::place_watch::tests::counted(super::read_told(&op, "a.bin", 1_000..3_000_000)));
+        assert!(part.unwrap() == data[1_000..3_000_000] && got == 2_999_000, "range: {got} bytes told");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

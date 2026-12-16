@@ -55,7 +55,7 @@ Dove l'originale non si può sovrascrivere (un formato che EyeCanSee non riscriv
 
 Chiudi, la ✕ della finestra o Esc chiedono prima cosa fare:
 
-- **Salva…**: il salvataggio principale: una copia, come Salva copia, o sopra l'originale quando è quello il pulsante principale (Salva come… per un'immagine nuova). Dopo la conferma, la pagina si chiude appena il file è scritto. Se il salvataggio non riesce, la pagina resta aperta con le modifiche.
+- **Salva**: il salvataggio principale: una copia, come Salva copia, o sopra l'originale quando è quello il pulsante principale (Salva come… per un'immagine nuova). Dopo la conferma, la pagina si chiude appena il file è scritto. Se il salvataggio non riesce, la pagina resta aperta con le modifiche.
 - **Salva come…**: apre la pagina Salva come. La pagina si chiude appena il file è salvato; se chiudi Salva come senza salvare, torni alla pagina con le modifiche.
 - **Non salvare**: chiude e dimentica le modifiche.
 - **Annulla**: torna alla pagina.

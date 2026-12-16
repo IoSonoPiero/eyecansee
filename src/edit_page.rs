@@ -89,7 +89,7 @@ pub(crate) fn result_failed(i18n: &crate::i18n::I18n, detail: &str) -> String {
 }
 
 /// What a panic said, for the error bar.
-fn fault_text(payload: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn fault_text(payload: &(dyn std::any::Any + Send)) -> String {
     payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default()
 }
 
@@ -654,7 +654,7 @@ impl App {
             use crate::window_close::{Page, Step, on_close};
             let close = on_close(self.step_back(), Page::Editor, w.changed());
             if close.step == Step::Quit {
-                self.quit_after_editor = Some(close.ask);
+                self.ending.quit_after_editor = Some(close.ask);
             }
         }
         // With a question open (save, leave, Resize) Esc is its Cancel, not the page's.

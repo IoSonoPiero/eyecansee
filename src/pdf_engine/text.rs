@@ -9,8 +9,14 @@ use crate::pdf_text::{FoundBlock, FoundPage, Hit, PageText, TextBlock, TextChar}
 
 /// The most bytes of one page's text: past it the answer is wrong.
 const MAX_TEXT: usize = 64 << 20;
+/// The most bytes of text in one answer (C.1, audit 15/12): the engine stops after 2 s at the end of
+/// a page, and the whole text of the largest PDF of the collection is about 12 MB.
+const MOST_TEXT: usize = 2 * MAX_TEXT;
 /// The most matches on a page (the engine's `MAX_HITS`).
 const MAX_HITS: usize = 10_000;
+/// The most matches in one answer (C.1, audit 15/12): the engine stops once it has `MAX_HITS`, at
+/// the end of a page.
+const MOST_HITS: usize = 2 * MAX_HITS;
 /// The most characters of a page (the engine's `text::MAX_CHARS`, which says why): past it, a page
 /// without text, its lines read and let go. 24 bytes each, about 24 MB a page; all the pages the
 /// viewer keeps together have their own ceiling (`pdf_text::KEPT_CHARS`, about 96 MB), those on
@@ -28,7 +34,7 @@ pub(super) fn answer(kind: &str, rest: &str, output: &mut impl BufRead) -> Resul
 
 fn line(output: &mut impl BufRead) -> Result<String, String> {
     let mut line = String::new();
-    match output.read_line(&mut line) {
+    match super::read_line(output, &mut line) {
         Ok(0) => Err("text answer cut short".into()),
         Err(e) => Err(e.to_string()),
         Ok(_) => Ok(line.trim_end_matches('\n').to_string()),
@@ -82,13 +88,23 @@ fn chars(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
 
 /// `text <n> <copy>` and, for each page, `<page> <bytes>` and that many bytes of UTF-8.
 fn text(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
+    text_within(rest, output, MOST_TEXT)
+}
+
+/// `text`, at most `most` bytes of text in all: past them the answer is wrong, the rest not read.
+pub(super) fn text_within(rest: &str, output: &mut impl BufRead, most: usize) -> Result<Answer, String> {
     let (n, c) = rest.split_once(' ').ok_or_else(|| format!("bad text {rest:?}"))?;
-    let n: u32 = n.parse().map_err(|_| format!("bad text {rest:?}"))?;
-    let mut pages = Vec::with_capacity(n.min(4096) as usize);
+    // Not past `MAX_PAGES`: its lines are not read (C.1, audit 15/12).
+    let n: u32 = n.parse().ok().filter(|n| *n <= MAX_PAGES).ok_or_else(|| format!("bad text {rest:?}"))?;
+    let (mut pages, mut all) = (Vec::with_capacity(n.min(4096) as usize), 0);
     for _ in 0..n {
         let l = line(output)?;
         let [page, bytes] = numbers::<u64>(&l, 2)?[..] else { unreachable!("two numbers") };
         let (Ok(page @ 0..MAX_PAGES), Ok(bytes @ 0..=MAX_TEXT)) = (u32::try_from(page), usize::try_from(bytes)) else { return Err(format!("bad page text {l:?}")) };
+        all += bytes;
+        if all > most {
+            return Err(format!("more than {most} bytes of text in one answer"));
+        }
         let mut raw = vec![0; bytes];
         output.read_exact(&mut raw).map_err(|e| format!("text cut short: {e}"))?;
         pages.push((page, String::from_utf8(raw).map_err(|_| "text not in UTF-8".to_string())?));
@@ -100,14 +116,15 @@ fn text(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
 /// `<first> <count>` and its boxes, four numbers each.
 fn found(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
     let [n, total] = numbers::<u32>(rest, 2)?[..] else { unreachable!("two numbers") };
-    if total > MAX_PAGES {
+    if total > MAX_PAGES || n > MAX_PAGES {
         return Err(format!("bad found {rest:?}"));
     }
-    let mut pages = Vec::with_capacity(n.min(4096) as usize);
+    let (mut pages, mut all) = (Vec::with_capacity(n.min(4096) as usize), 0);
     for _ in 0..n {
         let l = line(output)?;
         let [page, chars, hits] = numbers::<u32>(&l, 3)?[..] else { unreachable!("three numbers") };
-        if hits as usize > MAX_HITS {
+        all += hits as usize;
+        if hits as usize > MAX_HITS || all > MOST_HITS {
             return Err(format!("too many matches {l:?}"));
         }
         // A page of the document: the next block is asked from the one after it.

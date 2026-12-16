@@ -16,8 +16,8 @@ use crate::source::{self, File, Store};
 use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
 use crate::video_read::{slow_video, video_input_copied, video_meta, video_still, SLOW};
-use trash_folders::{drop_left_trash, trash_contents};
 
+mod delete;
 mod msg;
 #[cfg(feature = "pdf")]
 mod pdf_load;
@@ -247,32 +247,6 @@ impl Loader {
     /// `Store::bin_off` of `path`.
     pub fn bin_off(&self, path: &str) -> Option<crate::recycle_bin::Off> {
         self.op.bin_off(path)
-    }
-
-    /// Reads the first level of each folder of `dirs`, about to be deleted, for something the grid
-    /// does not show (`Listing::unseen`), in the background; `stop` ends it. The answer comes as
-    /// `Msg::Unseen`: the first such name and its folder, or `None`.
-    pub fn check_unseen(&self, dirs: Vec<String>, stop: Arc<std::sync::atomic::AtomicBool>) {
-        let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
-            let r = first_unseen(&op, &dirs, &stop).await;
-            let _ = tx.send(Msg::Unseen(stop, r));
-            ctx.request_repaint();
-        });
-    }
-
-    /// `delete_each`, all the items one way (the tests).
-    #[cfg(test)]
-    pub fn delete(&self, paths: Vec<String>, how: source::Deletion) {
-        self.delete_each(paths.into_iter().map(|p| (p, how)).collect());
-    }
-
-    /// Deletes in the background, one item after the other, each its own way (items on different
-    /// disks, #432 c; on a phone they share the trash folder being created), stopping at the
-    /// first error but a No in Windows' own question (`goes_on`); the thumbnails go too.
-    pub fn delete_each(&self, items: Vec<(String, source::Deletion)>) {
-        let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
-        self.rt.spawn(async move { delete_items(&op, &base, items, &tx, &ctx, &run).await });
     }
 
     pub fn rename(&self, path: String, new_name: String) {
@@ -709,107 +683,16 @@ pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<
     }
 }
 
-/// The work of `Loader::delete`, item after item. A trash left empty goes; asked once when its
-/// items end, not after each, which was a listing of the trash for each (audit 28/11, R9).
-async fn delete_items(op: &Store, base: &str, items: Vec<(String, source::Deletion)>, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
-    let mut folders = crate::sidecar_follow::Folders::new();
-    let mut left = None;
-    'all: for (path, how) in items {
-        // Emptying a trash: the folder, if it is there at all, before Android's trashed files of its
-        // folder, as something put in the trash meanwhile would go with it. Told after them
-        // (`last`): the window leaves the trash then and reads the folder, which between two
-        // deletions blocked a phone on Windows for minutes (#437).
-        let emptying = source::is_trash(&path);
-        let mut missing = false;
-        let mut items = vec![path];
-        if emptying {
-            let (exists, android) = trash_contents(op, &items[0]).await;
-            // Counted before any is told: the folder is read again once all are told (AE).
-            if !android.is_empty() {
-                let _ = tx.send(at(base, Msg::Deleting(android.len())));
-            }
-            // The names `sidecar_follow` asks for, read now: not after the folder is deleted (#437).
-            let parent = source::parent(&items[0]);
-            if exists && android.iter().any(|p| !crate::sidecar::names(p).is_empty()) && let Ok(names) = op.names(&parent).await {
-                folders.insert(parent, names);
-            }
-            missing = !exists;
-            items.splice(if exists { 1..1 } else { 0..0 }, android);
-        }
-        let (n, mut last) = (items.len(), None);
-        for (i, path) in items.into_iter().enumerate() {
-            let trash = source::trash_of(&path);
-            if left.as_ref().is_some_and(|t| *t != trash) {
-                drop_left_trash(op, base, &mut left, tx).await;
-            }
-            // What a Restore all read is no longer true (`trash_folders::Run`).
-            let mut restoring = run.lock().await;
-            let r = if missing && source::is_trash(&path) { Ok(()) } else { crate::sidecar_follow::delete(op, &path, how, &mut folders).await };
-            restoring.clear();
-            drop(restoring);
-            let (failed, stop) = (r.is_err(), !goes_on(&r));
-            if failed {
-                // Before the error, as when it was asked after each item.
-                drop_left_trash(op, base, &mut left, tx).await;
-            } else {
-                thumbcache::delete(base, &path);
-            }
-            let wait = !failed && i + 1 < n && source::is_trash(&path);
-            if wait {
-                let _ = tx.send(at(base, Msg::Emptied(path.clone())));
-            }
-            let m = at(base, Msg::Deleted(path, how, r));
-            if wait {
-                last = Some(m);
-            } else {
-                let _ = tx.send(m);
-            }
-            if !failed && !emptying && source::is_trash(&trash) {
-                left = Some(trash);
-            }
-            ctx.request_repaint();
-            if stop {
-                break 'all;
-            }
-        }
-        if let Some(m) = last {
-            let _ = tx.send(m);
-        }
-    }
-    drop_left_trash(op, base, &mut left, tx).await;
-    ctx.request_repaint();
-}
-
-/// Whether a deletion goes on after an item's result `r`: done, or cancelled in Windows' own
-/// question (No on a file too big for the Recycle Bin, #432 b: that item stays, the others go).
-fn goes_on(r: &Result<(), source::Error>) -> bool {
-    r.as_ref().map_or_else(|(_, detail)| crate::fault::cancelled(detail), |_| true)
-}
-
 /// `m`, about paths of the source `base` (`Msg::At`).
 fn at(base: &str, m: Msg) -> Msg {
     Msg::At(base.to_string(), Box::new(m))
 }
 
-/// The first item of the first level of `dirs` that the grid does not show, preferring a visible
-/// name to a hidden one: (its name, its folder). One reading per folder.
-async fn first_unseen(op: &Store, dirs: &[String], stop: &std::sync::atomic::AtomicBool) -> Result<Option<(String, String)>, source::Error> {
-    for d in dirs {
-        if stop.load(Ordering::Relaxed) {
-            return Err(("error-cancelled", String::new()));
-        }
-        let mut unseen = op.list(d).await?.unseen;
-        unseen.sort_by(|a, b| a.starts_with('.').cmp(&b.starts_with('.')).then_with(|| source::natural(a, b)));
-        if let Some(n) = unseen.into_iter().next() {
-            return Ok(Some((n, d.clone())));
-        }
-    }
-    Ok(None)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::replace::{replace, undo};
+    use super::delete::{first_unseen, goes_on};
     use crate::source::{Deletion, TRASH_DIR};
 
     /// #432 (b): the deletion goes on after an item done, or cancelled in Windows' own question

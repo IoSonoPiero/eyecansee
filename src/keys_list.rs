@@ -62,17 +62,18 @@ impl App {
         // The box of the copies left to a phone has a control too (Close), not a job's.
         let boxed = self.phone_left_box.is_some();
         let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
-        // Ctrl+F's box on a PDF (#425): its Enter and Esc.
+        // Ctrl+F's box on a PDF (#425): its Enter and Esc; without it, text selected: its Esc
+        // (G15.2, audit 15/12).
         #[cfg(feature = "pdf")]
-        let finding = self.pdf_find_open();
+        let (finding, selected) = (self.pdf_find_open(), self.pdf_text_selected());
         #[cfg(not(feature = "pdf"))]
-        let finding = false;
+        let (finding, selected) = (false, false);
         // Not with the guide open, whose Esc it can be (`help_esc`).
         #[cfg(feature = "print")]
         let printing = !self.help.open && self.print_to_give_up(ctx).is_some();
         #[cfg(not(feature = "print"))]
         let printing = false;
-        let first = [typing.then_some("hint-address"), printing.then_some("hint-print-wait"), finding.then_some("hint-pdf-find")];
+        let first = [typing.then_some("hint-address"), printing.then_some("hint-print-wait"), finding.then_some("hint-pdf-find"), (selected && !finding).then_some("hint-pdf-selected")];
         first.into_iter().flatten().chain(window_keys(jobs, boxed, self.help.open, self.options, self.answering())).collect()
     }
 

@@ -16,6 +16,12 @@ use crate::pdf_text::{Hit, TextAnswer, TextAsk};
 /// for long; the engine stops sooner by itself.
 pub(crate) const BLOCK: u32 = 40;
 
+/// The most results kept for a search, the whole document together (P.1, audit 15/12): about 70
+/// bytes each, about 70 MB. The engine stops at 10,000 on a page, but a PDF made on purpose (the
+/// same page of one letter thousands of times, small on the disk) would fill the memory with them.
+/// Real PDFs are far below it: the most found in the collection is about 574,000 (8/12).
+const MAX_FOUND: usize = 1_000_000;
+
 /// What the box says next to it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Said {
@@ -31,6 +37,9 @@ pub(crate) enum Said {
     /// search stopped there, with `total` results found before it, `n` the one shown (PV.2,
     /// audit 8/12; it said "No results", or the count as if done).
     Stopped { n: usize, total: usize },
+    /// More results than the search keeps (`MAX_FOUND`, P.1 audit 15/12): it stopped there, with
+    /// the `total` found before, `n` the one shown.
+    TooMany { n: usize, total: usize },
     /// The document has no text (`pdf-no-text`): no page with characters.
     NoText,
     /// The engine cannot read the text (`pdf-text-old-engine`): before 1.2, or without PDFium
@@ -64,6 +73,8 @@ pub(crate) struct Find {
     pub(crate) esc_held: bool,
     /// The pieces of sentence of the results, for their list (PDF37).
     pub(crate) list: crate::pdf_find_list::Snippets,
+    /// `MAX_FOUND` when `None`; smaller in the tests.
+    pub(crate) most: Option<usize>,
 }
 
 /// One search: of `query` (as the engine takes it, `pdf_text::query`), from page `start`.
@@ -80,6 +91,8 @@ struct Search {
     text: bool,
     /// The engine could not answer: the search stopped there.
     failed: bool,
+    /// More results than `MAX_FOUND`: the search stopped there, with the first ones kept.
+    full: bool,
     /// The results, in the order of the document, each with its page.
     hits: Vec<(u32, Hit)>,
     /// The result shown, an index in `hits`.
@@ -93,7 +106,7 @@ struct Search {
 
 impl Search {
     fn new(query: &str, start: u32) -> Self {
-        Search { query: query.to_string(), start, next: start, wrapped: false, done: false, text: false, failed: false, hits: Vec::new(), current: None, show: false, follow: false }
+        Search { query: query.to_string(), start, next: start, wrapped: false, done: false, text: false, failed: false, full: false, hits: Vec::new(), current: None, show: false, follow: false }
     }
 
     /// Where this round of pages ends: the last page, or back at `start`.
@@ -212,9 +225,17 @@ impl Find {
                     let size = size(page).unwrap_or_default();
                     Hit { boxes: h.boxes.iter().copied().filter(|b| crate::pdf_text::on_page(b, size)).collect(), ..h.clone() }
                 };
-                s.add(*first, block.pages.iter().flat_map(|p| p.hits.iter().map(|h| (p.page, seen(p.page, h)))).collect());
+                // At most `MAX_FOUND` kept (P.1): past it the first of the block, the search stopped.
+                let room = self.most.unwrap_or(MAX_FOUND).saturating_sub(s.hits.len());
+                let hits: Vec<(u32, Hit)> = block.pages.iter().flat_map(|p| p.hits.iter().map(move |h| (p.page, h))).take(room.saturating_add(1)).map(|(p, h)| (p, seen(p, h))).collect();
+                s.full = hits.len() > room;
+                s.add(*first, hits.into_iter().take(room).collect());
                 s.next = last + 1;
                 s.turn(self.pages);
+                if s.full {
+                    log!("pdf: the search stopped at {} results", s.hits.len());
+                    s.done = true;
+                }
             }
             Ok(_) | Err(_) => {
                 log!("pdf: the search of {count} pages from {first} not answered: {answer:?}");
@@ -316,8 +337,12 @@ impl Find {
             return Said::NoText;
         }
         let Some(s) = &self.search else { return Said::Nothing };
+        let (n, total) = (s.current.map_or(0, |c| c + 1), s.hits.len());
         if s.failed {
-            return Said::Stopped { n: s.current.map_or(0, |c| c + 1), total: s.hits.len() };
+            return Said::Stopped { n, total };
+        }
+        if s.full {
+            return Said::TooMany { n, total };
         }
         match (s.hits.len(), s.done) {
             (0, false) => Said::Searching { page: s.next + 1, pages: self.pages },

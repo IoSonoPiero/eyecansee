@@ -494,14 +494,8 @@ struct App {
     start: Option<String>,
     /// Thumbnails in memory: only those in the window around the visible rows (`thumb_keep`).
     thumbs: HashMap<usize, Result<mipmap::Picture, String>>,
-    thumb_keep: std::ops::Range<usize>,
-    /// Thumbnails already done (on disk), not to be queued again for background generation.
-    generated: HashSet<usize>,
-    /// The details under the thumbnails (#139) that came, by path, and those asked meanwhile.
-    thumb_infos: HashMap<thumb_details::Version, thumb_details::Info>,
-    info_asked: HashSet<thumb_details::Version>,
-    /// Last queue sent to the loader: (visible images, selected, generation).
-    thumb_queue_key: Option<(std::ops::Range<usize>, Option<usize>, u64)>,
+    /// The thumbnails kept, done, asked and queued, and their details (`thumb_queue`).
+    thumb_state: thumb_queue::ThumbState,
     full: HashMap<usize, Result<mipmap::Picture, String>>,
     /// Own size of the pictures shown at another one (beyond 8192 px, SVGs), by path: the status bar's.
     own_sizes: HashMap<String, [u32; 2]>,
@@ -534,14 +528,8 @@ struct App {
     saving: HashSet<String>,
     /// The image whose "Save" is being prepared, before the confirmation (status bar).
     preparing: Option<String>,
-    /// Names left out of a "Save" on the grid (animated…), shown once every save is done.
-    skipped: Vec<String>,
-    /// Names left out of a "Save" on the grid as too large for the memory, shown with `skipped`.
-    skipped_large: Vec<String>,
-    /// Files a "Save" on the grid could not read or write, each with its error, shown with `skipped`.
-    not_turned: Vec<(String, source::Error)>,
-    /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
-    batch_saved: Option<(transform::Op, usize, usize)>,
+    /// What a "Save" on the grid left out or saved, shown once every save is done (`save_dialogs`).
+    grid_save: save_dialogs::GridSave,
     /// A picture drawn for a file just saved, until it is read: what the viewer showed, never
     /// "Loading" in its place (`held`).
     held: Option<held::Held>,
@@ -557,16 +545,11 @@ struct App {
     /// authority vouches for: asking whether to trust it (`host_window`), about `host_question`.
     host_ask: bool,
     host_question: Option<host_question::Question>,
-    /// In the status bar until the next source: the phone is open through the desktop's mount.
-    status_note: Option<String>,
+    /// The note of the status bar, when it goes, and the video that said it (`meta_panel`).
+    status: meta_panel::Status,
     /// An address from outside that arrived while the editor was open: opened once it closes
     /// (`navigation::hold`).
     held_open: Option<String>,
-    /// When a passing `status_note` goes away by itself (`egui` time), such as a file removed.
-    note_until: Option<f64>,
-    /// The video that said `status_note` and what it said (subtitles chosen, frames kept): the
-    /// note goes once the viewer leaves that video (`video_subs::video_note_left`).
-    video_note: Option<(String, String)>,
     /// The models of an export still to come, and those whose new files have something otherwise
     /// (#179): said in one message at its end (`model_view::ExportSaid`).
     export_said: model_view::ExportSaid,
@@ -670,14 +653,8 @@ struct App {
     about_icon: Option<TextureHandle>,
     settings: Settings,
     devices: Vec<devices::Device>,
-    /// The shares of the network this computer reaches now (`network`, #429).
-    network: Vec<network::Share>,
-    /// The row of the Network block with the keyboard was changed from the keyboard: scrolled into
-    /// view, as `scroll_to_device`.
-    scroll_to_share: bool,
-    /// The share of the address the user opened last by its own address (`choose_share`): a
-    /// share removed from the Network block comes back only that way (R4 of 9/12).
-    network_chosen: Option<String>,
+    /// The Network block of the left panel: its shares, the row framed, the one chosen (`network_panel`).
+    shares: network_panel::Shares,
     /// The tree must open down to the current folder (after every folder change).
     reveal: bool,
     /// Options window open, and its tab.
@@ -689,16 +666,8 @@ struct App {
     purge_confirm: Option<(app_dialogs::Emptying, (u64, u64))>,
     /// Sources already gone through cache maintenance in this session.
     maintained: HashSet<String>,
-    /// Item waiting for the user to confirm its deletion: path, size (images only), what deleting
-    /// it does, on an NTFS disk (warning: Nautilus does not restore from there).
-    delete_confirm: Option<crate::delete_plan::DeleteAsk>,
-    /// Check of the folders about to be deleted for what the grid does not show (its button).
-    delete_check: Option<file_dialogs::DeleteCheck>,
-    /// Items to put back from the trash, one at a time; one is on its way (`restore_busy`), or its
-    /// name is taken and the user is asked what to do (`restore_conflict`: its path in the trash, the name there).
-    restore_queue: std::collections::VecDeque<String>,
-    restore_busy: bool,
-    restore_conflict: Option<(String, String)>,
+    /// The questions of a deletion and the items put back from the trash (`file_dialogs`).
+    delete_restore: file_dialogs::DeleteRestore,
     /// Ctrl+C / Ctrl+X.
     clip: Option<transfer::Clip>,
     /// Paste from a menu: the folder and when it was asked, until the clipboard read for it
@@ -711,22 +680,8 @@ struct App {
     touched_at: f64,
     /// Items whose deletion is under way, and the folders to read again after (`Deleting`).
     deleting: messages::Deleting,
-    /// Window closed during a copy: it closes when the copy has stopped.
-    quit_after_transfer: bool,
-    /// The ✕ while a phone copies by itself: its question, and its answer.
-    quit_phone: quit_phone::Quit,
-    /// The ✕ during a conversion of videos or audio files: its question, and its answer (CC).
-    quit_convert: quit_convert::Quit,
-    /// "Don't save" before quitting: the turned picture stays as shown until the window goes,
-    /// and the ✕ that follows does not ask again (a frame of the picture not turned showed first).
-    quit_dropped_turn: bool,
-    /// The window's ✕ over the editor with "goes back to the grid" off: EyeCanSee closes once the
-    /// editor has (`window_close`); `Some(true)`: the editor asked about its changes.
-    quit_after_editor: Option<bool>,
-    /// EyeCanSee closes itself (`App::quit`), from this frame on: the close that egui gives back
-    /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
-    /// the close is held back.
-    quitting: Option<u64>,
+    /// The ✕ and the closes held back by a copy, a phone, a conversion or the editor (`window_close`).
+    ending: window_close::Ending,
     /// Rename in progress: name being written, path, first frame (focus and selection to set).
     rename: Option<(String, String, bool)>,
     /// New folder: name, the folder it goes in, first frame (the name gets selected).

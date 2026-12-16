@@ -115,6 +115,7 @@ error-server-silent = The server **{ $detail }** does not answer: check that it 
 error-server-cut = The server stopped sending **"{ $name }"** before the end.
 error-server-cut-brief = the server stopped sending it before the end
 error-rename-left = The rename did not finish: the file is intact and is now called "{ $name }", in the same folder (it is a hidden name).
+error-rename-left-folder = The rename did not finish: the folder is intact and is now called "{ $name }", in the same place (it is a hidden name).
 error-transfer-lost = The connection to the server was lost while transferring **"{ $name }"**: try again.
 error-longer-than-said = **"{ $name }"** is larger than the server said ({ $size }): EyeCanSee stopped reading it.
 error-over-half-memory = The server did not say how large **"{ $name }"** is, and it is over half of this computer's memory ({ $size }): EyeCanSee stopped reading it.
@@ -1406,6 +1407,7 @@ hint-options-open = Esc: close the Options
 hint-asking = Enter: answer the open window | Esc: close it
 hint-address = Tab: write the folder proposed in grey | Esc: take the proposal away
 hint-pdf-find = Enter, Shift + Enter: next, previous result | Esc: close the search
+hint-pdf-selected = Esc: deselect the text
 hint-print-wait = Esc: cancel printing
 keys-double-grid = back to the grid
 keys-double-full = enter and leave full screen
@@ -1827,6 +1829,7 @@ status-frame-copied = Frame copied: Ctrl + V pastes it into another program.
 image-copy-x11-too-large = Image not copied: it is too large for this desktop's clipboard ({ $size }, at most 16 MB). You can save it with Save as… and open the file in the other program.
 image-copy-memory = Image not copied: it would need about { $need } of RAM, more than half of this computer's ({ $ram }).
 image-copy-failed = Image not copied: { $detail }
+image-copy-failed-other = Image not copied: copying it to the clipboard did not work.
 edit-part-copied = Area copied: Ctrl + V pastes it as an object, also in another program.
 edit-object-copied = The object is copied, not the whole image: Ctrl + V pastes it.
 edit-filters = Filters
@@ -2513,6 +2516,14 @@ summary-meta-group = { $n ->
     [one] 1 file saved without the metadata named in brackets, too large for a JPEG file:
    *[other] { $n } files saved without the metadata named in brackets, too large for a JPEG file:
 }
+summary-frames-left-out = { $n ->
+    [one] **1 drawing** saved with some images shown only as a frame: too many to draw.
+   *[other] **{ $n } drawings** saved with some images shown only as a frame: too many to draw.
+}
+summary-frames-group = { $n ->
+    [one] 1 drawing saved with some images shown only as a frame:
+   *[other] { $n } drawings saved with some images shown only as a frame:
+}
 summary-errors = { $n ->
     [one] 1 error:
    *[other] { $n } errors:
@@ -2678,6 +2689,7 @@ off-copy-image-audio = An audio file has no image to copy.
 off-copy-image-busy = Wait: the previous image is still being prepared.
 off-copy-frame-wait = The frame can be copied once the video has opened in the viewer.
 off-copy-image-pdf = Not for PDFs yet: select the text and copy it with Ctrl + C.
+off-save-as-pdf = Save as… does not work on PDFs yet.
 off-no-show = No image or video in this folder.
 off-no-file = Select one or more files first.
 off-save-model = A 3D model cannot be saved over its file. Use Save as… for an image of it, or Export as a 3D model… for a copy in another 3D format.
@@ -3030,6 +3042,7 @@ pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }
 pdf-find-none = No results
 pdf-find-stopped = Search stopped: the PDF engine did not answer
+pdf-find-too-many = Search stopped: **too many results**
 pdf-find-prev = Previous result (Shift + Enter)
 pdf-find-next = Next result (Enter)
 pdf-find-close = Close the search (Esc)
@@ -3096,6 +3109,7 @@ status-printed = { $n ->
    *[other] { $n } pages handed to the system for printing.
 }
 print-failed = Cannot print: { $detail }
+print-failed-other = Cannot print: the print stopped because of an error.
 print-unreadable = { $n ->
     [one] 1 image or page could not be read and was not printed.
    *[other] { $n } images or pages could not be read and were not printed.

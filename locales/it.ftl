@@ -114,6 +114,7 @@ error-server-silent = Il server **{ $detail }** non risponde: controlla che sia 
 error-server-cut = Il server ha smesso di inviare **"{ $name }"** prima della fine.
 error-server-cut-brief = il server ha smesso di inviarlo prima della fine
 error-rename-left = La rinomina non è finita: il file è intero e ora si chiama «{ $name }», nella stessa cartella (è un nome nascosto).
+error-rename-left-folder = La rinomina non è finita: la cartella è intera e ora si chiama «{ $name }», nello stesso posto (è un nome nascosto).
 error-transfer-lost = La connessione al server si è interrotta durante il trasferimento di **"{ $name }"**: riprova.
 error-longer-than-said = **"{ $name }"** è più grande di quanto aveva detto il server ({ $size }): EyeCanSee ha smesso di leggerlo.
 error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**, e supera metà della memoria RAM di questo computer ({ $size }): EyeCanSee ha smesso di leggerlo.
@@ -1419,6 +1420,7 @@ hint-options-open = Esc: chiude le Opzioni
 hint-asking = Invio: risponde alla finestra aperta | Esc: la chiude
 hint-address = Tab: scrive la cartella proposta in grigio | Esc: toglie la proposta
 hint-pdf-find = Invio, Maiusc + Invio: risultato successivo, precedente | Esc: chiude la ricerca
+hint-pdf-selected = Esc: toglie la selezione del testo
 hint-print-wait = Esc: annulla la stampa
 keys-double-grid = torna alla griglia
 keys-double-full = entra ed esce dallo schermo intero
@@ -1840,6 +1842,7 @@ status-frame-copied = Fotogramma copiato: Ctrl + V lo incolla in un altro progra
 image-copy-x11-too-large = Immagine non copiata: è troppo grande per gli appunti di questo desktop ({ $size }, al massimo 16 MB). Si può salvare con Salva come… e aprire il file nell'altro programma.
 image-copy-memory = Immagine non copiata: servirebbe circa { $need } di memoria RAM, più di metà di quella di questo computer ({ $ram }).
 image-copy-failed = Immagine non copiata: { $detail }
+image-copy-failed-other = Immagine non copiata: la copia negli appunti non è riuscita.
 edit-part-copied = Zona copiata: Ctrl + V la incolla come oggetto, anche in un altro programma.
 edit-object-copied = Copiato l'oggetto, non tutta l'immagine: Ctrl + V lo incolla.
 edit-filters = Filtri
@@ -2526,6 +2529,14 @@ summary-meta-group = { $n ->
     [one] 1 file salvato senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
    *[other] { $n } file salvati senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
 }
+summary-frames-left-out = { $n ->
+    [one] **1 disegno** salvato con alcune immagini solo come cornice: troppe da disegnare.
+   *[other] **{ $n } disegni** salvati con alcune immagini solo come cornice: troppe da disegnare.
+}
+summary-frames-group = { $n ->
+    [one] 1 disegno salvato con alcune immagini solo come cornice:
+   *[other] { $n } disegni salvati con alcune immagini solo come cornice:
+}
 summary-errors = { $n ->
     [one] 1 errore:
    *[other] { $n } errori:
@@ -2691,6 +2702,7 @@ off-copy-image-audio = Un file audio non ha un'immagine da copiare.
 off-copy-image-busy = Aspetta: l'immagine di prima è ancora in preparazione.
 off-copy-frame-wait = Il fotogramma si può copiare quando il video si è aperto nel visore.
 off-copy-image-pdf = Sui PDF non ancora: seleziona il testo e copialo con Ctrl + C.
+off-save-as-pdf = Salva come… non lavora ancora sui PDF.
 off-no-show = Nessuna immagine o video in questa cartella.
 off-no-file = Seleziona prima uno o più file.
 off-save-model = Un modello 3D non si salva sopra il suo file. Usa Salva come… per farne un'immagine, o Esporta come modello 3D… per una copia in un altro formato 3D.
@@ -3043,6 +3055,7 @@ pdf-find-count = { $n } di { $total }
 pdf-find-searching = Cerco… pagina { $page } di { $pages }
 pdf-find-none = Nessun risultato
 pdf-find-stopped = Ricerca interrotta: il motore PDF non ha risposto
+pdf-find-too-many = Ricerca interrotta: **troppi risultati**
 pdf-find-prev = Risultato precedente (Maiusc + Invio)
 pdf-find-next = Risultato successivo (Invio)
 pdf-find-close = Chiudi la ricerca (Esc)
@@ -3109,6 +3122,7 @@ status-printed = { $n ->
    *[other] { $n } pagine consegnate al sistema per la stampa.
 }
 print-failed = Impossibile stampare: { $detail }
+print-failed-other = Impossibile stampare: la stampa si è interrotta per un errore.
 print-unreadable = { $n ->
     [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
    *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.

@@ -172,11 +172,12 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
     }
     walk.finish()?;
     let mut spent = walk.spent();
+    let mut pictures = std::mem::take(&mut walk.pictures);
     if d.items.is_empty() {
         return Err("nothing to draw in the model space".into());
     }
     if layouts {
-        d.sheets = crate::cad_layout::sheets(&doc, sibling, &fonts, (&layers[..], &index), &mut spent);
+        d.sheets = crate::cad_layout::sheets(&doc, sibling, &fonts, (&layers[..], &index), &mut spent, &mut pictures);
     }
     Ok(d)
 }
@@ -253,8 +254,8 @@ pub(crate) struct Walk<'a> {
     hatch_work: usize,
     /// What the pens of the SHX texts may still do (`cad_text::strokes`), for the whole drawing.
     pen_work: usize,
-    /// The pictures made so far (`cad_image::Pictures`).
-    pictures: crate::cad_image::Pictures,
+    /// The pictures of the file made so far (`cad_image::Pictures`), handed from sheet to sheet.
+    pub(crate) pictures: crate::cad_image::Pictures,
     /// What the sheets of the file drawn before this one spent (`after`).
     before: Spent,
 }
@@ -939,7 +940,7 @@ mod tests {
                 continue;
             }
             let mut spent = walk.spent();
-            crate::cad_layout::sheets(&doc, &crate::cad_image::none, &fonts, (&layers[..], &index), &mut spent);
+            crate::cad_layout::sheets(&doc, &crate::cad_image::none, &fonts, (&layers[..], &index), &mut spent, &mut Default::default());
             let share = |used: usize, max: usize| used as f64 / (FILE_TIMES * max) as f64 * 100.0;
             let shares = [("points", share(spent.points, MAX_POINTS)), ("elements", share(spent.met, MAX_POINTS)), ("placed", share(spent.placed, crate::model::MAX_VISITS)), ("hatches", share(spent.hatch, MAX_HATCH_WORK)), ("pens", share(spent.pen, MAX_POINTS))];
             let (what, most) = shares.iter().copied().fold(("", 0.0), |a, b| if b.1 > a.1 { b } else { a });

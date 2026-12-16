@@ -44,11 +44,11 @@ fn given_up(h: &mut Harness, what: &str) {
     h.app.ask_print(&ctx);
     h.frame(Vec::new());
     assert!(h.app.print.running, "{what}: nothing counted");
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t("status-print-counting")), "{what}");
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("status-print-counting")), "{what}");
     let esc = |repeat| egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE };
     h.frame(vec![esc(false)]);
     assert!(!h.app.print.running, "{what}: Esc did not stop it");
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t("error-cancelled")), "{what}");
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("error-cancelled")), "{what}");
     // Held down: the same press still, nothing under it closes.
     h.frame(vec![esc(true)]);
     h.frame(vec![esc(true)]);
@@ -144,7 +144,7 @@ fn print_esc_with_the_print_window_open_is_as_before() {
     h.app.print.running = true;
     h.key(Key::Escape);
     assert!(h.app.print.running, "Esc stopped a print handed over");
-    assert_eq!((h.app.viewing, h.app.status_note.clone()), (None, None));
+    assert_eq!((h.app.viewing, h.app.status.status_note.clone()), (None, None));
     h.app.print.running = false;
 
     h.app.select_all();
@@ -195,14 +195,14 @@ fn print_esc_gives_up_the_pages_being_made() {
         (h.app.print.running, h.app.print.stop) = (true, stop.clone());
         h.app.on_print_preparing(30);
         h.frame(Vec::new());
-        assert_eq!(h.app.status_note, Some(h.app.i18n.t_args("status-preparing-print", &[("n", "30")])));
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t_args("status-preparing-print", &[("n", "30")])));
         stop
     };
     let stop = made(&mut h);
     h.key(Key::Escape);
     assert!(stop.stopped() && !stop.go(), "not given up");
     assert_eq!((h.app.viewing, h.app.print.running), (Some(0), false));
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t("error-cancelled")));
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("error-cancelled")));
 
     let stop = made(&mut h);
     assert!(stop.go());

@@ -250,8 +250,9 @@ impl Form {
     fn why_not(&self, (windows, folds): (bool, bool)) -> Option<&'static str> {
         let name = self.sub_name.trim();
         let media = match self.audio {
-            // Not known yet (#398): looked for in the background, the button waits.
-            Some(_) => (!crate::ffmpeg::system_known(|| {}) || crate::ffmpeg::copier().is_none()).then_some("batch-audio-not-ready"),
+            // Not known yet (#398): looked for in the background, started by the rows above with
+            // a repaint (`batch_video::audio_rows`), the button waits.
+            Some(_) => (!crate::ffmpeg::system_looked_up() || crate::ffmpeg::copier().is_none()).then_some("batch-audio-not-ready"),
             None if self.images && self.job().does_nothing() => Some("batch-nothing"),
             None if self.videos && self.job().video.is_none() => Some("batch-video-not-ready"),
             None if self.audios && self.job().sound.is_none() => Some("batch-sound-not-ready"),
@@ -663,11 +664,15 @@ impl App {
         for (_, detail) in &left_out_meta {
             log!("batch: saved without metadata too large for a JPEG: {detail}");
         }
+        let frames_only = std::mem::take(&mut *p.frames_only.lock().unwrap());
+        for name in &frames_only {
+            log!("batch: drawing saved with some pictures as their frame only: {name}");
+        }
         // Closing after "Close EyeCanSee" (`quit_convert`): no summary, as after a copy.
-        if self.quitting.is_some() {
+        if self.ending.quitting.is_some() {
             return;
         }
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, left_out_meta: &left_out_meta, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, left_out_meta: &left_out_meta, frames_only: &frames_only, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {

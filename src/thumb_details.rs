@@ -161,11 +161,11 @@ impl crate::App {
         }
         let Some(loader) = &self.loader else { return };
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return };
-        let wanted: Vec<_> = listing.files.get(files).unwrap_or_default().iter().filter(|f| !self.thumb_infos.contains_key(&version(f)) && !self.info_asked.contains(&version(f))).cloned().collect();
+        let wanted: Vec<_> = listing.files.get(files).unwrap_or_default().iter().filter(|f| !self.thumb_state.thumb_infos.contains_key(&version(f)) && !self.thumb_state.info_asked.contains(&version(f))).cloned().collect();
         if wanted.is_empty() {
             return;
         }
-        self.info_asked.extend(wanted.iter().map(version));
+        self.thumb_state.info_asked.extend(wanted.iter().map(version));
         loader.load_infos(self.generation, wanted);
     }
 
@@ -174,7 +174,7 @@ impl crate::App {
     /// comes: the modification date until the date taken is read.
     pub(crate) fn details_of(&self, file: &crate::source::File) -> (Option<String>, Option<(String, Option<String>)>) {
         let d = self.settings.thumb_details;
-        let info = self.thumb_infos.get(&version(file));
+        let info = self.thumb_state.thumb_infos.get(&version(file));
         let pixels = info.and_then(|i| i.pixels).map(|p| pixels_text(&self.i18n, p));
         let drawing = info.and_then(|i| i.drawing.clone());
         let measures = measures(&d, drawing, pixels, Some(self.human_size(file.size)));
@@ -304,7 +304,7 @@ mod tests {
         let dir = folder("details-version", &["a.png"]);
         let mut h = Harness::new(&dir);
         let before = h.app.files()[0].clone();
-        h.app.thumb_infos.insert(version(&before), Info { pixels: Some([1920, 1920]), ..Default::default() });
+        h.app.thumb_state.thumb_infos.insert(version(&before), Info { pixels: Some([1920, 1920]), ..Default::default() });
         let pixels = |h: &Harness, f: &crate::source::File| h.app.details_of(f).0.unwrap_or_default();
         assert!(pixels(&h, &before).contains("1920"), "the details of the file read: {}", pixels(&h, &before));
         let saved = crate::source::File { size: before.size + 1000, modified: "later".into(), ..before.clone() };

@@ -29,6 +29,8 @@ pub(crate) struct Wait {
     /// A place entered again from another (`share_seen`): the address of the place before, opened
     /// again on giving up.
     place: Option<String>,
+    /// F5 on the open folder, shown: the place open, read again (`reread_shown`).
+    reread: bool,
     pub(crate) since: Instant,
 }
 
@@ -85,7 +87,7 @@ impl App {
             return;
         }
         let wait = network && self.listing_pending.contains(dir) && (!self.listings.contains_key(dir) || before.as_deref() != Some(dir));
-        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone(), from: before.filter(|b| b != dir), place: None, since: Instant::now() });
+        self.network_folders.waiting = wait.then(|| Wait { dir: dir.clone(), from: before.filter(|b| b != dir), place: None, reread: false, since: Instant::now() });
     }
 
     /// A place entered again from another (`share_seen`), its listing on its way: waited for, also
@@ -97,7 +99,16 @@ impl App {
             return;
         }
         let since = self.network_folders.waiting.as_ref().filter(|w| w.dir == self.dir).map_or_else(Instant::now, |w| w.since);
-        self.network_folders.waiting = Some(Wait { dir: self.dir.clone(), from: None, place: Some(place), since });
+        self.network_folders.waiting = Some(Wait { dir: self.dir.clone(), from: None, place: Some(place), reread: false, since });
+    }
+
+    /// F5 on the open folder, whose listing was shown (`refresh`): its wait is of the place open,
+    /// as after a move inside it, for a server's key or certificate changed (`moved_to_failed`;
+    /// Piero, 15/12 evening: «come quando entro in una cartella»).
+    pub(crate) fn reread_shown(&mut self) {
+        if let Some(w) = self.network_folders.waiting.as_mut().filter(|w| w.dir == self.dir) {
+            w.reread = true;
+        }
     }
 
     /// A deletion of `paths` started (`start_delete`): waited for if one of them is on a share
@@ -210,27 +221,85 @@ impl App {
     /// A listing `r` of `dir` came, an error, for the folder moved to waited for (P89 step 4,
     /// 10/12: gvfs answered EIO within 10 s, and the old grid stayed as if reached): given up as
     /// with no answer within `GIVE_UP`; `true`, the listing dropped. Access denied is said as the
-    /// reading says it, not as the share out of reach (Piero, 10/12). F5 and an opening show it
-    /// as it came.
+    /// reading says it, not as the share out of reach (Piero, 10/12); a server's or a phone's
+    /// (`refused`) with the folder's name (Piero, 15/12, audit T.2), and a server's folder not
+    /// found as such: back to the folder before, read again (`set_dir`), so that a folder gone
+    /// leaves its grid. F5 and an opening show it as it came.
     pub(crate) fn moved_to_failed(&mut self, ctx: &egui::Context, dir: &str, r: &Result<Listing, source::Error>) -> bool {
         let Err((id, detail)) = r else { return false };
+        // A login refused, by a server whose password changed while open: asked for again, as in
+        // 0.78.0 (`listing_error`; Piero, 15/12, audit T.2 point 4).
+        if matches!(*id, "error-login" | "error-login-ssh") {
+            return false;
+        }
+        // An SSH key or an FTPS certificate not trusted, of a server open (its certificate changed,
+        // or the key's line gone from known_hosts): asked about (`listing_error`), never trusted
+        // without the question; no, back to the home folder (`trust_refused`; Piero, 15/12, audit
+        // T.2 point 5).
+        if matches!(*id, "error-host-unknown" | "error-cert-unknown") {
+            self.network_folders.trust_home = self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == dir && (w.from.is_some() || w.reread));
+            return false;
+        }
+        // An SSH key changed, after a move or F5 inside the server open: refused as at the
+        // opening, never asked about, back to the home folder with its sentence (Piero, 15/12,
+        // audit T.2 point 5).
+        if *id == "error-host-changed" && self.network_folders.waiting.take_if(|w| w.dir == dir && (w.from.is_some() || w.reread)).is_some() {
+            log!("network folder {dir:?}: {id} {detail:?}, back to the home folder");
+            let said = self.i18n.error(id, detail);
+            self.go_home_saying(ctx, said);
+            return true;
+        }
         let Some(w) = self.network_folders.waiting.take_if(|w| w.dir == dir && (w.from.is_some() || w.place.is_some())) else { return false };
         log!("network folder {dir:?}: {id} {detail:?} while waited for, given up");
-        let denied = matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
-        let said = if denied { self.i18n.error(id, detail) } else { self.unreached() };
+        let refused = refused(id, detail);
+        // A server's folder gone meanwhile: the server answered (Piero, 15/12, audit T.2 point 3).
+        let gone = *id == source::NOT_FOUND && crate::vault_page::remote(&self.base);
+        let denied = refused || gone || matches!(crate::fault::recognise(detail), Some((crate::fault::Kind::Denied, _)));
+        let said = match (refused, denied) {
+            (true, _) => self.i18n.fault(crate::fault::Kind::Denied, shown_name(dir)),
+            (false, true) => self.i18n.error(id, detail),
+            (false, false) => self.unreached(),
+        };
         self.give_up(ctx, w, said, denied);
         true
+    }
+
+    /// What the grid says of a listing of `dir` that failed (`id`, `detail`): a folder a server or
+    /// a phone refuses (`refused`) with the sentence of the double click (`moved_to_failed`), also
+    /// after F5, where it said the server's own words with the path under them (Piero, 15/12,
+    /// audit T.2 point 6).
+    pub(crate) fn listing_said(&self, dir: &str, id: &str, detail: &str) -> String {
+        match refused(id, detail) {
+            true => self.i18n.fault(crate::fault::Kind::Denied, shown_name(dir)),
+            false => self.i18n.error(id, detail),
+        }
+    }
+
+    /// The question about a server's SSH key or FTPS certificate answered no (`host_window`, with
+    /// the question asked, `q`): asked as the user moved inside the server open, or after F5 there
+    /// (`moved_to_failed`), back to the home folder, said as a key or a certificate not confirmed
+    /// (Piero, 15/12, audit T.2 point 5). Asked at its opening: on the server, as before (F5 asks
+    /// again).
+    pub(crate) fn trust_refused(&mut self, ctx: &egui::Context, q: Option<crate::host_question::Question>) {
+        let Some(q) = q.filter(|_| std::mem::take(&mut self.network_folders.trust_home)) else { return };
+        let id = if q.cert() { "error-cert-unknown" } else { "error-host-unknown" };
+        let said = self.i18n.error(id, &q.shown().0);
+        log!("{id} {:?}: not trusted, back to the home folder", q.shown().0);
+        self.go_home_saying(ctx, said);
     }
 
     /// Every frame: the folder waited for `GIVE_UP` is given up (`give_up`); a frame is asked for
     /// then, also with the window left alone.
     pub(crate) fn give_up_waiting(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.network_folders.waiting else { return };
+        let place = self.place_of(&w.dir);
         // A phone is not given up by time (Piero, 10/12 evening, `place_watch::phone`).
-        if self.place_of(&w.dir).is_some_and(|p| crate::place_watch::phone(&p)) {
+        if place.as_deref().is_some_and(crate::place_watch::phone) {
             return;
         }
-        let left = left(w.since, Instant::now());
+        // The silence counts from the last answer: a listing that goes on arriving answers (audit 15/12 T.1).
+        let since = place.as_deref().and_then(crate::place_watch::last_answer).map_or(w.since, |a| a.max(w.since));
+        let left = left(since, Instant::now());
         if !left.is_zero() {
             return ctx.request_repaint_after(left);
         }
@@ -286,6 +355,33 @@ impl App {
             }
         }
     }
+}
+
+/// Tests: the folder waited for as if entered `by` earlier, its place silent since then: the wait
+/// counts its silence from the place's last answer too (audit 15/12 T.1), and the share of the
+/// tests, a folder of this computer, answers the checks of `place_watch` meanwhile.
+#[cfg(test)]
+pub(crate) fn waited_silent_for(app: &mut App, by: Duration) {
+    let w = app.network_folders.waiting.as_mut().expect("not waited for");
+    w.since -= by;
+    let (dir, since) = (w.dir.clone(), w.since);
+    if let Some(place) = app.place_of(&dir) {
+        crate::place_watch::tests::silent_since(&place, since);
+    }
+}
+
+/// Whether a server or a phone answered that the folder may not be read: a server's own id
+/// (`sftp::error`, `ftp::error`), or mtp-rs's `AccessDenied` (`mtp::error`). Neither carries the
+/// system's code `fault::recognise` reads, and both were taken for the place out of reach (audit
+/// 15/12 T.2). A phone that does not answer is not this: the home folder, as before.
+fn refused(id: &str, detail: &str) -> bool {
+    id == "error-permission" || (id == "error-detail" && detail == mtp_rs::Error::AccessDenied.to_string())
+}
+
+/// The name a folder refused is said with: none for the top of the place (a server's starting
+/// folder, `""`), which has no name of its own; the sentence then names nothing.
+fn shown_name(dir: &str) -> Option<&str> {
+    Some(source::name(dir)).filter(|n| !n.is_empty())
 }
 
 #[cfg(test)]
@@ -389,10 +485,10 @@ mod tests {
         let held = hold(&mut h);
         h.app.go_up();
         h.frame(Vec::new());
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP / 2);
         h.frame(Vec::new());
         assert_eq!((h.app.dir.clone(), h.app.error.is_none()), (top.clone(), true), "given up before its time");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP / 2;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP / 2);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let home = |h: &Harness| format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
@@ -439,6 +535,100 @@ mod tests {
         }
     }
 
+    /// Audit 15/12 T.2: what a server (SFTP, FTP, FTPS) or a phone says of a folder the user may
+    /// not read is told from the other errors: a folder gone, an error of the network, a phone
+    /// that does not answer stay as before.
+    #[test]
+    fn a_folder_refused_told_from_other_errors() {
+        assert!(super::refused("error-permission", "album/locked/"));
+        assert!(super::refused("error-detail", &mtp_rs::Error::AccessDenied.to_string()));
+        for (id, detail) in [
+            (crate::source::NOT_FOUND, "album/gone/"),
+            ("error-detail", "album/: Connection reset by peer (os error 104)"),
+            ("error-phone-timeout", "access denied"),
+            ("error-detail", &mtp_rs::Error::Timeout.to_string()),
+            ("error-login", "album/"),
+        ] {
+            assert!(!super::refused(id, detail), "{id} {detail:?} taken for access denied");
+        }
+        // Said with the folder's name; the top of a server, without a name, with none.
+        assert_eq!((super::shown_name("album/locked/"), super::shown_name("")), (Some("locked"), None));
+    }
+
+    /// Audit 15/12 T.2: a folder a phone refuses (mtp-rs's `AccessDenied`, as `mtp::error` gives
+    /// it), entered from another of its folders, went back to the home folder saying the phone
+    /// out of reach. Piero, 15/12: «una cartella vietata si tratta come sui server»: access denied
+    /// said with the folder's name, back to the folder entered from. A share stands in for the
+    /// phone: the same wait, the phone's answer given by hand.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_a_phone_refuses_is_said_where_it_was() {
+        if own_folder("share_wait::tests::a_folder_a_phone_refuses_is_said_where_it_was") {
+            return;
+        }
+        let (mut h, top) = in_sub("phone-denied", true);
+        let sub = h.app.dir.clone();
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.go_up();
+        h.frame(Vec::new());
+        tx.send(crate::loader::Msg::Listed(h.app.base.clone(), top.clone(), Err(("error-detail", mtp_rs::Error::AccessDenied.to_string())))).unwrap();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let said = h.app.i18n.fault(crate::fault::Kind::Denied, Some(crate::source::name(&top)));
+        assert_eq!((h.app.dir.clone(), h.app.error.clone()), (sub, Some(said)), "not left on the folder entered from with access denied said");
+        assert!(drawn(&h, "b.png") && !h.app.waiting(), "the folder entered from not shown again");
+    }
+
+    /// Audit 15/12 T.2, point 5: the key of an SFTP server changed while it is open (seen at a new
+    /// connection, as the user goes up one of its folders), refused as at its opening, went back
+    /// to the home folder saying the server could not be reached. Piero, 15/12: refused with the
+    /// sentence of a changed key, never asked about, back to the home folder. A share stands in
+    /// for the server: the same wait, the server's answer given by hand (a made-up host).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_sftp_key_changed_while_open_goes_home_saying_so() {
+        if own_folder("share_wait::tests::an_sftp_key_changed_while_open_goes_home_saying_so") {
+            return;
+        }
+        let (mut h, top) = in_sub("sftp-key-changed", true);
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.go_up();
+        h.frame(Vec::new());
+        let detail = "nas.example (known_hosts, line 3)";
+        tx.send(crate::loader::Msg::Listed(h.app.base.clone(), top.clone(), Err(("error-host-changed", detail.into())))).unwrap();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let home = format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
+        assert!(home, "not the home folder: {:?}", h.app.dir);
+        assert_eq!(h.app.error, Some(h.app.i18n.error("error-host-changed", detail)), "not said as a changed key");
+        assert!(!h.app.host_ask && h.app.host_question.is_none(), "a changed key asked about");
+    }
+
+    /// Audit 15/12 T.2, point 5, with F5 on the folder open (Piero, 15/12 evening: «come quando
+    /// entro in una cartella»): the key of the SFTP server changed, the sentence of a changed key
+    /// in place of the grid; back to the home folder with it, never asked about. Its answer given
+    /// by hand, as above.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_sftp_key_changed_seen_with_f5_goes_home_saying_so() {
+        if own_folder("share_wait::tests::an_sftp_key_changed_seen_with_f5_goes_home_saying_so") {
+            return;
+        }
+        let (mut h, _top) = in_sub("sftp-key-changed-f5", true);
+        let sub = h.app.dir.clone();
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.refresh();
+        h.frame(Vec::new());
+        let detail = "nas.example (known_hosts, line 3)";
+        tx.send(crate::loader::Msg::Listed(h.app.base.clone(), sub, Err(("error-host-changed", detail.into())))).unwrap();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let home = format!("{}{}", h.app.base, h.app.dir).trim_end_matches('/') == crate::navigation::home_or("/").trim_end_matches('/');
+        assert!(home, "not the home folder: {:?} {:?}", h.app.dir, h.app.error);
+        assert_eq!(h.app.error, Some(h.app.i18n.error("error-host-changed", detail)), "not said as a changed key");
+        assert!(!h.app.host_ask && h.app.host_question.is_none(), "a changed key asked about");
+    }
+
     /// F5 on a folder of a share that does not answer: the grid turns, never over the listing
     /// before; given up, the place is left for the home folder, said in the bar (Piero, 10/12
     /// evening: «I file di quel posto non restano a schermo»).
@@ -453,7 +643,7 @@ mod tests {
         h.app.refresh();
         h.frame(Vec::new());
         assert!(!drawn(&h, "b.png"), "a grid drawn, not the grid turning");
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= super::GIVE_UP;
+        super::waited_silent_for(&mut h.app, super::GIVE_UP);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let home = crate::navigation::home_or("/");
@@ -487,7 +677,7 @@ mod tests {
         for key in [eframe::egui::Key::Delete, eframe::egui::Key::F2, eframe::egui::Key::Enter] {
             h.key(key);
             h.frame(Vec::new());
-            assert!(h.app.delete_confirm.is_none() && h.app.rename.is_none() && h.app.dir == top, "{key:?} acted on an item not shown");
+            assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.rename.is_none() && h.app.dir == top, "{key:?} acted on an item not shown");
         }
         let copied = h.app.clip.as_ref().map(|c| c.text.clone()).expect("b.png copied");
         h.frame(vec![eframe::egui::Event::Paste(copied)]);

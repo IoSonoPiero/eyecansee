@@ -195,3 +195,16 @@ fn a_page_let_go_for_the_ceiling_comes_back_when_the_screen_changes() {
     assert_eq!(ask_all(&mut t, &shown), 90);
     assert_eq!(ask_all(&mut t, &shown), 0);
 }
+
+/// S.3 (audit 15/12): what is looked for in a PDF never goes to the log, which logs a request the
+/// engine did not answer with `{:?}` (`pdf_view::pdf_text_arrived`): only its length, as for a
+/// password (#350, PRIVACY: no letters typed in a field). The query is made up for the test.
+#[test]
+fn the_query_is_not_in_the_log() {
+    let ask = TextAsk::Find { first: 3, count: 40, query: "made-up-query".into() };
+    let said = format!("{ask:?}");
+    assert!(!said.contains("made-up-query"), "{said}");
+    assert!(said.contains("first: 3") && said.contains("count: 40") && said.contains("13 bytes"), "{said}");
+    assert_eq!(format!("{:?}", TextAsk::Chars(7)), "Chars(7)");
+    assert_eq!(format!("{:?}", TextAsk::Text { from: (1, 2), to: (3, 4) }), "Text { from: (1, 2), to: (3, 4) }");
+}

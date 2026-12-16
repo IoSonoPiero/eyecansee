@@ -339,7 +339,7 @@ mod tests {
         assert!(h.app.target().is_none(), "the keys act on a listing not shown");
         h.app.cursor = false;
         drop(openings);
-        h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
+        crate::share_wait::waited_silent_for(&mut h.app, GIVE_UP);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&a.share));
@@ -467,7 +467,7 @@ mod tests {
             return;
         }
         let (mut a, openings, mark) = bookmark_answered_late("again-later");
-        a.h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
+        crate::share_wait::waited_silent_for(&mut a.h.app, GIVE_UP);
         a.h.frame(Vec::new());
         assert!(a.h.app.error.is_some() && a.h.app.notice.is_none(), "not given up");
         drop(openings);
@@ -484,7 +484,7 @@ mod tests {
         }
         let (mut a, openings) = switched_off("again-row", false);
         let path = url::Url::from_directory_path(format!("/{}", a.share)).unwrap().to_string();
-        a.h.app.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path, unc: None }];
+        a.h.app.shares.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path, unc: None }];
         a.h.app.focus = crate::Focus::Network(0);
         a.h.key(Key::Enter);
         a.h.app.focus = crate::Focus::Grid;

@@ -58,6 +58,9 @@ pub struct LeftOut {
     pub xmp: bool,
     /// The Photoshop block, with the IPTC.
     pub iptc: bool,
+    /// Not metadata, so not in `any` nor `parts`: a drawing saved with some of its pictures drawn
+    /// as their frame only, too many to draw (`cad_image::Pictures`, audit 15/12 M.3).
+    pub pictures: bool,
 }
 
 /// Stands for the language's "and" in `LeftOut::parts` where no language is at hand (a batch
@@ -98,7 +101,7 @@ fn jpeg_parts(b: &Blocks) -> JpegParts<'_> {
     // Too large for one segment: the main packet and its extended part (`xmp_ext`).
     let xmp = b.xmp.as_deref().map(crate::meta_write::jpeg_xmp_segments).unwrap_or_default();
     let irb = b.irb.as_deref().filter(|x| x.len() <= 65533 - JPEG_PHOTOSHOP.len());
-    let left = LeftOut { exif: b.exif.is_some() && exif.is_none(), xmp: b.xmp.is_some() && xmp.is_empty(), iptc: b.irb.is_some() && irb.is_none() };
+    let left = LeftOut { exif: b.exif.is_some() && exif.is_none(), xmp: b.xmp.is_some() && xmp.is_empty(), iptc: b.irb.is_some() && irb.is_none(), pictures: false };
     JpegParts { exif, xmp, irb, left }
 }
 

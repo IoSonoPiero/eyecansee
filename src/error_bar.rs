@@ -473,13 +473,13 @@ mod tests {
             return;
         }
         let mut h = Harness::new(&folder("failures", &["a.png"]));
-        h.app.status_note = Some(h.app.i18n.t("compare-reading"));
-        h.app.note_until = Some(1e9);
+        h.app.status.status_note = Some(h.app.i18n.t("compare-reading"));
+        h.app.status.note_until = Some(1e9);
         h.app.tx.send(Msg::Compared(Err("a.dwg\u{1}not a drawing".into()))).unwrap();
         h.frame(Vec::new());
         assert_eq!(h.app.error, Some(h.app.i18n.t_args("compare-failed", &[("error", &h.app.i18n.t_args("cannot-load", &[("file", "a.dwg"), ("error", "")]))]).trim_end().to_string()));
         assert!(bar_parts(h.app.error.as_deref().unwrap()).detail.is_empty(), "the library's English in the log only");
-        assert!(h.app.status_note.is_none() && h.app.note_until.is_none(), "the note of the comparison stays");
+        assert!(h.app.status.status_note.is_none() && h.app.status.note_until.is_none(), "the note of the comparison stays");
         h.app.error = None;
         let a = h.app.files()[0].path.clone();
         h.app.open_editor(Some(a), crate::edit_page::Tool::Select);

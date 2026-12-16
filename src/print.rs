@@ -22,7 +22,7 @@ pub(crate) use app::{Job, State, Stop};
 #[cfg(all(test, feature = "pdf"))]
 pub(crate) use app::tests::prints_say_why;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::print_pages;
+pub(crate) use linux::{print_pages, temp_prefix};
 #[cfg(windows)]
 pub(crate) use crate::print_win::print_pages;
 

@@ -179,6 +179,9 @@ pub(crate) struct NetworkFolders {
     /// The folders of a share seen in this run, shown at once when entered again by their address
     /// (`share_seen`).
     pub(crate) seen: crate::share_seen::Seen,
+    /// The question about a server's key or certificate came as the user moved inside the server
+    /// open, or after F5 there: no goes back to the home folder (`App::trust_refused`).
+    pub(crate) trust_home: bool,
 }
 
 impl NetworkFolders {
@@ -423,10 +426,10 @@ impl App {
         let failed: Vec<usize> = self.thumbs.iter().filter(|(_, r)| r.is_err()).map(|(i, _)| *i).collect();
         for i in &failed {
             self.thumbs.remove(i);
-            self.generated.remove(i);
+            self.thumb_state.generated.remove(i);
         }
         self.full.retain(|_, r| r.is_ok());
-        self.thumb_queue_key = None;
+        self.thumb_state.thumb_queue_key = None;
         log!("network folder {:?} reached again: {} thumbnails failed asked again", self.dir, failed.len());
     }
 
@@ -466,12 +469,12 @@ impl App {
     /// without a message (Piero, 9/12).
     pub(crate) fn notice_gone(&mut self, ctx: &egui::Context) {
         // The note goes away by itself a while after the message is closed.
-        if let Some(until) = self.note_until {
+        if let Some(until) = self.status.note_until {
             let now = ctx.input(|i| i.time);
             if self.notice.is_some() {
-                self.note_until = Some(now + NOTE_SECS);
+                self.status.note_until = Some(now + NOTE_SECS);
             } else if now >= until {
-                (self.status_note, self.note_until) = (None, None);
+                (self.status.status_note, self.status.note_until) = (None, None);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
             }
@@ -509,8 +512,8 @@ impl App {
     /// while, and in a message to close.
     pub(crate) fn tell_removed(&mut self, ctx: &egui::Context, path: &str) {
         let (line, text) = removed_texts(&self.i18n, path);
-        self.status_note = Some(line);
-        self.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);
+        self.status.status_note = Some(line);
+        self.status.note_until = Some(ctx.input(|i| i.time) + NOTE_SECS);
         self.tell("file-removed-title", text);
     }
 
@@ -1129,7 +1132,7 @@ mod tests {
         crate::source::mark_gone(h.app.files()[0].path.clone());
         h.until(read_again, "the folder read again");
         assert_eq!((h.app.files().len(), h.app.viewing), (2, Some(0)), "the grid or the viewer changed");
-        assert!(h.app.notice.is_none() && h.app.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+        assert!(h.app.notice.is_none() && h.app.status.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
         std::fs::rename(&away, &dir).unwrap();
     }
 
@@ -1149,7 +1152,7 @@ mod tests {
         crate::source::mark_gone(h.app.files()[0].path.clone());
         h.until(read_again, "the folder read again");
         assert_eq!((h.app.files().len(), h.app.viewing), (1, Some(0)), "the file gone still in the grid, or the viewer closed");
-        assert!(h.app.notice.is_none() && h.app.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+        assert!(h.app.notice.is_none() && h.app.status.status_note.is_none(), "a message: {:?}", h.app.notice.as_ref().map(|n| &n.text));
     }
 
     /// The turn of the timed reading come, keeping what it knows (`due` starts it anew).

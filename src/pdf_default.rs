@@ -154,6 +154,8 @@ impl Places {
 
     /// The desktop file `id`: the first with that name, whose `-` may stand for folders.
     fn entry(&self, id: &str) -> Option<Entry> {
+        #[cfg(test)]
+        tests::LOOKS.with(|n| n.set(n.get() + 1));
         let in_folders = id.match_indices('-').map(|(i, _)| format!("{}/{}", id[..i].replace('-', "/"), &id[i + 1..]));
         let names: Vec<String> = std::iter::once(id.to_string()).chain(in_folders).collect();
         let text = self.apps.iter().flat_map(|dir| names.iter().map(move |n| dir.join(n))).find_map(|p| std::fs::read_to_string(p).ok())?;
@@ -198,26 +200,63 @@ impl Places {
     /// The desktop file that starts this copy with a file, if the menu has one: of an AppImage any
     /// that starts that AppImage, otherwise the one of the package (`test_copy::NAME`).
     fn starts(&self, running: &Running) -> Option<String> {
-        let starts = |id: &str| {
-            let Some(e) = self.entry(id) else { return false };
-            let (Some(program), true) = e.command() else { return false };
-            let Some(program) = self.program(&program) else { return false };
-            let mine = match &running.appimage {
-                Some(file) => program == *file,
-                // The red copy is started by the script next to it.
-                None => program == running.exe || cfg!(feature = "test-copy") && program.file_name().is_some_and(|n| n == "avvia.sh") && program.parent() == running.exe.parent(),
-            };
-            mine && !e.hidden && !e.no_display
-        };
         let own = format!("{}.desktop", crate::test_copy::NAME);
         if running.appimage.is_none() {
-            return Some(own).filter(|id| starts(id));
+            return Some(own).filter(|id| self.starts_with(running, id));
         }
         let mut ids: Vec<String> = self.apps.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|n| n.ends_with(".desktop")).collect();
         ids.sort();
-        ids.into_iter().find(|id| starts(id))
+        ids.into_iter().find(|id| self.starts_with(running, id))
+    }
+
+    /// Whether the desktop file `id` starts this copy with a file, in the menu.
+    fn starts_with(&self, running: &Running, id: &str) -> bool {
+        let Some(e) = self.entry(id) else { return false };
+        let (Some(program), true) = e.command() else { return false };
+        let Some(program) = self.program(&program) else { return false };
+        let mine = match &running.appimage {
+            Some(file) => program == *file,
+            // The red copy is started by the script next to it.
+            None => program == running.exe || cfg!(feature = "test-copy") && program.file_name().is_some_and(|n| n == "avvia.sh") && program.parent() == running.exe.parent(),
+        };
+        mine && !e.hidden && !e.no_display
+    }
+
+    /// The folders of the menu, each with when it last changed.
+    fn folders_now(&self) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+        self.apps.iter().map(|d| (d.clone(), std::fs::metadata(d).and_then(|m| m.modified()).ok())).collect()
+    }
+
+    /// `starts`, but for an AppImage the desktop files of the menu are not read again while its
+    /// folders stay as they were (audit 15/12 P.2): `Options > PDF` asks every 2 seconds.
+    /// The one found is looked at again alone, as for the other copies; none found stays none.
+    fn starts_kept(&self, running: &Running, found: &mut Option<Found>) -> Option<String> {
+        let Some(appimage) = &running.appimage else { return self.starts(running) };
+        // Before the files: a change while they are read is seen at the next look.
+        let folders = self.folders_now();
+        if let Some(f) = found.as_ref().filter(|f| f.appimage == *appimage && f.folders == folders) {
+            match &f.id {
+                None => return None,
+                Some(id) if self.starts_with(running, id) => return Some(id.clone()),
+                Some(_) => {}
+            }
+        }
+        let id = self.starts(running);
+        *found = Some(Found { appimage: appimage.clone(), folders, id: id.clone() });
+        id
     }
 }
+
+/// What `Places::starts` found for an AppImage, with the folders of the menu as they were then.
+#[derive(Debug)]
+struct Found {
+    appimage: PathBuf,
+    folders: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    id: Option<String>,
+}
+
+/// `Found` for `here`, until `forget`.
+static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
 
 /// The lines of a list, each with whether it is the one of PDF documents in `group` and, there,
 /// where its value starts.
@@ -408,11 +447,9 @@ pub(crate) fn here() -> Option<Here> {
         return Some(Here { id: format!("{}.desktop", id.to_string_lossy()), places: Places::of(var, true).filter(|_| allowed)? });
     }
     let places = Places::of(var, false)?;
-    let exe = std::env::current_exe().ok()?;
-    // Updated under the program that runs (dnf), Linux says so after its name.
-    let exe = exe.to_str().and_then(|e| e.strip_suffix(" (deleted)")).map_or(exe.clone(), PathBuf::from);
+    let exe = crate::new_window::this_program().ok()?;
     let appimage = crate::update::appimage().and_then(|p| p.canonicalize().ok());
-    let id = places.starts(&Running { exe, appimage })?;
+    let id = places.starts_kept(&Running { exe, appimage }, &mut FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner))?;
     Some(Here { id, places })
 }
 
@@ -437,6 +474,7 @@ static LOOKED: std::sync::Mutex<Option<(std::time::Instant, Option<bool>)>> = st
 /// Looks at the system again at the next `shown`.
 pub(crate) fn forget() {
     *LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The box of Options > PDF: ticked or not as the system has it now, `None` without a box.

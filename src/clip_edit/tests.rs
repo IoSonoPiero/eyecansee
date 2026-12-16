@@ -245,7 +245,7 @@ fn esc_closes_the_box_then_the_filter_then_the_copy() {
     // The third Esc in the grid.
     h.key(Key::Escape);
     assert!(h.app.clip.is_none(), "Esc in the grid did not take the copy out");
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
 }
 
 /// Esc in the viewer never touches the copy: also when it leaves full screen and is held down,
@@ -308,7 +308,7 @@ fn edit_menu_entries() {
     run(&mut h, Act::TakeOutAll);
     assert!(h.app.clip.is_none());
     assert!(h.copied.is_none(), "taking everything out wrote the clipboard");
-    assert_eq!(h.app.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
+    assert_eq!(h.app.status.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
 }
 
 /// Point 6: a paste that finds something else on the clipboard (copied in another program): the

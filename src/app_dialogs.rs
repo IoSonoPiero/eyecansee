@@ -238,6 +238,7 @@ impl App {
                 }
                 crate::host_question::forget_all();
                 self.host_ask = false;
+                self.network_folders.trust_home = false;
                 // The same connection again, with the password it was opened with: the address
                 // never holds it, and the login went without it (audit 2.14).
                 if self.dir.is_empty()
@@ -248,9 +249,10 @@ impl App {
                 self.refresh();
             }
             Some(false) => {
-                self.host_question = None;
+                let question = self.host_question.take();
                 crate::host_question::forget_all();
                 self.host_ask = false;
+                self.trust_refused(ctx, question);
             }
             None => {}
         }

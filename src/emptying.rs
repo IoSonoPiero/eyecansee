@@ -44,7 +44,7 @@ impl App {
         let here = d.left > 0 && d.emptying.trash.as_ref().is_some_and(|t| self.dir.starts_with(t.as_str()));
         // The queue made again once it is over; a new generation has an empty one already.
         if here
-            && self.thumb_queue_key.take().is_some()
+            && self.thumb_state.thumb_queue_key.take().is_some()
             && let (Some(loader), Some(Ok(l))) = (&self.loader, self.listings.get(&self.dir))
         {
             loader.set_thumb_queue(self.generation, Vec::new(), || l.files.clone());

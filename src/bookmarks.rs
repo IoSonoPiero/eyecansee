@@ -284,8 +284,8 @@ impl App {
         if add(&mut self.settings.bookmarks, &name, &address) {
             log!("bookmark added: {address:?}");
             self.settings.save();
-            self.status_note = Some(self.i18n.t_args("bm-added", &[("name", &name)]));
-            self.note_until = Some(ctx.input(|i| i.time) + 6.0);
+            self.status.status_note = Some(self.i18n.t_args("bm-added", &[("name", &name)]));
+            self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
         }
     }
 
@@ -306,8 +306,8 @@ impl App {
         let gone = self.settings.bookmarks.remove(i);
         log!("bookmark removed: {:?}", gone.address);
         self.settings.save();
-        self.status_note = Some(self.i18n.t_args("bm-removed", &[("name", gone.label())]));
-        self.note_until = Some(ctx.input(|i| i.time) + 6.0);
+        self.status.status_note = Some(self.i18n.t_args("bm-removed", &[("name", gone.label())]));
+        self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
     }
 
     /// Bookmarks > Configure…: rename, move up and down, remove. Saved when the window closes

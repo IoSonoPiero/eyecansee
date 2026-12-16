@@ -16,6 +16,21 @@ use crate::video_read::{SLOW, preview, slow_video, video_still};
 use crate::view_memory::NotRead;
 use crate::{decode, thumbcache};
 
+/// The thumbnails of the grid kept, done, asked and queued, and their details: part of `App`
+/// (moved out of `main.rs` on 2026-12-15, audit A.3).
+#[derive(Default)]
+pub(crate) struct ThumbState {
+    /// The window of `App::thumbs` kept in memory around the visible rows.
+    pub(crate) thumb_keep: std::ops::Range<usize>,
+    /// Thumbnails already done (on disk), not to be queued again for background generation.
+    pub(crate) generated: HashSet<usize>,
+    /// The details under the thumbnails (#139) that came, by path, and those asked meanwhile.
+    pub(crate) thumb_infos: HashMap<crate::thumb_details::Version, crate::thumb_details::Info>,
+    pub(crate) info_asked: HashSet<crate::thumb_details::Version>,
+    /// Last queue sent to the loader: (visible images, selected, generation).
+    pub(crate) thumb_queue_key: Option<(std::ops::Range<usize>, Option<usize>, u64)>,
+}
+
 #[derive(Default)]
 pub(crate) struct ThumbQueue {
     pub(crate) generation: u64,

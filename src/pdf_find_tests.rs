@@ -336,3 +336,41 @@ fn the_list_fills_from_the_top() {
     g.chars_read(80, Some(&t));
     assert_eq!(g.list_ready(), 2);
 }
+
+/// P.1 (audit 15/12): the results kept have a ceiling on the whole document (`MAX_FOUND`, here
+/// smaller), not only on a page: a PDF made on purpose, thousands of pages of the same letter, no
+/// longer fills the memory. Past it the search stops with the results up to there, in the order of
+/// the document (those of the block past it cut where the ceiling is), says so, and is not asked
+/// again; the result shown stays the same. Reaching the ceiling just so does not stop it.
+#[test]
+fn the_results_kept_have_a_ceiling_on_the_whole_document() {
+    // From page 90 of 100, ten results a page, at most 250: pages 90 to 99, then round from the
+    // first page, a block of 400 results of which 150 are kept (pages 0 to 14).
+    let mut f = Find { most: Some(250), ..Find::default() };
+    f.open_on("a.pdf", 100);
+    f.typed("x", 90);
+    let asked = run(&mut f, 100, 100, |_| 10);
+    assert_eq!(asked, [(90, 10), (0, 40)], "asked again once stopped");
+    let kept = found(&f);
+    assert_eq!(kept.len(), 250);
+    assert_eq!((kept[0], kept[149], kept[150], kept[249]), ((0, 0), (14, 9), (90, 0), (99, 9)), "not the first ones of the document");
+    assert_eq!(f.said(), Said::TooMany { n: 151, total: 250 }, "page 91's first result still shown");
+    assert!(!f.searching());
+    f.step(1);
+    assert_eq!(f.said(), Said::TooMany { n: 152, total: 250 }, "its results still gone to");
+
+    // 400 results in the first block of a search from the first page, at most 400: not stopped
+    // there; the next block, past the ceiling, stops it.
+    let mut f = Find { most: Some(400), ..Find::default() };
+    f.open_on("a.pdf", 100);
+    f.typed("x", 0);
+    let asked = run(&mut f, 100, 100, |_| 10);
+    assert_eq!(asked, [(0, 40), (40, 40)]);
+    assert_eq!((found(&f).len(), f.said()), (400, Said::TooMany { n: 1, total: 400 }));
+    // Past the ceiling on pages without results: done as always.
+    let mut f = Find { most: Some(400), ..Find::default() };
+    f.open_on("a.pdf", 100);
+    f.typed("x", 0);
+    run(&mut f, 100, 100, |p| if p < 40 { 10 } else { 0 });
+    assert_eq!(f.said(), Said::Count { n: 1, total: 400, searching: false });
+}

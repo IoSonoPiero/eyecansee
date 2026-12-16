@@ -57,6 +57,7 @@ async fn read_up_to(r: &mut (impl AsyncRead + Unpin), limit: u64) -> Result<Vec<
         if n == 0 {
             break;
         }
+        crate::place_watch::arrived(n as u64);
         data.extend_from_slice(&buf[..n]);
     }
     Ok(data)
@@ -381,14 +382,16 @@ impl Server {
     }
 
     /// The text of a listing of `dir`: `cmd` is MLSD or LIST. Past `LISTING_MAX` the reading
-    /// stops, and the connection, left in the middle of the transfer, is not used again.
+    /// stops, and the connection, left in the middle of the transfer, is not used again. As a
+    /// transfer, each step within `WAIT`, not the whole: a long listing that goes on arriving is
+    /// waited for (audit 15/12 T.1).
     async fn listing(&self, s: &mut Stream, cmd: &str, dir: &str) -> Result<String, FtpError> {
-        let mut d = self.data(s, format!("{cmd} {}", abs(dir)), 0).await?;
+        let mut d = waited(self.data(s, format!("{cmd} {}", abs(dir)), 0)).await?;
         let bytes = read_up_to(&mut d, LISTING_MAX + 1).await?;
         if bytes.len() as u64 > LISTING_MAX {
             return Err(FtpError::ConnectionError(std::io::Error::new(std::io::ErrorKind::FileTooLarge, "listing larger than 64 MiB")));
         }
-        close_data(s, d, false).await?;
+        waited(close_data(s, d, false)).await?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
@@ -410,7 +413,7 @@ impl Server {
 
     /// `entries`; `folders`: a folder of MLSD may be a link (`entries_below`).
     async fn entries_for(&self, dir: &str, folders: bool) -> Result<Vec<Item>, Error> {
-        let (text, mlsd) = with!(self, dir, |c| async {
+        let (text, mlsd) = with!(self, dir, transfer |c| async {
             match self.listing(&mut c.s, "MLSD", dir).await {
                 Ok(text) => Ok((text, true)),
                 Err(FtpError::UnexpectedResponse(r)) if matches!(r.status, Status::NotImplemented | Status::BadCommand | Status::BadArguments) => {
@@ -422,7 +425,7 @@ impl Server {
         .await)?;
         let mut items = listing::items(&text, mlsd);
         if mlsd && listing::may_hide_links(&items, folders) {
-            match with!(self, dir, |c| self.listing(&mut c.s, "LIST", dir).await) {
+            match with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await) {
                 Ok(list) => listing::mark_links(&mut items, &list, folders),
                 Err(e) => {
                     log!("ftp: LIST of {dir:?} for the links failed: {e:?}");
@@ -772,6 +775,7 @@ pub(crate) mod tests {
     pub(crate) mod fake;
     mod move_told;
     mod pool;
+    mod slow;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
     /// said in the user's language, with the server's name, as one that does not answer the

@@ -38,6 +38,6 @@ To paste a copied image onto an image you are already editing, use **Ctrl + V** 
 
 The new image has no file yet. In the editor its main button is **Save as…** (also **Ctrl + S**): it opens [Save as](save-as.md), where you choose the name, the format and the folder. It always proposes a PNG with the name the editor gives the image (`New image.png`, or `Pasted image.png` from the clipboard), even after a Save as… in another format; closing it without saving goes back to the editor with the drawing. **Overwrite the original…** is off.
 
-If you close the editor without drawing anything, nothing is asked and nothing is saved. With a drawing, closing asks first: **Save…** and **Save as…** both open the Save as page, **Don't save** loses the drawing, **Cancel** goes back to it.
+If you close the editor without drawing anything, nothing is asked and nothing is saved. With a drawing, closing asks first: **Save** and **Save as…** both open the Save as page, **Don't save** loses the drawing, **Cancel** goes back to it.
 
 Everything else works as for any image: see [Editing an image](editor.md).
