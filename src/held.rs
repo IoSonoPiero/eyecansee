@@ -71,6 +71,14 @@ impl App {
         let original = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
         // Of the same size as the original turned: the same picture, seen as closely.
         let held = preview.map(|tex| Held { path: path.to_string(), keep_zoom: self.as_shown(&tex), tex, turn: Turn::default() });
+        // The same picture: until the new file is read, its own size is the original's, turned.
+        // The zoom's percentages count it; without it a photo larger than a texture had a lower
+        // largest zoom, and came down to it for good (D11 of 16/12).
+        if held.as_ref().is_some_and(|h| h.keep_zoom)
+            && let Some(&[w, h]) = original.as_ref().and_then(|o| self.own_sizes.get(o))
+        {
+            self.own_sizes.insert(path.to_string(), if self.turn.sideways() { [h, w] } else { [w, h] });
+        }
         self.select_after = Some(path.to_string());
         self.select_saved();
         match original.filter(|o| self.viewed(o)) {
