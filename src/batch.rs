@@ -451,9 +451,11 @@ enum CameraPreview {
 }
 
 /// The camera's own preview (a dashcam's `moov/udta/thmb`, `mp4::copy_preview`) goes into a
-/// video converted with `v`: only MP4 and MOV can hold it.
-fn keeps_camera_preview(v: &crate::ffmpeg::Video) -> bool {
-    matches!(crate::ffmpeg::CONTAINERS[v.container].muxer, "mp4" | "mov")
+/// video converted with `v` and turned by `turn`: only MP4 and MOV can hold it. Left out, as
+/// before, with Keep the metadata off, and when the video is turned or flipped, which the
+/// preview would not be (TD1, decided on 16/12).
+fn keeps_camera_preview(v: &crate::ffmpeg::Video, turn: Turn) -> bool {
+    matches!(crate::ffmpeg::CONTAINERS[v.container].muxer, "mp4" | "mov") && v.meta && turn.is_none()
 }
 
 /// FFmpeg's work on one video of `video`, once it is a local file: on the card where the
@@ -464,7 +466,7 @@ fn keeps_camera_preview(v: &crate::ffmpeg::Video) -> bool {
 /// video is converted as before.
 #[allow(clippy::too_many_arguments)]
 async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: &[(String, String)], put: crate::audio_job::PutPreview) -> Result<CameraPreview, String> {
-    let preview = keeps_camera_preview(v) && {
+    let preview = keeps_camera_preview(v, job.turn) && {
         let file = input.file.clone();
         tokio::task::spawn_blocking(move || crate::mp4::has_camera_preview(&file)).await.unwrap_or(false)
     };
@@ -895,6 +897,28 @@ mod tests {
             let boxes = top_boxes(&file);
             assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{new}: {boxes:?}");
             assert_eq!(camera_preview_of(&file), None, "{new}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// TD1, decided on 16/12: with **Keep the metadata** off, or with the video turned or flipped
+    /// on the way (the camera's preview would stay upright), the video is converted as before,
+    /// without the camera's preview.
+    #[cfg(unix)]
+    #[test]
+    fn camera_preview_left_out_as_before() {
+        use crate::mp4::tests::camera_preview_of;
+        let Some((dir, op, probe)) = ffmpeg_folder("preview-out") else { return };
+        clip(&dir, "cam.mp4", Some(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]));
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let no_meta = crate::ffmpeg::Video { meta: false, ..v.clone() };
+        let turned = Turn::default().then(crate::transform::Op::Cw);
+        for (new, v, turn) in [("a.mp4", no_meta, Turn::default()), ("b.mp4", v, turned)] {
+            let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", new), (&v, turn), crate::mp4::copy_preview);
+            let (input, file) = (dir.join("cam.mp4"), dir.join("out").join(new));
+            let before = crate::ffmpeg::args(&v, Size::Same, false, turn, false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            assert_eq!((preview, camera_preview_of(&file)), (CameraPreview::None, None), "{new}");
+            assert_eq!(ran, before, "{new}: not as before");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
