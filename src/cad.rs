@@ -127,6 +127,9 @@ pub struct Drawing {
     pub(crate) centres: Vec<(P, u32)>,
     /// Pictures drawn as their frame only: too many to draw (`cad_image::Pictures`, audit M.5).
     pub pictures_left_out: bool,
+    /// Its pictures charged among those of the drawings the viewer holds (`view_memory::Drawings`,
+    /// M15.1B), given back when the drawing is let go; `None` outside the viewer.
+    pub(crate) memory: Option<std::sync::Arc<crate::view_memory::Charge>>,
 }
 
 pub fn read(bytes: &[u8], name: &str) -> Result<Drawing, String> {
