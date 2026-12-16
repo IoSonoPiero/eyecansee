@@ -615,7 +615,7 @@ impl Loader {
                     match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
                         Ok(bytes) => tokio::task::spawn_blocking(move || {
                             if crate::cad::is_cad(&path) {
-                                let drawing = Arc::new(crate::cad::read_with(&bytes, &path, &sibling)?);
+                                let drawing = viewer_drawing(&bytes, &path, &sibling, wanted)?;
                                 let image = decode::cad_render(&drawing, decode::CAD_SIDE, None)?;
                                 let _ = tx.send(Msg::Drawing { generation, index, drawing });
                                 ctx.request_repaint();
@@ -660,6 +660,12 @@ impl Loader {
             ctx.request_repaint();
         });
     }
+}
+
+/// A drawing read for the viewer (`Loader::load_full`), with the pictures next to it, `wanted`
+/// shown or prepared in advance as a neighbour.
+fn viewer_drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, _wanted: crate::view_memory::Wanted) -> Result<Arc<crate::cad::Drawing>, String> {
+    Ok(Arc::new(crate::cad::read_with(bytes, path, sibling)?))
 }
 
 /// The frames or pages of an animated or multi-page image, read apart: the first picture is
