@@ -39,8 +39,22 @@ pub(crate) struct ShareWatch {
 }
 
 /// The folders of shares whose watcher is still waiting for them (`ShareWatch::start`): asked
-/// again meanwhile, no second thread waits on the same share.
-static SHARE_WAITING: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+/// again meanwhile, no second thread waits on the same share; the one that asked last waits here,
+/// and its watcher starts once the share answered the one waiting (check of 16/12, D19: the folder
+/// entered again stayed without a watcher until F5 or another folder).
+static SHARE_WAITING: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, Option<Asked>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Who asked for a watcher of a share: where its events go, and what tells the watcher's thread to
+/// let it go, once dropped (`ShareWatch::keep`).
+struct Asked {
+    tx: Sender<Msg>,
+    ctx: egui::Context,
+    kept: std::sync::mpsc::Receiver<()>,
+}
+
+fn share_waiting() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<std::path::PathBuf, Option<Asked>>> {
+    SHARE_WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 impl ShareWatch {
     pub(crate) fn new(tx: Sender<Msg>, ctx: egui::Context) -> Self {
@@ -60,33 +74,53 @@ impl ShareWatch {
     }
 
     fn start(&mut self, path: std::path::PathBuf) {
-        use notify::Watcher;
-        if !SHARE_WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path.clone()) {
-            log!("watch {path:?}: still waiting for the share");
-            return;
-        }
         let (keep, kept) = std::sync::mpsc::channel::<()>();
         self.keep = Some((path.clone(), keep));
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
-            let watcher = folder_watcher(tx, ctx).and_then(|mut w| match w.watch(&path, notify::RecursiveMode::NonRecursive) {
-                Ok(()) => Some(w),
-                Err(e) => {
-                    log!("watch {path:?}: ERROR {e}");
-                    None
-                }
-            });
-            SHARE_WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&path);
-            // Until `stop` (or the app's end): then the watcher goes, which waits for nothing.
-            let _ = kept.recv();
-            drop(watcher);
-        });
+        let asked = Asked { tx: self.tx.clone(), ctx: self.ctx.clone(), kept };
+        let mut waiting = share_waiting();
+        if let Some(next) = waiting.get_mut(&path) {
+            log!("watch {path:?}: still waiting for the share, watched once it answers");
+            *next = Some(asked);
+            return;
+        }
+        waiting.insert(path.clone(), None);
+        drop(waiting);
+        std::thread::spawn(move || watch_share(path, asked));
     }
 
     /// Whether a folder of a share is being watched (or its watcher still waits for it).
     #[cfg(test)]
     pub(crate) fn on(&self) -> bool {
         self.keep.is_some()
+    }
+}
+
+/// The thread of `ShareWatch::start`: watches `path` for `asked` until it lets it go.
+fn watch_share(path: std::path::PathBuf, asked: Asked) {
+    use notify::Watcher;
+    let watcher = folder_watcher(asked.tx, asked.ctx).and_then(|mut w| match w.watch(&path, notify::RecursiveMode::NonRecursive) {
+        Ok(()) => Some(w),
+        Err(e) => {
+            log!("watch {path:?}: ERROR {e}");
+            None
+        }
+    });
+    share_answered(path);
+    // Until `stop` (or the app's end): then the watcher goes, which waits for nothing.
+    let _ = asked.kept.recv();
+    drop(watcher);
+}
+
+/// The watcher of `path` no longer waits for the share (it watches, or failed): a window that
+/// asked for it again meanwhile, and still has it open, gets a watcher of its own now.
+fn share_answered(path: std::path::PathBuf) {
+    let mut waiting = share_waiting();
+    let next = waiting.remove(&path).flatten().filter(|next| next.kept.try_recv() != Err(std::sync::mpsc::TryRecvError::Disconnected));
+    if let Some(next) = next {
+        log!("watch {path:?}: the share answered, watched for the window that came back");
+        waiting.insert(path.clone(), None);
+        drop(waiting);
+        std::thread::spawn(move || watch_share(path, next));
     }
 }
 
@@ -614,6 +648,37 @@ fn removed_texts(i18n: &crate::i18n::I18n, path: &str) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
+
+    /// D19 (16/12): a folder of a share left and entered again while its first watcher still
+    /// waited for the share had no watcher once the share answered, until F5 or another folder.
+    /// A folder of this computer stands for the share; the test plays the first watcher, still
+    /// waiting, then the share answering it.
+    #[test]
+    fn a_share_entered_again_while_its_watcher_waits_is_watched_once_it_answers() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-share-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        // The first watcher of the folder, waiting for the share.
+        super::share_waiting().insert(dir.clone(), None);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut watch = super::ShareWatch::new(tx, eframe::egui::Context::default());
+        // Entered again (left before: the first watcher's window let it go).
+        watch.only(Some(dir.clone()));
+        assert!(watch.on());
+        // The share answers the first watcher.
+        super::share_answered(dir.clone());
+        // The new watcher no longer waits once it watches.
+        let since = Instant::now();
+        while super::share_waiting().contains_key(&dir) && since.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::write(dir.join("new.png"), b"made up for the test").unwrap();
+        let changed = rx.recv_timeout(Duration::from_secs(10));
+        watch.only(None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(changed, Ok(crate::loader::Msg::Changed)), "no watcher once the share answered");
+    }
 
     /// The file gone from a phone: its name in bold in the message, as it is in the status bar.
     #[test]
