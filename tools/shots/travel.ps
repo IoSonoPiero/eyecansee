@@ -1,0 +1,53 @@
+%!PS
+% A made-up travel booklet for the screenshots of EyeCanSee: text drawn with real fonts (it can be
+% selected and searched), and four free photos (tools/shots/SOURCES.txt). All names are invented.
+/title { /Helvetica-Bold findfont 26 scalefont setfont 72 770 moveto show } def
+/subtitle { /Helvetica-Oblique findfont 13 scalefont setfont 72 748 moveto show } def
+/para { /Times-Roman findfont 12.5 scalefont setfont /y exch def { 72 y moveto show /y y 17 sub def } forall } def
+/photo { % file w h y -> draws the JPEG 451 wide at y
+  /py exch def /ph exch def /pw exch def /pf exch def
+  gsave 72 py translate 451 451 ph mul pw div scale
+  /DeviceRGB setcolorspace
+  << /ImageType 1 /Width pw /Height ph /BitsPerComponent 8 /Decode [0 1 0 1 0 1]
+     /ImageMatrix [pw 0 0 ph neg 0 ph] /DataSource pf (r) file /DCTDecode filter >> image
+  grestore } def
+/foot { /Helvetica findfont 9 scalefont setfont 72 40 moveto show } def
+
+(A winter week by the river) title
+(Travel notes of an invented trip, written for this example) subtitle
+(Quebec_City.jpg) 1400 521 540 photo
+[(The ferry terminal at dusk, on the first evening. The river was full of drifting ice,)
+ (and the boats crossed slowly between the floes, every half hour until late at night.)
+ () (Day 1. We arrived by train in the early afternoon and walked down to the old port.)
+ (The light changes fast in winter: by five o'clock the sky over the far bank had turned)
+ (from pale yellow to violet, and the lamps along the quay came on one by one.)
+ () (Day 2. A long walk on the upper town walls, then hot chocolate in a small cafe near)
+ (the square. In the evening, a concert of folk music in a church with a wooden roof.)] 500 para
+(Page 1 of 4  -  A made-up booklet: places, dates and people are invented) foot
+showpage
+
+(The ice on the river) title
+(Day 3) subtitle
+(Iceberg.jpg) 1400 1187 345 photo
+[(A night photograph lent by a friend, from a trip much further north. The blocks of ice)
+ (on our river were small beside this one, but they moved in the same quiet way.)
+ () (Tips for a winter walk by the water: warm boots with a good grip, a hat that covers)
+ (the ears, and a flask of something hot. The wind on the quay is colder than it looks.)] 305 para
+(Page 2 of 4) foot
+showpage
+
+(Mountains on the way back) title
+(Day 5) subtitle
+(Denali.jpg) 1400 968 425 photo
+[(A painted panorama seen in the station hall: the valleys, the glaciers and the roads,)
+ (drawn as if from a plane. We spent half an hour looking for the places we knew.)] 385 para
+(Page 3 of 4) foot
+showpage
+
+(A lake to remember) title
+(Day 7) subtitle
+(Lake_Sherburne.jpg) 1400 353 610 photo
+[(The last stop before home: a still lake between two ridges, with the mountains in the)
+ (water as in a mirror. We will come back in summer, when the path around it is open.)] 570 para
+(Page 4 of 4) foot
+showpage

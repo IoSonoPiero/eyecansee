@@ -5,7 +5,8 @@
 #
 # Where: a desktop session with the screen on and not locked (Wayland sends no frames to a window
 # not shown: the picture would come out empty); the window opens on the screen for each scene.
-# What it needs: unshare, jq, ffmpeg (stage.sh makes a video with chapters), and the test files of
+# What it needs: unshare, jq, ffmpeg (stage.sh makes a video with chapters), Ghostscript (`gs`: stage.sh
+# makes a PDF with text), and the test files of
 # the private notes (notes/test-files; another folder with EYECANSEE_SHOTS_FILES), of which it
 # copies only the freely licensed ones listed in
 # tools/shots/SOURCES.txt. notes/test-files is the developer's private collection: the public zips of
@@ -20,8 +21,9 @@
 # The site's pictures (site/img, docs/screenshots) have their scenes in tools/shots/site/, left out
 # when no scene is named: tools/shots.sh site/guide site/guide-search site/bookmarks
 # site/open-location site/servers, with EYECANSEE_SHOTS_TO=<folder> for the pictures (default
-# docs/help/img). site/grid, site/viewer, site/devices, site/video-convert and site/model-3d are those of the
-# README and of its pages in docs/ too (docs/screenshots/<name>.png, the first command below only); grid and viewer want a
+# docs/help/img). site/grid, site/viewer, site/devices, site/video-convert, site/model-3d and
+# site/cad-drawing are those of the README and of its pages in docs/ too, site/pdf only of the
+# metainfo (docs/screenshots/<name>.png, the first command below only); grid and viewer want a
 # real phone with the folder DCIM/EyeCanSee-demo (docs/screenshots/SOURCES.txt), devices the FTP
 # server below.
 # The tips at startup (src/tips.rs) have their own pictures, docs/tips/<name>.webp, from the scenes of
@@ -43,7 +45,7 @@
 #   magick <name>.png -strip -quality 82 -define webp:method=6 docs/screenshots/<name>.webp
 # (docs/screenshots/servers.png stays a PNG, as docs/servers.md shows it: the first command only.)
 #
-# The pdf scenes (pdf, tips/pdf) need the PDF engine, EYECANSEE_PDF_ENGINE=<its program>, outside
+# The pdf scenes (pdf, tips/pdf, site/pdf) need the PDF engine, EYECANSEE_PDF_ENGINE=<its program>, outside
 # /home (the namespace replaces it): for example a copy of the add-on's folder in /tmp. The others
 # without it, so that they show it as an add-on not downloaded yet.
 #

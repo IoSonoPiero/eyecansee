@@ -43,8 +43,14 @@ cad-drawing.png: Flat.dwg, a small flat plan drawn for EyeCanSee with ezdxf 1.4.
 walls, doors, windows, furniture, dimensions and texts; linear dimensions) and saved as DWG by
 EyeCanSee's Export drawing: free to use for any purpose.
 
-Both taken in a home folder made for the screenshots (/home/demo), 1200 x 800, dark theme;
-model-3d.png by EyeCanSee itself (tools/shots/site/model-3d.txt), without the frame rate.
+pdf.png: Travel notes.pdf, a made-up travel booklet written for EyeCanSee in PostScript
+(tools/shots/travel.ps: text and names invented) with four of the photos below (Quebec City, Iceberg,
+Denali, Lake Sherburne), made into a PDF with Ghostscript: free to use for any purpose. In the viewer
+with the strip of the pages and a search in its text.
+
+All three taken in a home folder made for the screenshots (/home/demo), 1200 x 800, dark theme, by
+EyeCanSee itself: model-3d.png (tools/shots/site/model-3d.txt) without the frame rate,
+cad-drawing.png (tools/shots/site/cad-drawing.txt) and pdf.png (tools/shots/site/pdf.txt).
 
 editor.png: Wilderness.jpg (below) in the image editor, with a speech bubble, an ellipse, two
 numbered steps joined by a dashed line, a text and a stamp; 1200 x 800, dark theme, taken by
