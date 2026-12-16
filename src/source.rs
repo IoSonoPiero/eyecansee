@@ -16,6 +16,8 @@ mod local;
 mod paths;
 mod share_server;
 mod store;
+#[cfg(test)]
+pub(crate) use store::tests as store_tests;
 pub use listing::{File, Listing, natural};
 pub(crate) use local::{gone, local_path, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};

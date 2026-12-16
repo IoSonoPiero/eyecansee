@@ -796,6 +796,45 @@ pub(super) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Audit 16/12, D1: a link to `/dev/zero` or a FIFO named as a picture, listed with size 0,
+    /// gives its thumbnail and the viewer an error at once. Before, both read it whole:
+    /// `/dev/zero` until the memory ran out, the FIFO waiting for ever (its worker held). A time
+    /// limit on each, and the test run inside a memory limit when it fails.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_device_or_a_fifo_named_as_a_picture_gives_no_thumbnail() {
+        let dir = std::env::temp_dir().join(format!("thumb-not-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::source::store_tests::not_files(&dir);
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        fn limit<F: std::future::Future>(f: F) -> tokio::time::Timeout<F> {
+            tokio::time::timeout(std::time::Duration::from_secs(1), f)
+        }
+        // What went wrong, said after the runtime is let go: a panic inside it would wait for
+        // the read held by the FIFO.
+        let wrong = |what: String, ended: Option<bool>| match ended {
+            Some(true) => None,
+            Some(false) => Some(format!("{what}: read")),
+            None => Some(format!("{what}: still reading after 1 s")),
+        };
+        let wrongs = rt.block_on(async {
+            let mut wrongs = Vec::new();
+            for name in ["zero.jpg", "fifo.jpg"] {
+                let file = File { path: name.into(), size: 0, modified: String::new() };
+                let thumbnail = limit(read_picture(&op, &file, &Budget::new(2 << 30))).await;
+                wrongs.push(wrong(format!("{name}, thumbnail"), thumbnail.ok().map(|r| r.is_err())));
+                let viewer = limit(crate::view_memory::read(&op, name, Some(&file), crate::view_memory::Use::View, false)).await;
+                wrongs.push(wrong(format!("{name}, viewer"), viewer.ok().map(|r| r.is_err())));
+            }
+            wrongs.into_iter().flatten().collect::<Vec<_>>()
+        });
+        crate::source::store_tests::let_go(&dir.join("fifo.jpg"), rt);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrongs.is_empty(), "{wrongs:#?}");
+    }
+
     /// Audit 2.18: the thumbnail workers never hold more than 1 GiB of whole files at once (by the
     /// size listed); one larger than that is made alone. Small pictures listed as 400 MiB and 2 GiB
     /// files, so that nothing near that much is read: eight made at once.

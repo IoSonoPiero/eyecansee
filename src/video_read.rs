@@ -159,7 +159,7 @@ pub(crate) async fn video_meta(op: &Store, path: &str) -> Result<Option<crate::m
 pub(crate) async fn track_tags(op: &Store, path: &str) -> Vec<(String, String)> {
     let mut tags = Vec::new();
     let mut located = false;
-    if let Some(file) = op.local_file(path) {
+    if let Some(file) = op.local_to_read(path) {
         let found = tokio::task::spawn_blocking(move || {
             let info = crate::mpv::info(crate::mpv::Input::File(file.clone())).ok()?;
             let mut tags = Vec::new();
@@ -266,7 +266,7 @@ pub(crate) fn video_input_copied(rt: Handle, op: &Store, path: &str, size: u64) 
 }
 
 fn input(rt: Handle, op: &Store, path: &str, size: u64, play: bool) -> (crate::mpv::Input, Option<Arc<AtomicU64>>) {
-    match op.local_file(path) {
+    match op.local_to_read(path) {
         Some(file) => (crate::mpv::Input::File(file), None),
         None => {
             let mut reader = StoreReader::new(rt, op, path, size, whole_only(op));

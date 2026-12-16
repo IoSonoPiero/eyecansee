@@ -23,11 +23,12 @@ impl App {
         Choice { subtitles: self.remembered_subtitles(), audio: self.settings.audio_lang.clone(), app: self.i18n.code.to_string(), beside: self.subtitles_beside(path) }
     }
 
-    /// The subtitle files beside the video `path` on this computer, where mpv opens them.
+    /// The subtitle files beside the video `path` on this computer, where mpv opens them; not one
+    /// that is not a file (a FIFO would hold mpv: `Store::local_to_read`).
     fn subtitles_beside(&self, path: &str) -> Vec<(PathBuf, Beside)> {
         let Some(loader) = &self.loader else { return Vec::new() };
         let store = loader.store();
-        self.subtitle_files(path).into_iter().filter_map(|(p, b)| Some((store.local_file(&p)?, b))).collect()
+        self.subtitle_files(path).into_iter().filter_map(|(p, b)| Some((store.local_to_read(&p)?, b))).collect()
     }
 
     /// The subtitle files beside the video `path`, from its folder's listing (the files the grid

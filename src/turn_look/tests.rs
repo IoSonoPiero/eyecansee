@@ -148,16 +148,13 @@ fn question_after_the_limit() {
     }
     let mut h = chosen("turn-look-slow", &[("a.heic", HEIC), ("b.heic", &still(ImageFormat::Jpeg))]);
     let paths = h.app.grid_items(None);
-    // A pipe nobody writes into: a read that does not end, beside one that does.
-    let pipe = std::env::temp_dir().join(format!("turn-look-pipe-{}.heic", std::process::id()));
-    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-    let slow = pipe.to_string_lossy().trim_start_matches('/').to_string();
+    // A read that does not end, beside one that does (until 16/12 a FIFO, now not read: D1).
+    let slow = format!("{}-never.heic", paths[0].trim_end_matches(".heic"));
+    crate::source::store_tests::NEVER_READ.lock().unwrap().push(slow.clone());
     let (store, start) = (h.app.loader.as_ref().unwrap().store(), std::time::Instant::now());
     let known = h.app.rt.block_on(real_names(&store, vec![slow, paths[1].clone()], std::time::Duration::from_millis(300)));
     assert!(known.len() == 1 && known[0].0 == paths[1], "{known:?}");
     assert!(start.elapsed() < crate::test_wait::limit(5), "waited {:?}", start.elapsed());
-    drop(std::fs::File::options().write(true).open(&pipe).unwrap());
-    std::fs::remove_file(&pipe).unwrap();
     h.app.ask_batch_turn(&h.ctx.clone(), paths, Op::Cw);
     let number = h.app.turn_look.as_ref().unwrap().number;
     h.app.on_turn_looked(number, Vec::new());

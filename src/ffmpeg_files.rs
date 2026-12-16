@@ -44,9 +44,9 @@ impl Input {
         let name = source::name(path).to_string();
         // Download, ffmpeg and upload share the file's bar in equal parts.
         // ponytail: equal parts, not by time: a "copy" conversion jumps through its third.
-        let (remote_in, remote_out) = (op.local_file(path).is_none(), out.local_file(&format!("{dest}{name}")).is_none());
+        let (remote_in, remote_out) = (op.local_to_read(path).is_none(), out.local_file(&format!("{dest}{name}")).is_none());
         let phases = Phases { p: p.clone(), count: 1 + remote_in as u32 + remote_out as u32 };
-        let (file, copy) = match op.local_file(path) {
+        let (file, copy) = match op.local_to_read(path) {
             Some(file) => (file, false),
             None => {
                 let file = temp("in", &name).map_err(|e| failed(&name, e.to_string()))?;
