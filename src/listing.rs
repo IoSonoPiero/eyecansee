@@ -161,6 +161,10 @@ impl App {
             self.thumb_state.thumb_queue_key = None;
         }
         self.turn_steps.renamed(old, new);
+        // Its own size follows it too: the zoom's percentages count it (D11 of 16/12).
+        if let Some(size) = self.own_sizes.remove(old) {
+            self.own_sizes.insert(new.to_string(), size);
+        }
         if old.ends_with('/') {
             self.listings.retain(|k, _| !k.starts_with(old));
             if self.dir.starts_with(old) {

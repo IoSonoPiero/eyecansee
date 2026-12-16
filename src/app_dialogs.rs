@@ -435,8 +435,16 @@ fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let max_zoom_hint = t("opt-max-zoom-hint");
     ui.horizontal(|ui| {
         ui.label(t("opt-max-zoom")).on_hover_text(&max_zoom_hint);
-        ui.add(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix(t("unit-percent"))).on_hover_text(&max_zoom_hint);
+        ui.add(typed(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix(t("unit-percent")))).on_hover_text(&max_zoom_hint);
     });
+}
+
+/// A box of a number of the Options: what is typed counts on Enter or leaving the box (Tab, a
+/// click elsewhere), not at each figure (Esc leaves it as it was). Each figure counted at once:
+/// 2 and 20 on the way to 200 for the largest zoom came as 100%, the least, and brought the
+/// picture behind down to it; every figure was saved (D11 of 16/12). Dragging still counts at once.
+pub(crate) fn typed(field: egui::DragValue<'_>) -> egui::DragValue<'_> {
+    field.update_while_editing(false)
 }
 
 /// After saving (issue #95) and the main save button (issue #96).
@@ -491,7 +499,7 @@ fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mu
     ui.add_enabled_ui(s.thumb_maintenance, |ui| {
         ui.horizontal(|ui| {
             ui.label(t("opt-cache-limit"));
-            ui.add(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(format!(" {}", t("unit-mb"))));
+            ui.add(typed(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(format!(" {}", t("unit-mb")))));
         });
     });
     ui.add_space(6.0);
@@ -513,7 +521,7 @@ fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     ui.horizontal(|ui| {
         ui.label(i18n.t("opt-copies-space")).on_hover_text(&hint);
         let most = if s.copies_unit == Gb { 1_000 } else { 1_000_000 };
-        ui.add(egui::DragValue::new(&mut s.copies_space).range(0..=most)).on_hover_text(&hint);
+        ui.add(typed(egui::DragValue::new(&mut s.copies_space).range(0..=most))).on_hover_text(&hint);
         let was = s.copies_unit;
         egui::ComboBox::from_id_salt("copies-unit").width(60.0).selected_text(unit(was)).show_list(ui, |ui| {
             for u in [Mb, Gb] {
@@ -1122,6 +1130,117 @@ mod tests {
             assert!(h.ctx.memory(|m| m.focused()).is_some(), "Close not highlighted");
             h.key(key);
             assert!(h.app.update_note.is_none(), "{key:?} did not close the window");
+        }
+    }
+
+    /// D11 of 16/12: a photo at 800%, then 200 typed in Options > Viewer for the largest zoom
+    /// (2000%). Each figure was the largest at once: 2 and 20 came as 100% (the least), the photo
+    /// went down to 100% and stayed there. The largest changes only once Enter or leaving the box
+    /// says so: the photo comes down to 200%, and stays at 800% while the figures are typed.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_largest_zoom_changes_once_typed() {
+        if own_folder("app_dialogs::tests::the_largest_zoom_changes_once_typed") {
+            return;
+        }
+        let dir = folder("opt-max-zoom", &[]);
+        // Large enough that fitted is under 200%.
+        image::DynamicImage::new_rgb8(2000, 1500).save(dir.join("photo.png")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(0);
+        h.until(|a| a.zoom_of == Some(0) && a.full.contains_key(&0), "the photo shown");
+        h.app.zoom = Some(8.0);
+        h.frame(Vec::new());
+        assert_eq!((h.app.settings.max_zoom, h.app.zoom), (2000, Some(8.0)), "the photo not at 800%");
+        h.app.options = true;
+        h.app.options_tab = OptTab::Viewer;
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let label = h.app.i18n.t("opt-max-zoom");
+        let (at, field) = box_beside(&h, &label, true);
+        h.click(field);
+        assert!(h.ctx.memory(|m| m.focused()).is_some(), "the box is not being typed in");
+        // All selected on the click: the figures typed take the place of 2000.
+        for figure in ["2", "0", "0"] {
+            h.frame(vec![egui::Event::Text(figure.into())]);
+            h.frame(Vec::new());
+            assert_eq!((h.app.settings.max_zoom, h.app.zoom), (2000, Some(8.0)), "{figure} typed: the largest or the zoom changed before Enter");
+        }
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert_eq!((h.app.settings.max_zoom, h.app.zoom), (200, Some(2.0)), "after Enter");
+        // Leaving the box with a click elsewhere says so too.
+        h.click(field);
+        h.frame(vec![egui::Event::Text("150".into())]);
+        h.frame(Vec::new());
+        assert_eq!((h.app.settings.max_zoom, h.app.zoom), (200, Some(2.0)), "150 typed: changed before leaving the box");
+        h.click(at.center());
+        h.frame(Vec::new());
+        assert_eq!((h.app.settings.max_zoom, h.app.zoom), (150, Some(1.5)), "after a click on the label");
+    }
+
+    /// The label `text` painted in Options (`keep_painted`), and the middle of the box of a number
+    /// on its row: the first on its right (`right`), or the nearest on its left.
+    fn box_beside(h: &Harness, text: &str, right: bool) -> (egui::Rect, egui::Pos2) {
+        let at = h.painted.iter().find(|(t, _)| *t == text).map(|(_, r)| *r).unwrap_or_else(|| panic!("{text:?} not painted"));
+        let field = h.ctx.viewport(|v| {
+            let row = v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Middle).flat_map(|(_, w)| w.iter()).filter(|w| w.enabled && w.sense.is_focusable() && (w.rect.center().y - at.center().y).abs() < 4.0);
+            if right {
+                row.filter(|w| w.rect.min.x >= at.max.x).min_by(|a, b| a.rect.min.x.total_cmp(&b.rect.min.x)).map(|w| w.rect)
+            } else {
+                row.filter(|w| w.rect.max.x <= at.min.x).max_by(|a, b| a.rect.max.x.total_cmp(&b.rect.max.x)).map(|w| w.rect)
+            }
+        });
+        (at, field.unwrap_or_else(|| panic!("no box beside {text:?}")).center())
+    }
+
+    /// D11 of 16/12: every box of a number of the Options counts what is typed on Enter, not at
+    /// each figure. 500 typed for the cache limit (1024 MB) went 5 (16 MB, the least), 50 (16
+    /// again), then 500, each saved; the same with the space of the copies, the seconds of the
+    /// slideshow and the measures of a preset of Resize.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_numbers_of_the_options_change_once_typed() {
+        use crate::settings::Settings;
+        if own_folder("app_dialogs::tests::the_numbers_of_the_options_change_once_typed") {
+            return;
+        }
+        let mut h = options("opt-numbers");
+        h.app.settings.thumb_maintenance = true;
+        // A made-up preset: its one measure is the box beside the unit.
+        h.app.settings.resize_presets = Some(vec![crate::presets::Preset { name: "Made-up".into(), size: crate::batch::Size::Long(1920) }]);
+        h.keep_painted = true;
+        type Number = fn(&Settings) -> f64;
+        let preset: Number = |s| match s.resize_presets.as_deref() {
+            Some([p]) => match p.size {
+                crate::batch::Size::Long(n) => n as f64,
+                _ => -1.0,
+            },
+            _ => -1.0,
+        };
+        let boxes: [(OptTab, &str, bool, Number, f64, f64); 4] = [
+            (OptTab::Thumbnails, "opt-cache-limit", true, |s| s.thumb_cache_mb as f64, 1024.0, 500.0),
+            (OptTab::Thumbnails, "opt-copies-space", true, |s| s.copies_space as f64, h.app.settings.copies_space as f64, 500.0),
+            (OptTab::Slideshow, "opt-show-secs", true, |s| s.slideshow_secs as f64, h.app.settings.slideshow_secs as f64, 500.0),
+            (OptTab::Resize, "batch-px", false, preset, 1920.0, 500.0),
+        ];
+        for (tab, label, right, number, was, typed) in boxes {
+            assert_eq!(number(&h.app.settings), was, "{label}: not as at first");
+            h.app.options_tab = tab;
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            let (_, field) = box_beside(&h, &h.app.i18n.t(label), right);
+            h.click(field);
+            assert!(h.ctx.memory(|m| m.focused()).is_some(), "{label}: the box is not being typed in");
+            for figure in ["5", "0", "0"] {
+                h.frame(vec![egui::Event::Text(figure.into())]);
+                h.frame(Vec::new());
+                assert_eq!(number(&h.app.settings), was, "{label}: changed with {figure} typed, before Enter");
+            }
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert_eq!(number(&h.app.settings), typed, "{label}: after Enter");
         }
     }
 
