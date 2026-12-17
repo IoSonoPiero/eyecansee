@@ -181,16 +181,18 @@ impl App {
         let Some(w) = self.deleting.wait.take() else { return };
         let said = self.i18n.error(source::NETWORK_UNREACHED, &self.display(&w.folder));
         log!("delete in {:?}: no answer in {GIVE_UP:?}, given up waiting", w.folder);
-        self.keep_given(w);
+        let folder = self.display(&w.folder);
+        self.keep_given(w, folder);
         self.deleting.late.said = Some(said.clone());
         self.error = Some(said);
     }
 
     /// The deletion waited for given up (`give_up_deleting`, `drop_deletion_wait`): nothing under
-    /// way, its items kept with its place and its folder as named now.
-    fn keep_given(&mut self, w: DeletionWait) {
+    /// way, its items kept with its place and `folder`, its folder as the bar just named it out
+    /// of reach, so that its files not deleted are said with the same name (`not_deleted`; Piero,
+    /// 17/12: «nel secondo messaggio usa lo stesso nome leggibile del primo»).
+    fn keep_given(&mut self, w: DeletionWait, folder: String) {
         self.deleting.left = 0;
-        let folder = self.display(&w.folder);
         self.deleting.late.given.push(Given { base: self.base.clone(), folder, paths: w.paths });
     }
 
@@ -249,10 +251,12 @@ impl App {
 
     /// The place left (`go_home_lost`, `leave_source`): a deletion there no longer waited for,
     /// nothing more said of it now; its answer, late, taken as always (`came_late`), its files not
-    /// deleted said (`not_deleted`).
+    /// deleted said (`not_deleted`) with the place's name, as the bar said it out of reach
+    /// (`place_name_of`).
     pub(crate) fn drop_deletion_wait(&mut self) {
         if let Some(w) = self.deleting.wait.take() {
-            self.keep_given(w);
+            let folder = self.place_name_of(&w.folder);
+            self.keep_given(w, folder);
             self.deleting.late.said = None;
         }
     }
