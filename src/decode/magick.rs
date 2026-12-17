@@ -235,17 +235,8 @@ pub fn is_magick(name: &str) -> bool {
 /// the pixels are exported as RGB (`magick`), so a CMYK or grey profile would not describe them.
 #[cfg(feature = "magick")]
 pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
-    use magick_rust::MagickWand;
     let mut x = crate::meta_write::Extra::default();
-    // Without ImageMagick nothing: the picture itself is not read either (`MISSING`).
-    if magick_init().is_err() {
-        return x;
-    }
-    let wand = MagickWand::new();
-    // Read by its content: not without the policy (`MAGICK_POLICY`).
-    if !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) || wand.ping_image_blob(bytes).is_err() {
-        return x;
-    }
+    let Some(wand) = meta_ping(bytes) else { return x };
     let profile = |p: &str| wand.write_image_blob(p).ok().filter(|b| !b.is_empty());
     // ImageMagick keeps the EXIF with the "Exif\0\0" of a JPEG segment in front.
     x.exif = profile("exif").map(|e| e.strip_prefix(b"Exif\0\0").map(<[u8]>::to_vec).unwrap_or(e));
@@ -253,6 +244,21 @@ pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
     x.irb = profile("8bim").or_else(|| profile("iptc").map(|i| crate::meta_write::irb_of_iim(&i)));
     x.icc = profile("icc").filter(|p| crate::encode::profile_fits(p, false));
     x
+}
+
+/// The file's first picture pinged for its profiles (`magick_meta`): nothing without ImageMagick (the picture
+/// itself is not read either, `MISSING`), without the policy (it is read by its content,
+/// `MAGICK_POLICY`) or when ImageMagick cannot ping it.
+#[cfg(feature = "magick")]
+pub(super) fn meta_ping(bytes: &[u8]) -> Option<magick_rust::MagickWand> {
+    if magick_init().is_err() || !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    // Only the first picture, the one shown and saved, as `magick_read` reads it: a file of a
+    // few KB can hold thousands (R11N).
+    let mut wand = magick_rust::MagickWand::new();
+    wand.set_filename(FIRST).ok()?;
+    wand.ping_image_blob(bytes).is_ok().then_some(wand)
 }
 
 #[cfg(not(feature = "magick"))]
