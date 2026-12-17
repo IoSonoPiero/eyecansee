@@ -17,7 +17,7 @@ scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
 scoop install iosonopiero/eyecansee
 ```
 
-Update it with `scoop update eyecansee`.
+Update it with `scoop update eyecansee`: EyeCanSee recognises a copy installed by Scoop and leaves its updates to Scoop.
 
 With [Chocolatey](https://community.chocolatey.org/packages/eyecansee), from a terminal opened as administrator; the package runs the release's installer for all users, checked with its SHA-256:
 
@@ -69,7 +69,7 @@ On Linux it is tested on GNOME, Cinnamon (Linux Mint) and KDE Plasma 5 and 6. Ot
 
 ## Updates
 
-The Microsoft Store version is updated by the Store, on Fedora updates come from `dnf` (from `rpm-ostree` on Fedora Atomic, where the package is layered), and the Flatpak is updated by `flatpak update` or your software center. The Windows installer, the zip and the AppImage update themselves: at startup EyeCanSee checks the latest release on GitHub in the background, downloads the new version, checks its SHA-256 and its signature, and offers to install it with one click. Only files signed with the developer's [minisign](https://jedisct1.github.io/minisign/) key are installed; the key is not on GitHub, so whoever could upload files to a release could not ship an update. The check can be turned off in Options.
+The Microsoft Store version is updated by the Store, on Fedora updates come from `dnf` (from `rpm-ostree` on Fedora Atomic, where the package is layered), and the Flatpak is updated by `flatpak update` or your software center. The copy installed with Scoop is updated by `scoop update eyecansee`. The Windows installer, the zip and the AppImage update themselves: at startup EyeCanSee checks the latest release on GitHub in the background, downloads the new version, checks its SHA-256 and its signature, and offers to install it with one click. Only files signed with the developer's [minisign](https://jedisct1.github.io/minisign/) key are installed; the key is not on GitHub, so whoever could upload files to a release could not ship an update. The check can be turned off in Options.
 
 ## Checking the signatures
 
