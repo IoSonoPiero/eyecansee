@@ -49,6 +49,7 @@ impl App {
         }
         self.receive(ctx);
         self.poll_opening(ctx);
+        self.poll_drive_moved(ctx);
         self.give_up_waiting(ctx);
         self.watch_place(ctx);
         self.poll_bookmark_check(ctx);
@@ -311,6 +312,7 @@ impl App {
         self.phone_left_window(ctx);
         self.quit_phone_window(ctx);
         self.quit_convert_window(ctx);
+        self.quit_undo_window(ctx);
         self.export_window(ctx);
         self.rename_window(ctx);
         self.new_folder_window(ctx);

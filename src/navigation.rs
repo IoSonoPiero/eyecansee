@@ -138,6 +138,7 @@ impl App {
                 self.select_after = None;
                 self.listing_pending.clear();
                 self.relist_again.clear();
+                self.deleting.read_before.clear();
                 self.network_folders.loud.clear();
                 self.network_folders.waiting = None;
                 self.error = None;
@@ -162,15 +163,19 @@ impl App {
     /// new place with the same paths (audit 1.4, #197: a deletion asked on a server sent the
     /// computer's file of the same path to the trash). Save in another format stays on its image,
     /// in the place left, as from the editor; a conversion already started has its own place.
-    fn leave_source(&mut self) {
+    pub(crate) fn leave_source(&mut self) {
         log!("another place: closing the windows of {:?}", without_password(&self.base));
         self.stop_delete_check();
         self.delete_restore.delete_confirm = None;
         self.delete_restore.restore_conflict = None;
         self.delete_restore.restore_queue.clear();
         // Their ends, about the place left, are dropped (`Msg::At`, audit 27/11 F.9): nothing
-        // else would end them here, and Delete and Restore would wait for them.
+        // else would end them here, and Delete and Restore would wait for them. Those given up, and
+        // the one under way on a share, are kept to say their files not deleted (WIN2A, `share_wait`).
+        self.drop_deletion_wait();
+        let late = std::mem::take(&mut self.deleting.late);
         (self.deleting, self.delete_restore.restore_busy) = (Default::default(), false);
+        self.deleting.late = late;
         self.paste_ask = None;
         (self.batch_turn, self.turn_look) = (None, None);
         self.rename = None;
@@ -289,6 +294,7 @@ impl App {
             self.select_after = None;
         }
         self.dir = dir;
+        self.before_error = None;
         self.drop_images();
         self.selected = 0;
         self.cursor = false;

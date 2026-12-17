@@ -8,14 +8,13 @@ use std::sync::atomic::Ordering;
 use eframe::egui;
 
 use crate::address::{AddressForm, without_password};
-use crate::save_dialogs::{Notice, md};
-use crate::actions::Act;
-use crate::{App, RETRY_SECS, devices, encode, loader, source, transform, update, version};
+use crate::{App, RETRY_SECS, devices, source, update, version};
 use crate::loader::Msg;
 use crate::source::Listing;
 use crate::listing::Arrival;
 
 mod read;
+mod save;
 
 /// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
 /// once they are all told (`relist`, `App::relist_deleted`). On a share of the network, the
@@ -27,6 +26,8 @@ pub(crate) struct Deleting {
     pub(crate) emptying: crate::emptying::Emptying,
     pub(crate) wait: Option<crate::share_wait::DeletionWait>,
     pub(crate) late: crate::share_wait::Late,
+    /// Items deleted while a reading of their folder was on its way (`App::deleted_while_read`).
+    pub(crate) read_before: crate::listing::ReadBefore,
 }
 
 /// A deletion done goes into `deleted`, out of the listings with those after it (audit 1.8);
@@ -152,9 +153,10 @@ impl App {
 
     /// `msg`, out of its `Msg::At`; `None` when it is about paths of a source left meanwhile,
     /// where they are other items (audit 27/11 F.9).
-    fn of_this_source(&self, msg: Msg) -> Option<Msg> {
+    fn of_this_source(&mut self, msg: Msg) -> Option<Msg> {
         match msg {
-            Msg::At(base, _) if base != self.base => {
+            Msg::At(base, m) if base != self.base => {
+                self.answer_of_place_left(&base, &m);
                 log!("dropped, of a source left: {}", without_password(&base));
                 None
             }
@@ -241,6 +243,7 @@ impl App {
             Err(e) => log!("listing {dir:?} of {base:?}: ERROR {e:?}"),
         }
         self.listing_pending.remove(&dir);
+        let r = self.without_deleted(&dir, r);
         // The mark of this reading goes before another starts, which keeps its own: it went
         // after, and the next listing came in without the files followed (audit 1.3).
         self.relisting.remove(&dir);
@@ -340,6 +343,7 @@ impl App {
         }
         let items: Vec<(String, bool)> = done.iter().map(|(path, how)| (path.clone(), *how == source::Deletion::TrashFolder)).collect();
         let on_their_way = self.listing_pending.clone();
+        self.deleted_while_read(&items, &on_their_way);
         self.remove_items(&items);
         for (path, _) in done {
             log!("deleted {path:?}");
@@ -379,7 +383,8 @@ impl App {
                 // (`share_wait`) is not of the one under way.
                 let cancelled = crate::fault::cancelled(&detail);
                 let (mut emptying, under_way) = (None, self.deleting.left > 0);
-                if !self.came_late(&path, false) {
+                let late = self.came_late(&path, false);
+                if !late {
                     self.deleting.left = if cancelled { self.deleting.left.saturating_sub(1) } else { 0 };
                     self.deletion_answered();
                     emptying = self.deleting.emptying.trash.take_if(|_| under_way && !cancelled);
@@ -388,7 +393,7 @@ impl App {
                     }
                     self.relist_deleted();
                 }
-                if cancelled {
+                if cancelled || late && self.not_deleted_here(&path, &detail) {
                     return;
                 }
                 // A share of the network out of reach (on Windows "not found"): not the file gone.
@@ -570,121 +575,6 @@ impl App {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-    }
-
-    fn on_prepared(&mut self, path: String, turn: transform::Turn, r: Result<(Arc<Vec<u8>>, bool), source::Error>) {
-        self.saving.remove(&path);
-        self.preparing = None;
-        match r {
-            // Only for the image still open with the same turn: the confirmation is about it.
-            Ok((data, lossy)) if self.viewed(&path) && turn == self.turn => {
-                self.save_ready = Some((path, turn, data, lossy));
-            }
-            Ok(_) => {}
-            // Too large for the memory once decoded: asked (`view_memory::save_big_window`).
-            Err((crate::replace::TOO_LARGE, need)) if self.viewed(&path) && turn == self.turn => self.save_big = need.parse().ok().map(|need| (path, turn, need)),
-            Err((crate::replace::TOO_LARGE, _)) => self.after_save = None,
-            Err(e) => {
-                // Not under the name of a video, whose Save as… saves its frame (#16).
-                let save_as = (self.viewed(&path) && !self.viewing_video()).then_some(Act::Convert(None));
-                self.save_failed(e, save_as);
-            }
-        }
-    }
-
-    /// Why an image could not be prepared for saving over itself: what would be lost, or the
-    /// error. `save_as`: what the message's Save as… does, if it can be offered.
-    pub(crate) fn save_failed(&mut self, e: source::Error, save_as: Option<Act>) {
-        // Save chosen on the way out of the image and not possible: the image stays.
-        self.after_save = None;
-        match e {
-            (loader::SKIPPED, detail) => {
-                // Say exactly what would be lost, from what the file is, not from its name (#440).
-                let (name, real) = detail.split_once('\u{1}').unwrap_or((&detail, &detail));
-                let id = match encode::Format::of_file(real) {
-                    Some(encode::Format::Tiff) => "save-pages",
-                    Some(encode::Format::Jpeg) => "save-extra",
-                    Some(_) => "save-animated",
-                    None => "save-format",
-                };
-                let text = self.i18n.t_args(id, &[("detail", &md(name)), ("name", &md(name))]);
-                self.tell_notice(Notice { save_as, ..Notice::new(self.i18n.t("save-not-possible"), text) });
-            }
-            (id, detail) => {
-                log!("save: ERROR {id} {detail}");
-                // A PSD saved over itself without the additional formats (`psd::encode` says so
-                // while the picture is prepared): the menu bar offers them.
-                self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
-                self.error = Some(self.i18n.save_failed(&(id, detail)));
-            }
-        }
-    }
-
-    pub(crate) fn on_replaced(&mut self, ctx: &egui::Context, path: String, r: Result<(), source::Error>) {
-        // The editor's file on its place, which the grid no longer shows: a file of the same
-        // path here is another one.
-        let elsewhere = self.editor.as_ref().is_some_and(|w| w.saves_elsewhere(&self.base, &path));
-        self.saving.remove(&path);
-        self.edit_saved(&path, r.is_ok());
-        // Not written: the picture shown is right as it is, with its turn still to save.
-        if r.is_err() && self.held.as_ref().is_some_and(|h| h.path == path) {
-            self.held = None;
-        }
-        match r {
-            Ok(()) if elsewhere => log!("saved {path:?}, in the editor's place"),
-            Ok(()) => {
-                log!("saved {path:?}");
-                if let Some((_, n, videos)) = &mut self.grid_save.batch_saved {
-                    *n += 1;
-                    *videos += crate::decode::is_video(&path) as usize;
-                }
-                // Same name, maybe the same size: what is in memory is the old image (a Save from
-                // the viewer holds it until the new one is read, `held`).
-                if let Some(i) = self.files().iter().position(|f| f.path == path) {
-                    self.full.remove(&i);
-                }
-                if self.viewed(&path) {
-                    self.turn = Default::default();
-                    // A video saved turned: opened again, with its new rotation (#125).
-                    if crate::decode::is_video(&path) {
-                        // Where it was, kept for it to open there again (#211).
-                        self.keep_place(&path);
-                        self.video = None;
-                    }
-                }
-                self.relist(source::parent(&path));
-                self.redo_thumbs(ctx, vec![path]);
-            }
-            Err((loader::SKIPPED, detail)) => self.grid_save.skipped.push(detail),
-            Err((crate::replace::TOO_LARGE, _)) => self.grid_save.skipped_large.push(source::name(&path).to_string()),
-            Err((id, detail)) => {
-                log!("save: ERROR {id} {detail}");
-                // A PSD saved over itself without the additional formats: the menu bar offers them.
-                self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
-                // With the image kept, its own window says what happened.
-                if self.kept.iter().any(|k| k.path == path) {
-                } else if self.grid_save.batch_saved.is_some() {
-                    self.grid_save.not_turned.push((source::name(&path).to_string(), (id, detail)));
-                } else {
-                    self.error = Some(self.i18n.save_failed(&(id, detail)));
-                }
-            }
-        }
-        if self.saving.is_empty()
-            && let Some((op, n, videos)) = self.grid_save.batch_saved.take()
-            // Nothing saved and every failure in its own window (`kept.rs`): "saved: 0" said nothing more.
-            && !(n == 0 && self.grid_save.skipped.is_empty() && self.grid_save.skipped_large.is_empty() && self.grid_save.not_turned.is_empty() && !self.kept.is_empty())
-        {
-            // What was done, in the title and in the text ("Images saved: 2." alone
-            // did not say what had happened).
-            let what = crate::save_dialogs::saved_what(n, videos);
-            let args = [("n", n.to_string()), ("op", crate::save_dialogs::op_id(op).to_string()), ("what", what.to_string())];
-            let args = args.each_ref().map(|(k, v)| (*k, v.as_str()));
-            let title = self.i18n.t_args("batch-done-title", &args);
-            let text = self.i18n.t_args("batch-done", &args);
-            let (skipped, large, failed) = (std::mem::take(&mut self.grid_save.skipped), std::mem::take(&mut self.grid_save.skipped_large), std::mem::take(&mut self.grid_save.not_turned));
-            self.tell_notice(crate::notice_list::turned(&self.i18n, title, &text, &skipped, &large, &failed));
-        }
     }
 
     pub(crate) fn on_forgotten(&mut self, paths: Vec<String>) {

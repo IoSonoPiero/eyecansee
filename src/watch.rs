@@ -449,6 +449,7 @@ impl App {
         if n.listed(Instant::now()) {
             self.ask_failed_again();
         }
+        self.share_answered();
         false
     }
 

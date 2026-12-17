@@ -564,30 +564,49 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
         if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) {
             continue;
         }
-        if let Some(rel) = place(to, dest, &path[src.len()..], clip.cut, &mut trashes).await {
-            list.push((path, format!("{dest}{rel}"), size));
+        match place(to, dest, &path[src.len()..], clip.cut, &mut trashes).await {
+            Some(rel) => list.push((path, format!("{dest}{rel}"), size)),
+            None => trash_left(&path, src.len(), p),
         }
     }
     Ok(list)
+}
+
+/// Where the first trash folder in `rel` ends, its "/" included: a whole name, at any depth.
+fn trash_end(rel: &str) -> Option<usize> {
+    let marker = format!("{TRASH_DIR}/");
+    rel.match_indices(&marker).find(|(i, _)| *i == 0 || rel.as_bytes()[i - 1] == b'/').map(|(i, _)| i + marker.len())
+}
+
+/// The trash folder holding `path`, left out of a copy by `place` (`below`: where the path below
+/// the folder copied starts), named once for the message at the end (CTN): it was left out in
+/// silence, also a folder of the user with that very name.
+fn trash_left(path: &str, below: usize, p: &Progress) {
+    let Some(end) = trash_end(&path[below..]) else { return };
+    let folder = &path[..below + end];
+    let mut left = p.trash_left.lock().unwrap();
+    if !left.iter().any(|f| f == folder) {
+        left.push(folder.to_string());
+    }
 }
 
 /// Names taken in a trash folder of the destination, and what each item of the source's trash became.
 type Trashes = HashMap<String, (HashSet<String>, HashMap<String, String>)>;
 
 /// Where an item found below a pasted folder goes, relative to the folder's destination `dest`.
-/// Items in EyeCanSee's trash folders are left out of a copy (`None`) but come along in a move:
-/// the original folder is deleted afterwards, and its trash with it (lost before 0.73.1). In a
+/// Items in EyeCanSee's trash folders are left out of a copy (`None`, named by `trash_left`) but
+/// come along in a move: the original folder is deleted afterwards, and its trash with it (lost
+/// before 0.73.1). In a
 /// trash that is already at the destination (merging folders) nothing is replaced: an item whose
 /// name is taken becomes "name (2)", as when keeping both, and what it contains follows it.
 async fn place(to: &Store, dest: &str, rel: &str, cut: bool, trashes: &mut Trashes) -> Option<String> {
-    let marker = format!("{TRASH_DIR}/");
-    let Some((at, _)) = rel.match_indices(&marker).find(|(i, _)| *i == 0 || rel.as_bytes()[i - 1] == b'/') else {
+    let Some(end) = trash_end(rel) else {
         return Some(rel.to_string());
     };
     if !cut {
         return None;
     }
-    let (trash, rest) = rel.split_at(at + marker.len());
+    let (trash, rest) = rel.split_at(end);
     if rest.is_empty() {
         return Some(rel.to_string());
     }
@@ -1124,6 +1143,55 @@ mod tests {
             assert_eq!(read(&format!("two/D/Holiday/{trash}/Album/q.jpg")).as_deref(), Some(&b"q"[..]));
             assert_eq!(read(&format!("two/D/Holiday/{trash}/Album (2)/p.jpg")).as_deref(), Some(&b"p"[..]));
             assert!(!dir.join("two/C/Holiday").exists());
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The trash folders a copy leaves out are named for the message at its end, each once, at
+    /// any depth, an empty one too (CTN: a folder of the user with that very name was left out in
+    /// silence); a name with other capitals is copied; a move takes them along and names none.
+    #[test]
+    fn a_copy_names_the_trash_left_out() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-trash-named-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |path: &str| {
+            let f = dir.join(path);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"made-up content for the tests").unwrap();
+        };
+        let trash = TRASH_DIR;
+        // A name with other capitals: beside the trash where capitals count; on Windows it would be
+        // the trash itself (one folder for the disk), so in a folder of its own.
+        let folded = if cfg!(windows) { "low" } else { "sub" };
+        for v in ["Album", "Moved"] {
+            put(&format!("one/{v}/a.jpg"));
+            put(&format!("one/{v}/{trash}/b.jpg"));
+            put(&format!("one/{v}/{trash}/Inner/c.jpg"));
+            put(&format!("one/{v}/sub/{trash}/d.jpg"));
+            put(&format!("one/{v}/{folded}/.eyecansee-trash/e.jpg"));
+            std::fs::create_dir_all(dir.join(format!("one/{v}/empty/{trash}"))).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("two")).unwrap();
+        let store = |sub: &str| Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.join(sub).to_str().unwrap())).unwrap());
+        let (one, two) = (store("one"), store("two"));
+        let (base1, base2) = (format!("test-named1-{}://", std::process::id()), format!("test-named2-{}://", std::process::id()));
+        let clip = |path: &str, cut| Clip { op: one.clone(), base: base1.clone(), paths: vec![path.to_string()], cut, text: String::new() };
+        rt.block_on(async {
+            let p = Progress::default();
+            let (_, r) = run(&clip("Album/", false), &two, &base2, "", &HashMap::new(), &p).await;
+            r.unwrap();
+            assert!(dir.join("two/Album/a.jpg").exists() && dir.join(format!("two/Album/{folded}/.eyecansee-trash/e.jpg")).exists());
+            assert!(!dir.join(format!("two/Album/{trash}")).exists() && !dir.join(format!("two/Album/sub/{trash}")).exists());
+            let mut left = p.trash_left.lock().unwrap().clone();
+            left.sort();
+            assert_eq!(left, [format!("Album/{trash}/"), format!("Album/empty/{trash}/"), format!("Album/sub/{trash}/")]);
+
+            let p = Progress::default();
+            let (_, r) = run(&clip("Moved/", true), &two, &base2, "", &HashMap::new(), &p).await;
+            r.unwrap();
+            assert!(dir.join(format!("two/Moved/{trash}/Inner/c.jpg")).exists());
+            assert!(p.trash_left.lock().unwrap().is_empty(), "a move takes them along");
         });
         std::fs::remove_dir_all(&dir).unwrap();
     }

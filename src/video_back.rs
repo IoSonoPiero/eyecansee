@@ -20,6 +20,8 @@ const MAX_BYTES: usize = 512 << 20;
 const STEP_WAIT: Duration = Duration::from_secs(3);
 /// A filling that has not ended by then ends with what it has.
 const FILL_LIMIT: Duration = Duration::from_secs(20);
+/// A frame asked of a frame kept (`Buffer::grab`) is taken by then even if the player is not there.
+const GRAB_WAIT: Duration = Duration::from_secs(3);
 
 /// The frames kept and the one shown, and the filling under way.
 #[derive(Default)]
@@ -29,7 +31,13 @@ pub(crate) struct Buffer {
     /// The frame shown has changed: the texture takes it at the next paint.
     show_now: bool,
     fill: Option<Fill>,
+    /// Frames asked (Ctrl + C, Save as…) of the frame kept that was shown: the time the player
+    /// goes back to, since when, and what takes the frame once it is there (`grab`).
+    waiting: Option<(f64, Instant, Vec<Grab>)>,
 }
+
+/// Takes the frame of the player (`mpv::Player::grab` or `grab_without_subtitles`).
+type Grab = Box<dyn FnOnce(&mpv::Player)>;
 
 struct Fill {
     /// The time it fills up to, the frame shown when , was pressed.
@@ -53,7 +61,30 @@ impl Buffer {
     /// The time the bar and the clock show while a frame kept is shown or being made, in place of
     /// mpv's position, which goes back and forward underneath.
     pub(crate) fn held_at(&self) -> Option<f64> {
-        self.shown_at().or(self.fill.as_ref().map(|f| f.target))
+        self.shown_at().or(self.fill.as_ref().map(|f| f.target)).or(self.waiting.as_ref().map(|w| w.0))
+    }
+
+    /// A frame asked waits for the player (`grab`): the window is painted again until it is taken.
+    pub(crate) fn grabbing(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// Ctrl + C, Save as… and Convert of the frame shown: the time it has. With a frame kept shown
+    /// (or one already waited for), the player goes back there and `grab` waits in `pump` until it
+    /// has: the window waited here, up to 3 s, about a second on a 4K video (C9-25, code check of
+    /// 9/12; before, Fable's review: mpv's frame was saved, up to a second after the one shown).
+    pub(crate) fn grab(&mut self, player: &mpv::Player, grab: impl FnOnce(&mpv::Player) + 'static) -> f64 {
+        let to = match &self.waiting {
+            Some((at, ..)) => Some(*at),
+            None if self.shown.is_some() => self.leave(player),
+            None => None,
+        };
+        let Some(at) = to else {
+            grab(player);
+            return player.position();
+        };
+        self.waiting.get_or_insert_with(|| (at, Instant::now(), Vec::new())).2.push(Box::new(grab));
+        at
     }
 
     /// A frame kept is shown, not mpv's: the time it has.
@@ -64,7 +95,8 @@ impl Buffer {
     /// , pressed: the frame before, kept, or a filling started. Presses while filling do not
     /// count: kept and applied at its end they jumped several frames at once (Piero, 23/11/2026).
     pub(crate) fn back(&mut self, player: &mpv::Player) {
-        if self.fill.is_some() {
+        // Nor while a frame asked waits for the player (`grab`): it would go elsewhere.
+        if self.fill.is_some() || self.waiting.is_some() {
             return;
         }
         if let Some(i) = self.shown.filter(|&i| i > 0) {
@@ -97,6 +129,9 @@ impl Buffer {
 
     /// . pressed: the frame after, kept; `false` when mpv steps (none kept after it).
     pub(crate) fn forward(&mut self, player: &mpv::Player) -> bool {
+        if self.waiting.is_some() {
+            return true;
+        }
         match self.shown {
             Some(i) if i + 1 < self.frames.len() => {
                 (self.shown, self.show_now) = (Some(i + 1), true);
@@ -134,6 +169,7 @@ impl Buffer {
     /// before is drawn and kept, and ends once the player is back where it was (Fable's review,
     /// 23/11/2026: a step sent while a frame was still being drawn gave it the next one's time).
     pub(crate) fn pump(&mut self, player: &mpv::Player) {
+        self.give_grabs(player);
         let Some(f) = &mut self.fill else { return };
         let (pos, now) = (player.position(), Instant::now());
         if now.duration_since(f.started) >= FILL_LIMIT {
@@ -154,6 +190,20 @@ impl Buffer {
         if player.idle() && step_now(f.sent, player.recorded(), pos, now) {
             player.frame_step(true);
             f.sent = Some((pos, now));
+        }
+    }
+
+    /// The frames asked (`grab`) taken once the player is at their time, or after `GRAB_WAIT`.
+    fn give_grabs(&mut self, player: &mpv::Player) {
+        let Some((at, since, _)) = &self.waiting else { return };
+        let there = !player.seeking() && (player.position() - at).abs() <= 0.001;
+        if !there && since.elapsed() < GRAB_WAIT {
+            return;
+        }
+        let Some((at, since, grabs)) = self.waiting.take() else { return };
+        log!("video: frame at {at:.3} s taken after {:?}, the player there: {there}", since.elapsed());
+        for grab in grabs {
+            grab(player);
         }
     }
 

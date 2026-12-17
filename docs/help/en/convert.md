@@ -75,6 +75,8 @@ The window remembers the choices you confirm until EyeCanSee is closed. **Cancel
 
 A box at the bottom right shows how many files are done, a bar and the file being worked on, with **Cancel**. You can go on using EyeCanSee meanwhile. Cancel stops after the current image.
 
+If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep converting** (highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: the files already finished stay, no file is left half written, and EyeCanSee closes as soon as the work has stopped. For videos see [Converting videos](convert-video.md).
+
 At the end a summary, titled with the command, says:
 
 - how many files were saved, and where; how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were left out; how many were not done, when you stopped the work (a count of zero is not shown);

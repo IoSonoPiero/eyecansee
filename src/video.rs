@@ -160,19 +160,16 @@ impl App {
         }
     }
 
-    /// Save as… of a frame: when a frame kept is shown, the player goes there first and the frame is
-    /// taken once it has (Fable's review: it saved mpv's frame, up to a second after the one shown).
-    pub(crate) fn leave_kept(&mut self, path: &str) {
-        let Some(Playing { player: Ok(p), back, path: playing, .. }) = &mut self.video else { return };
-        if playing != path || back.shown_at().is_none() {
-            return;
+    /// Ctrl + C, Save as… and Convert of the frame of the video `path`, paused: `grab` takes it from
+    /// the player now, or once the player is back at the frame kept shown (`video_back::Buffer::grab`,
+    /// the window not waiting); the time of the frame. `None` when `path` is not the video playing.
+    pub(crate) fn grab_frame(&mut self, path: &str, grab: impl FnOnce(&mpv::Player) + 'static) -> Option<f64> {
+        let Some(Playing { player: Ok(p), back, path: playing, .. }) = &mut self.video else { return None };
+        if playing != path || decode::is_audio(path) || p.video_size().is_none() {
+            return None;
         }
-        let Some(at) = back.leave(p) else { return };
-        let start = std::time::Instant::now();
-        // ponytail: waits on the interface's thread, at most 3 s, as Save as… asks once.
-        while (p.seeking() || (p.position() - at).abs() > 0.001) && start.elapsed() < std::time::Duration::from_secs(3) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        p.pause();
+        Some(back.grab(p, grab))
     }
 
     /// Each frame of the viewer and of the slideshow: the frames back are kept (`video_back`);
@@ -183,6 +180,9 @@ impl App {
         let busy = match &mut self.video {
             Some(Playing { player: Ok(player), back, path, .. }) => {
                 back.pump(player);
+                if back.grabbing() {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(10));
+                }
                 back.busy().then(|| path.clone())
             }
             _ => None,
@@ -863,5 +863,69 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         println!("{empty} frames without a picture");
+    }
+
+    /// C9-25 (code check of 9/12, C6): Ctrl + C after , (a frame kept shown) waited on the window's
+    /// thread until the player was back at that frame, up to 3 s (about a second on a 4K video).
+    /// Now Ctrl + C comes back at once, the player still going there, and the frame copied is the
+    /// one shown, taken once the player has arrived. A 720p clip made with ffmpeg, one keyframe
+    /// only, so that going back to a frame decodes many before it. Skipped without libmpv or ffmpeg.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn c925_ctrl_c_after_a_frame_back_does_not_wait() {
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        if own_folder("video::tests::c925_ctrl_c_after_a_frame_back_does_not_wait") {
+            return;
+        }
+        let dir = folder("c925-copy-frame-back", &[]);
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=4:s=1280x720:r=30", "-c:v", "libx264", "-preset", "ultrafast", "-g", "300", "-pix_fmt", "yuv420p"])
+            .arg(dir.join("clip.mp4"))
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(made, "ffmpeg made no video");
+        let mut h = Harness::new(&dir);
+        h.app.settings.video_mute = true;
+        let path = h.app.files()[0].path.clone();
+        h.app.viewing = Some(0);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some(), "the video open");
+        let p = h.app.player_of(&path).unwrap();
+        p.pause();
+        p.seek(3.0, true);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.paused() && !p.seeking() && (p.position() - 3.0).abs() < 0.05), "paused at 3 s");
+        let shown = |a: &crate::App| match &a.video {
+            Some(super::Playing { back, .. }) if !back.busy() => back.shown_at(),
+            _ => None,
+        };
+        h.app.video_frame_step(false);
+        h.until_within(PLAYER_SECS, |a| shown(a).is_some(), "the frames back kept");
+        let at = shown(&h.app).unwrap();
+        let ctx = h.ctx.clone();
+        let start = std::time::Instant::now();
+        h.app.copy_image(&ctx);
+        let took = start.elapsed();
+        let p = h.app.player_of(&path).unwrap();
+        let (pos, seeking) = (p.position(), p.seeking());
+        println!("Ctrl + C after , at {at:.3} s: back in {took:?}, the player at {pos:.3} s, seeking {seeking}");
+        assert!(seeking || (pos - at).abs() > 0.001, "the window waited {took:?} for the player to go back to {at:.3} s");
+        let copied = h.app.i18n.t("status-frame-copied");
+        h.until_within(PLAYER_SECS, |a| a.status.status_note.as_deref() == Some(copied.as_str()), "the frame copied");
+        // The frame of the player now, at the frame shown, as the copy prepares it (opaque).
+        let p = h.app.player_of(&path).unwrap();
+        assert!(!p.seeking() && (p.position() - at).abs() <= 0.001, "the player not at {at:.3} s: {:.3} s", p.position());
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.grab(move |i| _ = tx.send(i));
+        let frame = rx.recv_timeout(std::time::Duration::from_secs(PLAYER_SECS)).expect("the frame of the player");
+        let opaque = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(frame).into_rgb8());
+        let print = crate::copy_image::fingerprint_rgba(&crate::copy_image::prepared(opaque, crate::transform::Turn::default()));
+        assert_eq!(h.app.copy_image.own, Some(print), "the frame copied is not the one shown");
     }
 }

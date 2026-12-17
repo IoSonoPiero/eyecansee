@@ -93,6 +93,10 @@ error-path = Cannot open **{ $detail }**
 error-address-missing = **{ $detail }** does not exist: check the address.
 error-network-unreached = **{ $detail }** can't be reached: it is disconnected or not answering.
 place-unreached-home = **{ $place }** can't be reached: it is disconnected or not answering. The home folder is open now.
+delete-not-done-unreached = { $n ->
+    [one] **{ $name }** was not deleted: **{ $folder }** could not be reached. Try again.
+   *[other] **{ $n } files** were not deleted: **{ $folder }** could not be reached. Try again.
+}
 error-source = Cannot open the folder: { $detail }
 error-detail = { $detail }
 error-login = The server refused the login: wrong user name or password.
@@ -347,6 +351,10 @@ transfer-files-folders-moved = { $files ->
 transfer-skipped = { $n ->
     [one] **1 item** skipped: its name was already there.
    *[other] **{ $n } items** skipped: their names were already there.
+}
+transfer-trash-skipped = { $n ->
+    [one] **1 .EyeCanSee-trash folder** skipped: a copy leaves out EyeCanSee's trash.
+   *[other] **{ $n } .EyeCanSee-trash folders** skipped: a copy leaves out EyeCanSee's trash.
 }
 transfer-done-before-cancel = **{ $n } of { $total } files** copied to **{ $dir }** before you cancelled.
 transfer-moved-before-cancel = **{ $n } of { $total } files** moved to **{ $dir }** before you cancelled.
@@ -605,7 +613,7 @@ quit-convert-ask = **A conversion is still in progress.**
 
     If you close now, the conversion **is cancelled**:
     - the files already converted **stay**
-    - the file cut short **is removed**
+    - no file **is left half written**
 quit-convert-ask-copy = **A copy is still in progress.**
 
     If you close now, the copy **is cancelled**:
@@ -613,6 +621,12 @@ quit-convert-ask-copy = **A copy is still in progress.**
     - the file cut short **is removed**
 quit-convert-no = Keep converting
 quit-convert-no-copy = Keep copying
+quit-undo-ask = **An undo is still in progress.**
+
+    If you close now, the undo **is stopped**:
+    - what has already been undone **stays undone**
+    - the rest **stays where it is**, and **can no longer be undone**
+quit-undo-no = Keep undoing
 quit-copy-yes = Close EyeCanSee
 quit-copy-no = { $what ->
         [move] Keep moving
@@ -1020,6 +1034,8 @@ update-found-store = A newer EyeCanSee is in the Microsoft Store.
 update-in-store = Update in the Microsoft Store
 update-flatpak = This copy is a Flatpak.
     It is updated through flatpak update or your software centre.
+update-scoop = This copy was installed with Scoop.
+    To update it, run **scoop update eyecansee** in PowerShell or the Command Prompt.
 update-rpm = This copy is the Fedora package.
     It is updated with the rest of the system, by sudo dnf upgrade or by your software centre (GNOME Software, Discover).
 update-rpm-ostree = This copy is the Fedora package, layered with rpm-ostree on Fedora Atomic (Silverblue, Kinoite).

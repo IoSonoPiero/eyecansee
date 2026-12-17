@@ -374,6 +374,20 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
     a
 }
 
+/// `args` of an MP4 or a MOV without `+faststart`: FFmpeg writes `moov` last, where the camera's
+/// own preview can be added (`mp4::copy_preview`, TD1). Every other argument as it was.
+pub fn without_faststart(mut a: Vec<String>) -> Vec<String> {
+    if let Some(at) = a.iter().position(|s| s == "-movflags") {
+        let flags = a[at + 1].replace("+faststart", "");
+        if flags.is_empty() {
+            a.drain(at..at + 2);
+        } else {
+            a[at + 1] = flags;
+        }
+    }
+    a
+}
+
 /// Before the `-i` of a file of the user: FFmpeg opens it from the disk and nothing it names
 /// inside. The program's own inputs (`lavfi`, `-`) need nothing.
 pub(crate) const ONLY_FILES: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
@@ -784,6 +798,22 @@ mod tests {
         }
     }
 
+    /// TD1: without `+faststart` only that flag goes; the other ones and every other argument stay.
+    #[test]
+    fn arguments_without_faststart() {
+        let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mp4"), &["aac".into()], &[]);
+        let b = without_faststart(a.clone());
+        assert_eq!(b.join(" "), a.join(" ").replace("+faststart+use_metadata_tags", "+use_metadata_tags"));
+        let v = Video { container: 3, meta: false, ..v };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mov"), &["aac".into()], &[]);
+        assert_eq!(without_faststart(a.clone()).join(" "), a.join(" ").replace(" -movflags +faststart", ""));
+        // No flags to take away (MKV): the same arguments.
+        let v = Video { container: 1, ..v };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mkv"), &["aac".into()], &[]);
+        assert_eq!(without_faststart(a.clone()), a);
+    }
+
     #[test]
     fn arguments() {
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
@@ -947,14 +977,16 @@ mod tests {
                         let v = Video { container, encoder, quality, audio, meta: true };
                         // Not smaller: NVENC refuses frames under 160 px wide (RTX 4070).
                         let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, &[("location".into(), "+45.0+009.0/".into())]);
-                        runs += 1;
-                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
-                        let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-                        let _ = std::fs::remove_file(&out);
-                        match r {
-                            Ok(()) if size > 0 => {}
-                            Ok(()) => failed.push(format!("{} {encoder} {quality:?} audio={audio} card={on_card}: empty file", c.name)),
-                            Err(e) => failed.push(format!("{} {encoder} {quality:?} audio={audio} card={on_card}: {}", c.name, e.lines().rev().find(|l| !l.starts_with("frame=") && !l.starts_with("Conversion failed")).unwrap_or_default())),
+                        for (a, how) in both_ways(a, c.muxer) {
+                            runs += 1;
+                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                            let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                            let _ = std::fs::remove_file(&out);
+                            match r {
+                                Ok(()) if size > 0 => {}
+                                Ok(()) => failed.push(format!("{} {encoder} {quality:?} audio={audio} card={on_card}{how}: empty file", c.name)),
+                                Err(e) => failed.push(format!("{} {encoder} {quality:?} audio={audio} card={on_card}{how}: {}", c.name, e.lines().rev().find(|l| !l.starts_with("frame=") && !l.starts_with("Conversion failed")).unwrap_or_default())),
+                            }
                         }
                     }
                 }
@@ -967,6 +999,16 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         println!("{runs} runs, {} failed", failed.len());
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// `a` as the matrices run it, and for MP4 and MOV also without `+faststart`, as a video with
+    /// the camera's own preview is written (`without_faststart`, TD1).
+    fn both_ways(a: Vec<String>, muxer: &str) -> Vec<(Vec<String>, &'static str)> {
+        let mut ways = vec![(a.clone(), "")];
+        if matches!(muxer, "mp4" | "mov") {
+            ways.push((without_faststart(a), " moov last"));
+        }
+        ways
     }
 
     /// The copy ("Same as the original"): clips of the usual codecs of every container, each
@@ -998,15 +1040,17 @@ mod tests {
                     let out = dir.join(format!("copy-out.{}", CONTAINERS[container].ext));
                     let v = Video { container, encoder: "copy", quality: Quality::Medium, audio, meta: true };
                     let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, &[]);
-                    *runs += 1;
-                    let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
-                    let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-                    let _ = std::fs::remove_file(&out);
-                    let what = format!("copy {name} into {} (as {}) audio={audio}", c.name, CONTAINERS[container].name);
-                    match r {
-                        Ok(()) if size > 0 => println!("{what}: ok"),
-                        Ok(()) => failed.push(format!("{what}: empty file")),
-                        Err(e) => failed.push(format!("{what}: {}", e.lines().rev().find(|l| !l.starts_with("Conversion failed")).unwrap_or_default())),
+                    for (a, how) in both_ways(a, CONTAINERS[container].muxer) {
+                        *runs += 1;
+                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                        let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                        let _ = std::fs::remove_file(&out);
+                        let what = format!("copy {name} into {} (as {}) audio={audio}{how}", c.name, CONTAINERS[container].name);
+                        match r {
+                            Ok(()) if size > 0 => println!("{what}: ok"),
+                            Ok(()) => failed.push(format!("{what}: empty file")),
+                            Err(e) => failed.push(format!("{what}: {}", e.lines().rev().find(|l| !l.starts_with("Conversion failed")).unwrap_or_default())),
+                        }
                     }
                 }
             }

@@ -154,6 +154,8 @@ pub(crate) struct Done {
     pub(crate) folders: usize,
     /// Items answered Skip, their name already there.
     pub(crate) skipped: usize,
+    /// Trash folders a copy left out (`Progress::trash_left`, CTN).
+    pub(crate) trash: usize,
     pub(crate) bytes: u64,
     /// From the start of the paste, looking inside the folders included.
     pub(crate) secs: f64,
@@ -169,6 +171,7 @@ impl Done {
             kept,
             folders,
             skipped: n(&p.skipped),
+            trash: p.trash_left.lock().unwrap().len(),
             bytes: p.done.load(Ordering::Relaxed),
             secs: p.begun.get().map_or(0.0, |t| t.elapsed().as_secs_f64()),
         }
@@ -178,7 +181,8 @@ impl Done {
 /// The end of a copy that worked into `dir` (Markdown already), a line each: how many files and
 /// folders went there ("To" and the folder when none was counted); the files of a move copied
 /// but not moved (audit F.8 of 27/11); how much in how long, how fast on average (Piero, 25/11),
-/// from a second and a byte on; the items skipped, when some were.
+/// from a second and a byte on; the items skipped, when some were; the trash folders a copy left
+/// out (CTN), when there were some.
 pub(crate) fn ended_lines(i18n: &crate::i18n::I18n, d: &Done, dir: &str) -> String {
     let n = |v: usize| v.to_string();
     let kept = (d.kept > 0).then(|| i18n.t_args("transfer-files-kept", &[("n", &n(d.kept)), ("dir", dir)]));
@@ -200,6 +204,9 @@ pub(crate) fn ended_lines(i18n: &crate::i18n::I18n, d: &Done, dir: &str) -> Stri
     }
     if d.skipped > 0 {
         lines.push(i18n.t_args("transfer-skipped", &[("n", &n(d.skipped))]));
+    }
+    if d.trash > 0 {
+        lines.push(i18n.t_args("transfer-trash-skipped", &[("n", &n(d.trash))]));
     }
     lines.join("\n")
 }
@@ -581,6 +588,28 @@ mod tests {
         assert_eq!(said("en", Done { skipped: 2, secs: 40.0, ..Done::default() }), "To /to/\n2 items skipped: their names were already there.");
         let bold = ended_lines(&crate::i18n::I18n::new("en"), &both, "/to/");
         assert!(bold.starts_with("**1 file** and **1 folder** moved") && bold.contains("\n**1 item** skipped"), "{bold}");
+    }
+
+    /// CTN: the trash folders a copy left out (`Progress::trash_left`) have their line at the
+    /// end of the summary, after the items skipped, in the singular and the plural; none without
+    /// them. No window of their own: they open none (`transfer_notice`).
+    #[test]
+    fn trash_folders_left_out_are_counted() {
+        use super::{Done, ended_lines};
+        let p = crate::transfer::Progress::default();
+        p.files.store(2, Ordering::Relaxed);
+        p.skipped.store(1, Ordering::Relaxed);
+        let said = |lang: &str, p: &crate::transfer::Progress| plain(&ended_lines(&crate::i18n::I18n::new(lang), &Done::of(p, false), "/to/"));
+        assert_eq!(said("en", &p), "2 files copied to /to/.\n1 item skipped: its name was already there.");
+        p.trash_left.lock().unwrap().push("a/.EyeCanSee-trash/".into());
+        assert_eq!(said("en", &p), "2 files copied to /to/.\n1 item skipped: its name was already there.\n1 .EyeCanSee-trash folder skipped: a copy leaves out EyeCanSee's trash.");
+        assert_eq!(said("it", &p), "2 file copiati in /to/.\n1 elemento saltato: il nome c'era già.\n1 cartella .EyeCanSee-trash saltata: una copia lascia fuori il cestino di EyeCanSee.");
+        p.trash_left.lock().unwrap().push("a/b/.EyeCanSee-trash/".into());
+        assert!(said("en", &p).ends_with("\n2 .EyeCanSee-trash folders skipped: a copy leaves out EyeCanSee's trash."));
+        assert!(said("it", &p).ends_with("\n2 cartelle .EyeCanSee-trash saltate: una copia lascia fuori il cestino di EyeCanSee."));
+        let bold = ended_lines(&crate::i18n::I18n::new("en"), &Done::of(&p, false), "/to/");
+        assert!(bold.ends_with("\n**2 .EyeCanSee-trash folders** skipped: a copy leaves out EyeCanSee's trash."), "{bold}");
+        assert!(super::transfer_notice(&crate::i18n::I18n::new("en"), false, "/to/", &Ok(()), &p).is_none(), "no window of their own");
     }
 
     /// A copy that worked, with 2 of its 3 files copied (one could not be read), 2 MB, 12 s

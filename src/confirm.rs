@@ -374,7 +374,7 @@ impl App {
     /// (emptying the thumbnail cache, `form_asks`) is answered.
     pub(crate) fn answering(&self) -> bool {
         let pasting = self.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty()));
-        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.other_forms() || self.form_asks() || self.print_asking() || self.pdf_password_open()
+        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.print_asking() || self.pdf_password_open()
     }
 
     /// The window that asks the password of a PDF (PDFPW); never without the PDFs.
@@ -494,7 +494,11 @@ pub(crate) fn follow_focus(ui: &egui::Ui) {
         return;
     }
     let Some(r) = ctx.read_response(id) else { return };
-    if r.layer_id != ui.layer_id() || !ui.min_rect().contains(r.rect.center()) {
+    // A widget of this list is cut by its clip: its sensitive part is inside it, or nothing when
+    // out of sight. A button under the list that its contents reach past, as Download under the
+    // five add-ons of the first start, is not of the list (IMN: the list ran to its bottom).
+    let of_list = !r.interact_rect.is_positive() || ui.clip_rect().contains_rect(r.interact_rect);
+    if r.layer_id != ui.layer_id() || !ui.min_rect().contains(r.rect.center()) || !of_list {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(seen, id));

@@ -92,6 +92,10 @@ error-path = Impossibile aprire **{ $detail }**
 error-address-missing = **{ $detail }** non esiste: controlla l'indirizzo.
 error-network-unreached = **{ $detail }** non si raggiunge: è scollegato o non risponde.
 place-unreached-home = **{ $place }** non si raggiunge: è scollegato o non risponde. Ora è aperta la cartella home.
+delete-not-done-unreached = { $n ->
+    [one] **{ $name }** non è stato cancellato: **{ $folder }** non si raggiungeva. Riprova.
+   *[other] **{ $n } file** non sono stati cancellati: **{ $folder }** non si raggiungeva. Riprova.
+}
 error-source = Impossibile aprire la cartella: { $detail }
 error-detail = { $detail }
 error-login = Il server ha rifiutato l'accesso: nome utente o password sbagliati.
@@ -346,6 +350,10 @@ transfer-files-folders-moved = { $files ->
 transfer-skipped = { $n ->
     [one] **1 elemento** saltato: il nome c'era già.
    *[other] **{ $n } elementi** saltati: i nomi c'erano già.
+}
+transfer-trash-skipped = { $n ->
+    [one] **1 cartella .EyeCanSee-trash** saltata: una copia lascia fuori il cestino di EyeCanSee.
+   *[other] **{ $n } cartelle .EyeCanSee-trash** saltate: una copia lascia fuori il cestino di EyeCanSee.
 }
 transfer-done-before-cancel = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'annullamento.
 transfer-moved-before-cancel = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'annullamento.
@@ -603,7 +611,7 @@ quit-convert-ask = **Una conversione è ancora in corso.**
 
     Se chiudi adesso, la conversione **viene interrotta**:
     - i file già convertiti **restano**
-    - il file a metà **viene tolto**
+    - nessun file **resta a metà**
 quit-convert-ask-copy = **Una copia è ancora in corso.**
 
     Se chiudi adesso, la copia **viene interrotta**:
@@ -611,6 +619,12 @@ quit-convert-ask-copy = **Una copia è ancora in corso.**
     - il file a metà **viene tolto**
 quit-convert-no = Continua la conversione
 quit-convert-no-copy = Continua la copia
+quit-undo-ask = **Un annullamento è ancora in corso.**
+
+    Se chiudi adesso, l'annullamento **viene interrotto**:
+    - ciò che è già stato annullato **resta così**
+    - il resto **resta dov'è**, e **non si potrà più annullare**
+quit-undo-no = Continua l'annullamento
 quit-copy-yes = Chiudi EyeCanSee
 quit-copy-no = { $what ->
         [move] Continua lo spostamento
@@ -1018,6 +1032,8 @@ update-found-store = Nel Microsoft Store c'è un EyeCanSee più nuovo.
 update-in-store = Aggiorna nel Microsoft Store
 update-flatpak = Questa copia è un Flatpak.
     Si aggiorna con flatpak update o con il centro software del sistema.
+update-scoop = Questa copia è stata installata con Scoop.
+    Si aggiorna con **scoop update eyecansee**, in PowerShell o nel Prompt dei comandi.
 update-rpm = Questa copia è il pacchetto Fedora.
     Si aggiorna insieme al resto del sistema, con sudo dnf upgrade o con il centro software (GNOME Software, Discover).
 update-rpm-ostree = Questa copia è il pacchetto Fedora, sovrapposto con rpm-ostree su Fedora Atomic (Silverblue, Kinoite).

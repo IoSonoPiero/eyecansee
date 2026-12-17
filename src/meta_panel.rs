@@ -472,7 +472,8 @@ impl App {
     }
 }
 
-/// Value of a metadata field as shown: Fluent ids translated, dates in the language's format.
+/// Value of a metadata field as shown: Fluent ids translated, dates in the language's format,
+/// numbers with the language's decimal separator (saved with a dot, MBN).
 fn shown_value(i18n: &I18n, label: &str, value: &str) -> String {
     if value.starts_with("meta-") || label == "meta-xmp-label" {
         // Colour labels: one id each ("meta-label-red, meta-label-blue"), or Lightroom's own names.
@@ -485,7 +486,9 @@ fn shown_value(i18n: &I18n, label: &str, value: &str) -> String {
         "meta-gps-date" => value.parse::<jiff::civil::Date>().ok().map(|d| d.strftime(&i18n.t("date-day-format")).to_string()),
         "meta-fps" => Some(fps_value(i18n, value)),
         "meta-audio" => Some(audio_value(i18n, value)),
-        _ => unit(label).map(|id| format!("{value} {}", i18n.t(id))),
+        // As the EXIF library writes them: "f/1.8", "4.2 mm" (MBN).
+        "meta-aperture" | "meta-focal" => Some(human::decimal(i18n, value)),
+        _ => unit(label).map(|id| format!("{} {}", human::decimal(i18n, value), i18n.t(id))),
     };
     formatted.unwrap_or_else(|| value.to_string())
 }
@@ -565,7 +568,7 @@ fn audio_value(i18n: &I18n, value: &str) -> String {
     let mut parts = value.split(meta::APART);
     let mut text = parts.next().unwrap_or_default().to_string();
     if let Some(rate) = parts.next().filter(|r| !r.is_empty()) {
-        text += &format!(" {rate} {}", i18n.t("unit-khz"));
+        text += &format!(" {} {}", human::decimal(i18n, rate), i18n.t("unit-khz"));
     }
     let channels = match parts.next().and_then(|n| n.parse::<i64>().ok()) {
         Some(1) => i18n.t("meta-audio-mono"),
@@ -579,7 +582,7 @@ fn audio_value(i18n: &I18n, value: &str) -> String {
 /// The frames a second of a video (`meta::from_video`) as shown. Saved in the cache as the
 /// number; with " fps" after it by the versions before 0.79.0 (audit 4.16), shown the same.
 fn fps_value(i18n: &crate::i18n::I18n, value: &str) -> String {
-    fps_text(i18n, value.strip_suffix(" fps").unwrap_or(value))
+    fps_text(i18n, &human::decimal(i18n, value.strip_suffix(" fps").unwrap_or(value)))
 }
 
 /// 245464190 → "245.464.190" with `sep` between the groups of three digits.
@@ -601,10 +604,12 @@ mod tests {
     /// before; a value saved with its unit by an earlier version is shown the same.
     #[test]
     fn frames_a_second_as_before() {
-        for lang in ["en", "it"] {
+        for (lang, fps) in [("en", "29.97 fps"), ("it", "29,97 fps")] {
             let i18n = crate::i18n::I18n::new(lang);
             assert_eq!(super::fps_text(&i18n, "000"), "000 fps");
-            assert_eq!((super::fps_value(&i18n, "29.97"), super::fps_value(&i18n, "30 fps")), ("29.97 fps".to_string(), "30 fps".to_string()));
+            assert_eq!((super::fps_value(&i18n, "29.97"), super::fps_value(&i18n, "30 fps")), (fps.to_string(), "30 fps".to_string()));
+            // MBN: as saved by the versions before, with its unit, in the language's numbers too.
+            assert_eq!(super::fps_value(&i18n, "29.97 fps"), fps);
         }
     }
 
@@ -614,20 +619,26 @@ mod tests {
     fn units_and_channels_in_every_language() {
         use crate::i18n::I18n;
         let (en, it) = (I18n::new("en"), I18n::new("it"));
-        for i18n in [&en, &it] {
+        for (i18n, sep) in [(&en, "."), (&it, ",")] {
             let shown = |label: &str, value: &str| super::shown_value(i18n, label, value);
             assert_eq!((shown("meta-width", "4000"), shown("meta-height", "3000")), ("4000 px".to_string(), "3000 px".to_string()));
-            assert_eq!(shown("meta-altitude", "-123.4"), "-123.4 m");
+            assert_eq!(shown("meta-altitude", "-123.4"), format!("-123{sep}4 m"));
             assert_eq!((shown("meta-speed-avg", "32"), shown("meta-speed-max", "51")), ("32 km/h".to_string(), "51 km/h".to_string()));
             assert_eq!(shown("meta-bitrate", "2"), "2 Mbit/s");
-            assert_eq!((shown("meta-exposure", "1/33"), shown("meta-exposure", "2.5")), ("1/33 s".to_string(), "2.5 s".to_string()));
+            assert_eq!((shown("meta-exposure", "1/33"), shown("meta-exposure", "2.5")), ("1/33 s".to_string(), format!("2{sep}5 s")));
+            // MBN: the aperture and the focal length as the EXIF library writes them.
+            assert_eq!((shown("meta-aperture", "f/1.8"), shown("meta-focal", "4.2 mm")), (format!("f/1{sep}8"), format!("4{sep}2 mm")));
             assert_eq!(shown("meta-audio", "AAC\u{1}48\u{1}2"), "AAC 48 kHz stereo");
             assert_eq!(shown("meta-audio", "OPUS\u{1}48\u{1}1"), "OPUS 48 kHz mono");
             assert_eq!(shown("meta-audio", "PCM\u{1}\u{1}"), "PCM");
             assert_eq!(shown("meta-audio", "H.265 (HEVC)\u{1}\u{1}2"), "H.265 (HEVC) stereo");
         }
         assert_eq!(super::shown_value(&en, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 channels");
-        assert_eq!(super::shown_value(&it, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44.1 kHz 6 canali");
+        // MBN: the language's decimal separator in kHz and Mbit/s, never in the codec's name.
+        assert_eq!(super::shown_value(&it, "meta-audio", "AAC\u{1}44.1\u{1}6"), "AAC 44,1 kHz 6 canali");
+        assert_eq!(super::shown_value(&it, "meta-audio", "H.265 (HEVC)\u{1}44.1\u{1}2"), "H.265 (HEVC) 44,1 kHz stereo");
+        assert_eq!(super::shown_value(&en, "meta-bitrate", "2.5"), "2.5 Mbit/s");
+        assert_eq!(super::shown_value(&it, "meta-bitrate", "2.5"), "2,5 Mbit/s");
     }
 
     /// The grid's tooltip on a file: full name, size, date, and the pixels only once known.

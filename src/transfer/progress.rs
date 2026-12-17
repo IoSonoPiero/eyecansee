@@ -40,6 +40,10 @@ pub struct Progress {
     /// message at the end of the copy, which is not an error (the rest was copied), and a move
     /// keeps the folders that hold them.
     pub refused: Mutex<Vec<String>>,
+    /// Folders named as EyeCanSee's trash (`TRASH_DIR`) below a folder copied, left out of the
+    /// copy (`place`), each once: a message at the end names them (CTN). A folder of the user
+    /// with that name cannot be told from a trash, so it is left out too.
+    pub trash_left: Mutex<Vec<String>>,
     /// The items of the plan made in the folder of arrival, by their names there, in the order
     /// made: the UI selects the last one (#323). Not what is copied below a folder.
     pub made: Mutex<Vec<String>>,

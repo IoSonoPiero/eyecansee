@@ -37,6 +37,26 @@ pub(crate) fn size(i18n: &I18n, bytes: u64) -> String {
     format!("{}{NBSP}{}", n.replace('.', &i18n.t("decimal-separator")), i18n.t(unit))
 }
 
+/// A number as it is saved, with a dot ("44.1", "f/1.8"), in the language's decimal separator (MBN).
+pub(crate) fn decimal(i18n: &I18n, n: &str) -> String {
+    n.replace('.', &i18n.t("decimal-separator"))
+}
+
+/// A number field with the language's decimal separator, shown and typed; a dot typed is a
+/// decimal point too (MBN: "21.0" in Italian, and "12,5" typed was not taken). Otherwise as
+/// egui's own: the same decimals (`format_with_decimals_in_range`), spaces ignored.
+pub(crate) fn decimals<'a>(field: eframe::egui::DragValue<'a>, i18n: &I18n) -> eframe::egui::DragValue<'a> {
+    let sep = i18n.t("decimal-separator");
+    let typed = sep.clone();
+    field.custom_formatter(move |v, decimals| eframe::egui::emath::format_with_decimals_in_range(v, decimals).replace('.', &sep)).custom_parser(move |s| parse_decimal(s, &typed))
+}
+
+/// A number typed, with `sep` or a dot before the decimals; spaces ignored and the minus sign
+/// (U+2212) a minus, as in egui's own parser.
+pub(crate) fn parse_decimal(s: &str, sep: &str) -> Option<f64> {
+    s.replace(sep, ".").chars().filter(|c| !c.is_whitespace()).map(|c| if c == '\u{2212}' { '-' } else { c }).collect::<String>().parse().ok()
+}
+
 /// The space between a number and its unit in a size: lines are not broken there.
 pub(crate) const NBSP: char = '\u{a0}';
 
@@ -80,8 +100,70 @@ pub(crate) fn human_time(i18n: &I18n, secs: u64) -> String {
     }
 }
 
+/// For the tests of the number fields: the texts `draw` shows in a bare context, before `typed`
+/// is written in the first number field that Tab reaches and Enter is pressed (MBN).
+#[cfg(test)]
+pub(crate) fn type_in_first_field(draw: impl FnMut(&mut eframe::egui::Ui), typed: &str) -> Vec<String> {
+    type_in_field(draw, 0, typed)
+}
+
+/// As `type_in_first_field`, in the number field after `skip` others reached with Tab.
+#[cfg(test)]
+pub(crate) fn type_in_field(mut draw: impl FnMut(&mut eframe::egui::Ui), skip: usize, typed: &str) -> Vec<String> {
+    use eframe::egui;
+    fn texts(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| draw(ui));
+        out.textures_delta.clear();
+        let mut said = Vec::new();
+        out.shapes.iter().for_each(|c| texts(&c.shape, &mut said));
+        said
+    };
+    let key = |key| [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }).to_vec();
+    frame(Vec::new());
+    let shown = frame(Vec::new());
+    let mut fields = Vec::new();
+    for _ in 0..30 {
+        let focused = ctx.memory(|m| m.focused());
+        if ctx.text_edit_focused() && !fields.contains(&focused) {
+            fields.push(focused);
+            if fields.len() > skip {
+                break;
+            }
+        }
+        frame(key(egui::Key::Tab));
+    }
+    assert!(fields.len() > skip && ctx.text_edit_focused(), "number field {skip} not reached with Tab");
+    frame(vec![egui::Event::Text(typed.to_string())]);
+    frame(key(egui::Key::Enter));
+    frame(Vec::new());
+    shown
+}
+
 #[cfg(test)]
 mod tests {
+    /// MBN: what a number field writes is read back in each language; in Italian a dot is a
+    /// decimal point too; in English a comma is not taken, as before.
+    #[test]
+    fn decimals_typed() {
+        assert_eq!(super::parse_decimal(" 12,5 ", ","), Some(12.5));
+        assert_eq!(super::parse_decimal("12.5", ","), Some(12.5));
+        assert_eq!(super::parse_decimal("\u{2212}3,25", ","), Some(-3.25));
+        assert_eq!(super::parse_decimal("12.5", "."), Some(12.5));
+        assert_eq!(super::parse_decimal("12,5", "."), None);
+        for (lang, n) in [("en", "44.1"), ("it", "44,1")] {
+            assert_eq!(super::decimal(&crate::i18n::I18n::new(lang), "44.1"), n);
+        }
+    }
+
     #[test]
     fn human_times() {
         for lang in ["en", "it"] {

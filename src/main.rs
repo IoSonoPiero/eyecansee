@@ -215,6 +215,7 @@ mod new_image;
 mod new_window;
 mod network;
 mod network_panel;
+mod drive_moved;
 mod greyed;
 mod held;
 mod paint;
@@ -429,6 +430,9 @@ struct App {
     dir: String,
     /// Listings already read, used by both the tree and the grid. F5 empties them.
     listings: HashMap<String, Result<Listing, String>>,
+    /// The listing of the open folder an error took the place of (a phone locked, a server not
+    /// answering): read fine again, selection, viewer, zoom and turns follow their files from it (R12N).
+    before_error: Option<(String, Listing)>,
     listing_pending: HashSet<String>,
     generation: u64,
     /// Item selected in the grid: folders first, then images.
@@ -708,6 +712,8 @@ struct App {
     share_watch: watch::ShareWatch,
     /// An address of this computer still opening (`opening`): a share that does not answer.
     opening: Option<opening::Pending>,
+    /// The network drive of the place open, followed: mapped to another share, its folder opens again there (C9-17).
+    drive_moved: drive_moved::Follow,
     /// The open folder on a share of the network: read again in its time (`watch::reread_network`).
     network_reread: Option<watch::NetworkReread>,
     /// The readings of folders of a share of the network asked with F5 (`watch::NetworkFolders`).

@@ -523,10 +523,15 @@ impl App {
         self.error = Some(emptying.into_iter().fold(said, |said, e| format!("{said}\n{e}")));
     }
 
-    /// The place shown as the left panel names it: a share of the Network block, a device, a
-    /// saved server; else the address of the folder open.
+    /// The place shown as the left panel names it (`place_name_of`).
     pub(crate) fn place_name(&self) -> String {
-        let at = self.display(&self.dir);
+        self.place_name_of(&self.dir)
+    }
+
+    /// The place of the folder `dir` of the source open as the left panel names it: a share of
+    /// the Network block, a device, a saved server; else the folder's address.
+    pub(crate) fn place_name_of(&self, dir: &str) -> String {
+        let at = self.display(dir);
         if let Some(s) = self.shares.network.iter().find(|s| at.starts_with(s.path.as_str()) || at == s.path.trim_end_matches(['/', '\\'])) {
             return s.name.clone();
         }
@@ -821,6 +826,42 @@ pub(crate) mod tests {
             h.frame(Vec::new());
         }
         assert_eq!(h.app.error, said, "something else said over it");
+    }
+
+    /// WIN2A (winvm, 9/12; Piero 16/12, also for the network folders GNOME opens): the place left
+    /// for the home folder while a deletion there had no answer, the system gives it up later
+    /// (Windows "not found" after 56 s, gvfs EIO after 40 s). It said the share's folder out of
+    /// reach, read as one of the home folder on Linux, and nothing on Windows: the file not deleted
+    /// is said, with its place named as the bar said it out of reach (Piero, 17/12: «nel secondo
+    /// messaggio usa lo stesso nome leggibile del primo»), and nothing deleted again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_deletion_given_up_on_a_place_left_is_said_not_done() {
+        if crate::audit_family_1::own_folder("place_watch::tests::a_deletion_given_up_on_a_place_left_is_said_not_done") {
+            return;
+        }
+        let (mut h, dir) = on_share("lost-delete-late", &["a.png"]);
+        let _held = hold(&dir, Held::Silent);
+        let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+        let folder = h.app.display(&h.app.dir);
+        // A made-up name of the share in the Network block, clearly not a real one, so that the
+        // place's name is not its path.
+        let share = crate::network::Share { name: "fake-share (fake-nas)".into(), path: format!("{}/", folder.trim_end_matches(['/', '\\'])), unc: None };
+        h.app.shares.network = vec![share];
+        let name = h.app.place_name();
+        assert_eq!(name, "fake-share (fake-nas)", "the share not named from the Network block");
+        let first = h.app.i18n.t_plain("place-unreached-home", &[("place", &name)]);
+        let said = h.app.i18n.t_plain("delete-not-done-unreached", &[("n", "1"), ("name", "a.png"), ("folder", &name)]);
+        h.app.start_delete(vec![path.clone()], crate::source::Deletion::Permanent);
+        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
+        assert_eq!(h.app.error, Some(first), "the place out of reach not said by its name");
+        let eio = ("error-detail", "Input/output error (os error 5)".to_string());
+        h.app.tx.send(crate::loader::Msg::At(base, Box::new(crate::loader::Msg::Deleted(path, crate::source::Deletion::Permanent, Err(eio))))).unwrap();
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.error, Some(said), "the file not deleted not said");
+        assert!(dir.join("a.png").exists() && h.app.deleting.left == 0, "deleted again");
     }
 
     /// Defect B (P93 step 5, 10/12): the metadata saved of a file of a share that does not answer

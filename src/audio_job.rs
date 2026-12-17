@@ -132,7 +132,7 @@ pub async fn run(op: &Store, (base, path): (&str, &str), out: &Store, dest: &str
 }
 
 /// What writes the camera's preview of a video into its copy (`mp4::copy_preview`).
-type PutPreview = fn(&Path, &Path) -> std::io::Result<bool>;
+pub(crate) type PutPreview = fn(&Path, &Path) -> std::io::Result<bool>;
 
 /// The work of `run` once the video is a local file, the preview written by `put`. `Err(Ok)`: an
 /// error with its Fluent id, `Err(Err)`: what ffmpeg or the copy said.
@@ -192,7 +192,7 @@ async fn with_preview(program: &Path, input: &Input, output: &Output, (source, d
 
 /// The camera's preview, which FFmpeg leaves out, copied by `put` from the original into the
 /// video without its audio; `false` when there was none to copy.
-async fn preview(original: &Path, output: &Output, put: PutPreview) -> Result<bool, String> {
+pub(crate) async fn preview(original: &Path, output: &Output, put: PutPreview) -> Result<bool, String> {
     let (original, to) = (original.to_path_buf(), output.file.clone());
     let copied = tokio::task::spawn_blocking(move || put(&original, &to)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     if copied {

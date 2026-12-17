@@ -300,6 +300,78 @@ fn every_card_can_be_reached() {
     }
 }
 
+/// IMN (6/12 night, with four cards on Windows): the add-ons page after the welcome page opened
+/// already scrolled by about 13 points, the first card's name cut at the top. Reached as the
+/// user does, Next on the welcome page, with no wheel: the list stands at its top, in the window
+/// of every start (1200 × 800) and in the one of 6/12 (1200 × 835), with the cards of Linux,
+/// the four of Windows on 6/12 and the five of Windows now, in both languages.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_cards_open_at_the_top() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    if own_folder("first_start_ui::tests::the_cards_open_at_the_top") {
+        return;
+    }
+    let windows = crate::component::addons_with(Some(crate::component::MAGICK_WINDOWS));
+    let windows_6_12: Vec<_> = windows.iter().copied().filter(|a| a.name != "addon-pdf").collect();
+    let sets = [("linux", crate::component::addons()), ("windows-6-12", windows_6_12), ("windows", windows)];
+    let wheel = |dy: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE };
+    let mut seen = Vec::new();
+    let mut past = 0;
+    for (set, addons) in &sets {
+        for size in [egui::vec2(1200.0, 800.0), egui::vec2(1200.0, 835.0)] {
+            for lang in ["en", "it"] {
+                // A new program each time: a list keeps its scroll from one opening to the next.
+                let mut h = Harness::new(&folder(&format!("first-start-top-{set}-{}-{lang}", size.y), &["a.png"]));
+                h.size = size;
+                h.keep_painted = true;
+                h.app.i18n = crate::i18n::I18n::new(lang);
+                let rows: Vec<_> = addons.iter().map(|a| (*a, Have::Missing, false)).collect();
+                h.app.first_start = Some(at_page(pages(&[Page::Welcome, Page::Addons], &rows), 0, rows));
+                h.frame(Vec::new());
+                h.frame(Vec::new());
+                // Enter presses Next, which has the keyboard on the welcome page.
+                h.key(egui::Key::Enter);
+                assert_eq!(h.app.first_start.as_ref().map(|o| o.page), Some(1), "{set} {lang}: Next goes to the add-ons");
+                let i18n = crate::i18n::I18n::new(lang);
+                let name = format!("{} {}", i18n.t(addons[0].name), addons[0].component.shown);
+                let names: Vec<String> = addons.iter().map(|a| format!("{} {}", i18n.t(a.name), a.component.shown)).collect();
+                let top = |h: &Harness| h.painted.iter().find(|(t, _)| *t == name).map(|(_, r)| r.top());
+                // The first frame that draws the add-ons page.
+                if !h.painted.iter().any(|(t, _)| names.contains(t)) {
+                    h.frame(Vec::new());
+                }
+                let mut at = vec![top(&h)];
+                for _ in 0..20 {
+                    h.frame(Vec::new());
+                }
+                at.push(top(&h));
+                let list = h.painted.iter().zip(&h.painted_clip).find(|((t, _), _)| names.contains(t)).map(|(_, c)| *c).expect("no card is drawn");
+                let bar = h.shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill.a() > 0 && r.rect.width() <= 12.0 && r.rect.height() >= 12.0 && list.expand(1.0).contains_rect(r.rect)));
+                past += usize::from(bar);
+                let whole = h.visible(&name);
+                // The wheel up as far as it goes: the top of the list, where it should have opened.
+                h.frame(vec![egui::Event::PointerMoved(list.center())]);
+                h.frame(vec![wheel(3000.0)]);
+                for _ in 0..20 {
+                    h.frame(Vec::new());
+                }
+                // None: the name is not drawn at all (scrolled out of the list).
+                let back = top(&h);
+                let scrolled = [at[0], at[1]].map(|y| back.zip(y).map(|(b, y)| b - y));
+                seen.push((format!("{set} {} {lang}", size.y), scrolled, whole, bar));
+            }
+        }
+    }
+    eprintln!("IMN: (case, points scrolled at opening [first frame, 20 frames later], first name whole, list past its room)");
+    for s in &seen {
+        eprintln!("IMN: {s:?}");
+    }
+    assert!(past > 0, "no case goes past the list's room: the test would pass for nothing");
+    let wrong: Vec<_> = seen.iter().filter(|(_, scrolled, whole, _)| scrolled.iter().any(|d| d.is_none_or(|d| d.abs() > 0.5)) || !whole).collect();
+    assert!(wrong.is_empty(), "the add-ons page opens scrolled: {wrong:?}");
+}
+
 /// #311: the question on closing opens on Download and close, which Enter presses. Tab goes
 /// round to Back (the question closes, the window stays), Shift+Tab to Close without
 /// downloading (the window closes, nothing downloaded); Esc is Back.

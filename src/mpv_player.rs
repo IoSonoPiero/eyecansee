@@ -48,9 +48,9 @@ struct State {
     beside: Vec<(PathBuf, Beside)>,
     /// The temporary copies of those files, removed once the player is closed.
     copies: Vec<PathBuf>,
-    /// Seconds of the file played with sound and no picture yet, and the position last seen
-    /// (`Player::sound_without_picture`, audit 27/11 V.2a).
-    heard: (f64, Option<f64>),
+    /// Seconds of the file played with no picture yet, and the position last seen, with sound
+    /// or not (`Player::sound_without_picture`, audit 27/11 V.2a).
+    heard: (f64, Option<(bool, f64)>),
     /// Who asked for the frame shown at the video's own size (`Player::grab`).
     grab: Option<Grab>,
     /// The frames drawn are kept with their time, for the frames back (`video_back`).
@@ -174,7 +174,7 @@ fn start_options(at: Option<Place>) -> (Vec<(&'static str, String)>, Option<[Str
 const RECORDED: usize = 180;
 /// And at most this much memory, while a filling goes on.
 const RECORD_BYTES: usize = 512 << 20;
-/// Seconds of a file played with sound and no picture before it is said that none decodes
+/// Seconds of a file played with no picture before it is said that none decodes
 /// (`Player::sound_without_picture`): a picture that decodes is there before the sound starts.
 const PICTURELESS: f64 = 3.0;
 
@@ -404,29 +404,43 @@ impl Player {
         judge(failed, read, picture)
     }
 
-    /// The sound plays and no picture comes (audit 27/11 V.2a): a video track, not a cover, whose
+    /// The file plays on and no picture comes (audit 27/11 V.2a): a video track, not a cover, whose
     /// frames all fail to decode, mpv plays the sound on under the spinner to the end of the file.
-    /// Said once PICTURELESS seconds of the file have played so, jumps and pauses left out (never a
-    /// clock: a slow phone holds the sound too), and paused then, the message on its own.
+    /// Without sound (none in the file, or no sound output: NOAO, winvm 9/12) its time stays at the
+    /// start while mpv runs through those frames as fast as it reads them: to the end, all of the
+    /// file read, before anything was said. Said once PICTURELESS seconds of the file have played
+    /// so (without sound, read for the decoder: `reader_pts`), pauses and, with sound, jumps left
+    /// out (never a clock: a slow phone holds the sound too), and paused then, the message on its
+    /// own. Without sound a step of any size counts, a block read at once: a good video has its
+    /// first frame before its decoder reads on (16/12, measured with libmpv 0.41).
     fn sound_without_picture(&self) -> bool {
         let flag = |p: &str| self.mpv.property::<c_int>(p, FORMAT_FLAG) == Some(1);
         let id = |p: &str| self.mpv.property::<i64>(p, FORMAT_INT64).is_some();
-        if flag("vo-configured") || !id("current-tracks/video/id") || flag("current-tracks/video/image") || !id("current-tracks/audio/id") {
+        if flag("vo-configured") || !id("current-tracks/video/id") || flag("current-tracks/video/image") {
             return false;
         }
+        let sound = id("current-tracks/audio/id");
         let playing = !flag("pause") && !flag("seeking") && !flag("paused-for-cache");
-        let at = self.mpv.property::<f64>("time-pos", FORMAT_DOUBLE).filter(|_| playing);
+        let at = if sound { self.mpv.property::<f64>("time-pos", FORMAT_DOUBLE) } else { self.reader_pts() };
+        let at = at.filter(|_| playing).map(|t| (sound, t));
         let mut st = self.shared.state.lock().unwrap();
         let before = st.heard.0;
-        if let (Some(was), Some(now)) = (st.heard.1, at) && (0.0..1.0).contains(&(now - was)) {
+        if let (Some((sound_was, was)), Some((_, now))) = (st.heard.1, at) && sound_was == sound && now >= was && (now - was < 1.0 || !sound) {
             st.heard.0 += now - was;
         }
         st.heard.1 = at;
         if before < PICTURELESS && st.heard.0 >= PICTURELESS {
-            log!("video: {PICTURELESS} s of sound and no picture, paused");
+            log!("video: {PICTURELESS} s of the file and no picture, paused (sound {sound})");
             let _ = self.mpv.command_async(&["set", "pause", "yes"]);
         }
         st.heard.0 >= PICTURELESS
+    }
+
+    /// How far into the file mpv has read for its decoders: `reader-pts` of `demuxer-cache-state`,
+    /// which mpv gives only whole (a sub-property of it is not there).
+    pub(crate) fn reader_pts(&self) -> Option<f64> {
+        let state = self.mpv.string("demuxer-cache-state")?;
+        serde_json::from_str::<serde_json::Value>(&state).ok()?.get("reader-pts")?.as_f64()
     }
 
     /// mpv loaded the file and then let it go (idle): with no sound output a file with sound only
