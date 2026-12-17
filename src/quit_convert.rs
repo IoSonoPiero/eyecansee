@@ -3,7 +3,9 @@
 //! asks first, in the window of the question of a copy (`quit_phone`): "Close EyeCanSee" cancels
 //! the work as its Cancel does (FFmpeg stopped, the file under way removed, the files finished
 //! kept: `ffmpeg::run`, `ffmpeg_files::send`), and EyeCanSee closes once the work has stopped;
-//! "Keep waiting" changes nothing. A work on pictures alone closes as before.
+//! "Keep waiting" changes nothing. A work on pictures alone, a Resize or an Export drawing (DWG to
+//! DXF and back too) closed without a word, the files not yet done never made (LL, Piero, 16/12):
+//! they ask the same; Cancel lets the picture under way end, so no file is left half written.
 
 use std::sync::atomic::Ordering;
 
@@ -35,13 +37,20 @@ fn texts(title: &str) -> (&'static str, &'static str) {
 }
 
 impl App {
+    /// The page of the guide for the question: the one of videos when the work has some (or audio
+    /// files), else the one of pictures, which Resize and Export drawing share.
+    pub(crate) fn quit_convert_spot(&self) -> &'static str {
+        let played = self.batch.as_ref().and_then(crate::batch_page::Window::work).is_some_and(|(paths, _)| ffmpeg_ahead(paths, 0));
+        if played { "help:convert-video" } else { "help:convert" }
+    }
+
     /// Every frame, before the pages look at the ✕ (`before_frame`): `true` when the ✕ of this
     /// frame is the conversion's, which asks first or waits for its end. The close comes once the
     /// work has stopped after "Close EyeCanSee". A copy or an undo under way asks its own question
     /// first; the conversion's comes when that one closes.
     pub(crate) fn close_during_convert(&mut self, ctx: &egui::Context) -> bool {
         let work = self.batch.as_ref().and_then(crate::batch_page::Window::work).filter(|(_, p)| !p.finished.load(Ordering::Relaxed));
-        let Some((paths, p)) = work else {
+        let Some((_, p)) = work else {
             self.ending.quit_convert.asking = false;
             if std::mem::take(&mut self.ending.quit_convert.answered) {
                 log!("close during a conversion: the work has stopped, closing now");
@@ -53,9 +62,6 @@ impl App {
             return false;
         }
         let cancelled = p.cancel.load(Ordering::Relaxed);
-        if !self.ending.quit_convert.answered && !ffmpeg_ahead(paths, p.done.load(Ordering::Relaxed)) {
-            return false;
-        }
         match on_close(false, false, cancelled || self.ending.quit_convert.answered) {
             Close::AskCopy => {
                 log!("close during a conversion: asking first");
@@ -132,7 +138,7 @@ mod tests {
     /// of the question of a copy. "Keep waiting" (highlighted, and Esc): the work goes on, and at
     /// its end the program stays. "Close EyeCanSee": cancelled as by its Cancel, closed once the
     /// work has stopped, not before; from the viewer too, which took that close for itself.
-    /// Pictures alone close as before.
+    /// Pictures alone ask too (LL, below).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn cc_the_x_asks_during_a_conversion() {
@@ -215,11 +221,40 @@ mod tests {
         assert!(!h.close() && h.app.ending.quit_convert.asking, "the copy gone: the conversion's question did not come");
         h.key(Key::Escape);
 
-        // Pictures alone, or only pictures left: as before, nothing asked.
+        // Only pictures left: asked too (LL, 16/12), F1 still on the page of videos.
         let mut h = Harness::new(&folder("quit-convert-pictures", &["a.png"]));
         let p = converting(&mut h, &["Flowers.webm", "a.png"]);
         p.done.store(1, Ordering::Relaxed);
-        assert!(h.close() && !h.app.ending.quit_convert.asking, "only pictures left: the ✕ held");
+        assert!(!h.close() && h.app.ending.quit_convert.asking, "only pictures left: the ✕ closed");
+        h.frame(Vec::new());
+        assert_eq!(h.app.help_spot(&h.ctx), "help:convert-video");
+    }
+
+    /// LL (Piero, 16/12): the ✕ during Convert or Resize of pictures alone, or Export drawing (DWG
+    /// to DXF and back), closed EyeCanSee without a word: the files not yet done were never made,
+    /// and no summary came. It asks as for videos; "Close EyeCanSee" cancels, as Cancel does (the
+    /// picture under way is finished first), and closes once the work has stopped. F1 on the
+    /// question gives the page of pictures, not the one of videos.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll_the_x_asks_during_a_work_on_pictures_or_drawings() {
+        if own_folder("quit_convert::tests::ll_the_x_asks_during_a_work_on_pictures_or_drawings") {
+            return;
+        }
+        for names in [&["a.png", "b.png"][..], &["plan.dwg"][..]] {
+            let mut h = Harness::new(&folder("quit-convert-ll", &["a.png"]));
+            let p = converting(&mut h, names);
+            assert!(!h.close(), "{names:?}: the window closed during the work");
+            assert_eq!(state(&h, &p), (true, false), "{names:?}: the ✕ asks, and cancels nothing yet");
+            h.frame(Vec::new());
+            assert_eq!(h.app.help_spot(&h.ctx), "help:convert", "{names:?}: F1 on the question");
+            let sent = close_eyecansee(&mut h);
+            assert_eq!(state(&h, &p), (false, true), "{names:?}: Close EyeCanSee: the work cancelled");
+            assert!(!sent.contains(&ViewportCommand::Close), "{names:?}: closed before the work stopped: {sent:?}");
+            p.finished.store(true, Ordering::Relaxed);
+            h.frame(Vec::new());
+            assert!(h.commands.contains(&ViewportCommand::Close), "{names:?}: not closed when the work stopped");
+        }
     }
 
     /// The FFmpeg processes this process started, by their parent (never by name alone: Piero's
@@ -341,9 +376,9 @@ mod tests {
             let (copy, button) = (i18n.t(ask), i18n.t(no));
             assert!(copy.starts_with(&say("**A copy is still in progress.**", "**Una copia è ancora in corso.**")), "{lang}: {copy}");
             assert_eq!(button, say("Keep copying", "Continua la copia"));
-            for t in [&text, &copy] {
-                assert!(t.contains(&say("- the file cut short **is removed**", "- il file a metà **viene tolto**")), "{lang}: {t}");
-            }
+            // A conversion may be of pictures, whose one under way ends (LL, 16/12); a copy is of videos.
+            assert!(text.contains(&say("- no file **is left half written**", "- nessun file **resta a metà**")), "{lang}: {text}");
+            assert!(copy.contains(&say("- the file cut short **is removed**", "- il file a metà **viene tolto**")), "{lang}: {copy}");
         }
     }
 }
