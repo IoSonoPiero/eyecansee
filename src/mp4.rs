@@ -312,6 +312,7 @@ pub(crate) mod tests {
 
     /// `jpeg` written into the video `file` as a dashcam stores its own preview, in
     /// `moov/udta/thmb`; its `moov` must be the last box, as FFmpeg writes it without `+faststart`.
+    #[cfg(unix)] // only for `batch::tests::camera_preview*`, which run FFmpeg as a script
     pub(crate) fn put_camera_preview(file: &std::path::Path, jpeg: &[u8]) {
         let mut b = std::fs::read(file).unwrap();
         let (at, size) = super::find_in_file(&mut std::io::Cursor::new(&b), b.len() as u64, b"moov").unwrap().unwrap();
@@ -323,11 +324,13 @@ pub(crate) mod tests {
     }
 
     /// The camera's own preview of the video `file`, as `copy_preview` finds it there.
+    #[cfg(unix)] // only for `batch::tests::camera_preview*`, which run FFmpeg as a script
     pub(crate) fn camera_preview_of(file: &std::path::Path) -> Option<Vec<u8>> {
         super::camera_preview(file).unwrap().map(|thmb| thmb[8..].to_vec())
     }
 
     /// The top-level boxes of the video `file`, in order.
+    #[cfg(unix)] // only for `batch::tests::camera_preview*`, which run FFmpeg as a script
     pub(crate) fn top_boxes(file: &std::path::Path) -> Vec<String> {
         let b = std::fs::read(file).unwrap();
         super::boxes(&b, 0, b.len()).iter().map(|(kind, _, _)| String::from_utf8_lossy(kind).into_owned()).collect()
