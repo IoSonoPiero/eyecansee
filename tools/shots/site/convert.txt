@@ -1,0 +1,7 @@
+# Save as… on a photo open in the viewer: the original and the converted copy side by side, JPEG
+# with its options, the folder and the name. Coordinates for a 1200 x 800 window.
+open /home/demo/Pictures/Holiday
+2 open Sunset.jpg
+3.5 act convert
+7 shot
+7.5 end
