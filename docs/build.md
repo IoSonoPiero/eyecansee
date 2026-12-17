@@ -70,7 +70,7 @@ winget install LLVM.LLVM
 .\ImageMagick-<version>-Q16-HDRI-x64-dll.exe /SILENT /TASKS=install_devel /DIR="$env:USERPROFILE\ImageMagick"
 ```
 
-Build and run (without `--features magick` the rare formats are left out and ImageMagick and LLVM are not needed; without `heif` HEIC and AVIF are left out too, and vcpkg is not needed; `pdf` and `print` are the PDF documents and printing, and need nothing more to build; `count` is the counting of the copies in use, with its question in the first-start window and its box in the Options: the packages published on GitHub have it, a build without `--features count` does not):
+Build and run (without `--features magick` the rare formats are left out and ImageMagick and LLVM are not needed; without `heif` HEIC and AVIF are left out too, and vcpkg is not needed; `pdf` and `print` are the PDF documents and printing, and need nothing more to build; `count` is the counting of the copies in use, with its question in the first-start window and its box in the Options: the project's packages have it (those on GitHub and in the Microsoft Store, the Flatpak and the Fedora package), a build without `--features count` does not):
 
 ```powershell
 git clone https://github.com/IoSonoPiero/eyecansee.git
