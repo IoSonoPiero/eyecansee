@@ -285,8 +285,6 @@ fn mounted_and_gvfs() -> Vec<Share> {
 /// never read: a server that is off would hold the scan.
 #[cfg(windows)]
 fn mapped_drives() -> Vec<Share> {
-    use windows_sys::Win32::Foundation::ERROR_CONNECTION_UNAVAIL;
-    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
     const DRIVE_REMOTE: u32 = 4;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
@@ -299,19 +297,40 @@ fn mapped_drives() -> Vec<Share> {
         if mask & (1 << i) == 0 || unsafe { GetDriveTypeW(wide(&root).as_ptr()) } != DRIVE_REMOTE {
             continue;
         }
-        let mut remote = [0u16; 1024];
-        let mut len = remote.len() as u32;
-        // SAFETY: a NUL-terminated wide name alive for the call; `remote` is written within `len`
-        // characters, the length given.
-        let r = unsafe { WNetGetConnectionW(wide(&format!("{letter}:")).as_ptr(), remote.as_mut_ptr(), &mut len) };
-        let unc = (r == 0 || r == ERROR_CONNECTION_UNAVAIL).then(|| {
-            let end = remote.iter().position(|&c| c == 0).unwrap_or(remote.len());
-            String::from_utf16_lossy(&remote[..end])
-        });
-        let unc = unc.filter(|u| !u.is_empty());
+        let unc = drive_share(letter).filter(|u| !u.is_empty());
         shares.push(Share { name: drive_name(letter, unc.as_deref()), path: root, unc });
     }
     shares
+}
+
+/// The share a drive letter of the network leads to (`WNetGetConnectionW`, which answers also for
+/// a drive not connected now, without reading the drive); `None` for a letter not of the network.
+#[cfg(windows)]
+fn drive_share(letter: char) -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_CONNECTION_UNAVAIL;
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    let name = format!("{letter}:").encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let mut remote = [0u16; 1024];
+    let mut len = remote.len() as u32;
+    // SAFETY: a NUL-terminated wide name alive for the call; `remote` is written within `len`
+    // characters, the length given.
+    let r = unsafe { WNetGetConnectionW(name.as_ptr(), remote.as_mut_ptr(), &mut len) };
+    (r == 0 || r == ERROR_CONNECTION_UNAVAIL).then(|| {
+        let end = remote.iter().position(|&c| c == 0).unwrap_or(remote.len());
+        String::from_utf16_lossy(&remote[..end])
+    })
+}
+
+/// Whether a drive letter is one of the network, also a drive not connected now (`drive_share`:
+/// the drive is not read); never off Windows.
+pub fn network_letter(letter: char) -> bool {
+    #[cfg(windows)]
+    return drive_share(letter).is_some();
+    #[cfg(not(windows))]
+    {
+        let _ = letter;
+        false
+    }
 }
 
 /// Checks every 2 s, as `devices::watch`, in a thread of its own (a share that does not answer
