@@ -89,9 +89,9 @@ fn crop_controls(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
         }
     });
     if w.aspect == Aspect::Custom {
-        ui.add(egui::DragValue::new(&mut w.custom[0]).range(1.0..=100.0).speed(0.05));
+        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[0]).range(1.0..=100.0).speed(0.05), i18n));
         ui.label(":");
-        ui.add(egui::DragValue::new(&mut w.custom[1]).range(1.0..=100.0).speed(0.05));
+        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[1]).range(1.0..=100.0).speed(0.05), i18n));
     }
     let square = matches!(w.aspect, Aspect::Free | Aspect::Ratio(1, 1));
     let swap = ui.add_enabled(!square, icons::button(ui, Line::Swap)).on_hover_text(t("rc-swap")).on_disabled_hover_text(format!("{}\n{}", t("rc-swap"), t("rc-swap-off")));
@@ -147,5 +147,27 @@ mod tests {
         assert!(w.set_angle(-540.0) && w.doc.angle == -180.0);
         assert!(w.set_angle(0.0));
         assert_eq!(w.doc.crop, whole);
+    }
+
+    /// MBN: the custom proportions with the language's decimal separator, shown and typed (in
+    /// Italian a dot works too); before, "1.5" in Italian, and "2,5" typed was not taken.
+    #[test]
+    fn custom_proportions_in_the_language() {
+        for (lang, sep, typed) in [("en", ".", "2.5"), ("it", ",", "2,5"), ("it", ",", "2.5")] {
+            let i18n = I18n::new(lang);
+            let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Crop);
+            w.aspect = Aspect::Custom;
+            w.custom = [1.5, 1.0];
+            let shown = crate::human::type_in_first_field(
+                |ui| {
+                    crop_controls(ui, &mut w, &i18n);
+                },
+                typed,
+            );
+            let other = if sep == "." { "," } else { "." };
+            assert!(shown.iter().any(|t| t.starts_with(&format!("1{sep}5"))), "{lang}: {shown:?}");
+            assert!(!shown.iter().any(|t| t.starts_with(&format!("1{other}5"))), "{lang}: {shown:?}");
+            assert_eq!(w.custom[0], 2.5, "{lang}: {typed} typed");
+        }
     }
 }

@@ -45,7 +45,8 @@ pub(super) fn bar(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
     for width in [true, false] {
         let mut side = if width { area.w } else { area.h }.round();
         let id = if width { "edit-patch-width" } else { "edit-patch-height" };
-        if ui.add(egui::DragValue::new(&mut side).range(1.0..=max).suffix(crate::human::suffix(i18n, "unit-px"))).on_hover_text(i18n.t(id)).changed() {
+        let field = crate::human::decimals(egui::DragValue::new(&mut side).range(1.0..=max).suffix(crate::human::suffix(i18n, "unit-px")), i18n);
+        if ui.add(field).on_hover_text(i18n.t(id)).changed() {
             *area = patch::sized(area, side, width, keep);
         }
         if width {
@@ -75,6 +76,25 @@ mod tests {
             ctx.run_ui(Default::default(), |ui| bar(ui, &mut w, 0, &i18n)).textures_delta.clear();
         }
         assert_eq!(w.doc.objects[0].shape.area().unwrap().rot, 61.37);
+    }
+
+    /// MBN: a side of the piece typed with the language's decimal separator (in Italian a dot
+    /// works too); before, "40,0" typed in Italian was not taken.
+    #[test]
+    fn side_typed_in_the_language() {
+        use super::super::{Tool, Window};
+        use crate::edit::doc::{Area, Obj, Pixels, Pt, Style};
+        for (lang, typed) in [("en", "40.0"), ("it", "40,0"), ("it", "40.0")] {
+            let i18n = I18n::new(lang);
+            let mut w = Window::new("p/a.png".into(), Default::default(), Tool::Select);
+            w.keep_patch = false;
+            let area = Area { centre: Pt::new(0.0, 0.0), w: 100.0, h: 50.0, rot: 0.0 };
+            w.doc.objects.push(Obj { shape: Shape::Patch { area, pixels: Pixels::new(image::RgbaImage::new(2, 2)), mirrored: false }, style: Style::default() });
+            // The angle's field first, then the width.
+            crate::human::type_in_field(|ui| bar(ui, &mut w, 0, &i18n), 1, typed);
+            let area = w.doc.objects[0].shape.area().unwrap();
+            assert_eq!((area.w, area.h), (40.0, 50.0), "{lang}: {typed} typed");
+        }
     }
 
     /// The bar of a selected piece (four-figure sizes, an angle of three figures and a sign) in
