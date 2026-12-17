@@ -351,6 +351,10 @@ transfer-skipped = { $n ->
     [one] **1 elemento** saltato: il nome c'era già.
    *[other] **{ $n } elementi** saltati: i nomi c'erano già.
 }
+transfer-trash-skipped = { $n ->
+    [one] **1 cartella .EyeCanSee-trash** saltata: una copia lascia fuori il cestino di EyeCanSee.
+   *[other] **{ $n } cartelle .EyeCanSee-trash** saltate: una copia lascia fuori il cestino di EyeCanSee.
+}
 transfer-done-before-cancel = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'annullamento.
 transfer-moved-before-cancel = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'annullamento.
 transfer-done-before-error = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'interruzione.
