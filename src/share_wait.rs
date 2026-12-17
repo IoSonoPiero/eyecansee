@@ -166,8 +166,10 @@ impl App {
 
     /// Every frame: a deletion on a share of the network with no answer for `GIVE_UP` (NET20,
     /// defect 4 of winvm, 9/12: nothing ever said) is given up: the share out of reach said with
-    /// its folder, the grid as it was, Delete free again. It is not stopped (Piero, 9/12): it
-    /// goes on in its thread, and its answer, late, is taken as always (`came_late`).
+    /// its place's name (`place_name_of`: the share's name of the Network block, not the raw gvfs
+    /// path), its files not deleted later with the same name, the grid as it was, Delete free
+    /// again. It is not stopped (Piero, 9/12): it goes on in its thread, and its answer, late, is
+    /// taken as always (`came_late`).
     pub(crate) fn give_up_deleting(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.deleting.wait else { return };
         if self.deleting.left == 0 {
@@ -179,10 +181,10 @@ impl App {
             return ctx.request_repaint_after(left);
         }
         let Some(w) = self.deleting.wait.take() else { return };
-        let said = self.i18n.error(source::NETWORK_UNREACHED, &self.display(&w.folder));
+        let name = self.place_name_of(&w.folder);
+        let said = self.i18n.error(source::NETWORK_UNREACHED, &name);
         log!("delete in {:?}: no answer in {GIVE_UP:?}, given up waiting", w.folder);
-        let folder = self.display(&w.folder);
-        self.keep_given(w, folder);
+        self.keep_given(w, name);
         self.deleting.late.said = Some(said.clone());
         self.error = Some(said);
     }
@@ -883,6 +885,35 @@ mod tests {
         h.frame(Vec::new());
         assert_eq!((h.app.error.clone(), h.app.deleting.left), (Some(not_done(&h, 1, &a)), 0), "the file not said not deleted");
         assert!(h.app.files().iter().any(|f| f.path == a), "the file out of the grid");
+    }
+
+    /// WIN2A (NAS of the tests, 17/12): a deletion on a network folder GNOME opens given up, the
+    /// place still shown: both sentences said the raw gvfs path (`/run/user/…/gvfs/smb-share:…`).
+    /// They name the place as the Network block does, as when the place is left (Piero, 17/12:
+    /// «nel secondo messaggio usa lo stesso nome leggibile del primo»).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_deletion_given_up_on_a_share_of_the_network_block_says_its_name() {
+        if own_folder("share_wait::tests::a_deletion_given_up_on_a_share_of_the_network_block_says_its_name") {
+            return;
+        }
+        let mut h = on_share("nas-delete-named", true);
+        // A made-up name of the share in the Network block, clearly not a real one, so that the
+        // place's name is not its path.
+        let at = h.app.display(&h.app.dir);
+        let share = crate::network::Share { name: "fake-share (fake-nas)".into(), path: format!("{}/", at.trim_end_matches(['/', '\\'])), unc: None };
+        h.app.shares.network = vec![share];
+        let a = h.app.files()[0].path.clone();
+        let (_held, tx) = answers_by_hand(&mut h);
+        h.app.start_delete(vec![a.clone()], crate::source::Deletion::Permanent);
+        age_deletion(&mut h, super::GIVE_UP);
+        h.frame(Vec::new());
+        let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, "fake-share (fake-nas)");
+        assert_eq!(h.app.error, Some(said), "the share out of reach not said by its name");
+        tx.send(late(&h, &a)).unwrap();
+        h.frame(Vec::new());
+        let second = h.app.i18n.t_plain("delete-not-done-unreached", &[("n", "1"), ("name", crate::source::name(&a)), ("folder", "fake-share (fake-nas)")]);
+        assert_eq!((h.app.error.clone(), h.app.deleting.left), (Some(second), 0), "the file not deleted not said with the share's name");
     }
 
     /// What a share out of reach answers a deletion: on Windows "not found" (os error 53), as a
