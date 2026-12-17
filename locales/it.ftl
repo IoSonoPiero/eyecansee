@@ -92,6 +92,10 @@ error-path = Impossibile aprire **{ $detail }**
 error-address-missing = **{ $detail }** non esiste: controlla l'indirizzo.
 error-network-unreached = **{ $detail }** non si raggiunge: è scollegato o non risponde.
 place-unreached-home = **{ $place }** non si raggiunge: è scollegato o non risponde. Ora è aperta la cartella home.
+delete-not-done-unreached = { $n ->
+    [one] **{ $name }** non è stato cancellato: **{ $folder }** non si raggiungeva. Riprova.
+   *[other] **{ $n } file** non sono stati cancellati: **{ $folder }** non si raggiungeva. Riprova.
+}
 error-source = Impossibile aprire la cartella: { $detail }
 error-detail = { $detail }
 error-login = Il server ha rifiutato l'accesso: nome utente o password sbagliati.

@@ -169,8 +169,12 @@ impl App {
         self.delete_restore.restore_conflict = None;
         self.delete_restore.restore_queue.clear();
         // Their ends, about the place left, are dropped (`Msg::At`, audit 27/11 F.9): nothing
-        // else would end them here, and Delete and Restore would wait for them.
+        // else would end them here, and Delete and Restore would wait for them. Those given up, and
+        // the one under way on a share, are kept to say their files not deleted (WIN2A, `share_wait`).
+        self.drop_deletion_wait();
+        let late = std::mem::take(&mut self.deleting.late);
         (self.deleting, self.delete_restore.restore_busy) = (Default::default(), false);
+        self.deleting.late = late;
         self.paste_ask = None;
         (self.batch_turn, self.turn_look) = (None, None);
         self.rename = None;

@@ -151,9 +151,10 @@ impl App {
 
     /// `msg`, out of its `Msg::At`; `None` when it is about paths of a source left meanwhile,
     /// where they are other items (audit 27/11 F.9).
-    fn of_this_source(&self, msg: Msg) -> Option<Msg> {
+    fn of_this_source(&mut self, msg: Msg) -> Option<Msg> {
         match msg {
-            Msg::At(base, _) if base != self.base => {
+            Msg::At(base, m) if base != self.base => {
+                self.answer_of_place_left(&base, &m);
                 log!("dropped, of a source left: {}", without_password(&base));
                 None
             }
@@ -378,7 +379,8 @@ impl App {
                 // (`share_wait`) is not of the one under way.
                 let cancelled = crate::fault::cancelled(&detail);
                 let (mut emptying, under_way) = (None, self.deleting.left > 0);
-                if !self.came_late(&path, false) {
+                let late = self.came_late(&path, false);
+                if !late {
                     self.deleting.left = if cancelled { self.deleting.left.saturating_sub(1) } else { 0 };
                     self.deletion_answered();
                     emptying = self.deleting.emptying.trash.take_if(|_| under_way && !cancelled);
@@ -387,7 +389,7 @@ impl App {
                     }
                     self.relist_deleted();
                 }
-                if cancelled {
+                if cancelled || late && self.not_deleted_here(&path, &detail) {
                     return;
                 }
                 // A share of the network out of reach (on Windows "not found"): not the file gone.

@@ -23,6 +23,7 @@ A folder is deleted with everything inside it. When a folder is among the items,
 - **On Windows, a file too big for the Recycle Bin**: Windows itself asks whether to delete it for good. With **No** the file stays where it is, and the other items chosen go on all the same.
 - **Items on different disks** (for example from **Find duplicates…**): each goes its own way, to the trash, to the `.EyeCanSee-trash` folder next to it or for good, and the window says so. As soon as one would be deleted for good, the window is the red one for deleting for good, with how many.
 - **Phones and servers**: by default the file goes into a hidden `.EyeCanSee-trash` folder inside its own folder. In **Tools > Options… > Deleting** you can choose **Delete for good** instead (see [Options](options.md)).
+- **A network folder that does not answer** (the NAS switched off, the Wi-Fi gone): after about 10 seconds EyeCanSee stops waiting and says so. If the system gives up the deletion later (on Windows even a minute later), the bar says the file was not deleted ("… was not deleted: … could not be reached. Try again."), or how many files, if there were more, and the message stays until you do something else. No deletion starts again by itself: once the folder answers again, press **Del** again.
 - With the option **Delete the files on this computer for good, without the trash (dangerous)**, files on this computer are deleted forever.
 
 **Shift + Del**, or **File > Delete for good…**, deletes for good just that once, whatever the options say.
