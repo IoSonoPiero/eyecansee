@@ -119,6 +119,7 @@ impl App {
         log!("network: {:?}", shares.iter().map(|s| &s.path).collect::<Vec<_>>());
         #[cfg(feature = "shots")]
         crate::shots::network_last(&shares, &mut self.last_dirs);
+        self.follow_drive(&shares);
         self.shares.network = shares;
     }
 

@@ -215,6 +215,7 @@ mod new_image;
 mod new_window;
 mod network;
 mod network_panel;
+mod drive_moved;
 mod greyed;
 mod held;
 mod paint;
@@ -711,6 +712,8 @@ struct App {
     share_watch: watch::ShareWatch,
     /// An address of this computer still opening (`opening`): a share that does not answer.
     opening: Option<opening::Pending>,
+    /// The network drive of the place open, followed: mapped to another share, its folder opens again there (C9-17).
+    drive_moved: drive_moved::Follow,
     /// The open folder on a share of the network: read again in its time (`watch::reread_network`).
     network_reread: Option<watch::NetworkReread>,
     /// The readings of folders of a share of the network asked with F5 (`watch::NetworkFolders`).

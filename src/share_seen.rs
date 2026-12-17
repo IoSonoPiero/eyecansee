@@ -130,6 +130,15 @@ impl App {
         seen.stores.insert(s.base.clone(), s.op.clone());
     }
 
+    /// What is remembered of the place `base` forgotten: its drive leads to another share now
+    /// (`drive_moved`), whose folders are other ones.
+    pub(crate) fn forget_seen(&mut self, base: &str) {
+        let seen = &mut self.network_folders.seen;
+        seen.asked.retain(|_, (b, _)| b != base);
+        seen.stores.remove(base);
+        seen.listings.retain(|(b, _), _| b != base);
+    }
+
     /// `opened`, before the place open is left: the listings of its folders on a share kept, with
     /// its store, as many files at most as `let_go_listings` keeps (those of the places left
     /// before go first). The others are let go.
