@@ -289,6 +289,7 @@ impl App {
             self.select_after = None;
         }
         self.dir = dir;
+        self.before_error = None;
         self.drop_images();
         self.selected = 0;
         self.cursor = false;

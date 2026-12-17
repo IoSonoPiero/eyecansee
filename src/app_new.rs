@@ -32,6 +32,7 @@ impl App {
             base: String::new(),
             dir: String::new(),
             listings: HashMap::new(),
+            before_error: None,
             listing_pending: HashSet::new(),
             generation: 0,
             selected: 0,
