@@ -1161,12 +1161,15 @@ mod tests {
             std::fs::write(f, b"made-up content for the tests").unwrap();
         };
         let trash = TRASH_DIR;
+        // A name with other capitals: beside the trash where capitals count; on Windows it would be
+        // the trash itself (one folder for the disk), so in a folder of its own.
+        let folded = if cfg!(windows) { "low" } else { "sub" };
         for v in ["Album", "Moved"] {
             put(&format!("one/{v}/a.jpg"));
             put(&format!("one/{v}/{trash}/b.jpg"));
             put(&format!("one/{v}/{trash}/Inner/c.jpg"));
             put(&format!("one/{v}/sub/{trash}/d.jpg"));
-            put(&format!("one/{v}/sub/.eyecansee-trash/e.jpg"));
+            put(&format!("one/{v}/{folded}/.eyecansee-trash/e.jpg"));
             std::fs::create_dir_all(dir.join(format!("one/{v}/empty/{trash}"))).unwrap();
         }
         std::fs::create_dir_all(dir.join("two")).unwrap();
@@ -1178,7 +1181,7 @@ mod tests {
             let p = Progress::default();
             let (_, r) = run(&clip("Album/", false), &two, &base2, "", &HashMap::new(), &p).await;
             r.unwrap();
-            assert!(dir.join("two/Album/a.jpg").exists() && dir.join("two/Album/sub/.eyecansee-trash/e.jpg").exists());
+            assert!(dir.join("two/Album/a.jpg").exists() && dir.join(format!("two/Album/{folded}/.eyecansee-trash/e.jpg")).exists());
             assert!(!dir.join(format!("two/Album/{trash}")).exists() && !dir.join(format!("two/Album/sub/{trash}")).exists());
             let mut left = p.trash_left.lock().unwrap().clone();
             left.sort();

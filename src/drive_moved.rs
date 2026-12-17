@@ -354,6 +354,8 @@ pub(crate) mod tests {
         std::fs::copy(run.join("c.png"), one.join("foto/a.png")).unwrap();
         let mut h = Harness::start(&format!("{}/", run.display()));
         h.until(|a| a.listing_pending.is_empty() && a.listings.contains_key(&a.dir), "listed");
+        // The base of this computer's folders: "/" on Linux, the disk's letter on Windows.
+        let home = h.app.base.clone();
         let ctx = h.ctx.clone();
         let (photos, other) = (scan(&[("Z:\\", r"\\nas-prova\photos")]), scan(&[("Z:\\", r"\\nas-prova\other")]));
         // Left, then mapped elsewhere; mapped elsewhere while its folder waits to open again, then
@@ -371,7 +373,7 @@ pub(crate) mod tests {
                 _ => {}
             }
             h.app.open_source(&ctx, &format!("{}/", run.display()));
-            assert_eq!(h.app.base, "/");
+            assert_eq!(h.app.base, home, "the drive not left ({case})");
             assert!(h.app.seen_place("Z:\\foto\\").is_some(), "remembered when left ({case})");
             if case != "left while waiting" {
                 h.app.on_network(other.clone());
