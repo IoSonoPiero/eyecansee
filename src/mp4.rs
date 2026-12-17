@@ -134,6 +134,21 @@ fn read_at(f: &mut (impl std::io::Read + std::io::Seek), at: u64, size: u64) -> 
     Ok(Some(b))
 }
 
+/// The camera's own preview of the video at `path` (`moov/udta/thmb`, a dashcam's) as a whole
+/// box, read from its `moov` wherever it is in the file.
+fn camera_preview(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let Some((at, size)) = find_in_file(&mut f, len, b"moov")? else { return Ok(None) };
+    Ok(read_at(&mut f, at, size)?.and_then(|m| thmb_box(m.get(8..)?)))
+}
+
+/// The video at `path` has the camera's own preview (`moov/udta/thmb`, a dashcam's), the one
+/// `copy_preview` writes into a copy; a cover (`covr`) is not such a preview.
+pub fn has_camera_preview(path: &std::path::Path) -> bool {
+    camera_preview(path).is_ok_and(|p| p.is_some())
+}
+
 /// What the preview is written into: the copy, read, written over and cut. A file; in the tests
 /// also one whose writes stop half way, as on a full disk.
 pub(crate) trait Rewritten: std::io::Read + std::io::Write + std::io::Seek {
@@ -157,10 +172,7 @@ pub fn copy_preview(original: &std::path::Path, copy: &std::path::Path) -> std::
 /// `copy_preview`, with the copy opened by `open`.
 pub(crate) fn copy_preview_with<C: Rewritten>(original: &std::path::Path, copy: &std::path::Path, open: fn(&std::path::Path) -> std::io::Result<C>) -> std::io::Result<bool> {
     use std::io::SeekFrom;
-    let mut o = std::fs::File::open(original)?;
-    let len = o.metadata()?.len();
-    let Some((at, size)) = find_in_file(&mut o, len, b"moov")? else { return Ok(false) };
-    let Some(thmb) = read_at(&mut o, at, size)?.and_then(|m| thmb_box(m.get(8..)?)) else { return Ok(false) };
+    let Some(thmb) = camera_preview(original)? else { return Ok(false) };
     let mut c = open(copy)?;
     let len = c.seek(SeekFrom::End(0))?;
     let Some((at, size)) = find_in_file(&mut c, len, b"moov")?.filter(|(at, size)| at + size == len) else { return Ok(false) };
@@ -296,6 +308,29 @@ pub(crate) mod tests {
         b.extend_from_slice(kind);
         b.extend_from_slice(content);
         b
+    }
+
+    /// `jpeg` written into the video `file` as a dashcam stores its own preview, in
+    /// `moov/udta/thmb`; its `moov` must be the last box, as FFmpeg writes it without `+faststart`.
+    pub(crate) fn put_camera_preview(file: &std::path::Path, jpeg: &[u8]) {
+        let mut b = std::fs::read(file).unwrap();
+        let (at, size) = super::find_in_file(&mut std::io::Cursor::new(&b), b.len() as u64, b"moov").unwrap().unwrap();
+        assert_eq!(at + size, b.len() as u64, "moov is not last");
+        let moov = super::with_in_udta(&b[at as usize..], &mp4_box(b"thmb", jpeg)).unwrap();
+        b.truncate(at as usize);
+        b.extend(moov);
+        std::fs::write(file, b).unwrap();
+    }
+
+    /// The camera's own preview of the video `file`, as `copy_preview` finds it there.
+    pub(crate) fn camera_preview_of(file: &std::path::Path) -> Option<Vec<u8>> {
+        super::camera_preview(file).unwrap().map(|thmb| thmb[8..].to_vec())
+    }
+
+    /// The top-level boxes of the video `file`, in order.
+    pub(crate) fn top_boxes(file: &std::path::Path) -> Vec<String> {
+        let b = std::fs::read(file).unwrap();
+        super::boxes(&b, 0, b.len()).iter().map(|(kind, _, _)| String::from_utf8_lossy(kind).into_owned()).collect()
     }
 
     /// A track: `tkhd` version 0 with the identity matrix and `w` × `h`, `hdlr` of `handler`.
