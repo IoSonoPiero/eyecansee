@@ -66,6 +66,8 @@ struct Seen {
     appimage: bool,
     /// Run from a folder `target`: built here, not installed.
     target: bool,
+    /// Installed by Scoop (`update::scoop`), which unpacks the zip and updates it.
+    scoop: bool,
 }
 
 /// The kind of a copy; `None`: not recognised, so not counted. `updates`: how it would update
@@ -83,6 +85,10 @@ fn kind_of(seen: Seen, updates: Option<&update::Kind>) -> Option<Kind> {
     }
     if seen.packaged {
         return Some(if seen.windows { Kind::Store } else { Kind::Flatpak });
+    }
+    // Scoop updates it, so it does not update itself (`updates` is `None`): still a zip.
+    if seen.scoop {
+        return Some(Kind::Zip);
     }
     match updates? {
         update::Kind::Installer { .. } => Some(Kind::Installer),
@@ -108,6 +114,7 @@ fn this_copy() -> Option<Kind> {
             packaged: update::packaged(),
             appimage: update::appimage().is_some(),
             target: std::env::current_exe().is_ok_and(|exe| exe.components().any(|c| c.as_os_str() == "target")),
+            scoop: update::scoop(),
         };
         kind_of(seen, update::Kind::detect().as_ref())
     })
@@ -260,6 +267,8 @@ mod tests {
         assert_eq!(kind_of(windows, Some(&installer(true))), Some(Kind::Installer));
         assert_eq!(kind_of(windows, Some(&installer(false))), Some(Kind::Installer));
         assert_eq!(kind_of(windows, Some(&update::Kind::Zip)), Some(Kind::Zip));
+        // SCP1: installed by Scoop, which updates it, so `detect` gives `None`: still the zip.
+        assert_eq!(kind_of(Seen { scoop: true, ..windows }, None), Some(Kind::Zip));
         assert_eq!(kind_of(Seen { appimage: true, ..linux }, Some(&appimage)), Some(Kind::AppImage));
         assert_eq!(kind_of(Seen { packaged: true, ..linux }, None), Some(Kind::Flatpak));
         assert_eq!(kind_of(Seen { rpm: true, ..linux }, None), Some(Kind::Fedora));

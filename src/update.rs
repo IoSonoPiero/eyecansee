@@ -3,9 +3,9 @@
 //! publishes for it, and installed when the user clicks "Install and restart".
 //! Only copies that can replace themselves: the Windows installer and zip, the AppImage. The RPM
 //! is updated by the system (`RPM`: dnf, or rpm-ostree on Fedora Atomic), the Store and Flatpak
-//! copies by their own (`packaged`), development builds
-//! (in `target`) never. The Store copy asks the Store whether it has a newer version and offers
-//! its page (`Kind::Store`).
+//! copies by their own (`packaged`), the copy installed by Scoop by `scoop update` (`scoop`),
+//! development builds (in `target`) never. The Store copy asks the Store whether it has a newer
+//! version and offers its page (`Kind::Store`).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -63,11 +63,29 @@ pub fn packaged() -> bool {
 /// and installed there by hand, which nothing updates.
 pub const RPM: bool = cfg!(feature = "rpm");
 
-/// Updated by the system, never by EyeCanSee: the Flatpak and the Fedora package. Their option
-/// "Check for updates at startup" would do nothing and is hidden; the Store copy keeps it, as it
-/// asks the Store.
+/// Updated by the system, never by EyeCanSee: the Flatpak, the Fedora package and the copy
+/// installed by Scoop. Their option "Check for updates at startup" would do nothing and is hidden;
+/// the Store copy keeps it, as it asks the Store.
 pub fn by_system() -> bool {
-    RPM || (!cfg!(windows) && packaged())
+    RPM || (!cfg!(windows) && packaged()) || scoop()
+}
+
+/// The files Scoop writes in the folder of each version it installs, to tell how it installed it:
+/// `scoop-install.json`, `install.json` in its older versions (`save_install_info`). A zip unpacked
+/// by hand has neither.
+const SCOOP_FILES: &[&str] = &["scoop-install.json", "install.json"];
+
+/// Whether the copy in the folder `dir` was installed by Scoop (SCP1).
+fn scoop_folder(dir: &Path) -> bool {
+    SCOOP_FILES.iter().any(|name| dir.join(name).is_file())
+}
+
+/// This copy was installed by Scoop (Windows): Scoop updates it (`scoop update eyecansee`), in a
+/// folder of the new version. Updated by EyeCanSee, the new files went into the folder of the old
+/// one, and Scoop still believed it had that. Looked for once: the Options ask at every frame.
+pub fn scoop() -> bool {
+    static SCOOP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SCOOP.get_or_init(|| cfg!(windows) && std::env::current_exe().ok().is_some_and(|exe| exe.parent().is_some_and(scoop_folder)))
 }
 
 /// What Help > Check for updates says in a copy that EyeCanSee does not update (Fluent id).
@@ -75,15 +93,16 @@ pub fn not_updated_note() -> &'static str {
     // Fedora Atomic (Silverblue, Kinoite…) boots from an ostree deployment, which leaves this file:
     // the RPM is layered on it with rpm-ostree, and dnf cannot install there.
     let ostree = RPM && Path::new("/run/ostree-booted").exists();
-    not_updated_id(!cfg!(windows) && packaged(), RPM, ostree)
+    not_updated_id(!cfg!(windows) && packaged(), scoop(), RPM, ostree)
 }
 
-fn not_updated_id(flatpak: bool, rpm: bool, ostree: bool) -> &'static str {
-    match (flatpak, rpm, ostree) {
+fn not_updated_id(flatpak: bool, scoop: bool, rpm: bool, ostree: bool) -> &'static str {
+    match (flatpak, scoop, rpm, ostree) {
         (true, ..) => "update-flatpak",
-        (false, true, true) => "update-rpm-ostree",
-        (false, true, false) => "update-rpm",
-        (false, false, _) => "update-unavailable",
+        (false, true, ..) => "update-scoop",
+        (false, false, true, true) => "update-rpm-ostree",
+        (false, false, true, false) => "update-rpm",
+        (false, false, false, _) => "update-unavailable",
     }
 }
 
@@ -188,7 +207,17 @@ impl Kind {
         if exe.components().any(|c| c.as_os_str() == "target") {
             return None;
         }
-        let dir = exe.parent()?;
+        Self::in_folder(exe.parent()?)
+    }
+
+    /// The kind of a Windows copy from the folder `dir` of its exe: the installer leaves its
+    /// uninstaller there, the zip nothing; Scoop, which unpacks the zip, its own files (`None`:
+    /// Scoop updates it).
+    fn in_folder(dir: &Path) -> Option<Kind> {
+        if scoop_folder(dir) {
+            log!("update: installed by Scoop in {dir:?}, which updates it");
+            return None;
+        }
         if dir.join("unins000.exe").exists() {
             let program_files = std::env::var_os("ProgramFiles").map(|p| p.to_string_lossy().into_owned());
             let (machine, user) = install_locations();
@@ -734,6 +763,28 @@ fn powershell(script: &str) -> std::io::Result<()> {
 pub(crate) mod tests {
     use super::*;
 
+    /// SCP1: a copy installed by Scoop is a zip that Scoop unpacked in a folder of its own for each
+    /// version, where it writes how it installed it. EyeCanSee updated it by itself: the new files
+    /// went into the folder of the old version, and Scoop still believed it had that one. Scoop
+    /// updates it; a zip unpacked by hand still updates itself. The files are made up: empty.
+    #[test]
+    fn scp1_a_copy_installed_by_scoop_does_not_update_itself() {
+        let base = std::env::temp_dir().join(format!("eyecansee-scp1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for (name, scoop) in [("scoop-install.json", true), ("install.json", true), ("notes.json", false)] {
+            let dir = base.join(name.replace('.', "-")).join("0.78.0");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("eyecansee.exe"), b"").unwrap();
+            std::fs::write(dir.join(name), b"{}").unwrap();
+            let kind = Kind::in_folder(&dir);
+            assert_eq!(kind.is_none(), scoop, "{name}: {kind:?}");
+            if !scoop {
+                assert!(matches!(kind, Some(Kind::Zip)), "{name}: {kind:?}");
+            }
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// The installer's mode from the folder of the exe alone: for all users under `%ProgramFiles%`,
     /// whatever the capitals and the `\` at the end; not in a folder whose name only begins like it.
     #[test]
@@ -989,10 +1040,11 @@ pub(crate) mod tests {
     /// Issue #69: the Fedora package says how the system updates it, rpm-ostree on Fedora Atomic.
     #[test]
     fn not_updated_notes() {
-        assert_eq!(not_updated_id(true, false, false), "update-flatpak");
-        assert_eq!(not_updated_id(false, true, false), "update-rpm");
-        assert_eq!(not_updated_id(false, true, true), "update-rpm-ostree");
-        assert_eq!(not_updated_id(false, false, false), "update-unavailable");
+        assert_eq!(not_updated_id(true, false, false, false), "update-flatpak");
+        assert_eq!(not_updated_id(false, false, true, false), "update-rpm");
+        assert_eq!(not_updated_id(false, false, true, true), "update-rpm-ostree");
+        assert_eq!(not_updated_id(false, false, false, false), "update-unavailable");
+        assert_eq!(not_updated_id(false, true, false, false), "update-scoop");
         // Only the spec builds the RPM: its build must keep the feature, or the option comes back.
         let spec = include_str!("../eyecansee.spec");
         assert!(spec.lines().any(|l| l.starts_with("cargo build") && l.contains("--features rpm")));
