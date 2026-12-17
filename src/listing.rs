@@ -27,7 +27,38 @@ thread_local! {
     pub(crate) static REBUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Check of 9/12 D9: the items deleted while a reading of their folder was on its way, by folder
+/// (`App::deleted_while_read`), until that reading comes.
+pub(crate) type ReadBefore = HashMap<String, HashSet<String>>;
+
 impl App {
+    /// Check of 9/12 D9: items deleted (`items`, as `remove_items` takes them) while a reading of
+    /// their folder was on its way (`on_their_way`, `listing_pending` when the deletion was told):
+    /// that reading may be from before it, and put them back in the grid until the next one, on a
+    /// share of the network the timed one, seconds later. Kept for it (`without_deleted`); their
+    /// folder is read once more after it (`Deleting::relist`), for what else it may lack, such as
+    /// a trash the deletion made (servers and phones read again only with F5).
+    pub(crate) fn deleted_while_read(&mut self, items: &[(String, bool)], on_their_way: &HashSet<String>) {
+        for (path, _) in items {
+            let dir = source::listed_in(path);
+            if on_their_way.contains(&dir) {
+                self.deleting.read_before.entry(dir.clone()).or_default().insert(path.clone());
+                self.deleting.relist.insert(dir);
+            }
+        }
+    }
+
+    /// The listing `r` of `dir` that came, without the items deleted while it was on its way
+    /// (`deleted_while_read`), forgotten with it whatever it is: a later reading is shown as it
+    /// comes (a file made again with the same name).
+    pub(crate) fn without_deleted(&mut self, dir: &str, r: Result<Listing, source::Error>) -> Result<Listing, source::Error> {
+        let gone = self.deleting.read_before.remove(dir);
+        r.map(|l| match gone {
+            Some(gone) => without(l, &gone),
+            None => l,
+        })
+    }
+
     /// Item deleted: out of the listing, as if read again. A deleted folder also takes the
     /// listings under it, and the current folder if it was inside. `to_trash`: moved into the
     /// trash folder next to it, whose button appears if it was not there (phones and servers have
@@ -385,6 +416,15 @@ fn moves(old: &Listing, new: &Listing) -> (Vec<Option<usize>>, HashMap<usize, us
     (to, moved)
 }
 
+/// `l` without the items `gone` (`App::without_deleted`): folders, files and Android's trashed files.
+fn without(mut l: Listing, gone: &HashSet<String>) -> Listing {
+    l.dirs.retain(|d| !gone.contains(d));
+    l.dir_dates.retain(|d, _| !gone.contains(d));
+    l.files.retain(|f| !gone.contains(&f.path));
+    l.trashed.retain(|f| !gone.contains(&f.path));
+    l
+}
+
 /// Whether the folder open `dir` goes with the item `path` removed (it was inside it).
 /// A file whose name starts the folder's (`a/IMG_1.jpg`, `a/IMG_1.jpg.bak/`) is not it: the grid
 /// went up to the folder above (audit 1.15).
@@ -603,6 +643,73 @@ mod tests {
         assert!(!h.app.relist_again.contains(&here), "the reading once more started");
         h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "b.png back, read once more");
         assert!(!h.app.relisting.contains(&here), "the mark of the reading gone with it");
+    }
+
+    /// Check of 9/12 D9: a file deleted while a reading of its folder was on its way (on a share
+    /// of the network the timed one) came back in the grid with that reading, read before the
+    /// deletion, until the next one, seconds later. It stays out, and the folder is read once more
+    /// after it. A deletion with no reading on its way keeps nothing, nor does a reading that
+    /// fails. b.png stays on the disk: the reading once more shows it, as any later one.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_file_deleted_while_its_folder_is_read_stays_out() {
+        if crate::audit_family_1::own_folder("listing::tests::a_file_deleted_while_its_folder_is_read_stays_out") {
+            return;
+        }
+        let dir = sized("deleted-while-read", &[("a.png", 8, 6), ("b.png", 8, 6), ("c.png", 8, 6)]);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 3 && app.listing_pending.is_empty(), "the folder listed");
+        let here = h.app.dir.clone();
+        let names = |h: &crate::audit_family_1::Harness| h.app.files().iter().map(|f| source::name(&f.path).to_string()).collect::<Vec<_>>();
+        let deleted = |name: &str| crate::loader::Msg::Deleted(format!("{here}{name}"), source::Deletion::Permanent, Ok(()));
+        // A reading on its way, read before the deletion of b.png was told.
+        h.app.listing_pending.insert(here.clone());
+        h.app.tx.send(deleted("b.png")).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(names(&h), ["a.png", "c.png"], "b.png out of the grid at once");
+        h.app.tx.send(listed(&h, &["a.png", "b.png", "c.png"])).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(names(&h), ["a.png", "c.png"], "b.png back with the reading from before the deletion");
+        assert!(h.app.deleting.read_before.is_empty(), "forgotten with its reading");
+        assert!(h.app.listing_pending.contains(&here), "the folder read once more after it");
+        h.until(|app| app.files().len() == 3 && app.listing_pending.is_empty() && app.relist_again.is_empty(), "read once more, b.png still on the disk");
+        // No reading on its way: nothing kept, the next listing as it comes.
+        h.app.tx.send(deleted("c.png")).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.deleting.read_before.is_empty(), "no reading on its way, nothing kept");
+        h.app.listing_pending.insert(here.clone());
+        h.app.tx.send(listed(&h, &["a.png", "b.png", "c.png"])).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(names(&h), ["a.png", "b.png", "c.png"], "a reading asked after the deletion, shown as it came");
+        // The reading on its way fails: what was kept goes with it.
+        h.app.listing_pending.insert(here.clone());
+        h.app.tx.send(deleted("a.png")).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.deleting.read_before.len(), 1);
+        let failed = crate::loader::Msg::Listed(h.app.base.clone(), here.clone(), Err(("error-detail", "made-up error for the test".into())));
+        h.app.tx.send(failed).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.deleting.read_before.is_empty(), "forgotten with the reading that failed");
+    }
+
+    /// Check of 9/12 D9: a listing without the items deleted while it was on its way (folders,
+    /// files, Android's trashed files), the others as they were.
+    #[test]
+    fn a_listing_without_what_was_deleted() {
+        let file = |p: &str| File { path: p.into(), size: 1, modified: "2026-12-16".into() };
+        let l = Listing {
+            dirs: vec!["p/old/".into(), "p/sub/".into()],
+            dir_dates: HashMap::from([("p/old/".into(), "2026-12-01".into()), ("p/sub/".into(), "2026-12-02".into())]),
+            files: vec![file("p/a.jpg"), file("p/b.jpg")],
+            trashed: vec![file("p/.trashed-1-x.jpg"), file("p/.trashed-1-y.jpg")],
+            ..Default::default()
+        };
+        let gone = HashSet::from(["p/old/".to_string(), "p/b.jpg".into(), "p/.trashed-1-x.jpg".into(), "p/never.jpg".into()]);
+        let l = without(l, &gone);
+        assert_eq!(l.dirs, ["p/sub/"]);
+        assert_eq!(l.dir_dates.keys().collect::<Vec<_>>(), ["p/sub/"]);
+        assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["p/a.jpg"]);
+        assert_eq!(l.trashed.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["p/.trashed-1-y.jpg"]);
     }
 
     /// Audit 1.3, F5 in the viewer (`refresh`): the image open keeps its place, a file new comes

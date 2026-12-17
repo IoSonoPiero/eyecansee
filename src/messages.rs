@@ -26,6 +26,8 @@ pub(crate) struct Deleting {
     pub(crate) emptying: crate::emptying::Emptying,
     pub(crate) wait: Option<crate::share_wait::DeletionWait>,
     pub(crate) late: crate::share_wait::Late,
+    /// Items deleted while a reading of their folder was on its way (`App::deleted_while_read`).
+    pub(crate) read_before: crate::listing::ReadBefore,
 }
 
 /// A deletion done goes into `deleted`, out of the listings with those after it (audit 1.8);
@@ -241,6 +243,7 @@ impl App {
             Err(e) => log!("listing {dir:?} of {base:?}: ERROR {e:?}"),
         }
         self.listing_pending.remove(&dir);
+        let r = self.without_deleted(&dir, r);
         // The mark of this reading goes before another starts, which keeps its own: it went
         // after, and the next listing came in without the files followed (audit 1.3).
         self.relisting.remove(&dir);
@@ -340,6 +343,7 @@ impl App {
         }
         let items: Vec<(String, bool)> = done.iter().map(|(path, how)| (path.clone(), *how == source::Deletion::TrashFolder)).collect();
         let on_their_way = self.listing_pending.clone();
+        self.deleted_while_read(&items, &on_their_way);
         self.remove_items(&items);
         for (path, _) in done {
             log!("deleted {path:?}");

@@ -138,6 +138,7 @@ impl App {
                 self.select_after = None;
                 self.listing_pending.clear();
                 self.relist_again.clear();
+                self.deleting.read_before.clear();
                 self.network_folders.loud.clear();
                 self.network_folders.waiting = None;
                 self.error = None;
