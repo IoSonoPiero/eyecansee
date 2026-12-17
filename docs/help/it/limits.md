@@ -36,6 +36,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - A volte un telefono non risponde a una richiesta per molto tempo (visto su Windows, eliminando file appena creati). La barra di stato lo dice, con i secondi e il file, ed EyeCanSee riprende da solo appena il telefono risponde.
 - Un telefono aperto tramite il collegamento del file manager è più lento di quello diretto: nelle cartelle con centinaia di file circa una miniatura al secondo.
 - Le foto eliminate dalla Galleria Xiaomi vanno nel cestino privato della Galleria, che EyeCanSee non vede.
+- Un telefono spento ma ancora collegato col cavo continua a mostrare le sue cartelle e le sue foto finché non premi **F5**.
 
 ## Dischi e server
 

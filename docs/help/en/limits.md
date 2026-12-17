@@ -36,6 +36,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - Sometimes a phone does not answer a request for a long time (seen on Windows, deleting files just created). The status bar says so, with the seconds and the file, and EyeCanSee carries on by itself as soon as the phone answers.
 - A phone opened through the file manager's connection is slower than the direct one: in folders with hundreds of files about one thumbnail per second.
 - Photos deleted from the Xiaomi Gallery go to the Gallery's own private trash, which EyeCanSee cannot see.
+- A phone that is switched off but still connected by its cable keeps showing its folders and photos until you press **F5**.
 
 ## Disks and servers
 
