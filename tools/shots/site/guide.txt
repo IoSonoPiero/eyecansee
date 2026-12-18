@@ -2,7 +2,7 @@
 # and made larger over the grid. Coordinates for a 1200 x 800 window.
 open /home/demo/Pictures/Holiday
 3 act manual
-4.5 click 87 528
+4.5 click 87 549
 5.5 drag 452 33 535 105 0.6
 7 drag 993 702 1100 768 0.6
 9.5 shot

@@ -3052,6 +3052,11 @@ tip-pdf-text =
     I documenti PDF compaiono nella griglia con la loro prima pagina e si aprono nel visore con le pagine una sotto l'altra.
 
     La **rotellina** scorre le pagine, **Pag↓** e **Pag↑** vanno all'inizio della pagina successiva e della precedente; **Ctrl** e la rotellina ingrandiscono. Li mostra il motore PDF, da scaricare una volta sola da **Strumenti > Opzioni… > Componenti aggiuntivi**.
+tip-print-title = Stampare immagini e PDF
+tip-print-text =
+    Seleziona immagini e documenti PDF nella griglia, o aprine uno nel visore, e premi **Ctrl + P** (o **File > Stampa…**).
+    - Ogni immagine o pagina va su un foglio a parte: un'immagine intera e girata come la vedi, un PDF alla sua misura vera.
+    - Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
 pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.

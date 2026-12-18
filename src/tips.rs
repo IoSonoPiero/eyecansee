@@ -50,11 +50,11 @@ pictures![
     [
         "welcome", "help", "right-click", "phone", "servers", "viewer", "video", "editor", "cover", "resize", "convert-video",
         "bookmarks", "metadata", "models", "duplicates", "trash", "details", "slideshow", "addons", "pano", "filter", "drag", "player",
-        "subtitles", "new-window", "copy-image", "pdf",
+        "subtitles", "new-window", "copy-image", "pdf", "print",
     ],
     "it": [
         "welcome", "help", "right-click", "phone", "servers", "resize", "convert-video", "bookmarks", "metadata", "duplicates",
-        "trash", "details", "addons", "pano", "filter", "drag", "video", "player", "subtitles", "new-window", "copy-image",
+        "trash", "details", "addons", "pano", "filter", "drag", "video", "player", "subtitles", "new-window", "copy-image", "print",
     ],
 ];
 
@@ -93,6 +93,7 @@ pub(crate) const TIPS: &[Tip] = &[
     tip("new-window", "start"),
     tip("copy-image", "viewer"),
     tip("pdf", "pdf"),
+    tip("print", "print"),
 ];
 
 /// Today, as days since 1970 in UTC.

@@ -20,10 +20,10 @@
 # The site's pictures (site/img, docs/screenshots) have their scenes in tools/shots/site/, left out
 # when no scene is named: tools/shots.sh site/guide site/guide-search site/bookmarks
 # site/open-location site/servers, with EYECANSEE_SHOTS_TO=<folder> for the pictures (default
-# docs/help/img). site/grid, site/viewer, site/devices, site/video-convert and site/model-3d are those of the
-# README and of its pages in docs/ too (docs/screenshots/<name>.png, the first command below only); grid and viewer want a
-# real phone with the folder DCIM/EyeCanSee-demo (docs/screenshots/SOURCES.txt), devices the FTP
-# server below.
+# docs/help/img). site/grid, site/viewer, site/devices, site/video-convert, site/convert, site/rotate and
+# site/model-3d are those of the README and of its pages in docs/ too (docs/screenshots/<name>.png, the
+# first command below only); devices wants a real phone, listed and not opened
+# (docs/screenshots/SOURCES.txt), and the FTP server below.
 # The tips at startup (src/tips.rs) have their own pictures, docs/tips/<name>.webp, from the scenes of
 # tools/shots/tips/, also left out when no scene is named: EYECANSEE_SHOTS_TO=docs/tips tools/shots.sh
 # tips/welcome tips/help … (all of them: tools/shots/tips/*.txt). Each is 640 x 360, the part of the

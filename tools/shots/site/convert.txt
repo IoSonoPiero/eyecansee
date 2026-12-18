@@ -1,0 +1,11 @@
+# Save as… on a photo open in the viewer: the original and the copy converted to WebP side by
+# side, with the options of WebP, the metadata, the folder and the name. Coordinates for a
+# 1200 x 800 window.
+open /home/demo/Pictures/Holiday
+2 open Sunset.jpg
+3.5 act convert
+5 click 657 538   # Format
+6 click 640 611   # WebP, in its list
+6.5 move 300 700
+10 shot
+10.5 end

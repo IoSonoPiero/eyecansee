@@ -1,0 +1,13 @@
+# Tip "Printing images and PDFs" (#385): three photos selected in the Holiday folder, the File
+# menu open with the pointer on Print… (Ctrl + P). The menu only: the system's print window is
+# never opened, nothing is sent to a printer. Taken before the hover text of Print… appears: it
+# would cover the photos selected.
+open /home/demo/Pictures/Holiday
+width 640
+3 mark Grand Canyon.jpg
+3.2 mark Iceberg.jpg
+3.4 mark Lake Garda.dng
+4 click 16 12
+4.5 move 60 310 0.2
+4.9 shot print 0 0 960 540
+5.5 end
