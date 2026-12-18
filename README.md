@@ -53,7 +53,7 @@ The Windows installer, the zip and the AppImage update themselves and are signed
 - **[Browsing](docs/help/en/grid.md)** of folders, external disks, servers, cameras and Android phones, with thumbnails and [bookmarks](docs/help/en/bookmarks.md).
 - **[Viewer](docs/help/en/viewer.md)** with zoom, animated images, motion photos, 360° panoramas, [photo details](docs/help/en/metadata.md) and a [slideshow](docs/help/en/slideshow.md).
 - **[File management](docs/help/en/copy-move.md)**: copy and move, also from one device to another, rename and delete, with a [trash](docs/help/en/delete.md).
-- **[Videos](docs/help/en/video.md)**: thumbnails in the grid, playback in the viewer, the frame shown saved as a picture; audio files are played too.
+- **[Videos](docs/help/en/video.md)**: thumbnails in the grid, playback in the viewer, the frame shown saved as an image; audio files are played too.
 - **[Duplicates](docs/help/en/duplicates.md)**: identical photos, videos and audio files found on any device.
 - **[Image editor](docs/help/en/editor.md)**: annotations, solid boxes over private data, filters, crop, rotation, resizing.
 - **[Rotating](docs/help/en/rotate.md)** of images, without loss where the format allows it, and of videos.
