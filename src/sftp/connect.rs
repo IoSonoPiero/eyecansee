@@ -28,7 +28,7 @@ pub struct Target {
 }
 
 /// Servers logged in to with an RSA key in this session, each warned once, and the one whose
-/// warning is still to be shown (`rsa_login`): RUSTSEC-2023-0071 has no fix in the `rsa` crate.
+/// warning is still to be shown (`rsa_login`): ed25519 is the default of ssh-keygen today.
 static RSA: Mutex<(Vec<String>, Option<String>)> = Mutex::new((Vec::new(), None));
 
 /// The server just logged in to with an RSA key, to warn about it once.

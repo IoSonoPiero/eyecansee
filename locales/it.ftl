@@ -156,8 +156,8 @@ cert-changed-ask =
 host-ok = Collegati
 sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
 
-    Funziona, ma la libreria RSA usata da EyeCanSee ha un difetto noto non ancora corretto (RUSTSEC-2023-0071): in teoria chi controlla il server, misurando i tempi di moltissimi accessi, potrebbe ricavare la chiave.
-    Meglio passare a una chiave ed25519 (ssh-keygen -t ed25519).
+    Funziona. **Le chiavi ed25519 sono quelle che oggi ssh-keygen crea di serie.**
+    Meglio passare a una di queste (ssh-keygen -t ed25519).
 
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
 error-trash-failed = Non è stato possibile spostare l'originale nel cestino: è rimasto intatto.

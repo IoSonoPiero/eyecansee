@@ -29,7 +29,7 @@ L'ultimo è un alias di `~/.ssh/config`. Senza utente, FTP entra come `anonymous
 - Entra con i file di chiave senza passphrase, oppure con la password. Non usa mai l'agente SSH del sistema. Per una chiave con passphrase, salva il server nella gestione server.
 - Una password scritta nell'indirizzo viene provata per prima.
 - Se il server rifiuta, si apre **File > Apri indirizzo…** con tutto compilato, pronto per la password; **Salva e apri** la conserva anche tra i server salvati. Il motivo del rifiuto è scritto in alto in quella finestra, e solo lì. Con **Annulla** resti sul server, che mostra in grigio al centro l'inizio del messaggio, e **F5** chiede di nuovo la password.
-- Le chiavi RSA funzionano, ma dopo un accesso con una di esse EyeCanSee avvisa una volta per server: la libreria che usa ha un difetto noto ancora senza correzione. Una chiave ed25519 è la scelta migliore.
+- Le chiavi RSA funzionano; dopo un accesso con una di esse EyeCanSee consiglia, una volta per server, di passare a una chiave ed25519, il tipo che oggi ssh-keygen crea di serie.
 
 ## Lavorare su un server
 

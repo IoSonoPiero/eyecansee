@@ -21,9 +21,6 @@ ignore = [
     { id = "RUSTSEC-2026-0545", reason = "zip AES-encrypted entries only, with the aes-crypto feature, which is not on" },
     { id = "RUSTSEC-2026-0547", reason = "zip Shrink, Reduce and Implode only, with the legacy-zip feature, which is not on" },
     { id = "RUSTSEC-2026-0548", reason = "zip ZipStreamReader and read_zipfile_from_stream only, used neither by us nor by image-extras; the fix (zip 9.0.5) must be turned on by hand" },
-    # rsa (from russh, for RSA keys, still common on servers): no fixed version exists. Kept on the
-    # user's decision (2026-10-30); the app warns once per server after a login with an RSA key.
-    { id = "RUSTSEC-2023-0071", reason = "no fix in rsa; RSA keys kept, the app warns when one is used" },
 ]
 
 # The licences in use on 2026-10-26, all compatible with GPL-3.0-or-later (EyeCanSee's). A new
