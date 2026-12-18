@@ -9,10 +9,10 @@
 # Output: target\pdf-engine-windows\pdf-engine-windows-x64-<pdfium>-<build>.tar.gz
 param([string]$Build = "1")
 $ErrorActionPreference = "Stop"
-# PDFium chromium/8193, the same version as build-pdf-engine-linux.sh: the SHA-256 GitHub gives for the
+# PDFium chromium/8206, the same version as build-pdf-engine-linux.sh: the SHA-256 GitHub gives for the
 # release's file. To update: version and SHA-256 here and there, then a new `version` in component.rs.
-$Pdfium = "8193"
-$PdfiumSha256 = "7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f"
+$Pdfium = "8206"
+$PdfiumSha256 = "6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489"
 $Engine = "eyecansee-pdf-engine.exe"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
@@ -60,7 +60,7 @@ foreach ($f in $Engine, "pdfium.dll") {
 # Licences, in one flat file: ours, PDFium's and those of what is inside it, the engine's crates
 # (hayro with the 14 Foxit fonts of PDFium and its ICC profiles, pdfium-render...).
 $pdfiumLicences = @(Get-ChildItem "$B\pdfium\licenses" -File | Sort-Object Name)
-# 18 on 8193 (pdfium.txt and 17 of what it contains): one more or less is a change to read first.
+# 18 on 8193 and 8206 (pdfium.txt and 17 of what it contains): one more or less is a change to read first.
 if ($pdfiumLicences.Count -ne 18) { throw "PDFium has $($pdfiumLicences.Count) licence files, not 18: read them" }
 # 91 crates on 7/12/2026: EyeCanSee's minimum of 100 is not the engine's.
 & "$PSScriptRoot\third-party-licenses.ps1" -Project pdf-engine -Out "$B\crates.txt" -Features "--locked" -Program eyecansee-pdf-engine -MinCrates 60
