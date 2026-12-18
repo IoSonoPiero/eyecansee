@@ -301,7 +301,7 @@ pub(crate) mod tests {
     fn the_lead_is_the_first_paragraph() {
         assert_eq!(lead("Delete \"a.jpg\"?\n\n**Cannot be undone.**"), ("Delete \"a.jpg\"?", "**Cannot be undone.**"));
         assert_eq!(lead("Move \"a.jpg\" to the trash?"), ("Move \"a.jpg\" to the trash?", ""));
-        assert!(message_lead("**host** opened with an RSA key.\n\nIt works, but…"));
+        assert!(message_lead("**host** opened with an RSA key.\n\nIt works. …"));
         assert!(!message_lead("Images saved: **2**."), "one sentence: not all in bold");
         assert!(!message_lead("One line\nand another\n\nthen more"), "a first paragraph of two lines");
         assert!(!message_lead("- an item\n\nthen more"), "a list first");

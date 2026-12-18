@@ -206,7 +206,7 @@ impl App {
     /// server whose certificate no known authority vouches for (its fingerprint, as browsers show it). Trusted, the
     /// key goes to known_hosts and the folder is read again (the server's starting folder if it
     /// had none).
-    /// Also the warning, once per server, after a login with an RSA key (RUSTSEC-2023-0071).
+    /// Also the warning, once per server, after a login with an RSA key (ed25519 suggested).
     pub(crate) fn host_window(&mut self, ctx: &egui::Context) {
         if self.notice.is_none()
             && let Some(host) = crate::sftp::rsa_login()

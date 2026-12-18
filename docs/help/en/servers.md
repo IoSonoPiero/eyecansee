@@ -29,7 +29,7 @@ The last one is an alias from `~/.ssh/config`. Without a user, FTP logs in as `a
 - It logs in with key files without a passphrase, or with the password. It never uses the system's SSH agent. For a key with a passphrase, save the server in the server manager.
 - A password typed in the address is tried first.
 - If the server refuses, **File > Open address…** opens with everything filled in, ready for the password; **Save and open** also keeps it among the saved servers. Why the server refused is written at the top of that window, and only there. With **Cancel** you stay on the server, which shows the start of the message in grey in the middle, and **F5** asks for the password again.
-- RSA keys work, but after a login with one, EyeCanSee warns once per server: the library it uses has a known flaw with no fix yet. An ed25519 key is the better choice.
+- RSA keys work; after a login with one, EyeCanSee suggests once per server switching to an ed25519 key, the kind ssh-keygen makes by default today.
 
 ## Working on a server
 
