@@ -63,9 +63,11 @@ impl App {
         let boxed = self.phone_left_box.is_some();
         let jobs = crate::box_keys::controls(ctx).len() > usize::from(boxed);
         // Ctrl+F's box on a PDF (#425): its Enter and Esc; without it, text selected: its Esc
-        // (G15.2, audit 15/12).
+        // (G15.2, audit 15/12). Only while they are theirs (TK1, 18/12): not with the guide, the
+        // Options or a window that asks open, whose Esc it is; a window that asks takes the keys
+        // before the box (`asking_keys`), also with the keyboard in it.
         #[cfg(feature = "pdf")]
-        let (finding, selected) = (self.pdf_find_open(), self.pdf_text_selected());
+        let (finding, selected) = (self.pdf_find_open() && !self.asking() && self.pdf_find_has_keys(ctx), self.pdf_text_selected() && self.pdf_select_has_keys(ctx));
         #[cfg(not(feature = "pdf"))]
         let (finding, selected) = (false, false);
         // Not with the guide open, whose Esc it can be (`help_esc`).

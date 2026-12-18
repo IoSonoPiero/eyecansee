@@ -156,8 +156,8 @@ cert-changed-ask =
 host-ok = Collegati
 sftp-rsa-key = **{ $host }** aperto con una chiave RSA.
 
-    Funziona, ma la libreria RSA usata da EyeCanSee ha un difetto noto non ancora corretto (RUSTSEC-2023-0071): in teoria chi controlla il server, misurando i tempi di moltissimi accessi, potrebbe ricavare la chiave.
-    Meglio passare a una chiave ed25519 (ssh-keygen -t ed25519).
+    Funziona. **Le chiavi ed25519 sono quelle che oggi ssh-keygen crea di serie.**
+    Meglio passare a una di queste (ssh-keygen -t ed25519).
 
     Questo avviso compare una volta per server a ogni avvio di EyeCanSee.
 error-trash-failed = Non è stato possibile spostare l'originale nel cestino: è rimasto intatto.
@@ -3052,6 +3052,11 @@ tip-pdf-text =
     I documenti PDF compaiono nella griglia con la loro prima pagina e si aprono nel visore con le pagine una sotto l'altra.
 
     La **rotellina** scorre le pagine, **Pag↓** e **Pag↑** vanno all'inizio della pagina successiva e della precedente; **Ctrl** e la rotellina ingrandiscono. Li mostra il motore PDF, da scaricare una volta sola da **Strumenti > Opzioni… > Componenti aggiuntivi**.
+tip-print-title = Stampare immagini e PDF
+tip-print-text =
+    Seleziona immagini e documenti PDF nella griglia, o aprine uno nel visore, e premi **Ctrl + P** (o **File > Stampa…**).
+    - Ogni immagine o pagina va su un foglio a parte: un'immagine intera e girata come la vedi, un PDF alla sua misura vera.
+    - Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
 pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.

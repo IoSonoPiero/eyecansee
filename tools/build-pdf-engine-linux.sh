@@ -13,11 +13,12 @@ set -euo pipefail
 # From the repository's folder wherever it is started: podman mounts it.
 cd "$(dirname "$0")/.."
 BUILD=${1:-1}
-# PDFium chromium/8193 (30/11/2026), the version measured on 6/12/2026 (notes, pdf-misura-2026-12):
-# the SHA-256 GitHub gives for the release's file. To update: version and SHA-256 here and in
-# build-pdf-engine-windows.ps1, then a new `version` in src/component.rs; never a file name reused.
-PDFIUM=8193
-PDFIUM_SHA256=36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3
+# PDFium chromium/8206 (9/12/2026, pdfium 9469fd74), for the fix of CVE-2026-153142 (2a42d28da2,
+# not in chromium/8193 measured on 6/12/2026): the SHA-256 GitHub gives for the release's file. To
+# update: version and SHA-256 here and in build-pdf-engine-windows.ps1, then a new `version` in
+# src/component.rs; never a file name reused.
+PDFIUM=8206
+PDFIUM_SHA256=d9a0530e58ba813240eb699ad47c1c699e4dd6f967941b4a76ca1e9e61f38d89
 ENGINE=eyecansee-pdf-engine
 NAME=pdf-engine-linux-x64-$PDFIUM-$BUILD.tar.gz
 
@@ -74,7 +75,7 @@ echo
 # and those of what is inside it, the crates of the engine (hayro with the 14 Foxit fonts of PDFium
 # and its ICC profiles, pdfium-render...).
 pdfium_licences=("$B"/pdfium/licenses/*)
-# 18 on 8193 (pdfium.txt and 17 of what it contains): one more or less is a change to read first.
+# 18 on 8193 and 8206 (pdfium.txt and 17 of what it contains): one more or less is a change to read first.
 [[ ${#pdfium_licences[@]} -eq 18 ]] || { echo "PDFium has ${#pdfium_licences[@]} licence files, not 18: read them" >&2; exit 1; }
 PROGRAM=$ENGINE tools/third-party-licenses.sh "$B/crates.txt" --manifest-path pdf-engine/Cargo.toml --locked
 interpret=$(jq -r '.packages[] | select(.name == "hayro-interpret") | .manifest_path | sub("/Cargo.toml$"; "")' \

@@ -1275,9 +1275,26 @@ pub(crate) mod tests {
         for f in ["XCF", "PICT", "MIFF", "MNG", "JNG", "WPG", "PSB", "PSD", "PNG", "JPEG", "TIFF", "WEBP", "DNG", "CR2"] {
             assert!(may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} not read");
         }
-        for f in ["PSD", "EXIF", "XMP", "8BIM", "IPTC", "ICC"] {
+        // From ImageMagick 7.1.2-38 a coder is used only if the name of its module is allowed too.
+        let module = |f: &str| {
+            let c = CString::new(f).unwrap();
+            // SAFETY: as above; the information and its name belong to ImageMagick, copied out here.
+            unsafe {
+                let e = magick_rust::bindings::AcquireExceptionInfo();
+                let info = magick_rust::bindings::GetMagickInfo(c.as_ptr(), e);
+                magick_rust::bindings::DestroyExceptionInfo(e);
+                (!info.is_null()).then(|| CStr::from_ptr(magick_rust::bindings::GetMagickModuleName(info)).to_string_lossy().into_owned())
+            }
+        };
+        for f in ["PSD", "MIFF", "EXIF", "XMP", "8BIM", "IPTC", "ICC", "ICM"] {
             assert!(may(PolicyDomain::Coder, PolicyRights::Write, f), "{f} not written");
+            let m = module(f).unwrap_or_else(|| panic!("{f} unknown"));
+            assert!(may(PolicyDomain::Coder, PolicyRights::Write, &m), "{f} not written: its module {m} not allowed");
         }
+        // ICO (module ICON) and FF (FARBFELD) are read by `image`; their modules would be formats
+        // EyeCanSee does not open.
+        let refused: Vec<String> = magick_reads().into_iter().filter(|f| !["ICO", "FF"].contains(&f.as_str())).filter_map(|f| module(&f).filter(|m| !may(PolicyDomain::Coder, PolicyRights::Read, m)).map(|m| format!("{f} ({m})"))).collect();
+        assert!(refused.is_empty(), "read with their modules not allowed: {refused:?}");
         assert!(!may(PolicyDomain::Delegate, PolicyRights::Execute, "gs"), "other programs started");
         assert!(!may(PolicyDomain::Path, PolicyRights::Read, "@/etc/hosts"), "paths read from a list");
         // A drawing of ImageMagick, given as a picture, is not read by its content.

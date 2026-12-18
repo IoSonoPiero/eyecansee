@@ -157,8 +157,8 @@ cert-changed-ask =
 host-ok = Connect
 sftp-rsa-key = **{ $host }** opened with an RSA key.
 
-    It works, but the RSA library EyeCanSee uses has a known flaw with no fix yet (RUSTSEC-2023-0071): in theory whoever controls the server, by timing a great many logins, could work out the key.
-    Better switch to an ed25519 key (ssh-keygen -t ed25519).
+    It works. **ed25519 keys are what ssh-keygen makes by default today.**
+    Better switch to one (ssh-keygen -t ed25519).
 
     This warning appears once per server each time EyeCanSee starts.
 error-trash-failed = The original could not be moved to the trash: it is unchanged.
@@ -3032,13 +3032,18 @@ tip-new-window-text =
 tip-copy-image-title = Copying the image to another program
 tip-copy-image-text =
     In the viewer, **Ctrl + C** puts the image on the clipboard, at its full size and turned as you see it: paste it with **Ctrl + V** into an image editor, a document or a chat.
-    - On a video it copies the frame shown; on a 3D model or a drawing, the picture **Save as…** would make.
+    - On a video it copies the frame shown; on a 3D model or a drawing, the image **Save as…** would make.
     - To copy the file itself, to paste it into a folder: **Edit > Copy file**.
 tip-pdf-title = PDF documents
 tip-pdf-text =
     PDF documents appear in the grid with their first page and open in the viewer with their pages one under the other.
 
     The **wheel** scrolls the pages, **Page Down** and **Page Up** go to the start of the next and the previous page; **Ctrl** and the wheel zoom. They are shown by the PDF engine, downloaded once from **Tools > Options… > Add-ons**.
+tip-print-title = Printing images and PDFs
+tip-print-text =
+    Select images and PDF documents in the grid, or open one in the viewer, and press **Ctrl + P** (or **File > Print…**).
+    - Each image or page goes on a sheet of its own: an image whole and turned as you see it, a PDF at its true size.
+    - The printer, the paper, the copies and the pages are chosen in the system's print window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
 pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
