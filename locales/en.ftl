@@ -3032,7 +3032,7 @@ tip-new-window-text =
 tip-copy-image-title = Copying the image to another program
 tip-copy-image-text =
     In the viewer, **Ctrl + C** puts the image on the clipboard, at its full size and turned as you see it: paste it with **Ctrl + V** into an image editor, a document or a chat.
-    - On a video it copies the frame shown; on a 3D model or a drawing, the picture **Save as…** would make.
+    - On a video it copies the frame shown; on a 3D model or a drawing, the image **Save as…** would make.
     - To copy the file itself, to paste it into a folder: **Edit > Copy file**.
 tip-pdf-title = PDF documents
 tip-pdf-text =
