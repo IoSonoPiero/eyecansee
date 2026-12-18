@@ -469,3 +469,47 @@ fn ctrl_f_on_a_pdf_read_again_looks_for_it_again() {
     assert!(!matches!(h.app.pdf.find.said(), Said::Count { total: 5, .. }), "the count of the PDF before");
     h.until(|a| a.pdf.find.said() == Said::Count { n: 1, total: 2, searching: false }, "the two «café» of the PDF as it is now");
 }
+
+/// TK1 (keys check of 18/12, Piero: in the 0.79.0): "Now" in the Keys list has the Esc of the
+/// text selected and Enter and Esc of Ctrl+F's box only while those keys are theirs: not with the
+/// guide, the Options or a window that asks open, whose Esc it is (`help_esc`, `options_esc`,
+/// `asking_keys`). Without them, the rows are back.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn pdf_keys_under_now_only_while_they_are_theirs() {
+    if own_folder_with("pdf_find_view::tests::pdf_keys_under_now_only_while_they_are_theirs", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, b, _) = open_pdf("pdf-find-now");
+    h.app.keys_open = true;
+    h.key_with(Key::A, Modifiers::COMMAND);
+    h.until(|a| !a.pdf.docs[&b].select.is_empty(), "Ctrl+A: all the text selected");
+    let now = |h: &mut Harness| {
+        (0..2).for_each(|_| h.frame(Vec::new()));
+        h.app.now_keys(&h.ctx)
+    };
+    for (row, what) in [("hint-pdf-selected", "the selection"), ("hint-pdf-find", "the box")] {
+        if row == "hint-pdf-find" {
+            // The box open, the keyboard on the page: its Esc comes first, the selection kept.
+            h.key_with(Key::F, Modifiers::COMMAND);
+            h.frame(Vec::new());
+            h.blur();
+            assert!(h.app.pdf_find_open() && !focused(&h));
+        }
+        assert!(now(&mut h).contains(&row), "{what}: not under Now");
+        h.app.help.open = true;
+        assert!(!now(&mut h).contains(&row), "{what}: under Now with the guide open");
+        h.app.help.open = false;
+        h.app.options = true;
+        assert!(!now(&mut h).contains(&row), "{what}: under Now with the Options open");
+        h.key(Key::Escape);
+        assert!(!h.app.options, "Esc did not close the Options");
+        h.app.about = true;
+        assert!(!now(&mut h).contains(&row), "{what}: under Now with a window that asks");
+        h.key(Key::Escape);
+        assert!(!h.app.about, "Esc did not close About");
+        assert!(!h.app.pdf.docs[&b].select.is_empty() && h.app.viewing == Some(1), "{what}: Esc of a window took the selection away or closed the viewer");
+        assert_eq!(h.app.pdf_find_open(), row == "hint-pdf-find", "{what}: Esc of a window closed the box");
+        assert!(now(&mut h).contains(&row), "{what}: not under Now, the windows closed");
+    }
+}
