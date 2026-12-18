@@ -3039,6 +3039,11 @@ tip-pdf-text =
     PDF documents appear in the grid with their first page and open in the viewer with their pages one under the other.
 
     The **wheel** scrolls the pages, **Page Down** and **Page Up** go to the start of the next and the previous page; **Ctrl** and the wheel zoom. They are shown by the PDF engine, downloaded once from **Tools > Options… > Add-ons**.
+tip-print-title = Printing images and PDFs
+tip-print-text =
+    Select images and PDF documents in the grid, or open one in the viewer, and press **Ctrl + P** (or **File > Print…**).
+    - Each image or page goes on a sheet of its own: an image whole and turned as you see it, a PDF at its true size.
+    - The printer, the paper, the copies and the pages are chosen in the system's print window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working ({ $detail }).
 pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
