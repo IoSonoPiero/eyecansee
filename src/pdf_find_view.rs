@@ -133,7 +133,7 @@ impl App {
         }
         let focused = ctx.memory(|m| m.has_focus(field_id()));
         let layered = self.pdf_layers().is_some();
-        let others = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) || self.help.open || self.asking();
+        let has_keys = self.pdf_find_has_keys(ctx);
         let find = &mut self.pdf.find;
         if find.esc_held {
             raw_input.events.retain(|e| match e {
@@ -145,7 +145,7 @@ impl App {
                 _ => true,
             });
         }
-        if !find.open || !(focused || !others) {
+        if !find.open || !has_keys {
             return;
         }
         let (mut step, mut close, mut released, mut select, mut layers) = (0, false, false, false, false);
@@ -277,6 +277,14 @@ impl App {
     /// The box is open on the PDF shown: its keys in the Keys list, under "Now".
     pub(crate) fn pdf_find_open(&self) -> bool {
         self.pdf_open().is_some_and(|p| self.pdf.find.open_at(&p))
+    }
+
+    /// The box's Esc and Enter are its own (`pdf_find_input`): it has the keyboard, or nothing else
+    /// has it (another field, a menu, a window that asks, the guide).
+    pub(crate) fn pdf_find_has_keys(&self, ctx: &egui::Context) -> bool {
+        let focused = ctx.memory(|m| m.has_focus(field_id()));
+        let others = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) || self.help.open || self.asking();
+        focused || !others
     }
 
     /// The answer to `ask` about the text of the PDF at `path` (`pdf_view::pdf_text_arrived`):
