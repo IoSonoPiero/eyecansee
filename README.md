@@ -28,7 +28,7 @@ It is under active development. This page lists only what works now: new feature
 
 ### Windows
 
-From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, or with Scoop and Chocolatey ([details](docs/download.md#windows)).
+From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from Uptodown, or with Scoop and Chocolatey ([details](docs/download.md#windows)).
 
 <a name="linux"></a>
 
