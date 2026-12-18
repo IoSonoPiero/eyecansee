@@ -109,7 +109,9 @@ pub(super) static MAGICK_POLICY: std::sync::atomic::AtomicBool = std::sync::atom
 /// What ImageMagick may do here: read the formats of `magick_reads`, write those EyeCanSee asks
 /// it for (a PSD saved again, the profiles `magick_meta` takes out, MIFF in the tests), start no
 /// other program, apply no filter module, read no list of files named in a file. The same on every
-/// system, whatever `policy.xml` the package brings.
+/// system, whatever `policy.xml` the package brings. From ImageMagick 7.1.2-38 (its commit d6324a1,
+/// `IsCoderAuthorized`) a coder is used only if the name of its module is allowed too: the profiles
+/// are coders of the module META, which no coder is named after.
 #[cfg(feature = "magick")]
 pub(super) fn magick_policy() -> String {
     let read = magick_reads().join(",");
@@ -121,7 +123,7 @@ pub(super) fn magick_policy() -> String {
   <policy domain="coder" rights="none" pattern="*"/>
   <policy domain="coder" rights="read" pattern="{{{read}}}"/>
   <policy domain="coder" rights="read|write" pattern="{{PSD,MIFF}}"/>
-  <policy domain="coder" rights="write" pattern="{{EXIF,XMP,8BIM,IPTC,ICC,ICM}}"/>
+  <policy domain="coder" rights="write" pattern="{{EXIF,XMP,8BIM,IPTC,ICC,ICM,META}}"/>
 </policymap>"#
     )
 }
