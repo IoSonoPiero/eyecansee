@@ -81,6 +81,30 @@
   </provides>
 
   <releases>
+    <release version="0.79.0" date="2026-12-20">
+      <description>
+        <ul>
+          <li>PDF documents in the grid and in the viewer, with a PDF engine downloaded on request: pages one under the other, text to select, copy and search, page thumbnails, layers and documents with a password</li>
+          <li>Print images and PDF documents, from the viewer or from the grid (Ctrl+P)</li>
+          <li>Videos show subtitles and let you choose the audio track; the player bar has the time left, jumps, chapters and speed</li>
+          <li>Drag files onto a folder to move or copy them, and Ctrl+Z undoes the last move or copy</li>
+          <li>On Wayland, files can be dragged out of the window into other applications</li>
+          <li>Type in the grid to jump to a name; Ctrl+I shows only the names that match</li>
+          <li>More than one window at the same time; bookmarks and network folders in the left panel</li>
+          <li>Image editor: tools in a column that can be detached; every object turns, and can be copied and duplicated</li>
+          <li>Save photos as HEIC, through FFmpeg</li>
+          <li>Ctrl+C copies the image shown, or the frame of a video, to paste it into another program</li>
+          <li>EyeCanSee asks once whether to count this copy among those in use; it is off unless you say yes</li>
+          <li>A file whose name says another format is saved as what it is, and rotating an MP4 or MOV keeps every track</li>
+          <li>Network folders update by themselves, and one that stops answering no longer freezes the window</li>
+          <li>Windows: EyeCanSee is in Default apps with all its formats, and a button opens that page</li>
+          <li>Windows: with the Recycle Bin turned off for a disk, Delete says the file goes for good</li>
+          <li>Linux: on Wayland a file opened from the file manager brings EyeCanSee to the front</li>
+          <li>Linux: the Fedora package is about 13 MB smaller</li>
+          <li>Security: crafted SVG, FBX, RAW, CAD and GIMP files and SFTP servers can no longer fill the memory, and several other problems are fixed</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.78.0" date="2026-12-07">
       <description>
         <ul>

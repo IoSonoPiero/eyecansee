@@ -667,8 +667,14 @@ mod tests {
         h.app.tx.send(deleted("b.png")).unwrap();
         h.frame(Vec::new());
         assert_eq!(names(&h), ["a.png", "c.png"], "b.png out of the grid at once");
-        h.app.tx.send(listed(&h, &["a.png", "b.png", "c.png"])).unwrap();
+        // The reading once more, started by this listing while `receive` still takes the
+        // messages, waits behind it for the next frame: on a busy computer it came in the same
+        // frame, with b.png, still on the disk (CI red on 17/12; 14 runs in 40 on one core).
+        let (relay, rx) = std::sync::mpsc::channel();
+        let from_loader = std::mem::replace(&mut h.app.rx, rx);
+        relay.send(listed(&h, &["a.png", "b.png", "c.png"])).unwrap();
         h.frame(Vec::new());
+        h.app.rx = from_loader;
         assert_eq!(names(&h), ["a.png", "c.png"], "b.png back with the reading from before the deletion");
         assert!(h.app.deleting.read_before.is_empty(), "forgotten with its reading");
         assert!(h.app.listing_pending.contains(&here), "the folder read once more after it");
