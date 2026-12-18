@@ -1,7 +1,7 @@
 //! The count of the copies in use (#443), only of who says yes: at the start, at most once a day,
 //! a copy reads a file of a few bytes from the project's releases on GitHub, one file for each
-//! kind of copy, and GitHub counts the downloads. Nothing in the request tells one copy from
-//! another. Only our own packages are counted (feature `count`): a copy built from the sources,
+//! version and kind of copy, and GitHub counts the downloads. Nothing in the request tells one copy
+//! from another. Only our own packages are counted (feature `count`): a copy built from the sources,
 //! the test copy and the tests have no address, no question and no box. Without the interface.
 
 use std::path::Path;
@@ -12,8 +12,8 @@ use std::time::Duration;
 use crate::settings::Settings;
 use crate::update;
 
-/// The kinds of copy, one file each. Chocolatey installs the installer and Scoop the zip: they
-/// count there.
+/// The kinds of copy, one file each for every version. Chocolatey installs the installer and Scoop
+/// the zip: they count there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
     Store,
@@ -25,15 +25,16 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Its file in the release `usage-count`.
+    /// Its file in the release `usage-count`, for this version: `0.79.0-installer.txt`. Every
+    /// release adds its own files; until they are there, the copy gets a 404 (`REFUSED`).
     fn file(self) -> &'static str {
         match self {
-            Kind::Store => "microsoft-store.txt",
-            Kind::Installer => "installer.txt",
-            Kind::Zip => "zip.txt",
-            Kind::AppImage => "appimage.txt",
-            Kind::Flatpak => "flatpak.txt",
-            Kind::Fedora => "fedora.txt",
+            Kind::Store => concat!(env!("CARGO_PKG_VERSION"), "-microsoft-store.txt"),
+            Kind::Installer => concat!(env!("CARGO_PKG_VERSION"), "-installer.txt"),
+            Kind::Zip => concat!(env!("CARGO_PKG_VERSION"), "-zip.txt"),
+            Kind::AppImage => concat!(env!("CARGO_PKG_VERSION"), "-appimage.txt"),
+            Kind::Flatpak => concat!(env!("CARGO_PKG_VERSION"), "-flatpak.txt"),
+            Kind::Fedora => concat!(env!("CARGO_PKG_VERSION"), "-fedora.txt"),
         }
     }
 }
@@ -202,7 +203,8 @@ enum Read {
     Refused(u16),
 }
 
-/// Not found (the release `usage-count` or its file missing), forbidden, gone, too many requests.
+/// Not found (the release `usage-count` or its file missing, also the files of a version not added
+/// yet), forbidden, gone, too many requests.
 const REFUSED: [u16; 4] = [404, 403, 410, 429];
 
 /// The file at `url`, read whole and thrown away: GitHub counts it.
@@ -448,7 +450,7 @@ mod tests {
             for day in [None, Some(TODAY - 1), Some(TODAY)] {
                 let (path, s) = saved(&dir, answer, day);
                 assert!(start(&s, Some(&base), || panic!("no kind to look for"), &path, LONG, TODAY).is_none(), "{answer:?} {day:?}: not even a thread");
-                assert!(!read_today(&path, &format!("{base}appimage.txt"), LONG, TODAY), "{answer:?} {day:?}");
+                assert!(!read_today(&path, &format!("{base}{}", Kind::AppImage.file()), LONG, TODAY), "{answer:?} {day:?}");
                 assert_eq!(on_disk(&path).count_day, day);
             }
         }
@@ -518,6 +520,9 @@ mod tests {
         let mut before: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(!started(&s, &path, Some(&base)), "{status}: not read");
         assert_eq!(seen.lock().unwrap().len(), 1, "{status}");
+        // The file of this version: a copy whose version has no files there yet gets a 404.
+        let asked = seen.lock().unwrap()[0].to_lowercase();
+        assert!(asked.starts_with(&format!("get /{VERSION}-appimage.txt http/1.1\r\n")), "{status}: {asked}");
         let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         before["count_day"] = TODAY.into();
         assert_eq!(after, before, "{status}: the day saved, and nothing else");
@@ -531,7 +536,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The release `usage-count`, or its file, missing.
+    /// The release `usage-count`, or its file, missing: also a version whose files are not there
+    /// yet.
     #[test]
     fn a_missing_file_is_the_read_of_the_day() {
         the_read_of_the_day("404 Not Found");
@@ -643,13 +649,17 @@ mod tests {
             assert_eq!(asked.len(), 2);
             assert_eq!(asked[0], asked[1], "{kind:?}");
             let mut lines: Vec<_> = asked[0].trim_end().split("\r\n").map(str::to_lowercase).collect();
-            assert_eq!(lines.remove(0), format!("get /{file} http/1.1"));
+            assert_eq!(lines.remove(0), format!("get /{VERSION}-{file} http/1.1").to_lowercase());
             lines.sort();
             assert_eq!(lines, ["accept: */*".to_owned(), format!("host: {host}"), concat!("user-agent: eyecansee/", env!("CARGO_PKG_VERSION")).to_owned()]);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The version of this program: the files are called after it, so the next one changes no test.
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    /// The kinds of copy and their names, which in the release follow the version.
     const FILES: [(Kind, &str); 6] = [
         (Kind::Store, "microsoft-store.txt"),
         (Kind::Installer, "installer.txt"),
@@ -676,8 +686,25 @@ mod tests {
         }
         assert_eq!(BASE, None, "these tests");
         for (kind, file) in FILES {
-            assert_eq!(kind.file(), file);
+            assert_eq!(kind.file(), format!("{VERSION}-{file}"));
         }
+    }
+
+    /// One file for each version and kind of copy: its name is the version of the program, a `-`
+    /// and the kind, nothing else (no folder), and no two kinds share one.
+    #[test]
+    fn the_file_carries_the_version() {
+        assert!(!VERSION.is_empty() && VERSION.split('.').count() == 3, "{VERSION}");
+        let names: Vec<_> = FILES.map(|(kind, _)| kind.file()).into();
+        for (name, (_, file)) in names.iter().zip(FILES) {
+            let kind = name.strip_prefix(VERSION).and_then(|rest| rest.strip_prefix('-'));
+            assert_eq!(kind, Some(file), "{name}");
+            assert!(!name.contains('/') && name.ends_with(".txt"), "{name}");
+        }
+        let mut apart = names.clone();
+        apart.sort();
+        apart.dedup();
+        assert_eq!(apart.len(), names.len(), "{names:?}");
     }
 
     /// Condition e: only the builds of the four kinds of package turn the count on. A build from
