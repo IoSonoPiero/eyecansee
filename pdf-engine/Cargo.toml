@@ -17,7 +17,7 @@ publish = false
 # Kept as a fallback, inside the program: opens files that PDFium does not (pure Rust, no unsafe).
 hayro = "=0.9.0"
 # PDFium is loaded at run time from the program's own folder (libpdfium.so, pdfium.dll), the
-# build of bblanchon/pdfium-binaries chromium/8193; API 8179 is the latest this version knows.
+# build of bblanchon/pdfium-binaries chromium/8206; API 8179 is the latest this version knows.
 pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
 # Letters taken apart (NFKD) for the search that ignores accents: «perche» finds «perché», and «fi»
 # finds the ligature «ﬁ» (engine 1.2).
