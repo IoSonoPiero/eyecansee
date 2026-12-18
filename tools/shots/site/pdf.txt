@@ -1,0 +1,13 @@
+# docs/screenshots/pdf.png (metainfo): a PDF document with text, Travel notes.pdf (a made-up travel
+# booklet with four free photos, made by stage.sh from tools/shots/travel.ps), in the viewer with the
+# strip of the pages, a search for "ice" on its second result, the results lit and listed on the
+# right. Full window, 1200 x 800. Needs the PDF engine (see tools/shots.sh).
+open /home/demo/Documents
+2 open Travel notes.pdf
+4 key Minus
+5 key ctrl F
+6 type ice
+7 key Enter
+8.5 move 1199 400
+10 shot
+10.5 end
