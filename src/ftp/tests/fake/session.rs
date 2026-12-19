@@ -292,8 +292,17 @@ fn changed(seen: &Seen, path: &str, cwd: &mut String) -> &'static str {
 }
 
 /// LIST `path`; `bare`: with no path, the folder of the last CWD, its name not read as a pattern.
+/// `LIST -a <path>`: as vsftpd, hidden names too (`Seen::list_all`).
 fn listed(seen: &Seen, path: &str, bare: bool, data: Option<TcpListener>, say: &mut impl FnMut(&str) -> std::io::Result<()>) -> std::io::Result<()> {
-    match (if bare { seen.listing(path) } else { seen.list_answer(path) }, data) {
+    let answer = match path.strip_prefix("-a ") {
+        Some(all) => match seen.list_all(all) {
+            Ok(lines) => Some(lines),
+            Err(refusal) => return say(refusal),
+        },
+        None if bare => seen.listing(path),
+        None => seen.list_answer(path),
+    };
+    match (answer, data) {
         (Some(lines), Some(listener)) => {
             seen.listed.lock().unwrap().push(path.to_string());
             send(say, listener, lines.as_bytes())

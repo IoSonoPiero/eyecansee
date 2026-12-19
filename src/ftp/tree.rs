@@ -13,12 +13,17 @@
 //! ".." of a real one (first fault of the review of 19/12: deleted, it emptied that folder).
 //! Without those lines, a folder is told by LIST on the servers whose LIST writes every link as
 //! one (`lists_links`: vsftpd, pyftpdlib, SFTPGo, seen in podman and on a Storage Box, 19/12).
-//! Elsewhere, where the listings tell nothing, nothing is deleted (`Folder`).
+//! Elsewhere, where the listings tell nothing, nothing is deleted (`Folder`). vsftpd with its
+//! default leaves the names that begin with a dot out of LIST, `.EyeCanSee-trash` too: such a
+//! folder is told by `LIST -a` of the folder holding it (`Server::told`). A name not read for sure
+//! (`Item::sure`: spaces at its ends, " -> ", twice in a listing) is never told: a deletion that
+//! meets one stops (third round of the review of 19/12: a folder " x" beside a link "x", read as
+//! a second "x", sent the deletion down the link).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
-use super::listing::{Dots, Item};
+use super::listing::{self, Dots, Item};
 use super::{Conn, Server, abs, after, error, waited};
 use crate::source::{Error, name, parent};
 
@@ -78,19 +83,41 @@ fn folder(told: Option<Told>, dots: &Dots, above: Option<&str>) -> Folder {
 
 /// What a listing tells of its item `f`, a folder: a link it lists as one, a folder as
 /// `by_unique` (`by`) tells it, or a folder that LIST showed as one where the server lists every
-/// link as one (`lists`, `lists_links`).
+/// link as one (`lists`, `lists_links`). One whose name is not read for sure is `Unsure`.
 fn told_by(f: &Item, by: &HashMap<&str, Told>, lists: bool) -> Option<Told> {
+    if !f.sure {
+        return Some(Told::Unsure);
+    }
     if f.link {
         return Some(Told::Link);
     }
     by.get(f.name.as_str()).copied().or((lists && f.listed).then_some(Told::Real))
 }
 
-/// What the listing of a folder (`items`, `dots`) tells of its folder `name` (`told_by`).
+/// What the listing of a folder (`items`, `dots`) tells of its folder `name` (`told_by`): the only
+/// item of that name, byte for byte; two are `Unsure`.
 fn told_in(items: &[Item], dots: &Dots, name: &str, lists: bool) -> Option<Told> {
     let seen = dots.here.iter().cloned().collect();
     let by = by_unique(items, &seen);
-    items.iter().find(|f| f.name == name).and_then(|f| told_by(f, &by, lists))
+    let mut named = items.iter().filter(|f| f.name == name);
+    match (named.next(), named.next()) {
+        (Some(f), None) => told_by(f, &by, lists),
+        (None, _) => None,
+        _ => Some(Told::Unsure),
+    }
+}
+
+/// What the answer to `LIST -a` of a folder (`list`) tells of its item `name`: a folder or a link,
+/// on its only line, read for sure; nothing otherwise, nor where the answer has no "." (the option
+/// not understood, `listing::all_items`).
+fn told_hidden(list: &str, name: &str) -> Option<Told> {
+    let items = listing::all_items(list)?;
+    let mut named = items.iter().filter(|f| f.name == name);
+    match (named.next(), named.next()) {
+        (Some(f), None) if f.sure && f.link => Some(Told::Link),
+        (Some(f), None) if f.sure && f.dir => Some(Told::Real),
+        _ => None,
+    }
 }
 
 /// The folders of a listing (`items`) told by their `unique`: one with the `unique` of a folder of
@@ -136,7 +163,33 @@ impl Server {
     /// folder holding `path` listed first, to tell it (`told_in`).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
         let (items, dots) = self.entries_below(&parent(path)).await?;
-        self.delete_below(path, kept, dots.here.as_deref(), told_in(&items, &dots, name(path), self.lists_links())).await
+        let told = self.told(&items, &dots, path).await;
+        self.delete_below(path, kept, dots.here.as_deref(), told).await
+    }
+
+    /// What the listing of the folder holding `dir` (`items`, `dots`) tells of it (`told_in`). A
+    /// name that begins with a dot and that this listing leaves out, on a server that lists every
+    /// link as one (vsftpd with its default hides such names from LIST, `.EyeCanSee-trash` too):
+    /// what `LIST -a` of that folder tells (`told_hidden`; seen on vsftpd 3.0.3 in podman, 19/12);
+    /// nothing where it is refused.
+    async fn told(&self, items: &[Item], dots: &Dots, dir: &str) -> Option<Told> {
+        let (up, name, lists) = (parent(dir), name(dir), self.lists_links());
+        let told = told_in(items, dots, name, lists);
+        if told.is_some() || !lists || !name.starts_with('.') || items.iter().any(|f| f.name == name) {
+            return told;
+        }
+        match self.list_all(&up).await {
+            Ok(list) => told_hidden(&list, name),
+            Err(e) => {
+                log!("ftp: LIST -a of {up:?} failed: {e:?}");
+                None
+            }
+        }
+    }
+
+    /// The text of `LIST -a` of `dir`.
+    async fn list_all(&self, dir: &str) -> Result<String, Error> {
+        with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST -a", dir).await)
     }
 
     /// Whether this server lists every link as one (`lists_links`), known from its greeting once
@@ -157,6 +210,10 @@ impl Server {
             Folder::Real => {}
             Folder::Link => return self.remove_link(path).await.map(|()| true),
             Folder::Unknown => return Err(untold(path)),
+        }
+        // An item whose name is not read for sure: its path may be another item's, a link's.
+        if let Some(f) = items.iter().find(|f| !f.sure) {
+            return Err(untold(&format!("{path}{}", f.name)));
         }
         let seen = dots.here.iter().cloned().collect();
         let by = by_unique(&items, &seen);
@@ -289,7 +346,7 @@ impl Teller<'_> {
             self.listed.insert(up.clone(), listing);
         }
         let (items, dots) = &self.listed[&up];
-        let (told, above) = (told_in(items, dots, name(dir), self.server.lists_links()), dots.here.clone());
+        let (told, above) = (self.server.told(items, dots, dir).await, dots.here.clone());
         if told == Some(Told::Link) {
             return self.server.remove_link(dir).await.map(|()| true);
         }

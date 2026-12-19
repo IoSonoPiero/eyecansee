@@ -117,9 +117,12 @@ fn lists_links_by_greeting() {
 /// `top/sub/s.txt` and `top/ls` (a link to `sub`), `del/d.txt` with `del/link` (to
 /// `../keep-del`), the same in `tr/` (to `../keep-tr`) and `mv/` (to `../keep-mv`), each
 /// `keep-*/keep.txt`, and `.EyeCanSee-trash/keep-tr/keep.txt`, where `tr/link` leads once in the
-/// trash. Delete for good of `la/`, `top/ls/`, `del/`, `a/` and `top/`; `tr/` into
-/// the trash, then the trash emptied; `mv/` cut and pasted to this computer. Nothing behind a link
-/// may go, and each deletion must end. `EYECANSEE_FTP_HOST=… EYECANSEE_FTP_PORT=…
+/// trash; `odd/ x/in.txt` (a folder whose name starts with a space) beside `odd/x`, a link to
+/// `odd/target/` (with `precious.txt`). Delete for good of `la/`, `top/ls/`, `del/`, `a/` and
+/// `top/`; `tr/` into the trash, then its item deleted; `mv/` cut and pasted to this computer;
+/// `odd/x/`, which must not empty either folder (third round of the review of 19/12); then the
+/// whole trash emptied (on vsftpd its LIST leaves it out). Nothing behind a link may go, and each
+/// deletion but that of `odd/x/` must end. `EYECANSEE_FTP_HOST=… EYECANSEE_FTP_PORT=…
 /// EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… cargo test links_live -- --ignored --nocapture`
 #[test]
 #[ignore = "needs a real FTP server with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
@@ -168,6 +171,20 @@ fn links_live() {
             if r.is_err() || there {
                 wrong.push(format!("{path}: {r:?}, still there {there}"));
             }
+        }
+        let r = op.delete(&at("odd/x/"), Deletion::Permanent).await;
+        println!("odd/x/ (a link, beside the folder \" x\"): {r:?}");
+        for (dir, name) in [("odd/ x/", "in.txt"), ("odd/target/", "precious.txt")] {
+            if !server.names(&at(dir)).await.unwrap_or_default().contains(name) {
+                wrong.push(format!("{dir}{name} deleted"));
+            }
+        }
+        let trash = format!("{top}{TRASH_DIR}/");
+        let r = op.delete(&trash, Deletion::Permanent).await;
+        let there = server.is_dir(&trash).await;
+        println!("{trash} emptied: {r:?}; still there: {there}");
+        if r.is_err() || there || !server.names(&at("keep-tr/")).await.unwrap_or_default().contains("keep.txt") {
+            wrong.push(format!("{trash} emptied: {r:?}, still there {there}"));
         }
     });
     assert!(wrong.is_empty(), "{wrong:#?}");

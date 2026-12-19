@@ -1,0 +1,209 @@
+//! The two faults of the review of 19/12 (third round) on servers whose LIST writes every link as
+//! one (`tree::lists_links`), and the names a listing could mix up. On vsftpd with its default
+//! (`force_dot_files` off) LIST leaves out the trash `.EyeCanSee-trash`: emptying it stopped with
+//! "delete-unseen-failed"; `LIST -a` tells it. A folder ` x` beside a link `x` was read as a
+//! second "x", and the deletion went down the link: the files where it leads were deleted. A name
+//! not read for sure (spaces at its ends, " -> ", a ";" in MLSD, twice in a listing) stops a
+//! deletion; nothing goes. Server: `fake.rs` (`fake/odd.rs`), greetings with made-up versions, the
+//! files made-up too.
+
+use super::super::Server;
+use super::fake;
+
+const VSFTPD: &str = "(vsFTPd 3.0.5)";
+const PYFTPDLIB: &str = "pyftpdlib 1.5.10 ready.";
+const SFTPGO: &str = "SFTPGo_2.7.5";
+
+/// The fake server, greeting as `greeting`.
+fn server(greeting: &'static str) -> (std::sync::Arc<Server>, std::sync::Arc<fake::Seen>) {
+    let (target, seen) = fake::start();
+    *seen.greeting.lock().unwrap() = Some(greeting);
+    (Server::shared(target), seen)
+}
+
+/// Delete for good of `path`, as the error's id; with what the server saw.
+async fn delete(s: &Server, seen: &fake::Seen, path: &str) -> Result<(), &'static str> {
+    let r = s.delete(path).await;
+    println!("delete of {path}: {r:?}; DELE: {:?}; listed: {:?}", seen.deles.lock().unwrap(), seen.listed.lock().unwrap());
+    r.map_err(|e| e.0)
+}
+
+/// The file where every link of these folders leads.
+fn precious_kept(seen: &fake::Seen) -> bool {
+    !seen.deleted("target", "precious.jpg") && !seen.deleted("", "target")
+}
+
+/// Fault 1: emptying the trash on vsftpd (its `.EyeCanSee-trash/`, which LIST leaves out): it
+/// goes, with what it holds, a folder too.
+#[test]
+fn vsftpd_trash_emptied() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(delete(&s, &seen, "vs-trash/.EyeCanSee-trash/").await, Ok(()));
+        assert!(seen.deleted("vs-trash/.EyeCanSee-trash", "a.jpg") && seen.deleted("vs-trash/.EyeCanSee-trash/sub", "b.jpg"));
+        assert!(seen.deleted("vs-trash/.EyeCanSee-trash", "sub") && seen.deleted("vs-trash", ".EyeCanSee-trash"), "the trash still there");
+    });
+}
+
+/// A trash that is a link to a folder: only the link goes, where it leads stays.
+#[test]
+fn vsftpd_trash_a_link_only_the_link_goes() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(delete(&s, &seen, "vs-trash-link/.EyeCanSee-trash/").await, Ok(()));
+        assert!(precious_kept(&seen), "where the link leads was touched");
+        assert_eq!(*seen.deles.lock().unwrap(), ["/vs-trash-link/.EyeCanSee-trash"]);
+    });
+}
+
+/// A server that refuses `LIST -a`: the trash is not told, nothing goes.
+#[test]
+fn vsftpd_trash_list_a_refused_stops() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(delete(&s, &seen, "vs-no-a/.EyeCanSee-trash/").await, Err("delete-unseen-failed"));
+        assert!(!seen.deleted("vs-no-a/.EyeCanSee-trash", "a.jpg") && seen.deles.lock().unwrap().is_empty());
+    });
+}
+
+/// Cut and Paste to this computer, `paths` of the server; the local folder, the result, the
+/// originals left and kept, and the server.
+fn moved(greeting: &'static str, paths: &[&str], tag: &str) -> (std::path::PathBuf, Result<(), &'static str>, usize, usize, std::sync::Arc<fake::Seen>) {
+    use crate::transfer::{Clip, Progress, run};
+    let dir = std::env::temp_dir().join(format!("eyecansee-names-told-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+    let (s, seen) = server(greeting);
+    let clip = Clip { op: crate::source::Store::Ftp(s), base: "ftp://test-names-told/".into(), paths: paths.iter().map(|p| p.to_string()).collect(), cut: true, text: String::new() };
+    let p = Progress::default();
+    let (_, r) = tokio::runtime::Runtime::new().unwrap().block_on(run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p));
+    let (left, kept) = (p.left.lock().unwrap().len(), p.kept.load(std::sync::atomic::Ordering::Relaxed));
+    println!("move of {paths:?}: {r:?}; left {left}; kept {kept}; DELE: {:?}", seen.deles.lock().unwrap());
+    (dir, r.map_err(|e| e.0), left, kept, seen)
+}
+
+/// Fault 1 at the end of a move: a hidden folder on vsftpd (`.album`, which LIST leaves out) is
+/// told by `LIST -a`, and goes once copied, as on `main`.
+#[test]
+fn vsftpd_hidden_folder_moved() {
+    let (dir, r, left, kept, seen) = moved(VSFTPD, &["vs-hidden/.album/"], "hidden");
+    assert_eq!(r, Ok(()));
+    assert_eq!(std::fs::read(dir.join(".album/c.jpg")).unwrap(), b"not a jpeg", "the copy");
+    assert_eq!((left, kept), (0, 0), "an original said not moved");
+    assert!(seen.deleted("vs-hidden/.album", "c.jpg") && seen.deleted("vs-hidden", ".album"), "the original still there");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Fault 2: on vsftpd the folder ` x` beside the link `x` (to `/target/`): Delete for good of `x/`,
+/// of the folder holding both and the end of a move of it stop; no DELE, and neither the files of
+/// ` x` nor those where the link leads go.
+#[test]
+fn space_before_a_name_beside_a_link() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for path in ["sp/x/", "sp/"] {
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+        }
+        assert!(precious_kept(&seen), "where the link leads was touched");
+        assert!(!seen.deleted("sp/ x", "in.jpg") && seen.deles.lock().unwrap().is_empty());
+    });
+    let (dir, _, _, _, seen) = moved(VSFTPD, &["sp/"], "space");
+    assert!(precious_kept(&seen), "move: where the link leads was touched");
+    assert!(!seen.deleted("sp/ x", "in.jpg") && seen.deles.lock().unwrap().is_empty(), "move: DELE sent");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The folder `x ` beside the link `x`: the folder holding both stops (a name with a space at its
+/// end is not read for sure); the link alone goes, and only the link.
+#[test]
+fn space_after_a_name_beside_a_link() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(delete(&s, &seen, "tsp/").await, Err("delete-unseen-failed"));
+        assert!(seen.deles.lock().unwrap().is_empty());
+        assert_eq!(delete(&s, &seen, "tsp/x/").await, Ok(()));
+        assert_eq!(*seen.deles.lock().unwrap(), ["/tsp/x"]);
+        assert!(precious_kept(&seen) && !seen.deleted("tsp/x ", "in.jpg"));
+    });
+}
+
+/// The folder ` .x` beside the hidden link `.x`, on vsftpd (`LIST -a` shows both, read as ".x"):
+/// Delete for good of `.x/` and of the folder holding it stop, nothing goes.
+#[test]
+fn space_before_a_hidden_name() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for path in ["hsp/.x/", "hsp/"] {
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+        }
+        assert!(precious_kept(&seen) && !seen.deleted("hsp/ .x", "in.jpg") && seen.deles.lock().unwrap().is_empty());
+    });
+}
+
+/// The link `a -> b` beside the folder `a` (its line "a -> b -> /target" read as "a"): stops.
+#[test]
+fn arrow_in_a_link_name() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for path in ["arr/a/", "arr/"] {
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+        }
+        assert!(precious_kept(&seen) && !seen.deleted("arr/a", "in.jpg") && seen.deles.lock().unwrap().is_empty());
+    });
+}
+
+/// The folder `a -> b` beside the link `a`: a folder's line has no " -> " of a link, its name is
+/// read whole. The link goes alone; then the folder holding the other goes, the folder with it.
+#[test]
+fn arrow_in_a_folder_name() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(delete(&s, &seen, "arr2/a/").await, Ok(()));
+        assert_eq!(*seen.deles.lock().unwrap(), ["/arr2/a"]);
+        assert_eq!(delete(&s, &seen, "arr2/").await, Ok(()));
+        assert!(seen.deleted("arr2/a -> b", "in.jpg") && seen.deleted("", "arr2"));
+        assert!(precious_kept(&seen));
+    });
+}
+
+/// The folder `X` beside the link `x`: told apart, capitals not folded. `X/` goes with its file;
+/// the folder holding both goes, the link only as a link.
+#[test]
+fn capitals_told_apart() {
+    let (s, seen) = server(VSFTPD);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(delete(&s, &seen, "cs/X/").await, Ok(()));
+        assert!(seen.deleted("cs/X", "in.jpg") && seen.deleted("cs", "X") && !seen.deleted("cs", "x"));
+        assert_eq!(delete(&s, &seen, "cs/").await, Ok(()));
+        assert!(seen.deleted("cs", "x") && seen.deleted("", "cs"));
+        assert!(precious_kept(&seen));
+    });
+}
+
+/// SFTPGo: the link `a -> b` (Go's "L" line has no " -> where", so it is read as "a") beside the
+/// folder `a`; MLSD names both apart, but which line of LIST is which cannot be told: stops, and
+/// no DELE of the folder `a`.
+#[test]
+fn go_link_with_an_arrow() {
+    let (s, seen) = server(SFTPGO);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for path in ["go-odd/a/", "go-odd/"] {
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+        }
+        assert!(precious_kept(&seen) && !seen.deleted("go-odd/a", "in.jpg") && seen.deles.lock().unwrap().is_empty());
+    });
+}
+
+/// pyftpdlib: the folder `a;x` (MLSD read up to the ";": "x") beside the link `x`, which its MLSD
+/// calls a folder: stops.
+#[test]
+fn mlsd_name_with_a_semicolon() {
+    let (s, seen) = server(PYFTPDLIB);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for path in ["semi/x/", "semi/"] {
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+        }
+        assert!(precious_kept(&seen) && !seen.deleted("semi/a;x", "in.jpg") && seen.deles.lock().unwrap().is_empty());
+    });
+}

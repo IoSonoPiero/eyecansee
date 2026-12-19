@@ -6,6 +6,11 @@
 //! gives a link: "Lrwxrwxrwx" (`io/fs`, `FileMode::String`: "L: symbolic link"; Go's "l" is
 //! something else, exclusive use), which the parser of `suppaftp` knew only as "l". So when MLSD
 //! shows a small file, one LIST of the same folder tells which items are links (`mark_links`).
+//!
+//! The parser of `suppaftp` may read two names alike: it drops the spaces before a name of LIST,
+//! cuts the name of a link at its first " -> " and one of MLSD at its last ";". On vsftpd a folder
+//! " x" beside a link "x" was read as a second "x", and a deletion went down the link (third round
+//! of the review of 19/12). So each name is checked against its line (`Item::sure`).
 
 use std::time::SystemTime;
 
@@ -34,11 +39,16 @@ pub(super) struct Item {
     /// (`tree::lists_links`): a line of LIST, or an item of MLSD that the LIST of the same folder
     /// shows, not as a link (`mark_links`).
     pub listed: bool,
+    /// Its name read for sure: as its line writes it (`sure_list`, `sure_mlsd`), with no space at
+    /// its ends, and no other item of the listing with that name, byte for byte; of MLSD, no line
+    /// of LIST of that name that is not so (`mark_links`). A folder or a link not so is never
+    /// gone down nor deleted (`tree.rs`): its path may be another item's.
+    pub sure: bool,
 }
 
 impl From<File> for Item {
     fn from(f: File) -> Self {
-        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false, listed: false }
+        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false, listed: false, sure: false }
     }
 }
 
@@ -123,18 +133,71 @@ pub(super) fn items(text: &str, mlsd: bool) -> Vec<Item> {
     read(text, mlsd).0
 }
 
-/// `items`, and whether a line was not understood ("total 12", which LIST of `ls -l` starts
-/// with, is no item, and is understood).
-fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool) {
-    let mut unread = false;
-    let lines = text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty());
-    let found = lines.filter_map(|l| {
-        let f = parse(l, mlsd).map(|f| if mlsd { Item { unique: unique(l), sized: fact(l, "size").is_some(), ..f } } else { Item { listed: true, ..f } });
-        unread |= f.is_none() && !l.strip_prefix("total ").is_some_and(|n| n.trim().parse::<u64>().is_ok());
-        f
-    });
-    let found = found.filter(|f| f.name != "." && f.name != "..").collect();
-    (found, unread)
+/// The items of the answer to `LIST -a` (hidden names too, `tree::told_hidden`); `None` where it
+/// has no line "." (the option not understood, as vsftpd understands it: 19/12, in podman).
+pub(super) fn all_items(text: &str) -> Option<Vec<Item>> {
+    let (found, _, dotted) = read(text, false);
+    dotted.then_some(found)
+}
+
+/// `items`, whether a line was not understood ("total 12", which LIST of `ls -l` starts with, is
+/// no item, and is understood), and whether there was a line ".".
+fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool, bool) {
+    let (mut found, mut unread) = (Vec::new(), false);
+    for l in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty()) {
+        match parse(l, mlsd) {
+            Some(f) if mlsd => found.push(Item { unique: unique(l), sized: fact(l, "size").is_some(), sure: sure_mlsd(l, &f.name), ..f }),
+            Some(f) => found.push(Item { listed: true, sure: sure_list(l, &f.name), ..f }),
+            None => unread |= !l.strip_prefix("total ").is_some_and(|n| n.trim().parse::<u64>().is_ok()),
+        }
+    }
+    let dotted = found.iter().any(|f| f.name == ".");
+    found.retain(|f| f.name != "." && f.name != "..");
+    let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for f in &found {
+        *count.entry(f.name.clone()).or_default() += 1;
+    }
+    for f in found.iter_mut().filter(|f| count[&f.name] > 1) {
+        f.sure = false;
+    }
+    (found, unread, dotted)
+}
+
+/// Whether the name `name` that `suppaftp` read from a line of LIST is the line's: what follows
+/// the date and one space, whole, with no space at its ends; of a link ("l") up to its only
+/// " -> ", of a link of Go ("L", no "-> where") with no " -> ". A line of DOS never.
+fn sure_list(line: &str, name: &str) -> bool {
+    let Some(written) = written_name(line) else { return false };
+    let arrows = written.matches(" -> ").count();
+    let whole = match line.chars().next() {
+        Some('l') if arrows == 1 => written.split_once(" -> ").map(|(n, _)| n),
+        Some('L') if arrows == 0 => Some(written),
+        Some('-' | 'd') => Some(written),
+        _ => None,
+    };
+    whole == Some(name) && plain(name)
+}
+
+/// The text of a line of LIST after its eighth field (`ls -l`: type and permissions, links,
+/// owner, group, size, month, day, time or year) and one space: where the name is written.
+fn written_name(line: &str) -> Option<&str> {
+    let mut rest = line;
+    for _ in 0..8 {
+        rest = rest.trim_start_matches(' ');
+        rest = &rest[rest.find(' ')?..];
+    }
+    rest.strip_prefix(' ')
+}
+
+/// Whether the name `name` that `suppaftp` read from a line of MLSD is the line's: all that
+/// follows its facts ("; "), with no space at its ends.
+fn sure_mlsd(line: &str, name: &str) -> bool {
+    line.trim_start().split_once("; ").is_some_and(|(_, written)| written == name) && plain(name)
+}
+
+/// A name with no space at its ends: one with them may be read or sent without them.
+fn plain(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with(char::is_whitespace) && !name.ends_with(char::is_whitespace)
 }
 
 /// Whether a listing of MLSD may hold a link seen as a file: a file small enough to be one; with
@@ -150,17 +213,23 @@ pub(super) fn may_hide_links(items: &[Item], folders: bool) -> bool {
 /// LIST does not show may be the link that line was, and is marked a link, not gone down (audit
 /// 6/12 T.2: the deletion went down it and deleted what is in the folder it leads to). Only
 /// then: a LIST without "-a" may leave out the hidden folders, real ones. The others LIST shows
-/// as MLSD does are `listed`.
+/// as MLSD does are `listed`, where LIST shows them once and for sure. An item whose name LIST
+/// shows twice, or not for sure, is not `sure`: which line is its own cannot be told.
 pub(super) fn mark_links(items: &mut [Item], list: &str, folders: bool) {
-    let (listed, unread) = read(list, false);
+    let (listed, unread, _) = read(list, false);
     let unsure = |f: &Item| folders && unread && f.dir && !listed.iter().any(|l| l.name == f.name);
     let link = |f: &Item| listed.iter().any(|l| l.link && l.name == f.name) || unsure(f);
+    for f in items.iter_mut() {
+        if listed.iter().any(|l| l.name == f.name && !l.sure) {
+            f.sure = false;
+        }
+    }
     for f in items.iter_mut().filter(|f| !f.link) {
         if link(f) {
             log!("ftp: {:?} taken for a link (LIST), MLSD said a {}", f.name, if f.dir { "folder" } else { "file" });
             f.link = true;
         } else {
-            f.listed = listed.iter().any(|l| l.name == f.name && l.dir == f.dir);
+            f.listed = listed.iter().any(|l| l.name == f.name && l.dir == f.dir && l.sure);
         }
     }
 }
@@ -240,6 +309,61 @@ mod tests {
         assert_eq!(links(&unread, true), ["link", ".hidden"]);
         assert!(links(&unread, false).is_empty());
         assert!(links(&format!("total 12\r\n{sub}"), true).is_empty());
+    }
+
+    /// Third round of the review of 19/12: a name is read for sure only as its line writes it,
+    /// after the date (a time or a year) and one space, whole; spaces inside it are kept. Made-up
+    /// lines.
+    #[test]
+    fn names_read_for_sure() {
+        let at = "me       users        4096 Oct 30";
+        for (line, name, sure) in [
+            (format!("drwxr-xr-x    2 {at} 09:10 x"), "x", true),
+            (format!("drwxr-xr-x    2 {at} 09:10  x"), "x", false),
+            (format!("drwxr-xr-x    2 {at}  2025 x"), "x", true),
+            (format!("drwxr-xr-x    2 {at}  2025  x"), "x", false),
+            (format!("-rw-r--r--    1 {at} 09:10 a  b.jpg"), "a  b.jpg", true),
+            (format!("-rw-r--r--    1 {at}  2025 a  b.jpg"), "a  b.jpg", true),
+            (format!("drwxr-xr-x    2 {at} 09:10 x "), "x ", false),
+            (format!("drwxr-xr-x    2 {at} 09:10 a -> b"), "a -> b", true),
+            (format!("lrwxrwxrwx    1 {at} 09:10 x -> /target"), "x", true),
+            (format!("lrwxrwxrwx    1 {at} 09:10  x -> /target"), "x", false),
+            (format!("lrwxrwxrwx    1 {at} 09:10 a -> b -> /target"), "a", false),
+            ("Lrwxrwxrwx 1 ftp ftp            1 Nov 21 08:25 self".to_string(), "self", true),
+            ("Lrwxrwxrwx 1 ftp ftp            1 Nov 21 08:25 a -> b".to_string(), "a", false),
+            ("10-19-20  03:19PM       <DIR>          pub".to_string(), "pub", false),
+        ] {
+            let found = items(&line, false);
+            assert_eq!(found.iter().map(|f| (f.name.as_str(), f.sure)).collect::<Vec<_>>(), [(name, sure)], "{line:?}");
+        }
+        for (line, name, sure) in [("type=dir;unique=1; x", "x", true), ("type=dir;unique=1;  x", "x", false), ("type=dir;unique=1; a;x", "x", false), ("type=dir;unique=1; x ", "x ", false), ("type=dir;unique=1; a -> b", "a -> b", true)] {
+            let found = items(line, true);
+            assert_eq!(found.iter().map(|f| (f.name.as_str(), f.sure)).collect::<Vec<_>>(), [(name, sure)], "{line:?}");
+        }
+    }
+
+    /// Two items read with one name are neither for sure; names that differ in capitals only are
+    /// two names. An item of MLSD whose name LIST shows twice is not for sure either, nor `listed`.
+    #[test]
+    fn a_name_read_twice_is_not_sure() {
+        let list = "drwxr-xr-x    2 me       users        4096 Oct 30 09:10  x\r\nlrwxrwxrwx    1 me       users           7 Oct 30 09:10 x -> /target\r\ndrwxr-xr-x    2 me       users        4096 Oct 30 09:10 X\r\n";
+        let sure: Vec<(String, bool)> = items(list, false).into_iter().map(|f| (f.name, f.sure)).collect();
+        assert_eq!(sure, [("x".into(), false), ("x".into(), false), ("X".into(), true)]);
+        let mut found = items("type=dir;unique=1;  x\r\ntype=dir;unique=2; X\r\n", true);
+        mark_links(&mut found, list, true);
+        let marked: Vec<(&str, bool, bool)> = found.iter().map(|f| (f.name.as_str(), f.sure, f.listed)).collect();
+        assert_eq!(marked, [("x", false, false), ("X", true, true)]);
+    }
+
+    /// `LIST -a` as vsftpd answers it, "." and ".." first: its items, hidden ones too; an answer
+    /// with no "." (the option not understood) gives none.
+    #[test]
+    fn list_all_needs_its_dot() {
+        let hidden = "drwxr-xr-x    1 me       users          14 Dec 19 13:05 .EyeCanSee-trash\r\n";
+        let dots = "drwxr-xr-x    1 me       users         114 Dec 19 13:05 .\r\ndrwxr-xr-x    1 me       users         114 Dec 19 13:05 ..\r\n";
+        let all = all_items(&format!("{dots}{hidden}")).unwrap();
+        assert!(matches!(&all[..], [f] if f.name == ".EyeCanSee-trash" && f.dir && f.sure));
+        assert_eq!(all_items(hidden), None);
     }
 
     /// 16/12, FTL: the `unique` of MLST as ProFTPD gives it; a name with those words is not read.

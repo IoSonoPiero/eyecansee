@@ -48,6 +48,15 @@
 //!   with `b.jpg`), which its LIST does not show. So too `/py-dotless/` (`HIDDEN_LINK`), as
 //!   pyftpdlib lists it in MLSD: `a.jpg` and `.hidden`, a link to `/target/`, a folder in MLSD;
 //! - the greeting "220 test server", or the name of a server a test sets (`Seen::greeting`);
+//! - for the names a listing could mix up and for vsftpd's `LIST -a` (review of 19/12, third
+//!   round; `fake/odd.rs`): `/vs-trash/` (its `.EyeCanSee-trash/` with `a.jpg` and `sub/b.jpg`),
+//!   `/vs-trash-link/` (`.EyeCanSee-trash`, a link to `/target/`), `/vs-no-a/` (a trash, its
+//!   `LIST -a` refused) and `/vs-hidden/` (`.album/c.jpg`), all `DOTLESS`; folders beside links
+//!   with names read alike: `/sp/` (` x`, `x`), `/tsp/` (`x `, `x`), `/hsp/` (` .x`, `.x`,
+//!   `DOTLESS`), `/arr/` (`a`, `a -> b`), `/arr2/` (`a -> b`, `a`), `/cs/` (`X`, `x`), `/go-odd/`
+//!   (`a`, `a -> b`, listed as SFTPGo lists `GO`) and `/semi/` (`a;x`, `x`, as pyftpdlib), each
+//!   link to `/target/`, each folder with `in.jpg`. `LIST -a` adds "." and ".." and the hidden
+//!   names, as vsftpd does;
 //!
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
@@ -91,6 +100,7 @@
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
 mod glob;
+mod odd;
 mod proftpd;
 mod session;
 
@@ -138,6 +148,7 @@ const DIALECTS: &[(&str, &str)] = &[
     ("a*b", "dir"),
     ("dup-off", "dir"),
     ("dup-off/real", "dir"),
+    ("semi", "dir"),
 ];
 
 /// The folders whose LIST shows a link to a folder as the folder (`drwxr-xr-x`), as ProFTPD with
@@ -152,7 +163,13 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp"];
+
+/// A folder of `DOTLESS` whose `LIST -a` is refused.
+pub(super) const NO_A: &str = "vs-no-a";
+
+/// A folder listed as `GO` is, with a link whose name holds " -> " beside a folder `a`.
+const GO_ODD: &str = "go-odd";
 
 /// A folder of `DIALECTS` listed as pyftpdlib does (MLSD calls a link to a folder a folder) whose
 /// LIST leaves out the names that begin with a dot (`DOTLESS`): `a.jpg` and `.hidden`, a link to
@@ -343,6 +360,51 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("pf/locked", "link", Kind::Link("pf/keep")),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
+    ("", "vs-trash", Kind::Dir),
+    ("vs-trash", ".EyeCanSee-trash", Kind::Dir),
+    ("vs-trash/.EyeCanSee-trash", "a.jpg", Kind::File(PHOTO)),
+    ("vs-trash/.EyeCanSee-trash", "sub", Kind::Dir),
+    ("vs-trash/.EyeCanSee-trash/sub", "b.jpg", Kind::File(PHOTO)),
+    ("", "vs-trash-link", Kind::Dir),
+    ("vs-trash-link", ".EyeCanSee-trash", Kind::Link("target")),
+    ("", NO_A, Kind::Dir),
+    (NO_A, ".EyeCanSee-trash", Kind::Dir),
+    ("vs-no-a/.EyeCanSee-trash", "a.jpg", Kind::File(PHOTO)),
+    ("", "vs-hidden", Kind::Dir),
+    ("vs-hidden", ".album", Kind::Dir),
+    ("vs-hidden/.album", "c.jpg", Kind::File(PHOTO)),
+    ("", "sp", Kind::Dir),
+    ("sp", " x", Kind::Dir),
+    ("sp/ x", "in.jpg", Kind::File(PHOTO)),
+    ("sp", "x", Kind::Link("target")),
+    ("", "tsp", Kind::Dir),
+    ("tsp", "x", Kind::Link("target")),
+    ("tsp", "x ", Kind::Dir),
+    ("tsp/x ", "in.jpg", Kind::File(PHOTO)),
+    ("", "hsp", Kind::Dir),
+    ("hsp", " .x", Kind::Dir),
+    ("hsp/ .x", "in.jpg", Kind::File(PHOTO)),
+    ("hsp", ".x", Kind::Link("target")),
+    ("", "arr", Kind::Dir),
+    ("arr", "a", Kind::Dir),
+    ("arr/a", "in.jpg", Kind::File(PHOTO)),
+    ("arr", "a -> b", Kind::Link("target")),
+    ("", "arr2", Kind::Dir),
+    ("arr2", "a", Kind::Link("target")),
+    ("arr2", "a -> b", Kind::Dir),
+    ("arr2/a -> b", "in.jpg", Kind::File(PHOTO)),
+    ("", "cs", Kind::Dir),
+    ("cs", "X", Kind::Dir),
+    ("cs/X", "in.jpg", Kind::File(PHOTO)),
+    ("cs", "x", Kind::Link("target")),
+    ("", GO_ODD, Kind::Dir),
+    (GO_ODD, "a", Kind::Dir),
+    ("go-odd/a", "in.jpg", Kind::File(PHOTO)),
+    (GO_ODD, "a -> b", Kind::Link("target")),
+    ("", "semi", Kind::Dir),
+    ("semi", "a;x", Kind::Dir),
+    ("semi/a;x", "in.jpg", Kind::File(PHOTO)),
+    ("semi", "x", Kind::Link("target")),
 ];
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
@@ -530,7 +592,7 @@ impl Seen {
         if let Some((_, link)) = DIALECTS.iter().find(|(d, _)| *d == dir) {
             return Some(self.mlsd_as(&dir, link));
         }
-        let dir = Some(dir).filter(|d| d == GO)?;
+        let dir = Some(dir).filter(|d| d == GO || d == GO_ODD)?;
         let lines = self.children(&dir).into_iter().map(|(name, kind)| match kind {
             Kind::Dir => format!("Type=dir;Size=0;Modify=20261121082501; {name}\r\n"),
             Kind::File(c) => format!("Type=file;Size={};Modify=20261121082501; {name}\r\n", c.len()),
@@ -699,7 +761,7 @@ impl Seen {
 
 /// A line of LIST for the item `name` of the real folder `dir` (`Seen::listing`).
 fn line(dir: &str, name: &str, kind: &Kind) -> String {
-    let (go, unread, off) = (dir == GO, dir == UNREAD, OFF.contains(&dir) || proftpd::faithful(dir));
+    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || proftpd::faithful(dir));
     match kind {
         Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
         Kind::Link(_) if off => format!("drwxr-xr-x    1 me       users          16 Oct 30 09:10 {name}\r\n"),
