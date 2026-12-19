@@ -1242,6 +1242,7 @@ compare-status = Compared with { $name }: { $n ->
 } (N: next)
 compare-units = ⚠ Different units: { $first } in { $a }, { $second } in { $b }. Compared as they are, not converted.
 compare-no-unit = no unit
+model-not-drawn = **The model could not be drawn.** Turn or zoom the view to try again.
 measure-off = Only for a CAD drawing or a 3D model in the viewer
 measure-title = Measure
 measure-distance = Distance

@@ -63,7 +63,7 @@ Si vedono i colori scritti nel file e, in molti formati, anche le immagini sulle
 
 Un modello glTF che mette una sua parte in più punti della gerarchia, cosa che il formato non permette, mostra quella parte una volta sola, e la barra di stato lo dice. Lo dicono anche **Salva come…** ed **Esporta come modello 3D…**: il file nuovo contiene quella parte una volta sola.
 
-Senza una scheda video che EyeCanSee possa usare, il modello lo disegna il processore, più lentamente: si gira, si ingrandisce, si misura e si taglia allo stesso modo, e ogni vista nuova arriva dopo un momento.
+Senza una scheda video che EyeCanSee possa usare, il modello lo disegna il processore, più lentamente: si gira, si ingrandisce, si misura e si taglia allo stesso modo, e ogni vista nuova arriva dopo un momento. Se il modello non si riesce a disegnare, il visore lo dice: girando o ingrandendo la vista si riprova.
 
 ## Salvare
 

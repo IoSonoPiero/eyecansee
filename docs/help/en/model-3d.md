@@ -63,7 +63,7 @@ The colours stored in the file are shown, and in many formats also the images on
 
 A glTF model that places one of its parts in more than one spot of its hierarchy, which the format does not allow, shows that part once, and the status bar says so. **Save as…** and **Export as a 3D model…** say so too: the new file has that part once.
 
-Without a graphics card EyeCanSee can use, the processor draws the model, more slowly: it can be turned, zoomed, measured and cut the same way, and each new view appears after a moment.
+Without a graphics card EyeCanSee can use, the processor draws the model, more slowly: it can be turned, zoomed, measured and cut the same way, and each new view appears after a moment. If the model cannot be drawn, the viewer says so: turning or zooming the view tries again.
 
 ## Saving
 

@@ -52,6 +52,26 @@ impl App {
         // Another model's picture is not shown while this one is drawn.
         c.shown.as_ref().filter(|(k, _)| k.0 == path).map(|(_, t)| t.id())
     }
+
+    /// The view of the model at `path` could not be drawn, and none is being drawn (PB2N): with
+    /// no picture of it before, the viewer says so instead of an empty background.
+    pub(crate) fn model_cpu_failed(&self, path: &str) -> bool {
+        let c = &self.model.cpu;
+        c.job.is_none() && c.failed.as_ref().is_some_and(|k| k.0 == path)
+    }
+
+    /// In the middle of `rect`, over the viewer's background: the model could not be drawn, and
+    /// how to try again (PB2N).
+    pub(crate) fn model_cpu_not_drawn(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let text = self.i18n.t("model-not-drawn");
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
+            crate::theme::on_dark(ui);
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() / 2.0 - 20.0).max(0.0));
+                crate::save_dialogs::notice_text(ui, &text);
+            });
+        });
+    }
 }
 
 #[cfg(test)]
@@ -110,6 +130,39 @@ mod tests {
         assert_ne!(other, second);
         drop(ask);
         assert!(h.app.model.cpu.job.is_none());
+    }
+
+    /// PB2N: a panic on the first picture of a model left the viewer empty, without a word: now
+    /// the view that could not be drawn is known, and only once no drawing is under way.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn pb2n_first_picture_not_drawn() {
+        if own_folder("model_cpu::tests::pb2n_first_picture_not_drawn") {
+            return;
+        }
+        let dir = folder("cpu-first-panic", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        let ctx = egui::Context::default();
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        // A corner past the points: drawing it panics (a `Mesh` never has one, `model::Mesh`).
+        let mut broken = crate::model::parse(obj.as_bytes(), "t.obj").unwrap();
+        broken.tris.push([0, 1, u32::MAX]);
+        let broken = Arc::new(broken);
+        let view = View::default();
+        assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, view, [64, 40]), None);
+        assert!(!h.app.model_cpu_failed("a"), "said while it is being drawn");
+        let wait = crate::test_wait::Wait::within(30);
+        while h.app.model.cpu.job.is_some() {
+            wait.check(|| "the end of the drawing after the panic".into());
+            assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, view, [64, 40]), None);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(h.app.model_cpu_failed("a"));
+        assert!(!h.app.model_cpu_failed("b"), "said for another model");
+        // Another view is tried: not said while it is drawn.
+        let near = View { zoom: 2.0, ..view };
+        assert_eq!(h.app.model_cpu_picture(&ctx, "a", &broken, near, [64, 40]), None);
+        assert!(!h.app.model_cpu_failed("a"));
     }
 
     /// Audit 6.17 (PB): a panic while drawing left the drawing under way, and the picture of the

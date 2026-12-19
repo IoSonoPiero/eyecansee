@@ -200,6 +200,7 @@ impl App {
                 let text = self.i18n.t("loading-file");
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::theme::loading(ui, text, Some(egui::Color32::from_gray(220))));
             }
+            None if self.model_cpu_failed(&path) => self.model_cpu_not_drawn(ui, rect),
             None => {}
         }
         axes_corner(&painter, rect, render3d::axes(&view, mesh.z_up));

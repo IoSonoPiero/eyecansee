@@ -1252,6 +1252,7 @@ compare-status = Confrontato con { $name }: { $n ->
 } (N: la successiva)
 compare-units = ⚠ Unità diverse: { $first } in { $a }, { $second } in { $b }. Confrontati così come sono, senza conversione.
 compare-no-unit = nessuna unità
+model-not-drawn = **Non è stato possibile disegnare il modello.** Gira o ingrandisci la vista per riprovare.
 measure-off = Solo per un disegno CAD o un modello 3D nel visore
 measure-title = Misura
 measure-distance = Distanza
