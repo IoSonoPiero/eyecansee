@@ -223,8 +223,9 @@ pub struct Undoing {
     pub current: Mutex<String>,
     pub cancel: AtomicBool,
     pub report: OnceLock<Report>,
-    /// The item a copy back from another disk is making at its place of origin, until it is whole
-    /// or taken away: what a close that does not wait for the undo leaves halfway (D16, 16/12).
+    /// The hidden item a copy back from another disk is making next to its place of origin, until
+    /// it is whole and takes its name, or is taken away: what a close that does not wait for the
+    /// undo leaves halfway (D16, 16/12; hidden, D16B).
     pub half: Mutex<Option<PathBuf>>,
 }
 
@@ -335,29 +336,77 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
         Err(e) if e.kind() != std::io::ErrorKind::CrossesDevices => return Err(failed(e)),
         Err(_) => {}
     }
-    // Another disk: copied back whole, then removed; stopped or failed, what the copy made goes
-    // (only that: an item another program put there meanwhile stays, audit of 16/12, D15) and the
-    // item stays where it was put.
+    // Another disk: copied back whole under a hidden name next to its place, which it takes only
+    // then, never over another item, and the item moved removed. A close that does not wait for
+    // the undo leaves the half copy hidden, never under the item's name looking whole (D16B, 19/12).
+    // Stopped or failed, what the copy made goes (only that: an item another program put there
+    // meanwhile stays, audit of 16/12, D15) and the item stays where it was put.
     u.size.fetch_add(stamp(to).map_or(0, |s| s.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).sum()), Ordering::Relaxed);
+    // One left by a close that did not wait, or another window's copy back on its way, is not touched.
+    let hidden = (0..).map(|n| crate::trash::back_name(from, n)).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
     let mut made = Vec::new();
-    *u.half.lock().unwrap() = Some(from.to_path_buf());
-    let copied = copy_all(to, from, u, &mut made);
-    if !matches!(copied, Ok(true)) {
+    *u.half.lock().unwrap() = Some(hidden.clone());
+    let copied = copy_all(to, &hidden, u, &mut made);
+    let named = matches!(copied, Ok(true)).then(|| rename_free(&hidden, from));
+    if !matches!(named, Some(Ok(()))) {
         take_back(&made);
     }
     *u.half.lock().unwrap() = None;
-    match copied {
-        Ok(true) => {}
-        stopped => {
-            return match stopped {
-                Ok(_) => Err(None),
-                // Its place taken after the look above, before the copy made its own item.
-                Err(e) if made.is_empty() && e.kind() == std::io::ErrorKind::AlreadyExists => Err(Some(Why::Taken)),
-                Err(e) => Err(failed(e)),
-            };
-        }
+    match (copied, named) {
+        (_, Some(Ok(()))) => {}
+        // Its place taken while the copy was made.
+        (_, Some(Err(e))) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(Some(Why::Taken)),
+        (_, Some(Err(e))) | (Err(e), None) => return Err(failed(e)),
+        (Ok(_), None) => return Err(None),
     }
     if to.is_dir() { std::fs::remove_dir_all(to) } else { std::fs::remove_file(to) }.map_err(failed)
+}
+
+/// `from` renamed to `to` in the same folder, never over an item there (a plain rename replaces a
+/// file, and on Linux an empty folder): `AlreadyExists` then.
+#[cfg(target_os = "linux")]
+fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let (a, b) = (c(from)?, c(to)?);
+    // SAFETY: two paths ending in a zero, alive for the call.
+    if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    match e.raw_os_error() {
+        // A disk that does not take the flag (NFS, disks through FUSE [Unverified]).
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_looked(from, to),
+        _ => Err(e),
+    }
+}
+
+/// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken.
+#[cfg(windows)]
+fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (a, b) = (wide(from), wide(to));
+    // SAFETY: two paths ending in a zero, alive for the call.
+    match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 {
+        true => Ok(()),
+        false => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_looked(from, to)
+}
+
+/// A rename after a look that finds `to` free: an item made between the two would be replaced.
+#[cfg(not(windows))]
+fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
 }
 
 /// `from` copied to `to` (which is free), folders with all they hold, counting the bytes in `u`;
@@ -778,7 +827,7 @@ mod tests {
 
     /// D15 (audit of 16/12): the copy back from another disk stopped (Cancel) after another
     /// program put a file into the folder it was making: that file went with the half copy. Only
-    /// what the copy back made goes now. A FIFO in the item holds the copy at a known point (its
+    /// what the copy back made goes now (that folder has a hidden name since D16B). A FIFO in the item holds the copy at a known point (its
     /// reading waits for a writer), as a slow disk would. Made-up names and contents.
     #[cfg(unix)]
     #[test]
@@ -795,16 +844,137 @@ mod tests {
         // Open for writing: back once the copy back opened it for reading, its folder made.
         let mut gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
         // D16: the copy under way is known, for the log of a close that does not wait for it.
-        assert_eq!(u.half.lock().unwrap().as_deref(), Some(dir.join("c/sub").as_path()));
-        std::fs::write(dir.join("c/sub/theirs.txt"), b"another program's, made up").unwrap();
+        let hidden = crate::trash::back_name(&dir.join("c/sub"), 0);
+        assert_eq!(u.half.lock().unwrap().as_deref(), Some(hidden.as_path()));
+        std::fs::write(hidden.join("theirs.txt"), b"another program's, made up").unwrap();
         u.cancel.store(true, Ordering::Relaxed);
         gate.write_all(b"x").unwrap();
         drop(gate);
         assert_eq!(undo.join().unwrap(), Err(None));
         assert_eq!(*u.half.lock().unwrap(), None, "the half copy taken away, still said");
-        assert_eq!(std::fs::read(dir.join("c/sub/theirs.txt")).ok().as_deref(), Some(&b"another program's, made up"[..]), "the other program's file taken away");
-        assert!(!dir.join("c/sub/gate").exists(), "the half copy left");
+        assert_eq!(std::fs::read(hidden.join("theirs.txt")).ok().as_deref(), Some(&b"another program's, made up"[..]), "the other program's file taken away");
+        assert!(!hidden.join("gate").exists() && !dir.join("c/sub").exists(), "the half copy left");
         assert!(dir.join("b/sub/gate").exists(), "the item moved is gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy back from another disk held by a FIFO in `item` (of "b/", the place it was put),
+    /// back to "c/": started on a thread, and back once it has written the first byte read from
+    /// the FIFO (its folder and the file under way made). The writing end of the FIFO, the undo's
+    /// state and its thread.
+    #[cfg(unix)]
+    type Held = (std::fs::File, Arc<Undoing>, std::thread::JoinHandle<Result<(), Option<Why>>>);
+
+    #[cfg(unix)]
+    fn held_copy(dir: &Path, item: &str, fifo: &Path) -> Held {
+        assert!(std::process::Command::new("mkfifo").arg(fifo).status().unwrap().success());
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        let u = Arc::new(Undoing::default());
+        let (from, to, task_u) = (dir.join("c").join(item), dir.join("b").join(item), u.clone());
+        let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
+        let mut gate = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
+        gate.write_all(b"x").unwrap();
+        let since = std::time::Instant::now();
+        while u.bytes.load(Ordering::Relaxed) == 0 {
+            assert!(since.elapsed() < std::time::Duration::from_secs(20), "the copy back never wrote");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        (gate, u, undo)
+    }
+
+    /// D16B (audit of 16/12): a copy back from another disk was made at the item's place under its
+    /// own name, growing there: a close that does not wait for the undo (D16) left at the place
+    /// of origin a folder or a file with the right name and half of what it holds, which looked
+    /// whole. It is made under a hidden name next to it now (never shown in the grid), and takes
+    /// the item's name only once whole. A folder, and a file alone. Made-up names and contents.
+    #[cfg(unix)]
+    #[test]
+    fn d16b_no_half_item_under_its_name() {
+        let dir = folder("d16b-half");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        std::fs::write(dir.join("b/sub/a.bin"), b"moved, made up").unwrap();
+        for (item, fifo) in [("sub", "sub/gate"), ("one", "one")] {
+            let (from, fifo) = (dir.join("c").join(item), dir.join("b").join(fifo));
+            let (gate, u, undo) = held_copy(&dir, item, &fifo);
+            assert!(from.symlink_metadata().is_err(), "{item}: half made under its own name");
+            let half = u.half.lock().unwrap().clone().expect("the copy under way said");
+            assert!(half.symlink_metadata().is_ok(), "{item}: {half:?} not there");
+            assert_eq!(half.parent(), from.parent(), "{item}: next to its place, on its disk");
+            assert!(half.file_name().unwrap().to_string_lossy().starts_with('.'), "{item}: {half:?} not hidden");
+            drop(gate);
+            assert_eq!(undo.join().unwrap(), Ok(()), "{item}");
+            assert!(half.symlink_metadata().is_err(), "{item}: the hidden name left");
+            assert!(from.symlink_metadata().is_ok() && dir.join("b").join(item).symlink_metadata().is_err(), "{item}");
+        }
+        assert_eq!(std::fs::read(dir.join("c/sub/a.bin")).unwrap(), b"moved, made up");
+        assert_eq!((std::fs::read(dir.join("c/sub/gate")).unwrap(), std::fs::read(dir.join("c/one")).unwrap()), (b"x".to_vec(), b"x".to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D16B: the item's place taken by another program while the copy back is made under its
+    /// hidden name: the copy, whole, never takes it (an empty folder too, which a plain rename
+    /// replaces on Linux). The place is said taken, the hidden copy goes, the item stays where it
+    /// was put, whole. Made-up names and contents.
+    #[cfg(unix)]
+    #[test]
+    fn d16b_a_place_taken_during_the_copy_is_left_alone() {
+        let dir = folder("d16b-taken");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        for (item, fifo, folder) in [("sub", "sub/gate", true), ("one", "one", false)] {
+            let (from, fifo) = (dir.join("c").join(item), dir.join("b").join(fifo));
+            let (gate, u, undo) = held_copy(&dir, item, &fifo);
+            let half = u.half.lock().unwrap().clone().unwrap();
+            match folder {
+                true => std::fs::create_dir(&from).unwrap(),
+                false => std::fs::write(&from, b"another program's, made up").unwrap(),
+            }
+            drop(gate);
+            assert_eq!(undo.join().unwrap(), Err(Some(Why::Taken)), "{item}");
+            match folder {
+                true => assert_eq!(std::fs::read_dir(&from).map(|d| d.count()).ok(), Some(0), "the other program's folder replaced"),
+                false => assert_eq!(std::fs::read(&from).unwrap(), b"another program's, made up", "the other program's file replaced"),
+            }
+            assert!(half.symlink_metadata().is_err(), "{item}: the hidden copy left");
+            assert!(fifo.symlink_metadata().is_ok(), "{item}: the item moved is gone");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D16B: a hidden copy back left by a close that did not wait (or one of another window's
+    /// undo under way) is never used nor touched: the copy back takes another hidden name.
+    #[test]
+    fn d16b_a_hidden_copy_left_is_not_touched() {
+        let dir = folder("d16b-left");
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        std::fs::write(dir.join("b/one.bin"), b"moved, made up").unwrap();
+        std::fs::create_dir_all(dir.join("c")).unwrap();
+        let left = |n: usize| crate::trash::back_name(&dir.join("c/one.bin"), n);
+        std::fs::write(left(0), b"left halfway, made up").unwrap();
+        assert_eq!(back_with(&dir.join("c/one.bin"), &dir.join("b/one.bin"), &Undoing::default(), other), Ok(()));
+        assert_eq!(std::fs::read(dir.join("c/one.bin")).unwrap(), b"moved, made up");
+        assert_eq!(std::fs::read(left(0)).unwrap(), b"left halfway, made up");
+        assert!(left(1).symlink_metadata().is_err() && left(0) != left(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D16B: the rename that gives a whole copy back its name never takes the place of an item:
+    /// a file, an empty folder, a folder; a free name is taken.
+    #[test]
+    fn d16b_rename_never_over_an_item() {
+        let dir = folder("d16b-rename");
+        std::fs::write(dir.join("b/f"), b"new, made up").unwrap();
+        std::fs::create_dir_all(dir.join("b/d/in")).unwrap();
+        std::fs::write(dir.join("c"), b"there, made up").unwrap();
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        for (from, to) in [("b/f", "c"), ("b/d", "empty"), ("b/d", "a")] {
+            let e = rename_free(&dir.join(from), &dir.join(to)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{from} to {to}: {e}");
+        }
+        assert_eq!(std::fs::read(dir.join("c")).unwrap(), b"there, made up");
+        assert!(std::fs::read_dir(dir.join("empty")).unwrap().next().is_none() && dir.join("a/x.jpg").exists());
+        assert!(dir.join("b/f").exists() && dir.join("b/d/in").exists());
+        rename_free(&dir.join("b/d"), &dir.join("free")).unwrap();
+        assert!(dir.join("free/in").is_dir() && !dir.join("b/d").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -29,6 +29,8 @@ const INPLACE: &str = ".eyecansee-inplace";
 const ASIDE: &str = ".eyecansee-aside";
 const MOVING: &str = ".eyecansee-moving";
 const ENDS: [&str; 5] = [NEW, OLD, INPLACE, ASIDE, MOVING];
+/// The ending of a copy back of an Undo on its way (`back_name`): not a leftover to recover.
+const BACK: &str = ".eyecansee-back";
 
 /// Images being saved over themselves: `Store::recover` leaves their hidden files alone.
 pub static SAVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -105,6 +107,17 @@ pub fn moved_aside(name: &str) -> bool {
 /// The hidden path of the whole new version of `path` while it is copied into `path` in place.
 pub fn in_place_name(path: &str) -> String {
     format!("{}{}", parent(path), hidden(name(path), INPLACE))
+}
+
+/// The `n`-th hidden path next to `path` that an item copied back by an Undo from another disk is
+/// made under until it is whole (D16B, `file_undo::back_with`): ".name.eyecansee-back", then
+/// "-2", "-3"... Not one of `ENDS`: `Store::recover` would give a half copy left by a close that
+/// did not wait the item's name, the very thing the hidden name is for. Such a copy stays hidden,
+/// named in the log (Piero, 19/12).
+pub fn back_name(path: &std::path::Path, n: usize) -> std::path::PathBuf {
+    let own = path.file_name().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
+    let end = if n == 0 { BACK.to_string() } else { format!("{BACK}-{}", n + 1) };
+    path.with_file_name(hidden(&own, &end))
 }
 
 /// ".name" + `end`; for a name too long for that (a paste over a file of 241-255 characters
