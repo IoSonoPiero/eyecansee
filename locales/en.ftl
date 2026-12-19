@@ -2556,6 +2556,10 @@ summary-no-subtitles = { $n ->
     [one] 1 video saved without the subtitles that the chosen format cannot hold (MKV can hold them):
    *[other] { $n } videos saved without the subtitles that the chosen format cannot hold (MKV can hold them):
 }
+summary-no-subtitles-not-mkv = { $n ->
+    [one] 1 video saved without the subtitles that the chosen format cannot hold:
+   *[other] { $n } videos saved without the subtitles that the chosen format cannot hold:
+}
 summary-no-data-tracks = { $n ->
     [one] 1 video saved without the camera's data tracks, which the chosen format cannot hold (MP4 and MOV can hold them):
    *[other] { $n } videos saved without the camera's data tracks, which the chosen format cannot hold (MP4 and MOV can hold them):

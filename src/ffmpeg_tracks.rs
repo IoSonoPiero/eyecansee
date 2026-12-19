@@ -123,6 +123,37 @@ pub fn left_out(muxer: &str, tracks: &Tracks) -> bool {
     kept(muxer, tracks).len() < tracks.subtitles.len()
 }
 
+/// Whether MKV holds every subtitle of `tracks` left out of a file of `muxer`: only then the
+/// summary says so. EIA-608 captions and teletext it does not hold either (FFmpeg 9.0, 19/12:
+/// "Subtitle codec eia_608 is not supported").
+fn mkv_holds(muxer: &str, tracks: &Tracks) -> bool {
+    tracks.subtitles.iter().filter(|t| subtitle_codec(muxer, &t.codec).is_none()).all(|t| subtitle_codec("matroska", &t.codec).is_some())
+}
+
+/// The tracks of a video left out of the new file, which the summary at the end names.
+#[derive(Debug, Default, PartialEq)]
+pub struct LeftOut {
+    /// Some subtitles, and whether MKV holds them all ("MKV can hold them").
+    pub subtitles: Option<bool>,
+}
+
+impl LeftOut {
+    /// Those of a video of `tracks` converted into a file of `muxer`.
+    pub fn of(muxer: &str, tracks: &Tracks) -> LeftOut {
+        LeftOut { subtitles: left_out(muxer, tracks).then(|| mkv_holds(muxer, tracks)) }
+    }
+
+    /// The new file `name` added to the groups of the summary that name it.
+    pub fn tell(&self, p: &crate::batch::Progress, name: &str) {
+        let list = match self.subtitles {
+            Some(true) => &p.no_subtitles,
+            Some(false) => &p.no_subtitles_not_mkv,
+            None => return,
+        };
+        list.lock().unwrap().push(name.to_string());
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -177,6 +208,43 @@ pub(crate) mod tests {
         // The picture subtitles do not go into MP4: the text ones are the first there.
         assert_eq!(languages("mp4", &tr, true).join(" "), "-metadata:s:a:1 language=ita -metadata:s:s:0 language=ita");
         assert_eq!(languages("matroska", &tr, false).join(" "), "-metadata:s:s:0 language=eng -metadata:s:s:1 language=ita");
+    }
+
+    /// The reviewer, 19/12 (CST): subtitles that MKV cannot hold either (EIA-608 captions,
+    /// teletext) were said "MKV can hold them", also when converting into MKV. Now those videos
+    /// have a group of their own, without the brackets. Tried with this FFmpeg: a MOV with
+    /// EIA-608 captions (from a made-up SCC file) converted into MKV is saved without them.
+    #[test]
+    fn subtitles_not_even_mkv_holds() {
+        let (eia, pgs) = (t("eia_608"), t("hdmv_pgs_subtitle"));
+        let p = crate::batch::Progress::default();
+        let cases = [("matroska", vec![eia.clone()], "a.mkv"), ("mp4", vec![eia.clone(), pgs.clone()], "b.mp4"), ("mp4", vec![pgs.clone()], "c.mp4"), ("matroska", vec![pgs], "d.mkv"), ("mov", vec![], "e.mov")];
+        for (muxer, subtitles, name) in cases {
+            LeftOut::of(muxer, &Tracks { subtitles, ..Default::default() }).tell(&p, name);
+        }
+        assert_eq!(*p.no_subtitles.lock().unwrap(), ["c.mp4"], "MKV can hold them");
+        assert_eq!(*p.no_subtitles_not_mkv.lock().unwrap(), ["a.mkv", "b.mp4"], "not even MKV");
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-eia608-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A made-up caption, "Hello", as an SCC file writes it.
+        std::fs::write(dir.join("fake.scc"), "Scenarist_SCC V1.0\n\n00:00:00:00\t9420 9420 94ae 94ae 9452 9452 97a1 97a1 c8e5 ecec ef80 942c 942c 942f 942f\n\n").unwrap();
+        let (ffmpeg, input, out) = (PathBuf::from("ffmpeg"), dir.join("cc.mov"), dir.join("cc.mkv"));
+        let made: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-i", &dir.join("fake.scc").to_string_lossy(), "-map", "0", "-map", "1", "-c:v", "mpeg4", "-c:s", "copy", &input.to_string_lossy()].map(String::from).to_vec();
+        run(&ffmpeg, &made, |_| {}, &AtomicBool::new(false)).unwrap();
+        let tracks = Tracks::read(&ffmpeg, &input);
+        let mkv = CONTAINERS.iter().position(|c| c.muxer == "matroska").unwrap();
+        let v = Video { container: mkv, encoder: "mpeg4", quality: Quality::Small, audio: true, meta: true };
+        let a = crate::ffmpeg::args(&v, crate::batch::Size::Same, false, crate::transform::Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &[], (&[], &tracks));
+        let r = run(&ffmpeg, &a, |_| {}, &AtomicBool::new(false));
+        let got = Tracks::read(&ffmpeg, &out);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(tracks.subtitles, [eia]);
+        assert!(r.is_ok() && got.video.len() == 1 && got.subtitles.is_empty(), "{r:?} {got:?}");
+        assert_eq!(LeftOut::of("matroska", &tracks), LeftOut { subtitles: Some(false) });
     }
 
     /// A one-second clip made by FFmpeg as `dir/name` (`.mkv` or `.mp4`): the `video` encoder, two

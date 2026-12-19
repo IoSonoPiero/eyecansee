@@ -29,6 +29,8 @@ pub(crate) struct Outcome<'a> {
     pub(crate) no_preview: &'a [String],
     /// Videos saved without the subtitles their container cannot hold (#442).
     pub(crate) no_subtitles: &'a [String],
+    /// Those of them with subtitles that MKV cannot hold either: said without "MKV can hold them".
+    pub(crate) no_subtitles_not_mkv: &'a [String],
     /// Videos saved without the camera's data tracks (VTR): their container cannot hold them, or
     /// they could not be written into them.
     pub(crate) no_data_tracks: &'a [String],
@@ -182,6 +184,7 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(groups(i18n, o.failed, o.preset));
     all.extend(named(i18n, "summary-no-preview", o.no_preview));
     all.extend(named(i18n, "summary-no-subtitles", o.no_subtitles));
+    all.extend(named(i18n, "summary-no-subtitles-not-mkv", o.no_subtitles_not_mkv));
     all.extend(named(i18n, "summary-no-data-tracks", o.no_data_tracks));
     all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
@@ -282,7 +285,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], no_subtitles: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// One line per outcome with its count, none for a count of zero; the time and the sizes.
@@ -461,6 +464,11 @@ mod tests {
         assert_eq!(s.groups[1].items, [md("b.avi")]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { no_subtitles: &["a.gif".into(), "b.avi".into()], ..outcome(&[], 2, 2, 2) }, String::new());
         assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano):");
+        // The reviewer, 19/12: subtitles that not even MKV holds (EIA-608), after them, without the brackets.
+        let s = summary(&I18n::new("en"), "batch-title", &Outcome { no_subtitles: &["b.avi".into()], no_subtitles_not_mkv: &["c.mkv".into()], ..outcome(&[], 2, 2, 2) }, String::new());
+        assert_eq!((s.groups[1].heading.as_str(), &s.groups[1].items), ("1 video saved without the subtitles that the chosen format cannot hold:", &vec![md("c.mkv")]));
+        let it = summary(&I18n::new("it"), "batch-title", &Outcome { no_subtitles_not_mkv: &["a.mkv".into(), "b.mp4".into()], ..outcome(&[], 2, 2, 2) }, String::new());
+        assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere:");
     }
 
     /// VTR (19/12): the videos saved without the camera's data tracks, in a group of their own

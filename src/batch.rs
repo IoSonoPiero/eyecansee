@@ -427,7 +427,7 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
     let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::audio_job::PUT).await;
-    let no_subtitles = r.is_ok() && crate::ffmpeg_tracks::left_out(muxer, &tracks);
+    let left_out = if r.is_ok() { crate::ffmpeg_tracks::LeftOut::of(muxer, &tracks) } else { Default::default() };
     let data = r.as_ref().map_or(DataTracks::Nothing, |k| k.1);
     let phases = input.phases.clone();
     drop(input);
@@ -442,9 +442,7 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
             }
         }
     }
-    if no_subtitles {
-        p.no_subtitles.lock().unwrap().push(output.name().to_string());
-    }
+    left_out.tell(p, output.name());
     match data {
         DataTracks::NotHeld => p.no_data_tracks.lock().unwrap().push(output.name().to_string()),
         DataTracks::NotWritten => p.data_not_written.lock().unwrap().push(output.name().to_string()),
@@ -552,6 +550,8 @@ pub struct Progress {
     pub no_preview: Mutex<Vec<String>>,
     /// Names of the videos saved without subtitles the container chosen cannot hold (#442).
     pub no_subtitles: Mutex<Vec<String>>,
+    /// Those of them with subtitles that MKV cannot hold either (EIA-608, teletext).
+    pub no_subtitles_not_mkv: Mutex<Vec<String>>,
     /// Names of the videos saved without the camera's data tracks (VTR): the container chosen
     /// cannot hold them, or they could not be written.
     pub no_data_tracks: Mutex<Vec<String>>,

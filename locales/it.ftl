@@ -2569,6 +2569,10 @@ summary-no-subtitles = { $n ->
     [one] 1 video salvato senza i sottotitoli che il formato scelto non può contenere (in MKV passano):
    *[other] { $n } video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano):
 }
+summary-no-subtitles-not-mkv = { $n ->
+    [one] 1 video salvato senza i sottotitoli che il formato scelto non può contenere:
+   *[other] { $n } video salvati senza i sottotitoli che il formato scelto non può contenere:
+}
 summary-no-data-tracks = { $n ->
     [one] 1 video salvato senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano):
    *[other] { $n } video salvati senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano):
