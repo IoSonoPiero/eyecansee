@@ -8,7 +8,10 @@ libde265, dav1d and ImageMagick are built at the same version for the AppImage
 (tools/build-mpv-linux.sh); ImageMagick's version is also the official Windows build's
 (.github/actions/windows-deps) and that of the ImageMagick component for Windows (src/component.rs,
 MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-37-1"). OCCT, the CAD engine, is built from the same archive on Linux and
-Windows. Each file writes its own version and SHA-256: nothing else kept them the same (audit 7.14).
+Windows. PDFium, in the PDF engine, is the same version on Linux and Windows (tools/build-pdf-engine-*)
+and in the two PDF components of src/component.rs ("8206-1": its version and a build number of ours;
+the SHA-256 of the two systems' files differ: not compared). Each file writes its own version and
+SHA-256: nothing else kept them the same (audit 7.14).
 Run by ci.yml at every push.
 """
 import pathlib
@@ -23,6 +26,8 @@ WINDOWS = ".github/actions/windows-deps/action.yml"
 COMPONENT = "src/component.rs"
 OCCT_LINUX = "tools/build-occt-linux.sh"
 OCCT_WINDOWS = "tools/build-occt-windows.ps1"
+PDF_LINUX = "tools/build-pdf-engine-linux.sh"
+PDF_WINDOWS = "tools/build-pdf-engine-windows.ps1"
 
 
 def read(path):
@@ -68,6 +73,15 @@ def component_im():
     return m[1]
 
 
+def component_pdfium():
+    """PDFium's version in the PDF components, Linux's and Windows's, less our build number (D13,
+    doubts of 16/12: a new PDFium in one script only, or not in the program, was not seen)."""
+    found = re.findall(r'pub const PDF: Option<Component> = Some\(Component \{[^}]*?version: "([^"]+)-\d+"', read(COMPONENT))
+    if len(found) != 2:
+        sys.exit(f"::error file={COMPONENT}::{len(found)} versions of PDF found, not 2 (Linux, Windows)")
+    return found
+
+
 def main():
     # Each library: its (version, SHA-256) or (version, None) in every file that has it.
     libs = {
@@ -89,6 +103,12 @@ def main():
         "OCCT": {
             OCCT_LINUX: (shell(OCCT_LINUX, "TAG"), shell(OCCT_LINUX, "OCCT_SHA256")),
             OCCT_WINDOWS: (powershell(OCCT_WINDOWS, "Tag"), powershell(OCCT_WINDOWS, "OcctSha256").lower()),
+        },
+        "PDFium": {
+            PDF_LINUX: (shell(PDF_LINUX, "PDFIUM"), None),
+            PDF_WINDOWS: (powershell(PDF_WINDOWS, "Pdfium"), None),
+            f"{COMPONENT} (PDF, Linux)": (component_pdfium()[0], None),
+            f"{COMPONENT} (PDF, Windows)": (component_pdfium()[1], None),
         },
     }
     bad = 0
