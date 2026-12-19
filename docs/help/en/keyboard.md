@@ -126,7 +126,7 @@ In the **Network** block: ↓ and ↑ change folder, **Enter** opens it, **Tab**
 
 The mouse wheel zooms around the pointer, + and − around the middle of the window; Ctrl and the wheel always zoom, even when the wheel is set to change image (see [Options](options.md)).
 
-**Tab**, the double click, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, 3D models and drawings.
+**Tab**, the double click, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, PDF documents (the double click outside the text), 3D models and drawings.
 
 ## In the viewer: videos and audio
 
@@ -209,6 +209,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Ctrl + P** | Print (see [Printing](print.md)) |
 | F9 | Show or hide the page thumbnails (PDF of more than one page) |
 | **Ctrl + L** | Layers panel (PDF with layers) |
+| Double click outside the text | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid |
 

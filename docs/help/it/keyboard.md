@@ -126,7 +126,7 @@ Nel blocco **Rete**: ↓ e ↑ cambiano cartella, **Invio** la apre, **Tab** pas
 
 La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della finestra; Ctrl con la rotellina ingrandisce sempre, anche quando la rotellina è impostata per cambiare immagine (vedi [Opzioni](options.md)).
 
-**Tab**, il doppio clic, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, modelli 3D e disegni.
+**Tab**, il doppio clic, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, documenti PDF (il doppio clic fuori dal testo), modelli 3D e disegni.
 
 ## Nel visore: video e audio
 
@@ -209,6 +209,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Ctrl + P** | Stampa (vedi [Stampare](print.md)) |
 | F9 | Mostra o nasconde le miniature delle pagine (PDF di più pagine) |
 | **Ctrl + L** | Riquadro dei livelli (PDF con livelli) |
+| Doppio clic fuori dal testo | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 | Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia |
 
