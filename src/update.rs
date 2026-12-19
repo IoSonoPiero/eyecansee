@@ -344,8 +344,13 @@ pub fn check(kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Opt
     if let Kind::Store = kind {
         return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new(), sha: String::new() }));
     }
+    check_at(LATEST, kind, current, downloading)
+}
+
+/// `check`, the latest release asked at `latest` (the tests' own server).
+fn check_at(latest: &str, kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Option<Ready>, String> {
     let agent = agent();
-    let text = agent.get(LATEST).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", &e))?;
+    let text = agent.get(latest).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", &e))?;
     let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| dl::other("update: the release", e))?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
     let version = tag.trim_start_matches('v');
@@ -797,6 +802,43 @@ pub(crate) mod tests {
             panic!("made up");
         });
         assert_eq!(n.load(Ordering::Relaxed), 0, "still counted after a panic");
+    }
+
+    /// The download that `check` starts is counted while it runs (LL3, LL4), and no longer once it has
+    /// ended (here in an error: the signature, made up, is not one). A release made up for the test,
+    /// served on 127.0.0.1; its file held half way by its server until the count is looked at.
+    #[test]
+    fn a_download_counted_while_check_runs_it() {
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let sha = sha256_of(&mut &body[..]).unwrap();
+        let dir = scratch("counted");
+        let name = "EyeCanSee-99.0.0-x86_64.AppImage";
+        let (open, gate) = std::sync::mpsc::channel();
+        let file_url = serve_gated(body.clone(), 1000, gate);
+        let sig_url = serve_once(b"not a signature".to_vec(), 15, Duration::ZERO);
+        let release = serde_json::json!({ "tag_name": "v99.0.0", "assets": [
+            { "name": name, "browser_download_url": file_url, "digest": format!("sha256:{sha}"), "size": body.len() },
+            { "name": format!("{name}.minisig"), "browser_download_url": sig_url },
+        ] });
+        let release = release.to_string().into_bytes();
+        let latest = serve_once(release.clone(), release.len(), Duration::ZERO);
+        let appimage = dir.join("EyeCanSee.AppImage");
+        let part = appimage.with_extension("AppImage.new").with_extension("part");
+        let downloading: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+        let kind = Kind::AppImage(appimage);
+        let checked = std::thread::spawn(move || check_at(&latest, kind, "0.1.0", downloading));
+        let started = std::time::Instant::now();
+        while !std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) {
+            assert!(started.elapsed() < Duration::from_secs(20) && !checked.is_finished(), "the download did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let while_it_runs = downloading.load(Ordering::Relaxed);
+        open.send(()).unwrap();
+        let checked = checked.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(while_it_runs, 1, "not counted while it runs");
+        assert!(checked.is_err(), "the made-up signature passed");
+        assert_eq!(downloading.load(Ordering::Relaxed), 0, "still counted once ended");
     }
 
     /// SCP1: a copy installed by Scoop is a zip that Scoop unpacked in a folder of its own for each
