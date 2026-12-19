@@ -20,6 +20,8 @@ mod kept_inside;
 #[cfg(test)]
 mod move_told;
 #[cfg(test)]
+mod merge94_live;
+#[cfg(test)]
 mod mt42_live;
 mod names;
 pub(crate) use names::folds;
