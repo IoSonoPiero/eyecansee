@@ -29,6 +29,10 @@ pub(crate) struct Outcome<'a> {
     pub(crate) no_preview: &'a [String],
     /// Videos saved without the subtitles their container cannot hold (#442).
     pub(crate) no_subtitles: &'a [String],
+    /// Videos saved without the camera's data tracks (VTR): their container cannot hold them, or
+    /// they could not be written into them.
+    pub(crate) no_data_tracks: &'a [String],
+    pub(crate) data_not_written: &'a [String],
     /// Files saved as JPEG without a part of their metadata, too large for it (#217), as `failed`.
     pub(crate) left_out_meta: &'a [(&'static str, String)],
     /// Drawings saved with some of their pictures drawn as their frame only, too many to draw:
@@ -178,6 +182,8 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(groups(i18n, o.failed, o.preset));
     all.extend(named(i18n, "summary-no-preview", o.no_preview));
     all.extend(named(i18n, "summary-no-subtitles", o.no_subtitles));
+    all.extend(named(i18n, "summary-no-data-tracks", o.no_data_tracks));
+    all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&text, &lists);
     Summary { title: i18n.t(title), text, groups: all, open: (o.saved > 0).then_some(open), copy }
@@ -276,7 +282,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], no_subtitles: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_subtitles: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// One line per outcome with its count, none for a count of zero; the time and the sizes.
@@ -455,6 +461,29 @@ mod tests {
         assert_eq!(s.groups[1].items, [md("b.avi")]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { no_subtitles: &["a.gif".into(), "b.avi".into()], ..outcome(&[], 2, 2, 2) }, String::new());
         assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano):");
+    }
+
+    /// VTR (19/12): the videos saved without the camera's data tracks, in a group of their own
+    /// for each reason, after those without the subtitles, with the words approved by Piero.
+    #[test]
+    fn videos_without_the_data_tracks() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (held, written) = (names(&["b.mkv", "a.webm"]), names(&["c.mp4"]));
+        let o = Outcome { no_subtitles: &["d.avi".into()], no_data_tracks: &held, data_not_written: &written, ..outcome(&[], 4, 4, 4) };
+        let s = summary(&I18n::new("en"), "batch-title", &o, String::new());
+        let headings: Vec<&str> = s.groups.iter().map(|g| g.heading.as_str()).collect();
+        assert_eq!(
+            headings[1..],
+            ["2 videos saved without the camera's data tracks, which the chosen format cannot hold (MP4 and MOV can hold them):", "1 video saved without the camera's data tracks, which could not be written:"]
+        );
+        assert_eq!((&s.groups[1].items, &s.groups[2].items), (&vec![md("a.webm"), md("b.mkv")], &vec![md("c.mp4")]));
+        let it = summary(&I18n::new("it"), "batch-title", &o, String::new());
+        let headings: Vec<&str> = it.groups.iter().map(|g| g.heading.as_str()).collect();
+        assert_eq!(
+            headings[1..],
+            ["2 video salvati senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano):", "1 video salvato senza le tracce di dati della fotocamera, che non si sono potute scrivere:"]
+        );
+        assert!(it.copy.contains("c.mp4") && it.copy.contains(&it.groups[2].heading), "{}", it.copy);
     }
 
     /// Files saved without metadata too large for a JPEG (#217): a line after the files saved,

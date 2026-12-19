@@ -193,6 +193,7 @@ mod turn_undo;
 mod motion;
 mod motion_view;
 mod mp4;
+mod mp4_data;
 mod mpv;
 mod mpv_load;
 mod mpv_player;
