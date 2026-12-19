@@ -4,6 +4,7 @@
 use super::*;
 
 mod fake_engine;
+mod protocol_2;
 mod live;
 
 /// A folder of the test's own, in the temporary folder, removed at the end of the test (TD24).

@@ -162,7 +162,7 @@ fn copy_forbidden_by_the_owner() {
     let lib = pages.pdfium.unwrap();
     let doc = lib.load_pdf_from_file(&owner, None).unwrap();
     assert_eq!(doc.permissions().can_extract_text_and_graphics().ok(), Some(true), "pdfium-render changed: read again");
-    assert!(!text::copy_allowed(lib, &doc, &owner, None));
+    assert!(!text::copy_allowed(lib, &doc, &std::fs::read(&owner).unwrap(), None));
 }
 
 /// AES-256 with only the owner's password, R6 and R5 (`enc-aes256-r*-owner-*.pdf`, made by the
@@ -199,7 +199,7 @@ fn aes_256_with_only_the_owners_password() {
         let lib = pages.pdfium.unwrap();
         let doc = lib.load_pdf_from_file(&pdf, None).unwrap();
         assert!(doc.permissions().security_handler_revision().is_err(), "pdfium-render knows R{}: read copy_allowed again", &name[1..2]);
-        assert_eq!(text::copy_allowed(lib, &doc, &pdf, None), allowed, "{name}");
+        assert_eq!(text::copy_allowed(lib, &doc, &std::fs::read(&pdf).unwrap(), None), allowed, "{name}");
     }
 }
 

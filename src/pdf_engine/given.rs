@@ -1,0 +1,107 @@
+//! Protocol 2 (REC, #396): EyeCanSee reads each PDF and gives the engine its bytes, so that the
+//! engine needs to open no file of its own (on Windows it can then be shut where the user's files
+//! cannot be read). Asked once after the hello (`speaks_2`); an engine before it answers as to a
+//! request it has not got, and is given the paths as before. What they say: `pdf-engine/src/protocol.rs`.
+//!
+//! A file is given before the first request about its path, and again when it changed on disk
+//! (its length or time, `Stamp`) or when the engine let it go (`error absent`, `ABSENT`).
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ChildStdin;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, SystemTime};
+
+use super::{Answer, Said, UNKNOWN_REQUEST, failed, fits};
+
+/// How an engine speaking protocol 2 answers a request about a path it was not given, or let go.
+pub(super) const ABSENT: &str = "absent";
+
+/// What a file was like when it was given: given again when it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// The files given to an engine that speaks protocol 2, as they were then.
+pub(super) type Given = HashMap<PathBuf, Stamp>;
+
+/// Whether the engine speaks protocol 2, asked once after its hello. An engine before it answers as
+/// to a request it has not got: protocol 1, the paths.
+pub(super) fn speaks_2(input: &mut ChildStdin, said: &Receiver<Said>, wait: Duration) -> Result<bool, (String, String)> {
+    input.write_all(b"protocol 2 0\n").and_then(|()| input.flush()).map_err(|e| failed(format!("protocol: {e}")))?;
+    match said.recv_timeout(wait) {
+        Ok(Said::Answer(Answer::Protocol(n))) if n >= 2 => Ok(true),
+        Ok(Said::Answer(Answer::Protocol(_))) => Ok(false),
+        Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => Ok(false),
+        Ok(Said::Gone(why)) => Err(failed(why)),
+        Err(RecvTimeoutError::Timeout) => Err(failed("no answer to protocol")),
+        _ => Err(failed("not an answer to protocol")),
+    }
+}
+
+/// Why a file was not given.
+#[derive(Debug)]
+pub(super) enum NotGiven {
+    /// The file cannot be read here (missing, not a file, too large): nothing was sent, the engine
+    /// is fine.
+    File((String, String)),
+    /// The engine did not take it (it has ended): a new one is started.
+    Gone,
+    /// Sent in part, or answered wrong: the engine is out of step and ended.
+    OutOfStep((String, String)),
+}
+
+/// Gives the file at `path` (`raw`: its path as sent) to the engine, unless it has it as it is now
+/// (`again`: the engine said it has it no longer), and waits for its `given`.
+pub(super) fn give(input: &mut ChildStdin, said: &Receiver<Said>, given: &mut Given, path: &Path, raw: &[u8], again: bool, wait: Duration) -> Result<(), NotGiven> {
+    let (file, stamp) = open(path).map_err(NotGiven::File)?;
+    if !again && given.get(path) == Some(&stamp) {
+        return Ok(());
+    }
+    given.remove(path);
+    send(input, file, stamp.len, raw)?;
+    match said.recv_timeout(wait) {
+        Ok(Said::Answer(Answer::Given(n))) if n == stamp.len => {
+            given.insert(path.to_path_buf(), stamp);
+            Ok(())
+        }
+        Ok(Said::Error(code, detail)) => Err(NotGiven::OutOfStep(failed(format!("file: {code} {detail}")))),
+        _ => Err(NotGiven::OutOfStep(failed("not an answer to file"))),
+    }
+}
+
+/// The file at `path`, open, and what it is like. What is not a file (a device, a FIFO, also through
+/// a link) is not opened, as the engine did not: a FIFO with no one writing waits for ever already to
+/// be opened, a device may never end. Past the engine's largest file, said as the engine says it.
+fn open(path: &Path) -> Result<(File, Stamp), (String, String)> {
+    let read = |e: std::io::Error| ("pdf-error-read".to_string(), e.to_string());
+    if !std::fs::metadata(path).map_err(read)?.is_file() {
+        return Err(("pdf-error-read".to_string(), "not a file".to_string()));
+    }
+    let file = File::open(path).map_err(read)?;
+    let meta = file.metadata().map_err(read)?;
+    if !meta.is_file() {
+        return Err(("pdf-error-read".to_string(), "not a file".to_string()));
+    }
+    fits(meta.len())?;
+    Ok((file, Stamp { len: meta.len(), modified: meta.modified().ok() }))
+}
+
+/// `file <len> <path length>\n<path>` and the `len` bytes of `file`, read as they are sent: not held
+/// in EyeCanSee's memory. A file shorter than it was is out of step: its bytes cannot be made up.
+fn send(input: &mut ChildStdin, file: File, len: u64, raw: &[u8]) -> Result<(), NotGiven> {
+    let mut head = format!("file {len} {}\n", raw.len()).into_bytes();
+    head.extend_from_slice(raw);
+    input.write_all(&head).map_err(|_| NotGiven::Gone)?;
+    let sent = std::io::copy(&mut file.take(len), input);
+    let out_of_step = |why: String| NotGiven::OutOfStep(("pdf-error-read".to_string(), why));
+    match sent {
+        Ok(n) if n == len => input.flush().map_err(|e| out_of_step(e.to_string())),
+        Ok(n) => Err(out_of_step(format!("{n} bytes of {len}: the file changed while it was read"))),
+        Err(e) => Err(out_of_step(e.to_string())),
+    }
+}

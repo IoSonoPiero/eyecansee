@@ -10,21 +10,28 @@
 //!
 //! The functions block: they are called from the loader's threads, with the path of a local file
 //! (one from a phone or a server goes to a temporary copy first, as for the CAD engine). Errors
-//! are `(Fluent id, detail)`.
+//! are `(Fluent id, detail)`. EyeCanSee reads the file and gives the engine its bytes (protocol 2,
+//! `given`); an engine before it is given the path, and reads the file itself.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::pdf_text::{FoundBlock, PageText, TextBlock};
 
+mod container;
+mod given;
+mod said;
 mod text;
 #[cfg(windows)]
 mod job;
+
+pub(crate) use said::read_line;
+use said::listen;
 
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
@@ -321,6 +328,10 @@ enum Answer {
     Permissions { print: bool },
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
+    /// The version of the protocol it speaks (`given::speaks_2`).
+    Protocol(u32),
+    /// A file given, of so many bytes (protocol 2, `given::give`).
+    Given(u64),
 }
 
 /// The engine while it runs.
@@ -332,6 +343,8 @@ struct Running {
     job: Option<job::Job>,
     input: ChildStdin,
     said: Receiver<Said>,
+    /// The files given, when it speaks protocol 2 (`given`); `None`: it reads the paths.
+    given: Option<given::Given>,
     last: Instant,
     /// Which start this is: the idle closer of an earlier one leaves it alone.
     start: u64,
@@ -502,23 +515,28 @@ impl Engine {
         if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None))) {
             *running = None;
         }
-        let mut sent = false;
+        let mut said = None;
         for _ in 0..2 {
             if running.is_none() {
                 *running = Some(self.start(program)?);
             }
             let r = running.as_mut().expect("started");
-            if send(&mut r.input, words, &raw).is_ok() {
-                sent = true;
-                break;
+            match self.exchange(r, words, &raw, path) {
+                Ok(s) => {
+                    said = Some(s);
+                    break;
+                }
+                // It has ended: started again.
+                Err(given::NotGiven::Gone) => *running = None,
+                Err(given::NotGiven::File(e)) => return Err(e),
+                Err(given::NotGiven::OutOfStep(e)) => {
+                    *running = None;
+                    return Err(e);
+                }
             }
-            *running = None;
         }
-        if !sent {
-            return Err(failed("the engine does not take requests"));
-        }
+        let Some(said) = said else { return Err(failed("the engine does not take requests")) };
         let r = running.as_mut().expect("started");
-        let said = r.said.recv_timeout(self.wait);
         r.last = Instant::now();
         let result = match said {
             Ok(Said::Answer(a)) => return Ok(a),
@@ -539,6 +557,25 @@ impl Engine {
             *running = None;
         }
         result
+    }
+
+    /// Sends the request to `r` and waits for what it says; to an engine speaking protocol 2 the file
+    /// at `path` first, when it has not got it as it is now, and again once when it says it let it go
+    /// (`given::ABSENT`). `NotGiven::Gone`: it did not take the request.
+    fn exchange(&self, r: &mut Running, words: &str, raw: &[u8], path: &Path) -> Result<Result<Said, RecvTimeoutError>, given::NotGiven> {
+        let raw_path = path_bytes(path).map_err(given::NotGiven::File)?;
+        let mut again = false;
+        loop {
+            if let Some(files) = &mut r.given {
+                given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
+            }
+            send(&mut r.input, words, raw).map_err(|_| given::NotGiven::Gone)?;
+            let said = r.said.recv_timeout(self.wait);
+            if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
+                return Ok(said);
+            }
+            again = true;
+        }
     }
 
     /// `program` is the one that would not start unprotected (`unsafe_program`).
@@ -584,7 +621,7 @@ impl Engine {
             // (conhost.exe), in a job made for one.
             cmd.creation_flags(windows_sys::Win32::System::Threading::DETACHED_PROCESS);
         }
-        let mut child = cmd.spawn().map_err(|e| failed(format!("{}: {e}", program.display())))?;
+        let mut child = container::spawn(&mut cmd, container::boxed).map_err(|e| failed(format!("{}: {e}", program.display())))?;
         // Before it is asked anything.
         #[cfg(windows)]
         let job = job::hold(&child);
@@ -598,6 +635,7 @@ impl Engine {
             job,
             input,
             said,
+            given: None,
             last: Instant::now(),
             start,
         };
@@ -612,6 +650,11 @@ impl Engine {
         if r.job.is_none() && !job::starts_no_programs(&r.child) {
             log!("pdf engine: closed: in no job, and nothing keeps it from starting other programs");
             return Err(self.unprotected(&r));
+        }
+        if given::speaks_2(&mut r.input, &r.said, START)? {
+            r.given = Some(given::Given::new());
+        } else {
+            log!("pdf engine: protocol 1 (an older engine): it reads the files by their paths");
         }
         r.last = Instant::now();
         std::thread::Builder::new().name("pdf-engine-idle".into()).spawn(move || self.close_when_idle(start)).map_err(failed)?;
@@ -656,6 +699,8 @@ fn error_id(code: &str, detail: String) -> (String, String) {
         "timeout" => "pdf-error-timeout",
         // The engine did not understand: what follows may be out of step, a new engine next time.
         "request" => return failed(format!("request: {detail}")),
+        // A file given again and still not there (protocol 2): an engine that is wrong.
+        given::ABSENT => return failed(format!("{code}: {detail}")),
         // open, panic and what a newer engine may say.
         _ => return ("pdf-error-open".to_string(), if detail.is_empty() { code.to_string() } else { format!("{code}: {detail}") }),
     };
@@ -684,101 +729,6 @@ fn send(input: &mut ChildStdin, words: &str, path: &[u8]) -> std::io::Result<()>
     request.extend_from_slice(path);
     input.write_all(&request)?;
     input.flush()
-}
-
-/// A line the engine says, added to `line`: at most `MAX_LINE` bytes, one longer is an error once
-/// that much is read (C.1, audit 15/12). As `BufRead::read_line`, 0 at the end.
-pub(crate) fn read_line(output: &mut impl BufRead, line: &mut String) -> std::io::Result<usize> {
-    let n = Read::take(&mut *output, MAX_LINE).read_line(line)?;
-    if n as u64 == MAX_LINE && !line.ends_with('\n') {
-        return Err(std::io::Error::other(format!("a line longer than {MAX_LINE} bytes")));
-    }
-    Ok(n)
-}
-
-/// Reads what the engine says and passes it on, until it ends or says something wrong.
-fn listen(mut output: impl BufRead, tx: &Sender<Said>) {
-    let mut line = String::new();
-    let hello = read_line(&mut output, &mut line).is_ok_and(|_| line.trim_end() == HELLO);
-    let said = if hello { Said::Ready } else { Said::Gone(format!("not the PDF engine this EyeCanSee knows: {:?}", line.trim_end())) };
-    if tx.send(said).is_err() || !hello {
-        return;
-    }
-    loop {
-        let said = next(&mut output);
-        let gone = matches!(said, Said::Gone(_));
-        if tx.send(said).is_err() || gone {
-            return;
-        }
-    }
-}
-
-/// The next thing the engine says.
-fn next(output: &mut impl BufRead) -> Said {
-    let mut line = String::new();
-    match read_line(output, &mut line) {
-        Ok(0) => return Said::Gone("the engine ended".into()),
-        Err(e) => return Said::Gone(e.to_string()),
-        Ok(_) => {}
-    }
-    let line = line.trim_end_matches('\n');
-    let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
-    let mut words = rest.split(' ');
-    let mut num = || words.next().and_then(|w| w.parse::<u32>().ok());
-    match kind {
-        "pages" => match num() {
-            Some(n @ 0..=MAX_PAGES) => Said::Answer(Answer::Pages(n)),
-            _ => Said::Gone(format!("bad answer {line:?}")),
-        },
-        "image" => match (num(), num()) {
-            (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
-                let mut rgba = vec![0; w as usize * h as usize * 4];
-                match output.read_exact(&mut rgba) {
-                    Ok(()) => Said::Answer(Answer::Image(image::RgbaImage::from_raw(w, h, rgba).expect("sized"))),
-                    Err(e) => Said::Gone(format!("image cut short: {e}")),
-                }
-            }
-            _ => Said::Gone(format!("bad image size {line:?}")),
-        },
-        // Not past `MAX_PAGES`: its lines are not read (C.1, audit 15/12).
-        "sizes" => match num() {
-            Some(n @ 0..=MAX_PAGES) => sizes(output, n),
-            _ => Said::Gone(format!("bad answer {line:?}")),
-        },
-        "chars" | "text" | "found" => text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
-        "layers" => crate::pdf_layers::answer(rest, output).map_or_else(Said::Gone, |l| Said::Answer(Answer::Layers(l))),
-        "permissions" => match (num(), num()) {
-            (Some(p @ 0..=1), Some(0..=1)) => Said::Answer(Answer::Permissions { print: p == 1 }),
-            _ => Said::Gone(format!("bad answer {line:?}")),
-        },
-        "error" => {
-            let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
-            Said::Error(code.to_string(), detail.to_string())
-        }
-        _ => Said::Gone(format!("bad answer {line:?}")),
-    }
-}
-
-/// The `n` lines `<width> <height>` after `sizes <n>`.
-fn sizes(output: &mut impl BufRead, n: u32) -> Said {
-    // Not `n` at once: a wrong `n` ends with the input, not with the memory.
-    let mut sizes = Vec::with_capacity(n.min(4096) as usize);
-    let mut line = String::new();
-    for _ in 0..n {
-        line.clear();
-        match read_line(output, &mut line) {
-            Ok(0) => return Said::Gone("sizes cut short".into()),
-            Err(e) => return Said::Gone(e.to_string()),
-            Ok(_) => {}
-        }
-        let size = |v: Option<&str>| v.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
-        let mut words = line.trim_end_matches('\n').split(' ');
-        match (size(words.next()), size(words.next()), words.next()) {
-            (Some(width), Some(height), None) => sizes.push(PageSize { width, height }),
-            _ => return Said::Gone(format!("bad page size {line:?}")),
-        }
-    }
-    Said::Answer(Answer::Sizes(sizes))
 }
 
 #[cfg(test)]

@@ -92,6 +92,22 @@
 //!   engine before 1.4 repeats in its `error request unknown request …`, and never on the
 //!   engine's command line, which `ps` shows. The engine never writes it, nor says it.
 //!
+//! Protocol 2 (REC, #396): the engine is given the files, not their paths, so that it can live where
+//! it cannot read the user's files (Windows' AppContainer). EyeCanSee opens and reads each file and
+//! hands its bytes over; the requests above stay as they are, their path naming the file given.
+//! - `protocol <n> 0\n`: the highest version of this protocol EyeCanSee speaks, asked once after the
+//!   hello. Answered by `protocol <m>\n`, the highest both speak (2 here). From 2 on the engine opens
+//!   no file by itself: a request about a path it was not given is answered `error absent`. An
+//!   engine before it answers `error request unknown request …`: protocol 1, the paths, as before.
+//! - `file <bytes> <len>\n<path>` and then `bytes` bytes, at most `MAX_FILE`: the file EyeCanSee read
+//!   at `path`, as it was. Answered by `given <bytes>\n`. Given again for the same path, it replaces
+//!   the one before (EyeCanSee gives it again when it changed on disk); its password (`unlock`)
+//!   stays the path's. The engine keeps it as long as it keeps the file open (`pages::KEPT`); then
+//!   it is `error absent`, and EyeCanSee gives it again. Before `protocol 2` its bytes are read and
+//!   dropped, and it is answered `error request …`; a length past `MAX_FILE` ends the engine, as
+//!   its bytes cannot be told from the requests after them. The engine's watchdog does not time
+//!   it: the bytes come as fast as EyeCanSee reads them from its disk.
+//!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
 //! (`Code`). The engine ends when its input ends.
 //!
@@ -108,7 +124,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use crate::fold::{Ch, Options};
-use crate::pages::Password;
+use crate::pages::{MAX_FILE, Password};
 
 /// The first line the engine writes: its name and the version of this protocol.
 pub const HELLO: &str = "eyecansee-pdf-engine 1";
@@ -121,6 +137,8 @@ pub const MAX_QUERY: usize = 1024;
 pub const MAX_PASSWORD: usize = 1024;
 /// The most matches of `find` on one page, and in one answer before it stops.
 pub const MAX_HITS: usize = 10_000;
+/// The highest version of this protocol the engine speaks (`protocol`).
+pub const PROTOCOL: u32 = 2;
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -137,6 +155,11 @@ pub enum Request {
     /// From character `from.1` of page `from.0` up to character `to.1` of page `to.0`.
     Text { path: PathBuf, from: (u32, u32), to: (u32, u32) },
     Find { path: PathBuf, first: u32, count: u32, options: Options, query: String },
+    /// The highest version of the protocol EyeCanSee speaks (protocol 2).
+    Protocol(u32),
+    /// A file of `len` bytes, read at `path` (protocol 2): its bytes follow the request, not read
+    /// yet (`Pages::give` makes room first).
+    File { path: PathBuf, len: u64 },
 }
 
 /// Why a request was not answered with what it asked.
@@ -162,6 +185,8 @@ pub enum Code {
     /// not loading: hayro draws the pages, but has no text (PM.1, audit 8/12; it answered no
     /// characters, as for a scan).
     Pdfium,
+    /// A path the engine was not given, or no longer has (protocol 2): EyeCanSee gives it again.
+    Absent,
 }
 
 impl Code {
@@ -176,6 +201,7 @@ impl Code {
             Code::Panic => "panic",
             Code::Request => "request",
             Code::Pdfium => "pdfium",
+            Code::Absent => "absent",
         }
     }
 }
@@ -195,6 +221,10 @@ pub enum Answer {
     Layers(crate::layers::Layers),
     /// Whether the owner allows printing and copying (engine 1.4).
     Permissions { print: bool, copy: bool },
+    /// The version of the protocol spoken from now on.
+    Protocol(u32),
+    /// A file given (protocol 2), of so many bytes.
+    Given(u64),
     Error(Code, String),
 }
 
@@ -231,7 +261,12 @@ pub fn read_request(input: &mut impl BufRead) -> Option<Result<Request, String>>
     let mut raw = vec![0; len];
     // Bytes cut short are the end of the input: nothing sensible can follow.
     input.read_exact(&mut raw).ok()?;
-    Some(request(args, raw).map_err(|e| if e.is_empty() { format!("unknown request {line:?}") } else { e }))
+    let parsed = request(args, raw);
+    // A file whose length is wrong: its bytes cannot be told from the requests after them.
+    if args.first() == Some(&"file") && parsed.is_err() {
+        return None;
+    }
+    Some(parsed.map_err(|e| if e.is_empty() { format!("unknown request {line:?}") } else { e }))
 }
 
 /// The request of `args` (the words before the length) with its `raw` bytes; an empty error for a
@@ -275,6 +310,11 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
             let query = String::from_utf8(raw).map_err(|_| "query not in UTF-8".to_string())?;
             Ok(Request::Find { first, count, options, query, path: path_from(rest)? })
         }
+        ["protocol", n] if raw.is_empty() => Ok(Request::Protocol(num(n)?)),
+        ["file", len] => match len.parse::<u64>() {
+            Ok(len) if len <= MAX_FILE => Ok(Request::File { len, path: path_from(raw)? }),
+            _ => Err(format!("bad file length {len:?}")),
+        },
         _ => Err(String::new()),
     }
 }
@@ -319,6 +359,8 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         Answer::Found { pages, total } => out.write_all(found_text(pages, *total).as_bytes())?,
         Answer::Layers(l) => out.write_all(layers_text(l).as_bytes())?,
         Answer::Permissions { print, copy } => writeln!(out, "permissions {} {}", u8::from(*print), u8::from(*copy))?,
+        Answer::Protocol(n) => writeln!(out, "protocol {n}")?,
+        Answer::Given(n) => writeln!(out, "given {n}")?,
         Answer::Error(code, detail) => writeln!(out, "error {} {}", code.word(), one_line(detail))?,
     }
     out.flush()
