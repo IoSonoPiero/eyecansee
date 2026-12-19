@@ -4,8 +4,9 @@
 //! word, the job cut off. It asks first, in the window of the question of a copy (`quit_phone`), as
 //! a conversion does (`quit_convert`). "Close EyeCanSee": an export is cancelled as by its Cancel
 //! (the model under way removed) and EyeCanSee closes once it has stopped; a Save as… is let end,
-//! and EyeCanSee closes once its file is written; the others stop with EyeCanSee at once (a print
-//! given up first, so that nothing comes out). "Keep …" changes nothing. A copy, an undo or a
+//! and EyeCanSee closes once its file is written (one that fails calls the close off, its error on
+//! the page); the others stop with EyeCanSee, not waited for (a print given up first, so that
+//! nothing comes out). "Keep …" changes nothing. A copy, an undo or a
 //! conversion under way ask their own question first; this one comes when theirs closes.
 
 use std::sync::atomic::Ordering;
@@ -102,19 +103,24 @@ impl App {
         self.ending.quit_jobs.let_go &= self.ending.quitting.is_some();
         let jobs = self.quit_jobs();
         let q = &mut self.ending.quit_jobs;
+        // After "Close EyeCanSee" only an export and a Save as… are waited for: the others stop
+        // with EyeCanSee.
+        if let Some(at) = q.answered {
+            let waited: Vec<Job> = jobs.iter().copied().filter(|j| j.waited()).collect();
+            let late = ctx.input(|i| i.time) - at >= CLOSE_AT_MOST;
+            if waited.is_empty() || late {
+                if waited.is_empty() {
+                    log!("close during a job: those that write have ended, closing now");
+                } else {
+                    log!("close during a job: {waited:?} not ended in {CLOSE_AT_MOST} s, closing all the same");
+                }
+                q.answered = None;
+                self.close_after_jobs(ctx);
+                return false;
+            }
+        }
         if jobs.is_empty() {
             q.asking = false;
-            if q.answered.take().is_some() {
-                log!("close during a job: the jobs have ended, closing now");
-                self.close_after_jobs(ctx);
-            }
-            return false;
-        }
-        let now = ctx.input(|i| i.time);
-        if q.answered.is_some_and(|at| now - at >= CLOSE_AT_MOST) {
-            log!("close during a job: {jobs:?} not ended in {CLOSE_AT_MOST} s, closing all the same");
-            q.answered = None;
-            self.close_after_jobs(ctx);
             return false;
         }
         if q.let_go || others || !ctx.input(|i| i.viewport().close_requested()) {
@@ -132,6 +138,15 @@ impl App {
             }
         });
         true
+    }
+
+    /// A Save as… failed (`convert_saved`): a close waiting for it after "Close EyeCanSee" is
+    /// called off, as if never asked, so that the error stays on the page and nothing under it
+    /// (the editor's drawing) is lost; the reviewer, 19/12, point 1.
+    pub(crate) fn save_as_failed(&mut self) {
+        if self.ending.quit_jobs.answered.take().is_some() {
+            log!("close during a job: a Save as… failed, EyeCanSee stays open");
+        }
     }
 
     /// EyeCanSee closes, the jobs still under way stopping with it.
@@ -327,6 +342,61 @@ mod tests {
         h.app.ending.quit_jobs.saving_as = 0;
         h.frame(Vec::new());
         assert!(h.commands.contains(&ViewportCommand::Close), "not closed once the file was written");
+    }
+
+    /// LL3, second pass (the reviewer, 19/12, point 1): a Save as… that failed after "Close
+    /// EyeCanSee" closed EyeCanSee all the same, its error never seen. The close is called off:
+    /// EyeCanSee stays, the page with its error, as if closing had never been asked.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll3_a_save_as_that_fails_calls_the_close_off() {
+        if own_folder("quit_jobs::tests::ll3_a_save_as_that_fails_calls_the_close_off") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-save-as-fails", &["a.png"]));
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a.clone()));
+        h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "the picture encoded");
+        // A save under way, made up: counted by hand; its answer below, a failure, made up too.
+        h.app.ending.quit_jobs.saving_as = 1;
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
+        let sent = close_eyecansee(&mut h);
+        assert!(!sent.contains(&ViewportCommand::Close), "closed before the file was written: {sent:?}");
+        h.app.tx.send(crate::loader::Msg::Saved(format!("{a}.made-up"), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+        for _ in 0..3 {
+            h.frame(Vec::new());
+            assert!(!h.commands.contains(&ViewportCommand::Close), "closed after a Save as… that failed");
+        }
+        assert!(h.app.convert.as_ref().is_some_and(|w| w.error_shown().is_some()), "the error not on the page");
+        // The ✕ is the page's again, as before the question: it closes the page, not EyeCanSee.
+        assert!(!h.close(), "the next ✕ closed EyeCanSee");
+    }
+
+    /// The reviewer, 19/12 (minor): with an export and a deletion, a search or a download, "Close
+    /// EyeCanSee" waited for those too (40 s at most), though they stop with EyeCanSee. It waits
+    /// for the export only.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll_close_waits_only_for_the_jobs_that_write() {
+        if own_folder("quit_jobs::tests::ll_close_waits_only_for_the_jobs_that_write") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-export-and-delete", &["a.png"]));
+        let dir = h.app.dir.clone();
+        let p = h.app.export_said.start(1);
+        // A deletion under way, made up: one file left, never ending.
+        h.app.deleting.left = 1;
+        h.frame(Vec::new());
+        assert_eq!(h.app.quit_jobs(), [Job::Export, Job::Delete]);
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ did not ask");
+        let sent = close_eyecansee(&mut h);
+        assert!(p.cancel.load(Ordering::Relaxed), "Close EyeCanSee: the export not cancelled");
+        assert!(!sent.contains(&ViewportCommand::Close), "closed before the export stopped: {sent:?}");
+        h.app.tx.send(crate::loader::Msg::Exported(Err((format!("{dir}a.stl"), crate::model_export_job::CANCELLED.into())))).unwrap();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&ViewportCommand::Close), "the export stopped: still waiting, for the deletion");
+        assert!(h.close(), "the close of Close EyeCanSee held back");
     }
 
     /// A question of a copy or of a conversion open: this one waits under it, never two at once.
