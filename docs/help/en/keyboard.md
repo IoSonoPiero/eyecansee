@@ -168,6 +168,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Home, End | First, last item |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
 | **Ctrl + Shift + S** | Save the model as it is shown, as an image (**Ctrl + S**, which saves over the original, is greyed out on a model) |
+| **Ctrl + C** | Copy the model as it is shown, as an image, to paste it into another program; while measuring, its results |
 | Esc | Back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid, even while measuring |
 
@@ -186,6 +187,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | M | Measure (then D distance, A area, G angle; Enter closes an area, Backspace removes the last point, Esc clears the points and then closes Measure, **Ctrl + C** copies the results, M again closes it) |
 | N, **Shift + N** | Next, previous change, when comparing two drawings |
 | **Ctrl + Shift + S** | Save the drawing as an image |
+| **Ctrl + C** | Copy the drawing as it is shown, as an image, to paste it into another program; while measuring, its results |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
 | Esc | Back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid; while measuring it closes an area, and does nothing when there is none to close |

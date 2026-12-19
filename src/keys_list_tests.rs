@@ -696,3 +696,24 @@ fn keys_page_has_the_esc_of_a_print() {
         assert!(esc, "{lang}: no row of Esc for a print in {heading}");
     }
 }
+
+/// TK8 (Keys check of 18/12, point 8): every screen of the viewer whose Keys list has Ctrl + C
+/// has it in its table of the keys page too.
+#[test]
+fn keys_page_has_ctrl_c_where_the_list_has_it() {
+    let tables = [
+        ("hint-image", "In the viewer: images", "Nel visore: immagini"),
+        ("hint-pdf", "In the viewer: PDF", "Nel visore: documenti PDF"),
+        ("hint-model", "In the viewer: 3D models", "Nel visore: modelli 3D"),
+        ("hint-cad", "In the viewer: CAD drawings", "Nel visore: disegni CAD"),
+    ];
+    for (lang, md) in KEYS_PAGE {
+        let i18n = crate::i18n::I18n::new(lang);
+        for (screen, en, it) in tables {
+            let listed = super::viewer_lists(screen).iter().any(|id| super::key_rows(&i18n.t_args(id, &[("double", "x")])).iter().any(|(k, _)| *k == "Ctrl + C"));
+            assert!(listed, "{lang} {screen}: no Ctrl + C in the list");
+            let heading = if lang == "en" { en } else { it };
+            assert!(guide_section(md, heading).contains("| **Ctrl + C** |"), "{lang}: no Ctrl + C in {heading}");
+        }
+    }
+}

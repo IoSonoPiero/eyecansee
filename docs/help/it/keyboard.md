@@ -168,6 +168,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Inizio, Fine | Primo, ultimo elemento |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
 | **Ctrl + Maiusc + S** | Salva il modello come si vede, come immagine (**Ctrl + S**, che salva sopra l'originale, su un modello è grigio) |
+| **Ctrl + C** | Copia il modello come si vede, come immagine, per incollarlo in un altro programma; durante la Misura, i risultati |
 | Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia, anche mentre misuri |
 
@@ -186,6 +187,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | M | Misura (poi D distanza, A area, G angolo; Invio chiude un'area, Backspace toglie l'ultimo punto, Esc cancella i punti e poi chiude la misura, **Ctrl + C** copia i risultati, M di nuovo la chiude) |
 | N, **Maiusc + N** | Modifica successiva, precedente, confrontando due disegni |
 | **Ctrl + Maiusc + S** | Salva il disegno come immagine |
+| **Ctrl + C** | Copia il disegno come si vede, come immagine, per incollarlo in un altro programma; durante la Misura, i risultati |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
 | Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia; mentre misuri chiude un'area, e non fa niente quando non ce n'è una da chiudere |
