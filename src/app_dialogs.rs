@@ -152,9 +152,9 @@ impl App {
     /// by EyeCanSee (Flatpak, RPM, development build).
     pub(crate) fn check_updates(&self, ctx: &egui::Context) -> bool {
         let Some(kind) = update::Kind::detect() else { return false };
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (tx, ctx, updating) = (self.tx.clone(), ctx.clone(), self.ending.quit_jobs.updating.clone());
         crate::logging::spawn_named("update-check", move || {
-            if tx.send(Msg::Update(update::check(kind, version()))).is_ok() {
+            if tx.send(Msg::Update(update::check(kind, version(), &updating))).is_ok() {
                 ctx.request_repaint();
             }
         });

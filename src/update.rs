@@ -9,6 +9,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::download_fault as dl;
@@ -335,9 +336,10 @@ pub(crate) fn agent_with(stall: Duration) -> ureq::Agent {
         .into()
 }
 
-/// Asks GitHub for the latest release; if newer than `current`, downloads its file for `kind`.
-/// `Ok(None)` = already up to date.
-pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
+/// Asks GitHub for the latest release; if newer than `current`, downloads its file for `kind`,
+/// counted in `downloading` meanwhile (the ✕ asks first then, `quit_jobs`). `Ok(None)` = already
+/// up to date.
+pub fn check(kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Option<Ready>, String> {
     #[cfg(windows)]
     if let Kind::Store = kind {
         return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new(), sha: String::new() }));
@@ -382,7 +384,9 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     };
     // The size GitHub gives for the file, if any, and never beyond `MAX_UPDATE`.
     let max = asset["size"].as_u64().unwrap_or(MAX_UPDATE).min(MAX_UPDATE);
+    let counted = Counted::new(downloading);
     fetch(&agent, url, &file, sha, max, signed)?;
+    drop(counted);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -390,6 +394,22 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     }
     // Only hex digits: the file's SHA-256 matched it (`download`).
     Ok(Some(Ready { version: version.to_string(), kind, file, name: name.to_string(), minisig, sha: sha.to_string() }))
+}
+
+/// One more in a count while it lives, one less once dropped, an error or a panic too.
+struct Counted<'a>(&'a AtomicUsize);
+
+impl<'a> Counted<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Counted(count)
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Whether the Microsoft Store has an update of this package. The Store does not say which version:
@@ -762,6 +782,22 @@ fn powershell(script: &str) -> std::io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The download of an update is counted while it runs, for the ✕ to ask (`quit_jobs`), and
+    /// no longer once it has ended (an error too, its `?` dropping the count) or panicked.
+    #[test]
+    fn a_download_counted_while_it_runs() {
+        let n = AtomicUsize::new(0);
+        let counted = Counted::new(&n);
+        assert_eq!(n.load(Ordering::Relaxed), 1);
+        drop(counted);
+        assert_eq!(n.load(Ordering::Relaxed), 0);
+        let _ = std::panic::catch_unwind(|| {
+            let _counted = Counted::new(&n);
+            panic!("made up");
+        });
+        assert_eq!(n.load(Ordering::Relaxed), 0, "still counted after a panic");
+    }
 
     /// SCP1: a copy installed by Scoop is a zip that Scoop unpacked in a folder of its own for each
     /// version, where it writes how it installed it. EyeCanSee updated it by itself: the new files
@@ -1356,7 +1392,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
     #[ignore = "downloads the real latest release"]
     fn update_live() {
         let dir = scratch("live");
-        let r = check(Kind::AppImage(dir.join("x.AppImage")), "0.0.1");
+        let r = check(Kind::AppImage(dir.join("x.AppImage")), "0.0.1", &AtomicUsize::new(0));
         let got = std::fs::metadata(dir.join("x.AppImage.new")).map(|m| m.len());
         let left = std::fs::read_dir(&dir).unwrap().count();
         let _ = std::fs::remove_dir_all(&dir);

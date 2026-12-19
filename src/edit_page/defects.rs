@@ -269,6 +269,37 @@ fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
     assert_eq!(w.doc.objects.len(), 1, "the drawing lost");
 }
 
+/// Third pass (Piero, 19/12 evening: Save as… is waited for to its end, from the editor too):
+/// Save as… over the editor with changes not saved, "Close EyeCanSee" answered while it was
+/// written, the write slow: 40 s later EyeCanSee closed all the same, the drawing lost without
+/// the editor's question. It stays open while the file is written, the drawing kept.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll3_a_slow_save_as_after_close_keeps_the_drawing() {
+    if own_folder("edit_page::defects::ll3_a_slow_save_as_after_close_keeps_the_drawing") {
+        return;
+    }
+    let mut h = Harness::new(&white("ll3-save-as-slow"));
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
+    h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
+    // A save held by a slow server, made up: counted by hand, its answer never comes.
+    h.clock = Some(1000.0);
+    h.app.ending.quit_jobs.saving_as = 1;
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
+    h.clock = Some(1000.0 + 41.0);
+    for _ in 0..3 {
+        h.frame(Vec::new());
+        assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed 41 s after Close EyeCanSee, the drawing lost");
+    }
+    let w = h.app.editor.as_ref().expect("the editor closed");
+    assert_eq!(w.doc.objects.len(), 1, "the drawing lost");
+}
+
 /// The field where the letters are typed on the image, if drawn in the last frame.
 fn typing_field(h: &Harness) -> Option<egui::Rect> {
     h.ctx.read_response(egui::Id::unique(super::typing::ON_IMAGE)).map(|r| r.rect)

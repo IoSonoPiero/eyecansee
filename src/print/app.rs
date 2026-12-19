@@ -118,6 +118,9 @@ pub(crate) struct State {
     running: bool,
     /// Its sheets are being counted, or made after the print window: Esc gives it up (`print_esc`).
     waiting: Option<Stop>,
+    /// Its sheets go to the printer one by one as they are made (Windows, after the print window):
+    /// too late to give it up, the ✕ still asks (`quit_jobs`).
+    sending: bool,
     /// The print with the system's window open, or past it.
     stop: Stop,
     /// The Esc that gave up a print is still held down.
@@ -355,7 +358,14 @@ impl App {
     /// The window closed and the pages being made: said until the print ends, or Esc. Not Esc on
     /// Windows, where each sheet goes to the printer as soon as it is made.
     pub(crate) fn on_print_preparing(&mut self, n: usize) {
-        self.print.waiting = (!cfg!(windows)).then(|| self.print.stop.clone());
+        self.print_pages_made(n, cfg!(windows));
+    }
+
+    /// `on_print_preparing`, the sheets going to the printer one by one (`sheet_by_sheet`, Windows)
+    /// or handed over at the end (Linux).
+    pub(crate) fn print_pages_made(&mut self, n: usize, sheet_by_sheet: bool) {
+        self.print.waiting = (!sheet_by_sheet).then(|| self.print.stop.clone());
+        self.print.sending = sheet_by_sheet;
         self.status.status_note = Some(self.i18n.t_args("status-preparing-print", &[("n", &n.to_string())]));
         self.status.note_until = None;
     }
@@ -371,7 +381,7 @@ impl App {
     /// The print ended: how many pages went, the files left out, the images not read; an error
     /// in the error bar.
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
-        (self.print.running, self.print.waiting) = (false, None);
+        (self.print.running, self.print.waiting, self.print.sending) = (false, None, false);
         let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
         let (locked, empty) = (std::mem::take(&mut self.print.locked), std::mem::take(&mut self.print.empty));
         let n = |v: usize| v.to_string();

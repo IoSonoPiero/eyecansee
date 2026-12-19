@@ -295,3 +295,39 @@ fn ll4_the_x_asks_while_a_print_is_prepared() {
     settle(&mut h);
     assert!(h.app.print.asking.is_none() && !h.app.print.running, "printed after Close EyeCanSee");
 }
+
+/// Third pass (Piero, 19/12 evening): on Windows, past the print window ("Preparing 30 pages…"),
+/// each sheet goes to the printer as soon as it is made and Esc no longer gives the print up; the
+/// ✕ closed EyeCanSee without a word. It asks first, with a text of its own (sheets already sent
+/// may come out); "Close EyeCanSee" closes at once. The Windows way is chosen by hand here.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll4_the_x_asks_while_the_sheets_go_to_the_printer() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::ll4_the_x_asks_while_the_sheets_go_to_the_printer") {
+        return;
+    }
+    let mut h = files(false);
+    let stop = Stop::default();
+    (h.app.print.running, h.app.print.stop) = (true, stop.clone());
+    h.app.print_pages_made(30, true);
+    h.frame(Vec::new());
+    assert!(!h.app.print_being_prepared(), "Esc would give up a print already at the printer");
+    assert_eq!(h.app.quit_jobs(), [crate::quit_jobs::Job::Sheets]);
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ closed while the sheets went to the printer");
+    h.frame(Vec::new());
+    assert_eq!(h.app.help_spot(&h.ctx), "help:print", "F1 on the question");
+    h.key(Key::Escape);
+    assert!(!h.app.ending.quit_jobs.asking && h.app.print.running, "Keep printing: the print changed");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the second ✕ did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(h.commands.contains(&egui::ViewportCommand::Close), "Close EyeCanSee did not close: {:?}", h.commands);
+
+    // Once the print has ended, nothing to ask about.
+    let mut h = files(false);
+    h.app.print.running = true;
+    h.app.print_pages_made(30, true);
+    let ctx = h.ctx.clone();
+    h.app.on_printed(&ctx, Outcome::Printed { pages: 30, unreadable: 0 });
+    assert!(h.app.quit_jobs().is_empty(), "a print ended still asked about");
+}

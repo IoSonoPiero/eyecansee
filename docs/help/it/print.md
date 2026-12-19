@@ -15,6 +15,8 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre prepara una stampa, prima chi
 
 Su Windows i fogli vanno alla stampante uno alla volta. Per fermare la stampa annullala dalla coda di stampa del sistema (su Windows 11: **Impostazioni > Bluetooth e dispositivi > Stampanti e scanner**, la stampante, **Apri coda di stampa**): annullando a metà, qualche foglio può uscire lo stesso.
 
+Se chiudi EyeCanSee (la ✕ della finestra) mentre i fogli vanno alla stampante, prima chiede. **Continua la stampa** (evidenziato, anche **Esc**) la lascia andare avanti. **Chiudi EyeCanSee** interrompe la stampa e chiude subito: i fogli già mandati alla stampante possono uscire lo stesso, gli altri non vengono stampati.
+
 ## Come va sul foglio
 
 - Il foglio si gira come l'immagine. L'immagine si stampa intera, senza tagliare niente, e una piccola non viene ingrandita per riempire il foglio.
