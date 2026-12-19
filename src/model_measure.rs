@@ -98,42 +98,63 @@ pub fn sizes(mesh: &Mesh) -> Sizes {
     }
     let size = if mesh.tris.is_empty() { [0.0; 3] } else { [0, 1, 2].map(|k| hi[k] - lo[k]) };
     let step = size.iter().copied().fold(0.0, f64::max).max(f64::MIN_POSITIVE) * WELD;
-    // Each corner by its welded place.
-    let mut ids: HashMap<[i64; 3], u32> = HashMap::new();
-    let corner: Vec<u32> = mesh
-        .pos
-        .iter()
-        .map(|p| {
-            let key = p.map(|v| (f64::from(v) / step).round() as i64);
-            let n = ids.len() as u32;
-            *ids.entry(key).or_insert(n)
-        })
-        .collect();
+    let first = lo.map(|v| (v / step).round() as i64);
+    // Each corner by its welded place, counted from the lowest: no more than about 1 / WELD
+    // steps along each axis, as `round` and the cast to `i64` keep the order.
+    let mut ids: HashMap<[u32; 3], u32> = HashMap::new();
+    let mut weld = |i: u32| {
+        let p = mesh.pos[i as usize];
+        let key = [0, 1, 2].map(|k| u32::try_from((f64::from(p[k]) / step).round() as i64 - first[k]).expect("within the model's box"));
+        let n = ids.len() as u32;
+        *ids.entry(key).or_insert(n)
+    };
     let mut surface = 0.0;
     let mut signed = 0.0;
-    // Each edge: how many triangles have it, and which way they go along it (+1 from the lower
-    // corner, −1 back): two faces turned the same way go along it the other way round, 0 in all.
-    let mut edges: HashMap<(u32, u32), (i32, i32)> = HashMap::new();
+    // Each edge once for each triangle that has it, from its corner to the next (`edges`).
+    let mut ways: Vec<u64> = Vec::with_capacity(mesh.tris.len() * 3);
     for t in &mesh.tris {
         let [a, b, c] = t.map(|i| mesh.pos[i as usize].map(f64::from));
         let (u, v) = (sub(b, a), sub(c, a));
         let n = cross(u, v);
         surface += dot(n, n).sqrt() / 2.0;
         signed += dot(a, cross(b, c)) / 6.0;
-        let w = t.map(|i| corner[i as usize]);
+        let w = t.map(&mut weld);
         if w[0] == w[1] || w[1] == w[2] || w[0] == w[2] {
             continue;
         }
-        for (x, y) in [(w[0], w[1]), (w[1], w[2]), (w[2], w[0])] {
-            let e = edges.entry((x.min(y), x.max(y))).or_insert((0, 0));
-            *e = (e.0 + 1, e.1 + if x < y { 1 } else { -1 });
-        }
+        ways.extend([(w[0], w[1]), (w[1], w[2]), (w[2], w[0])].map(|(x, y)| u64::from(x) << 32 | u64::from(y)));
     }
-    let open_edges = edges.values().filter(|e| e.0 != 2).count();
-    // ponytail: a whole part turned inside out, on its own, still turns one way: not seen here.
-    let flipped = edges.values().filter(|e| e.0 == 2 && e.1 != 0).count();
+    drop(ids);
+    let (open_edges, flipped) = edges(&mut ways);
     let volume = (open_edges == 0 && flipped == 0 && !mesh.tris.is_empty()).then_some(signed.abs());
     Sizes { size, surface, volume, open_edges, flipped }
+}
+
+/// Of the edges in `ways` (each from a corner to the next, as `from << 32 | to`, once for each
+/// triangle): those that have not two triangles, and those with two triangles that go along it
+/// the same way (faces turned differently; two faces turned the same way go along it the other
+/// way round). Sorted in place: half the memory of a map from the edge to its counts (R6N).
+fn edges(ways: &mut [u64]) -> (usize, usize) {
+    use rayon::slice::ParallelSliceMut;
+    ways.par_sort_unstable();
+    let count = |w: u64| ways.partition_point(|&k| k <= w) - ways.partition_point(|&k| k < w);
+    let (mut open, mut flipped) = (0, 0);
+    let mut i = 0;
+    while i < ways.len() {
+        let w = ways[i];
+        let along = ways[i..].partition_point(|&k| k == w);
+        i += along;
+        let (from, to) = (w >> 32, w & u64::from(u32::MAX));
+        let back = count(to << 32 | from);
+        // The edge counted once, from its lower corner, or from the higher if none goes up.
+        if from > to && back > 0 {
+            continue;
+        }
+        let all = along + back;
+        open += usize::from(all != 2);
+        flipped += usize::from(all == 2 && along != back);
+    }
+    (open, flipped)
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -397,6 +418,128 @@ mod tests {
             met += usize::from(found.is_some());
         }
         assert!(met > 100, "{met}");
+    }
+
+    /// `sizes` as it was before R6N (two `HashMap`s, about 110 bytes for each triangle): what
+    /// the new one must still give, number for number.
+    fn sizes_before(mesh: &Mesh) -> Sizes {
+        let mut lo = [f64::MAX; 3];
+        let mut hi = [f64::MIN; 3];
+        for p in mesh.tris.iter().flatten().map(|&v| mesh.pos[v as usize]) {
+            for k in 0..3 {
+                lo[k] = lo[k].min(f64::from(p[k]));
+                hi[k] = hi[k].max(f64::from(p[k]));
+            }
+        }
+        let size = if mesh.tris.is_empty() { [0.0; 3] } else { [0, 1, 2].map(|k| hi[k] - lo[k]) };
+        let step = size.iter().copied().fold(0.0, f64::max).max(f64::MIN_POSITIVE) * WELD;
+        let mut ids: HashMap<[i64; 3], u32> = HashMap::new();
+        let corner: Vec<u32> = mesh
+            .pos
+            .iter()
+            .map(|p| {
+                let key = p.map(|v| (f64::from(v) / step).round() as i64);
+                let n = ids.len() as u32;
+                *ids.entry(key).or_insert(n)
+            })
+            .collect();
+        let (mut surface, mut signed) = (0.0, 0.0);
+        let mut edges: HashMap<(u32, u32), (i32, i32)> = HashMap::new();
+        for t in &mesh.tris {
+            let [a, b, c] = t.map(|i| mesh.pos[i as usize].map(f64::from));
+            let n = cross(sub(b, a), sub(c, a));
+            surface += dot(n, n).sqrt() / 2.0;
+            signed += dot(a, cross(b, c)) / 6.0;
+            let w = t.map(|i| corner[i as usize]);
+            if w[0] == w[1] || w[1] == w[2] || w[0] == w[2] {
+                continue;
+            }
+            for (x, y) in [(w[0], w[1]), (w[1], w[2]), (w[2], w[0])] {
+                let e = edges.entry((x.min(y), x.max(y))).or_insert((0, 0));
+                *e = (e.0 + 1, e.1 + if x < y { 1 } else { -1 });
+            }
+        }
+        let open_edges = edges.values().filter(|e| e.0 != 2).count();
+        let flipped = edges.values().filter(|e| e.0 == 2 && e.1 != 0).count();
+        let volume = (open_edges == 0 && flipped == 0 && !mesh.tris.is_empty()).then_some(signed.abs());
+        Sizes { size, surface, volume, open_edges, flipped }
+    }
+
+    /// `m` as an STL has it: each triangle with its own three points, moved by less than the
+    /// welding step when `noise` (the rounding of the files).
+    fn unrolled(m: &Mesh, noise: f32) -> Mesh {
+        let pos = m.tris.iter().enumerate().flat_map(|(t, tri)| tri.map(|v| m.pos[v as usize].map(|c| c + noise * ((t % 7) as f32 - 3.0) / 3.0))).collect();
+        let mut b = crate::model::Builder::up_to(crate::model_limit::PLY_BINARY);
+        b.add(pos, (0..m.tris.len() as u32).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]), |_| None).unwrap();
+        b.finish(true).unwrap()
+    }
+
+    /// R6N: the sizes measured with less memory are those of before, on models closed, open,
+    /// with faces turned, with an edge of three faces, with triangles without area, with points
+    /// no triangle uses, far from 0, all in one point and empty.
+    #[test]
+    fn r6n_sizes_as_before() {
+        let mut models = vec![cube(false), cube(true)];
+        let mut turned = cube(false);
+        turned.tris[2].swap(1, 2);
+        models.push(turned);
+        models.push(unrolled(&hills(40), 0.0));
+        // Moved by up to 1e-6 on a model 40 wide: within the welding step (4e-5).
+        models.push(unrolled(&hills(40), 1e-6));
+        models.push(hills(40));
+        // Far from 0, as a model in the coordinates of a map.
+        let mut far = hills(40);
+        far.pos.iter_mut().for_each(|p| *p = p.map(|c| c + 100_000.0));
+        models.push(far);
+        // An edge with three faces, a triangle without area, a point no triangle uses.
+        let mut odd = cube(false);
+        let n = odd.pos.len() as u32;
+        odd.pos.extend([[1.0, 1.0, 5.0], [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [-50.0, 7.0, 3.0]]);
+        odd.tris.push([0, 1, n]);
+        odd.tris.push([n + 1, n + 2, n + 1]);
+        models.push(odd);
+        // Every point in the same place, and no triangle at all.
+        let mut one = hills(40);
+        one.pos.iter_mut().for_each(|p| *p = [3.0, 3.0, 3.0]);
+        models.push(one);
+        let mut none = cube(false);
+        none.tris.clear();
+        models.push(none);
+        for (i, m) in models.iter().enumerate() {
+            assert_eq!(sizes(m), sizes_before(m), "model {i}");
+        }
+    }
+
+    /// R6N: measuring a model as an STL has it (each triangle with its own points) took about 110
+    /// bytes for each triangle at most (1.1 GB at 10 million), on top of the model.
+    #[test]
+    fn r6n_sizes_memory() {
+        let m = unrolled(&hills(300), 0.0);
+        let tris = m.tris.len();
+        let (s, peak) = crate::test_alloc::peak(|| sizes(&m));
+        assert_eq!(s.open_edges, 4 * 300);
+        let each = peak as f64 / tris as f64;
+        println!("{tris} triangles: {each:.1} bytes for each at most");
+        assert!(each < 60.0, "{each:.1} bytes for each triangle");
+    }
+
+    /// R6N: memory and time of `sizes`, before and now, on models of 2 and 10 million triangles,
+    /// with their points shared (PLY, OBJ) or each triangle with its own (STL). `--release`.
+    #[test]
+    #[ignore = "a measure: by name, in --release"]
+    fn r6n_cost() {
+        for n in [1000, 2236] {
+            for stl in [false, true] {
+                let m = if stl { unrolled(&hills(n), 0.0) } else { hills(n) };
+                let tris = m.tris.len();
+                let (fns, names): ([fn(&Mesh) -> Sizes; 2], _) = ([sizes_before, sizes], ["before", "now"]);
+                for (f, name) in fns.into_iter().zip(names) {
+                    let t = std::time::Instant::now();
+                    let (_, peak) = crate::test_alloc::peak(|| f(&m));
+                    println!("{tris} triangles{}, {name}: {:.2?}, {} MB at most ({:.1} bytes for each)", if stl { " as in an STL" } else { "" }, t.elapsed(), peak >> 20, peak as f64 / tris as f64);
+                }
+            }
+        }
     }
 
     #[test]
