@@ -36,6 +36,14 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory", "Win32_System_Registry"] }
 
+# The same checks as EyeCanSee's (its Cargo.toml); the limit of `too_many_lines` comes from the
+# clippy.toml at the root of the repository, which clippy finds going up from here.
+[lints.clippy]
+too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
+# Every #[ignore] says why the test is left out.
+ignore_without_reason = "warn"
+
 [profile.release]
 strip = true
 
