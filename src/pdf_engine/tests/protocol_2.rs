@@ -62,6 +62,43 @@ fn an_engine_that_never_has_the_file_is_started_again() {
     assert_eq!(starts_of(&program), 2);
 }
 
+/// A path past `MAX_PATH` is not sent, given or asked about (the engine would take what follows its
+/// length for requests): refused as too long, and the engine goes on, in step. Paths made up: the
+/// long one is nowhere.
+#[test]
+fn a_path_too_long_is_not_sent() {
+    let long = PathBuf::from(format!("/x/{}.pdf", "a".repeat(MAX_PATH)));
+    let too_long = ("pdf-error-read".to_string(), "path too long".to_string());
+    let dir = scratch("long");
+    let pdf = dir.join("a.pdf");
+    std::fs::write(&pdf, b"12345").unwrap();
+    // Protocol 2 counts the bytes given; protocol 1 answers with the path it was asked about.
+    let before_2 = Err(("pdf-error-read".to_string(), format!("[{}]", pdf.display())));
+    for (mode, short) in [("given", Ok(5)), ("path", before_2)] {
+        let program = fake(&format!("long-{mode}"), HELLO, mode);
+        let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+        assert_eq!(e.count(&program, &pdf), short, "{mode}");
+        assert_eq!(e.count(&program, &long).unwrap_err(), too_long, "{mode}");
+        assert_eq!(e.count(&program, &pdf), short, "{mode}: in step");
+        assert_eq!(starts_of(&program), 1, "{mode}");
+    }
+}
+
+/// An engine that ends while it is given a file is one that crashed (as on drawing,
+/// `a_crash_is_an_error_and_the_engine_comes_back`), not a file that cannot be read: its error,
+/// and a new engine at the next request. Made-up bytes, more than a pipe holds.
+#[test]
+fn an_engine_ended_while_given_a_file_crashed() {
+    let program = fake("given-ends", HELLO, "given-ends");
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let dir = scratch("given-ends");
+    let pdf = dir.join("a.pdf");
+    std::fs::write(&pdf, vec![b'1'; 4 << 20]).unwrap();
+    assert_eq!(e.count(&program, &pdf).unwrap_err().0, FAILED);
+    assert!(e.running.lock().unwrap().is_none(), "a new engine at the next request");
+    assert_eq!(starts_of(&program), 1, "not asked again on its own");
+}
+
 /// What the engine would not open is not read by EyeCanSee either: a FIFO (with no one writing it
 /// would wait for ever) and a file past the engine's largest, which is not read at all. Not on
 /// Windows, which has no FIFO, and where a file made so long takes its room on the disk.

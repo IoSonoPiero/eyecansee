@@ -55,8 +55,9 @@ pub(super) enum NotGiven {
     OutOfStep((String, String)),
 }
 
-/// Gives the file at `path` (`raw`: its path as sent) to the engine, unless it has it as it is now
-/// (`again`: the engine said it has it no longer), and waits for its `given`.
+/// Gives the file at `path` (`raw`: its path as sent, within `MAX_PATH`: `ask_once`) to the engine,
+/// unless it has it as it is now (`again`: the engine said it has it no longer), and waits for its
+/// `given`.
 pub(super) fn give(input: &mut ChildStdin, said: &Receiver<Said>, given: &mut Given, path: &Path, raw: &[u8], again: bool, wait: Duration) -> Result<(), NotGiven> {
     let (file, stamp) = open(path).map_err(NotGiven::File)?;
     if !again && given.get(path) == Some(&stamp) {
@@ -92,16 +93,27 @@ fn open(path: &Path) -> Result<(File, Stamp), (String, String)> {
 }
 
 /// `file <len> <path length>\n<path>` and the `len` bytes of `file`, read as they are sent: not held
-/// in EyeCanSee's memory. A file shorter than it was is out of step: its bytes cannot be made up.
+/// in EyeCanSee's memory. A file shorter than it was, or one that cannot be read on, is out of
+/// step: its bytes cannot be made up. An engine that ends while it takes them is one that crashed.
 fn send(input: &mut ChildStdin, file: File, len: u64, raw: &[u8]) -> Result<(), NotGiven> {
     let mut head = format!("file {len} {}\n", raw.len()).into_bytes();
     head.extend_from_slice(raw);
     input.write_all(&head).map_err(|_| NotGiven::Gone)?;
-    let sent = std::io::copy(&mut file.take(len), input);
-    let out_of_step = |why: String| NotGiven::OutOfStep(("pdf-error-read".to_string(), why));
-    match sent {
-        Ok(n) if n == len => input.flush().map_err(|e| out_of_step(e.to_string())),
-        Ok(n) => Err(out_of_step(format!("{n} bytes of {len}: the file changed while it was read"))),
-        Err(e) => Err(out_of_step(e.to_string())),
+    let unread = |why: String| NotGiven::OutOfStep(("pdf-error-read".to_string(), why));
+    let crashed = |e: std::io::Error| NotGiven::OutOfStep(failed(format!("file: {e}")));
+    let (mut file, mut buf, mut sent) = (file.take(len), vec![0; 64 * 1024], 0);
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(unread(e.to_string())),
+        };
+        input.write_all(&buf[..n]).map_err(crashed)?;
+        sent += n as u64;
     }
+    if sent < len {
+        return Err(unread(format!("{sent} bytes of {len}: the file changed while it was read")));
+    }
+    input.flush().map_err(crashed)
 }

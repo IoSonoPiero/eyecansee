@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::pages::{MAX_FILE, Pages};
-use crate::protocol::{self, Answer, Code, Request};
+use crate::protocol::{self, Answer, Code, MAX_PATH, Request};
 use crate::tests::three_pages;
 
 /// `pages` speaking protocol 2.
@@ -40,6 +40,13 @@ fn protocol_requests_are_read() {
     let line = format!("file {} 5\na.pdf", MAX_FILE + 1);
     assert_eq!(protocol::read_request(&mut line.as_bytes()), None);
     assert_eq!(protocol::read_request(&mut &b"file x 5\na.pdf"[..]), None);
+    // A path longer than `MAX_PATH`, or a length that is not one: the path and the file's bytes
+    // would be taken for requests, the engine ends (`file 5` and a path of 70 000 bytes, made up).
+    let mut long = format!("file 5 {}\n", MAX_PATH + 1).into_bytes();
+    long.extend(std::iter::repeat_n(b'a', MAX_PATH + 1));
+    long.extend_from_slice(b"12345pages 5\na.pdf");
+    assert_eq!(protocol::read_request(&mut &long[..]), None);
+    assert_eq!(protocol::read_request(&mut &b"file 5 x\na.pdf12345"[..]), None);
 }
 
 #[test]

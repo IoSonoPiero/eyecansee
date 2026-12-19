@@ -104,8 +104,8 @@
 //!   the one before (EyeCanSee gives it again when it changed on disk); its password (`unlock`)
 //!   stays the path's. The engine keeps it as long as it keeps the file open (`pages::KEPT`); then
 //!   it is `error absent`, and EyeCanSee gives it again. Before `protocol 2` its bytes are read and
-//!   dropped, and it is answered `error request …`; a length past `MAX_FILE` ends the engine, as
-//!   its bytes cannot be told from the requests after them. The engine's watchdog does not time
+//!   dropped, and it is answered `error request …`; a length past `MAX_FILE`, or a path past
+//!   `MAX_PATH`, ends the engine, as its bytes cannot be told from the requests after them. The engine's watchdog does not time
 //!   it: the bytes come as fast as EyeCanSee reads them from its disk.
 //!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
@@ -256,6 +256,10 @@ pub fn read_request(input: &mut impl BufRead) -> Option<Result<Request, String>>
     let words: Vec<&str> = line.split_whitespace().collect();
     let Some((len, args)) = words.split_last() else { return Some(Err("empty request".into())) };
     let Some(len) = len.parse::<usize>().ok().filter(|l| *l <= MAX_PATH) else {
+        // A file's path and bytes, not read, would be taken for requests: the engine ends.
+        if words.first() == Some(&"file") {
+            return None;
+        }
         return Some(Err(format!("bad path length in {line:?}")));
     };
     let mut raw = vec![0; len];

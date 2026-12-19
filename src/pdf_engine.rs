@@ -510,6 +510,10 @@ impl Engine {
     /// `ask_with`, once.
     fn ask_once(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
         let raw = [before, &path_bytes(path)?].concat();
+        // Past it the engine would take the rest for requests: the path of a file given too (`file`).
+        if raw.len() > MAX_PATH {
+            return Err(("pdf-error-read".to_string(), "path too long".to_string()));
+        }
         let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another program (the add-on was updated) or an engine that has ended: a new one.
         if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None))) {
