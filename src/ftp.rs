@@ -90,6 +90,8 @@ pub struct Server {
     no_mlst: AtomicBool,
     /// The links to folders the listings showed (`is_known_link`).
     links: Mutex<HashSet<String>>,
+    /// Its greeting names a server whose LIST writes every link as one (`tree::lists_links`).
+    lists_links: AtomicBool,
 }
 
 const UNKNOWN: u8 = 0;
@@ -322,7 +324,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default() });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), lists_links: AtomicBool::new(false) });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -349,6 +351,7 @@ impl Server {
             Ok(Err(e)) => return Err(("error-detail", format!("{label}: {e}"))),
             Ok(Ok(s)) => s,
         };
+        self.lists_links.store(tree::lists_links(s.get_welcome_msg().unwrap_or_default()), Ordering::Relaxed);
         // EPSV in IPv6, where PASV cannot work (a Storage Box answers it with 421); PASV in IPv4,
         // where old servers may lack EPSV.
         if s.get_ref().peer_addr().is_ok_and(|a| a.is_ipv6()) {
@@ -754,6 +757,7 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod links_listed;
     mod links_off;
     mod links_told;
     mod move_told;

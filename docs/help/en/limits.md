@@ -46,7 +46,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - FTPS: a server that wants the data connection to resume the TLS session of the control connection may never send the data.
 - SFTP: ProxyJump and ProxyCommand of `~/.ssh/config` are not supported.
 - Copying a folder from a server: on FTP a link to a folder is left out, as FTP does not say where it leads; on SFTP it is copied only when it leads outside the folders already copied, never to the folder itself, to a folder above or to one inside. In a move a link left out stays where it was, with the folders that hold it. At the end of the copy a message says how many links were left out, and names them (see [Copying and moving](copy-move.md)).
-- Deleting or moving a folder on an FTP server whose lists of files do not tell a link to a folder from a folder (lists without the lines "." and "..", as on vsftpd): **Delete for good** of a folder stops before deleting anything, and a folder moved to another device is copied but stays on the server, named at the end of the move. Deleting there could empty the folder a link leads to.
+- On an FTP server whose lists of files do not tell a link to a folder from a folder (lists without the lines "." and "..", from a server other than vsftpd, pyftpdlib or SFTPGo, which Hetzner Storage Boxes use): **Delete for good** of a folder and **Empty the trash…** stop at the first folder that cannot be checked, and a folder moved to another device is copied but stays on the server; the end of the move says how many files were copied but not moved. Deleting there could empty the folder a link leads to.
 
 ## 3D models and CAD drawings
 

@@ -41,6 +41,7 @@ Every folder where you deleted something on a phone or a server (and on a USB st
 - Inside the trash you can look at the images, restore them (right-click, or **File** or **Edit** > **Restore**: they go back to the folder that holds the trash) or delete them for good. There, **Del** always deletes for good. Cut, Copy, Rename, the rotations, the editor, Save and Save as… are greyed out: restore the item first.
 - Right-click an empty spot inside the trash: **Restore all** and **Empty the trash…** (everything deleted forever, after a confirmation).
 - A trash left empty goes away together with its strip.
+- On some FTP servers a folder in the trash cannot be deleted for good: see [Known limits](limits.md).
 
 ![Deleting and the trash](../img/trash-strip.webp)
 

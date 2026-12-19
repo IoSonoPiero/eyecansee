@@ -199,7 +199,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         }
         out.write_all(format!("{line}\r\n").as_bytes())
     };
-    say("220 test server")?;
+    say(&format!("220 {}", seen.greeting.lock().unwrap().unwrap_or("test server")))?;
     let mut data: Option<TcpListener> = None;
     let mut renaming: Option<String> = None;
     let mut rest = 0;

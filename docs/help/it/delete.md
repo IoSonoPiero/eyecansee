@@ -41,6 +41,7 @@ Ogni cartella in cui hai eliminato qualcosa su un telefono o su un server (e su 
 - Nel cestino puoi guardare le immagini, ripristinarle (clic destro, **File** o **Modifica** > **Ripristina**: tornano nella cartella che contiene il cestino) o eliminarle per sempre. Lì **Canc** elimina sempre in modo definitivo. Taglia, Copia, Rinomina, le rotazioni, l'editor, Salva e Salva come… sono grigi: prima ripristina l'elemento.
 - Clic destro su uno spazio vuoto del cestino: **Ripristina tutto** e **Svuota il cestino…** (tutto eliminato per sempre, dopo una conferma).
 - Un cestino rimasto vuoto sparisce insieme alla sua striscia.
+- Su alcuni server FTP una cartella nel cestino non si può eliminare definitivamente: vedi [Limiti noti](limits.md).
 
 ![Eliminare e cestino](../img/trash-strip.webp)
 

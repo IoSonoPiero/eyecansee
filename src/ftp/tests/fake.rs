@@ -45,7 +45,9 @@
 //!   `/hush/`, in `/dotless-stuck/` (`a.jpg`) as in `/stuck/`; `/dotless-to/` and
 //!   `/dotless-stuck-to/` hold another `a.jpg`. SIZE and CWD find a hidden item all the same.
 //!   `/dotless-dir/` holds the folder `album` left aside by a move (`.album.eyecansee-moving`,
-//!   with `b.jpg`), which its LIST does not show.
+//!   with `b.jpg`), which its LIST does not show. So too `/py-dotless/` (`HIDDEN_LINK`), as
+//!   pyftpdlib lists it in MLSD: `a.jpg` and `.hidden`, a link to `/target/`, a folder in MLSD;
+//! - the greeting "220 test server", or the name of a server a test sets (`Seen::greeting`);
 //!
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
@@ -131,6 +133,7 @@ const DIALECTS: &[(&str, &str)] = &[
     ("pure-ftpd", "OS.unix=slink:"),
     (REFUSED, "dir"),
     (UNREAD, "dir"),
+    (HIDDEN_LINK, "dir"),
     ("Foto [2024]", "dir"),
     ("a*b", "dir"),
     ("dup-off", "dir"),
@@ -149,7 +152,12 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK];
+
+/// A folder of `DIALECTS` listed as pyftpdlib does (MLSD calls a link to a folder a folder) whose
+/// LIST leaves out the names that begin with a dot (`DOTLESS`): `a.jpg` and `.hidden`, a link to
+/// `/target/` that only MLSD shows, as a folder (19/12, `lists_links`).
+const HIDDEN_LINK: &str = "py-dotless";
 
 enum Kind {
     Dir,
@@ -224,6 +232,9 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "proftpd-off", Kind::Dir),
     ("proftpd-off", "a.jpg", Kind::File(PHOTO)),
     ("proftpd-off", "link", Kind::Link("target")),
+    ("", HIDDEN_LINK, Kind::Dir),
+    (HIDDEN_LINK, "a.jpg", Kind::File(PHOTO)),
+    (HIDDEN_LINK, ".hidden", Kind::Link("target")),
     ("", "pure-ftpd-b", Kind::Dir),
     ("pure-ftpd-b", "a.jpg", Kind::File(PHOTO)),
     ("pure-ftpd-b", "link", Kind::Link("target")),
@@ -391,6 +402,9 @@ pub struct Seen {
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
     /// whose listings tell a link from a folder (B2C, 19/12).
     pub tells: std::sync::atomic::AtomicBool,
+    /// What the server says after "220" on a new connection, its name ("test server" if none):
+    /// one that names a server whose LIST writes every link as one (`tree::lists_links`).
+    pub greeting: Mutex<Option<&'static str>>,
 }
 
 impl Seen {

@@ -10,8 +10,10 @@
 //! to one walked already has the `unique` of a folder seen; of a folder and a link to it side by
 //! side, only the link has a `size` fact (`by_unique`). The folder chosen itself is told so too,
 //! by the listing of the folder that holds it (`told_in`): a link to a folder beside it has the
-//! ".." of a real one (difetto 1 of the review of 19/12: deleted, it emptied that folder). Where
-//! the listings tell nothing (no `unique` nor lines "."/".."), nothing is deleted (`Folder`).
+//! ".." of a real one (first fault of the review of 19/12: deleted, it emptied that folder).
+//! Without those lines, a folder is told by LIST on the servers whose LIST writes every link as
+//! one (`lists_links`: vsftpd, pyftpdlib, SFTPGo, seen in podman and on a Storage Box, 19/12).
+//! Elsewhere, where the listings tell nothing, nothing is deleted (`Folder`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -21,11 +23,23 @@ use super::{Conn, Server, abs, after, error, waited};
 use crate::source::{Error, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
-/// told from a link.
+/// told from a link; or by LIST, on a server that lists every link as one (`told_by`): a folder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Told {
     Link,
     Unsure,
+    Real,
+}
+
+/// Whether the greeting of a server (`welcome`, its line 220) names one whose LIST writes every
+/// link as one, as `lstat` sees it, with no setting that hides them: vsftpd ("(vsFTPd 3.0.5)",
+/// no MLSD), pyftpdlib ("pyftpdlib 1.5.10 ready.", whose MLSD calls a link to a folder a
+/// folder) and SFTPGo ("SFTPGo_2.7.5", a Hetzner Storage Box, whose MLSD calls it a file). Seen
+/// on each, 19/12. Not ProFTPD, which hides them with `ShowSymlinks off` (its lines "." and ".."
+/// tell them, `link_by_dots`), nor a server not known: its LIST may show a link as a folder.
+pub(super) fn lists_links(welcome: &str) -> bool {
+    let welcome = welcome.to_ascii_lowercase();
+    ["vsftpd", "pyftpdlib", "sftpgo"].iter().any(|name| welcome.contains(name))
 }
 
 /// What a folder listed as a folder is, told without touching it (`folder`).
@@ -33,9 +47,10 @@ enum Told {
 enum Folder {
     Real,
     Link,
-    /// Not told. DELE told it before (it takes a link away, and a server refuses it for a folder),
-    /// but that no server ever deletes a folder with what is in it on DELE cannot be shown (B2C,
-    /// Piero 19/12): nothing goes, and the deletion stops with `UNTOLD`.
+    /// Not told: no lines "." and "..", and a server not known to list every link as one
+    /// (`lists_links`). DELE told it before (it takes a link away, and a server refuses it for a
+    /// folder), but that no server ever deletes a folder with what is in it on DELE cannot be
+    /// shown (B2C, Piero 19/12): nothing goes, and the deletion stops with `UNTOLD`.
     Unknown,
 }
 
@@ -56,19 +71,26 @@ fn link_by_dots(dots: &Dots, above: Option<&str>) -> Option<bool> {
 fn folder(told: Option<Told>, dots: &Dots, above: Option<&str>) -> Folder {
     match (told, link_by_dots(dots, above)) {
         (Some(Told::Link), _) | (_, Some(true)) => Folder::Link,
-        (None, Some(false)) => Folder::Real,
+        (None | Some(Told::Real), Some(false)) | (Some(Told::Real), None) => Folder::Real,
         _ => Folder::Unknown,
     }
 }
 
-/// What the listing of a folder (`items`, `dots`) tells of its folder `name`: a link it lists as
-/// one, or as `by_unique` tells it.
-fn told_in(items: &[Item], dots: &Dots, name: &str) -> Option<Told> {
-    if items.iter().any(|f| f.name == name && f.link) {
+/// What a listing tells of its item `f`, a folder: a link it lists as one, a folder as
+/// `by_unique` (`by`) tells it, or a folder that LIST showed as one where the server lists every
+/// link as one (`lists`, `lists_links`).
+fn told_by(f: &Item, by: &HashMap<&str, Told>, lists: bool) -> Option<Told> {
+    if f.link {
         return Some(Told::Link);
     }
+    by.get(f.name.as_str()).copied().or((lists && f.listed).then_some(Told::Real))
+}
+
+/// What the listing of a folder (`items`, `dots`) tells of its folder `name` (`told_by`).
+fn told_in(items: &[Item], dots: &Dots, name: &str, lists: bool) -> Option<Told> {
     let seen = dots.here.iter().cloned().collect();
-    by_unique(items, &seen).get(name).copied()
+    let by = by_unique(items, &seen);
+    items.iter().find(|f| f.name == name).and_then(|f| told_by(f, &by, lists))
 }
 
 /// The folders of a listing (`items`) told by their `unique`: one with the `unique` of a folder of
@@ -114,7 +136,13 @@ impl Server {
     /// folder holding `path` listed first, to tell it (`told_in`).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
         let (items, dots) = self.entries_below(&parent(path)).await?;
-        self.delete_below(path, kept, dots.here.as_deref(), told_in(&items, &dots, name(path))).await
+        self.delete_below(path, kept, dots.here.as_deref(), told_in(&items, &dots, name(path), self.lists_links())).await
+    }
+
+    /// Whether this server lists every link as one (`lists_links`), known from its greeting once
+    /// connected.
+    fn lists_links(&self) -> bool {
+        self.lists_links.load(Ordering::Relaxed)
     }
 
     /// `delete_but` of `path`, found in the folder whose `unique` is `above`; `told`: what its
@@ -131,7 +159,7 @@ impl Server {
             Folder::Unknown => return Err(untold(path)),
         }
         let seen = dots.here.iter().cloned().collect();
-        let told = by_unique(&items, &seen);
+        let by = by_unique(&items, &seen);
         let mut emptied = true;
         for f in &items {
             let child = format!("{path}{}", f.name);
@@ -140,7 +168,7 @@ impl Server {
             } else if f.dir && !f.link {
                 // A symlink is removed, never followed.
                 let folder = format!("{child}/");
-                let below = Box::pin(self.delete_below(&folder, kept, dots.here.as_deref(), told.get(f.name.as_str()).copied()));
+                let below = Box::pin(self.delete_below(&folder, kept, dots.here.as_deref(), told_by(f, &by, self.lists_links())));
                 emptied &= below.await?;
             } else {
                 with!(self, &child, |c| c.s.rm(abs(&child)).await)?;
@@ -261,7 +289,7 @@ impl Teller<'_> {
             self.listed.insert(up.clone(), listing);
         }
         let (items, dots) = &self.listed[&up];
-        let (told, above) = (told_in(items, dots, name(dir)), dots.here.clone());
+        let (told, above) = (told_in(items, dots, name(dir), self.server.lists_links()), dots.here.clone());
         if told == Some(Told::Link) {
             return self.server.remove_link(dir).await.map(|()| true);
         }

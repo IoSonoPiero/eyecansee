@@ -30,11 +30,15 @@ pub(super) struct Item {
     /// Of MLSD, whether it has a `size` fact: ProFTPD gives one to a link it shows as a folder,
     /// and none to a folder (19/12, FCU).
     pub sized: bool,
+    /// Shown as it is by LIST, which writes a link as one on the servers that list every link
+    /// (`tree::lists_links`): a line of LIST, or an item of MLSD that the LIST of the same folder
+    /// shows, not as a link (`mark_links`).
+    pub listed: bool,
 }
 
 impl From<File> for Item {
     fn from(f: File) -> Self {
-        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false }
+        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false, listed: false }
     }
 }
 
@@ -125,7 +129,7 @@ fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool) {
     let mut unread = false;
     let lines = text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty());
     let found = lines.filter_map(|l| {
-        let f = parse(l, mlsd).map(|f| if mlsd { Item { unique: unique(l), sized: fact(l, "size").is_some(), ..f } } else { f });
+        let f = parse(l, mlsd).map(|f| if mlsd { Item { unique: unique(l), sized: fact(l, "size").is_some(), ..f } } else { Item { listed: true, ..f } });
         unread |= f.is_none() && !l.strip_prefix("total ").is_some_and(|n| n.trim().parse::<u64>().is_ok());
         f
     });
@@ -145,7 +149,8 @@ pub(super) fn may_hide_links(items: &[Item], folders: bool) -> bool {
 /// the folders, `may_hide_links`) and a line of LIST not understood: then a folder of MLSD that
 /// LIST does not show may be the link that line was, and is marked a link, not gone down (audit
 /// 6/12 T.2: the deletion went down it and deleted what is in the folder it leads to). Only
-/// then: a LIST without "-a" may leave out the hidden folders, real ones.
+/// then: a LIST without "-a" may leave out the hidden folders, real ones. The others LIST shows
+/// as MLSD does are `listed`.
 pub(super) fn mark_links(items: &mut [Item], list: &str, folders: bool) {
     let (listed, unread) = read(list, false);
     let unsure = |f: &Item| folders && unread && f.dir && !listed.iter().any(|l| l.name == f.name);
@@ -154,6 +159,8 @@ pub(super) fn mark_links(items: &mut [Item], list: &str, folders: bool) {
         if link(f) {
             log!("ftp: {:?} taken for a link (LIST), MLSD said a {}", f.name, if f.dir { "folder" } else { "file" });
             f.link = true;
+        } else {
+            f.listed = listed.iter().any(|l| l.name == f.name && l.dir == f.dir);
         }
     }
 }
