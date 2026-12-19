@@ -1,0 +1,82 @@
+//! Protocol 2 (REC, #396), with pretend engines (`fake_engine::given`): EyeCanSee reads the files and
+//! gives the engine their bytes; an engine before protocol 2 is given the paths, as before.
+
+use super::*;
+
+/// An engine of protocol 2 is given each file before its first request, and again when it changed
+/// on disk; one that cannot be read here is said so, by EyeCanSee, and the engine stays.
+#[test]
+fn files_are_given_to_an_engine_of_protocol_2() {
+    let program = fake("given", HELLO, "given");
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let dir = scratch("given");
+    // Made-up bytes: the pretend engine counts them as pages.
+    let pdf = dir.join("a file.pdf");
+    std::fs::write(&pdf, b"12345").unwrap();
+    assert_eq!(e.count(&program, &pdf).unwrap(), 5);
+    assert_eq!(e.count(&program, &pdf).unwrap(), 5);
+    std::fs::write(&pdf, b"1234567").unwrap();
+    assert_eq!(e.count(&program, &pdf).unwrap(), 7, "changed: given again");
+    assert_eq!(e.count(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
+    assert!(e.running.lock().unwrap().as_ref().unwrap().given.is_some(), "it speaks protocol 2");
+    assert_eq!(starts_of(&program), 1);
+}
+
+/// An engine before protocol 2 answers `protocol` as a request it has not got, and is asked about
+/// the paths, which EyeCanSee does not read.
+#[test]
+fn an_older_engine_is_given_the_paths() {
+    let program = fake("paths", HELLO, "path");
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let err = e.count(&program, Path::new("/nowhere at all/a.pdf")).unwrap_err();
+    assert_eq!(err, ("pdf-error-read".to_string(), "[/nowhere at all/a.pdf]".to_string()), "the path, as it was asked");
+    assert!(e.running.lock().unwrap().as_ref().unwrap().given.is_none());
+    assert_eq!(starts_of(&program), 1);
+}
+
+/// A file the engine let go (`error absent`) is given again, and the request asked again, once.
+#[test]
+fn a_file_let_go_is_given_again() {
+    let program = fake("given-forgets", HELLO, "given-forgets");
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let dir = scratch("given-forgets");
+    let pdf = dir.join("a.pdf");
+    std::fs::write(&pdf, b"123").unwrap();
+    for _ in 0..3 {
+        assert_eq!(e.count(&program, &pdf).unwrap(), 3);
+    }
+    assert_eq!(starts_of(&program), 1);
+}
+
+/// An engine that never keeps the file given is wrong: an error, and a new engine at the next request.
+#[test]
+fn an_engine_that_never_has_the_file_is_started_again() {
+    let program = fake("given-never", HELLO, "given-never");
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let dir = scratch("given-never");
+    let pdf = dir.join("a.pdf");
+    std::fs::write(&pdf, b"123").unwrap();
+    assert_eq!(e.count(&program, &pdf).unwrap_err().0, FAILED);
+    assert_eq!(e.count(&program, &pdf).unwrap_err().0, FAILED);
+    assert_eq!(starts_of(&program), 2);
+}
+
+/// What the engine would not open is not read by EyeCanSee either: a FIFO (with no one writing it
+/// would wait for ever) and a file past the engine's largest, which is not read at all.
+#[test]
+fn what_the_engine_would_not_open_is_not_read() {
+    let program = fake("given-limits", HELLO, "given");
+    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let dir = scratch("given-limits");
+    let large = dir.join("large.pdf");
+    // Sparse: it takes no room on the disk.
+    std::fs::File::create(&large).unwrap().set_len(MAX_FILE + 1).unwrap();
+    assert_eq!(e.count(&program, &large).unwrap_err().0, "pdf-error-size");
+    #[cfg(unix)]
+    {
+        let fifo = dir.join("fifo.pdf");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        assert_eq!(e.count(&program, &fifo).unwrap_err(), ("pdf-error-read".to_string(), "not a file".to_string()));
+    }
+    assert_eq!(starts_of(&program), 1);
+}

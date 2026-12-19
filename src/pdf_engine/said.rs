@@ -71,6 +71,14 @@ fn next(output: &mut impl BufRead) -> Said {
             (Some(p @ 0..=1), Some(0..=1)) => Said::Answer(Answer::Permissions { print: p == 1 }),
             _ => Said::Gone(format!("bad answer {line:?}")),
         },
+        "protocol" => match num() {
+            Some(n) => Said::Answer(Answer::Protocol(n)),
+            None => Said::Gone(format!("bad answer {line:?}")),
+        },
+        "given" => match rest.parse::<u64>() {
+            Ok(n) => Said::Answer(Answer::Given(n)),
+            Err(_) => Said::Gone(format!("bad answer {line:?}")),
+        },
         "error" => {
             let (code, detail) = rest.split_once(' ').unwrap_or((rest, ""));
             Said::Error(code.to_string(), detail.to_string())

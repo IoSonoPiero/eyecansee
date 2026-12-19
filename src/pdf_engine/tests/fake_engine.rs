@@ -18,7 +18,8 @@
 //! `fake.txt`: the first line is what it says on starting (the engine's hello), the second what it
 //! does (a mode of `answer`). Every start adds a line to `starts` in that folder. It speaks the
 //! engine's protocol (`pdf-engine/src/protocol.rs`): a line `<request> <words> <length>` and then
-//! `<length>` bytes, the path (after the password or the query when there is one).
+//! `<length>` bytes, the path (after the password or the query when there is one). It answers
+//! `protocol` as an engine before protocol 2 does, unless its mode is one of `given` (`given`).
 
 use std::io::{BufRead, Read, Write};
 use std::time::Duration;
@@ -74,6 +75,7 @@ fn engine(plan: &str) {
     let _ = writeln!(out, "{hello}").and_then(|()| out.flush());
     let mut input = std::io::stdin().lock();
     let mut open = false;
+    let mut files = Files::default();
     let mut line = String::new();
     loop {
         line.clear();
@@ -88,10 +90,47 @@ fn engine(plan: &str) {
             return;
         }
         let asked = Asked { request, first: words.get(1).copied().unwrap_or(""), payload: &payload };
-        let answer = answer(mode, &asked, &mut open);
+        let answer = match given(mode, &asked, &mut input, &mut files) {
+            Some(a) => a,
+            None => answer(mode, &asked, &mut open),
+        };
         if out.write_all(&answer).and_then(|()| out.flush()).is_err() {
             return;
         }
+    }
+}
+
+/// The files given (protocol 2), by path: their bytes.
+#[derive(Default)]
+struct Files(std::collections::HashMap<Vec<u8>, Vec<u8>>);
+
+/// The answer of a pretend engine to `protocol`, and in the modes `given…` (protocol 2) to `file`
+/// (whose bytes it reads from `input`) and to `pages`; `None` for the others, which `answer` gives.
+/// - `given`: answers `pages <n>`, n the bytes of the file given for the path; `error absent` for a
+///   path not given;
+/// - `given-forgets`: the same, but it lets go of a file after each `pages` about it;
+/// - `given-never`: never has the file.
+fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) -> Option<Vec<u8>> {
+    let line = |s: String| Some(format!("{s}\n").into_bytes());
+    let v2 = mode.starts_with("given");
+    match asked.request {
+        "protocol" if v2 => line("protocol 2".into()),
+        "protocol" => line(format!("error request unknown request \"protocol {} 0\\n\"", asked.first)),
+        "file" if v2 => {
+            let mut bytes = vec![0; asked.first.parse().ok()?];
+            input.read_exact(&mut bytes).ok()?;
+            let n = bytes.len();
+            files.0.insert(asked.payload.to_vec(), bytes);
+            line(format!("given {n}"))
+        }
+        "pages" if v2 => {
+            let kept = if mode == "given-forgets" { files.0.remove(asked.payload) } else { files.0.get(asked.payload).cloned() };
+            match kept {
+                Some(bytes) if mode != "given-never" => line(format!("pages {}", bytes.len())),
+                _ => line("error absent ".into()),
+            }
+        }
+        _ => None,
     }
 }
 

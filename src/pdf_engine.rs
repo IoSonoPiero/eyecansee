@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use crate::pdf_text::{FoundBlock, PageText, TextBlock};
 
+mod given;
 mod said;
 mod text;
 #[cfg(windows)]
@@ -325,6 +326,10 @@ enum Answer {
     Permissions { print: bool },
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
+    /// The version of the protocol it speaks (`given::speaks_2`).
+    Protocol(u32),
+    /// A file given, of so many bytes (protocol 2, `given::give`).
+    Given(u64),
 }
 
 /// The engine while it runs.
@@ -336,6 +341,8 @@ struct Running {
     job: Option<job::Job>,
     input: ChildStdin,
     said: Receiver<Said>,
+    /// The files given, when it speaks protocol 2 (`given`); `None`: it reads the paths.
+    given: Option<given::Given>,
     last: Instant,
     /// Which start this is: the idle closer of an earlier one leaves it alone.
     start: u64,
@@ -506,23 +513,28 @@ impl Engine {
         if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None))) {
             *running = None;
         }
-        let mut sent = false;
+        let mut said = None;
         for _ in 0..2 {
             if running.is_none() {
                 *running = Some(self.start(program)?);
             }
             let r = running.as_mut().expect("started");
-            if send(&mut r.input, words, &raw).is_ok() {
-                sent = true;
-                break;
+            match self.exchange(r, words, &raw, path) {
+                Ok(s) => {
+                    said = Some(s);
+                    break;
+                }
+                // It has ended: started again.
+                Err(given::NotGiven::Gone) => *running = None,
+                Err(given::NotGiven::File(e)) => return Err(e),
+                Err(given::NotGiven::OutOfStep(e)) => {
+                    *running = None;
+                    return Err(e);
+                }
             }
-            *running = None;
         }
-        if !sent {
-            return Err(failed("the engine does not take requests"));
-        }
+        let Some(said) = said else { return Err(failed("the engine does not take requests")) };
         let r = running.as_mut().expect("started");
-        let said = r.said.recv_timeout(self.wait);
         r.last = Instant::now();
         let result = match said {
             Ok(Said::Answer(a)) => return Ok(a),
@@ -543,6 +555,25 @@ impl Engine {
             *running = None;
         }
         result
+    }
+
+    /// Sends the request to `r` and waits for what it says; to an engine speaking protocol 2 the file
+    /// at `path` first, when it has not got it as it is now, and again once when it says it let it go
+    /// (`given::ABSENT`). `NotGiven::Gone`: it did not take the request.
+    fn exchange(&self, r: &mut Running, words: &str, raw: &[u8], path: &Path) -> Result<Result<Said, RecvTimeoutError>, given::NotGiven> {
+        let raw_path = path_bytes(path).map_err(given::NotGiven::File)?;
+        let mut again = false;
+        loop {
+            if let Some(files) = &mut r.given {
+                given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
+            }
+            send(&mut r.input, words, raw).map_err(|_| given::NotGiven::Gone)?;
+            let said = r.said.recv_timeout(self.wait);
+            if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
+                return Ok(said);
+            }
+            again = true;
+        }
     }
 
     /// `program` is the one that would not start unprotected (`unsafe_program`).
@@ -602,6 +633,7 @@ impl Engine {
             job,
             input,
             said,
+            given: None,
             last: Instant::now(),
             start,
         };
@@ -616,6 +648,11 @@ impl Engine {
         if r.job.is_none() && !job::starts_no_programs(&r.child) {
             log!("pdf engine: closed: in no job, and nothing keeps it from starting other programs");
             return Err(self.unprotected(&r));
+        }
+        if given::speaks_2(&mut r.input, &r.said, START)? {
+            r.given = Some(given::Given::new());
+        } else {
+            log!("pdf engine: protocol 1 (an older engine): it reads the files by their paths");
         }
         r.last = Instant::now();
         std::thread::Builder::new().name("pdf-engine-idle".into()).spawn(move || self.close_when_idle(start)).map_err(failed)?;
@@ -660,6 +697,8 @@ fn error_id(code: &str, detail: String) -> (String, String) {
         "timeout" => "pdf-error-timeout",
         // The engine did not understand: what follows may be out of step, a new engine next time.
         "request" => return failed(format!("request: {detail}")),
+        // A file given again and still not there (protocol 2): an engine that is wrong.
+        given::ABSENT => return failed(format!("{code}: {detail}")),
         // open, panic and what a newer engine may say.
         _ => return ("pdf-error-open".to_string(), if detail.is_empty() { code.to_string() } else { format!("{code}: {detail}") }),
     };
