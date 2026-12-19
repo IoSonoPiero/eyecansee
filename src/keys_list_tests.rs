@@ -663,3 +663,16 @@ fn grid_tab_row_names_every_part_in_order() {
         assert!(at.iter().all(Option::is_some) && at.windows(2).all(|w| w[0] < w[1]), "{lang}: {tab}");
     }
 }
+
+/// TK8 (Keys check of 18/12, point 4): with the guide open, its row says every case where two
+/// Esc close it (`App::help_esc`): the pointer over it, the keyboard in it (after Tab, or typing
+/// in its search), and the guide over a window, wherever the pointer is (`under_guide`).
+#[test]
+fn guide_open_row_says_when_esc_closes_it() {
+    for (lang, cases) in [("en", ["pointer", "keyboard", "over a window"]), ("it", ["puntatore", "tastiera", "sopra una finestra"])] {
+        let text = crate::i18n::I18n::new(lang).t("hint-help-open");
+        let rows = super::key_rows(&text);
+        let (_, esc) = rows.iter().find(|(k, _)| k.starts_with("Esc")).unwrap_or_else(|| panic!("{lang}: no Esc row in {text}"));
+        assert!(cases.iter().all(|c| esc.contains(c)), "{lang}: {esc}");
+    }
+}
