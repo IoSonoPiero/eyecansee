@@ -11,6 +11,8 @@ Each image or page goes on a sheet of its own. With more than 20 sheets EyeCanSe
 
 On Linux, while EyeCanSee prepares a print, **Esc** cancels it and nothing reaches the printer: it works until the pages are handed to the system, also after you press **Print**.
 
+If you close EyeCanSee (the window's ✕) while it prepares a print, it asks first. **Keep preparing** (highlighted, **Esc** too) lets it go on. **Close EyeCanSee** cancels the print, as **Esc** does, and closes: nothing reaches the printer.
+
 On Windows the sheets go to the printer one at a time. To stop a print, cancel it from the system's print queue (on Windows 11: **Settings > Bluetooth & devices > Printers & scanners**, the printer, **Open print queue**): if you cancel halfway, some sheets may still come out.
 
 ## How it goes on the sheet

@@ -32,6 +32,8 @@ Una cartella viene eliminata con tutto quello che contiene. Quando tra gli eleme
 
 Con più elementi selezionati, **Canc** li elimina tutti dopo una sola conferma. Se uno non riesce, i successivi non vengono eliminati. Mentre un'eliminazione è in corso, la barra di stato lo dice con un segno che gira, e non se ne può avviare un'altra: su un telefono una cartella con centinaia di file richiede diversi secondi.
 
+Se chiudi EyeCanSee (la ✕ della finestra) durante un'eliminazione, o mentre un cestino si svuota, prima chiede. **Continua l'eliminazione** (**Continua lo svuotamento** per un cestino; evidenziato, anche **Esc**) la lascia andare avanti. **Chiudi EyeCanSee** la interrompe e chiude subito: ciò che è già stato eliminato resta eliminato, il resto resta dov'è.
+
 ## Il cestino di telefoni e server
 
 Ogni cartella in cui hai eliminato qualcosa su un telefono o su un server (e su una chiavetta USB con Windows) ha il suo cestino.

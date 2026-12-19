@@ -32,6 +32,8 @@ A folder is deleted with everything inside it. When a folder is among the items,
 
 With several items selected, **Del** deletes all of them after one confirmation. If one fails, the following ones are not deleted. While a deletion runs, the status bar says so with a spinner, and no other deletion can start: on a phone, a folder with hundreds of files takes several seconds.
 
+If you close EyeCanSee (the window's ✕) during a deletion, or while a trash is being emptied, it asks first. **Keep deleting** (**Keep emptying** for a trash; highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it and closes at once: what has already been deleted stays deleted, the rest stays where it is.
+
 ## The trash of phones and servers
 
 Every folder where you deleted something on a phone or a server (and on a USB stick on Windows) has its own trash.

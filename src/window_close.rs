@@ -17,6 +17,9 @@ pub(crate) struct Ending {
     pub(crate) quit_phone: crate::quit_phone::Quit,
     /// The ✕ during a conversion of videos or audio files: its question, and its answer (CC).
     pub(crate) quit_convert: crate::quit_convert::Quit,
+    /// The ✕ during an export, a Save as…, a deletion, a print being prepared, a search for
+    /// duplicates or a download: its question, and its answer (LL3, LL4).
+    pub(crate) quit_jobs: crate::quit_jobs::Quit,
     /// "Don't save" before quitting: the turned picture stays as shown until the window goes,
     /// and the ✕ that follows does not ask again (a frame of the picture not turned showed first).
     pub(crate) quit_dropped_turn: bool,

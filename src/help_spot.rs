@@ -44,6 +44,8 @@ impl App {
             (self.transfer.is_some() || pasting || self.undo_quit_asking()).then_some("help:copy-move"),
             // The ✕ during a conversion (CC): the page that says what Cancel does.
             self.ending.quit_convert.asking.then(|| self.quit_convert_spot()),
+            // The ✕ during the other long jobs (LL3, LL4): the page of the job asked about.
+            self.ending.quit_jobs.asking.then(|| self.quit_jobs_spot()),
             self.unlock.is_some().then_some("help:passwords"),
             self.bookmarks.configuring.then_some("help:bookmarks"),
             self.server_manager.is_some().then_some("help:server-manager"),

@@ -61,14 +61,30 @@ impl Window {
 
     /// The search under way, if any, stops: the window goes.
     pub fn stop(self) {
-        if let Some(p) = self.progress {
+        self.cancel();
+    }
+
+    /// The search under way, if any, stops; the window stays (the ✕ during it, `quit_jobs`).
+    pub fn cancel(&self) {
+        if let Some(p) = &self.progress {
             p.cancel.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// The search was cancelled (tests).
+    #[cfg(test)]
+    pub(crate) fn cancelled(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| p.cancel.load(Ordering::Relaxed))
     }
 
     /// Still asking or searching: a modal, answered by Enter and Esc.
     pub fn asking(&self) -> bool {
         self.groups.is_none()
+    }
+
+    /// The search under way: started, no result yet.
+    pub fn searching(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| p.result.lock().unwrap().is_none()) && self.groups.is_none()
     }
 }
 

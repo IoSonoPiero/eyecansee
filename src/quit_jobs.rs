@@ -1,0 +1,354 @@
+//! The window's ✕ during the other long jobs (LL3 and LL4, Piero, 16/12): an Export as a 3D model,
+//! a Save as… being written, a deletion (into the trash, for good, or the trash emptied), a print
+//! being prepared, a search for duplicates and an add-on's download. It closed EyeCanSee without a
+//! word, the job cut off. It asks first, in the window of the question of a copy (`quit_phone`), as
+//! a conversion does (`quit_convert`). "Close EyeCanSee": an export is cancelled as by its Cancel
+//! (the model under way removed) and EyeCanSee closes once it has stopped; a Save as… is let end,
+//! and EyeCanSee closes once its file is written; the others stop with EyeCanSee at once (a print
+//! given up first, so that nothing comes out). "Keep …" changes nothing. A copy, an undo or a
+//! conversion under way ask their own question first; this one comes when theirs closes.
+
+use std::sync::atomic::Ordering;
+
+use eframe::egui;
+
+use crate::App;
+
+/// Seconds after "Close EyeCanSee" before EyeCanSee closes anyway, an export or a Save as… not
+/// ended (a server that no longer answers): as after an undo (`file_undo_app::CLOSE_AT_MOST`).
+const CLOSE_AT_MOST: f64 = 40.0;
+
+/// A job whose ✕ asks here, in the order the question names them when more than one runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Job {
+    Export,
+    SaveAs,
+    Delete,
+    /// Emptying a trash: a deletion said as such.
+    Empty,
+    Print,
+    Duplicates,
+    Download,
+}
+
+impl Job {
+    /// EyeCanSee waits for its end after "Close EyeCanSee": it would leave a file half written.
+    fn waited(self) -> bool {
+        matches!(self, Job::Export | Job::SaveAs)
+    }
+
+    /// The text of the question, its button "Keep …", and the page of the guide (F1).
+    fn texts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Job::Export => ("quit-export-ask", "quit-export-no", "help:model-export"),
+            Job::SaveAs => ("quit-save-as-ask", "quit-save-as-no", "help:save-as"),
+            Job::Delete => ("quit-delete-ask", "quit-delete-no", "help:delete"),
+            Job::Empty => ("quit-empty-ask", "quit-empty-no", "help:delete"),
+            Job::Print => ("quit-print-ask", "quit-print-no", "help:print"),
+            Job::Duplicates => ("quit-duplicates-ask", "quit-duplicates-no", "help:duplicates"),
+            Job::Download => ("quit-download-ask", "quit-download-no", "help:components"),
+        }
+    }
+}
+
+/// The question of the ✕ during these jobs, and its answer.
+#[derive(Default)]
+pub(crate) struct Quit {
+    /// The question is open.
+    pub asking: bool,
+    /// "Close EyeCanSee" answered (egui's clock): EyeCanSee closes once the jobs it waits for
+    /// (`Job::waited`) have ended, or `CLOSE_AT_MOST` later all the same.
+    answered: Option<f64>,
+    /// EyeCanSee closes itself after that answer: its close is let through, whatever still runs;
+    /// dropped when the close is held back (a question about a turned picture, `quit_held_back`).
+    let_go: bool,
+    /// Save as… files sent to be written and not written yet: the page may be closed meanwhile.
+    pub saving_as: usize,
+}
+
+impl App {
+    /// The jobs of this question under way, in the order of `Job`.
+    pub(crate) fn quit_jobs(&self) -> Vec<Job> {
+        let emptying = self.deleting.emptying.trash.is_some();
+        let downloads = &self.downloads;
+        let downloading = [&downloads.video, &downloads.cad, &downloads.ffmpeg, &downloads.magick, &downloads.pdf].into_iter().any(crate::downloads::running);
+        [
+            (Job::Export, self.export_said.running()),
+            (Job::SaveAs, self.ending.quit_jobs.saving_as > 0),
+            (Job::Empty, self.deleting.left > 0 && emptying),
+            (Job::Delete, self.deleting.left > 0 && !emptying),
+            (Job::Print, self.print_preparing()),
+            (Job::Duplicates, self.duplicates.as_ref().is_some_and(crate::dup_page::Window::searching)),
+            (Job::Download, downloading),
+        ]
+        .into_iter()
+        .filter_map(|(job, on)| on.then_some(job))
+        .collect()
+    }
+
+    /// A print being prepared (`print::State::waiting`); none without the feature.
+    fn print_preparing(&self) -> bool {
+        #[cfg(feature = "print")]
+        return self.print_being_prepared();
+        #[cfg(not(feature = "print"))]
+        false
+    }
+
+    /// Every frame, after the ✕ of a copy, an undo or a conversion (`others`: one of them took it,
+    /// or runs and asks first): `true` when the ✕ of this frame is this question's, which asks
+    /// first or waits for the end of an export or a Save as…; the ✕ is then taken out of the
+    /// input, so that the page under it (Save as…) does not close too.
+    pub(crate) fn close_during_jobs(&mut self, ctx: &egui::Context, others: bool) -> bool {
+        self.ending.quit_jobs.let_go &= self.ending.quitting.is_some();
+        let jobs = self.quit_jobs();
+        let q = &mut self.ending.quit_jobs;
+        if jobs.is_empty() {
+            q.asking = false;
+            if q.answered.take().is_some() {
+                log!("close during a job: the jobs have ended, closing now");
+                self.close_after_jobs(ctx);
+            }
+            return false;
+        }
+        let now = ctx.input(|i| i.time);
+        if q.answered.is_some_and(|at| now - at >= CLOSE_AT_MOST) {
+            log!("close during a job: {jobs:?} not ended in {CLOSE_AT_MOST} s, closing all the same");
+            q.answered = None;
+            self.close_after_jobs(ctx);
+            return false;
+        }
+        if q.let_go || others || !ctx.input(|i| i.viewport().close_requested()) {
+            return false;
+        }
+        if q.answered.is_none() {
+            log!("close during a job: {jobs:?}, asking first");
+            q.asking = true;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.input_mut(|i| {
+            let id = i.raw.viewport_id;
+            if let Some(v) = i.raw.viewports.get_mut(&id) {
+                v.events.retain(|e| *e != egui::ViewportEvent::Close);
+            }
+        });
+        true
+    }
+
+    /// EyeCanSee closes, the jobs still under way stopping with it.
+    fn close_after_jobs(&mut self, ctx: &egui::Context) {
+        self.ending.quit_jobs.let_go = true;
+        self.quit(ctx);
+    }
+
+    /// The page of the guide for the question (F1).
+    pub(crate) fn quit_jobs_spot(&self) -> &'static str {
+        self.quit_jobs().first().map_or("help:start", |job| job.texts().2)
+    }
+
+    /// The question of the ✕ during these jobs, of the first under way. Under the question of a
+    /// copy, an undo or a conversion it waits for that one. "Close EyeCanSee": the export cancelled,
+    /// the print given up, and EyeCanSee closed, at once or once the export or the Save as… has
+    /// ended (`close_during_jobs`). "Keep …" (the one highlighted, and Esc): nothing changes.
+    pub(crate) fn quit_jobs_window(&mut self, ctx: &egui::Context) {
+        let other = self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.undo_quit_asking();
+        if !self.ending.quit_jobs.asking || other {
+            return;
+        }
+        let jobs = self.quit_jobs();
+        let Some(&job) = jobs.first() else { return };
+        let (ask, no, _) = job.texts();
+        let question = (self.i18n.t("quit-convert-title"), self.i18n.t(ask));
+        match self.quit_question(ctx, question, (self.i18n.t("quit-copy-yes"), self.i18n.t(no))) {
+            Some(true) => {
+                self.ending.quit_jobs.asking = false;
+                self.stop_jobs_for_close();
+                if jobs.iter().any(|j| j.waited()) {
+                    log!("close during a job: {jobs:?}, closing at the end of those that write");
+                    self.ending.quit_jobs.answered = Some(ctx.input(|i| i.time));
+                } else {
+                    log!("close during a job: {jobs:?}, closing now");
+                    self.close_after_jobs(ctx);
+                }
+            }
+            Some(false) => self.ending.quit_jobs.asking = false,
+            None => {}
+        }
+    }
+
+    /// "Close EyeCanSee": an export cancelled, as by its Cancel; a print being prepared given up,
+    /// as by Esc, so that it does not reach the printer while EyeCanSee ends; a search for
+    /// duplicates cancelled. A Save as… goes on to its end; a deletion and a download stop with
+    /// EyeCanSee.
+    fn stop_jobs_for_close(&mut self) {
+        if let Some(p) = self.export_said.progress() {
+            p.cancel.store(true, Ordering::Relaxed);
+        }
+        #[cfg(feature = "print")]
+        self.give_up_print_for_close();
+        if let Some(w) = &self.duplicates {
+            w.cancel();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use eframe::egui::{Key, ViewportCommand};
+
+    use super::*;
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// Close EyeCanSee, the button not highlighted, pressed: the commands of that frame and the
+    /// next (`Harness::commands` holds a frame's only).
+    fn close_eyecansee(h: &mut Harness) -> Vec<ViewportCommand> {
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        let mut sent = h.commands.clone();
+        h.frame(Vec::new());
+        sent.extend(h.commands.iter().cloned());
+        sent
+    }
+
+    /// The ✕ during `what`: it asks instead of closing; Esc ("Keep …", highlighted) changes
+    /// nothing, and the next ✕ asks again.
+    fn asks(h: &mut Harness, what: &str, spot: &str) {
+        assert!(!h.close(), "{what}: the window closed during the job");
+        assert!(h.app.ending.quit_jobs.asking, "{what}: nothing asked");
+        h.frame(Vec::new());
+        assert_eq!(h.app.help_spot(&h.ctx), spot, "{what}: F1 on the question");
+        h.key(Key::Escape);
+        assert!(!h.app.ending.quit_jobs.asking && !h.commands.contains(&ViewportCommand::Close), "{what}: Esc did not keep it open");
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "{what}: the ✕ after Keep did not ask again");
+    }
+
+    /// LL4 (Piero, 16/12): the ✕ during a deletion, a trash emptied, a search for duplicates or a
+    /// download of an add-on closed EyeCanSee without a word. It asks first; "Close EyeCanSee"
+    /// closes at once (nothing of them is left half done: a search only reads, a download is
+    /// unpacked aside and moved in whole), the search cancelled; the close then goes through.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll4_the_x_asks_during_a_deletion_a_search_or_a_download() {
+        if own_folder("quit_jobs::tests::ll4_the_x_asks_during_a_deletion_a_search_or_a_download") {
+            return;
+        }
+        for what in ["deletion", "emptying", "duplicates", "download"] {
+            let mut h = Harness::new(&folder("quit-jobs-ll4", &["a.png"]));
+            let dir = h.app.dir.clone();
+            let (spot, job) = match what {
+                "deletion" => {
+                    h.app.deleting.left = 1;
+                    ("help:delete", Job::Delete)
+                }
+                "emptying" => {
+                    h.app.deleting.left = 1;
+                    h.app.deleting.emptying.trash = Some(format!("{dir}.EyeCanSee-trash/"));
+                    ("help:delete", Job::Empty)
+                }
+                "duplicates" => {
+                    h.app.open_duplicates(None);
+                    h.app.duplicates.as_mut().unwrap().search_forever();
+                    ("help:duplicates", Job::Duplicates)
+                }
+                _ => {
+                    // Made up: a download that never ends, no network reached.
+                    h.app.downloads.ffmpeg = Some(Arc::new(crate::component::Download::default()));
+                    ("help:components", Job::Download)
+                }
+            };
+            h.frame(Vec::new());
+            assert_eq!(h.app.quit_jobs(), [job], "{what}");
+            asks(&mut h, what, spot);
+            h.key(Key::ArrowLeft);
+            h.key(Key::Enter);
+            assert!(h.commands.contains(&ViewportCommand::Close), "{what}: Close EyeCanSee did not close: {:?}", h.commands);
+            if what == "duplicates" {
+                assert!(h.app.duplicates.as_ref().is_some_and(crate::dup_page::Window::cancelled), "{what}: the search not cancelled");
+            }
+            // The close egui gives back in the next frame goes through, the job still under way.
+            assert!(h.close(), "{what}: the close of Close EyeCanSee held back");
+        }
+    }
+
+    /// LL3 (Piero, 16/12): the ✕ during an Export as a 3D model closed EyeCanSee without a word,
+    /// the model under way cut off. It asks first; "Close EyeCanSee" cancels it as its Cancel
+    /// (the file under way removed, `model_export_job::write`) and closes once it has stopped.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll3_the_x_asks_during_an_export() {
+        if own_folder("quit_jobs::tests::ll3_the_x_asks_during_an_export") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-export", &["a.png"]));
+        let dir = h.app.dir.clone();
+        let p = h.app.export_said.start(1);
+        h.frame(Vec::new());
+        asks(&mut h, "export", "help:model-export");
+        let sent = close_eyecansee(&mut h);
+        assert!(p.cancel.load(Ordering::Relaxed), "Close EyeCanSee: the export not cancelled");
+        assert!(!sent.contains(&ViewportCommand::Close), "closed before the export stopped: {sent:?}");
+        assert!(!h.close() && !h.app.ending.quit_jobs.asking, "a ✕ while it stops: asked again, or closed");
+        h.app.tx.send(crate::loader::Msg::Exported(Err((format!("{dir}a.stl"), crate::model_export_job::CANCELLED.into())))).unwrap();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&ViewportCommand::Close), "not closed when the export stopped");
+        assert!(h.close(), "the close of Close EyeCanSee held back");
+    }
+
+    /// LL3 (Piero, 16/12): the ✕ during Save as… being written closed the page, and a second ✕
+    /// EyeCanSee, the file cut off. It asks first, the page staying; "Close EyeCanSee" lets the
+    /// file be written and closes then. A save counts from Save to its answer (`convert_saved`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll3_the_x_asks_during_a_save_as() {
+        if own_folder("quit_jobs::tests::ll3_the_x_asks_during_a_save_as") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-save-as", &["a.png"]));
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "the picture encoded");
+        let mut w = h.app.convert.take().unwrap();
+        let (to, name) = h.app.convert_dest(&w);
+        h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+        assert_eq!(h.app.ending.quit_jobs.saving_as, 1, "Save not counted");
+        h.app.convert = Some(w);
+        h.until(|app| app.convert.is_none(), "saved");
+        assert_eq!(h.app.ending.quit_jobs.saving_as, 0, "the file written still counted");
+        // A save held by a slow server, made up: counted by hand, the page open.
+        h.app.open_convert(Some(h.app.files()[0].path.clone()));
+        h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "the picture encoded again");
+        h.app.ending.quit_jobs.saving_as = 1;
+        asks(&mut h, "save as", "help:save-as");
+        assert!(h.app.convert.is_some(), "the ✕ closed the page too");
+        let sent = close_eyecansee(&mut h);
+        assert!(!sent.contains(&ViewportCommand::Close), "closed before the file was written: {sent:?}");
+        h.app.ending.quit_jobs.saving_as = 0;
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&ViewportCommand::Close), "not closed once the file was written");
+    }
+
+    /// A question of a copy or of a conversion open: this one waits under it, never two at once.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll_the_question_waits_for_a_conversions() {
+        if own_folder("quit_jobs::tests::ll_the_question_waits_for_a_conversions") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-two", &["a.png"]));
+        let dir = h.app.dir.clone();
+        h.app.deleting.left = 1;
+        let (w, p) = crate::batch_page::running(&dir, vec![format!("{dir}a.png")]);
+        h.app.batch = Some(w);
+        h.frame(Vec::new());
+        assert!(!h.close(), "closed during a conversion and a deletion");
+        assert!(h.app.ending.quit_convert.asking && !h.app.ending.quit_jobs.asking, "the conversion's question not alone");
+        h.key(Key::Escape);
+        assert!(!h.close() && h.app.ending.quit_convert.asking && !h.app.ending.quit_jobs.asking, "asked twice");
+        h.key(Key::Escape);
+        p.finished.store(true, Ordering::Relaxed);
+        h.frame(Vec::new());
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "the conversion ended: the deletion's question did not come");
+    }
+}

@@ -39,6 +39,8 @@ Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o
 
 **Annulla**, accanto a **Salva**, chiude la pagina senza salvare, come **Esc** o la ✕ della finestra: dall'editor torni all'editor, altrimenti dove l'avevi aperta. Mentre il file viene scritto è grigio.
 
+Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima chiede, e la pagina resta aperta. **Continua il salvataggio** (evidenziato, anche **Esc**) lascia tutto com'è. **Chiudi EyeCanSee** lascia finire la scrittura: EyeCanSee si chiude appena il file è salvato.
+
 ## Formati e opzioni
 
 | Formato | Opzioni |

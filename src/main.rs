@@ -285,6 +285,7 @@ mod proc_lock;
 mod process_end;
 mod psd;
 mod quit_convert;
+mod quit_jobs;
 mod quit_phone;
 mod render3d;
 mod render_gpu;
