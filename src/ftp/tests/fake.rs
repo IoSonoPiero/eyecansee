@@ -70,7 +70,9 @@
 //!   listed). Where there is MLSD (`GO`, `DIALECTS`) there is MLST, its `unique` fact the same
 //!   for an item and for one reached through a link (as ProFTPD, 16/12: the device and inode);
 //! - `/pf/`, listed as ProFTPD with `ShowSymlinks off` lists a folder, the folders "." and ".."
-//!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead;
+//!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead,
+//!   and every folder once a test sets `Seen::tells` (B2C, 19/12: where the listings tell no link
+//!   from a folder, nothing is deleted, and a test of something else needs a server that tells);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -386,6 +388,9 @@ pub struct Seen {
     pub asked: Mutex<Vec<String>>,
     /// The path of every DELE, in order.
     pub deles: Mutex<Vec<String>>,
+    /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
+    /// whose listings tell a link from a folder (B2C, 19/12).
+    pub tells: std::sync::atomic::AtomicBool,
 }
 
 impl Seen {
@@ -505,7 +510,7 @@ impl Seen {
     /// The lines of MLSD for a folder of `GO` or of `DIALECTS`; `None` elsewhere (no MLSD there).
     fn mlsd(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
-        if proftpd::faithful(&dir) {
+        if proftpd::faithful(&dir) || self.tells.load(Ordering::SeqCst) {
             return Some(self.mlsd_proftpd(&dir));
         }
         if let Some((_, link)) = DIALECTS.iter().find(|(d, _)| *d == dir) {

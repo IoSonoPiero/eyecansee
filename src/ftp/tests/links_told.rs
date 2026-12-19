@@ -108,3 +108,92 @@ fn fcu_move_leaves_the_links_proftpd_shows_as_folders() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Difetto 1 of the review of 19/12: the link `pf/walk/zsib` (to `sib/`, beside it) itself chosen
+/// and deleted for good. Its ".." is the folder it is listed in, as that of a real folder: it was
+/// taken for one, gone down, and the files of `sib/` went. Only the link goes.
+#[test]
+fn fcu_delete_of_a_link_to_a_folder_beside_it() {
+    let (target, seen) = fake::start();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let server = Server::shared(target);
+        let r = server.delete("pf/walk/zsib/").await;
+        println!("delete of pf/walk/zsib/: {r:?}; DELE: {:?}", seen.deles.lock().unwrap());
+        assert!(!seen.deleted("pf/walk/sib", "s.jpg") && !seen.deleted("pf/walk", "sib"), "the folder the link leads to was emptied");
+        assert_eq!(r, Ok(()));
+        assert!(seen.deleted("pf/walk", "zsib"), "the link is still there");
+    });
+}
+
+/// Difetto 1, at the end of a move: the link `pf/walk/zsib` itself cut and pasted to this
+/// computer. What it leads to is copied, then only the link goes from the server, never the files
+/// of `sib/`.
+#[test]
+fn fcu_move_of_a_link_to_a_folder_beside_it() {
+    use crate::transfer::{Clip, Progress, run};
+    let dir = std::env::temp_dir().join(format!("eyecansee-fcu-zsib-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+    let (target, seen) = fake::start();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let server = crate::source::Store::Ftp(Server::shared(target));
+        let clip = Clip { op: server, base: "ftp://test-fcu/".into(), paths: vec!["pf/walk/zsib/".into()], cut: true, text: String::new() };
+        let p = Progress::default();
+        let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
+        println!("move of pf/walk/zsib/: {r:?}, gone {gone:?}; DELE: {:?}", seen.deles.lock().unwrap());
+        assert!(!seen.deleted("pf/walk/sib", "s.jpg") && !seen.deleted("pf/walk", "sib"), "the folder the link leads to was emptied");
+        assert_eq!(std::fs::read(dir.join("zsib/s.jpg")).unwrap(), b"not a jpeg", "the copy");
+        assert_eq!(r, Ok(()));
+        assert!(seen.deleted("pf/walk", "zsib"), "the link is still there");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// B2C of 19/12: where the server tells no link from a folder without touching it (no `unique`
+/// nor lines "."/".." in its listing: LIST only, as `f2-from/`; MLSD without them, as pyftpdlib
+/// and Pure-FTPd with `-b`, whose MLSD calls `link` a folder), DELE was sent to each folder to
+/// tell it. That a server never deletes a folder with its files on DELE cannot be shown, so
+/// nothing goes there: Elimina per sempre stops before anything, saying the folder could not be
+/// checked.
+#[test]
+fn b2c_delete_where_links_cannot_be_told_stops() {
+    let (target, seen) = fake::start();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let server = Server::shared(target);
+        for (dir, own) in [("f2-from/album", "2024"), ("pyftpdlib", "sub"), ("pure-ftpd-b", "a.jpg")] {
+            let r = server.delete(&format!("{dir}/")).await;
+            println!("delete of {dir}/: {r:?}; DELE: {:?}", seen.deles.lock().unwrap());
+            assert!(!seen.deleted("target", "precious.jpg") && !seen.deleted("f2-from/album/2024", "x.jpg"), "{dir}: a file went");
+            assert!(!seen.deleted(dir, own) && !seen.deleted("pyftpdlib/sub", "b.jpg"), "{dir}: a file went");
+            assert_eq!(r.map_err(|e| e.0), Err("delete-unseen-failed"), "{dir}");
+        }
+        assert!(seen.deles.lock().unwrap().is_empty(), "DELE sent: {:?}", seen.deles.lock().unwrap());
+    });
+}
+
+/// B2C of 19/12, at the end of a move: `pure-ftpd-b/` cut and pasted to this computer. It is
+/// copied; on the server nothing goes, and the folder is named among what stayed.
+#[test]
+fn b2c_move_where_links_cannot_be_told_leaves_the_originals() {
+    use crate::transfer::{Clip, Progress, run};
+    let dir = std::env::temp_dir().join(format!("eyecansee-b2c-move-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+    let (target, seen) = fake::start();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let server = crate::source::Store::Ftp(Server::shared(target));
+        let clip = Clip { op: server, base: "ftp://test-b2c/".into(), paths: vec!["pure-ftpd-b/".into()], cut: true, text: String::new() };
+        let p = Progress::default();
+        let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
+        let left = p.left.lock().unwrap().clone();
+        println!("move of pure-ftpd-b/: {r:?}, gone {gone:?}; left {left:?}; DELE: {:?}", seen.deles.lock().unwrap());
+        assert!(!seen.deleted("pure-ftpd-b", "a.jpg") && !seen.deleted("target", "precious.jpg"), "a file went");
+        assert!(seen.deles.lock().unwrap().is_empty(), "DELE sent: {:?}", seen.deles.lock().unwrap());
+        assert_eq!(std::fs::read(dir.join("pure-ftpd-b/a.jpg")).unwrap(), b"not a jpeg", "the copy");
+        assert!(gone.is_empty(), "{gone:?}");
+        assert_eq!(left, ["pure-ftpd-b/"], "the folder that stayed, named");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

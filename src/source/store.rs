@@ -53,19 +53,26 @@ impl Store {
     /// Written as the paths of the source (without the final "/"), so a path that goes through
     /// no link is its own real path.
     pub async fn real_path(&self, path: &str) -> Option<String> {
+        self.real_path_asked(path).await.ok().flatten()
+    }
+
+    /// `real_path`, with the error where it was asked and not answered (B1C, 19/12: the end of a
+    /// move does not go on without it).
+    pub async fn real_path_asked(&self, path: &str) -> Result<Option<String>, Error> {
         match self {
             Store::Dal(op) if op.info().scheme() == "fs" => {
-                let (root, real) = (Path::new(&op.info().root()).canonicalize().ok()?, local_path(op, path).canonicalize().ok()?);
+                let real = |p: &Path| p.canonicalize().map_err(|e| ("error-detail", e.to_string()));
+                let (root, real) = (real(Path::new(&op.info().root()))?, real(&local_path(op, path))?);
                 let real = real.strip_prefix(&root).unwrap_or(&real);
-                Some(real.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/"))
+                Ok(Some(real.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/")))
             }
-            Store::Sftp(server) => server.real_path(path).await.ok().map(|p| p.trim_start_matches('/').to_string()),
-            _ => None,
+            Store::Sftp(server) => server.real_path(path).await.map(|p| Some(p.trim_start_matches('/').to_string())),
+            _ => Ok(None),
         }
     }
 
     /// Whether `path` (a folder: "/" at its end) is a link, where that is known: this computer and
-    /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Server::link_gone`),
+    /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Teller`),
     /// nor a phone, which has none. One that cannot be read is an error (B1 of 18/12); one not
     /// there is no link.
     pub async fn is_link(&self, path: &str) -> Result<bool, Error> {

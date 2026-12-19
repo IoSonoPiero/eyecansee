@@ -344,8 +344,8 @@ async fn remove_if_empty(from: &Store, dir: &str, walked: &HashSet<&str>, p: &Pr
 /// computer and on SFTP: what is in them is not the moved folder's, it is never deleted. Told by
 /// the real paths (`Store::real_path`): a folder whose real path is not the one its path gives;
 /// the folder moved itself a link (16/12, FTL: its files, those of the folder it leads to, went).
-/// On FTP, which can show a link as a folder, by DELE (`ftp::Server::link_gone`, `on_ftp`).
-/// Nothing on a phone: no links.
+/// On FTP, which can show a link as a folder, by the listings (`ftp::Teller`, `on_ftp`). Nothing
+/// on a phone: no links.
 #[derive(Default)]
 struct Links {
     through: HashSet<String>,
@@ -355,7 +355,8 @@ struct Links {
 
 impl Links {
     /// Not when `src` cannot be told a link or not (B1 of 18/12: its `lstat` not answered, it was
-    /// taken for a folder, and what it leads to went): then nothing goes.
+    /// taken for a folder, and what it leads to went), nor when its real path is not answered
+    /// (B1C, 19/12): then nothing goes.
     async fn find(from: &Store, src: &str, copied: &[String]) -> Result<Links, Error> {
         if let Store::Ftp(server) = from {
             return Ok(Links::on_ftp(server, src, copied).await);
@@ -365,7 +366,8 @@ impl Links {
             links.mark(src, copied);
             return Ok(links);
         }
-        let Some(top) = from.real_path(src).await else { return Ok(links) };
+        // Not asked (B1C, 19/12): the folders reached through a link cannot be told, nothing goes.
+        let Some(top) = from.real_path_asked(src).await? else { return Ok(links) };
         for dir in copied.iter().filter(|f| f.ends_with('/') && f.len() > src.len() && f.starts_with(src)) {
             let wanted = format!("{top}/{}", dir[src.len()..].trim_end_matches('/'));
             if from.real_path(dir).await.as_deref() != Some(wanted.as_str()) {
@@ -375,20 +377,22 @@ impl Links {
         Ok(links)
     }
 
-    /// On FTP each folder copied, from the top, deleted with DELE before any file goes: a link
-    /// goes, and nothing below it (16/12, FTL: ProFTPD with `ShowSymlinks off` lists a link to a
-    /// folder as the folder, and the move deleted the files of the folder it leads to). A folder
-    /// DELE could not tell (no permission, the connection lost) is not gone down either: it stays,
-    /// named at the end (`remove_link` fails).
+    /// On FTP each folder copied, from the top, told from a link before any file goes
+    /// (`ftp::Teller`): a link goes, and nothing below it (16/12, FTL: ProFTPD with `ShowSymlinks
+    /// off` lists a link to a folder as the folder, and the move deleted the files of the folder it
+    /// leads to; difetto 1 of 19/12, the link chosen itself, to a folder beside it). A folder not
+    /// told (a server whose listings do not say, B2C of 19/12; the connection lost) is not gone
+    /// down either: it stays, named at the end (`remove_link` fails).
     async fn on_ftp(server: &crate::ftp::Server, src: &str, copied: &[String]) -> Links {
         let mut links = Links::default();
         let mut dirs: Vec<&String> = copied.iter().filter(|f| f.ends_with('/') && f.starts_with(src)).collect();
         dirs.sort_by_key(|d| d.matches('/').count());
+        let mut teller = server.teller();
         for dir in dirs {
             if links.through(dir) {
                 continue;
             }
-            match server.link_gone(dir).await {
+            match teller.link_gone(dir).await {
                 Ok(false) => {}
                 Ok(true) => {
                     links.mark(dir, copied);

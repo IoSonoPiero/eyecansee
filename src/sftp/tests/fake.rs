@@ -10,6 +10,8 @@
 //!   `out` (a link to `/loop/`);
 //! - `/numb/`, with `link`, a link to `/loop/` whose `lstat` always fails, though the folder it
 //!   leads to is read (B1 of 18/12: a double fault, which may never happen);
+//! - `/flaky/`, with `a.jpg` and `link`, a link to `/loop/`, whose own `realpath` is answered the
+//!   first time only, then fails (B1C, 19/12: the end of a move asks it once more);
 //! - for a move onto itself a level below (FCU, 19/12, as on FTP): `/f1-from/album/2024/x.jpg`
 //!   and `/f1-to/album/`, a real folder, holding `2024`, a link to `/f1-from/album/2024/`;
 //! - `/album/`, as a hostile server could list it (audit 2.3): `a.jpg` and `../victim.txt`, read
@@ -66,6 +68,8 @@ const ENDLESS_NAME: usize = 60;
 pub const FULL: usize = 64 << 10;
 /// The link whose `lstat` always fails (B1 of 18/12).
 const NUMB: &str = "/numb/link";
+/// The folder whose `realpath` is answered once only (B1C, 19/12).
+const FLAKY: &str = "/flaky";
 
 /// What the server holds besides the files of `start`: real folder (no slash at its ends, "" for
 /// "/"), name, item (a link holds the real path of its folder).
@@ -82,6 +86,9 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("move/sub", "b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("", "numb", Item::Dir),
     ("numb", "link", Item::Link("loop")),
+    ("", "flaky", Item::Dir),
+    ("flaky", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("flaky", "link", Item::Link("loop")),
     ("", "f1-from", Item::Dir),
     ("f1-from", "album", Item::Dir),
     ("f1-from/album", "2024", Item::Dir),
@@ -116,6 +123,8 @@ pub struct World {
     /// The names of the files made in `/up/` and not deleted. ponytail: leaked, a few for each
     /// test, so that they are listed as the other items.
     made: Mutex<HashSet<&'static str>>,
+    /// The times `realpath` of `FLAKY` was asked.
+    flaky: AtomicUsize,
 }
 
 impl Drop for World {
@@ -282,6 +291,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn realpath(&mut self, id: u32, path: String) -> Result<Name, StatusCode> {
+        if path.trim_end_matches('/') == FLAKY && self.world.flaky.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Err(StatusCode::Failure);
+        }
         Ok(Name { id, files: vec![File::dummy(self.world.at(&path)?.0)] })
     }
 
@@ -466,7 +478,7 @@ pub async fn start(files: &[(&str, u64, &[u8])]) -> (Arc<Server>, Arc<World>) {
     let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = socket.local_addr().unwrap().port();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default() });
+    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0) });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

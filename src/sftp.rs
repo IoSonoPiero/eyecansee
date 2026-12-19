@@ -1160,6 +1160,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// B1C of 19/12: a folder moved to another device (`flaky/`, holding `link`, a link to
+    /// `loop/`, which the walk follows), whose real path the server answers no more at the end.
+    /// The links followed were not told: what is in `loop/` went with the originals. Nothing goes
+    /// from the server, and the move says the error.
+    #[test]
+    fn b1c_move_of_a_folder_whose_real_path_fails() {
+        use crate::transfer::{Clip, Progress, run};
+        let dir = std::env::temp_dir().join(format!("eyecansee-sftp-b1c-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-move/".into(), paths: vec!["flaky/".into()], cut: true, text: String::new() };
+            let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &Progress::default()).await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            let own: Vec<String> = server.names("flaky/").await.unwrap().into_iter().collect();
+            println!("move of flaky/: {r:?}, gone {gone:?}; loop/ holds {left:?}, flaky/ {own:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert!(own.contains(&"a.jpg".to_string()), "an original went: {own:?}");
+            assert!(gone.is_empty(), "{gone:?}");
+            assert!(r.is_err(), "the move said done: {r:?}");
+            assert_eq!(std::fs::read(dir.join("flaky/a.jpg")).unwrap(), b"not a jpeg", "the copy");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// FCU, 19/12, as on FTP (`ftp.rs`, `fcu_ftp_folder_merged_into_a_folder_with_a_link_to_itself`):
     /// `f1-from/album/` cut and merged (Replace) into `f1-to/`, whose `album` holds `2024`, a link
     /// to `f1-from/album/2024/`. The move stops before anything is written or deleted.

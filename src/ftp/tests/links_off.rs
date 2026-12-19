@@ -24,9 +24,11 @@ fn untouched(seen: &fake::Seen, what: &str) {
 }
 
 /// The folder that holds the link goes, with its file and the link; where the link leads stays.
+/// The folder above it listed as ProFTPD lists it too (`Seen::tells`), to tell the folder chosen.
 #[test]
 fn ftl_delete_of_a_folder_with_a_link_shown_as_a_folder() {
     let (target, seen) = fake::start();
+    seen.tells.store(true, std::sync::atomic::Ordering::SeqCst);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let server = Server::shared(target);
         for dir in OFF {

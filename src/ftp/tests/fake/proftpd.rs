@@ -61,7 +61,9 @@ impl Seen {
                     None => format!("modify=20261219100000;perm=adfrw;type=OS.unix=symlink;unique={}; {name}\r\n", unique('l', &real)),
                 },
                 Kind::File(c) => format!("modify=20261219100000;perm=adfrw;size={};type=file;unique={}; {name}\r\n", c.len(), unique('f', &real)),
-                Kind::FileLink(..) | Kind::Broken(_) => unreachable!("not in the folders ProFTPD lists"),
+                // Only with `Seen::tells`: as a file of its size.
+                Kind::Broken(size) => format!("modify=20261219100000;perm=adfrw;size={size};type=file;unique={}; {name}\r\n", unique('f', &real)),
+                Kind::FileLink(..) => unreachable!("not in the folders ProFTPD lists"),
             };
         }
         lines

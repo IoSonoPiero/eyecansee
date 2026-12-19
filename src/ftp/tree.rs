@@ -8,15 +8,17 @@
 //! 1.3.8): the ".." of a folder reached through a link is the folder above the one it leads to,
 //! not the folder it was listed in (`link_by_dots`); a link to the folder itself, to one above or
 //! to one walked already has the `unique` of a folder seen; of a folder and a link to it side by
-//! side, only the link has a `size` fact (`by_unique`). Where MLSD gives none of that, a deletion
-//! tells a link by DELE (`dele_told`), as before.
+//! side, only the link has a `size` fact (`by_unique`). The folder chosen itself is told so too,
+//! by the listing of the folder that holds it (`told_in`): a link to a folder beside it has the
+//! ".." of a real one (difetto 1 of the review of 19/12: deleted, it emptied that folder). Where
+//! the listings tell nothing (no `unique` nor lines "."/".."), nothing is deleted (`Folder`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use super::listing::{Dots, Item};
 use super::{Conn, Server, abs, after, error, waited};
-use crate::source::{Error, NOT_FOUND, parent};
+use crate::source::{Error, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
 /// told from a link.
@@ -26,11 +28,47 @@ enum Told {
     Unsure,
 }
 
+/// What a folder listed as a folder is, told without touching it (`folder`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Folder {
+    Real,
+    Link,
+    /// Not told. DELE told it before (it takes a link away, and a server refuses it for a folder),
+    /// but that no server ever deletes a folder with what is in it on DELE cannot be shown (B2C,
+    /// Piero 19/12): nothing goes, and the deletion stops with `UNTOLD`.
+    Unknown,
+}
+
+/// What a deletion or the end of a move says of a folder not told from a link (`Folder::Unknown`):
+/// that it could not be checked, no string of its own (Piero, 19/12).
+const UNTOLD: &str = "delete-unseen-failed";
+
 /// Whether the folder whose listing gave `dots`, found in the folder whose `unique` is `above`,
-/// is a link to a folder: its ".." is not that folder. `None`: it cannot be told (no `unique`, no
-/// ".." line, or `above` not known).
+/// is a link to a folder: its ".." is not that folder, or it is that folder itself. `None`: it
+/// cannot be told (no `unique`, no ".." line, or `above` not known).
 fn link_by_dots(dots: &Dots, above: Option<&str>) -> Option<bool> {
-    Some(dots.above.as_deref()? != above?)
+    let above = above?;
+    Some(dots.above.as_deref()? != above || dots.here.as_deref() == Some(above))
+}
+
+/// What a folder is (`Folder`), from what the listing of the folder holding it told (`told`), its
+/// own ".." and "." (`dots`) and the `unique` of the folder holding it (`above`).
+fn folder(told: Option<Told>, dots: &Dots, above: Option<&str>) -> Folder {
+    match (told, link_by_dots(dots, above)) {
+        (Some(Told::Link), _) | (_, Some(true)) => Folder::Link,
+        (None, Some(false)) => Folder::Real,
+        _ => Folder::Unknown,
+    }
+}
+
+/// What the listing of a folder (`items`, `dots`) tells of its folder `name`: a link it lists as
+/// one, or as `by_unique` tells it.
+fn told_in(items: &[Item], dots: &Dots, name: &str) -> Option<Told> {
+    if items.iter().any(|f| f.name == name && f.link) {
+        return Some(Told::Link);
+    }
+    let seen = dots.here.iter().cloned().collect();
+    by_unique(items, &seen).get(name).copied()
 }
 
 /// The folders of a listing (`items`) told by their `unique`: one with the `unique` of a folder of
@@ -72,31 +110,25 @@ impl Server {
 
     /// Deletes a folder with everything inside it but the items `kept` (paths as `walk` gives
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
-    /// the folder went. A link to a folder the server shows as a folder: only the link goes.
+    /// the folder went. A link to a folder the server shows as a folder: only the link goes. The
+    /// folder holding `path` listed first, to tell it (`told_in`).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
-        let above = self.unique(&parent(path)).await;
-        self.delete_below(path, kept, above.as_deref(), None).await
+        let (items, dots) = self.entries_below(&parent(path)).await?;
+        self.delete_below(path, kept, dots.here.as_deref(), told_in(&items, &dots, name(path))).await
     }
 
     /// `delete_but` of `path`, found in the folder whose `unique` is `above`; `told`: what its
-    /// listing in that folder told (`by_unique`).
+    /// listing in that folder told (`told_in`).
     async fn delete_below(&self, path: &str, kept: &[String], above: Option<&str>, told: Option<Told>) -> Result<bool, Error> {
         if told == Some(Told::Link) {
             // Not listed first: the folder it leads to may have gone already (`zsib` beside `sib`).
             return self.remove_link(path).await.map(|()| true);
         }
         let (items, dots) = self.entries_below(path).await?;
-        let link = match told {
-            Some(_) => None,
-            None => link_by_dots(&dots, above),
-        };
-        let gone = match link {
-            Some(true) => self.remove_link(path).await.map(|()| true)?,
-            Some(false) => false,
-            None => self.dele_told(path).await?,
-        };
-        if gone {
-            return Ok(true);
+        match folder(told, &dots, above) {
+            Folder::Real => {}
+            Folder::Link => return self.remove_link(path).await.map(|()| true),
+            Folder::Unknown => return Err(untold(path)),
         }
         let seen = dots.here.iter().cloned().collect();
         let told = by_unique(&items, &seen);
@@ -127,31 +159,9 @@ impl Server {
         with!(self, dir, |c| c.s.rm(abs(dir)).await)
     }
 
-    /// `dir`, listed as a folder, removed if it is a link to a folder: whether it went, so it was
-    /// one. Told by its listing (`link_by_dots`); where that cannot tell, by DELE (`dele_told`).
-    pub(crate) async fn link_gone(&self, dir: &str) -> Result<bool, Error> {
-        let above = self.unique(&parent(dir)).await;
-        let (_, dots) = self.entries_below(dir).await?;
-        match link_by_dots(&dots, above.as_deref()) {
-            Some(true) => self.remove_link(dir).await.map(|()| true),
-            Some(false) => Ok(false),
-            None => self.dele_told(dir).await,
-        }
-    }
-
-    /// `dir`, listed as a folder, deleted with DELE, where it goes anyway and its listing does not
-    /// tell a link: whether it went, so it was a link. DELE takes a link away, never a folder
-    /// ("550 Is a directory"): a folder refused so is one, to go down. Any other answer (no
-    /// permission, the connection lost) stops here, before anything below it goes.
-    async fn dele_told(&self, dir: &str) -> Result<bool, Error> {
-        match with!(self, dir, |c| c.s.rm(abs(dir)).await) {
-            Ok(()) => {
-                log!("ftp: {dir:?} was a link, listed as a folder: removed, what it leads to not touched");
-                Ok(true)
-            }
-            Err((NOT_FOUND, _)) => Ok(false),
-            Err(e) => Err(e),
-        }
+    /// Tells the folders of a move's originals from links (`Teller`).
+    pub(crate) fn teller(&self) -> Teller<'_> {
+        Teller { server: self, listed: HashMap::new() }
     }
 
     /// The links to folders in `dir` that its listing shows as links (`dir` and their names, "/" at
@@ -229,4 +239,45 @@ fn left_out(p: &crate::transfer::Progress, path: &str) {
     let path = path.trim_end_matches('/');
     log!("ftp: {path:?} left out of the walk: a link to a folder");
     p.links_skipped.lock().unwrap().push(path.to_string());
+}
+
+/// The folders of a move's originals told from links, from the top down (`transfer::originals`),
+/// as a deletion tells them: each folder by the listing of the folder holding it (`told_in`) and
+/// by its own (`folder`), each listing kept for the folders below it.
+pub(crate) struct Teller<'a> {
+    server: &'a Server,
+    /// The listings read, by folder.
+    listed: HashMap<String, (Vec<Item>, Dots)>,
+}
+
+impl Teller<'_> {
+    /// `dir`, listed as a folder, removed if it is a link to a folder: whether it went, so it was
+    /// one. An error where it cannot be told (`Folder::Unknown`, a listing that fails): then
+    /// nothing below it goes.
+    pub(crate) async fn link_gone(&mut self, dir: &str) -> Result<bool, Error> {
+        let up = parent(dir);
+        if !self.listed.contains_key(&up) {
+            let listing = self.server.entries_below(&up).await?;
+            self.listed.insert(up.clone(), listing);
+        }
+        let (items, dots) = &self.listed[&up];
+        let (told, above) = (told_in(items, dots, name(dir)), dots.here.clone());
+        if told == Some(Told::Link) {
+            return self.server.remove_link(dir).await.map(|()| true);
+        }
+        let (items, dots) = self.server.entries_below(dir).await?;
+        let f = folder(told, &dots, above.as_deref());
+        self.listed.insert(dir.to_string(), (items, dots));
+        match f {
+            Folder::Real => Ok(false),
+            Folder::Link => self.server.remove_link(dir).await.map(|()| true),
+            Folder::Unknown => Err(untold(dir)),
+        }
+    }
+}
+
+/// The error of a folder not told from a link (`Folder::Unknown`).
+fn untold(dir: &str) -> Error {
+    log!("ftp: {dir:?} not told from a link to a folder: the server's listings do not say; not deleted");
+    (UNTOLD, name(dir).to_string())
 }

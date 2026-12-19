@@ -46,6 +46,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - FTPS: un server che vuole che la connessione dei dati riprenda la sessione TLS di quella di controllo può non mandare mai i dati.
 - SFTP: ProxyJump e ProxyCommand di `~/.ssh/config` non sono supportati.
 - Copia di una cartella da un server: su FTP un collegamento a una cartella resta fuori, perché FTP non dice dove porta; su SFTP si copia solo se porta fuori dalle cartelle già copiate, mai alla cartella stessa, a una cartella sopra o a una dentro. In uno spostamento un collegamento rimasto fuori resta dov'era, con le cartelle che lo contengono. A fine copia un messaggio dice quanti collegamenti sono rimasti fuori, e li nomina (vedi [Copiare e spostare](copy-move.md)).
+- Eliminare o spostare una cartella su un server FTP i cui elenchi dei file non distinguono un collegamento a una cartella da una cartella (elenchi senza le righe "." e "..", come su vsftpd): **Elimina definitivamente** di una cartella si ferma prima di eliminare qualcosa, e una cartella spostata verso un altro dispositivo viene copiata ma resta sul server, nominata a fine spostamento. Eliminare lì potrebbe svuotare la cartella a cui porta un collegamento.
 
 ## Modelli 3D e disegni CAD
 
