@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::source::{Deletion, Error, Store, TRASH_DIR, free_name, name, parent};
+use crate::source::{Deletion, Error, Store, name, parent};
 use crate::thumbcache;
 
 mod by_phone;
@@ -29,6 +29,7 @@ mod renames;
 #[cfg(test)]
 mod replaced_moved;
 mod through_pc;
+mod trashes;
 #[cfg(test)]
 pub use by_phone::LONG_SECS;
 pub use by_phone::{Bar, Data, Leave, Note, Seen, view};
@@ -38,6 +39,7 @@ pub(crate) use through_pc::remove_left;
 
 use names::Names;
 use renames::renames;
+use trashes::{place, trash_left};
 #[cfg(test)]
 use renames::renamed_on_device;
 
@@ -572,64 +574,6 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
     Ok(list)
 }
 
-/// Where the first trash folder in `rel` ends, its "/" included: a whole name, at any depth.
-fn trash_end(rel: &str) -> Option<usize> {
-    let marker = format!("{TRASH_DIR}/");
-    rel.match_indices(&marker).find(|(i, _)| *i == 0 || rel.as_bytes()[i - 1] == b'/').map(|(i, _)| i + marker.len())
-}
-
-/// The trash folder holding `path`, left out of a copy by `place` (`below`: where the path below
-/// the folder copied starts), named once for the message at the end (CTN): it was left out in
-/// silence, also a folder of the user with that very name.
-fn trash_left(path: &str, below: usize, p: &Progress) {
-    let Some(end) = trash_end(&path[below..]) else { return };
-    let folder = &path[..below + end];
-    let mut left = p.trash_left.lock().unwrap();
-    if !left.iter().any(|f| f == folder) {
-        left.push(folder.to_string());
-    }
-}
-
-/// Names taken in a trash folder of the destination, and what each item of the source's trash became.
-type Trashes = HashMap<String, (HashSet<String>, HashMap<String, String>)>;
-
-/// Where an item found below a pasted folder goes, relative to the folder's destination `dest`.
-/// Items in EyeCanSee's trash folders are left out of a copy (`None`, named by `trash_left`) but
-/// come along in a move: the original folder is deleted afterwards, and its trash with it (lost
-/// before 0.73.1). In a
-/// trash that is already at the destination (merging folders) nothing is replaced: an item whose
-/// name is taken becomes "name (2)", as when keeping both, and what it contains follows it.
-async fn place(to: &Store, dest: &str, rel: &str, cut: bool, trashes: &mut Trashes) -> Option<String> {
-    let Some(end) = trash_end(rel) else {
-        return Some(rel.to_string());
-    };
-    if !cut {
-        return None;
-    }
-    let (trash, rest) = rel.split_at(end);
-    if rest.is_empty() {
-        return Some(rel.to_string());
-    }
-    if !trashes.contains_key(trash) {
-        let taken = to.names(&format!("{dest}{trash}")).await.unwrap_or_default();
-        trashes.insert(trash.to_string(), (taken, HashMap::new()));
-    }
-    let (taken, renamed) = trashes.get_mut(trash)?;
-    let (top, below) = rest.split_once('/').map_or((rest, None), |(t, b)| (t, Some(b)));
-    let new = renamed
-        .entry(top.to_string())
-        .or_insert_with(|| {
-            let n = free_name(taken, top);
-            taken.insert(n.clone());
-            n
-        })
-        .clone();
-    Some(match below {
-        Some(b) => format!("{trash}{new}/{b}"),
-        None => format!("{trash}{new}"),
-    })
-}
-
 /// A file of this computer being written: kept out of the listing and of the folder watcher
 /// until it is whole, as for conversions (`batch::Writing`); half written, its thumbnail was tried
 /// every 0.3 s and showed the error mark (Windows, phone to computer, 2026-10-31). The folder is
@@ -773,6 +717,7 @@ fn outcome(read: Result<(), Error>, write: Result<(), Error>, cancel: &AtomicBoo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::TRASH_DIR;
 
     /// The items `conflicts` gives for `paths`, each told by its own name.
     fn named(paths: &[&str]) -> Vec<(String, String)> {
