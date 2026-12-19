@@ -34,6 +34,8 @@ The arrow ![More ways to save](icon://chevron-down) next to Save copy has two mo
 
 Overwrite is off for a new image, for a format EyeCanSee does not write back (HEIC, RAW…), in places where EyeCanSee never writes over a file (a folder opened through the file manager's gvfs link, a temporary copy made by Windows), and while the original itself is still being saved (for example a rotation saved from the viewer and still being sent to a phone). Pointing at it says why.
 
+At the bottom of the same menu, ![Options…](icon://settings) **Options…** opens the [Options](options.md) without leaving the editor, for example to change the main save button (below). While they are open, the editor's keys wait.
+
 ## The main save button
 
 In **Tools > Options… > Editor**, **Main save button (also Ctrl + S)** is **Save copy** (the default) or **Overwrite the original**. With Overwrite the original:

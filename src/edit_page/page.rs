@@ -48,6 +48,7 @@ impl App {
             Some(Ask::Overwrite) => self.edit_prepare(ui.ctx(), w, true),
             Some(Ask::SaveAs) => w.saving_as = self.rotate_save_as(ui.ctx(), w),
             Some(Ask::Close) => close = true,
+            Some(Ask::Options) => self.open_options(),
             None => {}
         }
         w.fit_bubbles();
