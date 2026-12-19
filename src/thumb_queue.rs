@@ -450,6 +450,9 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     if decode::is_pdf(&file.path) {
         return crate::loader::pdf_thumbnail(op, base, file).await;
     }
+    if picture && let Some(img) = from_inside(op, base, &file).await {
+        return Ok(img);
+    }
     let read = async { if picture { read_picture(op, &file, thumb_memory::budget()).await } else { op.read(&file.path).await.map_err(|(_, detail)| not_tried(detail)) } };
     let bytes = unless_unwanted(op, read, &wanted).await?;
     #[cfg(test)]
@@ -480,6 +483,28 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     })
     .await
     .unwrap_or_else(|e| Err(not_tried(e)))
+}
+
+/// A phone's JPEG photo from the picture inside its start (`exif_thumb`, TD3): its first bytes
+/// read, not the whole photo; `None` when it has none that can stand for it, and the photo is
+/// read whole, as before.
+async fn from_inside(op: &Store, base: &str, file: &File) -> Option<ColorImage> {
+    if !matches!(op, Store::Mtp(_)) || file.size <= crate::exif_thumb::HEAD || !crate::exif_thumb::named(&file.path) {
+        return None;
+    }
+    let head = op.read_range(&file.path, 0, crate::exif_thumb::HEAD).await.ok()?;
+    let (base, file) = (base.to_string(), file.clone());
+    tokio::task::spawn_blocking(move || {
+        let (img, own) = crate::exif_thumb::from_head(&head, THUMB_SIDE)?;
+        let img = if img.width().max(img.height()) > THUMB_SIDE { img.thumbnail(THUMB_SIDE, THUMB_SIDE) } else { img };
+        log!("thumbnail of {}: the picture inside its first {} KB", file.path, head.len() >> 10);
+        thumbcache::save_info(&base, &file, &crate::thumb_details::Info::of(&head, &file.path, (img.width(), img.height()), Some(own)));
+        thumbcache::save(&base, &file, &img);
+        Some(decode::to_color_image(img))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// A drawing's thumbnail, with the memory of the pictures next to it reserved in `budget` as each
@@ -690,6 +715,11 @@ pub(crate) async fn maintain(op: &Store, base: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod td3_live;
+#[cfg(test)]
+mod td3_phone;
 
 #[cfg(test)]
 pub(super) mod tests {

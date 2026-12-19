@@ -187,6 +187,7 @@ mod model_x3d;
 mod model_view;
 mod mipmap;
 mod exif_place;
+mod exif_thumb;
 mod smooth_gpu;
 mod turn_undo;
 mod motion;
