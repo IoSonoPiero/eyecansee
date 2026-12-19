@@ -428,7 +428,8 @@ impl App {
         let (origin, view) = (out.inner, out.inner_rect.size());
         let max = out.content_size - view;
         let tops: Vec<f32> = self.tree_scroll.tops.iter().map(|t| t - origin.y).collect();
-        let x = (row.center().x - origin.x - view.x / 2.0).clamp(0.0, max.x.max(0.0));
+        // Across, its start in the middle: a long name kept the tree at its end (ALBT).
+        let x = (start_of(row, view.x).center().x - origin.x - view.x / 2.0).clamp(0.0, max.x.max(0.0));
         let y = whole_rows(row.center().y - origin.y - view.y / 2.0, &tops, max.y);
         self.tree_scroll.next = Some(egui::vec2(x, y));
         ctx.request_repaint();
@@ -543,7 +544,8 @@ impl App {
                 if salt == "tree" {
                     self.tree_scroll.reveal = Some(rect);
                 } else {
-                    response.scroll_to_me(Some(egui::Align::Center));
+                    // Across, as "This computer": the start of the row (ALBT).
+                    ui.scroll_to_rect(start_of(rect, ui.clip_rect().width()), Some(egui::Align::Center));
                 }
                 self.reveal = false;
             }
@@ -679,6 +681,13 @@ pub(crate) struct TreeScroll {
     reveal: Option<Rect>,
     /// Where to scroll it in the next frame, from the top left of its rows.
     next: Option<egui::Vec2>,
+}
+
+/// The start of the row `row` that the tree scrolls by itself to show in a view `view` wide: up to
+/// half the view, so that a very long name (a share mounted by GNOME, `smb-share:server=…`) does not
+/// take the tree across to its middle, the other names read only in part (ALBT, Piero 9/12).
+fn start_of(row: Rect, view: f32) -> Rect {
+    Rect::from_min_max(row.min, egui::pos2(row.min.x + row.width().min(view / 2.0), row.max.y))
 }
 
 /// How far the tree scrolls down by itself to show a row (`wanted`, from the top of its rows): up
@@ -830,6 +839,16 @@ mod tests {
         assert_eq!(super::computer_folders(&last, &[unmounted], &[], "/home/me").len(), 2);
     }
 
+    /// ALBT: the part of a row the tree scrolls by itself to show: a short row whole, of a long one
+    /// its start, half the view wide.
+    #[test]
+    fn the_start_of_a_long_row() {
+        let row = |x: f32, w: f32| Rect::from_min_size(egui::pos2(x, 100.0), egui::vec2(w, 20.0));
+        assert_eq!(super::start_of(row(40.0, 80.0), 240.0), row(40.0, 80.0));
+        assert_eq!(super::start_of(row(40.0, 1400.0), 240.0), row(40.0, 120.0));
+        assert_eq!(super::start_of(row(400.0, 1400.0), 240.0), row(400.0, 120.0), "deep in the tree, its start");
+    }
+
     /// The offset of the tree scrolled by itself: up to the top of a row, within what it can scroll.
     #[test]
     fn whole_rows_only() {
@@ -927,6 +946,61 @@ mod tests {
         assert_eq!(h.app.shares.network.len(), 1, "the shares of this computer in place of the test one");
         let opened: Vec<String> = h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&gvfs)).collect();
         assert_eq!(opened, [gvfs], "the tree opened by itself into the share");
+    }
+
+    /// ALBT (Piero, 9/12): a folder of this computer with a very long name open, the tree does not
+    /// slide across to the middle of its name: the other folders beside it are still read whole.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_long_name_open_does_not_slide_the_tree() {
+        if crate::audit_family_1::own_folder("tree::tests::a_long_name_open_does_not_slide_the_tree") {
+            return;
+        }
+        long_name_open("tree-long", false);
+    }
+
+    /// ALBT, on a USB stick: its tree in the Devices block does not slide either.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_long_name_open_does_not_slide_a_stick() {
+        if crate::audit_family_1::own_folder("tree::tests::a_long_name_open_does_not_slide_a_stick") {
+            return;
+        }
+        long_name_open("tree-long-stick", true);
+    }
+
+    /// A folder with a very long name opened beside "aaa" and "zzz", in "This computer" or on a
+    /// stick (`stick`): both still in sight, whole, in the panel.
+    fn long_name_open(name: &str, stick: bool) {
+        use crate::audit_family_1::{Harness, folder};
+        let root = folder(name, &["a.png"]);
+        // A made-up name, as long as a share mounted by GNOME with a long one.
+        let long = format!("smb-share:server=nas-prova,share={}", "cartella-finta-".repeat(12));
+        for d in ["aaa", "zzz", long.as_str()] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        h.until(|app| app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here)).count() > 3, "the subfolders rows of the tree");
+        if stick {
+            // The devices of this computer, sent at the start, taken in first; then the test's stick.
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            h.app.devices = vec![Device { path: format!("/{here}"), ..disk("", false) }];
+        }
+        h.app.set_dir(format!("{here}{long}/"));
+        h.until(|app| !app.reveal, "the folder open shown in the tree");
+        // The scrolling may glide (egui's animation): its end.
+        for _ in 0..90 {
+            h.frame(Vec::new());
+        }
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        assert!(!stick || h.app.devices.len() == 1, "the devices of this computer in place of the test's stick");
+        for name in ["aaa", "zzz"] {
+            let (r, clip) = h.painted.iter().zip(&h.painted_clip).find(|((t, _), c)| t == name && c.left() < 400.0).map(|((_, r), c)| (*r, *c)).unwrap_or_else(|| panic!("{name} not painted in the panel"));
+            assert!(clip.expand(0.5).contains_rect(r), "{name} cut: drawn at {r:?}, the panel shows {clip:?}");
+        }
     }
 
     /// A click on a stick opens the folder last visited on it, if it is still there, otherwise
