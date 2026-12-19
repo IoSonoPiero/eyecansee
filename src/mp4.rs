@@ -102,7 +102,7 @@ fn with_in_udta(moov: &[u8], extra: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Offset and size of the top-level box `kind` of a file, reading only the headers.
-fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
+pub(crate) fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
     use std::io::SeekFrom;
     let mut at = 0;
     while at + 8 <= len {
@@ -123,7 +123,7 @@ fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[
 }
 
 /// The whole box at `at`, of `size` bytes (at most 64 MB: a `moov` of sample tables).
-fn read_at(f: &mut (impl std::io::Read + std::io::Seek), at: u64, size: u64) -> std::io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_at(f: &mut (impl std::io::Read + std::io::Seek), at: u64, size: u64) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::SeekFrom;
     if size > 64 << 20 {
         return Ok(None);

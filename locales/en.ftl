@@ -2552,6 +2552,18 @@ summary-no-preview = { $n ->
     [one] 1 copy saved without the preview made by the camera (its thumbnail will be a frame of the video):
    *[other] { $n } copies saved without the preview made by the camera (their thumbnails will be frames of the videos):
 }
+summary-no-subtitles = { $n ->
+    [one] 1 video saved without the subtitles that the chosen format cannot hold (MKV can hold them):
+   *[other] { $n } videos saved without the subtitles that the chosen format cannot hold (MKV can hold them):
+}
+summary-no-data-tracks = { $n ->
+    [one] 1 video saved without the camera's data tracks, which the chosen format cannot hold (MP4 and MOV can hold them):
+   *[other] { $n } videos saved without the camera's data tracks, which the chosen format cannot hold (MP4 and MOV can hold them):
+}
+summary-data-tracks-not-written = { $n ->
+    [one] 1 video saved without the camera's data tracks, which could not be written:
+   *[other] { $n } videos saved without the camera's data tracks, which could not be written:
+}
 summary-open-folder = Open the folder
 summary-open-covered = First close the page open over the thumbnails.
 drawing-title = Export drawing

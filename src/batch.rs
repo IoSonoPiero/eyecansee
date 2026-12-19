@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::encode::{self, Format, Options};
 use crate::encoders::LeftOut;
 use crate::meta_strip::Keep;
+use crate::mp4_data::DataTracks;
 use crate::source::{self, Store};
 use crate::transform::Turn;
 
@@ -415,26 +416,39 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     // Asked before the download: after it only the extension may change (a copy into MKV).
     p.fits(&ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext))?;
     let input = Input::fetch(op, path, (out, dest), p).await?;
+    let (program, file) = (probe.program.clone(), input.file.clone());
+    let tracks = tokio::task::spawn_blocking(move || crate::ffmpeg_tracks::Tracks::read(&program, &file)).await.unwrap_or_default();
     // Copied as it is: into a container that holds its streams (`video_copy`), MKV otherwise.
     if v.encoder == "copy" {
-        v.container = crate::video_copy::for_file(v.container, &name, &probe.program, &input.file);
+        v.container = crate::video_copy::for_file(v.container, &name, &tracks);
     }
+    let muxer = crate::ffmpeg::CONTAINERS[v.container].muxer;
     let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
-    let r = run_ffmpeg(probe, &v, job, &input, &output, &tags, crate::mp4::copy_preview).await;
+    let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::audio_job::PUT).await;
+    let no_subtitles = r.is_ok() && crate::ffmpeg_tracks::left_out(muxer, &tracks);
+    let data = r.as_ref().map_or(DataTracks::Nothing, |k| k.1);
     let phases = input.phases.clone();
     drop(input);
     match r {
         // The grid reads the camera's preview from the file: no frame kept as its thumbnail.
-        Ok(CameraPreview::Copied) => crate::ffmpeg_files::send(out, std::slice::from_mut(&mut output), &phases, Ok(()), failed).await?,
+        Ok((CameraPreview::Copied, _)) => crate::ffmpeg_files::send(out, std::slice::from_mut(&mut output), &phases, Ok(()), failed).await?,
         r => {
-            let lost = matches!(r, Ok(CameraPreview::Lost));
+            let lost = matches!(r, Ok((CameraPreview::Lost, _)));
             deliver(out, &mut output, &phases, r.map(|_| ()).map_err(failed), failed).await?;
             if lost {
                 p.no_preview.lock().unwrap().push(output.name().to_string());
             }
         }
+    }
+    if no_subtitles {
+        p.no_subtitles.lock().unwrap().push(output.name().to_string());
+    }
+    match data {
+        DataTracks::NotHeld => p.no_data_tracks.lock().unwrap().push(output.name().to_string()),
+        DataTracks::NotWritten => p.data_not_written.lock().unwrap().push(output.name().to_string()),
+        DataTracks::Nothing | DataTracks::Copied => {}
     }
     Ok(output.name().to_string())
 }
@@ -460,40 +474,61 @@ fn keeps_camera_preview(v: &crate::ffmpeg::Video, turn: Turn) -> bool {
 
 /// FFmpeg's work on one video of `video`, once it is a local file: on the card where the
 /// encoder works there, otherwise or after a failure there on the processor. A video with the
-/// camera's own preview that the new file can hold (`keeps_camera_preview`) is written with
-/// `moov` last, without `+faststart`, and gets the preview from `put`, as Copy without sound
-/// does (#216); if that fails, the new file is made again as before, without it. Every other
-/// video is converted as before.
+/// camera's own preview that the new file can hold (`keeps_camera_preview`), or with the
+/// camera's data tracks going into an MP4 or a MOV with Keep the metadata on (VTR, 19/12), is
+/// written with `moov` last, without `+faststart`, and gets them from `put`, as Copy without
+/// sound does (#216); if that fails, the new file is made again without them. Every other
+/// video is converted as before. The data tracks left out by a container that cannot hold them
+/// are `NotHeld`; with Keep the metadata off they go unsaid.
 #[allow(clippy::too_many_arguments)]
-async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: &[(String, String)], put: crate::audio_job::PutPreview) -> Result<CameraPreview, String> {
-    let preview = keeps_camera_preview(v, job.turn) && {
+async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: (&[(String, String)], &crate::ffmpeg_tracks::Tracks), put: crate::audio_job::Put) -> Result<(CameraPreview, DataTracks), String> {
+    let has = |f: fn(&std::path::Path) -> bool| {
         let file = input.file.clone();
-        tokio::task::spawn_blocking(move || crate::mp4::has_camera_preview(&file)).await.unwrap_or(false)
+        async move { tokio::task::spawn_blocking(move || f(&file)).await.unwrap_or(false) }
     };
+    let preview = keeps_camera_preview(v, job.turn) && has(crate::mp4::has_camera_preview).await;
+    let data = v.meta && has(crate::mp4_data::has_data_tracks).await;
+    let holds = matches!(crate::ffmpeg::CONTAINERS[v.container].muxer, "mp4" | "mov");
     let args = |on_card, moov_last: bool| {
         let a = crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, tags);
         if moov_last { crate::ffmpeg::without_faststart(a) } else { a }
     };
+    let copy_data = data && holds;
     let mut on_card = probe.card.contains(&v.encoder);
-    let mut r = input.ffmpeg(&probe.program, args(on_card, preview)).await;
+    let mut r = input.ffmpeg(&probe.program, args(on_card, preview || copy_data)).await;
     // A video the card cannot read (a codec or a format it lacks): again as before, on the processor.
     if on_card && r.is_err() && !input.cancelled() {
         log!("ffmpeg on the card failed ({}), again on the processor", r.as_ref().unwrap_err());
         on_card = false;
-        r = input.ffmpeg(&probe.program, args(false, preview)).await;
+        r = input.ffmpeg(&probe.program, args(false, preview || copy_data)).await;
     }
     r?;
-    if !preview {
-        return Ok(CameraPreview::None);
+    let mut kept = (CameraPreview::None, if data && !holds { DataTracks::NotHeld } else { DataTracks::Nothing });
+    if preview {
+        kept.0 = match crate::audio_job::preview(&input.file, output, put.preview).await {
+            Ok(true) => CameraPreview::Copied,
+            not => {
+                log!("ffmpeg: the camera's preview not copied ({not:?}): the video made again without it");
+                input.ffmpeg(&probe.program, args(on_card, copy_data)).await?;
+                CameraPreview::Lost
+            }
+        };
     }
-    match crate::audio_job::preview(&input.file, output, put).await {
-        Ok(true) => Ok(CameraPreview::Copied),
-        not => {
-            log!("ffmpeg: the camera's preview not copied ({not:?}): the video made again without it");
-            input.ffmpeg(&probe.program, args(on_card, false)).await?;
-            Ok(CameraPreview::Lost)
-        }
+    if copy_data {
+        kept.1 = match crate::audio_job::data_tracks(&input.file, output, put.data).await {
+            Ok(copied) => copied,
+            // The new file may be cut off: made again as before, without the preview either.
+            Err(e) => {
+                log!("ffmpeg: the camera's data tracks not copied ({e}): the video made again without them");
+                input.ffmpeg(&probe.program, args(on_card, false)).await?;
+                if kept.0 == CameraPreview::Copied {
+                    kept.0 = CameraPreview::Lost;
+                }
+                DataTracks::NotWritten
+            }
+        };
     }
+    Ok(kept)
 }
 
 /// How the job is going, read by the window; `cancel` stops it after the image under way, and
@@ -515,6 +550,12 @@ pub struct Progress {
     /// Names of the copies without audio saved without the camera's preview, which could not be
     /// written into them (#216).
     pub no_preview: Mutex<Vec<String>>,
+    /// Names of the videos saved without subtitles the container chosen cannot hold (#442).
+    pub no_subtitles: Mutex<Vec<String>>,
+    /// Names of the videos saved without the camera's data tracks (VTR): the container chosen
+    /// cannot hold them, or they could not be written.
+    pub no_data_tracks: Mutex<Vec<String>>,
+    pub data_not_written: Mutex<Vec<String>>,
     /// Images saved as JPEG without a part of their metadata, too large for it (#217): the id
     /// `META_TOO_LARGE` and the name with what was left out.
     pub left_out_meta: Mutex<Vec<(&'static str, String)>>,
@@ -848,14 +889,14 @@ mod tests {
     /// `name` of `dir` converted by `run_ffmpeg` with `v` (and `turn`) into `out/` as `new`, the
     /// preview written by `put`; the arguments FFmpeg ran with last.
     #[cfg(unix)]
-    fn converted_with(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), (v, turn): (&crate::ffmpeg::Video, Turn), put: crate::audio_job::PutPreview) -> (CameraPreview, Vec<String>) {
+    fn converted_with(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), (v, turn): (&crate::ffmpeg::Video, Turn), put: crate::audio_job::Put) -> ((CameraPreview, DataTracks), Vec<String>) {
         use crate::ffmpeg_files::{Input, Output};
         let job = Job { video: Some(v.clone()), turn, ..Default::default() };
         let p = Arc::new(Progress::default());
         let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
             let output = Output::free(op, "out/", new, new).await.unwrap();
-            run_ffmpeg(probe, v, &job, &input, &output, &[], put).await.unwrap()
+            run_ffmpeg(probe, v, &job, &input, &output, (&[], &crate::ffmpeg_tracks::Tracks::default()), put).await.unwrap()
         });
         (preview, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(String::from).collect())
     }
@@ -863,7 +904,7 @@ mod tests {
     /// `converted_with` the preview written as Convert writes it.
     #[cfg(unix)]
     fn converted(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), v: &crate::ffmpeg::Video, turn: Turn) -> Vec<String> {
-        converted_with(dir, op, probe, (name, new), (v, turn), crate::mp4::copy_preview).1
+        converted_with(dir, op, probe, (name, new), (v, turn), crate::audio_job::PUT).1
     }
 
     /// TD1 (16/12): a dashcam's video converted, or copied with the metadata ("Same as the
@@ -892,7 +933,7 @@ mod tests {
         for (new, v) in [("d.mp4", mp4.clone()), ("e.mp4", Video { encoder: "copy", ..mp4.clone() }), ("f.mov", Video { container: 3, encoder: "copy", ..mp4.clone() })] {
             let ran = converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
             let (input, file) = (dir.join("phone.mp4"), dir.join("out").join(new));
-            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
             assert_eq!(ran, before, "{new}: not as before");
             let boxes = top_boxes(&file);
             assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{new}: {boxes:?}");
@@ -914,9 +955,9 @@ mod tests {
         let no_meta = crate::ffmpeg::Video { meta: false, ..v.clone() };
         let turned = Turn::default().then(crate::transform::Op::Cw);
         for (new, v, turn) in [("a.mp4", no_meta, Turn::default()), ("b.mp4", v, turned)] {
-            let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", new), (&v, turn), crate::mp4::copy_preview);
+            let ((preview, _), ran) = converted_with(&dir, &op, &probe, ("cam.mp4", new), (&v, turn), crate::audio_job::PUT);
             let (input, file) = (dir.join("cam.mp4"), dir.join("out").join(new));
-            let before = crate::ffmpeg::args(&v, Size::Same, false, turn, false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            let before = crate::ffmpeg::args(&v, Size::Same, false, turn, false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
             assert_eq!((preview, camera_preview_of(&file)), (CameraPreview::None, None), "{new}");
             assert_eq!(ran, before, "{new}: not as before");
         }
@@ -938,15 +979,116 @@ mod tests {
             Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
         }
         let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
-        let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", "a.mp4"), (&v, Turn::default()), full_disk);
+        let ((preview, _), ran) = converted_with(&dir, &op, &probe, ("cam.mp4", "a.mp4"), (&v, Turn::default()), crate::audio_job::Put { preview: full_disk, ..crate::audio_job::PUT });
         let (input, file) = (dir.join("cam.mp4"), dir.join("out").join("a.mp4"));
-        let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+        let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
         let (boxes, kept) = (top_boxes(&file), camera_preview_of(&file));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(preview, CameraPreview::Lost);
         assert_eq!(ran, before, "made again as before");
         assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{boxes:?}");
         assert_eq!(kept, None);
+    }
+
+    /// What `ffmpeg -i` says of `file`, and whether FFmpeg reads all of it without an error.
+    #[cfg(unix)]
+    fn read_by_ffmpeg(file: &std::path::Path) -> (String, bool) {
+        let about = std::process::Command::new("ffmpeg").args(["-hide_banner", "-i"]).arg(file).output().unwrap();
+        let whole = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(file).args(["-f", "null", "-"]).output().unwrap();
+        (String::from_utf8_lossy(&about.stderr).into_owned(), whole.status.success() && whole.stderr.is_empty())
+    }
+
+    /// A clip of `dir` with a camera's data track, `gps.mp4`: its made-up samples, as one chunk.
+    #[cfg(unix)]
+    fn gps_clip(dir: &std::path::Path) -> Vec<Vec<Vec<u8>>> {
+        let samples: [&[u8]; 3] = [b"made-up GPS 1", b"made-up GPS 2", b"made-up GPS 3"];
+        clip(dir, "gps.mp4", None);
+        crate::mp4_data::tests::put_data_track(&dir.join("gps.mp4"), &samples);
+        let want = vec![vec![samples.concat()]];
+        assert_eq!(crate::mp4_data::tests::data_of(&dir.join("gps.mp4")), want);
+        assert!(read_by_ffmpeg(&dir.join("gps.mp4")).0.contains("Data: "), "FFmpeg does not see the data track");
+        want
+    }
+
+    /// VTR (Piero, 19/12): a camera's data track (a GoPro's GPS, made up here) went missing from a
+    /// video converted or copied ("Same as the original"). Into MP4 and MOV it goes now, also
+    /// with the video turned, with the same samples, `moov` last, and FFmpeg reads the whole new
+    /// file; into MKV it cannot, and the summary will name the video (`NotHeld`).
+    #[cfg(unix)]
+    #[test]
+    fn camera_data_tracks_kept() {
+        use crate::ffmpeg::{Quality, Video};
+        use crate::mp4::tests::top_boxes;
+        let Some((dir, op, probe)) = ffmpeg_folder("data") else { return };
+        let want = gps_clip(&dir);
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let turned = Turn::default().then(crate::transform::Op::Cw);
+        let cases = [
+            ("a.mp4", mp4.clone(), Turn::default()),
+            ("b.mp4", Video { encoder: "copy", ..mp4.clone() }, Turn::default()),
+            ("c.mov", Video { container: 3, encoder: "copy", ..mp4.clone() }, Turn::default()),
+            ("d.mp4", mp4.clone(), turned),
+        ];
+        for (new, v, turn) in cases {
+            let ((_, data), _) = converted_with(&dir, &op, &probe, ("gps.mp4", new), (&v, turn), crate::audio_job::PUT);
+            let file = dir.join("out").join(new);
+            assert_eq!(data, DataTracks::Copied, "{new}");
+            assert_eq!(crate::mp4_data::tests::data_of(&file), want, "{new}: the data track");
+            assert_eq!(top_boxes(&file).last().map(String::as_str), Some("moov"), "{new}");
+            let (about, whole) = read_by_ffmpeg(&file);
+            assert!(whole && about.contains("Data: ") && about.contains("Audio: "), "{new}: {about}");
+        }
+        let mkv = Video { container: 1, ..mp4 };
+        let ((_, data), _) = converted_with(&dir, &op, &probe, ("gps.mp4", "e.mkv"), (&mkv, Turn::default()), crate::audio_job::PUT);
+        let (about, whole) = read_by_ffmpeg(&dir.join("out").join("e.mkv"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(data, DataTracks::NotHeld);
+        assert!(whole && !about.contains("Data: "), "{about}");
+    }
+
+    /// VTR, decided by Piero on 19/12: with **Keep the metadata** off the data tracks, which carry
+    /// the place, stay out of the new file, in every format, and the summary says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn camera_data_tracks_left_out_without_the_metadata() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-off") else { return };
+        gps_clip(&dir);
+        let off = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: false };
+        let cases = [("a.mp4", off.clone()), ("b.mp4", Video { encoder: "copy", ..off.clone() }), ("c.mov", Video { container: 3, encoder: "copy", ..off.clone() }), ("d.mkv", Video { container: 1, ..off })];
+        for (new, v) in cases {
+            let ((_, data), _) = converted_with(&dir, &op, &probe, ("gps.mp4", new), (&v, Turn::default()), crate::audio_job::PUT);
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            assert_eq!(data, DataTracks::Nothing, "{new}: the summary would name it");
+            assert!(whole && !about.contains("Data: "), "{new}: a data track in the new file\n{about}");
+            assert!(crate::mp4_data::tests::data_of(&file).is_empty(), "{new}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// VTR: the data tracks that cannot be written into the new file (a disk that fills up): the
+    /// file is left whole without them, as FFmpeg made it or made again as before, and said as
+    /// `NotWritten` (the summary names it).
+    #[cfg(unix)]
+    #[test]
+    fn camera_data_tracks_not_written_leave_a_whole_video() {
+        let Some((dir, op, probe)) = ffmpeg_folder("data-full") else { return };
+        gps_clip(&dir);
+        /// Writes a few bytes over the new file, then stops: a made-up full disk.
+        fn cut_off(_: &std::path::Path, copy: &std::path::Path) -> std::io::Result<DataTracks> {
+            std::fs::write(copy, b"cut off")?;
+            Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
+        }
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        for (new, data) in [("a.mp4", crate::mp4_data::tests::full_disk as crate::audio_job::PutData), ("b.mp4", cut_off)] {
+            let ((_, kept), _) = converted_with(&dir, &op, &probe, ("gps.mp4", new), (&v, Turn::default()), crate::audio_job::Put { data, ..crate::audio_job::PUT });
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            assert_eq!(kept, DataTracks::NotWritten, "{new}");
+            assert!(whole && about.contains("Video: ") && !about.contains("Data: "), "{new}: {about}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
