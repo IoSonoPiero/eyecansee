@@ -676,3 +676,23 @@ fn guide_open_row_says_when_esc_closes_it() {
         assert!(cases.iter().all(|c| esc.contains(c)), "{lang}: {esc}");
     }
 }
+
+/// The section of the keys page `md` under the heading starting with `heading`, to the next.
+fn guide_section<'a>(md: &'a str, heading: &str) -> &'a str {
+    let start = md.find(&format!("\n## {heading}")).unwrap_or_else(|| panic!("no section {heading}"));
+    let rest = &md[start + 1..];
+    rest[3..].find("\n## ").map_or(rest, |end| &rest[..end + 3])
+}
+
+const KEYS_PAGE: [(&str, &str); 2] = [("en", include_str!("../docs/help/en/keyboard.md")), ("it", include_str!("../docs/help/it/keyboard.md"))];
+
+/// TK8 (Keys check of 18/12, point 7): the keys page ("this page has them all") has the Esc that
+/// cancels a print being prepared, which the Keys button lists under "Now" (`hint-print-wait`).
+#[test]
+fn keys_page_has_the_esc_of_a_print() {
+    for ((lang, md), heading) in KEYS_PAGE.into_iter().zip(["In the grid and the viewer", "Nella griglia e nel visore"]) {
+        assert!(crate::i18n::I18n::new(lang).t("hint-print-wait").starts_with("Esc:"), "{lang}");
+        let esc = guide_section(md, heading).lines().any(|l| l.starts_with("| Esc (") && l.contains("(print.md)"));
+        assert!(esc, "{lang}: no row of Esc for a print in {heading}");
+    }
+}

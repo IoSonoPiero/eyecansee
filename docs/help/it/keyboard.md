@@ -32,6 +32,7 @@ Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altr
 |---|---|
 | F5 | Rilegge la cartella aperta, solo quella (nel visore resta sull'immagine aperta) |
 | F11 | Schermo intero e ritorno; nel visore si vede solo l'immagine, senza menu né barre |
+| Esc (mentre si prepara una stampa, su Linux) | Annulla la stampa; alla stampante non arriva niente (vedi [Stampare](print.md)) |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota la foto di 90° in senso orario, antiorario: nel visore la vedi prima di salvarla, nella griglia le foto selezionate vengono salvate dopo la conferma (vedi [Ruotare e riflettere](rotate.md)) |
 | **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file |
 | **Ctrl + Maiusc + D** | Segnalibri: si apre l'elenco; ↓ ci entra, Invio apre il segnalibro scelto (vedi [Segnalibri](bookmarks.md)) |

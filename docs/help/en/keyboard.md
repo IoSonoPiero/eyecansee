@@ -32,6 +32,7 @@ While the menu bar has the keyboard, its keys reach nothing else: Esc does not c
 |---|---|
 | F5 | Read the open folder again, and only that one (in the viewer, the open image stays shown) |
 | F11 | Full screen and back; in the viewer only the image is shown, without menus or bars |
+| Esc (while a print is being prepared, on Linux) | Cancel the print; nothing reaches the printer (see [Printing](print.md)) |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the photo 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected photos are saved after asking (see [Rotating and flipping](rotate.md)) |
 | **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files |
 | **Ctrl + Shift + D** | Bookmarks: the list opens; ↓ enters it, Enter opens the bookmark chosen (see [Bookmarks](bookmarks.md)) |
