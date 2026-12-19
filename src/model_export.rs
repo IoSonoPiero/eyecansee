@@ -218,6 +218,9 @@ pub(crate) fn ticked(tick: Tick, t: usize, n: usize) -> bool {
     !t.is_multiple_of(TICK_EVERY) || tick(t as f32 / n.max(1) as f32)
 }
 
+/// The units a `model::Mesh` can have (`model::named_unit`, `model::unit_of`).
+const UNITS: [&str; 6] = ["µm", "mm", "cm", "m", "in", "ft"];
+
 /// How many metres a unit of `model::Mesh::unit` is.
 fn metres(unit: &str) -> Option<f32> {
     Some(match unit {
@@ -235,6 +238,21 @@ fn metres(unit: &str) -> Option<f32> {
 /// comment; nothing when the model does not say it.
 pub(crate) fn unit_line(mesh: &Mesh, comment: &str) -> String {
     mesh.unit.map(|u| format!("{comment} unit: {u}\n")).unwrap_or_default()
+}
+
+/// The unit EyeCanSee wrote in the header of an STL, OBJ or PLY (`unit_line`, `stl`), read back
+/// when the file is opened again (TD8): only from the header exactly as written here, and only a
+/// unit of `UNITS`; another program's comment, free text, is not taken for it.
+pub(crate) fn unit_written(bytes: &[u8], ext: &str) -> Option<&'static str> {
+    let (mark, end) = match ext {
+        "stl" => ("EyeCanSee, unit: ".to_string(), 0),
+        "obj" => ("# EyeCanSee\n# unit: ".to_string(), b'\n'),
+        "ply" => (format!("ply\nformat binary_little_endian 1.0\n{}\ncomment unit: ", crate::model_ply::PLY_Z_UP), b'\n'),
+        _ => return None,
+    };
+    let rest = bytes.strip_prefix(mark.as_bytes())?;
+    let unit = &rest[..rest.iter().take(8).position(|&b| b == end)?];
+    UNITS.into_iter().find(|u| u.as_bytes() == unit)
 }
 
 /// The file's bytes (tests).
@@ -587,6 +605,40 @@ pub(crate) mod tests {
             let back = crate::model::parse(&out, &format!("x.{}", kind.ext())).unwrap();
             assert_eq!(crate::model_measure::sizes(&back).size.iter().copied().fold(0.0, f64::max), 100.0, "{kind:?}");
         }
+    }
+
+    /// TD8: an STL, OBJ or PLY saved by EyeCanSee, opened again, kept its numbers but lost the
+    /// unit written in its header. Now it is read back, only from EyeCanSee's own line and only
+    /// for a unit EyeCanSee knows; another program's comment is not taken for it.
+    #[test]
+    fn td8_unit_read_back() {
+        let obj = b"v 0 0 0\nv 100 0 0\nv 0 50 0\nf 1 2 3\n";
+        for unit in ["\u{b5}m", "mm", "cm", "m", "in", "ft"] {
+            let mut m = crate::model::parse(obj, "part.obj").unwrap();
+            m.unit = Some(unit);
+            for kind in [Kind::Stl, Kind::Obj, Kind::Ply] {
+                let back = crate::model::parse(&export(&m, kind), &format!("x.{}", kind.ext())).unwrap();
+                assert_eq!(back.unit, Some(unit), "{kind:?}");
+            }
+        }
+        // Without a unit: none read back.
+        let m = crate::model::parse(obj, "part.obj").unwrap();
+        for kind in [Kind::Stl, Kind::Obj, Kind::Ply] {
+            assert_eq!(crate::model::parse(&export(&m, kind), &format!("x.{}", kind.ext())).unwrap().unit, None, "{kind:?}");
+        }
+        // Files of other programs with the same words: no unit.
+        let others: [(&[u8], &str); 3] = [
+            (b"# unit: mm\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "o.obj"),
+            (b"ply\nformat ascii 1.0\ncomment unit: mm\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n", "o.ply"),
+            (b"solid unit: mm\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n", "o.stl"),
+        ];
+        for (bytes, name) in others {
+            assert_eq!(crate::model::parse(bytes, name).unwrap().unit, None, "{name}");
+        }
+        // EyeCanSee's line with a unit it does not know: none.
+        let mut obj_unknown = b"# EyeCanSee\n# unit: furlong\n".to_vec();
+        obj_unknown.extend_from_slice(obj);
+        assert_eq!(crate::model::parse(&obj_unknown, "u.obj").unwrap().unit, None);
     }
 
     /// Each format read back by EyeCanSee gives the same triangles and colours.

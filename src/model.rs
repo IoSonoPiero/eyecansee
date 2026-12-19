@@ -391,7 +391,7 @@ pub fn parse_with(bytes: &[u8], name: &str, sibling: Sibling) -> Result<Mesh, St
     }
     let mut mesh = mesh?;
     if mesh.unit.is_none() {
-        mesh.unit = unit_of(name);
+        mesh.unit = ext(name).and_then(|e| crate::model_export::unit_written(bytes, &e)).or_else(|| unit_of(name));
     }
     Ok(mesh)
 }
