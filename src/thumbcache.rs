@@ -28,6 +28,8 @@ pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
 /// made if missing: the thumbnails, and the copies of the files opened from phones and servers
 /// (`open_copy`).
 pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
+    #[cfg(test)]
+    crate::test_folders::tidy();
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
         // Tests never open the user's cache: one of their own for each run of the test binary.

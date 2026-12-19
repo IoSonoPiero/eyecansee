@@ -20,11 +20,84 @@ const DOWNLOADED: [&str; 2] = ["EYECANSEE_FFMPEG_DOWNLOADED", "EYECANSEE_MPV_DOW
 /// test of the downloaded add-ons.
 /// ponytail: left in the temporary folder, which the system clears, as the cache's.
 pub(crate) fn own(kind: &str) -> Option<PathBuf> {
+    tidy();
     let set = |v: &str| std::env::var_os(v).is_some();
     if set("AUDIT_ENV") || set(FROM_ENV) || (kind == "data" && DOWNLOADED.iter().any(|v| set(v))) {
         return None;
     }
     Some(std::env::temp_dir().join(format!("eyecansee-test-{kind}-{}", std::process::id())))
+}
+
+/// The folders of a test process in the temporary folder, `<prefix><process>`: its cache
+/// (`thumbcache::cache_dir`), its configuration and its data (`own`).
+const LEFT: [&str; 3] = ["eyecansee-test-cache-", "eyecansee-test-config-", "eyecansee-test-data-"];
+
+/// TD24B: once in a test process, at the first folder of its own asked, the folders of `LEFT`
+/// of the test processes that are over are taken out of the temporary folder. They stayed at
+/// every run, and after a run stopped by force (in winvm on 7/12 there were eight caches). Those
+/// of a process still running (other test runs at the same time) stay, and so does any process
+/// not known to be over.
+pub(crate) fn tidy() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let gone = tidy_in(&std::env::temp_dir(), std::process::id(), running);
+        if !gone.is_empty() {
+            eprintln!("left by test runs that are over, removed: {gone:?}");
+        }
+    });
+}
+
+/// In `temp`, the folders of `LEFT` of processes other than `me` that `running` says are over
+/// taken out; their names. Only a name of `LEFT` followed by a process number, nothing else.
+fn tidy_in(temp: &std::path::Path, me: u32, running: impl Fn(u32) -> bool) -> Vec<String> {
+    let Ok(items) = std::fs::read_dir(temp) else { return Vec::new() };
+    let mut gone = Vec::new();
+    for item in items.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        let Some(pid) = LEFT.iter().find_map(|p| name.strip_prefix(p)).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if pid == me || running(pid) || !item.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if std::fs::remove_dir_all(item.path()).is_ok() {
+            gone.push(name);
+        }
+    }
+    gone
+}
+
+/// Whether process `pid` may still be running: false only when the system says there is none.
+/// Linux: no `/proc/<pid>` where `/proc` is there.
+#[cfg(target_os = "linux")]
+fn running(pid: u32) -> bool {
+    let not_there = |p: &str| std::fs::metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    !std::path::Path::new("/proc/self").exists() || !not_there(&format!("/proc/{pid}"))
+}
+
+/// Windows: no process with that number (`OpenProcess` refuses it as a wrong parameter), or one
+/// that has ended and is only held open by someone (an exit code other than `STILL_ACTIVE`). A
+/// process of another user, which cannot be opened, is running.
+#[cfg(windows)]
+fn running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: no pointers; a null handle is the failure, read at once with `GetLastError`.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        // SAFETY: no arguments; the error of the call just made on this thread.
+        return unsafe { GetLastError() } != ERROR_INVALID_PARAMETER;
+    }
+    let mut code = 0u32;
+    // SAFETY: `process` is open for `PROCESS_QUERY_LIMITED_INFORMATION`; `code` is valid for writes.
+    let read = unsafe { GetExitCodeProcess(process, &raw mut code) } != 0;
+    // SAFETY: the handle was opened here, is valid and is closed once.
+    unsafe { CloseHandle(process) };
+    !read || code == STILL_ACTIVE as u32
+}
+
+/// Other systems: never known to be over, nothing removed.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn running(_pid: u32) -> bool {
+    true
 }
 
 /// A folder of a test's own in the temporary folder, `<name>-<process>`, made empty; removed when
@@ -94,6 +167,59 @@ mod tests {
             .filter(|name| !name.starts_with("eyecansee-test-cache-"))
             .collect();
         assert!(left.is_empty(), "left in the temporary folder: {left:?}\n{said}");
+    }
+
+    /// TD24B: only the folders of `LEFT` of processes over go; not those of a process running, nor
+    /// this process's, nor names that only look like them, nor a file. The process numbers are
+    /// made up for the test: 111 and 333 over, 222 running.
+    #[test]
+    fn only_the_folders_of_test_runs_over_go() {
+        let temp = super::Scratch::new("eyecansee-tidy-names");
+        let me = 999;
+        let dirs = ["eyecansee-test-cache-111", "eyecansee-test-config-222", "eyecansee-test-data-333", "eyecansee-test-cache-999", "eyecansee-test-cache-111x", "eyecansee-test-cache-", "eyecansee-test-cachex-111", "eyecansee-pdf-engine-missing-111", "eyecansee-test-cache--111"];
+        for d in dirs {
+            std::fs::create_dir_all(temp.join(d).join("inside")).unwrap();
+        }
+        std::fs::write(temp.join("eyecansee-test-data-111"), "a file, made up for the tests").unwrap();
+        let mut gone = super::tidy_in(&temp, me, |pid| pid == 222);
+        gone.sort();
+        assert_eq!(gone, ["eyecansee-test-cache-111", "eyecansee-test-data-333"]);
+        let mut left: Vec<String> = std::fs::read_dir(&*temp).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let mut kept: Vec<&str> = dirs.iter().copied().filter(|d| !gone.iter().any(|g| g == d)).chain(["eyecansee-test-data-111"]).collect();
+        kept.sort_unstable();
+        assert_eq!(left, kept);
+    }
+
+    /// TD24B with a real test run: a copy of the test program, with a temporary folder of this
+    /// test's own, takes out at its start the cache and the data left by a run that is over (a
+    /// copy of the test program started and waited for), and leaves the configuration of this
+    /// process, which is running, and a name that only looks like one of them.
+    #[test]
+    fn a_test_run_takes_out_what_runs_over_left() {
+        let temp = super::Scratch::new("eyecansee-tidy-run");
+        let run = |test: &str| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test, "--exact", "--test-threads=1"])
+                .envs(["TMPDIR", "TMP", "TEMP"].map(|v| (v, &*temp)))
+                .env_remove("AUDIT_ENV")
+                .env_remove(super::FROM_ENV)
+                .spawn()
+                .unwrap()
+        };
+        let mut over = run("test_folders::tests::fails_on_purpose");
+        let (dead, me) = (over.id(), std::process::id());
+        assert!(over.wait().unwrap().success());
+        assert!(!super::running(dead), "a process over");
+        assert!(super::running(me), "this process");
+        let made = [format!("eyecansee-test-cache-{dead}"), format!("eyecansee-test-data-{dead}"), format!("eyecansee-test-config-{me}"), format!("eyecansee-test-data-{dead}-copy")];
+        for d in &made {
+            std::fs::create_dir_all(temp.join(d)).unwrap();
+            std::fs::write(temp.join(d).join("thumbs.db"), "made up for the tests").unwrap();
+        }
+        assert!(run("test_folders::tests::the_tests_never_use_the_users_folders").wait().unwrap().success());
+        let there = |d: &String| temp.join(d).exists();
+        assert_eq!(made.each_ref().map(there), [false, false, true, true], "{made:?}");
     }
 
     /// The configuration and data of the tests: in this process's temporary folders, never the
