@@ -286,4 +286,39 @@ mod tests {
         }
         println!("{read} system SVGs, at most {} MiB at once, {} MiB in all", largest.held >> 20, largest.all >> 20);
     }
+
+    /// DS2N: every SVG of the system (`/usr/share`) as `decode` gives it now against drawn as
+    /// before (resvg at the full scale, no `fit`): how many are the same, which differ.
+    #[test]
+    #[ignore = "reads and draws every SVG of the system, /usr/share, twice: a long check, by hand"]
+    fn ds2n_system_svgs_same_pixels_as_before() {
+        const SKIP_HELD: u64 = 3 << 30;
+        let out = std::process::Command::new("find").args(["/usr/share", "-name", "*.svg", "-type", "f", "-size", "-20M"]).output().unwrap();
+        let (mut same, mut unreadable) = (0, Vec::new());
+        let (mut different, mut skipped) = (Vec::new(), Vec::new());
+        for path in String::from_utf8_lossy(&out.stdout).lines() {
+            let Ok(bytes) = std::fs::read(path) else { unreadable.push(path.to_string()); continue };
+            let (Ok(tree), Ok(shown)) = (super::super::svg_tree(&bytes, usvg_options()), decode(&bytes, path)) else { unreadable.push(path.to_string()); continue };
+            let size = tree.size();
+            let scale = crate::decode::SVG_SIDE / size.width().max(size.height());
+            let canvas = [(size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32];
+            let taken = super::layers(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), canvas);
+            if taken.held > SKIP_HELD {
+                skipped.push(format!("{path}: {} MiB held", taken.held >> 20));
+                continue;
+            }
+            let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(canvas[0].max(1), canvas[1].max(1)) else { unreadable.push(path.to_string()); continue };
+            resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+            let before = crate::decode::preview(&image::DynamicImage::ImageRgba8(crate::decode::pixmap_rgba(&pixmap)));
+            if before.size == shown.size && before.pixels == shown.pixels {
+                same += 1;
+            } else {
+                different.push(format!("{path}: before {:?}, now {:?}", before.size, shown.size));
+            }
+        }
+        println!("same {same}, different {}, skipped {}, unreadable {}", different.len(), skipped.len(), unreadable.len());
+        for line in different.iter().map(|l| format!("DIFFERENT {l}")).chain(skipped.iter().map(|l| format!("SKIPPED {l}"))).chain(unreadable.iter().map(|l| format!("UNREADABLE {l}"))) {
+            println!("{line}");
+        }
+    }
 }
