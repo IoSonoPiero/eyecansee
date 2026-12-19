@@ -661,6 +661,21 @@ quit-download-ask = **A download is still in progress.**
 
     If you close now, the download **is stopped**: the add-on **is not installed**, and you can download it again later.
 quit-download-no = Keep downloading
+quit-restore-ask = **A restore from the trash is still in progress.**
+
+    If you close now, the restore **is stopped**:
+    - what is already back in its place **stays there**
+    - the rest **stays in the trash**
+quit-restore-no = Keep restoring
+quit-print-sheets-ask = **A print is still in progress.**
+
+    If you close now, the print **is stopped**:
+    - the sheets already sent to the printer **may still come out**
+    - the others **are not printed**
+quit-print-sheets-no = Keep printing
+quit-update-ask = **EyeCanSee is still downloading an update.**
+
+    If you close now, the download **is stopped**: EyeCanSee **is not updated**, and the update is downloaded again at the next check.
 quit-copy-yes = Close EyeCanSee
 quit-copy-no = { $what ->
         [move] Keep moving

@@ -49,6 +49,8 @@ Every folder where you deleted something on a phone or a server (and on a USB st
 
 If the name of an item being restored is already taken, EyeCanSee asks: for a file **Replace** or **Keep both** (the restored one becomes for example `photo (2).jpg`); for a folder **Merge** or **Keep both**. If the item there has the name with other capitals ("A.JPG" for "a.jpg"), the question names it as it is there, and **Replace** and **Merge** keep that name. **Cancel** also stops the rest of a Restore all.
 
+If you close EyeCanSee (the window's ✕) while items are being restored, it asks first. **Keep restoring** (highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it and closes at once: what is already back in its place stays there, the rest stays in the trash.
+
 ## Android's own trash
 
 On Android phones, the trash of a folder also shows the photos and videos the phone's gallery put in its own trash (hidden files that Android deletes by itself after 30 days, as Google Photos and Files by Google do). They appear with their real name and are restored like the others. **Empty the trash…** deletes them too. The Xiaomi Gallery keeps its own trash elsewhere, which EyeCanSee cannot see.

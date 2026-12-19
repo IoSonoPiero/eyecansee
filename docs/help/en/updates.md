@@ -17,6 +17,8 @@ EyeCanSee can keep itself up to date. How it does so depends on how you installe
 3. When it is ready, a red **Install … and restart** button appears at the top right of the menu bar, with the new version number.
 4. Click it: EyeCanSee closes, installs the new version and opens again. Nothing is installed until you click it.
 
+If you close EyeCanSee (the window's ✕) while it downloads an update, it asks first. **Keep downloading** (highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops the download and closes at once: EyeCanSee is not updated, and the update is downloaded again at the next check.
+
 ## Checking by hand
 
 **Help > Check for updates** (![Check for updates](icon://download)) does the same check at any time and tells you the outcome: that you have the latest version, that a new one is ready (then click the red button), or why this copy is not updated by EyeCanSee (Flatpak, Fedora package, Scoop, or a development build). In the copy from the Microsoft Store it asks the Store. If the check fails, it says why.

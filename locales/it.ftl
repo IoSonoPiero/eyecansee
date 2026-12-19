@@ -659,6 +659,21 @@ quit-download-ask = **Uno scaricamento è ancora in corso.**
 
     Se chiudi adesso, lo scaricamento **viene interrotto**: il componente **non viene installato**, e potrai scaricarlo di nuovo più tardi.
 quit-download-no = Continua lo scaricamento
+quit-restore-ask = **Un ripristino dal cestino è ancora in corso.**
+
+    Se chiudi adesso, il ripristino **viene interrotto**:
+    - ciò che è già tornato al suo posto **resta lì**
+    - il resto **resta nel cestino**
+quit-restore-no = Continua il ripristino
+quit-print-sheets-ask = **Una stampa è ancora in corso.**
+
+    Se chiudi adesso, la stampa **viene interrotta**:
+    - i fogli già mandati alla stampante **possono uscire lo stesso**
+    - gli altri **non vengono stampati**
+quit-print-sheets-no = Continua la stampa
+quit-update-ask = **EyeCanSee sta ancora scaricando un aggiornamento.**
+
+    Se chiudi adesso, lo scaricamento **viene interrotto**: EyeCanSee **non viene aggiornato**, e l'aggiornamento si scarica di nuovo al prossimo controllo.
 quit-copy-yes = Chiudi EyeCanSee
 quit-copy-no = { $what ->
         [move] Continua lo spostamento

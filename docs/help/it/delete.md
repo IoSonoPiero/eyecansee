@@ -49,6 +49,8 @@ Ogni cartella in cui hai eliminato qualcosa su un telefono o su un server (e su 
 
 Se il nome di un elemento da ripristinare è già preso, EyeCanSee chiede: per un file **Sostituisci** o **Tieni entrambi** (quello ripristinato diventa per esempio `foto (2).jpg`); per una cartella **Unisci** o **Tieni entrambi**. Se l'elemento là ha il nome con altre maiuscole ("A.JPG" per "a.jpg"), la domanda lo nomina com'è là, e **Sostituisci** e **Unisci** tengono quel nome. **Annulla** ferma anche il resto di un Ripristina tutto.
 
+Se chiudi EyeCanSee (la ✕ della finestra) mentre ripristina degli elementi, prima chiede. **Continua il ripristino** (evidenziato, anche **Esc**) lo lascia andare avanti. **Chiudi EyeCanSee** lo interrompe e chiude subito: ciò che è già tornato al suo posto resta lì, il resto resta nel cestino.
+
 ## Il cestino di Android
 
 Sui telefoni Android, il cestino di una cartella mostra anche le foto e i video che la galleria del telefono ha messo nel suo cestino (file nascosti che Android elimina da solo dopo 30 giorni, come fanno Google Foto e Files di Google). Compaiono con il loro nome vero e si ripristinano come gli altri. **Svuota il cestino…** elimina anche quelli. La Galleria Xiaomi tiene il suo cestino altrove, e EyeCanSee non lo vede.

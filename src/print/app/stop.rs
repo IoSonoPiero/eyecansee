@@ -49,6 +49,12 @@ impl App {
         self.print.waiting.as_ref().is_some_and(Stop::open)
     }
 
+    /// A print whose sheets go to the printer one by one (Windows, `print_pages_made`): the ✕ asks
+    /// first, though nothing can stop it any more (Piero, 19/12 evening).
+    pub(crate) fn print_sending(&self) -> bool {
+        self.print.running && self.print.sending
+    }
+
     /// "Close EyeCanSee" while a print is prepared: given up as by Esc, so that its sheets, still
     /// being made while EyeCanSee ends, do not reach the printer.
     pub(crate) fn give_up_print_for_close(&mut self) {

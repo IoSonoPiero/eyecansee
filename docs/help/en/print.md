@@ -15,6 +15,8 @@ If you close EyeCanSee (the window's ✕) while it prepares a print, it asks fir
 
 On Windows the sheets go to the printer one at a time. To stop a print, cancel it from the system's print queue (on Windows 11: **Settings > Bluetooth & devices > Printers & scanners**, the printer, **Open print queue**): if you cancel halfway, some sheets may still come out.
 
+If you close EyeCanSee (the window's ✕) while the sheets are going to the printer, it asks first. **Keep printing** (highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops the print and closes at once: the sheets already sent to the printer may still come out, the others are not printed.
+
 ## How it goes on the sheet
 
 - The sheet turns like the image. The whole image is printed, with nothing cut off, and a small image is not enlarged to fill the sheet.
