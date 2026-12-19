@@ -1047,6 +1047,40 @@ mod tests {
         assert!(whole && !about.contains("Data: "), "{about}");
     }
 
+    /// VTR, way A (Piero, 19/12): the data tracks of the other cameras exiftool reads went missing
+    /// from the new MP4 without a word, and MKV did not name them; here a Rove or Chigee
+    /// dashcam's (`ssmd`) and a Canon's (`CTMD`), with made-up samples. Into MP4 they go as a
+    /// GoPro's do; into MKV they cannot, and the summary names the video (`NotHeld`).
+    #[cfg(unix)]
+    #[test]
+    fn other_camera_data_tracks_kept() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-other") else { return };
+        let samples: [&[u8]; 2] = [b"made-up camera data 1", b"made-up camera data 2"];
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let mkv = Video { container: 1, ..mp4.clone() };
+        let mut seen = Vec::new();
+        for entry in [b"ssmd", b"CTMD"] {
+            let kind = String::from_utf8_lossy(entry).into_owned();
+            let name = format!("{kind}.mp4");
+            clip(&dir, &name, None);
+            crate::mp4_data::tests::put_meta_track(&dir.join(&name), &samples, entry);
+            let (new_mp4, new_mkv) = (format!("{kind}-new.mp4"), format!("{kind}-new.mkv"));
+            let ((_, in_mp4), _) = converted_with(&dir, &op, &probe, (&name, &new_mp4), (&mp4, Turn::default()), crate::audio_job::PUT);
+            let ((_, in_mkv), _) = converted_with(&dir, &op, &probe, (&name, &new_mkv), (&mkv, Turn::default()), crate::audio_job::PUT);
+            let (out_mp4, out_mkv) = (dir.join("out").join(&new_mp4), dir.join("out").join(&new_mkv));
+            seen.push((kind, in_mp4, crate::mp4_data::tests::data_of(&out_mp4), read_by_ffmpeg(&out_mp4), in_mkv, read_by_ffmpeg(&out_mkv)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (kind, in_mp4, data, (about, whole), in_mkv, (mkv_about, mkv_whole)) in seen {
+            assert_eq!(in_mp4, DataTracks::Copied, "{kind} into MP4");
+            assert_eq!(data, vec![vec![samples.concat()]], "{kind}: the data track in the new MP4");
+            assert!(whole && about.contains("Data: "), "{kind}: {about}");
+            assert_eq!(in_mkv, DataTracks::NotHeld, "{kind} into MKV: the summary would not name it");
+            assert!(mkv_whole && !mkv_about.contains("Data: "), "{kind}: {mkv_about}");
+        }
+    }
+
     /// VTR, decided by Piero on 19/12: with **Keep the metadata** off the data tracks, which carry
     /// the place, stay out of the new file, in every format, and the summary says nothing.
     #[cfg(unix)]

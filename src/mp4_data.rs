@@ -1,12 +1,12 @@
 //! The data tracks some cameras write into their MP4 and MOV videos beside the picture and the
-//! sound: a GoPro's GPS and sensors (`gpmd`), a drone's… (`CAMERA`; a phone's `meta` tracks are
-//! not among them). FFmpeg leaves out those it does not know, and Convert leaves out all of them
-//! (`-dn`). Here they are copied from
-//! the original into the new MP4 or MOV, written by FFmpeg with `moov` last (VTR, Piero, 19/12):
-//! their samples in an `mdat` of their own just before `moov`, their `trak` at the end of `moov`
-//! with the offsets, the number and the durations of the new file. The media data FFmpeg wrote
-//! is not touched. The timecode (`tmcd`) FFmpeg writes again by itself; subtitles and closed
-//! captions are tracks FFmpeg copies (`ffmpeg_tracks`).
+//! sound: a GoPro's GPS and sensors (`gpmd`), a drone's, a dashcam's… (`CAMERA`; a phone's
+//! `meta` tracks are not among them). FFmpeg leaves out those it does not know, and Convert
+//! leaves out all of them (`-dn`). Here they are copied from the original into the new MP4 or
+//! MOV, written by FFmpeg with `moov` last (VTR, Piero, 19/12): their samples in an `mdat` of
+//! their own just before `moov`, their `trak` at the end of `moov` with the offsets, the number
+//! and the durations of the new file. The media data FFmpeg wrote is not touched. The timecode
+//! (`tmcd`) FFmpeg writes again by itself; subtitles and closed captions are tracks FFmpeg
+//! copies (`ffmpeg_tracks`).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -14,11 +14,25 @@ use std::path::Path;
 use crate::mp4::{Rewritten, box_header, find_in_file, read_at};
 
 /// The sample entries of a camera's data tracks, the only ones copied (the reviewer and Piero,
-/// 19/12): a GoPro's GPS and sensors (`gpmd`, GPMF), the camera motion metadata of 360 and action
-/// cameras (`camm`), a DJI drone's or camera's (`djmd`, `dbgi`), a Sony camera's (`rtmd`). Known
-/// formats only, as exiftool reads them: the `meta` tracks of the phones (`mebx` of an iPhone,
-/// `mett` of an Android) and any other track stay as they were before (FFmpeg's).
-const CAMERA: [&[u8; 4]; 5] = [b"gpmd", b"camm", b"djmd", b"dbgi", b"rtmd"];
+/// 19/12; way A). They are the camera formats exiftool 13.55 reads from a video's timed
+/// metadata (`Image::ExifTool::QuickTime::Stream` in `QuickTimeStream.pl`), each with the
+/// camera exiftool names:
+/// - `gpmd`: GPMF of a GoPro, and of dashcams writing it (Kingslim, Rove, Vantrue, Wolfbox);
+/// - `fdsc`: a GoPro's;
+/// - `camm`: the camera motion metadata of 360 and action cameras (Insta360 and others);
+/// - `djmd`, `dbgi`: a DJI camera's or drone's (Osmo Action 4);
+/// - `rtmd`: a Sony camera's;
+/// - `CTMD`: a Canon camera's (Canon Timed MetaData);
+/// - `marl`: a GM car's dashcam;
+/// - `RVMI`: a dashcam's GPS and sensors (software exiftool does not know);
+/// - `ssmd`: a Rove R2-4K's or a Chigee AIO-5's (dashcams).
+///
+/// Left to FFmpeg, as before VTR: the phones' timed metadata, `mebx` of an iPhone and `mett` of
+/// a phone using ARCore (Android, iPhone); `mett` is also a Parrot drone's, which the sample
+/// entry cannot tell apart from a phone's, and stays out too (Piero, 19/12). The other formats
+/// of that table are not data tracks: `tx3g` and `text` are subtitles FFmpeg copies, `JPEG` a
+/// CR3's video track, `INSV` an Insta360's trailer.
+const CAMERA: [&[u8; 4]; 10] = [b"gpmd", b"fdsc", b"camm", b"djmd", b"dbgi", b"rtmd", b"CTMD", b"marl", b"RVMI", b"ssmd"];
 
 /// What became of the data tracks of a video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

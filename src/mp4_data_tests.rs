@@ -113,6 +113,35 @@ pub(crate) fn data_ids(file: &[u8]) -> Vec<u32> {
     kids(&moov[8..]).unwrap().into_iter().filter(|(k, w, h)| k == b"trak" && is_data(&w[*h..])).filter_map(|(_, w, h)| track_id(&w[h..])).collect()
 }
 
+/// VTR, way A (Piero, 19/12): a track is a camera's data by its sample entry, for every camera
+/// format exiftool reads (`QuickTimeStream.pl`); the phones' timed metadata (`mebx`, `mett`)
+/// and the other tracks are not.
+#[test]
+fn camera_formats_exiftool_reads() {
+    let made = |handler: &[u8; 4], entry: &[u8; 4]| trak(&Spec { id: 2, handler, entry, duration: 1000, chunks: vec![(0, vec![1])], extra: vec![] });
+    let cameras: [(&[u8; 4], &[u8; 4]); 11] = [
+        (b"meta", b"gpmd"),
+        (b"meta", b"fdsc"),
+        (b"meta", b"camm"),
+        (b"camm", b"camm"),
+        (b"meta", b"djmd"),
+        (b"meta", b"dbgi"),
+        (b"meta", b"rtmd"),
+        (b"meta", b"CTMD"),
+        (b"ctbx", b"marl"),
+        (b"data", b"RVMI"),
+        (b"meta", b"ssmd"),
+    ];
+    for (handler, entry) in cameras {
+        let t = made(handler, entry);
+        assert!(is_data(&t[8..]), "{}", String::from_utf8_lossy(entry));
+    }
+    for (handler, entry) in [(b"meta", b"mebx"), (b"meta", b"mett"), (b"sbtl", b"tx3g"), (b"vide", b"mp4v"), (b"meta", b"priv")] {
+        let t = made(handler, entry);
+        assert!(!is_data(&t[8..]), "{}", String::from_utf8_lossy(entry));
+    }
+}
+
 /// VTR: a camera's data track copied into the new file: its samples, a new number after
 /// FFmpeg's tracks, its durations in the new movie's time scale, its reference to the video.
 /// What FFmpeg wrote stays as it was.
