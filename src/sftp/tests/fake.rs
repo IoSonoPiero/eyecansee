@@ -8,6 +8,10 @@
 //!   through more than 40 links is refused (ELOOP: measured with `stat` on a real folder);
 //! - `/move/`, for a move (#183): `a.jpg`, `sub/b.jpg`, `keep/back` (a link to `/move/`) and
 //!   `out` (a link to `/loop/`);
+//! - `/numb/`, with `link`, a link to `/loop/` whose `lstat` always fails, though the folder it
+//!   leads to is read (B1 of 18/12: a double fault, which may never happen);
+//! - for a move onto itself a level below (FCU, 19/12, as on FTP): `/f1-from/album/2024/x.jpg`
+//!   and `/f1-to/album/`, a real folder, holding `2024`, a link to `/f1-from/album/2024/`;
 //! - `/album/`, as a hostile server could list it (audit 2.3): `a.jpg` and `../victim.txt`, read
 //!   at the path the client makes with that name;
 //! - the files given to `start`, in "/": a name, the size the server declares for it and its
@@ -60,6 +64,8 @@ const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
 /// The bytes a file whose name holds `full-` takes in `/up/` before its writes are refused.
 pub const FULL: usize = 64 << 10;
+/// The link whose `lstat` always fails (B1 of 18/12).
+const NUMB: &str = "/numb/link";
 
 /// What the server holds besides the files of `start`: real folder (no slash at its ends, "" for
 /// "/"), name, item (a link holds the real path of its folder).
@@ -74,6 +80,15 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("move", "out", Item::Link("loop")),
     ("move", "sub", Item::Dir),
     ("move/sub", "b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("", "numb", Item::Dir),
+    ("numb", "link", Item::Link("loop")),
+    ("", "f1-from", Item::Dir),
+    ("f1-from", "album", Item::Dir),
+    ("f1-from/album", "2024", Item::Dir),
+    ("f1-from/album/2024", "x.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("", "f1-to", Item::Dir),
+    ("f1-to", "album", Item::Dir),
+    ("f1-to/album", "2024", Item::Link("f1-from/album/2024")),
     ("", "album", Item::Dir),
     ("album", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
@@ -275,6 +290,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+        if path.trim_end_matches('/') == NUMB {
+            return Err(StatusCode::Failure);
+        }
         let (dir, name) = self.world.split(&path)?;
         let link = matches!(self.world.item(&dir, name), Some(Item::Link(_)));
         let a = self.world.attrs(&path)?;

@@ -388,9 +388,10 @@ impl Server {
         matches!(self.lstat(path).await, Err((NOT_FOUND, _)))
     }
 
-    /// Whether `path` is a link (`lstat`); not when it cannot be read.
-    pub async fn is_link(&self, path: &str) -> bool {
-        self.lstat(path).await.is_ok_and(|a| a.file_type().is_symlink())
+    /// Whether `path` is a link (`lstat`). One that cannot be read is an error, never "not a link"
+    /// (B1 of 18/12: a link to a folder not told was gone down, and what it leads to went).
+    pub async fn is_link(&self, path: &str) -> Result<bool, Error> {
+        self.lstat(path).await.map(|a| a.file_type().is_symlink())
     }
 
     async fn lstat(&self, path: &str) -> Result<FileAttributes, Error> {
@@ -401,7 +402,7 @@ impl Server {
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         // A link to a folder, shown as a folder: the link goes, never what is in the folder it
         // leads to (16/12, FTL).
-        if !path.ends_with('/') || self.is_link(path).await {
+        if !path.ends_with('/') || self.is_link(path).await? {
             return retry!(self, path, |c| c.ask(c.raw.remove(abs(path))).await).map(|_| ());
         }
         self.delete_but(path, &[]).await.map(|_| ())
@@ -1115,6 +1116,69 @@ mod tests {
             assert!(!server.names("move/").await.unwrap().contains("out"), "the link is still there");
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B1 of 18/12: the link to a folder itself chosen and deleted, its `lstat` not answered
+    /// (`numb/link` → `loop/`, `tests/fake.rs`). Not told from a folder, it was gone down and what
+    /// is in the folder it leads to went. The deletion stops before anything goes.
+    #[test]
+    fn b1_delete_of_a_link_whose_lstat_fails() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let r = server.delete("numb/link/").await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            println!("delete of numb/link/: {r:?}; loop/ holds {left:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert!(r.is_err(), "a link not told from a folder said deleted: {r:?}");
+        });
+    }
+
+    /// B1 of 18/12: the link to a folder itself moved to another device, its `lstat` not
+    /// answered (`numb/link` → `loop/`): what it leads to is copied, then nothing goes from the
+    /// server, as it cannot be told a link; the move says so.
+    #[test]
+    fn b1_move_of_a_link_whose_lstat_fails() {
+        use crate::transfer::{Clip, Progress, run};
+        let dir = std::env::temp_dir().join(format!("eyecansee-sftp-b1-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-move/".into(), paths: vec!["numb/link/".into()], cut: true, text: String::new() };
+            let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &Progress::default()).await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            println!("move of numb/link/: {r:?}, gone {gone:?}; loop/ holds {left:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert!(gone.is_empty(), "{gone:?}");
+            assert!(r.is_err(), "the move said done: {r:?}");
+            assert_eq!(std::fs::read(dir.join("link/a.jpg")).unwrap(), b"not a jpeg", "the copy");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// FCU, 19/12, as on FTP (`ftp.rs`, `fcu_ftp_folder_merged_into_a_folder_with_a_link_to_itself`):
+    /// `f1-from/album/` cut and merged (Replace) into `f1-to/`, whose `album` holds `2024`, a link
+    /// to `f1-from/album/2024/`. The move stops before anything is written or deleted.
+    #[test]
+    fn fcu_sftp_folder_merged_into_a_folder_with_a_link_to_itself() {
+        use crate::transfer::{Choice, Clip, Progress, run};
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-fcu/".into(), paths: vec!["f1-from/album/".into()], cut: true, text: String::new() };
+            let replace = std::collections::HashMap::from([("f1-from/album/".to_string(), Choice::Replace)]);
+            let (gone, r) = run(&clip, &server, "sftp://test-fcu/", "f1-to/", &replace, &Progress::default()).await;
+            let left: Vec<String> = server.names("f1-from/album/2024/").await.unwrap().into_iter().collect();
+            println!("move of f1-from/album/: {r:?}, gone {gone:?}; 2024 holds {left:?}");
+            assert_eq!(left, ["x.jpg"], "x.jpg is gone");
+            assert!(world.written.lock().unwrap().is_empty(), "written over itself");
+            assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
+            assert!(gone.is_empty(), "{gone:?}");
+        });
     }
 
     /// 16/12, FTL (seen on FTP): Duplicates with the subfolders: one file reached by two paths

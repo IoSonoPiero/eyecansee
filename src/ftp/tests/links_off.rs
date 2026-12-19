@@ -187,9 +187,11 @@ fn moved(target: crate::ftp::Target, dir: &str) -> (Result<(), crate::source::Er
     (r, arrived)
 }
 
-/// A folder that holds a link the server shows as a folder, moved to this computer: what the link
-/// leads to is copied (FTP cannot tell the link), then only the link goes from the server, never
-/// the files of the folder it leads to.
+/// A folder that holds a link the server shows as a folder, moved to this computer: before, what
+/// the link leads to was copied (FTP could not tell the link), then only the link went from the
+/// server. Its ".." tells it now (FCU, 19/12): it is left out and named, as where the server says
+/// it is a link (#183), so it stays on the server with the folder that holds it; never the files
+/// of the folder it leads to.
 #[test]
 fn ftl_move_of_a_folder_with_a_link_shown_as_a_folder() {
     // `a*b` cannot be a folder's name on Windows: that case only on Linux.
@@ -199,7 +201,8 @@ fn ftl_move_of_a_folder_with_a_link_shown_as_a_folder() {
         println!("move of {dir}/: {r:?}; arrived {arrived:?}");
         untouched(&seen, dir);
         assert_eq!(r, Ok(()), "{dir}");
-        assert!(seen.deleted(dir, "link") && seen.deleted("", dir), "{dir}: the link or the folder is still there");
+        assert!(!arrived.iter().any(|a| a.starts_with(&format!("{dir}/link"))), "{dir}: the link was gone down: {arrived:?}");
+        assert!(!seen.deleted(dir, "link") && !seen.deleted("", dir), "{dir}: the link left out went, or its folder");
     }
 }
 
@@ -246,12 +249,11 @@ fn ftl_duplicates_one_file_through_a_link_shown_as_a_folder() {
     assert!(paths.is_empty(), "one file given as copies: {paths:?}");
 }
 
-/// A copy of a folder that holds a link the server shows as a folder: `walk` cannot tell the link
-/// (nothing in MLSD nor LIST does, and DELE would take it away), so it goes down it and the copy
-/// brings the files of the folder it leads to; a link to a folder above would bring them again and
-/// again. Copy and Merge from FTP: Piero, 16/12, for the 0.80.0 (`piani/spostamenti.txt`).
+/// A copy of a folder that holds a link the server shows as a folder: neither MLSD nor LIST says
+/// it is a link, and `walk` went down it, the copy bringing the files of the folder it leads to; a
+/// link to a folder above brought them again and again. Its ".." tells it (FCU, 19/12,
+/// `tree.rs`): it is left out.
 #[test]
-#[ignore = "16/12 FTL: Copy and Merge from FTP with ShowSymlinks off, for the 0.80.0 (Piero)"]
 fn ftl_walk_leaves_out_a_link_shown_as_a_folder() {
     let (target, _) = fake::start();
     tokio::runtime::Runtime::new().unwrap().block_on(async {

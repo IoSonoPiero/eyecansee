@@ -25,11 +25,16 @@ pub(super) struct Item {
     /// Of a link, the length of what it holds.
     pub size: u64,
     pub modified: SystemTime,
+    /// Of MLSD, its `unique` fact (`unique`).
+    pub unique: Option<String>,
+    /// Of MLSD, whether it has a `size` fact: ProFTPD gives one to a link it shows as a folder,
+    /// and none to a folder (19/12, FCU).
+    pub sized: bool,
 }
 
 impl From<File> for Item {
     fn from(f: File) -> Self {
-        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified() }
+        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false }
     }
 }
 
@@ -77,9 +82,36 @@ pub(super) fn parse(line: &str, mlsd: bool) -> Option<Item> {
 
 /// The `unique` fact of a line of MLST or MLSD (its facts end at the first "; ", before the name).
 pub(super) fn unique(line: &str) -> Option<String> {
+    Some(fact(line, "unique")?.to_string()).filter(|u| !u.is_empty())
+}
+
+/// The fact `key` of a line of MLST or MLSD, its name in any capitals.
+fn fact<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let (facts, _) = line.trim_start().split_once("; ")?;
-    let fact = facts.split(';').find_map(|f| f.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("unique")))?;
-    Some(fact.1.to_string()).filter(|u| !u.is_empty())
+    facts.split(';').find_map(|f| f.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v))
+}
+
+/// The `unique` of a folder listed with MLSD and of the folder above it, as its lines "."
+/// (`type=cdir`) and ".." (`type=pdir`) give them; `None` where it gives none (LIST, a server
+/// that leaves those lines out or has no `unique`). The ".." of a folder reached through a link
+/// is the folder above the one it leads to (ProFTPD, 19/12, FCU).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Dots {
+    pub here: Option<String>,
+    pub above: Option<String>,
+}
+
+/// The `Dots` of a listing's text of MLSD.
+pub(super) fn dots(text: &str) -> Dots {
+    let mut dots = Dots::default();
+    for line in text.lines() {
+        match fact(line, "type").map(str::to_ascii_lowercase).as_deref() {
+            Some("cdir") => dots.here = unique(line),
+            Some("pdir") => dots.above = unique(line),
+            _ => {}
+        }
+    }
+    dots
 }
 
 /// The items of a listing's text, "." and ".." left out.
@@ -93,7 +125,7 @@ fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool) {
     let mut unread = false;
     let lines = text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty());
     let found = lines.filter_map(|l| {
-        let f = parse(l, mlsd);
+        let f = parse(l, mlsd).map(|f| if mlsd { Item { unique: unique(l), sized: fact(l, "size").is_some(), ..f } } else { f });
         unread |= f.is_none() && !l.strip_prefix("total ").is_some_and(|n| n.trim().parse::<u64>().is_ok());
         f
     });

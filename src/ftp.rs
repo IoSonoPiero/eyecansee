@@ -25,7 +25,7 @@ mod tls;
 use data::{Data, close_data, open_data, resync};
 #[cfg(test)]
 use data::{epsv_port, pasv_port};
-use listing::Item;
+use listing::{Dots, Item};
 pub use tls::{Unknown, forget, pending, trust, unknown};
 #[cfg(test)]
 pub use tls::changed;
@@ -406,20 +406,21 @@ impl Server {
     /// otherwise LIST. A small file of MLSD may be a link: then one LIST of the folder tells the
     /// links (`listing::mark_links`), never a request for each item.
     async fn entries(&self, dir: &str) -> Result<Vec<Item>, Error> {
-        self.entries_for(dir, false).await
+        self.entries_for(dir, false).await.map(|(items, _)| items)
     }
 
     /// `entries` for going down the folders (`walk`, `delete_but`): a folder of MLSD may be a
     /// link too (pyftpdlib, ProFTPD with `ShowSymlinks off`, Pure-FTPd with `-b` follow it), so
     /// one LIST tells the links among the folders as well (audit 27/11 DS7: the deletion went
     /// down such a link and deleted what is in the folder it leads to). If that LIST fails, so
-    /// does this (audit 6/12 T.2); `entries` goes on with MLSD.
-    async fn entries_below(&self, dir: &str) -> Result<Vec<Item>, Error> {
+    /// does this (audit 6/12 T.2); `entries` goes on with MLSD. With the `unique` of the folder
+    /// and of the one above it, where MLSD gives them (`listing::Dots`, `tree.rs`).
+    async fn entries_below(&self, dir: &str) -> Result<(Vec<Item>, Dots), Error> {
         self.entries_for(dir, true).await
     }
 
     /// `entries`; `folders`: a folder of MLSD may be a link (`entries_below`).
-    async fn entries_for(&self, dir: &str, folders: bool) -> Result<Vec<Item>, Error> {
+    async fn entries_for(&self, dir: &str, folders: bool) -> Result<(Vec<Item>, Dots), Error> {
         let (text, mlsd) = with!(self, dir, transfer |c| async {
             match self.listing(&mut c.s, "MLSD", dir).await {
                 Ok(text) => Ok((text, true)),
@@ -431,6 +432,7 @@ impl Server {
         }
         .await)?;
         let mut items = listing::items(&text, mlsd);
+        let dots = if mlsd { listing::dots(&text) } else { Dots::default() };
         if mlsd && listing::may_hide_links(&items, folders) {
             match with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await) {
                 Ok(list) => listing::mark_links(&mut items, &list, folders),
@@ -444,7 +446,7 @@ impl Server {
                 }
             }
         }
-        Ok(items)
+        Ok((items, dots))
     }
 
     /// Is this entry a folder? A symlink is followed.
@@ -753,6 +755,7 @@ impl Server {
 pub(crate) mod tests {
     pub(crate) mod fake;
     mod links_off;
+    mod links_told;
     mod move_told;
     mod pool;
     mod proftpd_live;
@@ -970,8 +973,8 @@ pub(crate) mod tests {
 
     /// Audit 27/11 DS7: the same link gone down by `walk`, so a copy brought the files of the
     /// folder it leads to and a move took them from there. Now it is left out and said (#183).
-    /// Not where LIST too shows the link as a folder (ProFTPD with `ShowSymlinks off`, 16/12, FTL:
-    /// `links_off.rs`, the copy for the 0.80.0).
+    /// Where LIST too shows the link as a folder (ProFTPD with `ShowSymlinks off`, 16/12, FTL), its
+    /// ".." tells it: `links_off.rs`, `links_told.rs` (FCU, 19/12).
     #[test]
     fn ds7_walk_leaves_out_a_link_mlsd_calls_a_folder() {
         let (target, _) = fake::start();
@@ -1415,6 +1418,32 @@ pub(crate) mod tests {
         assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
         assert!(gone.is_empty(), "{gone:?}");
         assert_eq!(names_on(&seen, "photos/album"), ["x.jpg"], "nothing left aside");
+    }
+
+    /// Audit F.1 of 27/11 (#195) on FTP, a level below (FCU, 19/12): `f1-from/album/` cut and
+    /// merged (Replace) into `f1-to/`, whose `album` is a real folder but holds `2024`, a link of
+    /// the server to `f1-from/album/2024/`. Each file of `2024` was written over itself through the
+    /// link, then deleted as the original. The move stops before anything is written, saying so.
+    #[test]
+    fn fcu_ftp_folder_merged_into_a_folder_with_a_link_to_itself() {
+        let (seen, gone, r) = moved_on_the_server(&["f1-from/album/"], "f1-to/");
+        println!("paste: {r:?}, gone: {gone:?}, sent: {:?}", seen.stors.lock().unwrap());
+        assert!(!seen.deleted("f1-from/album/2024", "x.jpg"), "x.jpg is gone (paste: {r:?}, gone: {gone:?})");
+        assert!(seen.stors.lock().unwrap().is_empty(), "written over itself: {:?}", seen.stors.lock().unwrap());
+        assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    /// The same with a server that has LIST only, no MLSD nor MLST (as vsftpd): the `unique` of
+    /// MLST cannot tell the link (`/f2-to/album/2024`, a link to `/f2-from/album/2024/`).
+    #[test]
+    fn fcu_ftp_merged_into_a_folder_with_a_link_to_itself_list_only() {
+        let (seen, gone, r) = moved_on_the_server(&["f2-from/album/"], "f2-to/");
+        println!("paste: {r:?}, gone: {gone:?}, sent: {:?}", seen.stors.lock().unwrap());
+        assert!(!seen.deleted("f2-from/album/2024", "x.jpg"), "x.jpg is gone (paste: {r:?}, gone: {gone:?})");
+        assert!(seen.stors.lock().unwrap().is_empty(), "written over itself: {:?}", seen.stors.lock().unwrap());
+        assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
+        assert!(gone.is_empty(), "{gone:?}");
     }
 
     /// Next to the two above: a move on the same FTP server with Replace onto an item that is

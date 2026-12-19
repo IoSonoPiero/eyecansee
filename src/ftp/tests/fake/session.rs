@@ -263,11 +263,23 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 None => say("550 no such file")?,
             },
             "RNFR" | "RNTO" => if renamed(seen, command, path, &mut renaming, &mut say)? { return Ok(()) },
-            "DELE" | "RMD" => say(if seen.delete(path, command.eq_ignore_ascii_case("RMD")) { "250 deleted" } else { "550 not deleted" })?,
+            "DELE" => say(dele(seen, path))?,
+            "RMD" => say(if seen.delete(path, true) { "250 deleted" } else { "550 not deleted" })?,
             _ => say("500 unknown command")?,
         }
     }
     Ok(())
+}
+
+/// DELE `path`, written in `Seen::deles`: as a server refuses it in `/pf/` (`proftpd::refused`),
+/// elsewhere a file or a link deleted.
+fn dele(seen: &Seen, path: &str) -> &'static str {
+    seen.deles.lock().unwrap().push(path.to_string());
+    match super::proftpd::refused(seen, path) {
+        Some(answer) => answer,
+        None if seen.delete(path, false) => "250 deleted",
+        None => "550 not deleted",
+    }
 }
 
 /// CWD `path`: the folder of a LIST with no path (`cwd`), if it is one.
