@@ -118,15 +118,33 @@ pub(crate) fn refused(paths: &[String], from: &str, to: &str, dir: &str, copy: b
         || (same && !copy && paths.iter().all(|p| source::parent(p) == dir))
 }
 
-/// Near the top or bottom edge of `ui` the area scrolls, to reach what is out of sight.
+/// Near the top or bottom edge of `ui` the area scrolls, to reach what is out of sight. `ui` is the
+/// inside of a scroll area with all its content already laid out (`edge_step`).
 pub(crate) fn edge_scroll(ui: &Ui, at: Pos2) {
-    let edge = 24.0;
-    let clip = ui.clip_rect();
-    let dy = if at.y < clip.min.y + edge { 12.0 } else if at.y > clip.max.y - edge { -12.0 } else { 0.0 };
+    let dy = edge_step(ui.clip_rect().y_range(), ui.min_rect().y_range(), at.y);
     if dy != 0.0 {
         ui.scroll_with_delta(vec2(0.0, dy));
     }
     ui.ctx().request_repaint();
+}
+
+/// How far an area scrolls in a frame, the pointer at `at` near its top or bottom edge (`seen`:
+/// the part in sight; `content`: all of it): 12 points towards that edge while there is more
+/// beyond it, never past it. An area with all in sight stays still: asked to scroll anyway (the
+/// Network block of one share), egui moved it past its end and back at every frame, its fade at
+/// the edge pulsing over the row under the pointer (DRLMP).
+pub(crate) fn edge_step(seen: egui::Rangef, content: egui::Rangef, at: f32) -> f32 {
+    const EDGE: f32 = 24.0;
+    const STEP: f32 = 12.0;
+    // Less than half a point beyond: the rounding of the layout, nothing to reach.
+    let (above, below) = ((seen.min - content.min).max(0.0), (content.max - seen.max).max(0.0));
+    if at < seen.min + EDGE && above >= 0.5 {
+        above.min(STEP)
+    } else if at > seen.max - EDGE && below >= 0.5 {
+        -below.min(STEP)
+    } else {
+        0.0
+    }
 }
 
 /// Why nothing can be dropped now (Fluent id): an undo of files under way (its box at the
@@ -208,7 +226,8 @@ impl App {
         }
     }
 
-    /// During a drag, the area of `ui` scrolls near its top and bottom edges.
+    /// During a drag, the area of `ui` scrolls near its top and bottom edges. Called once its
+    /// rows are laid out (`edge_step`).
     pub(crate) fn drag_scroll(&self, ui: &Ui) {
         if self.drag.now.is_some()
             && let Some(at) = ui.ctx().pointer_interact_pos()
@@ -383,7 +402,7 @@ impl App {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{To, busy_id, copies, refused};
+    use super::{To, busy_id, copies, edge_step, refused};
     use crate::transfer;
     use crate::audit_family_1::{Harness, folder, own_folder};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Sense, vec2};
@@ -591,6 +610,28 @@ pub(crate) mod tests {
         for ftl in [include_str!("../locales/en.ftl"), include_str!("../locales/it.ftl")] {
             assert!(ftl.lines().any(|l| l.starts_with("drag-busy-undo = ")), "the text of the undo in both languages");
         }
+    }
+
+    /// DRLMP: near an edge during a drag, an area scrolls towards it only while there is more
+    /// beyond it, at most 12 points, never past it; with all in sight it stays still, also one row
+    /// high, the pointer near both edges at once. Made-up points, an area from 100 to 300.
+    #[test]
+    fn drlmp_scrolls_only_towards_what_is_out_of_sight() {
+        use eframe::egui::Rangef;
+        let seen = Rangef::new(100.0, 300.0);
+        assert_eq!(edge_step(seen, Rangef::new(100.0, 250.0), 110.0), 0.0, "all in sight, at the top");
+        assert_eq!(edge_step(seen, Rangef::new(100.0, 250.0), 290.0), 0.0, "all in sight, at the bottom");
+        assert_eq!(edge_step(seen, Rangef::new(40.0, 600.0), 110.0), 12.0, "more above");
+        assert_eq!(edge_step(seen, Rangef::new(40.0, 600.0), 290.0), -12.0, "more below");
+        assert_eq!(edge_step(seen, Rangef::new(40.0, 600.0), 200.0), 0.0, "away from the edges");
+        assert_eq!(edge_step(seen, Rangef::new(95.0, 600.0), 110.0), 5.0, "5 points above: no further");
+        assert_eq!(edge_step(seen, Rangef::new(100.0, 303.0), 290.0), -3.0, "3 points below: no further");
+        assert_eq!(edge_step(seen, Rangef::new(99.8, 300.3), 110.0), 0.0, "the rounding of the layout");
+        // One row high, the pointer near both edges: only where there is more.
+        let row = Rangef::new(100.0, 120.0);
+        assert_eq!(edge_step(row, Rangef::new(100.0, 120.0), 110.0), 0.0);
+        assert_eq!(edge_step(row, Rangef::new(100.0, 180.0), 110.0), -12.0);
+        assert_eq!(edge_step(row, Rangef::new(60.0, 120.0), 110.0), 12.0);
     }
 
     /// #362: no drop into a trash, onto a phone's storages, into a folder dragged or inside it,

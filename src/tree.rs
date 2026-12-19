@@ -400,7 +400,6 @@ impl App {
             if let Some(at) = self.tree_scroll.next.take() {
                 ui.scroll_to_rect(Rect::from_min_size(origin + at, egui::Vec2::splat(1.0)), Some(egui::Align::Min));
             }
-            self.drag_scroll(ui);
             // Tree of the open source; the other internal drives open with a click.
             if !internal.iter().any(|d| d.path == base) {
                 let icon = if base.starts_with("mtp://") { Icon::Phone } else { Icon::Folder };
@@ -414,6 +413,8 @@ impl App {
                     self.open_source(&ctx, &d.path);
                 }
             }
+            // After the rows: how far the tree goes is known (`drag::edge_step`).
+            self.drag_scroll(ui);
             origin
         });
         self.tree_scroll_to_open(ui.ctx(), &out);
