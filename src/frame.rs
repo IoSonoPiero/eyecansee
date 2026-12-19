@@ -214,7 +214,17 @@ impl App {
         let status = egui::Panel::bottom("status").frame(bar).show(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let button = self.keys_button(ui);
-                bar_act = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.status_bar(ui)).inner;
+                bar_act = ui
+                    .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        // In a narrow window the texts stop before Keys, the one that does not fit
+                        // cut with "…", whole under the mouse (382WN, Piero 19/12).
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        let mut clip = ui.clip_rect();
+                        clip.max.x = clip.max.x.min(ui.max_rect().max.x);
+                        ui.set_clip_rect(clip);
+                        self.status_bar(ui)
+                    })
+                    .inner;
                 button
             })
             .inner
@@ -388,6 +398,44 @@ mod tests {
         }
         let past = past_the_edge(h);
         assert!(past.is_empty(), "{what}: past the right edge of a window {LEAST_WINDOW:?} wide: {past:?}");
+    }
+
+    /// 382WN (P66 of 8/12): in a narrow window a long sentence in the status bar of the grid ran
+    /// over Keys, the counts and the name of the file after it. Now the texts stop before Keys,
+    /// the one that does not fit cut with "…" (Piero, 19/12); the sentence is there, its start
+    /// in sight.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_status_bar_stops_before_keys() {
+        if own_folder("frame::tests::the_status_bar_stops_before_keys") {
+            return;
+        }
+        let dir = folder("status-narrow", &["a-photo-with-a-rather-long-name.png", "b.png"]);
+        let mut h = Harness::new(&dir);
+        h.size = egui::vec2(940.0, 700.0);
+        (h.app.cursor, h.app.selected) = (true, 0);
+        let note = crate::save_dialogs::plain(&h.app.i18n.t("drag-out-local"));
+        h.app.status.status_note = Some(note.clone());
+        h.keep_painted = true;
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let keys_text = h.app.i18n.t("keys-button");
+        let keys = h.painted.iter().filter(|(t, _)| *t == keys_text).map(|(_, r)| *r).max_by(|a, b| a.top().total_cmp(&b.top())).expect("Keys not painted");
+        let seen = |(t, r): &(String, egui::Rect), c: &egui::Rect| (t.clone(), r.intersect(*c));
+        let over: Vec<(String, egui::Rect)> = h.painted.iter().zip(&h.painted_clip).map(|(p, c)| seen(p, c)).filter(|(t, r)| *t != keys_text && r.is_positive() && (r.center().y - keys.center().y).abs() < 10.0 && r.intersects(keys)).collect();
+        assert!(over.is_empty(), "drawn over Keys ({keys:?}): {over:?}");
+        let start: String = note.chars().take(12).collect();
+        assert!(h.painted.iter().zip(&h.painted_clip).any(|((t, r), c)| t.trim_start().starts_with(&start) && c.expand(0.5).contains_rect(*r)), "the sentence not in the bar");
+        // The name of the file, cut, read whole under the mouse.
+        let name = "a-photo-with-a-rather-long-name.png";
+        let in_bar = |r: &egui::Rect| (r.center().y - keys.center().y).abs() < 10.0;
+        let cut = h.painted.iter().zip(&h.painted_clip).map(|(p, c)| seen(p, c)).find(|(t, r)| t.starts_with("a-photo") && in_bar(r) && r.is_positive()).map(|(_, r)| r).expect("the name of the file not in the bar");
+        h.frame(vec![egui::Event::PointerMoved(cut.center())]);
+        for _ in 0..60 {
+            h.frame(Vec::new());
+        }
+        assert!(h.painted.iter().zip(&h.painted_clip).any(|((t, r), c)| t == name && !in_bar(r) && c.expand(0.5).contains_rect(*r)), "the whole name not shown under the mouse");
     }
 
     /// An MKV of more than 10 hours with chapters, made with ffmpeg in `dir`.
