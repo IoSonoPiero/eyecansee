@@ -1,0 +1,285 @@
+//! The audio and subtitle tracks of a video converted, without the interface (#442, CST): every
+//! audio track goes into the new file, and every subtitle track the container can hold: copied
+//! when it holds it as it is, else turned into the container's own text subtitles. Subtitles made
+//! of pictures (DVD, Blu-ray) go only where they fit as they are (MKV); AVI and GIF hold none.
+//! The language of each track stays also without the metadata. What `ffmpeg -i` says of the file
+//! decides (`Tracks::read`).
+
+use std::path::Path;
+
+/// A track of a video: its codec and its language, as `ffmpeg -i` names them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Track {
+    pub codec: String,
+    /// "ita", "eng"…; `None` when the file does not say ("und").
+    pub language: Option<String>,
+}
+
+/// The tracks of a video, in their order; a cover picture ("attached pic") is not the video.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tracks {
+    pub video: Vec<Track>,
+    pub audio: Vec<Track>,
+    pub subtitles: Vec<Track>,
+}
+
+impl Tracks {
+    /// The tracks in what `ffmpeg -i` writes ("Stream #0:1[0x2](ita): Audio: aac (LC) …").
+    pub fn of(text: &str) -> Tracks {
+        Tracks { video: tracks(text, "Video"), audio: tracks(text, "Audio"), subtitles: tracks(text, "Subtitle") }
+    }
+
+    /// Those of the local file `input`; none when FFmpeg cannot read it, and then the subtitles
+    /// are left out as before.
+    pub fn read(program: &Path, input: &Path) -> Tracks {
+        let Ok(out) = crate::ffmpeg::describe(program, input).output() else { return Tracks::default() };
+        Tracks::of(&String::from_utf8_lossy(&out.stderr))
+    }
+
+    /// The audio codecs, for `video_copy::holds`.
+    pub fn audio_codecs(&self) -> Vec<&str> {
+        self.audio.iter().map(|t| t.codec.as_str()).collect()
+    }
+}
+
+fn tracks(text: &str, kind: &str) -> Vec<Track> {
+    let tag = format!(": {kind}: ");
+    text.lines()
+        .filter(|l| l.trim_start().starts_with("Stream #0:") && !l.contains("(attached pic)"))
+        .filter_map(|l| l.split_once(tag.as_str()))
+        .map(|(head, rest)| Track { codec: rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or_default().to_string(), language: language(head) })
+        .collect()
+}
+
+/// The language at the end of "Stream #0:1[0x2](ita)": letters, digits and dashes only, as it
+/// goes back to FFmpeg in `-metadata`.
+fn language(head: &str) -> Option<String> {
+    let (_, l) = head.strip_suffix(')')?.rsplit_once('(')?;
+    let fine = !l.is_empty() && l.len() <= 16 && l != "und" && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    fine.then(|| l.to_string())
+}
+
+/// Subtitles written as text: FFmpeg turns each of them into another text format.
+const TEXT: &[&str] = &["subrip", "ass", "ssa", "webvtt", "mov_text", "text"];
+
+/// How a subtitle track of `codec` goes into a file of `muxer`: copied ("copy"), turned into the
+/// container's own text subtitles, or left out (`None`). Tried with FFmpeg 9.0 (19/12): a
+/// `mov_text` copied into Matroska fails ("Subtitle codec mov_text is not supported"), an AVI
+/// takes none ("Nothing was written into output file").
+pub fn subtitle_codec(muxer: &str, codec: &str) -> Option<&'static str> {
+    let (holds, text): (&[&str], Option<&'static str>) = match muxer {
+        "mp4" | "mov" => (&["mov_text"], Some("mov_text")),
+        "matroska" => (&["subrip", "ass", "ssa", "webvtt", "text", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"], Some("srt")),
+        "webm" => (&["webvtt"], Some("webvtt")),
+        _ => (&[], None),
+    };
+    if holds.contains(&codec) { Some("copy") } else { text.filter(|_| TEXT.contains(&codec)) }
+}
+
+/// The subtitles of `tracks` that go into a file of `muxer`: their number among the original's
+/// subtitles and how (`subtitle_codec`).
+fn kept(muxer: &str, tracks: &Tracks) -> Vec<(usize, &'static str)> {
+    tracks.subtitles.iter().enumerate().filter_map(|(i, t)| subtitle_codec(muxer, &t.codec).map(|k| (i, k))).collect()
+}
+
+/// `-map` of the subtitles of `tracks` that go into a file of `muxer`, after the audio's.
+pub fn subtitle_maps(muxer: &str, tracks: &Tracks) -> Vec<String> {
+    kept(muxer, tracks).into_iter().flat_map(|(i, _)| ["-map".to_string(), format!("0:s:{i}")]).collect()
+}
+
+/// Their codecs (`-c:s:N`), or `-sn` when none goes.
+pub fn subtitle_codecs(muxer: &str, tracks: &Tracks) -> Vec<String> {
+    let kept = kept(muxer, tracks);
+    if kept.is_empty() {
+        return vec!["-sn".into()];
+    }
+    kept.into_iter().enumerate().flat_map(|(j, (_, k))| [format!("-c:s:{j}"), k.to_string()]).collect()
+}
+
+/// The language of every track that goes into the new file, written again: without the
+/// metadata (`-map_metadata -1`) FFmpeg leaves it out too, and two audio tracks could no longer
+/// be told apart (Piero, 19/12). `audio`: whether the sound goes.
+pub fn languages(muxer: &str, tracks: &Tracks, audio: bool) -> Vec<String> {
+    let mut a = Vec::new();
+    let mut tag = |what: String, l: &Option<String>| {
+        if let Some(l) = l {
+            a.extend([what, format!("language={l}")]);
+        }
+    };
+    if audio {
+        for (j, t) in tracks.audio.iter().enumerate() {
+            tag(format!("-metadata:s:a:{j}"), &t.language);
+        }
+    }
+    for (j, (i, _)) in kept(muxer, tracks).into_iter().enumerate() {
+        tag(format!("-metadata:s:s:{j}"), &tracks.subtitles[i].language);
+    }
+    a
+}
+
+/// Whether some subtitles of the original cannot go into a file of `muxer`: the summary names
+/// the video.
+pub fn left_out(muxer: &str, tracks: &Tracks) -> bool {
+    kept(muxer, tracks).len() < tracks.subtitles.len()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::ffmpeg::{CONTAINERS, Quality, Video, run};
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
+
+    fn t(codec: &str) -> Track {
+        Track { codec: codec.into(), language: None }
+    }
+
+    #[test]
+    fn tracks_read() {
+        let text = "Input #0, matroska,webm, from 'two.mkv':\n  Stream #0:0: Video: h264 (High), yuv420p\n  Stream #0:1(ita): Audio: aac (LC), 44100 Hz (default)\n  Stream #0:2[0x3](eng): Audio: opus, 48000 Hz\n  Stream #0:3: Subtitle: subrip (srt) (default)\n  Stream #0:4(und): Subtitle: ass (ssa)\n  Stream #0:5[0x6](fr-CA): Subtitle: mov_text (tx3g / 0x67337874)\n  Stream #0:6: Video: mjpeg, yuvj420p (attached pic)\n";
+        let tr = Tracks::of(text);
+        let l = |s: &str| Some(s.to_string());
+        assert_eq!(tr.video, [t("h264")]);
+        assert_eq!(tr.audio, [Track { codec: "aac".into(), language: l("ita") }, Track { codec: "opus".into(), language: l("eng") }]);
+        assert_eq!(tr.subtitles, [t("subrip"), t("ass"), Track { codec: "mov_text".into(), language: l("fr-CA") }]);
+        // Only letters, digits and dashes go back to FFmpeg.
+        assert_eq!(language("Stream #0:1(a=b)"), None);
+        assert_eq!(language("Stream #0:1"), None);
+    }
+
+    #[test]
+    fn subtitles_by_container() {
+        assert_eq!(subtitle_codec("mp4", "subrip"), Some("mov_text"));
+        assert_eq!(subtitle_codec("mov", "mov_text"), Some("copy"));
+        assert_eq!(subtitle_codec("mp4", "hdmv_pgs_subtitle"), None);
+        assert_eq!(subtitle_codec("matroska", "mov_text"), Some("srt"));
+        assert_eq!(subtitle_codec("matroska", "ass"), Some("copy"));
+        assert_eq!(subtitle_codec("matroska", "dvd_subtitle"), Some("copy"));
+        assert_eq!(subtitle_codec("webm", "ass"), Some("webvtt"));
+        assert_eq!(subtitle_codec("webm", "dvd_subtitle"), None);
+        assert_eq!(subtitle_codec("avi", "subrip"), None);
+        assert_eq!(subtitle_codec("gif", "subrip"), None);
+        let tr = Tracks { subtitles: vec![t("hdmv_pgs_subtitle"), t("subrip")], ..Default::default() };
+        assert_eq!(subtitle_maps("mp4", &tr), ["-map", "0:s:1"]);
+        assert_eq!(subtitle_codecs("mp4", &tr), ["-c:s:0", "mov_text"]);
+        assert!(left_out("mp4", &tr) && !left_out("matroska", &tr));
+        assert_eq!(subtitle_codecs("matroska", &tr), ["-c:s:0", "copy", "-c:s:1", "copy"]);
+        let tr = Tracks { subtitles: vec![t("mov_text"), t("ass")], ..Default::default() };
+        assert_eq!(subtitle_codecs("matroska", &tr), ["-c:s:0", "srt", "-c:s:1", "copy"]);
+        assert_eq!((subtitle_maps("avi", &tr), subtitle_codecs("avi", &tr)), (vec![], vec!["-sn".to_string()]));
+        assert!(!left_out("avi", &Tracks::default()));
+    }
+
+    #[test]
+    fn languages_kept() {
+        let it = Some("ita".to_string());
+        let tr = Tracks { audio: vec![t("aac"), Track { codec: "aac".into(), language: it.clone() }], subtitles: vec![Track { codec: "hdmv_pgs_subtitle".into(), language: Some("eng".into()) }, Track { codec: "subrip".into(), language: it }], ..Default::default() };
+        // The picture subtitles do not go into MP4: the text ones are the first there.
+        assert_eq!(languages("mp4", &tr, true).join(" "), "-metadata:s:a:1 language=ita -metadata:s:s:0 language=ita");
+        assert_eq!(languages("matroska", &tr, false).join(" "), "-metadata:s:s:0 language=eng -metadata:s:s:1 language=ita");
+    }
+
+    /// A one-second clip made by FFmpeg as `dir/name` (`.mkv` or `.mp4`): the `video` encoder, two
+    /// audio tracks in `audio`, the second one in English, and two subtitle tracks, SubRip and ASS
+    /// (both as `mov_text` in MP4), with made-up lines. No `-shortest`: with subtitles FFmpeg 9.0
+    /// waited for ever (19/12).
+    pub(crate) fn clip(program: &Path, dir: &Path, name: &str, (video, audio): (&str, &str)) -> PathBuf {
+        let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Sans,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:00.80,Default,,0,0,0,,Made-up line two\n";
+        std::fs::write(dir.join("fake.srt"), "1\n00:00:00,000 --> 00:00:00,800\nMade-up line one\n").unwrap();
+        std::fs::write(dir.join("fake.ass"), ass).unwrap();
+        let file = dir.join(name);
+        let subtitles: &[&str] = if name.ends_with(".mp4") { &["-c:s", "mov_text"] } else { &["-c:s:0", "srt", "-c:s:1", "ass"] };
+        let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-f", "lavfi", "-i", "sine=frequency=880:duration=1"].map(String::from).to_vec();
+        for f in ["fake.srt", "fake.ass"] {
+            a.extend(["-i".into(), dir.join(f).to_string_lossy().into()]);
+        }
+        a.extend(["-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "4:s", "-c:v", video, "-pix_fmt", "yuv420p", "-c:a", audio].map(String::from));
+        a.extend(subtitles.iter().map(|s| s.to_string()));
+        a.extend(["-metadata:s:a:1".into(), "language=eng".into(), file.to_string_lossy().into()]);
+        run(program, &a, |_| {}, &AtomicBool::new(false)).unwrap();
+        file
+    }
+
+    /// `input` (a `clip`) made by `args` with `v` into `out`: every audio track and, where the
+    /// container holds them, the two subtitles, the second audio track still in English; what
+    /// went wrong otherwise. `audio_encoders`: those of this FFmpeg.
+    pub(crate) fn converted(program: &Path, (input, out): (&Path, &Path), v: &Video, on_card: bool, audio_encoders: &[String]) -> Result<(), String> {
+        let tracks = Tracks::read(program, input);
+        let c = &CONTAINERS[v.container];
+        let a = crate::ffmpeg::args(v, crate::batch::Size::Same, false, crate::transform::Turn::default(), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), audio_encoders, (&[], &tracks));
+        let r = run(program, &a, |_| {}, &AtomicBool::new(false));
+        let got = Tracks::read(program, out);
+        let _ = std::fs::remove_file(out);
+        r.map_err(|e| e.lines().rev().find(|l| !l.starts_with("frame=") && !l.starts_with("Conversion failed")).unwrap_or_default().to_string())?;
+        let sound = v.audio && (v.encoder == "copy" || c.audio.iter().any(|e| audio_encoders.iter().any(|a| a == e)));
+        let want = (if sound { 2 } else { 0 }, if matches!(c.muxer, "avi" | "gif") { 0 } else { 2 });
+        // AVI keeps no language.
+        let english = got.audio.get(1).and_then(|t| t.language.as_deref()).filter(|_| c.muxer != "avi");
+        if (got.audio.len(), got.subtitles.len()) != want || (sound && c.muxer != "avi" && english != Some("eng")) {
+            return Err(format!("audio and subtitle tracks {:?} (second audio in {english:?}), not {want:?}", (got.audio.len(), got.subtitles.len())));
+        }
+        Ok(())
+    }
+
+    /// #442: Convert kept only the first audio track and no subtitle, also with "Same as the
+    /// original". Each case with and without the metadata: the language stays either way.
+    #[test]
+    fn every_track_goes() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac", "ac3", "mov_text", "srt", "ass"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-every-track-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg = PathBuf::from("ffmpeg");
+        let (mkv, mp4) = (clip(&ffmpeg, &dir, "tracks.mkv", ("mpeg4", "aac")), clip(&ffmpeg, &dir, "tracks.mp4", ("mpeg4", "aac")));
+        let named = |n: &str| CONTAINERS.iter().position(|c| c.name == n).unwrap();
+        let encoders = ["aac".to_string(), "ac3".to_string()];
+        let mut failed = Vec::new();
+        for (input, container, encoder) in [(&mkv, "MP4", "mpeg4"), (&mkv, "MKV", "mpeg4"), (&mkv, "AVI", "mpeg4"), (&mp4, "MKV", "copy"), (&mp4, "MOV", "copy"), (&mkv, "MKV", "copy")] {
+            for meta in [true, false] {
+                let v = Video { container: named(container), encoder, quality: Quality::Small, audio: true, meta };
+                let out = dir.join(format!("out.{}", CONTAINERS[v.container].ext));
+                if let Err(e) = converted(&ffmpeg, (input, &out), &v, false, &encoders) {
+                    failed.push(format!("{} into {container} ({encoder}, meta {meta}): {e}", input.display()));
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// For `ffmpeg_matrix_live`: the clips with two audio tracks and two subtitles converted into
+    /// every container, with every encoder that works here, at one quality, without the
+    /// metadata; then copied ("Same as the original") into every container that takes a copy,
+    /// through the one `video_copy::for_file` picks.
+    pub(crate) fn matrix(p: &crate::ffmpeg::Probe, dir: &Path, runs: &mut usize, failed: &mut Vec<String>) {
+        let h264 = ["libx264", "libopenh264"].into_iter().find(|e| p.video.contains(e)).unwrap_or("mpeg4");
+        let inputs = [clip(&p.program, dir, "tracks.mkv", (h264, "aac")), clip(&p.program, dir, "tracks.mp4", (h264, "aac"))];
+        let input = &inputs[0];
+        for (container, c) in CONTAINERS.iter().enumerate() {
+            for encoder in c.codecs.iter().flat_map(|&codec| p.of(codec)).filter(|e| *e != "copy") {
+                for on_card in [false, true].into_iter().filter(|&card| !card || p.card.contains(&encoder)) {
+                    let v = Video { container, encoder, quality: Quality::Medium, audio: true, meta: false };
+                    *runs += 1;
+                    if let Err(e) = converted(&p.program, (input, &dir.join(format!("tracks-out.{}", c.ext))), &v, on_card, &p.audio) {
+                        failed.push(format!("tracks into {} {encoder} card={on_card}: {e}", c.name));
+                    }
+                }
+            }
+        }
+        for input in &inputs {
+            let name = input.file_name().unwrap().to_string_lossy().to_string();
+            let tracks = Tracks::read(&p.program, input);
+            for (chosen, c) in CONTAINERS.iter().enumerate().filter(|(_, c)| c.codecs.contains(&crate::ffmpeg::Codec::Copy)) {
+                let container = crate::video_copy::for_file(chosen, &name, &tracks);
+                let v = Video { container, encoder: "copy", quality: Quality::Medium, audio: true, meta: false };
+                *runs += 1;
+                match converted(&p.program, (input, &dir.join(format!("tracks-copy.{}", CONTAINERS[container].ext))), &v, false, &p.audio) {
+                    Ok(()) => println!("copy {name} into {} (as {}) with every track: ok", c.name, CONTAINERS[container].name),
+                    Err(e) => failed.push(format!("copy {name} into {} (as {}) with every track: {e}", c.name, CONTAINERS[container].name)),
+                }
+            }
+        }
+    }
+}

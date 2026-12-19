@@ -9,9 +9,8 @@
 //! checked by its streams (`for_file`): one the chosen container cannot hold is copied as MKV,
 //! never a combination that fails.
 
-use std::path::Path;
-
 use crate::ffmpeg::CONTAINERS;
+use crate::ffmpeg_tracks::Tracks;
 
 fn index(muxer: &str) -> usize {
     CONTAINERS.iter().position(|c| c.muxer == muxer).expect("a container of CONTAINERS")
@@ -69,10 +68,10 @@ pub fn default<'a>(names: impl IntoIterator<Item = &'a str>) -> usize {
     }
 }
 
-/// Whether FFmpeg copies a `video` and an `audio` stream (codecs as `ffmpeg -i` names them) of a
-/// file in `source` into `container`. Only codecs tried (FFmpeg 8.1, 2026-11-14) and accepted
+/// Whether FFmpeg copies a `video` stream and every `audio` stream (codecs as `ffmpeg -i` names
+/// them; all of them go, #442) of a file in `source` into `container`. Only codecs tried (FFmpeg 8.1, 2026-11-14) and accepted
 /// without `-strict` by older FFmpegs: Opus, FLAC and Vorbis in MP4 were experimental there.
-pub fn holds(container: usize, source: Option<usize>, video: Option<&str>, audio: Option<&str>) -> bool {
+pub fn holds(container: usize, source: Option<usize>, video: Option<&str>, audio: &[&str]) -> bool {
     const AVI_AUDIO: &[&str] = &["mp3", "mp2", "ac3", "pcm_s16le", "pcm_s24le", "pcm_u8"];
     let (videos, audios): (&[&str], &[&str]) = match CONTAINERS[container].muxer {
         "matroska" => return true,
@@ -84,11 +83,11 @@ pub fn holds(container: usize, source: Option<usize>, video: Option<&str>, audio
         "avi" => (&["mpeg4", "mjpeg", "mpeg2video"], AVI_AUDIO),
         _ => return false,
     };
-    video.is_none_or(|c| videos.contains(&c)) && audio.is_none_or(|c| audios.contains(&c))
+    video.is_none_or(|c| videos.contains(&c)) && audio.iter().all(|c| audios.contains(c))
 }
 
 /// `chosen` when it holds the streams, else MKV.
-pub fn choose(chosen: usize, source: Option<usize>, video: Option<&str>, audio: Option<&str>) -> usize {
+pub fn choose(chosen: usize, source: Option<usize>, video: Option<&str>, audio: &[&str]) -> usize {
     if holds(chosen, source, video, audio) { chosen } else { mkv() }
 }
 
@@ -104,14 +103,11 @@ pub fn codecs(text: &str, kind: &str) -> Vec<String> {
         .collect()
 }
 
-/// The container the copy of the local `input` (named `name`) goes in, `chosen` in the window:
-/// its streams read by `ffmpeg -i`, which ends with an error after listing them. MKV when they
-/// cannot be read.
-pub fn for_file(chosen: usize, name: &str, program: &Path, input: &Path) -> usize {
-    let Ok(out) = crate::ffmpeg::describe(program, input).output() else { return mkv() };
-    let text = String::from_utf8_lossy(&out.stderr);
-    let (video, audio) = (codecs(&text, "Video"), codecs(&text, "Audio"));
-    let c = choose(chosen, of_name(name), video.first().map(String::as_str), audio.first().map(String::as_str));
+/// The container the copy of a video named `name` goes in, `chosen` in the window: by its
+/// `tracks` (`ffmpeg_tracks::Tracks::read`).
+pub fn for_file(chosen: usize, name: &str, tracks: &Tracks) -> usize {
+    let (video, audio) = (tracks.video.first().map(|t| t.codec.as_str()), tracks.audio_codecs());
+    let c = choose(chosen, of_name(name), video, &audio);
     log!("copy of {name}: video {video:?}, audio {audio:?}: {}", CONTAINERS[c].name);
     c
 }
@@ -153,28 +149,31 @@ mod tests {
     fn each_file_goes_where_its_streams_fit() {
         let (mp4, mkv, webm, mov, avi) = (named("MP4"), named("MKV"), named("WebM"), named("MOV"), named("AVI"));
         // webm → WebM; VP8 and Vorbis are no MP4 (the bug), VP9 and Opus neither by this list.
-        assert_eq!(choose(webm, Some(webm), Some("vp8"), Some("vorbis")), webm);
-        assert_eq!(choose(mp4, Some(webm), Some("vp8"), Some("vorbis")), mkv);
-        assert_eq!(choose(mp4, Some(webm), Some("vp9"), Some("opus")), mkv);
-        assert_eq!(choose(webm, Some(webm), Some("av1"), None), webm);
+        assert_eq!(choose(webm, Some(webm), Some("vp8"), &["vorbis"]), webm);
+        assert_eq!(choose(mp4, Some(webm), Some("vp8"), &["vorbis"]), mkv);
+        assert_eq!(choose(mp4, Some(webm), Some("vp9"), &["opus"]), mkv);
+        assert_eq!(choose(webm, Some(webm), Some("av1"), &[]), webm);
         // mp4 H.264 → MP4, MOV; not WebM.
-        assert_eq!(choose(mp4, Some(mp4), Some("h264"), Some("aac")), mp4);
-        assert_eq!(choose(mov, Some(mp4), Some("hevc"), Some("aac")), mov);
-        assert_eq!(choose(webm, Some(mp4), Some("h264"), Some("aac")), mkv);
+        assert_eq!(choose(mp4, Some(mp4), Some("h264"), &["aac"]), mp4);
+        assert_eq!(choose(mov, Some(mp4), Some("hevc"), &["aac"]), mov);
+        assert_eq!(choose(webm, Some(mp4), Some("h264"), &["aac"]), mkv);
         // mkv → MKV, whatever it holds.
-        assert_eq!(choose(mkv, Some(mkv), Some("vp8"), Some("flac")), mkv);
+        assert_eq!(choose(mkv, Some(mkv), Some("vp8"), &["flac"]), mkv);
         // Mixed selection copied as MKV: both stay MKV.
-        assert_eq!(choose(mkv, Some(mp4), Some("h264"), Some("aac")), mkv);
-        assert_eq!(choose(mkv, Some(webm), Some("vp8"), Some("vorbis")), mkv);
+        assert_eq!(choose(mkv, Some(mp4), Some("h264"), &["aac"]), mkv);
+        assert_eq!(choose(mkv, Some(webm), Some("vp8"), &["vorbis"]), mkv);
         // mov: ProRes and PCM stay MOV; MP4 does not take ProRes.
-        assert_eq!(choose(mov, Some(mov), Some("prores"), Some("pcm_s16le")), mov);
-        assert_eq!(choose(mp4, Some(mov), Some("prores"), Some("pcm_s16le")), mkv);
+        assert_eq!(choose(mov, Some(mov), Some("prores"), &["pcm_s16le"]), mov);
+        assert_eq!(choose(mp4, Some(mov), Some("prores"), &["pcm_s16le"]), mkv);
         // avi: MPEG-4 and MP3 stay AVI; H.264 only from an AVI.
-        assert_eq!(choose(avi, Some(avi), Some("mpeg4"), Some("mp3")), avi);
-        assert_eq!(choose(avi, Some(avi), Some("h264"), Some("mp3")), avi);
-        assert_eq!(choose(avi, Some(mp4), Some("h264"), Some("aac")), mkv);
+        assert_eq!(choose(avi, Some(avi), Some("mpeg4"), &["mp3"]), avi);
+        assert_eq!(choose(avi, Some(avi), Some("h264"), &["mp3"]), avi);
+        assert_eq!(choose(avi, Some(mp4), Some("h264"), &["aac"]), mkv);
         // Unknown codecs: MKV.
-        assert_eq!(choose(mp4, None, Some("wmv3"), Some("wmav2")), mkv);
+        assert_eq!(choose(mp4, None, Some("wmv3"), &["wmav2"]), mkv);
+        // #442: every audio track goes, so each one must fit: a second track in Opus is no MP4.
+        assert_eq!(choose(mp4, Some(mkv), Some("h264"), &["aac", "opus"]), mkv);
+        assert_eq!(choose(mov, Some(mp4), Some("h264"), &["aac", "ac3"]), mov);
     }
 
     #[test]

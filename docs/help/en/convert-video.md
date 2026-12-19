@@ -25,7 +25,7 @@ Videos are converted by FFmpeg.
 - **Encoder**: first those of the graphics card, in green (NVIDIA, Intel Quick Sync, AMD, VA-API on Linux), then Windows' own and those of the processor. The graphics card is much faster and leaves the computer free; the processor makes slightly smaller files at the same quality. A line says what the chosen encoder is good for.
 - **Quality**: **High**, **Medium** (the default) or **Small file**.
 - **Keep the audio** and **Keep the metadata (date, place, camera)**, both on by default.
-- The new file gets the video and the first audio track. Subtitles, the other audio tracks and the data tracks written by some cameras are left out, also with **Same as the original**. The original stays as it is.
+- The new file gets the video, every audio track and the subtitles, also with **Same as the original**. AVI and GIF cannot hold subtitles; MP4, MOV and WebM only those written as text, not those made of pictures (as on DVDs and Blu-ray discs), which go only into MKV. If some subtitles are left out, the summary at the end names those videos. The data tracks written by some cameras are left out. The original stays as it is.
 
 With an NVIDIA, Intel Quick Sync or VA-API encoder the graphics card also reads, rotates and resizes the video where it can. If the card cannot read a video, the video is converted again on the processor, automatically.
 

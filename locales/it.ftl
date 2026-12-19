@@ -2561,6 +2561,10 @@ summary-no-preview = { $n ->
     [one] 1 copia salvata senza l'anteprima fatta dalla fotocamera (la sua miniatura sarà un fotogramma del video):
    *[other] { $n } copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video):
 }
+summary-no-subtitles = { $n ->
+    [one] 1 video salvato senza i sottotitoli che il formato scelto non può contenere (in MKV passano):
+   *[other] { $n } video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano):
+}
 summary-open-folder = Apri la cartella
 summary-open-covered = Chiudi prima la pagina aperta sopra le miniature.
 drawing-title = Esporta disegno

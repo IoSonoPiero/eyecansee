@@ -415,14 +415,18 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     // Asked before the download: after it only the extension may change (a copy into MKV).
     p.fits(&ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext))?;
     let input = Input::fetch(op, path, (out, dest), p).await?;
+    let (program, file) = (probe.program.clone(), input.file.clone());
+    let tracks = tokio::task::spawn_blocking(move || crate::ffmpeg_tracks::Tracks::read(&program, &file)).await.unwrap_or_default();
     // Copied as it is: into a container that holds its streams (`video_copy`), MKV otherwise.
     if v.encoder == "copy" {
-        v.container = crate::video_copy::for_file(v.container, &name, &probe.program, &input.file);
+        v.container = crate::video_copy::for_file(v.container, &name, &tracks);
     }
+    let muxer = crate::ffmpeg::CONTAINERS[v.container].muxer;
     let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
-    let r = run_ffmpeg(probe, &v, job, &input, &output, &tags, crate::mp4::copy_preview).await;
+    let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::mp4::copy_preview).await;
+    let no_subtitles = r.is_ok() && crate::ffmpeg_tracks::left_out(muxer, &tracks);
     let phases = input.phases.clone();
     drop(input);
     match r {
@@ -435,6 +439,9 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
                 p.no_preview.lock().unwrap().push(output.name().to_string());
             }
         }
+    }
+    if no_subtitles {
+        p.no_subtitles.lock().unwrap().push(output.name().to_string());
     }
     Ok(output.name().to_string())
 }
@@ -465,7 +472,7 @@ fn keeps_camera_preview(v: &crate::ffmpeg::Video, turn: Turn) -> bool {
 /// does (#216); if that fails, the new file is made again as before, without it. Every other
 /// video is converted as before.
 #[allow(clippy::too_many_arguments)]
-async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: &[(String, String)], put: crate::audio_job::PutPreview) -> Result<CameraPreview, String> {
+async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: (&[(String, String)], &crate::ffmpeg_tracks::Tracks), put: crate::audio_job::PutPreview) -> Result<CameraPreview, String> {
     let preview = keeps_camera_preview(v, job.turn) && {
         let file = input.file.clone();
         tokio::task::spawn_blocking(move || crate::mp4::has_camera_preview(&file)).await.unwrap_or(false)
@@ -515,6 +522,8 @@ pub struct Progress {
     /// Names of the copies without audio saved without the camera's preview, which could not be
     /// written into them (#216).
     pub no_preview: Mutex<Vec<String>>,
+    /// Names of the videos saved without subtitles the container chosen cannot hold (#442).
+    pub no_subtitles: Mutex<Vec<String>>,
     /// Images saved as JPEG without a part of their metadata, too large for it (#217): the id
     /// `META_TOO_LARGE` and the name with what was left out.
     pub left_out_meta: Mutex<Vec<(&'static str, String)>>,
@@ -855,7 +864,7 @@ mod tests {
         let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
             let output = Output::free(op, "out/", new, new).await.unwrap();
-            run_ffmpeg(probe, v, &job, &input, &output, &[], put).await.unwrap()
+            run_ffmpeg(probe, v, &job, &input, &output, (&[], &crate::ffmpeg_tracks::Tracks::default()), put).await.unwrap()
         });
         (preview, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(String::from).collect())
     }
@@ -892,7 +901,7 @@ mod tests {
         for (new, v) in [("d.mp4", mp4.clone()), ("e.mp4", Video { encoder: "copy", ..mp4.clone() }), ("f.mov", Video { container: 3, encoder: "copy", ..mp4.clone() })] {
             let ran = converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
             let (input, file) = (dir.join("phone.mp4"), dir.join("out").join(new));
-            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
             assert_eq!(ran, before, "{new}: not as before");
             let boxes = top_boxes(&file);
             assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{new}: {boxes:?}");
@@ -916,7 +925,7 @@ mod tests {
         for (new, v, turn) in [("a.mp4", no_meta, Turn::default()), ("b.mp4", v, turned)] {
             let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", new), (&v, turn), crate::mp4::copy_preview);
             let (input, file) = (dir.join("cam.mp4"), dir.join("out").join(new));
-            let before = crate::ffmpeg::args(&v, Size::Same, false, turn, false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            let before = crate::ffmpeg::args(&v, Size::Same, false, turn, false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
             assert_eq!((preview, camera_preview_of(&file)), (CameraPreview::None, None), "{new}");
             assert_eq!(ran, before, "{new}: not as before");
         }
@@ -940,7 +949,7 @@ mod tests {
         let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
         let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", "a.mp4"), (&v, Turn::default()), full_disk);
         let (input, file) = (dir.join("cam.mp4"), dir.join("out").join("a.mp4"));
-        let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+        let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
         let (boxes, kept) = (top_boxes(&file), camera_preview_of(&file));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(preview, CameraPreview::Lost);

@@ -96,6 +96,7 @@ mod first_start_ui;
 mod ffmpeg;
 mod ffmpeg_ask;
 mod ffmpeg_files;
+mod ffmpeg_tracks;
 mod file_dialogs;
 mod file_undo;
 mod file_undo_app;

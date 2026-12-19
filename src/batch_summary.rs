@@ -27,6 +27,8 @@ pub(crate) struct Outcome<'a> {
     /// Copies without audio saved without the camera's preview, which could not be written into
     /// them: their names (#216).
     pub(crate) no_preview: &'a [String],
+    /// Videos saved without the subtitles their container cannot hold (#442).
+    pub(crate) no_subtitles: &'a [String],
     /// Files saved as JPEG without a part of their metadata, too large for it (#217), as `failed`.
     pub(crate) left_out_meta: &'a [(&'static str, String)],
     /// Drawings saved with some of their pictures drawn as their frame only, too many to draw:
@@ -175,6 +177,7 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(named(i18n, "summary-frames-group", o.frames_only));
     all.extend(groups(i18n, o.failed, o.preset));
     all.extend(named(i18n, "summary-no-preview", o.no_preview));
+    all.extend(named(i18n, "summary-no-subtitles", o.no_subtitles));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&text, &lists);
     Summary { title: i18n.t(title), text, groups: all, open: (o.saved > 0).then_some(open), copy }
@@ -273,7 +276,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_subtitles: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// One line per outcome with its count, none for a count of zero; the time and the sizes.
@@ -446,6 +449,12 @@ mod tests {
         assert_eq!(one.groups[0].heading, "1 copy saved without the preview made by the camera (its thumbnail will be a frame of the video):");
         let two = summary(&I18n::new("it"), "batch-title", &Outcome { no_preview: &["a.mp4".into(), "b.mp4".into()], ..outcome(&[], 2, 2, 2) }, String::new());
         assert_eq!(two.groups[0].heading, "2 copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video):");
+        // #442: the videos saved without the subtitles their container cannot hold, after them.
+        let s = summary(&I18n::new("en"), "batch-title", &Outcome { no_preview: &["a.mp4".into()], no_subtitles: &["b.avi".into()], ..outcome(&[], 2, 2, 2) }, String::new());
+        assert_eq!(s.groups[1].heading, "1 video saved without the subtitles that the chosen format cannot hold (MKV can hold them):");
+        assert_eq!(s.groups[1].items, [md("b.avi")]);
+        let it = summary(&I18n::new("it"), "batch-title", &Outcome { no_subtitles: &["a.gif".into(), "b.avi".into()], ..outcome(&[], 2, 2, 2) }, String::new());
+        assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano):");
     }
 
     /// Files saved without metadata too large for a JPEG (#217): a line after the files saved,
