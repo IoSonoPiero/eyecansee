@@ -143,3 +143,26 @@ fn it_ends_at_once_where_the_fence_is_forbidden() {
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap()), Some(libc::SIGSYS));
     }
 }
+
+/// Protocol 2 (REC, #396), behind the fence: after `protocol 2` the engine reads no file of its own
+/// (one on the disk not given is `absent`), and draws the bytes it is given under a path that is
+/// not on the disk.
+#[test]
+fn given_files_are_drawn_and_paths_are_not_read() {
+    let pdf = pdf("given");
+    let (mut child, mut out) = start(&mut Command::new(ENGINE));
+    assert_eq!(line(&mut out), HELLO);
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"protocol 2 0\n").unwrap();
+    input.flush().unwrap();
+    assert_eq!(line(&mut out), "protocol 2\n");
+    ask(&mut input, "pages", &pdf);
+    assert_eq!(line(&mut out), "error absent \n", "a path is not read");
+    let nowhere = "/nowhere at all/given.pdf";
+    write!(input, "file {} {}\n{nowhere}{PDF}", PDF.len(), nowhere.len()).unwrap();
+    input.flush().unwrap();
+    assert_eq!(line(&mut out), format!("given {}\n", PDF.len()));
+    child.stdin = Some(input);
+    answers(&mut child, &mut out, Path::new(nowhere));
+    std::fs::remove_file(&pdf).unwrap();
+}

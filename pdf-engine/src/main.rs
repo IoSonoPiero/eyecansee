@@ -4,7 +4,9 @@
 //! file that crashes it does not bring EyeCanSee down: EyeCanSee starts it, keeps it open while it
 //! shows PDFs and starts it again if it ends. It reads requests on its input and answers on its
 //! output (`protocol`); no network, no files written: before it reads a PDF it takes the right to them
-//! away from itself, on Linux both, on Windows the files on disks with permissions (`fence`).
+//! away from itself, on Linux both, on Windows the files on disks with permissions (`fence`). From
+//! protocol 2 EyeCanSee reads the PDFs and gives the engine their bytes: it opens no PDF by itself,
+//! so that on Windows it can be shut where the user's files cannot be read (REC).
 //!
 //! PDFium (`libpdfium.so`, `pdfium.dll`, next to the program) draws the pages; hayro, inside the
 //! program, those PDFium cannot open. A panic is caught and answered as an error; a page that
@@ -67,8 +69,17 @@ fn main() {
         return;
     }
     while let Some(request) = protocol::read_request(&mut input) {
-        *busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
-        let answer = answer(&mut pages, request);
+        let answer = match request {
+            // Not timed: its bytes come as fast as EyeCanSee reads them from its disk.
+            Ok(Request::File { path, len }) => match pages.give(path, len, &mut input) {
+                Some(a) => a,
+                None => return,
+            },
+            request => {
+                *busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+                answer(&mut pages, request)
+            }
+        };
         let sent = say(&out, |o| {
             // Under the output's lock: the watchdog either has spoken already or will not.
             *busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -100,6 +111,9 @@ fn respond(pages: &mut Pages, request: &Request) -> Answer {
         Request::Chars { path, page } => pages.chars(path, *page),
         Request::Text { path, from, to } => pages.text(path, *from, *to),
         Request::Find { path, first, count, options, query } => pages.find(path, *first, *count, *options, query),
+        Request::Protocol(n) => pages.speak(*n),
+        // Answered by `main` (`Pages::give`), which reads its bytes.
+        Request::File { .. } => Answer::Error(Code::Request, "a file without its bytes".into()),
     }
 }
 
@@ -142,6 +156,9 @@ mod tests;
 
 #[cfg(test)]
 mod password_tests;
+
+#[cfg(test)]
+mod given_tests;
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod fence_tests;

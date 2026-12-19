@@ -66,6 +66,11 @@ impl Drop for Dir {
 const RED: [f32; 3] = [1.0, 0.0, 0.0];
 const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
 
+/// One page, for a file that changed.
+pub(crate) fn one_page() -> Vec<u8> {
+    make_pdf(&[Page(100.0, 100.0, 0, RED)])
+}
+
 pub(crate) fn three_pages() -> Vec<u8> {
     make_pdf(&[Page(595.0, 842.0, 0, RED), Page(842.0, 595.0, 0, BLUE), Page(595.0, 842.0, 90, RED)])
 }
@@ -274,49 +279,44 @@ fn room_is_made_before_a_file_is_opened() {
 }
 
 /// R2P.2 (audit 8/12): hayro opened later on a file already open (a page PDFium cannot draw or
-/// measure) holds the file once more: room is made for it too, the oldest file let go, the file
-/// asked kept. A file open with no engine stands in here for one PDFium holds and cannot draw.
+/// measure) read the file again and held it once more; it reads the bytes PDFium reads (REC, #396):
+/// nothing more held, nothing let go. A file open with no engine stands
+/// in here for one PDFium holds and cannot draw.
 #[test]
-fn room_is_made_before_hayro_opens_a_file_later() {
+fn hayro_opened_later_holds_the_file_once() {
     let dir = Dir::new("room-hayro");
     let files: Vec<PathBuf> = (0..3).map(|i| dir.file(&format!("{i}.pdf"), &three_pages())).collect();
     let len = std::fs::metadata(&files[0]).unwrap().len();
     let mut pages = Pages::keeping(2 * len);
-    for f in &files[..2] {
-        assert_eq!(pages.count(f), Answer::Pages(3));
-    }
-    pages.open_without_engine(&files[2]);
-    assert_eq!(size(&pages.render(&files[2], 0, 200, None)), (141, 200));
-    assert_eq!(pages.open_files(), [files[1].as_path(), files[2].as_path()], "the oldest let go first");
-    assert!(pages.held() <= 2 * len, "{} bytes held", pages.held());
-    // The same through the sizes.
-    pages.open_without_engine(&files[0]);
-    assert!(matches!(pages.sizes(&files[0]), Answer::Sizes(s) if s.len() == 3));
-    assert_eq!(pages.open_files(), [files[2].as_path(), files[0].as_path()]);
-    assert!(pages.held() <= 2 * len, "{} bytes held", pages.held());
+    assert_eq!(pages.count(&files[0]), Answer::Pages(3));
+    pages.open_without_engine(&files[1]);
+    assert_eq!(pages.held(), 2 * len);
+    assert_eq!(size(&pages.render(&files[1], 0, 200, None)), (141, 200));
+    assert_eq!(pages.open_files(), [files[0].as_path(), files[1].as_path()], "nothing let go");
+    assert_eq!(pages.held(), 2 * len, "nothing more held");
 }
 
-/// Z8.2 (audit 8/12): a file open that hayro will not open lets the other files go once, when
-/// hayro first tries it, not again at every page asked (nor is it read again each time).
+/// Z8.2 (audit 8/12): a file open that hayro will not open let the other files go at every page
+/// asked, as room was made for hayro's copy; hayro reads the bytes held (REC, #396): nothing is
+/// let go for it, once or again.
 #[test]
-fn a_file_hayro_will_not_open_makes_room_once() {
+fn a_file_hayro_will_not_open_lets_nothing_go() {
     let dir = Dir::new("room-hayro-no");
     let files: Vec<PathBuf> = (0..2).map(|i| dir.file(&format!("{i}.pdf"), &three_pages())).collect();
     let junk = dir.file("junk.pdf", b"this is not a PDF at all");
     let len = std::fs::metadata(&files[0]).unwrap().len();
-    let mut pages = Pages::keeping(2 * len);
+    let mut pages = Pages::keeping(2 * len + std::fs::metadata(&junk).unwrap().len());
     for f in &files {
         assert_eq!(pages.count(f), Answer::Pages(3));
     }
     pages.open_without_engine(&junk);
+    let all = [files[0].as_path(), files[1].as_path(), junk.as_path()];
     assert!(matches!(pages.render(&junk, 0, 200, None), Answer::Error(Code::Open, _)));
-    assert_eq!(pages.open_files(), [files[1].as_path(), junk.as_path()], "room made for hayro's try");
-    assert_eq!(pages.count(&files[0]), Answer::Pages(3));
+    assert_eq!(pages.open_files(), all, "nothing let go for hayro's try");
     assert!(matches!(pages.render(&junk, 1, 200, None), Answer::Error(Code::Open, _)));
-    assert_eq!(pages.open_files(), [files[1].as_path(), files[0].as_path(), junk.as_path()], "tried once already");
     // The same through the sizes.
     assert_eq!(pages.sizes(&junk), Answer::Sizes(Vec::new()));
-    assert_eq!(pages.open_files(), [files[1].as_path(), files[0].as_path(), junk.as_path()]);
+    assert_eq!(pages.open_files(), all);
 }
 
 #[test]
