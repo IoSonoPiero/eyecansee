@@ -42,6 +42,7 @@ Every saved server appears in the panel on the left, in the **Servers** section 
 
 - A server can also be saved from **File > Open address…** with **Save and open**, for example when a server refuses the login and asks for the password: a saved server with the same login gets the new password and keeps the rest (see [Address bar and Open address](address.md)).
 - Without a master password, passwords and passphrases are saved in plain text: the first time you save a server, here or with **Save and open**, EyeCanSee warns you once. See [Saved passwords](passwords.md).
+- If the servers file is there but cannot be read (for example without the permission to read it, or damaged by a change made by hand), the **Servers** section of the panel shows **The servers file cannot be read…**, which opens the server manager, and the window says it in red in place of the list. EyeCanSee writes nothing over it: fix it or move it, then open the window again.
 - The port can be left empty: FTP uses 21, SFTP 22.
 - Spaces before or after a value (for example, pasted along with it) are removed when the server is saved, except in passwords and passphrases, where they can be part of them.
 - From the panel you can copy and paste between servers, the computer, disks and phones as between two folders (see [Copying and moving](copy-move.md)).

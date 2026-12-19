@@ -220,6 +220,16 @@ impl App {
             ui.separator();
             return false;
         }
+        // Their plain file there and unreadable (SVL): one row saying it, which opens the manager.
+        if self.saved_servers.is_empty() && self.servers_unreadable {
+            block_title(ui, &self.i18n.t("servers"));
+            if leaf(ui, Icon::Server, self.i18n.t("srv-unreadable-row")).clicked() {
+                log!("panel: servers file unreadable, server manager");
+                self.open_server_manager(None, |_| {});
+            }
+            ui.separator();
+            return false;
+        }
         if self.saved_servers.is_empty() {
             return false;
         }

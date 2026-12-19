@@ -42,6 +42,7 @@ Ogni server salvato compare nel pannello a sinistra, nella sezione **Server** so
 
 - Un server si salva anche da **File > Apri indirizzo…** con **Salva e apri**, per esempio quando un server rifiuta l'accesso e chiede la password: un server salvato con lo stesso accesso prende la password nuova e tiene il resto (vedi [Barra degli indirizzi e Apri indirizzo](address.md)).
 - Senza password principale, password e passphrase vengono salvate in chiaro: la prima volta che salvi un server, qui o con **Salva e apri**, EyeCanSee ti avvisa una volta. Vedi [Password salvate](passwords.md).
+- Se il file dei server c'è ma non si legge (per esempio senza il permesso di leggerlo, o rovinato da una modifica a mano), la sezione **Server** del pannello mostra **Il file dei server non si legge…**, che apre la gestione server, e la finestra lo dice in rosso al posto dell'elenco. EyeCanSee non scrive niente al suo posto: correggilo o spostalo, poi riapri la finestra.
 - La porta si può lasciare vuota: FTP usa la 21, SFTP la 22.
 - Gli spazi prima o dopo un valore (per esempio incollati insieme al valore) vengono tolti quando salvi il server, tranne in password e passphrase, dove possono farne parte.
 - Dal pannello puoi copiare e incollare tra server, computer, dischi e telefoni come tra due cartelle (vedi [Copiare e spostare](copy-move.md)).

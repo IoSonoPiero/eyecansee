@@ -67,6 +67,11 @@ impl App {
             ui.add_space(4.0);
             self.master_section(ui, &mut f);
             ui.add_space(8.0);
+            // In place of "No saved servers", across the window (SVL).
+            if f.unreadable {
+                crate::error_bar::inline(ui, &self.i18n.t("srv-unreadable-list"));
+                ui.add_space(8.0);
+            }
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| self.server_list(ui, &mut f));
                 ui.add_space(12.0);
@@ -99,12 +104,17 @@ impl App {
         if f.servers != before {
             self.plain_servers_notice();
         }
-        self.saved_servers = f.servers.clone();
+        (self.saved_servers, self.servers_unreadable) = (f.servers.clone(), f.unreadable);
         self.server_manager = (!close).then_some(f);
         if let Some(address) = connect {
             self.server_manager = None;
             self.open_source(ctx, &address);
         }
+    }
+
+    /// The saved servers read again for the panel, with whether their file cannot be read (SVL).
+    pub(crate) fn reload_servers(&mut self) {
+        (self.saved_servers, self.servers_unreadable) = crate::servers::load_said();
     }
 
     /// The servers just saved without a master password, the first time: "Servers saved in plain
@@ -132,7 +142,7 @@ impl App {
     fn server_list(&self, ui: &mut egui::Ui, f: &mut AddressForm) {
         ui.set_width(190.0);
         egui::ScrollArea::vertical().id_salt("srv-list").max_height(300.0).auto_shrink([false, true]).show_follow(ui, |ui| {
-            if f.servers.is_empty() {
+            if f.servers.is_empty() && !f.unreadable {
                 ui.label(egui::RichText::new(self.i18n.t("srv-empty")).weak());
             }
             let mut chosen = f.chosen;
@@ -243,6 +253,38 @@ mod tests {
         h.app.server_manager = Some(f);
         h.frame(Vec::new());
         h
+    }
+
+    /// SVL (14/12): `servers.json` there and not UTF-8 (made-up names, as one saved in another
+    /// encoding by hand): the panel has the Servers section with one row saying it, which opens
+    /// the server manager; there the red bar says it in place of "No saved servers". The file is
+    /// not written over. It showed no Servers section and an empty manager, without a word.
+    #[test]
+    fn an_unreadable_servers_file_is_said() {
+        if own_folder("server_manager::tests::an_unreadable_servers_file_is_said") {
+            return;
+        }
+        let mut h = Harness::new(&folder("svl-unreadable", &["a.jpg"]));
+        let file = crate::settings::config_path("servers.json").unwrap();
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.invalid\"}]".to_vec();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &ansi).unwrap();
+        h.app.reload_servers();
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let (row, list, empty) = (h.app.i18n.t("srv-unreadable-row"), h.app.i18n.t("srv-unreadable-list"), h.app.i18n.t("srv-empty"));
+        let at = h.painted.iter().find(|(t, _)| *t == row).map(|(_, r)| r.center());
+        let Some(at) = at else { panic!("no row in the panel: {:?}", h.painted.iter().map(|(t, _)| t).collect::<Vec<_>>()) };
+        h.click(at);
+        h.frame(Vec::new());
+        // The bar is painted whole, or its bold start apart.
+        let bar = h.painted.iter().any(|(t, _)| t.chars().count() > 20 && list.starts_with(t.as_str()));
+        let empty = h.painted.iter().any(|(t, _)| *t == empty);
+        let opened = h.app.server_manager.as_ref().map(|f| (f.unreadable, f.servers.len()));
+        let kept = std::fs::read(&file).ok();
+        assert_eq!(opened, Some((true, 0)), "(said, servers) of the server manager");
+        assert!(bar && !empty, "red bar {bar}, \"No saved servers\" {empty}");
+        assert_eq!(kept, Some(ansi), "the file was written over");
     }
 
     fn form(h: &Harness) -> &AddressForm {

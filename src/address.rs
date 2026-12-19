@@ -50,6 +50,8 @@ pub(crate) struct AddressForm {
     pub(crate) master: crate::vault_page::Change,
     /// Server manager: a new master password just saved (audit 8/12 SVA).
     pub(crate) master_set: bool,
+    /// Server manager: the plain file of the servers is there and cannot be read (SVL).
+    pub(crate) unreadable: bool,
     /// Just opened: the address field takes the focus.
     pub(crate) first: bool,
     /// Opened to ask for the password (`asking_password`): the password field takes the focus.
@@ -66,7 +68,8 @@ impl AddressForm {
     /// panel: the row's place may be another server in the file, changed by another window, audit
     /// 8/12 T8.5); not there, or none: the first one.
     pub(crate) fn manager_on(on: Option<&Saved>) -> Self {
-        let mut f = Self { servers: servers::load(), ..Default::default() };
+        let (servers, unreadable) = servers::load_said();
+        let mut f = Self { servers, unreadable, ..Default::default() };
         let at = on.and_then(|on| f.servers.iter().position(|s| s == on));
         f.choose(at.or((!f.servers.is_empty()).then_some(0)));
         f
@@ -202,7 +205,7 @@ impl AddressForm {
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
         let (list, chosen) = servers::changed(servers::load_now()?, &self.servers, was.as_ref(), now);
         servers::save(&list)?;
-        (self.servers, self.chosen) = (list, chosen);
+        (self.servers, self.chosen, self.unreadable) = (list, chosen, false);
         Ok(())
     }
 }
@@ -314,7 +317,7 @@ impl App {
             return Ok(());
         }
         servers::save(&list).map_err(|e| e.to_string())?;
-        self.saved_servers = list;
+        (self.saved_servers, self.servers_unreadable) = (list, false);
         self.plain_servers_notice();
         Ok(())
     }

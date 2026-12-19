@@ -324,9 +324,16 @@ impl Copies {
     }
 
     /// All removed; the line for the log (`temp_file::remove_in`), `None` when there were none.
+    /// One that could not be removed stays listed, so that the next question counts it (CDZ: it
+    /// said 0 copies), but as never to open again: undated, unchecked, held by none (`drop_undated`
+    /// at the exit and at the start tries it again).
     fn empty(&mut self) -> Option<String> {
-        let names: std::collections::HashSet<String> = self.list.drain(..).map(|c| c.entry.name).collect();
+        let names: std::collections::HashSet<String> = self.list.iter().map(|c| c.entry.name.clone()).collect();
         let line = crate::temp_file::remove_in(&self.dir, "options: copies of files from phones and servers", |name| names.contains(name));
+        self.list.retain(|c| self.dir.join(&c.entry.name).symlink_metadata().is_ok());
+        for c in &mut self.list {
+            (c.entry.modified, c.entry.held, c.checked, c.owner) = (String::new(), Vec::new(), false, None);
+        }
         self.save();
         line
     }
@@ -670,6 +677,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&c.dir);
         assert_eq!(nothing, None);
         assert_eq!(said, Some(format!("options: copies of files from phones and servers: 1 removed, 1 not removed; {why}: {name}")));
+    }
+
+    /// CDZ (14/12): a copy that could not be removed stays in the list, so the next question of
+    /// Options > "Delete the copies…" counts it (it said 0 copies) and a second Empty tries it
+    /// again; but without its date and unchecked, as one never to open again: neither the viewer
+    /// (`same`) nor the saves (`kept`) read it, and the exit (as the start) tries to remove it again.
+    #[test]
+    fn a_copy_that_stayed_is_still_counted() {
+        let mut c = copies("empty-stayed", 1 << 20);
+        for n in 1..=2 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        let stuck = c.list[0].entry.name.clone();
+        // A folder with the copy's name: no system removes it as a file.
+        let path = c.dir.join(&stuck);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        c.empty();
+        // As `stats` does it: the index read again first.
+        c.sync();
+        let after = c.stats();
+        let left: Vec<_> = c.list.iter().map(|c| (c.entry.name.clone(), c.entry.modified.is_empty(), c.checked, c.entry.held.is_empty())).collect();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, [1; 10]).unwrap();
+        c.close();
+        let (closed, there) = (c.stats(), path.exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!(after, (1, 10), "the copy left on the disk not counted");
+        assert_eq!(left, [(stuck, true, false, true)], "(name, undated, checked, held by none)");
+        assert_eq!((closed, there), ((0, 0), false), "at exit the copy left not removed");
     }
 
     #[test]

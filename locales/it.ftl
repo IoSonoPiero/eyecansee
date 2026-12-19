@@ -2361,6 +2361,9 @@ srv-save-failed = Impossibile salvare i server.
 srv-locked = I server salvati sono bloccati: sbloccali con la password principale.
 srv-read-back = Il file dei server non è stato scritto bene: riprova.
 srv-unreadable = Il file dei server non si legge: non è stato scritto niente al suo posto.
+# Gestione server e pannello, quando servers.json c'è ma non si legge.
+srv-unreadable-list = Il file dei server non si legge: resta com'è. Correggilo o spostalo, poi riapri questa finestra.
+srv-unreadable-row = Il file dei server non si legge…
 kiod-ask = KDE tiene il telefono con il suo servizio kiod, quello che Dolphin usa per i telefoni.
 
     Per aprire il telefono, EyeCanSee deve chiudere quel servizio.
