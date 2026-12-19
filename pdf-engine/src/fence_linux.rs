@@ -180,6 +180,25 @@ fn by_argument(nr: c_long, arg: usize, test: u32, k: u32, yes: u32, no: u32) -> 
     [when(libc::BPF_JEQ, nr as u32, 4), load_arg(arg), when(test, k, 1), answer(yes), answer(no)]
 }
 
+/// fcntl's commands that name the owner of a descriptor, to whom the kernel sends a signal when it
+/// is ready (O_ASYNC, F_SETSIG): F_SETOWN, and F_SETOWN_EX (not in libc for this target).
+const F_SETOWN: u32 = libc::F_SETOWN as u32;
+const F_SETOWN_EX: u32 = 15;
+
+/// `fcntl` as it comes, but for naming an owner: with it a descriptor would signal another program
+/// of the user's, which only Landlock 6 stops (D9, doubts of 16/12). Every way answers, as the
+/// accumulator holds the command and no longer the call.
+fn fcntl_rules() -> [sock_filter; 6] {
+    [
+        when(libc::BPF_JEQ, libc::SYS_fcntl as u32, 5),
+        load_arg(1),
+        sock_filter { jt: 1, jf: 0, ..when(libc::BPF_JEQ, F_SETOWN, 0) },
+        when(libc::BPF_JEQ, F_SETOWN_EX, 1),
+        answer(EPERM),
+        answer(ALLOW),
+    ]
+}
+
 /// The filter, for the process `pid`.
 fn filter(pid: u32) -> Vec<sock_filter> {
     let mut f = vec![
@@ -202,6 +221,7 @@ fn filter(pid: u32) -> Vec<sock_filter> {
     // The engine's own signals (`abort`) and limits, nobody else's (0: whoever asks).
     f.extend(by_argument(libc::SYS_tgkill, 0, libc::BPF_JEQ, pid, ALLOW, EPERM));
     f.extend(by_argument(libc::SYS_prlimit64, 0, libc::BPF_JEQ, 0, ALLOW, EPERM));
+    f.extend(fcntl_rules());
     f.push(answer(ALLOW));
     f
 }
