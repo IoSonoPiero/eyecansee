@@ -38,6 +38,8 @@ mod frame_work;
 mod keys;
 mod layers;
 mod open;
+#[cfg(test)]
+mod options_open;
 mod page;
 mod patch;
 mod pick;
@@ -631,6 +633,8 @@ enum Ask {
     SaveAs,
     Overwrite,
     Close,
+    /// The Options, from the menu of Save copy's arrow: no menu bar over the editor (TD23).
+    Options,
 }
 
 impl App {

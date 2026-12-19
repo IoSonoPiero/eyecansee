@@ -34,6 +34,8 @@ La freccia ![Altri modi di salvare](icon://chevron-down) accanto a Salva copia n
 
 Sovrascrivi è spento per un'immagine nuova, per un formato che EyeCanSee non riscrive (HEIC, RAW…), nei posti dove EyeCanSee non scrive mai sopra un file (una cartella aperta tramite il collegamento gvfs del file manager, una copia temporanea fatta da Windows) e finché l'originale stesso si sta ancora salvando (per esempio una rotazione salvata dal visore e ancora in invio a un telefono). Passandoci sopra dice perché.
 
+In fondo allo stesso menu, ![Opzioni…](icon://settings) **Opzioni…** apre le [Opzioni](options.md) senza uscire dall'editor, per esempio per cambiare il pulsante principale di salvataggio (sotto). Finché sono aperte, i tasti dell'editor aspettano.
+
 ## Il pulsante principale di salvataggio
 
 In **Strumenti > Opzioni… > Editor**, **Pulsante principale di salvataggio (anche Ctrl + S)** è **Salva copia** (predefinito) o **Sovrascrivi l'originale**. Con Sovrascrivi l'originale:

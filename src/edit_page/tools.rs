@@ -102,43 +102,24 @@ impl App {
         (ask, copy)
     }
 
-    /// Save copy, and its arrow with Save as… and Overwrite the original…: drawn right to left.
-    /// With Overwrite chosen as the main save in the Options (issue #96) the two swap places.
+    /// Save copy, and its arrow with Save as…, Overwrite the original… and Options… (TD23): drawn
+    /// right to left. With Overwrite chosen as the main save in the Options (issue #96) the two
+    /// saves swap places.
     fn save_buttons(&self, ui: &mut egui::Ui, w: &Window) -> Option<Ask> {
         let i18n = &self.i18n;
         let mut ask = None;
         // While the last save is still being sent (a phone, a server): the next one waits for it.
         let off = save_off(w.preparing, self.edit_sending(w), w.changed()).map(|id| i18n.t(id));
         let over_main = self.main_overwrites(w);
-        let copy = copy_text(w.copy.done.is_some());
         let solid = crate::theme::solid(ui.visuals());
         ui.spacing_mut().item_spacing.x = SAVE_GAP;
         let arrow = egui::Button::image(icons::line_in(ui.ctx(), Line::Down, ARROW_ICON, Color32::WHITE)).fill(solid).min_size(egui::vec2(ARROW_MIN, icons::BUTTON.y));
         let (r, _) = egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| {
-            if over_main {
-                let r = ui.add_enabled(off.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t(copy.0))).on_hover_text(i18n.t(copy.1));
-                if r.clicked() {
-                    ask = Some(Ask::Save);
-                }
-            }
-            let save_as = egui::Button::image_and_text(icons::line(ui, Line::SaveAs, 16.0), i18n.t("menu-save-copy")).shortcut_text(i18n.t("key-save-copy"));
-            let r = ui.add_enabled(!w.preparing, save_as).on_hover_text(i18n.t("rc-save-as-hint"));
-            if r.clicked() {
-                ask = Some(Ask::SaveAs);
-            }
-            if over_main {
-                return;
-            }
-            let why = off.clone().or_else(|| self.why_not_overwrite(w));
-            let r = ui.add_enabled(why.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t("edit-overwrite"))).on_hover_text(i18n.t("edit-overwrite-hint"));
-            if let Some(why) = why {
-                // Written for the message windows (`**bold**`, escaped names): drawn the same way.
-                r.on_disabled_hover_ui(|ui| {
-                    ui.set_max_width(320.0);
-                    crate::save_dialogs::notice_text(ui, &why);
-                });
-            } else if r.clicked() {
-                ask = Some(Ask::Overwrite);
+            self.save_items(ui, w, over_main, off.as_deref(), &mut ask);
+            // The menu bar is not drawn over the editor: the Options from here (TD23).
+            ui.separator();
+            if ui.add(egui::Button::image_and_text(icons::line(ui, Line::Settings, 16.0), i18n.t("menu-options"))).clicked() {
+                ask = Some(Ask::Options);
             }
         });
         r.on_hover_text(i18n.t("edit-save-more"));
@@ -161,6 +142,38 @@ impl App {
         }
         ui.spacing_mut().item_spacing.x = 8.0;
         ask
+    }
+
+    /// The saves in the menu of Save copy's arrow: Save as…, and Overwrite the original… or, with
+    /// Overwrite as the main save, Save copy (`off`: why a save waits); what was clicked in `ask`.
+    fn save_items(&self, ui: &mut egui::Ui, w: &Window, over_main: bool, off: Option<&str>, ask: &mut Option<Ask>) {
+        let i18n = &self.i18n;
+        let copy = copy_text(w.copy.done.is_some());
+        if over_main {
+            let r = ui.add_enabled(off.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t(copy.0))).on_hover_text(i18n.t(copy.1));
+            if r.clicked() {
+                *ask = Some(Ask::Save);
+            }
+        }
+        let save_as = egui::Button::image_and_text(icons::line(ui, Line::SaveAs, 16.0), i18n.t("menu-save-copy")).shortcut_text(i18n.t("key-save-copy"));
+        let r = ui.add_enabled(!w.preparing, save_as).on_hover_text(i18n.t("rc-save-as-hint"));
+        if r.clicked() {
+            *ask = Some(Ask::SaveAs);
+        }
+        if over_main {
+            return;
+        }
+        let why = off.map(str::to_string).or_else(|| self.why_not_overwrite(w));
+        let r = ui.add_enabled(why.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t("edit-overwrite"))).on_hover_text(i18n.t("edit-overwrite-hint"));
+        if let Some(why) = why {
+            // Written for the message windows (`**bold**`, escaped names): drawn the same way.
+            r.on_disabled_hover_ui(|ui| {
+                ui.set_max_width(320.0);
+                crate::save_dialogs::notice_text(ui, &why);
+            });
+        } else if r.clicked() {
+            *ask = Some(Ask::Overwrite);
+        }
     }
 
     /// What the main save button asks, its label and its hint, for this page (`main_save`).
