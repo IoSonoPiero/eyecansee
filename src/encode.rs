@@ -1105,6 +1105,46 @@ pub(crate) mod tests {
         }
     }
 
+    /// TD14: a small picture whose colour profile is not much smaller than its pixel data keeps
+    /// the profile in every copy (Convert, Save as…, a turn saved over the file), in each format
+    /// that holds one: `image` gives no profile for such a TIFF.
+    #[test]
+    fn small_pictures_keep_their_profile() {
+        use crate::transform::{Op, Turn};
+        let rgb = include_bytes!("../assets/icc/AdobeCompat-v2.icc").to_vec();
+        let mut gray = include_bytes!("../assets/icc/sRGB-v2-micro.icc").to_vec();
+        gray[16..20].copy_from_slice(b"GRAY");
+        // Not a real profile: the RGB one followed by 1.5 MiB of bytes to carry.
+        let large = [&rgb[..], &vec![7; 1536 * 1024]].concat();
+        // 288 bytes of pixels with a 374-byte profile, one pixel, 4096 grey bytes with 456.
+        let pictures = [(DynamicImage::ImageRgb16(image::ImageBuffer::new(8, 6)), &rgb), (DynamicImage::new_rgb8(1, 1), &rgb), (DynamicImage::new_luma8(64, 64), &gray), (DynamicImage::new_rgb8(2, 2), &large)];
+        let d = Options { avif_speed: 10, ..Options::default() };
+        let tiffs = [TiffCompression::None, TiffCompression::Lzw, TiffCompression::Deflate, TiffCompression::PackBits].map(|tiff| Options { format: Format::Tiff, tiff, ..d });
+        let others = [Format::Png, Format::Jpeg, Format::Webp, Format::Avif].map(|format| Options { format, ..d });
+        for (image, icc) in pictures {
+            let made = Original { icc: Some(icc.clone()), ..Original::with_meta(image.clone(), &[]) };
+            for o in tiffs.iter().chain(&others) {
+                let grey_in_rgb = image.color().channel_count() == 1 && matches!(o.format, Format::Jpeg | Format::Webp | Format::Avif);
+                if grey_in_rgb || (o.format == Format::Avif && !cfg!(feature = "heif")) {
+                    continue;
+                }
+                let what = format!("{:?} {:?} {:?}", image.color(), o.format, o.tiff);
+                let file = made.encode(o).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let name = format!("a.{}", o.format.ext());
+                let back = crate::decode::decode_full(&file, &name).unwrap_or_else(|e| panic!("{what}: {e}"));
+                assert_eq!(Original::with_meta_of(back, &file, &name).icc.as_ref(), Some(icc), "{what}: copy");
+                if o.format == Format::Tiff {
+                    // From the file's own tag, the large one too.
+                    assert_eq!(crate::meta_write::read(&file, None).icc.as_ref(), Some(icc), "{what}: tag");
+                }
+                // A turn saved over the file, then read again.
+                let (turned, _) = crate::save_back::turned_file(&file, &name, Turn::default().then(Op::Cw)).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let back = crate::decode::decode_full(&turned, &name).unwrap();
+                assert_eq!(Original::with_meta_of(back, &turned, &name).icc.as_ref(), Some(icc), "{what}: turned");
+            }
+        }
+    }
+
     /// Every chunk of a PNG up to IEND: kind and data.
     pub(crate) fn png_all_chunks(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
         let mut v = Vec::new();

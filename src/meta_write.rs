@@ -357,10 +357,12 @@ pub fn read(bytes: &[u8], d: Option<&mut dyn image::ImageDecoder>) -> Extra {
         x.irb = d.iptc_metadata().ok().flatten().and_then(|i| as_irb(from_raw_profile(&i).unwrap_or(i)));
     }
     if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
-        // `image` refuses the XMP of small TIFFs (its memory limit follows the image size).
+        // `image` refuses the XMP and the colour profile of small TIFFs (its memory limit follows
+        // the image size, TD14).
         if x.xmp.is_none() {
-            x.xmp = tiff::decoder::Decoder::new(Cursor::new(bytes)).ok().and_then(|mut d| d.get_tag_u8_vec(tiff::tags::Tag::Unknown(700)).ok());
+            x.xmp = tiff_tag(bytes, tiff::tags::Tag::Unknown(700));
         }
+        x.icc = tiff_tag(bytes, tiff::tags::Tag::IccProfile);
         x.irb = x.irb.or_else(|| tiff_irb(bytes));
     }
     if let Some(p) = crate::psd::metadata(bytes) {
@@ -444,6 +446,11 @@ fn xcf_icc(bytes: &[u8]) -> Option<Vec<u8>> {
         }
         i += 8 + len;
     }
+}
+
+/// The bytes of a tag of a TIFF's first directory.
+fn tiff_tag(bytes: &[u8], tag: tiff::tags::Tag) -> Option<Vec<u8>> {
+    tiff::decoder::Decoder::new(Cursor::new(bytes)).ok()?.get_tag_u8_vec(tag).ok()
 }
 
 /// Photoshop block of a TIFF (34377) with its IPTC (33723), which is often only in the tag.
