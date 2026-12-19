@@ -158,6 +158,19 @@ pub(crate) fn load() -> Vec<Saved> {
     Files::config().load()
 }
 
+/// The plain file is there and cannot be read (SVL): `load` gave no servers for that, not because
+/// there are none. Asked where the list is read, not at each frame.
+pub(crate) fn unreadable() -> bool {
+    Files::config().unreadable()
+}
+
+/// `load`, and whether its empty list is a plain file that cannot be read (`unreadable`).
+pub(crate) fn load_said() -> (Vec<Saved>, bool) {
+    let list = load();
+    let unreadable = list.is_empty() && unreadable();
+    (list, unreadable)
+}
+
 /// The saved servers as the files have them now, for a change of the server manager (#130): an
 /// error, never an empty list, when they cannot be read with this window's key.
 pub(crate) fn load_now() -> std::io::Result<Vec<Saved>> {
@@ -203,6 +216,12 @@ impl Files<'_> {
 
     fn locked(&self) -> bool {
         self.encrypted() && self.key.lock().unwrap().is_none()
+    }
+
+    /// `unreadable`: plain, there, and `load_now` refuses it (no rights, not UTF-8; not JSON and
+    /// not set aside, which `load` does as well).
+    fn unreadable(&self) -> bool {
+        !self.encrypted() && self.plain_there() && self.load_now().is_err()
     }
 
     /// `servers.vault` gone with the key here: the servers this window remembers, nothing written
@@ -880,6 +899,56 @@ mod tests {
         assert_eq!(after_change.as_deref(), Some(text), "the file was written over by a change");
         assert_eq!((after_set.as_deref(), vault_made), (Some(text), false), "the file went with a new master password");
         assert_eq!((change, set), (Err("srv-unreadable\u{1}".into()), Err("srv-unreadable\u{1}".into())));
+    }
+
+    /// SVL (14/12): a plain file that is there and cannot be read (not UTF-8; not JSON and not set
+    /// aside) is told apart from no servers, for the panel and the server manager; a missing
+    /// file, a good one, one not JSON that went aside as `.bad`, and an encrypted one are not.
+    /// Nothing is written over it.
+    #[test]
+    fn an_unreadable_plain_file_is_said() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-said-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, vault) = (dir.join("servers.json"), dir.join("servers.vault"));
+        let key = std::sync::Mutex::new(None);
+        let files = super::Files { plain: Some(plain.clone()), vault: Some(vault.clone()), key: &key };
+        let missing = files.unreadable();
+        std::fs::write(&plain, "[]").unwrap();
+        let good = files.unreadable();
+        // Made-up names, as one saved in ANSI by hand on Windows.
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.invalid\"}]".to_vec();
+        std::fs::write(&plain, &ansi).unwrap();
+        let not_utf8 = (files.unreadable(), std::fs::read(&plain).ok() == Some(ansi));
+        let broken = r#"[{"name": "Made up", "scheme": "ftp""#;
+        std::fs::write(&plain, broken).unwrap();
+        let aside = (files.unreadable(), plain.exists(), dir.join("servers.json.bad").exists());
+        std::fs::remove_file(dir.join("servers.json.bad")).unwrap();
+        std::fs::create_dir_all(dir.join("servers.json.bad")).unwrap();
+        std::fs::write(&plain, broken).unwrap();
+        let not_aside = (files.unreadable(), std::fs::read_to_string(&plain).ok().as_deref() == Some(broken));
+        // No rights to read it (not as root, who reads it anyway).
+        #[cfg(unix)]
+        let no_rights = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&plain, "[]").unwrap();
+            std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let said = files.unreadable() || std::fs::read(&plain).is_ok();
+            std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
+            said
+        };
+        #[cfg(not(unix))]
+        let no_rights = true;
+        std::fs::remove_file(&plain).unwrap();
+        std::fs::write(&vault, b"not opened without the key").unwrap();
+        let encrypted = files.unreadable();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!missing && !good, "no servers, or good ones, said unreadable");
+        assert_eq!(not_utf8, (true, true), "a file not UTF-8 (said, kept)");
+        assert_eq!(aside, (false, false, true), "a file not JSON set aside (said, there, aside)");
+        assert_eq!(not_aside, (true, true), "a file not JSON not set aside (said, kept)");
+        assert!(no_rights, "a file without the rights to read it not said");
+        assert!(!encrypted, "an encrypted file: the master password is asked instead");
     }
 
     /// Audit 8/12 SVR: `test` on a folder of its own with three servers under a master password,

@@ -569,6 +569,8 @@ struct App {
     unlock: Option<vault_page::Unlock>,
     /// The saved servers, listed in the left panel.
     saved_servers: Vec<servers::Saved>,
+    /// Their plain file there and unreadable (SVL): the panel says it (`servers::load_said`).
+    servers_unreadable: bool,
     /// The folder last open in each source (by base; a phone or a server entered from its row in
     /// the left panel, by that row's address: `place_key`), to go back to it from the left panel.
     last_dirs: HashMap<String, String>,

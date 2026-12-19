@@ -79,7 +79,7 @@ impl App {
         if !servers::encrypted() {
             log!("servers: no master password any more, nothing to unlock");
             self.unlock = None;
-            self.saved_servers = servers::load();
+            self.reload_servers();
             self.after_unlock(ctx, u.then);
             return;
         }
@@ -101,7 +101,7 @@ impl App {
                 Ok(()) => {
                     log!("servers unlocked");
                     self.unlock = None;
-                    self.saved_servers = servers::load();
+                    self.reload_servers();
                     self.after_unlock(ctx, u.then);
                 }
                 Err(e) => {

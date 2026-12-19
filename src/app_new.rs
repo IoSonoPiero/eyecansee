@@ -94,6 +94,7 @@ impl App {
             bookmarks: Default::default(),
             unlock: None,
             saved_servers: servers::load(),
+            servers_unreadable: servers::unreadable(),
             last_dirs: HashMap::new(),
             place_key: None,
             status: Default::default(),
