@@ -1,5 +1,6 @@
 //! Protocol 2 (REC, #396), with pretend engines (`fake_engine::given`): EyeCanSee reads the files and
-//! gives the engine their bytes; an engine before protocol 2 is given the paths, as before.
+//! gives the engine their bytes; an engine before protocol 2 is given the paths, as before. And the
+//! start of the engine outside its box (`container`), which goes on behind its own fence.
 
 use super::*;
 
@@ -79,4 +80,29 @@ fn what_the_engine_would_not_open_is_not_read() {
         assert_eq!(e.count(&program, &fifo).unwrap_err(), ("pdf-error-read".to_string(), "not a file".to_string()));
     }
     assert_eq!(starts_of(&program), 1);
+}
+
+/// The engine that cannot be put in its box starts all the same, behind its own fence (REC step 4,
+/// Piero's choice as advised); one that can is the boxed one; where there is no box, a plain start.
+#[test]
+fn outside_its_box_the_engine_starts_all_the_same() {
+    // This test program, which runs no test of that name and ends at once.
+    let program = || {
+        let mut c = Command::new(std::env::current_exe().unwrap());
+        c.arg(fake_engine::PROBE).stdout(Stdio::null()).stderr(Stdio::null());
+        c
+    };
+    let mut child = container::spawn(&mut program(), |_| Some(Err("refused, made up for the test".into()))).unwrap();
+    assert!(child.wait().unwrap().success(), "started outside its box");
+    let mut boxed_id = None;
+    let mut child = container::spawn(&mut program(), |c| {
+        let child = c.spawn().unwrap();
+        boxed_id = Some(child.id());
+        Some(Ok(child))
+    })
+    .unwrap();
+    assert_eq!(Some(child.id()), boxed_id, "the boxed one, not another");
+    child.wait().unwrap();
+    let mut child = container::spawn(&mut program(), container::boxed).unwrap();
+    assert!(child.wait().unwrap().success());
 }

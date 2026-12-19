@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use crate::pdf_text::{FoundBlock, PageText, TextBlock};
 
+mod container;
 mod given;
 mod said;
 mod text;
@@ -619,7 +620,7 @@ impl Engine {
             // (conhost.exe), in a job made for one.
             cmd.creation_flags(windows_sys::Win32::System::Threading::DETACHED_PROCESS);
         }
-        let mut child = cmd.spawn().map_err(|e| failed(format!("{}: {e}", program.display())))?;
+        let mut child = container::spawn(&mut cmd, container::boxed).map_err(|e| failed(format!("{}: {e}", program.display())))?;
         // Before it is asked anything.
         #[cfg(windows)]
         let job = job::hold(&child);
