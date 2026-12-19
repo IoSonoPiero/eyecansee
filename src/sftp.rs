@@ -792,6 +792,7 @@ mod tests {
     use crate::source::{self, Deletion, Store};
     use bytes::Bytes;
 
+    mod failed;
     mod fake;
     mod key_live;
     mod reads;

@@ -52,4 +52,60 @@ mod tests {
             assert!(!refused_unnamed(&named, None), "{named}");
         }
     }
+
+    /// TFS (19/12): a copy to a phone whose reader stops halfway leaves nothing there: a new file
+    /// goes (the half-written object deleted, `not_uploaded`), a file it was replacing stays as it
+    /// was, nothing hidden is left; then a whole write over it replaces it. Checked by hand until
+    /// now (`mtp_copy_replace_live`). On mtp-rs's virtual phone, made of a folder of this computer,
+    /// which reports a capacity and never fills up: no full phone here.
+    #[test]
+    fn a_failed_copy_to_a_phone_leaves_nothing() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = super::super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-tfs-phone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("DCIM")).unwrap();
+        std::fs::write(root.join("DCIM/a.jpg"), "original, made up for the tests").unwrap();
+        let serial = format!("eyecansee-test-tfs-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let op = crate::source::Store::Mtp(std::sync::Arc::new(Phone::new(&serial)));
+        let names = || {
+            let mut v: Vec<String> = std::fs::read_dir(root.join("DCIM")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        let broken = || {
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            tx.try_send(Ok(bytes::Bytes::from(vec![1u8; 4096]))).unwrap();
+            tx.try_send(Err(std::io::Error::other("the reader stopped"))).unwrap();
+            rx
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut seen = Vec::new();
+        for path in ["Internal storage/DCIM/new.jpg", "Internal storage/DCIM/a.jpg"] {
+            for existed in [None, Some(path.ends_with("a.jpg"))] {
+                let r = rt.block_on(crate::replace::write_file(&op, path, 8192, broken(), existed));
+                seen.push((path, existed, r, names(), std::fs::read(root.join("DCIM/a.jpg")).ok()));
+            }
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        tx.try_send(Ok(bytes::Bytes::from_static(b"second"))).unwrap();
+        drop(tx);
+        let replaced = rt.block_on(crate::replace::write_file(&op, "Internal storage/DCIM/a.jpg", 6, rx, Some(true)));
+        let after = (names(), std::fs::read(root.join("DCIM/a.jpg")).ok());
+        drop(op);
+        drop(rt);
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+        for (path, existed, r, left, original) in seen {
+            println!("{path} {existed:?}: {r:?}, DCIM {left:?}");
+            assert!(r.is_err(), "{path} {existed:?}: the copy did not fail");
+            assert_eq!(left, ["a.jpg"], "{path} {existed:?}: left on the phone");
+            assert_eq!(original.as_deref(), Some(&b"original, made up for the tests"[..]), "{path} {existed:?}: the file replaced changed");
+        }
+        assert_eq!(replaced, Ok(()));
+        assert_eq!(after, (vec!["a.jpg".to_string()], Some(b"second".to_vec())), "a whole write over it");
+    }
 }
