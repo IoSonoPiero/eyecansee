@@ -10,7 +10,8 @@
 //!
 //! The functions block: they are called from the loader's threads, with the path of a local file
 //! (one from a phone or a server goes to a temporary copy first, as for the CAD engine). Errors
-//! are `(Fluent id, detail)`.
+//! are `(Fluent id, detail)`. EyeCanSee reads the file and gives the engine its bytes (protocol 2,
+//! `given`); an engine before it is given the path, and reads the file itself.
 
 use std::collections::HashMap;
 use std::io::{BufReader, Write};

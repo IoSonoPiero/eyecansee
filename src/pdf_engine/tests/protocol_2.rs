@@ -63,7 +63,9 @@ fn an_engine_that_never_has_the_file_is_started_again() {
 }
 
 /// What the engine would not open is not read by EyeCanSee either: a FIFO (with no one writing it
-/// would wait for ever) and a file past the engine's largest, which is not read at all.
+/// would wait for ever) and a file past the engine's largest, which is not read at all. Not on
+/// Windows, which has no FIFO, and where a file made so long takes its room on the disk.
+#[cfg(unix)]
 #[test]
 fn what_the_engine_would_not_open_is_not_read() {
     let program = fake("given-limits", HELLO, "given");
@@ -73,12 +75,9 @@ fn what_the_engine_would_not_open_is_not_read() {
     // Sparse: it takes no room on the disk.
     std::fs::File::create(&large).unwrap().set_len(MAX_FILE + 1).unwrap();
     assert_eq!(e.count(&program, &large).unwrap_err().0, "pdf-error-size");
-    #[cfg(unix)]
-    {
-        let fifo = dir.join("fifo.pdf");
-        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-        assert_eq!(e.count(&program, &fifo).unwrap_err(), ("pdf-error-read".to_string(), "not a file".to_string()));
-    }
+    let fifo = dir.join("fifo.pdf");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    assert_eq!(e.count(&program, &fifo).unwrap_err(), ("pdf-error-read".to_string(), "not a file".to_string()));
     assert_eq!(starts_of(&program), 1);
 }
 
