@@ -52,9 +52,9 @@ impl Phone {
     }
 
     /// `queued`, with the turn still held when the call ends: what follows it goes next, before any
-    /// call waiting meanwhile. A copy or a move given up by mtp-rs at 30 s while the phone still
-    /// works hands it to `finished_by_phone`: let go in between, a listing asked during those 30 s
-    /// went first to the phone, which answers nothing until done, and failed 30 s later.
+    /// call waiting meanwhile. A copy or a move given up while the phone still works (by Windows
+    /// near 30 s, `still_at_it`) hands it to `finished_by_phone`: let go in between, a listing
+    /// asked meanwhile went first to the phone, which answers nothing until done, and failed.
     pub(super) async fn queued_kept<T>(&self, what: &str, path: &str, call: impl std::future::Future<Output = T>) -> (T, Turn<'_>) {
         let t = std::time::Instant::now();
         let turn = self.turn.lock().await;
@@ -83,9 +83,9 @@ mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
 
-    /// Fable's point 4 (#354): a copy given up at 30 s hands its turn to the wait for the phone;
-    /// a listing asked meanwhile comes after that wait, never between the two (it would reach the
-    /// phone still copying, and fail after another 30 s). No phone: `Phone::new` opens nothing.
+    /// Fable's point 4 (#354): a copy given up while the phone still works (by Windows near 30 s)
+    /// hands its turn to the wait for the phone; a listing asked meanwhile comes after that wait,
+    /// never between the two (it would reach the phone still copying, and fail). No phone: `Phone::new` opens nothing.
     #[test]
     fn the_turn_is_kept_from_the_copy_to_the_wait() {
         let rt = tokio::runtime::Runtime::new().unwrap();

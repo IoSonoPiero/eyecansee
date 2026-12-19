@@ -51,7 +51,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `mtp_copy_replace_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_save_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
-- `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `c1b_close_eyecansee_live` (src/mtp/left/closing.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Linux: a copy inside the phone left by Close EyeCanSee)
 - `dt_pasted_on_a_phone_live` (src/transfer/dated_phone.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mt42_cancel_to_phone_live` (src/transfer/mt42_live.rs): needs the phone, EYECANSEE_MTP=<serial> MT42_SIZE=<bytes>
 - `closing_a_phone_read_live` (src/video_read.rs): needs the phone, EYECANSEE_MTP=<serial>
@@ -75,6 +75,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `registry_live` (src/system_theme/registry.rs): reads this PC's registry
 - `mtp_wpd_copy_probe_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `mtp_wpd_copy_inside_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
+- `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Windows only: Linux leaves the copy by closing, c1b_close_eyecansee_live)
 - `magick_component_live` (src/component.rs): downloads the real component
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 
@@ -113,7 +114,6 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `bar_cost` (src/magick_addon.rs): a measure of time, printed with --nocapture
 - `beyond_phone_samples` (src/edit/save/tests.rs): phone photos of the private collection
 - `binary_as_before_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
-- `c1b_close_eyecansee_live` (src/mtp/left/closing.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `cad_convert_live` (src/cad_convert.rs): drawings of your own: EYECANSEE_CAD
 - `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `cad_size_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD_SIZE

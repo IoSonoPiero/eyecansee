@@ -17,8 +17,9 @@ use crate::{App, confirm, mtp, transfer};
 /// The id of the question's modal.
 pub(crate) const ID: &str = "quit-phone";
 
-/// After "Close EyeCanSee" the program closes even with the copy still there: a look at the
-/// phone under way is given up after 30 s on Linux, and on Windows a call can stay for minutes.
+/// After "Close EyeCanSee" the program closes even with the copy still there: on Linux the phone's
+/// copy is waited for as long as it is connected (mtp-rs 0.42), and on Windows a call can stay
+/// for minutes.
 const AT_MOST: Duration = Duration::from_secs(40);
 
 /// What the ✕ does while a copy runs.
