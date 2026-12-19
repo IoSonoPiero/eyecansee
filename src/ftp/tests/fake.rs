@@ -22,7 +22,9 @@
 //! - `/disk/`: the files of a folder of this computer (`Seen::disk`), for the tests on real files;
 //! - for a move onto itself through a link (audit 27/11 F.1): `/photos/album/x.jpg`, `/desk/album`
 //!   (a link to `/photos/album/`), `/via` (a link to `/photos/album/` too), and another folder of
-//!   that name, `/other/album/y.jpg`.
+//!   that name, `/other/album/y.jpg`; a level below (FCU, 19/12): `/f1-from/album/2024/x.jpg`
+//!   and `/f1-to/album/`, a real folder, holding `2024`, a link to `/f1-from/album/2024/`; both listed as ProFTPD lists them (`fake/proftpd.rs`).
+//!   The same in `/f2-from/` and `/f2-to/`, listed with LIST only (no MLSD nor MLST, as vsftpd).
 //! - for a link to a folder as each server writes it in MLSD (audit 27/11 DS7): `/target/` with
 //!   `precious.jpg`, and one folder per server (`DIALECTS`), each with `link`, a link to
 //!   `/target/`; `/pyftpdlib/` holds `sub/b.jpg` and the link, the others `a.jpg` and the link.
@@ -67,6 +69,8 @@
 //!   For Duplicates, `/dup-off/` (its folder `real/` with `x.jpg`, and `link`, to `real/`, so
 //!   listed). Where there is MLSD (`GO`, `DIALECTS`) there is MLST, its `unique` fact the same
 //!   for an item and for one reached through a link (as ProFTPD, 16/12: the device and inode);
+//! - `/pf/`, listed as ProFTPD with `ShowSymlinks off` lists a folder, the folders "." and ".."
+//!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -83,6 +87,7 @@
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
 mod glob;
+mod proftpd;
 mod session;
 
 use std::collections::{HashMap, HashSet};
@@ -194,6 +199,20 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "other", Kind::Dir),
     ("other", "album", Kind::Dir),
     ("other/album", "y.jpg", Kind::File(PHOTO)),
+    ("", "f1-from", Kind::Dir),
+    ("f1-from", "album", Kind::Dir),
+    ("f1-from/album", "2024", Kind::Dir),
+    ("f1-from/album/2024", "x.jpg", Kind::File(PHOTO)),
+    ("", "f1-to", Kind::Dir),
+    ("f1-to", "album", Kind::Dir),
+    ("f1-to/album", "2024", Kind::Link("f1-from/album/2024")),
+    ("", "f2-from", Kind::Dir),
+    ("f2-from", "album", Kind::Dir),
+    ("f2-from/album", "2024", Kind::Dir),
+    ("f2-from/album/2024", "x.jpg", Kind::File(PHOTO)),
+    ("", "f2-to", Kind::Dir),
+    ("f2-to", "album", Kind::Dir),
+    ("f2-to/album", "2024", Kind::Link("f2-from/album/2024")),
     ("", "target", Kind::Dir),
     ("target", "precious.jpg", Kind::File(PHOTO)),
     ("", "pyftpdlib", Kind::Dir),
@@ -292,6 +311,23 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("caps-stuck-dir", "album", Kind::Dir),
     ("", IN_REFUSED, Kind::Dir),
     (IN_REFUSED, "a.jpg", Kind::File(ELSE)),
+    ("", "pf", Kind::Dir),
+    ("pf", "walk", Kind::Dir),
+    ("pf/walk", "a.jpg", Kind::File(PHOTO)),
+    ("pf/walk", "sub", Kind::Dir),
+    ("pf/walk/sub", "b.jpg", Kind::File(PHOTO)),
+    ("pf/walk", "sib", Kind::Dir),
+    ("pf/walk/sib", "s.jpg", Kind::File(PHOTO)),
+    ("pf/walk/sib", "deep", Kind::Link("pf/walk/sub")),
+    ("pf/walk", "out", Kind::Link("pf/keep")),
+    ("pf/walk", "self", Kind::Link("pf/walk")),
+    ("pf/walk", "up", Kind::Link("pf")),
+    ("pf/walk", "zsib", Kind::Link("pf/walk/sib")),
+    ("pf", "keep", Kind::Dir),
+    ("pf/keep", "k.jpg", Kind::File(PHOTO)),
+    ("pf", "locked", Kind::Dir),
+    ("pf/locked", "a.jpg", Kind::File(PHOTO)),
+    ("pf/locked", "link", Kind::Link("pf/keep")),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
 ];
@@ -348,6 +384,8 @@ pub struct Seen {
     pub sent: std::sync::atomic::AtomicU64,
     /// Every SIZE and CWD, with its path, in order.
     pub asked: Mutex<Vec<String>>,
+    /// The path of every DELE, in order.
+    pub deles: Mutex<Vec<String>>,
 }
 
 impl Seen {
@@ -467,6 +505,9 @@ impl Seen {
     /// The lines of MLSD for a folder of `GO` or of `DIALECTS`; `None` elsewhere (no MLSD there).
     fn mlsd(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
+        if proftpd::faithful(&dir) {
+            return Some(self.mlsd_proftpd(&dir));
+        }
         if let Some((_, link)) = DIALECTS.iter().find(|(d, _)| *d == dir) {
             return Some(self.mlsd_as(&dir, link));
         }
@@ -639,7 +680,7 @@ impl Seen {
 
 /// A line of LIST for the item `name` of the real folder `dir` (`Seen::listing`).
 fn line(dir: &str, name: &str, kind: &Kind) -> String {
-    let (go, unread, off) = (dir == GO, dir == UNREAD, OFF.contains(&dir));
+    let (go, unread, off) = (dir == GO, dir == UNREAD, OFF.contains(&dir) || proftpd::faithful(dir));
     match kind {
         Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
         Kind::Link(_) if off => format!("drwxr-xr-x    1 me       users          16 Oct 30 09:10 {name}\r\n"),

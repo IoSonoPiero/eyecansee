@@ -10,6 +10,8 @@
 //!   `out` (a link to `/loop/`);
 //! - `/numb/`, with `link`, a link to `/loop/` whose `lstat` always fails, though the folder it
 //!   leads to is read (B1 of 18/12: a double fault, which may never happen);
+//! - for a move onto itself a level below (FCU, 19/12, as on FTP): `/f1-from/album/2024/x.jpg`
+//!   and `/f1-to/album/`, a real folder, holding `2024`, a link to `/f1-from/album/2024/`;
 //! - `/album/`, as a hostile server could list it (audit 2.3): `a.jpg` and `../victim.txt`, read
 //!   at the path the client makes with that name;
 //! - the files given to `start`, in "/": a name, the size the server declares for it and its
@@ -74,6 +76,13 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("move/sub", "b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("", "numb", Item::Dir),
     ("numb", "link", Item::Link("loop")),
+    ("", "f1-from", Item::Dir),
+    ("f1-from", "album", Item::Dir),
+    ("f1-from/album", "2024", Item::Dir),
+    ("f1-from/album/2024", "x.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("", "f1-to", Item::Dir),
+    ("f1-to", "album", Item::Dir),
+    ("f1-to/album", "2024", Item::Link("f1-from/album/2024")),
     ("", "album", Item::Dir),
     ("album", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),

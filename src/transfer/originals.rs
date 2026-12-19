@@ -55,6 +55,11 @@ pub(super) fn places_unknown(to: &Store) -> bool {
 /// (`dest_place`); below the item, files only on this computer, where it costs no request (not
 /// under gvfs, where each look is slow): on a server a folder each.
 pub(super) async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+    if let (Store::Ftp(_), Store::Ftp(server)) = (&clip.op, to)
+        && clip.base == to_base
+    {
+        return within_ftp(clip, (to, server), src, list).await;
+    }
     let mut top = None;
     for (i, (from, dest, _)) in list.iter().enumerate() {
         let cheap = to.local_file(dest).is_some() && !to.gvfs(dest);
@@ -68,6 +73,49 @@ pub(super) async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str
         if top.as_ref().and_then(Option::as_ref).is_some_and(|t| there.starts_with(t)) {
             log!("move: {src:?} would write into itself through {dest:?} ({there:?})");
             return Err(("error-move-same-item", name(src).to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// `within` on one FTP server, which tells no real place (FCU, 19/12): by the `unique` of MLST, a
+/// folder the move writes into that is a folder of `src`, reached through a link (`f1-to/album/2024`
+/// a link to the `2024` moved: each file was written over itself, then deleted as the original).
+/// Folders only, one request each; where the server gives no `unique` (no MLST, as vsftpd), by the
+/// links it lists (`links_into`).
+async fn within_ftp(clip: &Clip, (to, server): (&Store, &crate::ftp::Server), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+    let folders = || list.iter().filter(|(from, _, _)| from.ends_with('/'));
+    let mut own = HashSet::new();
+    for (from, _, _) in folders() {
+        match server.unique(from).await {
+            Some(u) => own.insert(u),
+            None => return links_into(clip, (to, server), src, list).await,
+        };
+    }
+    for (_, dest, _) in folders() {
+        if server.unique(dest).await.is_some_and(|u| own.contains(&u)) {
+            log!("move: {src:?} would write into itself through {dest:?} (the same unique)");
+            return Err(("error-move-same-item", name(src).to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// `within_ftp` where the server gives no `unique`: in each folder the move writes into that is
+/// there already, the links to folders it lists (one listing each), where the move writes through
+/// one, told by putting `src` aside (`not_the_same`): a link that leads into it cannot be entered
+/// meanwhile. The folder of arrival itself was told already (`not_onto_itself`).
+async fn links_into(clip: &Clip, (to, server): (&Store, &crate::ftp::Server), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+    let dests: HashSet<&str> = list.iter().filter(|(from, _, _)| from.ends_with('/')).map(|(_, dest, _)| dest.as_str()).collect();
+    for dest in list.iter().filter(|(from, _, _)| from.ends_with('/')).map(|(_, dest, _)| dest) {
+        let links = match server.folder_links(dest).await {
+            Ok(links) => links,
+            Err((NOT_FOUND, _)) => continue,
+            Err(e) => return Err(e),
+        };
+        for link in links.iter().filter(|l| dests.contains(l.as_str())) {
+            log!("move: {src:?} writes through the link {link:?}: told by putting it aside");
+            not_the_same(&clip.op, src, to, link).await?;
         }
     }
     Ok(())

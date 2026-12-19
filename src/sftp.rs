@@ -1159,6 +1159,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// FCU, 19/12, as on FTP (`ftp.rs`, `fcu_ftp_folder_merged_into_a_folder_with_a_link_to_itself`):
+    /// `f1-from/album/` cut and merged (Replace) into `f1-to/`, whose `album` holds `2024`, a link
+    /// to `f1-from/album/2024/`. The move stops before anything is written or deleted.
+    #[test]
+    fn fcu_sftp_folder_merged_into_a_folder_with_a_link_to_itself() {
+        use crate::transfer::{Choice, Clip, Progress, run};
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-fcu/".into(), paths: vec!["f1-from/album/".into()], cut: true, text: String::new() };
+            let replace = std::collections::HashMap::from([("f1-from/album/".to_string(), Choice::Replace)]);
+            let (gone, r) = run(&clip, &server, "sftp://test-fcu/", "f1-to/", &replace, &Progress::default()).await;
+            let left: Vec<String> = server.names("f1-from/album/2024/").await.unwrap().into_iter().collect();
+            println!("move of f1-from/album/: {r:?}, gone {gone:?}; 2024 holds {left:?}");
+            assert_eq!(left, ["x.jpg"], "x.jpg is gone");
+            assert!(world.written.lock().unwrap().is_empty(), "written over itself");
+            assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
+            assert!(gone.is_empty(), "{gone:?}");
+        });
+    }
+
     /// 16/12, FTL (seen on FTP): Duplicates with the subfolders: one file reached by two paths
     /// (`move/a.jpg` and `move/keep/back/a.jpg`, `back` a link to `move/`) is one file, not a copy.
     /// Server: `tests/fake.rs`.
