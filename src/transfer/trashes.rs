@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Progress;
-use crate::source::{Store, TRASH_DIR, free_name};
+use crate::source::{Store, TRASH_DIR, free_name, name};
 
 /// Where the first trash folder in `rel` ends, its "/" included: a whole name, at any depth.
 pub(super) fn trash_end(rel: &str) -> Option<usize> {
@@ -32,8 +32,10 @@ pub(super) type Trashes = HashMap<String, (HashSet<String>, HashMap<String, Stri
 /// come along in a move: the original folder is deleted afterwards, and its trash with it (lost
 /// before 0.73.1). In a
 /// trash that is already at the destination (merging folders) nothing is replaced: an item whose
-/// name is taken becomes "name (2)", as when keeping both, and what it contains follows it.
-pub(super) async fn place(to: &Store, dest: &str, rel: &str, cut: bool, trashes: &mut Trashes) -> Option<String> {
+/// name is taken becomes "name (2)", as when keeping both, and what it contains follows it; a
+/// photo with its sidecars (`sidecar_follow::new_pair_names`, TD13). `from`: the source and the
+/// folder pasted.
+pub(super) async fn place(to: &Store, (from, src): (&Store, &str), dest: &str, rel: &str, cut: bool, trashes: &mut Trashes) -> Option<String> {
     let Some(end) = trash_end(rel) else {
         return Some(rel.to_string());
     };
@@ -45,8 +47,14 @@ pub(super) async fn place(to: &Store, dest: &str, rel: &str, cut: bool, trashes:
         return Some(rel.to_string());
     }
     if !trashes.contains_key(trash) {
-        let taken = to.names(&format!("{dest}{trash}")).await.unwrap_or_default();
-        trashes.insert(trash.to_string(), (taken, HashMap::new()));
+        let mut taken = to.names(&format!("{dest}{trash}")).await.unwrap_or_default();
+        let mut pairs = HashMap::new();
+        if !taken.is_empty() {
+            let there = format!("{src}{trash}");
+            let files = from.children(&there).await.unwrap_or_default().into_iter().filter(|p| !p.ends_with('/')).map(|p| name(&p).to_string()).collect();
+            pairs = crate::sidecar_follow::new_pair_names(from, &there, &files, &mut taken).await;
+        }
+        trashes.insert(trash.to_string(), (taken, pairs));
     }
     let (taken, renamed) = trashes.get_mut(trash)?;
     let (top, below) = rest.split_once('/').map_or((rest, None), |(t, b)| (t, Some(b)));
