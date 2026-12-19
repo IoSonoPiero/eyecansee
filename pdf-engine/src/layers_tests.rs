@@ -165,3 +165,27 @@ fn layer_requests_and_answers() {
     write_answer(&mut out, &Answer::Layers(Layers::default())).unwrap();
     assert_eq!(String::from_utf8(out).unwrap(), "layers 4 1 1\n0 0 1 0 Base\n1 1 0 0 È o\n0 - 0 0 Group\n1 2 0 1 Print\n1 2\nlayers 0 0 0\n");
 }
+
+/// S.5 (audit 15/12): a list of layers that holds itself twice (made on purpose, nothing a writer
+/// makes) adds no row at each step but doubled the visits at each of its 32 levels, 2^32 of them:
+/// the engine stayed busy until its watchdog ended it, at every request of its layers. Now it is
+/// read at once, without rows; so is a list whose two halves hold each other.
+#[test]
+fn a_list_of_layers_that_holds_itself_is_read_at_once() {
+    for lists in [vec!["[6 0 R 6 0 R]"], vec!["[7 0 R 7 0 R 7 0 R]", "[6 0 R 6 0 R 6 0 R]"]] {
+        let mut objects: Vec<String> = vec![
+            "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] /D << /Order [6 0 R] >> >> >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".into(),
+            "<< >>".into(),
+            "<< /Type /OCG /Name (Loop) >>".into(),
+        ];
+        objects.extend(lists.iter().map(|l| l.to_string()));
+        let pdf = crate::tests::pdf_of(&objects);
+        let (done, wait) = std::sync::mpsc::channel();
+        // A thread of its own: without the ceiling it would not end before the test program.
+        std::thread::spawn(move || done.send(read(pdf, "")).unwrap());
+        let l = wait.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_else(|_| panic!("{lists:?}: still reading after 10 s"));
+        assert!(l.rows.is_empty(), "{lists:?}: {:?}", l.rows);
+    }
+}
