@@ -532,8 +532,7 @@ mod tests {
             for stl in [false, true] {
                 let m = if stl { unrolled(&hills(n), 0.0) } else { hills(n) };
                 let tris = m.tris.len();
-                let (fns, names): ([fn(&Mesh) -> Sizes; 2], _) = ([sizes_before, sizes], ["before", "now"]);
-                for (f, name) in fns.into_iter().zip(names) {
+                for (f, name) in [(sizes_before as fn(&Mesh) -> Sizes, "before"), (sizes, "now")] {
                     let t = std::time::Instant::now();
                     let (_, peak) = crate::test_alloc::peak(|| f(&m));
                     println!("{tris} triangles{}, {name}: {:.2?}, {} MB at most ({:.1} bytes for each)", if stl { " as in an STL" } else { "" }, t.elapsed(), peak >> 20, peak as f64 / tris as f64);
