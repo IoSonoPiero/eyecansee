@@ -9,6 +9,8 @@ thread_local! {
     /// another thread made), and the most of them since `peak` began.
     static NOW: Cell<isize> = const { Cell::new(0) };
     static MOST: Cell<isize> = const { Cell::new(0) };
+    /// Bytes this thread has asked for, all of them, given back or not.
+    static ASKED: Cell<usize> = const { Cell::new(0) };
 }
 
 fn add(bytes: isize) {
@@ -18,6 +20,9 @@ fn add(bytes: isize) {
         now.set(v);
         let _ = MOST.try_with(|most| most.set(most.get().max(v)));
     });
+    if bytes > 0 {
+        let _ = ASKED.try_with(|asked| asked.set(asked.get().wrapping_add(bytes as usize)));
+    }
 }
 
 struct Counting;
@@ -68,4 +73,11 @@ pub fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
     MOST.with(|most| most.set(start));
     let out = f();
     (out, MOST.with(Cell::get).saturating_sub(start).max(0) as usize)
+}
+
+/// As `peak`, with all the bytes `f` asked for on this thread, given back or not.
+pub fn peak_and_asked<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    let asked = ASKED.with(Cell::get);
+    let (out, most) = peak(f);
+    (out, most, ASKED.with(Cell::get).wrapping_sub(asked))
 }
