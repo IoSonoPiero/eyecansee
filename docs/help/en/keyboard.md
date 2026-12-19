@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are doing, and, at the top under **Now**, those of a window open over it while it is open, Measure's own with Measure on and, in the editor, those of the tool in use (the others come under their own titles, such as **Other files** or **Tools**); this page has them all.
+All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are doing. At the top, under **Now**, come the keys of what is open at that moment, while it is open: a window over the page or the box of a job under way, the address bar while you type in it, the search box of a PDF or its text selected, a print being prepared, Measure with Measure on and, in the editor, the tool in use; the others come under their own titles, such as **Other files** or **Tools**. This page has them all.
 
 ## Everywhere
 
@@ -32,6 +32,7 @@ While the menu bar has the keyboard, its keys reach nothing else: Esc does not c
 |---|---|
 | F5 | Read the open folder again, and only that one (in the viewer, the open image stays shown) |
 | F11 | Full screen and back; in the viewer only the image is shown, without menus or bars |
+| Esc (while a print is being prepared, on Linux) | Cancel the print; nothing reaches the printer (see [Printing](print.md)) |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the photo 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected photos are saved after asking (see [Rotating and flipping](rotate.md)) |
 | **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files |
 | **Ctrl + Shift + D** | Bookmarks: the list opens; ↓ enters it, Enter opens the bookmark chosen (see [Bookmarks](bookmarks.md)) |
@@ -126,7 +127,7 @@ In the **Network** block: ↓ and ↑ change folder, **Enter** opens it, **Tab**
 
 The mouse wheel zooms around the pointer, + and − around the middle of the window; Ctrl and the wheel always zoom, even when the wheel is set to change image (see [Options](options.md)).
 
-**Tab**, the double click, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, 3D models and drawings.
+**Tab**, the double click, **Ctrl + X**, F2, Del and **Shift + Del** work in the same way on videos, audio files, PDF documents (the double click outside the text), 3D models and drawings.
 
 ## In the viewer: videos and audio
 
@@ -167,6 +168,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Home, End | First, last item |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
 | **Ctrl + Shift + S** | Save the model as it is shown, as an image (**Ctrl + S**, which saves over the original, is greyed out on a model) |
+| **Ctrl + C** | Copy the model as it is shown, as an image, to paste it into another program; while measuring, its results |
 | Esc | Back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid, even while measuring |
 
@@ -185,6 +187,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | M | Measure (then D distance, A area, G angle; Enter closes an area, Backspace removes the last point, Esc clears the points and then closes Measure, **Ctrl + C** copies the results, M again closes it) |
 | N, **Shift + N** | Next, previous change, when comparing two drawings |
 | **Ctrl + Shift + S** | Save the drawing as an image |
+| **Ctrl + C** | Copy the drawing as it is shown, as an image, to paste it into another program; while measuring, its results |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |
 | Esc | Back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid; while measuring it closes an area, and does nothing when there is none to close |
@@ -209,6 +212,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Ctrl + P** | Print (see [Printing](print.md)) |
 | F9 | Show or hide the page thumbnails (PDF of more than one page) |
 | **Ctrl + L** | Layers panel (PDF with layers) |
+| Double click outside the text | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid |
 

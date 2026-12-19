@@ -1,6 +1,6 @@
 # Scorciatoie da tastiera
 
-Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo, e, in cima sotto **Adesso**, quelli di una finestra aperta sopra finché è aperta, quelli della Misura con la Misura accesa e, nell'editor, quelli dello strumento in uso (gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**); questa pagina li ha tutti.
+Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo. In cima, sotto **Adesso**, ci sono i tasti di ciò che è aperto in quel momento, finché è aperto: una finestra sopra la pagina o il riquadro di un lavoro in corso, la barra degli indirizzi mentre ci scrivi, la casella di ricerca di un PDF o il suo testo selezionato, una stampa in preparazione, la Misura quando è accesa e, nell'editor, lo strumento in uso; gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**. Questa pagina li ha tutti.
 
 ## Ovunque
 
@@ -32,6 +32,7 @@ Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altr
 |---|---|
 | F5 | Rilegge la cartella aperta, solo quella (nel visore resta sull'immagine aperta) |
 | F11 | Schermo intero e ritorno; nel visore si vede solo l'immagine, senza menu né barre |
+| Esc (mentre si prepara una stampa, su Linux) | Annulla la stampa; alla stampante non arriva niente (vedi [Stampare](print.md)) |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota la foto di 90° in senso orario, antiorario: nel visore la vedi prima di salvarla, nella griglia le foto selezionate vengono salvate dopo la conferma (vedi [Ruotare e riflettere](rotate.md)) |
 | **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file |
 | **Ctrl + Maiusc + D** | Segnalibri: si apre l'elenco; ↓ ci entra, Invio apre il segnalibro scelto (vedi [Segnalibri](bookmarks.md)) |
@@ -126,7 +127,7 @@ Nel blocco **Rete**: ↓ e ↑ cambiano cartella, **Invio** la apre, **Tab** pas
 
 La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della finestra; Ctrl con la rotellina ingrandisce sempre, anche quando la rotellina è impostata per cambiare immagine (vedi [Opzioni](options.md)).
 
-**Tab**, il doppio clic, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, modelli 3D e disegni.
+**Tab**, il doppio clic, **Ctrl + X**, F2, Canc e **Maiusc + Canc** funzionano allo stesso modo su video, file audio, documenti PDF (il doppio clic fuori dal testo), modelli 3D e disegni.
 
 ## Nel visore: video e audio
 
@@ -167,6 +168,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Inizio, Fine | Primo, ultimo elemento |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
 | **Ctrl + Maiusc + S** | Salva il modello come si vede, come immagine (**Ctrl + S**, che salva sopra l'originale, su un modello è grigio) |
+| **Ctrl + C** | Copia il modello come si vede, come immagine, per incollarlo in un altro programma; durante la Misura, i risultati |
 | Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia, anche mentre misuri |
 
@@ -185,6 +187,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | M | Misura (poi D distanza, A area, G angolo; Invio chiude un'area, Backspace toglie l'ultimo punto, Esc cancella i punti e poi chiude la misura, **Ctrl + C** copia i risultati, M di nuovo la chiude) |
 | N, **Maiusc + N** | Modifica successiva, precedente, confrontando due disegni |
 | **Ctrl + Maiusc + S** | Salva il disegno come immagine |
+| **Ctrl + C** | Copia il disegno come si vede, come immagine, per incollarlo in un altro programma; durante la Misura, i risultati |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
 | Esc | Torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia; mentre misuri chiude un'area, e non fa niente quando non ce n'è una da chiudere |
@@ -209,6 +212,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Ctrl + P** | Stampa (vedi [Stampare](print.md)) |
 | F9 | Mostra o nasconde le miniature delle pagine (PDF di più pagine) |
 | **Ctrl + L** | Riquadro dei livelli (PDF con livelli) |
+| Doppio clic fuori dal testo | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 | Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia |
 

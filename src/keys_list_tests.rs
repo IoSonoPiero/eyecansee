@@ -541,22 +541,25 @@ fn grid_keys_in_groups() {
 }
 
 /// The double click in the key lists follows the Options (#349): every list of a viewer says
-/// what it does, in both languages, with no placeholder left.
+/// what it does, in both languages, with no placeholder left. On a PDF only outside the text: on
+/// a word it selects it (TK8, Keys check of 18/12, point 3; `pdf_takes_double_click`).
 #[test]
 fn double_click_in_the_key_lists() {
     use crate::i18n::I18n;
     assert_eq!((super::double_keys(false), super::double_keys(true)), ("keys-double-grid", "keys-double-full"));
     let said = [
-        ("en", "Double click: back to the grid", "Double click: enter and leave full screen"),
-        ("it", "Doppio clic: torna alla griglia", "Doppio clic: entra ed esce dallo schermo intero"),
+        ("en", "Double click", " outside the text", ": back to the grid", ": enter and leave full screen"),
+        ("it", "Doppio clic", " fuori dal testo", ": torna alla griglia", ": entra ed esce dallo schermo intero"),
     ];
-    for (lang, grid, full) in said {
+    for (lang, key, pdf, grid, full) in said {
         let i18n = I18n::new(lang);
         for id in ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts"] {
-            for (to_full, want) in [(false, grid), (true, full)] {
+            for (to_full, what) in [(false, grid), (true, full)] {
                 let double = i18n.t(super::double_keys(to_full));
                 let text = super::viewer_lists(id).iter().map(|l| i18n.t_args(l, &[("double", &double)])).collect::<Vec<_>>().join(" | ");
-                assert!(text.contains(want), "{lang} {id} {to_full}: {text}");
+                let want = format!("{key}{}{what}", if id == "hint-pdf" { pdf } else { "" });
+                assert!(text.contains(&want), "{lang} {id} {to_full}: {text}");
+                assert_eq!(text.contains(&format!("{key}{what}")), id != "hint-pdf", "{lang} {id} {to_full}: {text}");
                 assert!(!text.contains("$double") && !text.contains('{'), "{lang} {id} {to_full}: {text}");
             }
         }
@@ -642,6 +645,75 @@ fn titled_screen_keys_in_columns_in_a_low_window() {
                 .textures_delta
                 .clear();
             assert!(size.y <= room.y && size.x <= room.x, "{lang} {ids:?}: not every row seen, {size:?} in {room:?}");
+        }
+    }
+}
+
+/// TK8 (Keys check of 18/12, point 2): the grid's Tab row names the parts Tab goes through in
+/// their order (`tab_order::step`: bookmarks, devices, network folders, then the folder tree),
+/// in both languages. The network block came on 9/12, after the text.
+#[test]
+fn grid_tab_row_names_every_part_in_order() {
+    let parts = [("en", ["bookmarks", "devices", "network folders", "the folders"]), ("it", ["segnalibri", "dispositivi", "cartelle di rete", "le cartelle"])];
+    for (lang, names) in parts {
+        let text = crate::i18n::I18n::new(lang).t("hint-grid-move");
+        let rows = super::key_rows(&text);
+        let (_, tab) = rows.iter().find(|(k, _)| k.starts_with("Tab")).unwrap_or_else(|| panic!("{lang}: no Tab row in {text}"));
+        let at: Vec<Option<usize>> = names.iter().map(|n| tab.rfind(n)).collect();
+        assert!(at.iter().all(Option::is_some) && at.windows(2).all(|w| w[0] < w[1]), "{lang}: {tab}");
+    }
+}
+
+/// TK8 (Keys check of 18/12, point 4): with the guide open, its row says every case where two
+/// Esc close it (`App::help_esc`): the pointer over it, the keyboard in it (after Tab, or typing
+/// in its search), and the guide over a window, wherever the pointer is (`under_guide`).
+#[test]
+fn guide_open_row_says_when_esc_closes_it() {
+    for (lang, cases) in [("en", ["pointer", "keyboard", "over a window"]), ("it", ["puntatore", "tastiera", "sopra una finestra"])] {
+        let text = crate::i18n::I18n::new(lang).t("hint-help-open");
+        let rows = super::key_rows(&text);
+        let (_, esc) = rows.iter().find(|(k, _)| k.starts_with("Esc")).unwrap_or_else(|| panic!("{lang}: no Esc row in {text}"));
+        assert!(cases.iter().all(|c| esc.contains(c)), "{lang}: {esc}");
+    }
+}
+
+/// The section of the keys page `md` under the heading starting with `heading`, to the next.
+fn guide_section<'a>(md: &'a str, heading: &str) -> &'a str {
+    let start = md.find(&format!("\n## {heading}")).unwrap_or_else(|| panic!("no section {heading}"));
+    let rest = &md[start + 1..];
+    rest[3..].find("\n## ").map_or(rest, |end| &rest[..end + 3])
+}
+
+const KEYS_PAGE: [(&str, &str); 2] = [("en", include_str!("../docs/help/en/keyboard.md")), ("it", include_str!("../docs/help/it/keyboard.md"))];
+
+/// TK8 (Keys check of 18/12, point 7): the keys page ("this page has them all") has the Esc that
+/// cancels a print being prepared, which the Keys button lists under "Now" (`hint-print-wait`).
+#[test]
+fn keys_page_has_the_esc_of_a_print() {
+    for ((lang, md), heading) in KEYS_PAGE.into_iter().zip(["In the grid and the viewer", "Nella griglia e nel visore"]) {
+        assert!(crate::i18n::I18n::new(lang).t("hint-print-wait").starts_with("Esc:"), "{lang}");
+        let esc = guide_section(md, heading).lines().any(|l| l.starts_with("| Esc (") && l.contains("(print.md)"));
+        assert!(esc, "{lang}: no row of Esc for a print in {heading}");
+    }
+}
+
+/// TK8 (Keys check of 18/12, point 8): every screen of the viewer whose Keys list has Ctrl + C
+/// has it in its table of the keys page too.
+#[test]
+fn keys_page_has_ctrl_c_where_the_list_has_it() {
+    let tables = [
+        ("hint-image", "In the viewer: images", "Nel visore: immagini"),
+        ("hint-pdf", "In the viewer: PDF", "Nel visore: documenti PDF"),
+        ("hint-model", "In the viewer: 3D models", "Nel visore: modelli 3D"),
+        ("hint-cad", "In the viewer: CAD drawings", "Nel visore: disegni CAD"),
+    ];
+    for (lang, md) in KEYS_PAGE {
+        let i18n = crate::i18n::I18n::new(lang);
+        for (screen, en, it) in tables {
+            let listed = super::viewer_lists(screen).iter().any(|id| super::key_rows(&i18n.t_args(id, &[("double", "x")])).iter().any(|(k, _)| *k == "Ctrl + C"));
+            assert!(listed, "{lang} {screen}: no Ctrl + C in the list");
+            let heading = if lang == "en" { en } else { it };
+            assert!(guide_section(md, heading).contains("| **Ctrl + C** |"), "{lang}: no Ctrl + C in {heading}");
         }
     }
 }
