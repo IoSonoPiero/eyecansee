@@ -248,7 +248,7 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
         let gone = if links.gone.contains(dir) {
             true
         } else if links.top(dir) {
-            remove_link(from, dir, p).await
+            remove_link(from, dir, copied, p).await
         } else if links.through(dir) {
             false
         } else {
@@ -297,13 +297,17 @@ async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<
     remove_if_empty(from, dir, walked, p).await
 }
 
-/// A link to a folder copied through: the link goes, what it leads to stays. If it cannot go, it
-/// stays and is named.
-async fn remove_link(from: &Store, dir: &str, p: &Progress) -> bool {
+/// A link to a folder copied through: the link goes, what it leads to stays. If it cannot go (on
+/// FTP also a folder not told from a link, B2C of 19/12), it stays with what it holds: the files
+/// copied from it are counted as copied but not moved (`Progress::kept`), which the end of the
+/// move says. Not among the items that arrived during the move (`Progress::left`): that was not
+/// true (review of 19/12).
+async fn remove_link(from: &Store, dir: &str, copied: &[String], p: &Progress) -> bool {
     let r = from.remove_link(dir).await;
     log!("move: link {dir:?} removed: {r:?}");
     if r.is_err() {
-        p.left.lock().unwrap().push(dir.to_string());
+        let files = copied.iter().filter(|f| !f.ends_with('/') && f.starts_with(dir)).count();
+        p.kept.fetch_add(files, Ordering::Relaxed);
     }
     r.is_ok()
 }
@@ -354,9 +358,10 @@ struct Links {
 }
 
 impl Links {
-    /// Not when `src` cannot be told a link or not (B1 of 18/12: its `lstat` not answered, it was
-    /// taken for a folder, and what it leads to went), nor when its real path is not answered
-    /// (B1C, 19/12): then nothing goes.
+    /// Not when `src` cannot be told a link or not on SFTP (B1 of 18/12: its `lstat` not answered,
+    /// it was taken for a folder, and what it leads to went), nor when its real path is not
+    /// answered there (B1C, 19/12): then nothing goes. On this computer as before (Piero, 19/12):
+    /// a real path not answered tells no link.
     async fn find(from: &Store, src: &str, copied: &[String]) -> Result<Links, Error> {
         if let Store::Ftp(server) = from {
             return Ok(Links::on_ftp(server, src, copied).await);
@@ -366,8 +371,13 @@ impl Links {
             links.mark(src, copied);
             return Ok(links);
         }
-        // Not asked (B1C, 19/12): the folders reached through a link cannot be told, nothing goes.
-        let Some(top) = from.real_path_asked(src).await? else { return Ok(links) };
+        let top = match from {
+            // Not answered on SFTP (B1C, 19/12): the folders reached through a link cannot be
+            // told, nothing goes.
+            Store::Sftp(_) => from.real_path_asked(src).await?,
+            _ => from.real_path(src).await,
+        };
+        let Some(top) = top else { return Ok(links) };
         for dir in copied.iter().filter(|f| f.ends_with('/') && f.len() > src.len() && f.starts_with(src)) {
             let wanted = format!("{top}/{}", dir[src.len()..].trim_end_matches('/'));
             if from.real_path(dir).await.as_deref() != Some(wanted.as_str()) {
@@ -380,9 +390,10 @@ impl Links {
     /// On FTP each folder copied, from the top, told from a link before any file goes
     /// (`ftp::Teller`): a link goes, and nothing below it (16/12, FTL: ProFTPD with `ShowSymlinks
     /// off` lists a link to a folder as the folder, and the move deleted the files of the folder it
-    /// leads to; difetto 1 of 19/12, the link chosen itself, to a folder beside it). A folder not
-    /// told (a server whose listings do not say, B2C of 19/12; the connection lost) is not gone
-    /// down either: it stays, named at the end (`remove_link` fails).
+    /// leads to; first fault of the review of 19/12, the link chosen itself, to a folder beside
+    /// it). A folder not told (a server whose listings do not say, B2C of 19/12; the connection
+    /// lost) is not gone down either: it stays, its files counted as copied but not moved
+    /// (`remove_link` fails).
     async fn on_ftp(server: &crate::ftp::Server, src: &str, copied: &[String]) -> Links {
         let mut links = Links::default();
         let mut dirs: Vec<&String> = copied.iter().filter(|f| f.ends_with('/') && f.starts_with(src)).collect();

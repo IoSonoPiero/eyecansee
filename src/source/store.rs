@@ -56,8 +56,8 @@ impl Store {
         self.real_path_asked(path).await.ok().flatten()
     }
 
-    /// `real_path`, with the error where it was asked and not answered (B1C, 19/12: the end of a
-    /// move does not go on without it).
+    /// `real_path`, with the error where it was asked and not answered (B1C, 19/12: on SFTP the
+    /// end of a move does not go on without it).
     pub async fn real_path_asked(&self, path: &str) -> Result<Option<String>, Error> {
         match self {
             Store::Dal(op) if op.info().scheme() == "fs" => {
@@ -73,16 +73,13 @@ impl Store {
 
     /// Whether `path` (a folder: "/" at its end) is a link, where that is known: this computer and
     /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Teller`),
-    /// nor a phone, which has none. One that cannot be read is an error (B1 of 18/12); one not
-    /// there is no link.
+    /// nor a phone, which has none. On SFTP one that cannot be read is an error (B1 of 18/12); one
+    /// not there is no link. On this computer one that cannot be read is no link, as before
+    /// (Piero, 19/12: the move on this computer stays as it was).
     pub async fn is_link(&self, path: &str) -> Result<bool, Error> {
         let link = path.trim_end_matches('/');
         let r = match self {
-            Store::Dal(op) if op.info().scheme() == "fs" => match local_path(op, link).symlink_metadata() {
-                Ok(m) => Ok(m.file_type().is_symlink()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                Err(e) => Err(("error-detail", e.to_string())),
-            },
+            Store::Dal(op) if op.info().scheme() == "fs" => Ok(local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())),
             Store::Sftp(server) => server.is_link(link).await,
             _ => Ok(false),
         };

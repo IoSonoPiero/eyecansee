@@ -28,7 +28,7 @@ fn fcu_walk_leaves_out_the_links_proftpd_shows_as_folders() {
     });
 }
 
-/// Elimina per sempre of a folder that holds links: the links go (DELE), the folders are gone
+/// Delete for good of a folder that holds links: the links go (DELE), the folders are gone
 /// down without a DELE first (B2 of 18/12 (a): a server that refuses DELE of a folder with
 /// "Permission denied" stopped every deletion), and where the links lead stays.
 #[test]
@@ -109,7 +109,7 @@ fn fcu_move_leaves_the_links_proftpd_shows_as_folders() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Difetto 1 of the review of 19/12: the link `pf/walk/zsib` (to `sib/`, beside it) itself chosen
+/// First fault of the review of 19/12: the link `pf/walk/zsib` (to `sib/`, beside it) itself chosen
 /// and deleted for good. Its ".." is the folder it is listed in, as that of a real folder: it was
 /// taken for one, gone down, and the files of `sib/` went. Only the link goes.
 #[test]
@@ -125,7 +125,7 @@ fn fcu_delete_of_a_link_to_a_folder_beside_it() {
     });
 }
 
-/// Difetto 1, at the end of a move: the link `pf/walk/zsib` itself cut and pasted to this
+/// First fault of the review of 19/12, at the end of a move: the link `pf/walk/zsib` itself cut and pasted to this
 /// computer. What it leads to is copied, then only the link goes from the server, never the files
 /// of `sib/`.
 #[test]
@@ -152,9 +152,10 @@ fn fcu_move_of_a_link_to_a_folder_beside_it() {
 
 /// B2C of 19/12: where the server tells no link from a folder without touching it (no `unique`
 /// nor lines "."/".." in its listing: LIST only, as `f2-from/`; MLSD without them, as pyftpdlib
-/// and Pure-FTPd with `-b`, whose MLSD calls `link` a folder), DELE was sent to each folder to
+/// and Pure-FTPd with `-b`, whose MLSD calls `link` a folder; and a greeting that names no server
+/// whose LIST writes every link as one, `lists_links`), DELE was sent to each folder to
 /// tell it. That a server never deletes a folder with its files on DELE cannot be shown, so
-/// nothing goes there: Elimina per sempre stops before anything, saying the folder could not be
+/// nothing goes there: Delete for good stops before anything, saying the folder could not be
 /// checked.
 #[test]
 fn b2c_delete_where_links_cannot_be_told_stops() {
@@ -173,7 +174,8 @@ fn b2c_delete_where_links_cannot_be_told_stops() {
 }
 
 /// B2C of 19/12, at the end of a move: `pure-ftpd-b/` cut and pasted to this computer. It is
-/// copied; on the server nothing goes, and the folder is named among what stayed.
+/// copied; on the server nothing goes, and the end says its file copied but not moved; not among
+/// the items that arrived during the move (second point of the review of 19/12: not true).
 #[test]
 fn b2c_move_where_links_cannot_be_told_leaves_the_originals() {
     use crate::transfer::{Clip, Progress, run};
@@ -188,12 +190,13 @@ fn b2c_move_where_links_cannot_be_told_leaves_the_originals() {
         let p = Progress::default();
         let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
         let left = p.left.lock().unwrap().clone();
-        println!("move of pure-ftpd-b/: {r:?}, gone {gone:?}; left {left:?}; DELE: {:?}", seen.deles.lock().unwrap());
+        let kept = p.kept.load(std::sync::atomic::Ordering::Relaxed);
+        println!("move of pure-ftpd-b/: {r:?}, gone {gone:?}; left {left:?}; kept {kept}; DELE: {:?}", seen.deles.lock().unwrap());
         assert!(!seen.deleted("pure-ftpd-b", "a.jpg") && !seen.deleted("target", "precious.jpg"), "a file went");
         assert!(seen.deles.lock().unwrap().is_empty(), "DELE sent: {:?}", seen.deles.lock().unwrap());
         assert_eq!(std::fs::read(dir.join("pure-ftpd-b/a.jpg")).unwrap(), b"not a jpeg", "the copy");
         assert!(gone.is_empty(), "{gone:?}");
-        assert_eq!(left, ["pure-ftpd-b/"], "the folder that stayed, named");
+        assert_eq!((left.len(), kept), (0, 1), "said arrived during the move, or not said copied but not moved");
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
