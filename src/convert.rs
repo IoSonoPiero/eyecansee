@@ -164,6 +164,12 @@ impl Window {
     pub(crate) fn read(&self) -> Option<&Arc<Original>> {
         self.original.as_ref().and_then(|o| o.as_ref().ok()).map(|(o, ..)| o)
     }
+
+    /// The error the page shows, if any.
+    #[cfg(test)]
+    pub(crate) fn error_shown(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
 }
 
 impl crate::App {
@@ -309,6 +315,7 @@ impl crate::App {
             }
             Err((id, detail)) => {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
+                self.save_as_failed();
                 if let Some(w) = &mut self.convert {
                     w.saving = false;
                     w.error = Some(self.i18n.error(id, &detail));

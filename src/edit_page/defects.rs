@@ -237,6 +237,38 @@ fn audit_5_15_b_save_as_that_fails_says_it() {
     assert_eq!(w.doc.objects.len(), 1, "its changes kept");
 }
 
+/// LL3, second pass (the reviewer, 19/12, point 1): Save as… over the editor with changes not
+/// saved, "Close EyeCanSee" answered while it was written, the write failed: EyeCanSee closed all
+/// the same, the drawing lost without the editor's question. The close is called off: EyeCanSee
+/// stays, Save as… with its error over the editor, the drawing kept.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
+    if own_folder("edit_page::defects::ll3_a_save_as_that_fails_after_close_keeps_the_drawing") {
+        return;
+    }
+    let mut h = Harness::new(&white("ll3-save-as-fails"));
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
+    h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
+    // A save under way, made up: counted by hand; its answer below, a failure, made up too.
+    h.app.ending.quit_jobs.saving_as = 1;
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
+    let path = h.app.editor.as_ref().unwrap().path.clone();
+    h.app.tx.send(crate::loader::Msg::Saved(format!("{path}.made-up"), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+    for _ in 0..3 {
+        h.frame(Vec::new());
+        assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed after a Save as… that failed, the drawing lost");
+    }
+    assert!(h.app.convert.as_ref().is_some_and(|w| w.error_shown().is_some()), "the error not on Save as…");
+    let w = h.app.editor.as_ref().expect("the editor closed");
+    assert_eq!(w.doc.objects.len(), 1, "the drawing lost");
+}
+
 /// The field where the letters are typed on the image, if drawn in the last frame.
 fn typing_field(h: &Harness) -> Option<egui::Rect> {
     h.ctx.read_response(egui::Id::unique(super::typing::ON_IMAGE)).map(|r| r.rect)
