@@ -645,3 +645,18 @@ fn titled_screen_keys_in_columns_in_a_low_window() {
         }
     }
 }
+
+/// TK8 (Keys check of 18/12, point 2): the grid's Tab row names the parts Tab goes through in
+/// their order (`tab_order::step`: bookmarks, devices, network folders, then the folder tree),
+/// in both languages. The network block came on 9/12, after the text.
+#[test]
+fn grid_tab_row_names_every_part_in_order() {
+    let parts = [("en", ["bookmarks", "devices", "network folders", "the folders"]), ("it", ["segnalibri", "dispositivi", "cartelle di rete", "le cartelle"])];
+    for (lang, names) in parts {
+        let text = crate::i18n::I18n::new(lang).t("hint-grid-move");
+        let rows = super::key_rows(&text);
+        let (_, tab) = rows.iter().find(|(k, _)| k.starts_with("Tab")).unwrap_or_else(|| panic!("{lang}: no Tab row in {text}"));
+        let at: Vec<Option<usize>> = names.iter().map(|n| tab.rfind(n)).collect();
+        assert!(at.iter().all(Option::is_some) && at.windows(2).all(|w| w[0] < w[1]), "{lang}: {tab}");
+    }
+}
