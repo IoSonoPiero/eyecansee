@@ -32,6 +32,8 @@ pub(crate) mod desktop_types;
 
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_limit;
+// The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
+mod svg_layers;
 #[cfg(test)]
 use svg_limit::SVG_MAX_DEPTH;
 pub(crate) use svg_limit::svg_size;
@@ -574,9 +576,15 @@ pub(crate) fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
 }
 
 fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<DynamicImage> {
+    svg_within(bytes, side, options, svg_layers::LAYERS_MOST)
+}
+
+/// The SVG `bytes` drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
+/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused).
+fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<DynamicImage> {
     let tree = svg_tree(bytes, options)?;
     let size = tree.size();
-    let scale = side / size.width().max(size.height());
+    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most);
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
