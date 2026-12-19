@@ -308,7 +308,7 @@ fn qsv_scale(size: Size, enlarge: bool) -> Option<String> {
 /// The arguments of ffmpeg for one video. `audio_encoders`: those this FFmpeg has. FFmpeg turns
 /// the picture as the phone recorded it by itself; `turn` comes after.
 /// `(input, output)`: the files. `tags`: container tags added to the file (`-metadata`) when `v.meta`, such as a dashcam's position.
-/// Every audio track goes, and every subtitle of `tracks` the container can hold (#442, `ffmpeg_tracks`).
+/// Every audio track FFmpeg can read goes, and every subtitle of `tracks` the container can hold (#442, `ffmpeg_tracks`).
 /// `on_card`: the video read, turned and resized by the encoder's card (`Probe::card` says where it works).
 #[allow(clippy::too_many_arguments)]
 pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (input, output): (&str, &str), audio_encoders: &[String], (tags, tracks): (&[(String, String)], &Tracks)) -> Vec<String> {
@@ -333,7 +333,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
     // the container holds it).
     let audio = if copy { Some(&"copy") } else { c.audio.iter().find(|e| audio_encoders.iter().any(|a| a == *e)) }.filter(|_| v.audio);
     if audio.is_some() {
-        a.extend(["-map".into(), "0:a?".into()]);
+        a.extend(crate::ffmpeg_tracks::audio_maps(tracks));
     }
     a.extend(crate::ffmpeg_tracks::subtitle_maps(c.muxer, tracks));
     let filters: Vec<String> = match card {

@@ -1,5 +1,5 @@
 //! The audio and subtitle tracks of a video converted, without the interface (#442, CST): every
-//! audio track goes into the new file, and every subtitle track the container can hold: copied
+//! audio track FFmpeg can read goes into the new file, and every subtitle track the container can hold: copied
 //! when it holds it as it is, else turned into the container's own text subtitles. Subtitles made
 //! of pictures (DVD, Blu-ray) go only where they fit as they are (MKV); AVI and GIF hold none.
 //! The language of each track stays also without the metadata. What `ffmpeg -i` says of the file
@@ -36,10 +36,34 @@ impl Tracks {
         Tracks::of(&String::from_utf8_lossy(&out.stderr))
     }
 
-    /// The audio codecs, for `video_copy::holds`.
+    /// The audio codecs, for `video_copy::holds`: those of the tracks that go (`audio_kept`).
     pub fn audio_codecs(&self) -> Vec<&str> {
-        self.audio.iter().map(|t| t.codec.as_str()).collect()
+        self.audio_kept().map(|(_, t)| t.codec.as_str()).collect()
     }
+
+    /// The audio tracks that go into the new file, with their number among the original's: all
+    /// but those FFmpeg cannot read ("Audio: none", a codec it does not know), which would make
+    /// the whole video fail (the reviewer and Piero, 19/12).
+    fn audio_kept(&self) -> impl Iterator<Item = (usize, &Track)> {
+        self.audio.iter().enumerate().filter(|(_, t)| t.codec != UNREADABLE)
+    }
+
+    /// Whether some audio tracks are left out (`audio_kept`).
+    fn unreadable_audio(&self) -> bool {
+        self.audio.iter().any(|t| t.codec == UNREADABLE)
+    }
+}
+
+/// The codec `ffmpeg -i` names for a track it cannot read.
+const UNREADABLE: &str = "none";
+
+/// `-map` of the audio tracks of `tracks` that go into the new file (`Tracks::audio_kept`): all
+/// of them, also when the tracks could not be read, unless FFmpeg cannot read some.
+pub fn audio_maps(tracks: &Tracks) -> Vec<String> {
+    if !tracks.unreadable_audio() {
+        return vec!["-map".into(), "0:a?".into()];
+    }
+    tracks.audio_kept().flat_map(|(i, _)| ["-map".to_string(), format!("0:a:{i}")]).collect()
 }
 
 fn tracks(text: &str, kind: &str) -> Vec<Track> {
@@ -107,7 +131,7 @@ pub fn languages(muxer: &str, tracks: &Tracks, audio: bool) -> Vec<String> {
         }
     };
     if audio {
-        for (j, t) in tracks.audio.iter().enumerate() {
+        for (j, (_, t)) in tracks.audio_kept().enumerate() {
             tag(format!("-metadata:s:a:{j}"), &t.language);
         }
     }
@@ -121,6 +145,43 @@ pub fn languages(muxer: &str, tracks: &Tracks, audio: bool) -> Vec<String> {
 /// the video.
 pub fn left_out(muxer: &str, tracks: &Tracks) -> bool {
     kept(muxer, tracks).len() < tracks.subtitles.len()
+}
+
+/// Whether MKV holds every subtitle of `tracks` left out of a file of `muxer`: only then the
+/// summary says so. EIA-608 captions and teletext it does not hold either (FFmpeg 9.0, 19/12:
+/// "Subtitle codec eia_608 is not supported").
+fn mkv_holds(muxer: &str, tracks: &Tracks) -> bool {
+    tracks.subtitles.iter().filter(|t| subtitle_codec(muxer, &t.codec).is_none()).all(|t| subtitle_codec("matroska", &t.codec).is_some())
+}
+
+/// The tracks of a video left out of the new file, which the summary at the end names.
+#[derive(Debug, Default, PartialEq)]
+pub struct LeftOut {
+    /// Some subtitles, and whether MKV holds them all ("MKV can hold them").
+    pub subtitles: Option<bool>,
+    /// Audio tracks FFmpeg cannot read, with the sound going into the new file.
+    pub audio: bool,
+}
+
+impl LeftOut {
+    /// Those of a video of `tracks` converted with `v`.
+    pub fn of(v: &crate::ffmpeg::Video, tracks: &Tracks) -> LeftOut {
+        let c = &crate::ffmpeg::CONTAINERS[v.container];
+        let sound = v.audio && (v.encoder == "copy" || !c.audio.is_empty());
+        LeftOut { subtitles: left_out(c.muxer, tracks).then(|| mkv_holds(c.muxer, tracks)), audio: sound && tracks.unreadable_audio() }
+    }
+
+    /// The new file `name` added to the groups of the summary that name it.
+    pub fn tell(&self, p: &crate::batch::Progress, name: &str) {
+        let subtitles = match self.subtitles {
+            Some(true) => Some(&p.no_subtitles),
+            Some(false) => Some(&p.no_subtitles_not_mkv),
+            None => None,
+        };
+        for list in [self.audio.then_some(&p.no_audio_tracks), subtitles].into_iter().flatten() {
+            list.lock().unwrap().push(name.to_string());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -177,6 +238,91 @@ pub(crate) mod tests {
         // The picture subtitles do not go into MP4: the text ones are the first there.
         assert_eq!(languages("mp4", &tr, true).join(" "), "-metadata:s:a:1 language=ita -metadata:s:s:0 language=ita");
         assert_eq!(languages("matroska", &tr, false).join(" "), "-metadata:s:s:0 language=eng -metadata:s:s:1 language=ita");
+        // An audio track FFmpeg cannot read stays out: the next one is the first in the new file.
+        let tr = Tracks { audio: vec![t("none"), Track { codec: "aac".into(), language: Some("ita".into()) }], ..Default::default() };
+        assert_eq!((audio_maps(&tr), languages("mp4", &tr, true).join(" ")), (vec!["-map".to_string(), "0:a:1".into()], "-metadata:s:a:0 language=ita".to_string()));
+        assert_eq!(audio_maps(&Tracks { audio: vec![t("aac"), t("opus")], ..Default::default() }), audio_maps(&Tracks::default()));
+    }
+
+    /// The reviewer, 19/12 (CST): subtitles that MKV cannot hold either (EIA-608 captions,
+    /// teletext) were said "MKV can hold them", also when converting into MKV. Now those videos
+    /// have a group of their own, without the brackets. Tried with this FFmpeg: a MOV with
+    /// EIA-608 captions (from a made-up SCC file) converted into MKV is saved without them.
+    #[test]
+    fn subtitles_not_even_mkv_holds() {
+        let (eia, pgs) = (t("eia_608"), t("hdmv_pgs_subtitle"));
+        let p = crate::batch::Progress::default();
+        let into = |muxer: &str| Video { container: CONTAINERS.iter().position(|c| c.muxer == muxer).unwrap(), encoder: "mpeg4", quality: Quality::Small, audio: true, meta: true };
+        let cases = [("matroska", vec![eia.clone()], "a.mkv"), ("mp4", vec![eia.clone(), pgs.clone()], "b.mp4"), ("mp4", vec![pgs.clone()], "c.mp4"), ("matroska", vec![pgs], "d.mkv"), ("mov", vec![], "e.mov")];
+        for (muxer, subtitles, name) in cases {
+            LeftOut::of(&into(muxer), &Tracks { subtitles, ..Default::default() }).tell(&p, name);
+        }
+        assert_eq!(*p.no_subtitles.lock().unwrap(), ["c.mp4"], "MKV can hold them");
+        assert_eq!(*p.no_subtitles_not_mkv.lock().unwrap(), ["a.mkv", "b.mp4"], "not even MKV");
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-eia608-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A made-up caption, "Hello", as an SCC file writes it.
+        std::fs::write(dir.join("fake.scc"), "Scenarist_SCC V1.0\n\n00:00:00:00\t9420 9420 94ae 94ae 9452 9452 97a1 97a1 c8e5 ecec ef80 942c 942c 942f 942f\n\n").unwrap();
+        let (ffmpeg, input, out) = (PathBuf::from("ffmpeg"), dir.join("cc.mov"), dir.join("cc.mkv"));
+        let made: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-i", &dir.join("fake.scc").to_string_lossy(), "-map", "0", "-map", "1", "-c:v", "mpeg4", "-c:s", "copy", &input.to_string_lossy()].map(String::from).to_vec();
+        run(&ffmpeg, &made, |_| {}, &AtomicBool::new(false)).unwrap();
+        let tracks = Tracks::read(&ffmpeg, &input);
+        let v = into("matroska");
+        let a = crate::ffmpeg::args(&v, crate::batch::Size::Same, false, crate::transform::Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &[], (&[], &tracks));
+        let r = run(&ffmpeg, &a, |_| {}, &AtomicBool::new(false));
+        let got = Tracks::read(&ffmpeg, &out);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(tracks.subtitles, [eia]);
+        assert!(r.is_ok() && got.video.len() == 1 && got.subtitles.is_empty(), "{r:?} {got:?}");
+        assert_eq!(LeftOut::of(&v, &tracks), LeftOut { subtitles: Some(false), audio: false });
+    }
+
+    /// The reviewer and Piero, 19/12 (CST): an audio track FFmpeg cannot read ("Audio: none", as
+    /// the spatial audio of recent iPhones may be) made the whole video fail, converted ("no
+    /// decoder found") or copied, which went into MKV ("No wav codec tag found"). Now that track
+    /// stays out, the others go, a copy stays in MP4 or MOV, and the summary names the video. The
+    /// track is made up here: the second audio of a clip, its sample entry renamed to a type no
+    /// one knows ("zzzz").
+    #[test]
+    fn an_audio_track_ffmpeg_cannot_read() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac", "ac3"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-none-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ffmpeg, input) = (PathBuf::from("ffmpeg"), dir.join("none.mp4"));
+        let made: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-f", "lavfi", "-i", "sine=frequency=880:duration=1", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a:0", "aac", "-c:a:1", "ac3", &input.to_string_lossy()].map(String::from).to_vec();
+        run(&ffmpeg, &made, |_| {}, &AtomicBool::new(false)).unwrap();
+        let b = std::fs::read(&input).unwrap();
+        assert_eq!(b.windows(4).filter(|w| w == b"ac-3").count(), 1);
+        std::fs::write(&input, b.windows(4).position(|w| w == b"ac-3").map(|at| [&b[..at], b"zzzz", &b[at + 4..]].concat()).unwrap()).unwrap();
+        let tracks = Tracks::read(&ffmpeg, &input);
+        assert_eq!(tracks.audio_codecs(), ["aac"], "{tracks:?}");
+        let named = |n: &str| CONTAINERS.iter().position(|c| c.name == n).unwrap();
+        let p = crate::batch::Progress::default();
+        let mut failed = Vec::new();
+        for (container, encoder) in [("MP4", "mpeg4"), ("MKV", "mpeg4"), ("MP4", "copy"), ("MOV", "copy")] {
+            let chosen = named(container);
+            let into = if encoder == "copy" { crate::video_copy::for_file(chosen, "none.mp4", &tracks) } else { chosen };
+            let v = Video { container: into, encoder, quality: Quality::Small, audio: true, meta: true };
+            let out = dir.join(format!("{encoder}.{}", CONTAINERS[into].ext));
+            let a = crate::ffmpeg::args(&v, crate::batch::Size::Same, false, crate::transform::Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &["aac".to_string()], (&[], &tracks));
+            let r = run(&ffmpeg, &a, |_| {}, &AtomicBool::new(false));
+            let got = Tracks::read(&ffmpeg, &out);
+            if into != chosen || r.is_err() || got.video.len() != 1 || got.audio_codecs() != ["aac"] {
+                failed.push(format!("{container} {encoder} (into {}): {r:?} {got:?}", CONTAINERS[into].name));
+            }
+            LeftOut::of(&v, &tracks).tell(&p, &format!("{container} {encoder}"));
+            LeftOut::of(&Video { audio: false, ..v }, &tracks).tell(&p, "without the sound");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+        assert_eq!(*p.no_audio_tracks.lock().unwrap(), ["MP4 mpeg4", "MKV mpeg4", "MP4 copy", "MOV copy"]);
     }
 
     /// A one-second clip made by FFmpeg as `dir/name` (`.mkv` or `.mp4`): the `video` encoder, two

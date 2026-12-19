@@ -240,6 +240,11 @@ fn chunk_sizes() {
 /// samples in an `mdat` of their own before `moov`, in one chunk, as a GoPro's GPS (`gpmd`)
 /// would be; the samples are made up.
 pub(crate) fn put_data_track(file: &Path, samples: &[&[u8]]) {
+    put_meta_track(file, samples, b"gpmd");
+}
+
+/// `put_data_track` with a sample entry of type `entry`: `mebx` for a phone's timed metadata.
+pub(crate) fn put_meta_track(file: &Path, samples: &[&[u8]], entry: &[u8; 4]) {
     let b = std::fs::read(file).unwrap();
     let (at, moov) = moov_of(&mut std::io::Cursor::new(&b)).unwrap().unwrap();
     assert_eq!(at as usize + moov.len(), b.len(), "moov is not last");
@@ -248,7 +253,7 @@ pub(crate) fn put_data_track(file: &Path, samples: &[&[u8]]) {
     let id = u32_at(mvhd, mvhd.len() - 4).unwrap();
     let scale = timescale(moov).unwrap();
     let sizes = samples.iter().map(|s| s.len() as u32).collect();
-    let data = trak(&Spec { id, handler: b"meta", entry: b"gpmd", duration: scale, chunks: vec![(at as u32 + 8, sizes)], extra: vec![] });
+    let data = trak(&Spec { id, handler: b"meta", entry, duration: scale, chunks: vec![(at as u32 + 8, sizes)], extra: vec![] });
     let head = replaced(moov, b"mvhd", |c| make(b"mvhd", &[&c[..c.len() - 4], &(id + 1).to_be_bytes()].concat())).unwrap();
     let made = [&b[..at as usize], &mp4_box(b"mdat", &samples.concat()), &make(b"moov", &[head, data].concat()).unwrap()].concat();
     std::fs::write(file, made).unwrap();

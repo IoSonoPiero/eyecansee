@@ -1,6 +1,7 @@
 //! The data tracks some cameras write into their MP4 and MOV videos beside the picture and the
-//! sound: a GoPro's GPS and sensors (`gpmd`), a drone's, a phone's (`mebx`)… FFmpeg leaves out
-//! those it does not know, and Convert leaves out all of them (`-dn`). Here they are copied from
+//! sound: a GoPro's GPS and sensors (`gpmd`), a drone's… (`CAMERA`; a phone's `meta` tracks are
+//! not among them). FFmpeg leaves out those it does not know, and Convert leaves out all of them
+//! (`-dn`). Here they are copied from
 //! the original into the new MP4 or MOV, written by FFmpeg with `moov` last (VTR, Piero, 19/12):
 //! their samples in an `mdat` of their own just before `moov`, their `trak` at the end of `moov`
 //! with the offsets, the number and the durations of the new file. The media data FFmpeg wrote
@@ -12,8 +13,12 @@ use std::path::Path;
 
 use crate::mp4::{Rewritten, box_header, find_in_file, read_at};
 
-/// Handlers of the tracks that are not a camera's data.
-const NOT_DATA: [&[u8; 4]; 8] = [b"vide", b"soun", b"subt", b"sbtl", b"text", b"tmcd", b"clcp", b"hint"];
+/// The sample entries of a camera's data tracks, the only ones copied (the reviewer and Piero,
+/// 19/12): a GoPro's GPS and sensors (`gpmd`, GPMF), the camera motion metadata of 360 and action
+/// cameras (`camm`), a DJI drone's or camera's (`djmd`, `dbgi`), a Sony camera's (`rtmd`). Known
+/// formats only, as exiftool reads them: the `meta` tracks of the phones (`mebx` of an iPhone,
+/// `mett` of an Android) and any other track stay as they were before (FFmpeg's).
+const CAMERA: [&[u8; 4]; 5] = [b"gpmd", b"camm", b"djmd", b"dbgi", b"rtmd"];
 
 /// What became of the data tracks of a video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,8 +91,10 @@ fn handler(trak: &[u8]) -> Option<[u8; 4]> {
     content(trak, &[b"mdia", b"hdlr"])?.get(8..12)?.try_into().ok()
 }
 
+/// Whether a track is a camera's data: by the type of its first sample entry (`CAMERA`).
 fn is_data(trak: &[u8]) -> bool {
-    handler(trak).is_some_and(|h| !NOT_DATA.contains(&&h))
+    let entry = content(trak, &[b"mdia", b"minf", b"stbl", b"stsd"]).and_then(|stsd| stsd.get(12..16));
+    entry.is_some_and(|e| CAMERA.iter().any(|c| &c[..] == e))
 }
 
 /// The number of a track, in its `tkhd`.
