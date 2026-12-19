@@ -627,6 +627,40 @@ quit-undo-ask = **An undo is still in progress.**
     - what has already been undone **stays undone**
     - the rest **stays where it is**, and **can no longer be undone**
 quit-undo-no = Keep undoing
+quit-export-ask = **An export is still in progress.**
+
+    If you close now, the export **is cancelled**:
+    - the models already exported **stay**
+    - no file **is left half written**
+quit-export-no = Keep exporting
+quit-save-as-ask = **A file is still being saved.**
+
+    If you close now, EyeCanSee **closes once the file is saved**.
+quit-save-as-no = Keep saving
+quit-delete-ask = **A deletion is still in progress.**
+
+    If you close now, the deletion **is stopped**:
+    - what has already been deleted **stays deleted**
+    - the rest **stays where it is**
+quit-delete-no = Keep deleting
+quit-empty-ask = **The trash is still being emptied.**
+
+    If you close now, emptying it **is stopped**:
+    - what has already been deleted **stays deleted**
+    - the rest **stays in the trash**
+quit-empty-no = Keep emptying
+quit-print-ask = **A print is still being prepared.**
+
+    If you close now, the print **is cancelled**: nothing reaches the printer.
+quit-print-no = Keep preparing
+quit-duplicates-ask = **A search for duplicates is still in progress.**
+
+    If you close now, the search **is stopped**. No file is touched.
+quit-duplicates-no = Keep searching
+quit-download-ask = **A download is still in progress.**
+
+    If you close now, the download **is stopped**: the add-on **is not installed**, and you can download it again later.
+quit-download-no = Keep downloading
 quit-copy-yes = Close EyeCanSee
 quit-copy-no = { $what ->
         [move] Keep moving

@@ -39,6 +39,8 @@ If you opened the page from the viewer, the viewer then shows the new file, alre
 
 **Cancel**, next to **Save**, closes the page without saving, as **Esc** or the window's ✕ do: from the editor you are back in the editor, otherwise where you opened it. While the file is being written it is greyed out.
 
+If you close EyeCanSee (the window's ✕) while the file is being written, it asks first, and the page stays open. **Keep saving** (highlighted, **Esc** too) leaves everything as it is. **Close EyeCanSee** lets the file be written: EyeCanSee closes as soon as it is saved.
+
 ## Formats and options
 
 | Format | Options |

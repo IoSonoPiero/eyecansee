@@ -273,6 +273,7 @@ impl crate::App {
     }
 
     pub(crate) fn convert_saved(&mut self, asked: &str, r: Result<String, crate::source::Error>) {
+        self.ending.quit_jobs.saving_as = self.ending.quit_jobs.saving_as.saturating_sub(1);
         match r {
             Ok(path) => {
                 log!("saved as {path:?}");
@@ -398,12 +399,12 @@ impl crate::App {
     }
 
     /// Save pressed: the new file written as `final_name` in `dir`.
-    pub(crate) fn convert_save(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str) {
+    pub(crate) fn convert_save(&mut self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str) {
         self.convert_save_to(ctx, w, dir, final_name, cfg!(windows));
     }
 
     /// `convert_save` on Windows (`windows`) or not: a test plays Windows on Linux.
-    fn convert_save_to(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str, windows: bool) {
+    fn convert_save_to(&mut self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str, windows: bool) {
         let Some(Ok((bytes, _))) = &w.result else { return };
         // A name Windows cannot hold ("Beach 12:30" from a server) would go into a hidden stream
         // of another file: not written, said as Convert says it (DS6), the page left open.
@@ -428,6 +429,8 @@ impl crate::App {
         if sent {
             w.saving = true;
             w.error = None;
+            // Counted until written, the page closed or not: the ✕ asks meanwhile (LL3).
+            self.ending.quit_jobs.saving_as += 1;
         }
     }
 

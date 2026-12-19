@@ -24,6 +24,8 @@ Su Linux ImageMagick fa parte del pacchetto: i formati aggiuntivi lì non si sca
 
 Passando sopra un pulsante rosso si legge che cos'è il componente e quanto pesa.
 
+Se chiudi EyeCanSee (la ✕ della finestra) mentre scarica un componente, prima chiede. **Continua lo scaricamento** (evidenziato, anche **Esc**) lo lascia andare avanti. **Chiudi EyeCanSee** interrompe lo scaricamento e chiude subito: il componente non viene installato, e potrai scaricarlo di nuovo più tardi.
+
 ## Al primo avvio e nelle opzioni
 
 La prima volta che EyeCanSee si avvia, la prima pagina è quella in cui scegli la lingua e i colori. Su Windows la pagina dopo chiede se vuoi un'icona di EyeCanSee sul desktop: scegli **Sì**, che la crea subito, oppure **No**, che toglie anche l'icona appena creata con **Sì**, e poi **Avanti**. **Avanti** premuto prima di una risposta resta sulla pagina e dice **Scegli Sì o No.** Poi una pagina elenca i componenti, una scheda ciascuno, con a cosa serve e quanto pesa. Niente è spuntato: fai clic sulle schede di quelli che vuoi e premi **Scarica**, oppure lasciali e vai avanti. Quando questa è l'ultima pagina, il pulsante che chiude la finestra è **Salta**, oppure **Fine** dopo **Scarica**.

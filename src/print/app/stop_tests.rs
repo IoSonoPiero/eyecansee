@@ -264,3 +264,34 @@ fn print_esc_in_the_keys_list_only_while_it_works() {
     assert!(stop.go());
     assert!(!listed(&mut h), "handed over");
 }
+
+/// LL4 (Piero, 16/12): the window's ✕ while a print is prepared closed EyeCanSee without a word.
+/// It asks first (`quit_jobs`); "Keep preparing" (Esc) changes nothing; "Close EyeCanSee" gives
+/// the print up, as Esc does, and closes at once: the counting let go afterwards prints nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll4_the_x_asks_while_a_print_is_prepared() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::ll4_the_x_asks_while_a_print_is_prepared") {
+        return;
+    }
+    let mut h = files(false);
+    choose(&mut h, ".png");
+    let ctx = h.ctx.clone();
+    let held = HOLD.lock().unwrap();
+    h.app.ask_print(&ctx);
+    h.frame(Vec::new());
+    assert!(h.app.print_being_prepared(), "nothing being prepared");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ closed during the print");
+    h.frame(Vec::new());
+    assert_eq!(h.app.help_spot(&h.ctx), "help:print", "F1 on the question");
+    h.key(Key::Escape);
+    assert!(!h.app.ending.quit_jobs.asking && h.app.print_being_prepared(), "Keep preparing: the print given up");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the second ✕ did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(h.commands.contains(&egui::ViewportCommand::Close), "Close EyeCanSee did not close: {:?}", h.commands);
+    assert!(!h.app.print.running && !h.app.print_being_prepared(), "the print not given up");
+    drop(held);
+    settle(&mut h);
+    assert!(h.app.print.asking.is_none() && !h.app.print.running, "printed after Close EyeCanSee");
+}

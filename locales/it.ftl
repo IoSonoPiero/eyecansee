@@ -625,6 +625,40 @@ quit-undo-ask = **Un annullamento è ancora in corso.**
     - ciò che è già stato annullato **resta così**
     - il resto **resta dov'è**, e **non si potrà più annullare**
 quit-undo-no = Continua l'annullamento
+quit-export-ask = **Un'esportazione è ancora in corso.**
+
+    Se chiudi adesso, l'esportazione **viene interrotta**:
+    - i modelli già esportati **restano**
+    - nessun file **resta a metà**
+quit-export-no = Continua l'esportazione
+quit-save-as-ask = **Un file è ancora in salvataggio.**
+
+    Se chiudi adesso, EyeCanSee **si chiude appena il file è salvato**.
+quit-save-as-no = Continua il salvataggio
+quit-delete-ask = **Un'eliminazione è ancora in corso.**
+
+    Se chiudi adesso, l'eliminazione **viene interrotta**:
+    - ciò che è già stato eliminato **resta eliminato**
+    - il resto **resta dov'è**
+quit-delete-no = Continua l'eliminazione
+quit-empty-ask = **Il cestino si sta ancora svuotando.**
+
+    Se chiudi adesso, lo svuotamento **viene interrotto**:
+    - ciò che è già stato eliminato **resta eliminato**
+    - il resto **resta nel cestino**
+quit-empty-no = Continua lo svuotamento
+quit-print-ask = **Una stampa è ancora in preparazione.**
+
+    Se chiudi adesso, la stampa **viene annullata**: alla stampante non arriva niente.
+quit-print-no = Continua la preparazione
+quit-duplicates-ask = **Una ricerca dei duplicati è ancora in corso.**
+
+    Se chiudi adesso, la ricerca **viene interrotta**. Nessun file viene toccato.
+quit-duplicates-no = Continua la ricerca
+quit-download-ask = **Uno scaricamento è ancora in corso.**
+
+    Se chiudi adesso, lo scaricamento **viene interrotto**: il componente **non viene installato**, e potrai scaricarlo di nuovo più tardi.
+quit-download-no = Continua lo scaricamento
 quit-copy-yes = Chiudi EyeCanSee
 quit-copy-no = { $what ->
         [move] Continua lo spostamento

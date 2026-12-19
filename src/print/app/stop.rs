@@ -43,6 +43,21 @@ impl Stop {
 }
 
 impl App {
+    /// A print being prepared ("Preparing to print…", "Preparing 30 pages…"), not given up nor the
+    /// system's yet: the ✕ asks first (`quit_jobs`, LL4).
+    pub(crate) fn print_being_prepared(&self) -> bool {
+        self.print.waiting.as_ref().is_some_and(Stop::open)
+    }
+
+    /// "Close EyeCanSee" while a print is prepared: given up as by Esc, so that its sheets, still
+    /// being made while EyeCanSee ends, do not reach the printer.
+    pub(crate) fn give_up_print_for_close(&mut self) {
+        if self.print.waiting.take().is_some_and(|stop| stop.give_up()) {
+            log!("print: given up by Close EyeCanSee");
+            self.print.running = false;
+        }
+    }
+
     /// The print that Esc gives up now, if any: one being prepared, with no page nor window over
     /// the grid or the viewer, no menu open, no field typed in and no drag (`drag_end`), whose Esc
     /// it is. The Keys list has its row then (`now_keys`).
