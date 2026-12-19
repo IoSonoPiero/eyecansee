@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::source::{Deletion, Error, Store, TRASH_DIR, free_name, name, parent};
+use crate::source::{Deletion, Error, Store, name, parent};
 use crate::thumbcache;
 
 mod by_phone;
@@ -31,6 +31,7 @@ mod renames;
 #[cfg(test)]
 mod replaced_moved;
 mod through_pc;
+mod trashes;
 #[cfg(test)]
 pub use by_phone::LONG_SECS;
 pub use by_phone::{Bar, Data, Leave, Note, Seen, view};
@@ -40,6 +41,7 @@ pub(crate) use through_pc::remove_left;
 
 use names::Names;
 use renames::renames;
+use trashes::{place, trash_left};
 #[cfg(test)]
 use renames::renamed_on_device;
 
@@ -198,7 +200,8 @@ async fn in_own_folder(clip: &Clip, to_base: &str, to_dir: &str, dest: Option<&P
 }
 
 /// The sidecars of the photos of the clip (`sidecar_follow::following`), by photo; each folder
-/// read once.
+/// read once. One shared by two photos (`sidecar::shared`) is in the list of each, in a move only
+/// when all of them move (TD13, Piero 19/12); `planned` gives it once.
 async fn sidecars(clip: &Clip) -> HashMap<String, Vec<String>> {
     let mut folders = crate::sidecar_follow::Folders::new();
     let mut out = HashMap::new();
@@ -207,7 +210,14 @@ async fn sidecars(clip: &Clip) -> HashMap<String, Vec<String>> {
         if !folders.contains_key(&dir) {
             folders.insert(dir.clone(), clip.op.names(&dir).await.unwrap_or_default());
         }
-        let found = crate::sidecar_follow::following(&clip.op, src, &folders[&dir]).await;
+        let mut found = Vec::new();
+        for (side, shared) in crate::sidecar_follow::its_sidecars(&clip.op, src, &folders[&dir]).await {
+            // TD13: one shared with another photo goes in a move only with all of them.
+            if shared && clip.cut && !crate::sidecar::photos_named(src, &folders[&dir]).all(|n| clip.paths.contains(&format!("{dir}{n}"))) {
+                continue;
+            }
+            found.push(side);
+        }
         if !found.is_empty() {
             out.insert(src.clone(), found);
         }
@@ -486,14 +496,22 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
 fn planned(clip: &Clip, to: &Store, to_dir: &str, here: &HashSet<String>, choices: &HashMap<String, Choice>, present: &Names, sidecars: &HashMap<String, Vec<String>>) -> Vec<Planned> {
     let mut taken = present.clone();
     let mut plan = Vec::new();
+    // TD13: a sidecar shared by two photos goes once, with the first that goes; in a move not at
+    // all when one of them stays.
+    let stays = |src: &String| here.contains(src) || choices.get(src) == Some(&Choice::Skip);
+    let held: HashSet<&String> = clip.paths.iter().filter(|p| clip.cut && stays(p)).flat_map(|p| sidecars.get(p).into_iter().flatten()).collect();
+    let mut given: HashSet<&String> = HashSet::new();
     for src in &clip.paths {
         let own = name(src);
-        let sides: Vec<String> = sidecars.get(src).map_or_else(Vec::new, |s| s.iter().map(|s| name(s).to_string()).collect());
         let choice = match (here.contains(src), clip.cut) {
             (true, true) => continue,
             (true, false) => Choice::KeepBoth,
             _ => choices.get(src).copied().unwrap_or(Choice::Replace),
         };
+        if choice == Choice::Skip {
+            continue;
+        }
+        let sides: Vec<String> = sidecars.get(src).into_iter().flatten().filter(|s| !held.contains(s) && given.insert(*s)).map(|s| name(s).to_string()).collect();
         // Under gvfs nothing is replaced, not even an item that came after the question: both stay.
         let busy = crate::sidecar::free_pair(|n| taken.taken(n), own, &sides) != own;
         let choice = if choice == Choice::Replace && busy && !can_replace(to, to_dir) { Choice::KeepBoth } else { choice };
@@ -566,70 +584,12 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
         if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) {
             continue;
         }
-        match place(to, dest, &path[src.len()..], clip.cut, &mut trashes).await {
+        match place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await {
             Some(rel) => list.push((path, format!("{dest}{rel}"), size)),
             None => trash_left(&path, src.len(), p),
         }
     }
     Ok(list)
-}
-
-/// Where the first trash folder in `rel` ends, its "/" included: a whole name, at any depth.
-fn trash_end(rel: &str) -> Option<usize> {
-    let marker = format!("{TRASH_DIR}/");
-    rel.match_indices(&marker).find(|(i, _)| *i == 0 || rel.as_bytes()[i - 1] == b'/').map(|(i, _)| i + marker.len())
-}
-
-/// The trash folder holding `path`, left out of a copy by `place` (`below`: where the path below
-/// the folder copied starts), named once for the message at the end (CTN): it was left out in
-/// silence, also a folder of the user with that very name.
-fn trash_left(path: &str, below: usize, p: &Progress) {
-    let Some(end) = trash_end(&path[below..]) else { return };
-    let folder = &path[..below + end];
-    let mut left = p.trash_left.lock().unwrap();
-    if !left.iter().any(|f| f == folder) {
-        left.push(folder.to_string());
-    }
-}
-
-/// Names taken in a trash folder of the destination, and what each item of the source's trash became.
-type Trashes = HashMap<String, (HashSet<String>, HashMap<String, String>)>;
-
-/// Where an item found below a pasted folder goes, relative to the folder's destination `dest`.
-/// Items in EyeCanSee's trash folders are left out of a copy (`None`, named by `trash_left`) but
-/// come along in a move: the original folder is deleted afterwards, and its trash with it (lost
-/// before 0.73.1). In a
-/// trash that is already at the destination (merging folders) nothing is replaced: an item whose
-/// name is taken becomes "name (2)", as when keeping both, and what it contains follows it.
-async fn place(to: &Store, dest: &str, rel: &str, cut: bool, trashes: &mut Trashes) -> Option<String> {
-    let Some(end) = trash_end(rel) else {
-        return Some(rel.to_string());
-    };
-    if !cut {
-        return None;
-    }
-    let (trash, rest) = rel.split_at(end);
-    if rest.is_empty() {
-        return Some(rel.to_string());
-    }
-    if !trashes.contains_key(trash) {
-        let taken = to.names(&format!("{dest}{trash}")).await.unwrap_or_default();
-        trashes.insert(trash.to_string(), (taken, HashMap::new()));
-    }
-    let (taken, renamed) = trashes.get_mut(trash)?;
-    let (top, below) = rest.split_once('/').map_or((rest, None), |(t, b)| (t, Some(b)));
-    let new = renamed
-        .entry(top.to_string())
-        .or_insert_with(|| {
-            let n = free_name(taken, top);
-            taken.insert(n.clone());
-            n
-        })
-        .clone();
-    Some(match below {
-        Some(b) => format!("{trash}{new}/{b}"),
-        None => format!("{trash}{new}"),
-    })
 }
 
 /// A file of this computer being written: kept out of the listing and of the folder watcher
@@ -775,6 +735,7 @@ fn outcome(read: Result<(), Error>, write: Result<(), Error>, cancel: &AtomicBoo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::TRASH_DIR;
 
     /// The items `conflicts` gives for `paths`, each told by its own name.
     fn named(paths: &[&str]) -> Vec<(String, String)> {
@@ -1147,6 +1108,60 @@ mod tests {
             assert!(!dir.join("two/C/Holiday").exists());
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// TD13 (#24): a folder moved into one of the same name, both with a trash: a photo of its
+    /// trash whose name, or whose sidecar's, is taken in the trash there takes a new name with
+    /// its sidecars ("a (2).CR2" with "a (2).CR2.xmp"). Each took a free name by itself before:
+    /// "a.CR2.xmp" became "a.CR2 (2).xmp", no longer the sidecar of "a (2).CR2".
+    #[test]
+    fn td13_sidecars_in_a_trash_merged_keep_their_photo() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-td13-trash-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |path: &str, data: &str| {
+            let f = dir.join(path);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, data).unwrap();
+        };
+        let trash = TRASH_DIR;
+        // "n": a pair in the way of nothing, which keeps its names; "s": two RAW photos sharing
+        // "s.xmp", which take a new name together.
+        let items = [("a.CR2", "raw"), ("a.CR2.xmp", "dt"), ("b.NEF", "raw b"), ("b.xmp", "lr b"), ("c.jpg", "jpg c"), ("n.CR2", "raw n"), ("n.CR2.xmp", "dt n"), ("s.CR2", "raw s"), ("s.NEF", "nef s"), ("s.xmp", "lr s")];
+        for (name, text) in items {
+            put(&format!("C/Holiday/{trash}/{name}"), text);
+        }
+        // Only the sidecar's name taken for "b": the photo's is free.
+        for (name, text) in [("a.CR2", "there"), ("b.xmp", "there b"), ("s.CR2", "there s")] {
+            put(&format!("D/Holiday/{trash}/{name}"), text);
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let base = format!("test-td13-{}://", std::process::id());
+        let clip = Clip { op: op.clone(), base: base.clone(), paths: vec!["C/Holiday/".into()], cut: true, text: String::new() };
+        let (_, r) = rt.block_on(run(&clip, &op, &base, "D/", &HashMap::new(), &Progress::default()));
+        let mut files: Vec<(String, String)> = std::fs::read_dir(dir.join(format!("D/Holiday/{trash}"))).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect();
+        files.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        r.unwrap();
+        let want: Vec<(String, String)> = [
+            ("a (2).CR2", "raw"),
+            ("a (2).CR2.xmp", "dt"),
+            ("a.CR2", "there"),
+            ("b (2).NEF", "raw b"),
+            ("b (2).xmp", "lr b"),
+            ("b.xmp", "there b"),
+            ("c.jpg", "jpg c"),
+            ("n.CR2", "raw n"),
+            ("n.CR2.xmp", "dt n"),
+            ("s (2).CR2", "raw s"),
+            ("s (2).NEF", "nef s"),
+            ("s (2).xmp", "lr s"),
+            ("s.CR2", "there s"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        assert_eq!(files, want);
     }
 
     /// The trash folders a copy leaves out are named for the message at its end, each once, at

@@ -589,7 +589,8 @@ impl Store {
     }
 
     /// Moves the contents of folder `from` into folder `to`: folders on both sides merge, files
-    /// on both sides are both kept. Then `from` goes, only if still empty (`remove_empty_dir`),
+    /// on both sides are both kept, a photo with its sidecars (`sidecar_follow::new_pair_names`).
+    /// Then `from` goes, only if still empty (`remove_empty_dir`),
     /// never whole: something put in it meanwhile went for good with it (audit 6/12, F.6, as
     /// F.2); it stays in the trash with that, said only in the log. Each folder is read once
     /// (audit 2.25): a name given on the way is remembered with the names of both.
@@ -597,8 +598,16 @@ impl Store {
         let present: HashMap<String, bool> = self.entries(to).await?.into_iter().collect();
         let items = self.children(from).await?;
         let mut taken: HashSet<String> = present.keys().cloned().chain(items.iter().map(|p| name(p).to_string())).collect();
+        // A photo and its sidecars keep both together (TD13).
+        let files: HashSet<String> = items.iter().filter(|p| !p.ends_with('/')).map(|p| name(p).to_string()).collect();
+        let pairs = crate::sidecar_follow::new_pair_names(self, from, &files, &mut present.keys().cloned().collect()).await;
+        taken.extend(pairs.values().cloned());
         for src in items {
             let (child, is_dir) = (name(&src).to_string(), src.ends_with('/'));
+            if let Some(new) = pairs.get(&child).filter(|_| !is_dir) {
+                self.move_into(&src, to, new).await?;
+                continue;
+            }
             match present.get(&child) {
                 // Not there with other capitals either, or the move would replace it (`is_taken`).
                 None if !present.keys().any(|n| same_name(n, &child)) => self.move_into(&src, to, &child).await.map(|_| ())?,
@@ -1018,6 +1027,66 @@ mod tests {
         assert_eq!(kept.as_deref(), Some(&b"arrived meanwhile"[..]), "the file put in the folder of the trash stays");
         assert_eq!(back.as_deref(), Some(&b"trashed"[..]), "what the folder held is back");
         assert_eq!(r, Ok("d/sub/".to_string()), "the merge done, the folder left in the trash without an error");
+    }
+
+    /// TD13 (#24): a folder of the trash put back by merging it into the one there, its photos
+    /// and their sidecars keeping both: a photo and its sidecars take one new name together
+    /// ("a (2).CR2" with "a (2).CR2.xmp"), also when only a sidecar's name is taken there, and in
+    /// the folder's own trash, merged into the one there. Each took a free name by itself before:
+    /// "a.CR2.xmp" became "a.CR2 (2).xmp", no longer the sidecar of "a (2).CR2".
+    #[test]
+    fn td13_a_merge_keeps_the_sidecars_with_their_photo() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-td13-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |rel: &str, text: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let t = format!("d/{TRASH_DIR}/sub");
+        // "n": a pair in the way of nothing, which keeps its names; "s": two RAW photos sharing
+        // "s.xmp", which take a new name together.
+        let items = [("a.CR2", "raw"), ("a.CR2.xmp", "dt"), ("b.NEF", "raw b"), ("b.xmp", "lr b"), ("c.jpg", "jpg c"), ("n.CR2", "raw n"), ("n.CR2.xmp", "dt n"), ("s.CR2", "raw s"), ("s.NEF", "nef s"), ("s.xmp", "lr s")];
+        for (name, text) in items {
+            put(&format!("{t}/{name}"), text);
+            put(&format!("{t}/{TRASH_DIR}/{name}"), text);
+        }
+        // Only the sidecar's name taken for "b": the photo's is free.
+        for (name, text) in [("a.CR2", "there"), ("b.xmp", "there b"), ("s.CR2", "there s")] {
+            put(&format!("d/sub/{name}"), text);
+            put(&format!("d/sub/{TRASH_DIR}/{name}"), text);
+        }
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let r = rt.block_on(op.restore(&format!("{t}/"), Conflict::Merge));
+        let files = |rel: &str| {
+            let mut v: Vec<(String, String)> = std::fs::read_dir(dir.join(rel)).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect();
+            v.sort();
+            v
+        };
+        let (back, trash) = (files("d/sub"), files(&format!("d/sub/{TRASH_DIR}")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r, Ok("d/sub/".to_string()));
+        let want: Vec<(String, String)> = [
+            ("a (2).CR2", "raw"),
+            ("a (2).CR2.xmp", "dt"),
+            ("a.CR2", "there"),
+            ("b (2).NEF", "raw b"),
+            ("b (2).xmp", "lr b"),
+            ("b.xmp", "there b"),
+            ("c.jpg", "jpg c"),
+            ("n.CR2", "raw n"),
+            ("n.CR2.xmp", "dt n"),
+            ("s (2).CR2", "raw s"),
+            ("s (2).NEF", "nef s"),
+            ("s (2).xmp", "lr s"),
+            ("s.CR2", "there s"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        assert_eq!(back, want, "the merged folder");
+        assert_eq!(trash, want, "its trash, merged into the one there");
     }
 
     /// 16/12, FTL (seen on FTP): a link to a folder chosen and deleted for good, as the grid shows
