@@ -1,6 +1,6 @@
 # Scorciatoie da tastiera
 
-Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo, e, in cima sotto **Adesso**, quelli di una finestra aperta sopra finché è aperta, quelli della Misura con la Misura accesa e, nell'editor, quelli dello strumento in uso (gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**); questa pagina li ha tutti.
+Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo. In cima, sotto **Adesso**, ci sono i tasti di ciò che è aperto in quel momento, finché è aperto: una finestra sopra la pagina o il riquadro di un lavoro in corso, la barra degli indirizzi mentre ci scrivi, la casella di ricerca di un PDF o il suo testo selezionato, una stampa in preparazione, la Misura quando è accesa e, nell'editor, lo strumento in uso; gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**. Questa pagina li ha tutti.
 
 ## Ovunque
 
