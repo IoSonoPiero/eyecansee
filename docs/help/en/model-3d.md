@@ -42,7 +42,7 @@ In the top right corner the axes of the file (X red, Y green, Z blue) turn with 
 
 ## Measuring
 
-**M**, or **View > Measure**, turns on the Measure tool: the status bar, on a yellow label that starts with **Measure**, shows the overall size of the model along X, Y and Z, its surface and its volume. The volume is given only for a closed model (every edge shared by two triangles, as a model for 3D printing must be) whose faces all point the same way; otherwise the status bar says how many edges are open, or how many edges lie between faces pointing opposite ways. The size counts only the points of the triangles: points a file keeps without drawing them are left out. A file saved again under the same name is measured again when it is read again. Click two points on the model for their distance, written next to the pointer and in the status bar; a third click starts again. Measurements are in the file's unit when the format or the file gives one (glTF, IFC, X3D and VRML in metres, STEP and IGES in millimetres, 3MF and AMF as they say); STL, OBJ, PLY and others have no unit, and the status bar says so. **Copy** in the status bar, or **Ctrl + C**, puts the results on the clipboard; **Esc** clears the points, **Esc** again or **M** closes the tool. Dragging still turns the model.
+**M**, or **View > Measure**, turns on the Measure tool: the status bar, on a yellow label that starts with **Measure**, shows the overall size of the model along X, Y and Z, its surface and its volume. The volume is given only for a closed model (every edge shared by two triangles, as a model for 3D printing must be) whose faces all point the same way; otherwise the status bar says how many edges are open, or how many edges lie between faces pointing opposite ways. The size counts only the points of the triangles: points a file keeps without drawing them are left out. A file saved again under the same name is measured again when it is read again. Click two points on the model for their distance, written next to the pointer and in the status bar; a third click starts again. Measurements are in the file's unit when the format or the file gives one (glTF, IFC, X3D and VRML in metres, STEP and IGES in millimetres, 3MF and AMF as they say); STL, OBJ, PLY and others have no unit, and the status bar says so, except STL, OBJ and PLY files saved by EyeCanSee, which write it at the top of the file. **Copy** in the status bar, or **Ctrl + C**, puts the results on the clipboard; **Esc** clears the points, **Esc** again or **M** closes the tool. Dragging still turns the model.
 
 ## Section
 
@@ -63,7 +63,7 @@ The colours stored in the file are shown, and in many formats also the images on
 
 A glTF model that places one of its parts in more than one spot of its hierarchy, which the format does not allow, shows that part once, and the status bar says so. **Save as…** and **Export as a 3D model…** say so too: the new file has that part once.
 
-Without a graphics card EyeCanSee can use, the processor draws the model, more slowly: it can be turned, zoomed, measured and cut the same way, and each new view appears after a moment.
+Without a graphics card EyeCanSee can use, the processor draws the model, more slowly: it can be turned, zoomed, measured and cut the same way, and each new view appears after a moment. If the model cannot be drawn, the viewer says so: turning or zooming the view tries again.
 
 ## Saving
 
