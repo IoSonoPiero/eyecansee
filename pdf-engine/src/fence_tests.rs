@@ -48,9 +48,14 @@ impl Drop for Folder {
 }
 
 fn in_its_own_process(part: &str, folder: &Folder) -> Output {
+    apart_on(part, folder).output().unwrap()
+}
+
+/// This test program, to be started on the one test `apart` doing `part`.
+fn apart_on(part: &str, folder: &Folder) -> Command {
     let mut c = Command::new(std::env::current_exe().unwrap());
     c.args(["--exact", "fence_tests::apart", "--nocapture", "--test-threads=1"]).env(PART, part).env(FOLDER, &folder.0);
-    c.output().unwrap()
+    c
 }
 
 /// `part` passes in a process of its own; the folder it was tried on.
@@ -81,6 +86,10 @@ fn apart() {
             fence::raise().unwrap();
             // 520 is its execve.
             assert_eq!([libc::SYS_getpid, libc::SYS_socket, 520].map(|nr| call(X32 + nr, [1, 1, 0, 0, 0])), [libc::ENOSYS; 3]);
+        }
+        p if p.starts_with("signal ") => {
+            let (fence, how) = p["signal ".len()..].split_once(' ').unwrap();
+            signal(fence, how);
         }
         p => landlock_alone(&folder, p.strip_prefix("landlock ").unwrap().parse().unwrap()),
     }
@@ -314,6 +323,72 @@ fn drawing(folder: &Path) {
     fence::raise().unwrap();
     assert!(files.iter().zip(&first).all(|(f, a)| draw(&mut before, f) == *a), "drawn otherwise behind the fence");
     assert!(files.iter().zip(&hayro).all(|(f, a)| draw(&mut after, f) == *a), "drawn otherwise by hayro");
+}
+
+/// The pid of the program `signal` tries to reach, one of the test's own outside the fence.
+const VICTIM: &str = "ECS_FENCE_VICTIM";
+/// fcntl's commands not in libc for this target: the signal sent, and the owner as `f_owner_ex`.
+const F_SETSIG: c_long = 10;
+const F_SETOWN_EX: c_long = 15;
+const F_OWNER_PID: i32 = 1;
+
+/// Behind `fence` ("none", "seccomp" alone, the "whole" fence), a pipe that has the kernel send
+/// SIGTERM to the program `VICTIM` when it is written (O_ASYNC), that program named its owner as
+/// `how` says: `F_SETOWN`, or `F_SETOWN_EX` with a process. What each call answered is printed;
+/// the test outside looks whether the program got the signal.
+fn signal(fence: &str, how: &str) {
+    let victim: i32 = std::env::var(VICTIM).unwrap().parse().unwrap();
+    match fence {
+        "none" => {}
+        "seccomp" => {
+            fence::no_new_privs().unwrap();
+            fence::seccomp().unwrap();
+        }
+        "whole" => fence::raise().unwrap(),
+        f => panic!("no fence {f:?}"),
+    }
+    let mut fds = [0i32; 2];
+    assert_eq!(call(libc::SYS_pipe2, [fds.as_mut_ptr() as c_long, libc::O_NONBLOCK.into(), 0, 0, 0]), 0);
+    let (read, write) = (c_long::from(fds[0]), c_long::from(fds[1]));
+    let owner = [F_OWNER_PID, victim];
+    let own = match how {
+        "own" => call(libc::SYS_fcntl, [read, libc::F_SETOWN.into(), victim.into(), 0, 0]),
+        "own_ex" => call(libc::SYS_fcntl, [read, F_SETOWN_EX, owner.as_ptr() as c_long, 0, 0]),
+        h => panic!("no way {h:?}"),
+    };
+    let sig = call(libc::SYS_fcntl, [read, F_SETSIG, libc::SIGTERM.into(), 0, 0]);
+    let flags = call(libc::SYS_fcntl, [read, libc::F_SETFL.into(), (libc::O_ASYNC | libc::O_NONBLOCK).into(), 0, 0]);
+    let wrote = call(libc::SYS_write, [write, c"x".as_ptr() as c_long, 1, 0, 0]);
+    println!("signal {fence} {how}: owner {own}, signal {sig}, async {flags}, write {wrote}");
+}
+
+/// D9 (doubts of 16/12, 6): a program of the same user reached with a signal through a pipe
+/// (`signal`): without the fence it is (the way works), behind seccomp alone (a kernel without
+/// Landlock 6) and behind the whole fence it is not. Landlock 6 stops the signal itself, not the
+/// call, so seccomp has to refuse naming another program the owner.
+#[test]
+fn no_signal_reaches_another_program_through_a_pipe() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut wrong = Vec::new();
+    for how in ["own", "own_ex"] {
+        for (fence, reached) in [("none", true), ("seccomp", false), ("whole", false)] {
+            let part = format!("signal {fence} {how}");
+            let mut victim = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+            let folder = Folder::new(&part.replace(' ', "-"));
+            let o = apart_on(&part, &folder).env(VICTIM, victim.id().to_string()).output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            assert!(o.status.success() && said.contains("1 passed"), "{part}: {}\n{said}", o.status);
+            // The kernel sends it as the pipe is written; time for the program to end of it.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            victim.kill().unwrap();
+            let end = victim.wait().unwrap().signal();
+            if (end == Some(libc::SIGTERM)) != reached {
+                let line = said.lines().find(|l| l.contains("owner ")).unwrap_or_default();
+                wrong.push(format!("{part}: ended by {end:?}; {line}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

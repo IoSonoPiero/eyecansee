@@ -18,6 +18,10 @@ use crate::lex;
 pub const MAX_ROWS: usize = 2000;
 /// The deepest nesting of the list followed.
 const MAX_DEPTH: u32 = 32;
+/// The most items of the list visited, rows or not: a list that holds itself adds no row and would
+/// be visited 2^32 times through its 32 levels (S.5, audit 15/12). Five times the rows: a file
+/// that lists its layers has fewer items than that.
+const MAX_VISITS: usize = 5 * MAX_ROWS;
 
 /// A row of the list of layers, as the file orders them (`/Order`).
 #[derive(Debug, PartialEq)]
@@ -140,7 +144,7 @@ fn rows_of(pdf: &Pdf, f: &Found) -> (Vec<Row>, Vec<Vec<u32>>) {
     };
     let mut rows = Vec::new();
     match d.and_then(|d| d.get::<Array>(b"Order")) {
-        Some(order) => walk(pdf, &order, 0, &place, &row, &mut rows),
+        Some(order) => walk(pdf, &order, 0, &place, &row, &mut rows, &mut 0),
         None => rows.extend((0..f.ocgs.len() as u32).map(|i| row(0, i))),
     }
     rows.truncate(MAX_ROWS);
@@ -152,8 +156,9 @@ fn rows_of(pdf: &Pdf, f: &Found) -> (Vec<Row>, Vec<Vec<u32>>) {
 }
 
 /// The rows of `/Order` (ISO 32000, 8.11.4.3): a layer is a row; an array after it, its rows one
-/// step in; an array that starts with a text, a title with its rows one step in.
-fn walk(pdf: &Pdf, list: &Array, depth: u32, place: &impl Fn(ObjRef) -> Option<u32>, row: &impl Fn(u32, u32) -> Row, rows: &mut Vec<Row>) {
+/// step in; an array that starts with a text, a title with its rows one step in. At most
+/// `MAX_VISITS` items in all, counted in `visits`.
+fn walk(pdf: &Pdf, list: &Array, depth: u32, place: &impl Fn(ObjRef) -> Option<u32>, row: &impl Fn(u32, u32) -> Row, rows: &mut Vec<Row>, visits: &mut usize) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -163,7 +168,8 @@ fn walk(pdf: &Pdf, list: &Array, depth: u32, place: &impl Fn(ObjRef) -> Option<u
         items.next();
     }
     for item in items {
-        if rows.len() >= MAX_ROWS {
+        *visits += 1;
+        if rows.len() >= MAX_ROWS || *visits > MAX_VISITS {
             return;
         }
         let inner = match item {
@@ -178,7 +184,7 @@ fn walk(pdf: &Pdf, list: &Array, depth: u32, place: &impl Fn(ObjRef) -> Option<u
             MaybeRef::NotRef(_) => None,
         };
         if let Some(a) = inner {
-            walk(pdf, &a, depth + 1, place, row, rows);
+            walk(pdf, &a, depth + 1, place, row, rows, visits);
         }
     }
 }
