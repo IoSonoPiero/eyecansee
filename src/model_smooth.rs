@@ -107,21 +107,22 @@ mod tests {
         assert_eq!(n[1][0], [0.0, 1.0, 0.0]);
     }
 
-    /// TD7: 100 000 points all in the same place (triangles without area, as a broken scan or
+    /// TD7: a million points all in the same place (triangles without area, as a broken scan or
     /// a file made on purpose gives them) kept the reading for minutes: each corner went through
     /// every face around its point. Now at once, with no normal for faces without area, as before.
     #[test]
     fn td7_points_in_the_same_place() {
-        let mut pos = vec![[0.0f32; 3]; 99_999];
-        let mut tris: Vec<[u32; 3]> = (0..33_333).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
+        const N: u32 = 333_333;
+        let mut pos = vec![[0.0f32; 3]; 3 * N as usize];
+        let mut tris: Vec<[u32; 3]> = (0..N).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
         // One triangle with an area beside them, sharing a point with all of them.
         pos.extend([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
-        tris.push([0, 99_999, 100_000]);
+        tris.push([0, 3 * N, 3 * N + 1]);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(normals(&pos, &tris)).unwrap());
         let n = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("normals still being worked out after 20 s");
-        assert!(n[..33_333].iter().all(|c| *c == [[0.0; 3]; 3]));
-        assert_eq!(n[33_333], [[0.0, 0.0, 1.0]; 3]);
+        assert!(n[..N as usize].iter().all(|c| *c == [[0.0; 3]; 3]));
+        assert_eq!(n[N as usize], [[0.0, 0.0, 1.0]; 3]);
     }
 
     /// TD7: a point with more than `AROUND_MAX` faces around it (a fan, as a file made on
