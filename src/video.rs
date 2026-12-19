@@ -31,6 +31,14 @@ pub(crate) struct Playing {
     click: crate::video_click::Click,
 }
 
+#[cfg(test)]
+impl Playing {
+    /// The video `path` playing with `player` (a test's, held: `mpv_player::tests::held_on`).
+    pub(crate) fn with(path: String, player: mpv::Player) -> Playing {
+        Playing { path, no_engine: false, player: Ok(player), texture: None, wheel: 0.0, copying: None, hide: Default::default(), opened: std::time::Instant::now(), back: Default::default(), click: Default::default() }
+    }
+}
+
 /// How long a video may take to its first frame without a spinner: a quicker one does not flash
 /// it (Piero, 22/11).
 const SPIN_AFTER: std::time::Duration = std::time::Duration::from_millis(500);

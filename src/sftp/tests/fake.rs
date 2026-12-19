@@ -19,7 +19,11 @@
 //!   the server does not tell (declared `NO_SIZE`);
 //! - as a slow server that goes on sending (audit 15/12 T.1): files of `start` named `slow-…`,
 //!   every read answered after `SLOW`, and `/slow/`, listed as `/endless/`, an answer every `SLOW`;
-//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2).
+//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2);
+//! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
+//!   are there. A file made there is listed with no size and reads as empty; every write of a
+//!   file whose name holds `full-` past its first `FULL` bytes is refused with a plain failure,
+//!   as OpenSSH answers a full disk in SFTP v3 [Inference: ENOSPC is not one of v3's codes].
 //!
 //! Requests are answered one at a time, in order, as `russh-sftp` serves them (and as OpenSSH's
 //! `sftp-server` does [Inference]).
@@ -54,6 +58,8 @@ pub const SLOW: std::time::Duration = std::time::Duration::from_millis(500);
 /// Items in each answer of the listing of `/endless/`, and the length of their names.
 const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
+/// The bytes a file whose name holds `full-` takes in `/up/` before its writes are refused.
+pub const FULL: usize = 64 << 10;
 
 /// What the server holds besides the files of `start`: real folder (no slash at its ends, "" for
 /// "/"), name, item (a link holds the real path of its folder).
@@ -73,6 +79,9 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
     ("", "endless", Item::Dir),
     ("", "slow", Item::Dir),
+    ("", "up", Item::Dir),
+    ("up", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("up", "full-b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
 ];
 
 pub struct World {
@@ -89,6 +98,9 @@ pub struct World {
     drops: Mutex<HashMap<String, usize>>,
     /// The files there opened to be emptied, by real path, with what was written in them since.
     pub written: Mutex<HashMap<String, Vec<u8>>>,
+    /// The names of the files made in `/up/` and not deleted. ponytail: leaked, a few for each
+    /// test, so that they are listed as the other items.
+    made: Mutex<HashSet<&'static str>>,
 }
 
 impl Drop for World {
@@ -110,7 +122,8 @@ impl World {
         let removed = self.removed.lock().unwrap();
         let root = self.files.iter().filter(|_| dir.is_empty()).map(|(n, declared, content)| (n.as_str(), Item::File(*declared, content)));
         let items = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, item)| (*n, *item));
-        root.chain(items).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
+        let made: Vec<&'static str> = if dir == "up" { self.made.lock().unwrap().iter().copied().collect() } else { Vec::new() };
+        root.chain(items).chain(made.into_iter().map(|n| (n, Item::File(0, &[])))).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
     }
 
     fn item(&self, dir: &str, name: &str) -> Option<Item<'_>> {
@@ -171,9 +184,33 @@ impl World {
         })
     }
 
+    /// A new file `path` in `/up/`, empty; `None` where none can be made (any other folder, a
+    /// name taken).
+    fn make(&self, path: &str) -> Option<String> {
+        let (dir, name) = self.split(path).ok()?;
+        if dir != "up" || self.item(&dir, name).is_some() {
+            return None;
+        }
+        self.made.lock().unwrap().insert(Box::leak(name.to_string().into_boxed_str()));
+        let real = format!("/up/{name}");
+        self.written.lock().unwrap().insert(real.clone(), Vec::new());
+        Some(real)
+    }
+
+    /// The names in `/up/`, sorted, files made there included.
+    pub fn up(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.items("up").into_iter().map(|(n, _)| n.to_string()).collect();
+        names.sort();
+        names
+    }
+
     /// `remove` of a file or a link (`folder` false), `rmdir` of an empty folder.
     fn delete(&self, path: &str, folder: bool) -> Result<(), StatusCode> {
         let (dir, name) = self.split(path)?;
+        if !folder && dir == "up" && self.made.lock().unwrap().remove(name) {
+            self.written.lock().unwrap().remove(&format!("/up/{name}"));
+            return Ok(());
+        }
         let inside = if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
         let deletable = match self.item(&dir, name).ok_or(StatusCode::NoSuchFile)? {
             Item::Dir => folder && self.items(&inside).is_empty(),
@@ -278,6 +315,11 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn open(&mut self, id: u32, filename: String, flags: OpenFlags, _attrs: FileAttributes) -> Result<Handle, StatusCode> {
+        if flags.contains(OpenFlags::CREATE)
+            && let Some(real) = self.world.make(&filename)
+        {
+            return Ok(Handle { id, handle: real });
+        }
         match self.world.at(&filename)? {
             _ if flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE) => Err(StatusCode::Failure),
             (real, Item::File(..)) => {
@@ -297,6 +339,9 @@ impl russh_sftp::server::Handler for Sftp {
         let mut written = self.world.written.lock().unwrap();
         let content = written.get_mut(&handle).ok_or(StatusCode::OpUnsupported)?;
         let at = usize::try_from(offset).map_err(|_| StatusCode::Failure)?;
+        if handle.starts_with("/up/") && handle.contains("full-") && at + data.len() > FULL {
+            return Err(StatusCode::Failure);
+        }
         if content.len() < at + data.len() {
             content.resize(at + data.len(), 0);
         }
@@ -403,7 +448,7 @@ pub async fn start(files: &[(&str, u64, &[u8])]) -> (Arc<Server>, Arc<World>) {
     let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = socket.local_addr().unwrap().port();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default() });
+    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

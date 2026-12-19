@@ -755,7 +755,7 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_wait::Wait;
 
@@ -834,14 +834,19 @@ mod tests {
         held_on(Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into()), choice)
     }
 
-    /// `held`, on `video`.
-    fn held_on(video: Input, choice: &Choice) -> (Player, std::sync::mpsc::Sender<()>) {
+    /// `held`, on `video` (also the slideshow's video, TD27B).
+    pub(crate) fn held_on(video: Input, choice: &Choice) -> (Player, std::sync::mpsc::Sender<()>) {
         let (at, held) = std::sync::mpsc::channel();
         let (go, wait) = std::sync::mpsc::channel();
         let shared = Shared { hold: Some(Hold { at, go: Mutex::new(wait) }), ..Default::default() };
         let p = Player::open_in(Arc::new(shared), video, 0, true, None, choice.clone(), || {}).unwrap();
         held.recv_timeout(Duration::from_secs(10)).expect("the tracks read");
         (p, go)
+    }
+
+    /// mpv at the end of `p` with nothing to play, as before the tracks are chosen (`eof-reached`).
+    pub(crate) fn mpv_at_end(p: &Player) -> bool {
+        p.mpv.property::<c_int>("eof-reached", FORMAT_FLAG) == Some(1)
     }
 
     /// The copy at `path` of the subtitle file "film.srt" beside a video on a phone.
@@ -946,7 +951,7 @@ mod tests {
         for (name, input) in inputs {
             let (p, go) = held_on(input, &Choice::default());
             // mpv at its end with nothing to play, as before the tracks are chosen.
-            let at_end = || p.mpv.property::<c_int>("eof-reached", FORMAT_FLAG) == Some(1);
+            let at_end = || mpv_at_end(&p);
             let wait = Wait::new();
             while !at_end() && !wait.over() {
                 std::thread::sleep(Duration::from_millis(5));

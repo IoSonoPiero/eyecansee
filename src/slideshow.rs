@@ -674,6 +674,65 @@ mod tests {
         assert!(h.app.paste_ask.is_some() || h.app.transfer.is_some(), "Ctrl+V in the grid did not paste");
     }
 
+    /// TD27B (point 2 of TD27): the slideshow on a video just opened, whose tracks mpv has not
+    /// chosen yet, does not take it for over and go on. mpv says it is at its end then (MV1);
+    /// the slideshow read only that. Its player held there (`Shared::hold`), as a late thread on
+    /// a busy computer, with all the rest that lets the slideshow go on true (the passage over,
+    /// not paused, the next picture loaded, mpv at its end): it stays on the video, which plays
+    /// once let go. Skipped without libmpv (the Windows CI).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_slideshow_waits_for_a_video_just_opened() {
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if own_folder("slideshow::tests::the_slideshow_waits_for_a_video_just_opened") {
+            return;
+        }
+        let dir = folder("show-video-held", &["a.png", "c.png"]);
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join("b.mp4")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.settings.video_mute = true;
+        h.clock = Some(100.0);
+        h.frame(Vec::new());
+        let at = |h: &Harness, name: &str| h.app.files().iter().position(|f| f.path.ends_with(name)).unwrap();
+        let (b, c) = (h.app.files()[at(&h, "b.mp4")].path.clone(), at(&h, "c.png"));
+        let ctx = h.ctx.clone();
+        h.app.start_show(&ctx, Some(b.clone()));
+        // The player of the slideshow, held before its tracks are chosen.
+        let (player, go) = crate::mpv_player::tests::held_on(crate::mpv::Input::File(dir.join("b.mp4")), &Default::default());
+        h.app.video = Some(crate::video::Playing::with(b.clone(), player));
+        // Far past the passage and the seconds of a picture.
+        h.clock = Some(200.0);
+        let shown = |h: &Harness| h.app.show.as_ref().map(|s| s.paths[s.at].clone());
+        let held = |h: &Harness| h.app.playing().filter(|(p, _)| *p == b).map(|(_, p)| crate::mpv_player::tests::mpv_at_end(p));
+        let wait = crate::test_wait::Wait::within(PLAYER_SECS);
+        let mut frames = 0;
+        // Every other reason to stay true, then 20 frames more.
+        while shown(&h).as_ref() == Some(&b) && frames < 20 && !wait.over() {
+            h.frame(Vec::new());
+            let all = held(&h) == Some(true) && h.app.full.contains_key(&c) && h.app.show.as_ref().is_some_and(|s| !s.paused);
+            frames = if all { frames + 1 } else { 0 };
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (seen, at_end) = (shown(&h), held(&h));
+        let _ = go.send(());
+        let ready = h.app.full.contains_key(&c);
+        if seen.as_ref() == Some(&b) {
+            h.until_within(PLAYER_SECS, |a| a.player_of(&b).is_some_and(|p| p.video_size().is_some()), "the video playing once let go");
+        }
+        let still = shown(&h);
+        h.app.show = None;
+        h.app.video = None;
+        assert!(crate::mpv::wait_closed(std::time::Duration::from_secs(20)), "a player still closing");
+        println!("held: shown {seen:?}, mpv at its end {at_end:?}, next loaded {ready}, frames {frames}; let go: shown {still:?}");
+        assert_eq!(seen.as_ref(), Some(&b), "the slideshow went on from a video just opened");
+        assert!(frames >= 20, "not all the rest true while held (mpv at its end {at_end:?}, next loaded {ready}): the test shows nothing");
+        assert_eq!(still.as_ref(), Some(&b), "the slideshow went on while the video plays");
+    }
+
     /// A picture is never shown larger than its pixels; the still of a video fills the screen as
     /// the video does (Piero, 2026-11-18: small for a moment, then the whole screen).
     #[test]
