@@ -108,6 +108,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `audit_5_12_measure_a_pan_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `audit_5_12_measure_the_objects_drawn_again_at_every_pan` (src/edit/render.rs): a measure: by name, in --release
 - `audit_6_15_b_hit_time` (src/model_measure.rs): a measure: by name, in --release
+- `r6n_cost` (src/model_measure.rs): a measure: by name, in --release
 - `audit_6_15_c_grid_time` (src/cad_measure.rs): a measure: by name, in --release
 - `audit_d3_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `audit_d4_nodes_live` (src/model_3mf.rs): models of your own: EYECANSEE_MODELS
