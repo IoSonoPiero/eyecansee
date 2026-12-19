@@ -1091,6 +1091,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The reviewer, 19/12 (VTR): the `meta` tracks of a phone (the timed metadata of an iPhone
+    /// or an Android, `mebx`) are not a camera's data. Such a video is converted as before VTR:
+    /// the same arguments (`moov` first, `+faststart`), nothing in the summary, in MP4, copied
+    /// and in MKV; and Copy without audio leaves it to FFmpeg, as before.
+    #[cfg(unix)]
+    #[test]
+    fn phone_meta_tracks_as_before() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("phone-meta") else { return };
+        clip(&dir, "phone.mp4", None);
+        // Made-up samples of a phone's timed metadata.
+        crate::mp4_data::tests::put_meta_track(&dir.join("phone.mp4"), &[b"made-up phone meta 1", b"made-up phone meta 2"], b"mebx");
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        for (new, v) in [("a.mp4", mp4.clone()), ("b.mp4", Video { encoder: "copy", ..mp4.clone() }), ("c.mkv", Video { container: 1, ..mp4 })] {
+            let ((_, data), ran) = converted_with(&dir, &op, &probe, ("phone.mp4", new), (&v, Turn::default()), crate::audio_job::PUT);
+            let (input, file) = (dir.join("phone.mp4"), dir.join("out").join(new));
+            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
+            assert_eq!(data, DataTracks::Nothing, "{new}: the summary would name it");
+            assert_eq!(ran, before, "{new}: not as before");
+        }
+        let camera = crate::mp4_data::has_data_tracks(&dir.join("phone.mp4"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!camera, "Copy without audio would take it for a camera's data");
+    }
+
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
     /// `EYECANSEE_META_OUT`, as Convert and resize writes them, to compare the metadata with exiftool:
     /// `EYECANSEE_META_IN=<dir> EYECANSEE_META_OUT=<dir> cargo test --release meta_files_live -- --ignored --nocapture`
