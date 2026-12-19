@@ -66,13 +66,22 @@ impl Store {
 
     /// Whether `path` (a folder: "/" at its end) is a link, where that is known: this computer and
     /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Server::link_gone`),
-    /// nor a phone, which has none.
-    pub async fn is_link(&self, path: &str) -> bool {
+    /// nor a phone, which has none. One that cannot be read is an error (B1 of 18/12); one not
+    /// there is no link.
+    pub async fn is_link(&self, path: &str) -> Result<bool, Error> {
         let link = path.trim_end_matches('/');
-        match self {
-            Store::Dal(op) if op.info().scheme() == "fs" => local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()),
+        let r = match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => match local_path(op, link).symlink_metadata() {
+                Ok(m) => Ok(m.file_type().is_symlink()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(("error-detail", e.to_string())),
+            },
             Store::Sftp(server) => server.is_link(link).await,
-            _ => false,
+            _ => Ok(false),
+        };
+        match r {
+            Err((NOT_FOUND, _)) => Ok(false),
+            r => r,
         }
     }
 

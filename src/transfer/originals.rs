@@ -187,7 +187,7 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
         from.delete(src, Deletion::Permanent).await?;
         return Ok(true);
     }
-    let links = Links::find(from, src, copied).await;
+    let links = Links::find(from, src, copied).await?;
     let files: Vec<&String> = copied.iter().filter(|f| !f.ends_with('/') && !links.through(&parent(f))).collect();
     let _removing = Removing::start(p, files.len());
     let mut folders: Vec<&String> = copied.iter().filter(|f| f.ends_with('/')).collect();
@@ -306,23 +306,25 @@ struct Links {
 }
 
 impl Links {
-    async fn find(from: &Store, src: &str, copied: &[String]) -> Links {
+    /// Not when `src` cannot be told a link or not (B1 of 18/12: its `lstat` not answered, it was
+    /// taken for a folder, and what it leads to went): then nothing goes.
+    async fn find(from: &Store, src: &str, copied: &[String]) -> Result<Links, Error> {
         if let Store::Ftp(server) = from {
-            return Links::on_ftp(server, src, copied).await;
+            return Ok(Links::on_ftp(server, src, copied).await);
         }
         let mut links = Links::default();
-        if from.is_link(src).await {
+        if from.is_link(src).await? {
             links.mark(src, copied);
-            return links;
+            return Ok(links);
         }
-        let Some(top) = from.real_path(src).await else { return links };
+        let Some(top) = from.real_path(src).await else { return Ok(links) };
         for dir in copied.iter().filter(|f| f.ends_with('/') && f.len() > src.len() && f.starts_with(src)) {
             let wanted = format!("{top}/{}", dir[src.len()..].trim_end_matches('/'));
             if from.real_path(dir).await.as_deref() != Some(wanted.as_str()) {
                 links.through.insert(dir.clone());
             }
         }
-        links
+        Ok(links)
     }
 
     /// On FTP each folder copied, from the top, deleted with DELE before any file goes: a link
