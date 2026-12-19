@@ -606,8 +606,9 @@ mod tests {
         assert!(left, "Shift + Tab stayed in the field while the folder was read");
     }
 
-    /// #380: the Keys button lists Tab and Esc of the address bar only while its field has the
-    /// keyboard, as the keys of a window only while it is open (rule of 29/11).
+    /// #380: the Keys button lists Enter, Tab and Esc of the address bar only while its field has
+    /// the keyboard, as the keys of a window only while it is open (rule of 29/11). Enter, which
+    /// opens the address (`toolbar_end`), first (TK8, Keys check of 18/12, point 5).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn keys_only_while_typing() {
@@ -618,8 +619,9 @@ mod tests {
         let mut h = Harness::new(&folder("complete-keys", &["a.png"]));
         h.keep_painted = true;
         let text = h.app.i18n.t("hint-address");
+        let keys: Vec<&str> = text.split('|').filter_map(|p| p.split_once(':')).map(|(key, _)| key.trim()).collect();
+        assert!(matches!(keys[..], ["Enter" | "Invio", "Tab", "Esc"]), "{text}");
         let rows: Vec<String> = text.split('|').filter_map(|p| p.split_once(':')).map(|(_, what)| what.trim().to_string()).collect();
-        assert_eq!(rows.len(), 2, "{text}");
         let listed = |h: &Harness| rows.iter().all(|what| h.painted.iter().any(|(t, _)| t == what));
         h.app.keys_open = true;
         h.frame(Vec::new());
