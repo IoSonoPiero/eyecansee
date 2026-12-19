@@ -664,6 +664,10 @@ impl App {
         for (_, detail) in &left_out_meta {
             log!("batch: saved without metadata too large for a JPEG: {detail}");
         }
+        let no_audio_tracks = std::mem::take(&mut *p.no_audio_tracks.lock().unwrap());
+        for name in &no_audio_tracks {
+            log!("batch: saved without the audio tracks FFmpeg cannot read: {name}");
+        }
         let no_subtitles = std::mem::take(&mut *p.no_subtitles.lock().unwrap());
         for name in &no_subtitles {
             log!("batch: saved without the subtitles its container cannot hold: {name}");
@@ -685,7 +689,7 @@ impl App {
         if self.ending.quitting.is_some() {
             return;
         }
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {

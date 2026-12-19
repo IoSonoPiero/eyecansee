@@ -422,12 +422,11 @@ async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashS
     if v.encoder == "copy" {
         v.container = crate::video_copy::for_file(v.container, &name, &tracks);
     }
-    let muxer = crate::ffmpeg::CONTAINERS[v.container].muxer;
     let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
     let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::audio_job::PUT).await;
-    let left_out = if r.is_ok() { crate::ffmpeg_tracks::LeftOut::of(muxer, &tracks) } else { Default::default() };
+    let left_out = if r.is_ok() { crate::ffmpeg_tracks::LeftOut::of(&v, &tracks) } else { Default::default() };
     let data = r.as_ref().map_or(DataTracks::Nothing, |k| k.1);
     let phases = input.phases.clone();
     drop(input);
@@ -548,6 +547,8 @@ pub struct Progress {
     /// Names of the copies without audio saved without the camera's preview, which could not be
     /// written into them (#216).
     pub no_preview: Mutex<Vec<String>>,
+    /// Names of the videos saved without the audio tracks FFmpeg cannot read (CST, 19/12).
+    pub no_audio_tracks: Mutex<Vec<String>>,
     /// Names of the videos saved without subtitles the container chosen cannot hold (#442).
     pub no_subtitles: Mutex<Vec<String>>,
     /// Those of them with subtitles that MKV cannot hold either (EIA-608, teletext).
