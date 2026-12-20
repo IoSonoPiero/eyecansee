@@ -292,9 +292,10 @@ const ABOUT_GAP: f32 = 14.0;
 const ABOUT_SIDE: f32 = 24.0;
 
 /// The width of About's page: the slogan on one line with some room at its sides, and never
-/// narrower than before it came (340 points, 27/11) (Piero, 20/12: «dare un po' di respiro»).
+/// narrower than 460 points, so that every phrase of the warranty stays whole on its line, also
+/// the Italian «Puoi copiarlo, condividerlo e modificarlo…» (Piero, 20/12: «dare un po' di respiro»).
 fn about_width(slogan: f32) -> f32 {
-    (slogan + 2.0 * ABOUT_SIDE).ceil().max(340.0)
+    (slogan + 2.0 * ABOUT_SIDE).ceil().max(460.0)
 }
 
 /// What About shows, in groups with room between them: name and version; the slogan; what the
@@ -882,8 +883,9 @@ mod tests {
     }
 
     /// Help > About, in both languages (#359): the lines on the warranty under the licence and the
-    /// name of the link to the libraries' licences; the window as wide as the slogan on one line
-    /// (Piero, 20/12), no wider than needed, and as high as a screen 768 pixels high allows.
+    /// name of the link to the libraries' licences; the slogan on one line and the window about 460
+    /// points wide, no line of it broken in the middle of a phrase (Piero, 20/12), and as high as a
+    /// screen 768 pixels high allows.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn about_says_no_warranty() {
@@ -906,9 +908,21 @@ mod tests {
             let slogan = h.app.i18n.t("about-slogan");
             let (_, line) = h.painted.iter().find(|(t, _)| *t == slogan).expect("no slogan in About");
             // One line of 16 points (its letters 15 high; two lines would be about 34), and the
-            // window not much wider than it (407 points in English, 404 in Italian on 20/12).
+            // window about 460 points wide, its margins included.
             assert!(line.height() < 26.0, "{lang}: the slogan wraps ({} points high)", line.height());
-            assert!(rect.width() <= line.width() + 80.0 && rect.height() <= 600.0, "{lang}: About is {} × {} points", rect.width(), rect.height());
+            assert!((460.0..=480.0).contains(&rect.width()) && rect.height() <= 600.0, "{lang}: About is {} × {} points", rect.width(), rect.height());
+            // Every line of the window that has one after it ends a phrase (`balanced::at_phrases`).
+            for shape in &h.shapes {
+                let egui::Shape::Text(text) = shape else { continue };
+                if !rect.contains_rect(text.visual_bounding_rect()) {
+                    continue;
+                }
+                let rows = &text.galley.rows;
+                for row in rows.iter().take(rows.len().saturating_sub(1)) {
+                    let row = row.text();
+                    assert!(row.trim_end().ends_with([',', ':', ';', '.']), "{lang}: a line of About broken in the middle of a phrase: {row:?}");
+                }
+            }
             h.key(Key::Escape);
             assert!(!h.app.about, "{lang}: Esc did not close About");
         }
