@@ -281,6 +281,8 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.image((icon.id(), egui::vec2(96.0, 96.0)));
                     ui.heading(format!("EyeCanSee {}", version()));
+                    // The slogan (Piero, 20/12), a little stronger than the description under it.
+                    ui.label(egui::RichText::new(t("about-slogan")).size(16.0).strong());
                     ui.label(t("about-tagline"));
                     ui.add_space(8.0);
                     ui.label(t("about-copyright"));
