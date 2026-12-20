@@ -1,5 +1,7 @@
 # EyeCanSee
 
+**Photos, videos, 3D, CAD and PDFs: one program.**
+
 A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate files, and converts images, videos, 3D models and drawings to other formats. The editor annotates images and covers private data in them. Free and open source.
 
 <p>
