@@ -375,22 +375,29 @@ jobs:
   copr:
     permissions:
       contents: read
-    # After every other build. Only the source RPM is made, which checks the spec; nothing is sent, on tags
-    # too: COPR reaches the users of dnf at once, so it is sent by hand (tools/copr-build.sh from the
-    # release branch) once the privacy policy of the release is online.
+    # After every other build: if one fails, nothing reaches the users of COPR either. Off a tag (and
+    # on trial tags) only the source RPM is made, which checks the spec; nothing is sent.
     needs: [version, windows, appimage, flatpak]
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
     steps:
-      - run: dnf install -y -q git rpm-build
+      - run: dnf install -y -q git rpm-build copr-cli
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - name: Source RPM (COPR is sent by hand)
+      - name: Source RPM, sent to COPR for real releases
+        env:
+          # The token only on tags: on main it is not needed, and stays out.
+          COPR_CONFIG: ${{ github.ref_type == 'tag' && secrets.COPR_CONFIG || '' }}
         run: |
           git config --global --add safe.directory "$PWD"
-          tools/copr-build.sh --srpm-only
+          if [[ "${{ needs.version.outputs.trial }}" == true ]]; then
+            tools/copr-build.sh --srpm-only
+          else
+            mkdir -p ~/.config && printf '%s\n' "$COPR_CONFIG" > ~/.config/copr
+            tools/copr-build.sh
+          fi
 
   # The draft as soon as the Windows packages, the AppImage and the Flatpak are ready, at the same time as
-  # the source RPM is made. It is published by hand once the signatures and the SHA-256 are checked, without waiting
+  # COPR starts. It is published by hand once the signatures and the SHA-256 are checked, without waiting
   # for COPR (20-28 minutes), which is checked afterwards.
   release:
     permissions:
