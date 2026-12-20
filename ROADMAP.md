@@ -4,32 +4,6 @@ This page lists what is being worked on and what is decided. It has no dates and
 
 Everything else is an open idea or request: an [open issue with the enhancement label](https://github.com/IoSonoPiero/eyecansee/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc), here sorted by votes. Vote for the ones you want with a 👍 reaction, or open an issue to ask for something new.
 
-## In progress
-
-Being finished and tested:
-
-- Save photos as HEIC, with the FFmpeg add-on that EyeCanSee downloads on request (no HEVC encoder in EyeCanSee's packages) ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
-- Windows: a smaller download, with ImageMagick downloaded on request as "Additional formats" only when a file needs it ([#389](https://github.com/IoSonoPiero/eyecansee/issues/389)).
-- Drag and drop to copy and move ([#362](https://github.com/IoSonoPiero/eyecansee/issues/362)).
-- On Windows and on Linux with Wayland, drag files from the grid to other applications, such as a file manager or a slicer: the files are copied, and only files on this computer can be dragged out ([#382](https://github.com/IoSonoPiero/eyecansee/issues/382)).
-- Video: subtitles, with a choice of the track ([#193](https://github.com/IoSonoPiero/eyecansee/issues/193)).
-- Video: a fuller player bar with the time left, the end time, jumps of 10 and 30 seconds, chapters, playback speed and a full screen button ([#374](https://github.com/IoSonoPiero/eyecansee/issues/374)).
-- A file of a server or a phone opened again comes from a copy on this computer when it has not changed; the space for the copies chosen in the Options ([#357](https://github.com/IoSonoPiero/eyecansee/issues/357)).
-- Grid: type the first letters of a name to jump to that file or folder ([#350](https://github.com/IoSonoPiero/eyecansee/issues/350)).
-- Bookmarks in the left panel, as well as in the menu and the toolbar ([#351](https://github.com/IoSonoPiero/eyecansee/issues/351)).
-- Image editor: the tools in a column on the left, which can be detached and moved over the image ([#423](https://github.com/IoSonoPiero/eyecansee/issues/423)).
-- Menus: the menu bar opened from the keyboard (Alt, F10, Alt + letter), as in other desktop apps ([#322](https://github.com/IoSonoPiero/eyecansee/issues/322)).
-- Windows: EyeCanSee in Default apps with all its formats, a button to open that page, and "Open with EyeCanSee" in the right-click menu ([#325](https://github.com/IoSonoPiero/eyecansee/issues/325)).
-- Undo the last move or copy of files between folders on this computer's disks, with Ctrl+Z or the Edit menu ([#377](https://github.com/IoSonoPiero/eyecansee/issues/377)).
-- Take single files out of a copy or a cut, or drop the copy altogether, without selecting the others again ([#384](https://github.com/IoSonoPiero/eyecansee/issues/384)).
-- Address bar: the rest of a folder name being typed, shown in grey; Tab completes it ([#380](https://github.com/IoSonoPiero/eyecansee/issues/380)).
-- Folder tree: Tab and Shift + Tab leave it in one press, the arrows move inside it ([#386](https://github.com/IoSonoPiero/eyecansee/issues/386)).
-- Yellow labels and status lines: only the names in bold, the values in regular weight ([#383](https://github.com/IoSonoPiero/eyecansee/issues/383)).
-- New window: more than one EyeCanSee window at the same time ([#130](https://github.com/IoSonoPiero/eyecansee/issues/130)).
-- PDF documents in the grid and in the viewer, with a PDF engine downloaded on request ([#396](https://github.com/IoSonoPiero/eyecansee/issues/396)): text to select, copy and search ([#425](https://github.com/IoSonoPiero/eyecansee/issues/425), [#427](https://github.com/IoSonoPiero/eyecansee/issues/427)), a strip of small pages ([#426](https://github.com/IoSonoPiero/eyecansee/issues/426)) and layers ([#428](https://github.com/IoSonoPiero/eyecansee/issues/428)).
-- Print images and PDF documents ([#385](https://github.com/IoSonoPiero/eyecansee/issues/385)).
-- Counting the copies in use, only if the user says yes ([#443](https://github.com/IoSonoPiero/eyecansee/issues/443)).
-
 ## Planned
 
 Decided, not started yet. The order of the list means nothing.
