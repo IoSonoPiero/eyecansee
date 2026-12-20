@@ -270,54 +270,91 @@ impl App {
             let img = decode::app_icon(96).unwrap_or_default();
             ctx.load_texture("about-icon", decode::to_color_image(img.into()), TextureOptions::LINEAR)
         });
-        let t = |id| self.i18n.t(id);
         let card = crate::render_gpu::card_text(&self.i18n);
-        egui::Window::new(t("menu-about"))
+        let (i18n, icon) = (&self.i18n, icon.id());
+        egui::Window::new(i18n.t("menu-about"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.image((icon.id(), egui::vec2(96.0, 96.0)));
-                    ui.heading(format!("EyeCanSee {}", version()));
-                    // The slogan (Piero, 20/12), a little stronger than the description under it.
-                    ui.label(egui::RichText::new(t("about-slogan")).size(16.0).strong());
-                    ui.label(t("about-tagline"));
-                    ui.add_space(8.0);
-                    ui.label(t("about-copyright"));
-                    ui.label(t("about-license"));
-                    ui.label(t("about-warranty"));
-                    // Tab goes through the links and the copy of the card, Enter or Space opens or
-                    // presses the one highlighted; none is at first, so Enter closes (#311).
-                    crate::confirm::join("about", &ui.hyperlink_to(t("about-license-link"), "https://www.gnu.org/licenses/gpl-3.0.html"));
-                    crate::confirm::join("about", &ui.hyperlink_to(t("about-source"), env!("CARGO_PKG_REPOSITORY")));
-                    ui.add_space(8.0);
-                    ui.weak(t("about-third-party"));
-                    // The file of the package (#262); a copy built from source has none.
-                    if let Some(file) = crate::licenses::find() {
-                        let link = ui.link(t("about-third-party-link"));
-                        crate::confirm::join("about", &link);
-                        if link.clicked() {
-                            crate::kept::open_path(file);
-                        }
-                    }
-                    // The card the window is drawn with, to copy into a report of a problem (#319).
-                    if let Some(card) = &card {
-                        ui.add_space(8.0);
-                        ui.label(t("about-gpu"));
-                        ui.label(card);
-                        let copy = ui.button(t("about-gpu-copy"));
-                        crate::confirm::join("about", &copy);
-                        if copy.clicked() {
-                            ui.ctx().copy_text(card.clone());
-                        }
-                    }
-                    crate::confirm::keys(ui, "about", &[], usize::MAX);
-                });
-            });
+            .show(ctx, |ui| about_body(ui, i18n, icon, card.as_deref()));
         self.about = open;
     }
+}
+
+/// The slogan of About: a little larger and stronger than the rest (Piero, 20/12).
+fn about_slogan(text: String) -> egui::RichText {
+    egui::RichText::new(text).size(16.0).strong()
+}
+
+/// The room between the groups of About, and the margin the slogan keeps from the window's sides.
+const ABOUT_GAP: f32 = 14.0;
+const ABOUT_SIDE: f32 = 24.0;
+
+/// The width of About's page: the slogan on one line with some room at its sides, and never
+/// narrower than before it came (340 points, 27/11) (Piero, 20/12: «dare un po' di respiro»).
+fn about_width(slogan: f32) -> f32 {
+    (slogan + 2.0 * ABOUT_SIDE).ceil().max(340.0)
+}
+
+/// What About shows, in groups with room between them: name and version; the slogan; what the
+/// program is; copyright and licence with its two links; the libraries; the graphics card. What
+/// comes second is in the theme's faint colour, so the groups do not all weigh the same.
+fn about_body(ui: &mut egui::Ui, i18n: &I18n, icon: egui::TextureId, card: Option<&str>) {
+    let t = |id| i18n.t(id);
+    let (faint, plain) = (theme::faint(ui.visuals()), ui.visuals().text_color());
+    let slogan = egui::WidgetText::from(about_slogan(t("about-slogan")));
+    let wide = slogan.clone().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    ui.set_width(about_width(wide));
+    ui.vertical_centered(|ui| {
+        ui.image((icon, egui::vec2(96.0, 96.0)));
+        ui.heading(format!("EyeCanSee {}", version()));
+        ui.add_space(ABOUT_GAP);
+        ui.label(slogan);
+        ui.add_space(ABOUT_GAP);
+        about_paragraph(ui, &t("about-tagline"), faint);
+        ui.add_space(ABOUT_GAP + 4.0);
+        ui.label(t("about-copyright"));
+        about_paragraph(ui, &t("about-license"), plain);
+        ui.add_space(4.0);
+        about_paragraph(ui, &t("about-warranty"), faint);
+        ui.add_space(4.0);
+        // Tab goes through the links and the copy of the card, Enter or Space opens or presses the
+        // one highlighted; none is at first, so Enter closes (#311).
+        confirm::join("about", &ui.hyperlink_to(t("about-license-link"), "https://www.gnu.org/licenses/gpl-3.0.html"));
+        confirm::join("about", &ui.hyperlink_to(t("about-source"), env!("CARGO_PKG_REPOSITORY")));
+        ui.add_space(ABOUT_GAP + 4.0);
+        about_paragraph(ui, &t("about-third-party"), faint);
+        // The file of the package (#262); a copy built from source has none.
+        if let Some(file) = crate::licenses::find() {
+            let link = ui.link(t("about-third-party-link"));
+            confirm::join("about", &link);
+            if link.clicked() {
+                crate::kept::open_path(file);
+            }
+        }
+        // The card the window is drawn with, to copy into a report of a problem (#319).
+        if let Some(card) = card {
+            ui.add_space(ABOUT_GAP + 4.0);
+            ui.label(t("about-gpu"));
+            ui.label(card);
+            let copy = ui.button(t("about-gpu-copy"));
+            confirm::join("about", &copy);
+            if copy.clicked() {
+                ui.ctx().copy_text(card.to_string());
+            }
+        }
+        confirm::keys(ui, "about", &[], usize::MAX);
+    });
+}
+
+/// A centred paragraph of About in `color`, its lines broken after a phrase where they can be
+/// (`balanced::at_phrases`) and as even as can be.
+fn about_paragraph(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let painter = ui.painter().clone();
+    let text = crate::balanced::at_phrases(text, ui.available_width(), |s| painter.layout_no_wrap(s.to_string(), font.clone(), color).size().x);
+    crate::balanced::label(ui, egui::RichText::new(text).color(color));
 }
 
 /// What Options > General shows only in some copies.
@@ -845,7 +882,8 @@ mod tests {
     }
 
     /// Help > About, in both languages (#359): the lines on the warranty under the licence and the
-    /// name of the link to the libraries' licences, in a window as wide as before.
+    /// name of the link to the libraries' licences; the window as wide as the slogan on one line
+    /// (Piero, 20/12), no wider than needed, and as high as a screen 768 pixels high allows.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn about_says_no_warranty() {
@@ -853,6 +891,7 @@ mod tests {
             return;
         }
         let mut h = Harness::new(&folder("about-warranty", &["a.png"]));
+        h.keep_painted = true;
         for (lang, line, link) in [("en", "It comes with no warranty", "Licences of the libraries"), ("it", "È distribuito senza alcuna garanzia", "Licenze delle librerie")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             assert!(h.app.i18n.t("about-warranty").starts_with(line), "{lang}");
@@ -864,9 +903,12 @@ mod tests {
             // The layer of a window is its title's (`egui::Window::new`), as in `window_keys`.
             let title = h.app.i18n.t("menu-about");
             let rect = h.ctx.memory(|m| m.area_rect(egui::Id::unique(Some(title.as_str())))).expect("no About window");
-            // The new lines wrap as the tagline does: the window keeps its width (340 points in
-            // both languages on 27/11) and fits a screen 768 pixels high.
-            assert!(rect.width() <= 360.0 && rect.height() <= 600.0, "{lang}: About is {} × {} points", rect.width(), rect.height());
+            let slogan = h.app.i18n.t("about-slogan");
+            let (_, line) = h.painted.iter().find(|(t, _)| *t == slogan).expect("no slogan in About");
+            // One line of 16 points (its letters 15 high; two lines would be about 34), and the
+            // window not much wider than it (407 points in English, 404 in Italian on 20/12).
+            assert!(line.height() < 26.0, "{lang}: the slogan wraps ({} points high)", line.height());
+            assert!(rect.width() <= line.width() + 80.0 && rect.height() <= 600.0, "{lang}: About is {} × {} points", rect.width(), rect.height());
             h.key(Key::Escape);
             assert!(!h.app.about, "{lang}: Esc did not close About");
         }

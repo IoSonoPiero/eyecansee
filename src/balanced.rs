@@ -40,6 +40,68 @@ pub(crate) fn label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egu
     ui.add(egui::Label::new(galley))
 }
 
+/// `text` with its lines broken only after a comma, a colon, a semicolon or a full stop (Piero,
+/// 20/12: no line broken in the middle of a phrase), each paragraph on as few lines as fit in
+/// `room` and those as even as can be; `width` is how wide a piece of text is. A paragraph that
+/// fits stays whole; one with a phrase wider than the room, or whose shortest line would be a stub
+/// under 30% of the longest ("You may copy," alone), is left to the usual wrap.
+pub(crate) fn at_phrases(text: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    text.split('\n').map(|p| phrase_lines(p, room, &width)).collect::<Vec<_>>().join("\n")
+}
+
+/// One paragraph of `at_phrases`.
+fn phrase_lines(p: &str, room: f32, width: &impl Fn(&str) -> f32) -> String {
+    let pieces = phrases(p);
+    // A dozen phrases at most: 2^11 ways to put them on lines.
+    if width(p) <= room || pieces.len() < 2 || pieces.len() > 12 {
+        return p.to_string();
+    }
+    // Bit i of `cuts`: a new line after phrase i. The fewest lines, then the narrowest widest one.
+    let mut best: Option<(usize, f32, Vec<String>)> = None;
+    for cuts in 0..1u32 << (pieces.len() - 1) {
+        let mut lines = vec![pieces[0].to_string()];
+        for (i, piece) in pieces[1..].iter().enumerate() {
+            if cuts & (1 << i) != 0 {
+                lines.push(piece.to_string());
+            } else {
+                let last = lines.last_mut().expect("one line at least");
+                last.push(' ');
+                last.push_str(piece);
+            }
+        }
+        let widths: Vec<f32> = lines.iter().map(|l| width(l)).collect();
+        let widest = widths.iter().copied().fold(0.0, f32::max);
+        if widest > room {
+            continue;
+        }
+        let shortest = widths.iter().copied().fold(f32::INFINITY, f32::min);
+        if shortest < widest * 0.3 {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(n, w, _)| (lines.len(), widest) < (*n, *w)) {
+            best = Some((lines.len(), widest, lines));
+        }
+    }
+    best.map_or_else(|| p.to_string(), |(_, _, lines)| lines.join("\n"))
+}
+
+/// The phrases of `p`: each ends with the punctuation before a space, which goes.
+fn phrases(p: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = p.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if matches!(c, ',' | ':' | ';' | '.') && chars.peek().is_some_and(|(_, n)| *n == ' ') {
+            out.push(&p[start..=i]);
+            start = i + 2;
+        }
+    }
+    if start < p.len() {
+        out.push(&p[start..]);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     /// Lines of `text` wrapped at `width` letters, each word as wide as its letters and a space
@@ -86,6 +148,35 @@ mod tests {
         let w = super::width(full, |w| lines(text, w));
         assert_eq!(lines(text, w), lines(text, full));
         assert_eq!(w, 19.0);
+    }
+
+    /// Every letter one wide, a space too.
+    fn letters(s: &str) -> f32 {
+        s.chars().count() as f32
+    }
+
+    /// Lines broken after a phrase, as few as fit and as even as can be; what fits stays whole.
+    #[test]
+    fn breaks_at_phrases() {
+        let text = "Free software under the licence, version 3 or later.";
+        assert_eq!(super::at_phrases(text, 60.0, letters), text);
+        assert_eq!(super::at_phrases(text, 40.0, letters), "Free software under the licence,\nversion 3 or later.");
+        // Three phrases on two lines: the break that keeps the longer line shorter.
+        let text = "It has no warranty, as far as the law goes: you use it as it is.";
+        assert_eq!(super::at_phrases(text, 50.0, letters), "It has no warranty, as far as the law goes:\nyou use it as it is.");
+        assert_eq!(super::at_phrases(text, 30.0, letters), "It has no warranty,\nas far as the law goes:\nyou use it as it is.");
+        // Each paragraph on its own; a number with a point is no end of a phrase.
+        assert_eq!(super::phrases("Version 0.80, here."), ["Version 0.80,", "here."]);
+        let two = format!("{text}\nVersion 0.80 here.");
+        assert_eq!(super::at_phrases(&two, 50.0, letters), "It has no warranty, as far as the law goes:\nyou use it as it is.\nVersion 0.80 here.");
+    }
+
+    /// A stub of a line, or a phrase wider than the room: the paragraph is left to the usual wrap.
+    #[test]
+    fn no_stub_no_overflow() {
+        let text = "You may copy, share and change it under the terms of this licence.";
+        assert_eq!(super::at_phrases(text, 60.0, letters), text, "\"You may copy,\" alone");
+        assert_eq!(super::at_phrases("One very long phrase without a stop, end", 20.0, letters), "One very long phrase without a stop, end");
     }
 
     /// A width that is not a whole number, and a narrow one: never wider than asked.
