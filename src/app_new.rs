@@ -194,7 +194,7 @@ impl App {
         devices::watch(app.tx.clone(), ctx.clone());
         crate::network::watch(app.tx.clone(), ctx.clone());
         if app.settings.check_updates {
-            app.check_updates(ctx);
+            app.check_updates(ctx, false);
         }
         crate::copy_count::at_start(&app.settings);
         let home = crate::navigation::home_or("/");

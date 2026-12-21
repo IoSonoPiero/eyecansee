@@ -149,10 +149,11 @@ impl App {
     }
 
     /// In the background; the answer comes as `Msg::Update`. `false` = this copy is not updated
-    /// by EyeCanSee (Flatpak, RPM, development build).
-    pub(crate) fn check_updates(&self, ctx: &egui::Context) -> bool {
+    /// by EyeCanSee (Flatpak, RPM, development build). `by_user`: the ✕ asks during its download
+    /// (`quit_jobs`); not for the check at startup.
+    pub(crate) fn check_updates(&self, ctx: &egui::Context, by_user: bool) -> bool {
         let Some(kind) = update::Kind::detect() else { return false };
-        let (tx, ctx, updating) = (self.tx.clone(), ctx.clone(), self.ending.quit_jobs.updating.clone());
+        let (tx, ctx, updating) = (self.tx.clone(), ctx.clone(), self.ending.quit_jobs.update_count(by_user));
         crate::logging::spawn_named("update-check", move || {
             if tx.send(Msg::Update(update::check(kind, version(), &updating))).is_ok() {
                 ctx.request_repaint();

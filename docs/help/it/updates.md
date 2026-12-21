@@ -17,11 +17,13 @@ EyeCanSee può tenersi aggiornato da solo. Come, dipende da come l'hai installat
 3. Quando è pronta, in alto a destra nella barra dei menu compare un pulsante rosso **Installa la … e riavvia**, con il numero della versione nuova.
 4. Fai clic: EyeCanSee si chiude, installa la versione nuova e si riapre. Finché non fai clic, non viene installato niente.
 
-Se chiudi EyeCanSee (la ✕ della finestra) mentre scarica un aggiornamento, prima chiede. **Continua lo scaricamento** (evidenziato, anche **Esc**) lo lascia andare avanti. **Chiudi EyeCanSee** interrompe lo scaricamento e chiude subito: EyeCanSee non viene aggiornato, e l'aggiornamento si scarica di nuovo al prossimo controllo.
+Se chiudi EyeCanSee (la ✕ della finestra) mentre scarica da solo un aggiornamento all'avvio, **si chiude subito senza chiedere**: EyeCanSee non viene aggiornato, e l'aggiornamento si scarica di nuovo al prossimo avvio.
 
 ## Controllare a mano
 
 **Aiuto > Controlla gli aggiornamenti** (![Controlla gli aggiornamenti](icon://download)) fa lo stesso controllo quando vuoi e dice com'è andata: che hai l'ultima versione, che una nuova è pronta (allora fai clic sul pulsante rosso), oppure perché questa copia non viene aggiornata da EyeCanSee (Flatpak, pacchetto Fedora, Scoop o una versione di sviluppo). Nella copia del Microsoft Store chiede allo Store. Se il controllo non riesce, dice perché.
+
+Se chiudi EyeCanSee (la ✕ della finestra) mentre scarica un aggiornamento trovato con **Controlla gli aggiornamenti**, prima chiede. **Continua lo scaricamento** (evidenziato, anche **Esc**) lo lascia andare avanti. **Chiudi EyeCanSee** interrompe lo scaricamento e chiude subito: EyeCanSee non viene aggiornato, e l'aggiornamento si scarica di nuovo al prossimo controllo.
 
 ## Spegnere il controllo
 

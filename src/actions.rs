@@ -471,7 +471,7 @@ impl App {
                 if !self.update.as_ref().is_some_and(update::Ready::still_there) {
                     self.update = None;
                     if update::again_after_refusal() {
-                        self.check_updates(ctx);
+                        self.check_updates(ctx, true);
                     }
                 }
             }
@@ -487,7 +487,7 @@ impl App {
         }
         // A normal check: one look again after a refused update is allowed anew (S8).
         update::normal_check();
-        let id = if self.check_updates(ctx) { "update-checking" } else { crate::update::not_updated_note() };
+        let id = if self.check_updates(ctx, true) { "update-checking" } else { crate::update::not_updated_note() };
         self.update_note = Some(self.i18n.t(id));
     }
 
