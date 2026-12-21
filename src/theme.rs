@@ -265,6 +265,8 @@ pub fn strip(v: &Visuals) -> [Color32; 4] {
 pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     ctx.set_visuals_of(Theme::Light, light());
     ctx.set_visuals_of(Theme::Dark, dark());
+    // Rows 3 points apart, as up to egui 0.37 (0.38 made it 4: every list and window grew).
+    ctx.all_styles_mut(|s| s.spacing.item_spacing.y = 3.0);
     choose(ctx, choice);
 }
 
@@ -484,6 +486,16 @@ pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// egui 0.38 put 4 points between rows, 3 before: every list, menu and window grew taller.
+    #[test]
+    fn rows_as_close_as_before() {
+        let ctx = egui::Context::default();
+        apply(&ctx, ThemeChoice::Dark);
+        for theme in [Theme::Light, Theme::Dark] {
+            assert_eq!(ctx.style_of(theme).spacing.item_spacing, egui::vec2(8.0, 3.0), "{theme:?}");
+        }
+    }
 
     /// WCAG contrast ratio of two colours.
     fn contrast(a: Color32, b: Color32) -> f32 {
