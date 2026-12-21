@@ -3759,14 +3759,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/hayro-jpeg2000/hayro-jpeg2000-0.4.1.crate",
-        "sha256": "122c5f834c37a2260b9c851bb8be685cf539b2a8b94b704a931ef7d2525d5835",
-        "dest": "cargo/vendor/hayro-jpeg2000-0.4.1"
+        "url": "https://static.crates.io/crates/hayro-jpeg2000/hayro-jpeg2000-0.6.0.crate",
+        "sha256": "a290bb5f51468fc428edf8099674e85ce10fdf5257d9b3cc144a3b7eb94f1776",
+        "dest": "cargo/vendor/hayro-jpeg2000-0.6.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"122c5f834c37a2260b9c851bb8be685cf539b2a8b94b704a931ef7d2525d5835\", \"files\": {}}",
-        "dest": "cargo/vendor/hayro-jpeg2000-0.4.1",
+        "contents": "{\"package\": \"a290bb5f51468fc428edf8099674e85ce10fdf5257d9b3cc144a3b7eb94f1776\", \"files\": {}}",
+        "dest": "cargo/vendor/hayro-jpeg2000-0.6.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {

@@ -110,7 +110,10 @@ trash = "5.2.9"
 notify = "9.0"
 image-extras = "0.1.1"
 psd = "0.3.5"
-hayro-jpeg2000 = "0.4.1"
+hayro-jpeg2000 = "0.6.0"
+# The colour profile of a JPEG 2000 applied to its pixels (decode/jp2.rs); already built for image and
+# hayro-jpeg2000, same version.
+moxcms = "0.8.2"
 # Updates from the GitHub releases: download over HTTPS (on rustls, already built for FTPS) and SHA-256 check;
 # 3.5 for the time limit between two pieces of a download (`timeout_per_read`). Held at 3.5.x: 3.6 brings
 # aws-lc-rs, a C library built with cmake and nasm (review of 21/12/2026).
