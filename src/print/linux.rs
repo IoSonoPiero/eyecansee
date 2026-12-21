@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::{Fd, OwnedValue, Value};
+use zbus::{Fd, OwnedVariant, Variant};
 
 use super::cups;
 use super::pdf::Pdf;
@@ -32,8 +32,8 @@ const MARGIN: f64 = 5.0;
 
 /// What the print window chose.
 struct Chosen {
-    settings: HashMap<String, OwnedValue>,
-    page_setup: HashMap<String, OwnedValue>,
+    settings: HashMap<String, OwnedVariant>,
+    page_setup: HashMap<String, OwnedVariant>,
     token: u32,
 }
 
@@ -114,17 +114,17 @@ async fn prepare(conn: &zbus::Connection, title: &str) -> Result<Option<Chosen>,
     if !window_answer(code)? {
         return Ok(None);
     }
-    let dict = |v: Option<OwnedValue>| v.and_then(|v| HashMap::<String, OwnedValue>::try_from(v).ok()).unwrap_or_default();
+    let dict = |v: Option<OwnedVariant>| v.and_then(|v| HashMap::<String, OwnedVariant>::try_from(v).ok()).unwrap_or_default();
     let token = results.get("token").and_then(|v| u32::try_from(v).ok()).ok_or_else(|| Outcome::Failed("the print window gave no token".into()))?;
     Ok(Some(Chosen { settings: dict(results.remove("settings")), page_setup: dict(results.remove("page-setup")), token }))
 }
 
-type Options<'a> = HashMap<&'a str, Value<'a>>;
+type Options<'a> = HashMap<&'a str, Variant<'a>>;
 
 /// What `PreparePrint` is asked: our window first, or the print window opens under it on X11.
 fn prepare_body<'a>(title: &'a str, token: &'a str) -> (String, &'a str, Options<'a>, Options<'a>, Options<'a>) {
     // "Print to file" offers a PDF: the file handed over is copied as it is.
-    let options = HashMap::from([("handle_token", Value::from(token)), ("modal", Value::from(true)), ("supported_output_file_formats", Value::from(vec!["pdf"]))]);
+    let options = HashMap::from([("handle_token", Variant::from(token)), ("modal", Variant::from(true)), ("supported_output_file_formats", Variant::from(vec!["pdf"]))]);
     (crate::window_parent::portal(), title, HashMap::new(), HashMap::new(), options)
 }
 
@@ -146,7 +146,7 @@ fn window_answer(code: u32) -> Result<bool, Outcome> {
 /// `Print` with the token of the window: `file` to the printer. `false` when cancelled.
 async fn print(conn: &zbus::Connection, title: &str, file: &std::fs::File, chosen: u32) -> Result<bool, Outcome> {
     let token = portal_request::token();
-    let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str())), ("token", Value::from(chosen))]);
+    let options: HashMap<&str, Variant> = HashMap::from([("handle_token", Variant::from(token.as_str())), ("token", Variant::from(chosen))]);
     let body = (crate::window_parent::portal(), title, Fd::from(file), options);
     match portal_request::ask(conn, PRINT, "Print", &token, &body).await.map_err(|e| said(&e))? {
         Some((0, _)) => Ok(true),
@@ -181,7 +181,7 @@ fn unnamed(bytes: &[u8]) -> Result<std::fs::File, String> {
     read.map_err(|e| e.to_string())
 }
 
-fn text<'a>(map: &'a HashMap<String, OwnedValue>, key: &str) -> Option<&'a str> {
+fn text<'a>(map: &'a HashMap<String, OwnedVariant>, key: &str) -> Option<&'a str> {
     map.get(key).and_then(|v| <&str>::try_from(v).ok())
 }
 
@@ -189,7 +189,7 @@ fn text<'a>(map: &'a HashMap<String, OwnedValue>, key: &str) -> Option<&'a str> 
 /// a file ("Print to file", TPF: a PDF has no edge a printer cannot reach), those of the printer's
 /// PPD (`printer_ppd` of its queue) for the paper chosen (TPM), else the window's (`MARGIN` where it
 /// gives none, A4 where it gives no size).
-fn paper(settings: &HashMap<String, OwnedValue>, setup: &HashMap<String, OwnedValue>, printer_ppd: impl FnOnce(&str) -> Option<String>) -> Sheet {
+fn paper(settings: &HashMap<String, OwnedVariant>, setup: &HashMap<String, OwnedVariant>, printer_ppd: impl FnOnce(&str) -> Option<String>) -> Sheet {
     let number = |key: &str| setup.get(key).and_then(|v| f64::try_from(v).ok());
     let (width, height) = (number("Width"), number("Height"));
     let window = ["MarginTop", "MarginRight", "MarginBottom", "MarginLeft"].map(number);
@@ -333,10 +333,10 @@ mod tests {
     /// The window's answer as it came on 8/12: the settings and the paper read from it.
     #[test]
     fn the_window_answer() {
-        let ov = |v: Value| OwnedValue::try_from(v).unwrap();
-        let settings = HashMap::from([("print-pages".to_string(), ov(Value::from("ranges"))), ("page-ranges".to_string(), ov(Value::from("1-2")))]);
+        let ov = |v: Variant| OwnedVariant::try_from(v).unwrap();
+        let settings = HashMap::from([("print-pages".to_string(), ov(Variant::from("ranges"))), ("page-ranges".to_string(), ov(Variant::from("1-2")))]);
         assert_eq!(chosen_pages(text(&settings, "print-pages"), text(&settings, "page-ranges"), 5), [1, 2]);
-        let setup = HashMap::from([("Width".to_string(), ov(Value::from(210.0))), ("Height".to_string(), ov(Value::from(297.0))), ("MarginBottom".to_string(), ov(Value::from(14.224))), ("Orientation".to_string(), ov(Value::from("landscape")))]);
+        let setup = HashMap::from([("Width".to_string(), ov(Variant::from(210.0))), ("Height".to_string(), ov(Variant::from(297.0))), ("MarginBottom".to_string(), ov(Variant::from(14.224))), ("Orientation".to_string(), ov(Variant::from("landscape")))]);
         let s = paper(&settings, &setup, |_| None);
         assert!(s.width < s.height, "upright whatever the orientation");
         assert!((s.height - s.printable.y - s.printable.height - mm(14.224)).abs() < 1e-9);
@@ -345,15 +345,15 @@ mod tests {
     /// The window's answer as it came on 16/12 from GNOME's portal 51 for a printer, `ov` of it:
     /// the margins are GTK's own for A4 paper (6.35 mm, 14.224 mm at the bottom), not the printer's;
     /// with `to_file`, as "Print to file" (an `output-uri`).
-    fn window_for_a4(to_file: bool) -> (HashMap<String, OwnedValue>, HashMap<String, OwnedValue>) {
-        let ov = |v: Value| OwnedValue::try_from(v).unwrap();
-        let mut settings = HashMap::from([("printer".to_string(), ov(Value::from("Made-up_printer")))]);
+    fn window_for_a4(to_file: bool) -> (HashMap<String, OwnedVariant>, HashMap<String, OwnedVariant>) {
+        let ov = |v: Variant| OwnedVariant::try_from(v).unwrap();
+        let mut settings = HashMap::from([("printer".to_string(), ov(Variant::from("Made-up_printer")))]);
         if to_file {
-            settings.insert("output-uri".into(), ov(Value::from("file:///made-up/output.pdf")));
+            settings.insert("output-uri".into(), ov(Variant::from("file:///made-up/output.pdf")));
         }
         let mm = [("Width", 210.0), ("Height", 297.0), ("MarginTop", 6.35), ("MarginRight", 6.35), ("MarginBottom", 14.224), ("MarginLeft", 6.35)];
-        let mut setup: HashMap<String, OwnedValue> = mm.into_iter().map(|(k, v)| (k.to_string(), ov(Value::from(v)))).collect();
-        setup.insert("PPDName".into(), ov(Value::from("A4")));
+        let mut setup: HashMap<String, OwnedVariant> = mm.into_iter().map(|(k, v)| (k.to_string(), ov(Variant::from(v)))).collect();
+        setup.insert("PPDName".into(), ov(Variant::from("A4")));
         (settings, setup)
     }
 
