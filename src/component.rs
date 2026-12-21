@@ -91,19 +91,20 @@ pub const FFMPEG: Option<Component> = Some(Component {
     shown: "9.1",
 });
 
-/// The CAD engine (`occt.rs`): Open CASCADE Technology 8.0.2 with our C interface
-/// (`tools/occt/ecs_occt.cpp`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh`
-/// (Ubuntu 22.04, libstdc++ inside: 28 MB, 11 MB compressed). Loaded as soon as it is there.
+/// The CAD engine (`occt_engine.rs`): Open CASCADE Technology 8.0.2 with our program around it
+/// (`tools/occt/`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh` (Ubuntu 22.04,
+/// libstdc++ inside: 28 MB, 11 MB compressed). A program of its own since 8.0.2-2 (#175), shown as
+/// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release.
 #[cfg(not(windows))]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-1",
-    file: "libecs_occt.so",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-1.tar.gz",
+    version: "8.0.2-2",
+    file: crate::occt_engine::PROGRAM,
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-2.tar.gz",
     archive: true,
     sha256: "a8937abe5c9b496eb3bb1d77ac61101d1580b6d870109ed95717ad8968662418",
     size: 11_205_792,
-    shown: "1.1",
+    shown: "2.0",
 });
 
 /// The same on Windows, built by `tools/build-occt-windows.ps1` (static C runtime, only system DLLs:
@@ -111,13 +112,13 @@ pub const OCCT: Option<Component> = Some(Component {
 #[cfg(windows)]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-1",
-    file: "ecs_occt.dll",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-1.tar.gz",
+    version: "8.0.2-2",
+    file: crate::occt_engine::PROGRAM,
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-2.tar.gz",
     archive: true,
-    sha256: "de20e3a06c6d3a67464d1059b4ceae068ad46ef197dc05fe1112812e4a001722",
-    size: 7_853_672,
-    shown: "1.1",
+    sha256: "4b31e3f9bcfbb53a0bf9fc6c1eb788fb79c4dc5765f4cf781f7544d554332e53",
+    size: 7_854_917,
+    shown: "2.0",
 });
 
 /// The PDF engine (#396, `pdf_engine.rs`): our program (`pdf-engine/`: PDFium first, hayro when

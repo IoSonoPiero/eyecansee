@@ -162,7 +162,7 @@ pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n
 }
 
 /// The add-on's name with the version people see (`Component::shown`): "Video engine 1.1",
-/// "FFmpeg 9.0", "CAD engine 1.1" (Piero, 23/11/2026).
+/// "FFmpeg 9.0", "CAD engine 2.0" (Piero, 23/11/2026).
 fn title(i18n: &I18n, a: &Addon) -> String {
     format!("{} {}", i18n.t(a.name), a.component.shown)
 }
@@ -312,7 +312,7 @@ pub(crate) mod tests {
         let it = crate::i18n::I18n::new("it");
         let titles: Vec<String> = crate::component::addons().iter().map(|a| super::title(&it, a)).collect();
         // The additional formats are an add-on on Windows only (#389).
-        let mut want = vec!["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1"];
+        let mut want = vec!["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 2.0"];
         if cfg!(all(windows, feature = "magick")) {
             want.push("Formati aggiuntivi 1.0");
         }
