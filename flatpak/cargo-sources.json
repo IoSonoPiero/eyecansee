@@ -8959,14 +8959,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/suppaftp/suppaftp-10.0.2.crate",
-        "sha256": "821001051ea3d12a60fb790b8c7cb9a6f5f8698dcfdca4cd533a025fefb0b5b8",
-        "dest": "cargo/vendor/suppaftp-10.0.2"
+        "url": "https://static.crates.io/crates/suppaftp/suppaftp-13.1.0.crate",
+        "sha256": "4e378a4b12a2879eb3949d64f529ca1e6039cfe9d965d0015b2f647f18843e24",
+        "dest": "cargo/vendor/suppaftp-13.1.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"821001051ea3d12a60fb790b8c7cb9a6f5f8698dcfdca4cd533a025fefb0b5b8\", \"files\": {}}",
-        "dest": "cargo/vendor/suppaftp-10.0.2",
+        "contents": "{\"package\": \"4e378a4b12a2879eb3949d64f529ca1e6039cfe9d965d0015b2f647f18843e24\", \"files\": {}}",
+        "dest": "cargo/vendor/suppaftp-13.1.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {

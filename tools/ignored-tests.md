@@ -139,6 +139,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `formats_outcome_live` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
 - `frame_live` (src/video_frame.rs): needs libmpv and a video: EYECANSEE_FRAME_VIDEO
 - `ftl_link_to_a_folder_on_the_virtual_phone` (src/mtp.rs): what mtp-rs's virtual phone does with a link to a folder, printed only
+- `abort_live` (src/ftp/tests/aborts.rs): a real FTP server with big.bin (8 MiB of made-up bytes; vsftpd, pyftpdlib, ProFTPD in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `ftl_proftpd_live` (src/ftp/tests/links_off.rs): needs the ProFTPD of a test container, with ShowSymlinks off and on: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `links_live` (src/ftp/tests/links_listed.rs): a real FTP server with made-up data (vsftpd, pyftpdlib, ProFTPD with ShowSymlinks on and off in throwaway containers, a Storage Box's test account): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
 - `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES

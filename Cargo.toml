@@ -85,7 +85,7 @@ russh-sftp = "3.0.1"
 rfd = "0.18.0"
 # FTP servers (ftp.rs): passive mode to the server's own address, several connections, rename;
 # already built for OpenDAL.
-suppaftp = { version = "10.0.2", features = ["tokio-rustls-ring"] }
+suppaftp = { version = "13.1.0", features = ["tokio-rustls-ring"] }
 # FTPS (ftp/tls.rs): certificates checked against the usual authorities or trusted by the user;
 # the versions suppaftp and ureq already build.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }

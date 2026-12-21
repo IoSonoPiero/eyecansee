@@ -33,6 +33,27 @@ pub(super) async fn open_data(s: &mut Stream, tls: Option<&tokio_rustls::TlsConn
     Ok(Box::new(data))
 }
 
+/// Stops a transfer on its data connection `data`, ours (suppaftp's `abort` takes only its own
+/// transfers): ABOR, `data` closed as soon as ABOR is out (a server answers only once it is), then
+/// the server's "226", or "426" and "226".
+pub(super) async fn abort(s: &mut Stream, data: Data) -> Result<(), FtpError> {
+    let first = {
+        let mut data = Some(data);
+        let mut answer = std::pin::pin!(s.custom_command("ABOR", &[Status::ClosingDataConnection, Status::TransferAborted]));
+        // The first poll sends ABOR and starts waiting for the answer.
+        std::future::poll_fn(|cx| {
+            let polled = answer.as_mut().poll(cx);
+            drop(data.take());
+            polled
+        })
+        .await?
+    };
+    if first.status == Status::TransferAborted {
+        s.read_response_in(&[Status::ClosingDataConnection]).await?;
+    }
+    Ok(())
+}
+
 /// After ABOR some servers send one more line (a Synology: "225 ABOR command successful"), which
 /// would be taken for the answer to the next command: NOOP, and every answer up to its "200" read
 /// and dropped.
@@ -66,7 +87,7 @@ pub(super) async fn close_data(s: &mut Stream, mut data: Data, writing: bool) ->
 /// Where to open a data connection: the port from EPSV (IPv6) or PASV (IPv4), at the address of
 /// the control connection, not the one in the answer (see the top of ftp.rs).
 async fn data_address(s: &mut Stream) -> Result<std::net::SocketAddr, FtpError> {
-    let peer = s.get_ref().peer_addr().map_err(FtpError::ConnectionError)?;
+    let peer = s.get_ref().await.peer_addr().map_err(FtpError::ConnectionError)?;
     let port = if peer.is_ipv6() {
         let r = s.custom_command("EPSV", &[Status::ExtendedPassiveMode]).await?;
         epsv_port(&String::from_utf8_lossy(&r.body))
