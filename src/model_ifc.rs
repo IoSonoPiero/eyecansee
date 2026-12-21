@@ -36,4 +36,34 @@ mod tests {
         assert!(read(b"<?xml").is_err());
         assert!(read(b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n").is_err());
     }
+
+    // `notes/test-files` is the developer's private collection: the tests that read it are left out on
+    // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
+    /// Every IFC of the collection read, a line each: triangles, points, colours, size and a hash of
+    /// the triangles, to compare two versions of ifc-lite (L80, 21/12: 27 against 35). The
+    /// collection: `notes/test-files` or `EYECANSEE_TEST_FILES`.
+    /// `cargo test ifc_files_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "the private collection: notes/test-files or EYECANSEE_TEST_FILES"]
+    fn ifc_files_live() {
+        use std::hash::{Hash, Hasher};
+        let files = std::env::var_os("EYECANSEE_TEST_FILES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files"), std::path::PathBuf::from);
+        let mut ifc: Vec<_> = ["cad/ifc", "online/3d/ifc"].iter().flat_map(|d| std::fs::read_dir(files.join(d)).into_iter().flatten().flatten().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc"))).collect();
+        ifc.sort();
+        assert!(!ifc.is_empty(), "no IFC in {}", files.display());
+        for path in ifc {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            match read(&std::fs::read(&path).unwrap()) {
+                Ok(m) => {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    for t in &m.tris {
+                        t.map(|i| m.pos[i as usize].map(f32::to_bits)).hash(&mut h);
+                    }
+                    let colours: std::collections::HashSet<_> = m.colors.iter().collect();
+                    println!("IFC {name}: {} triangles, {} points, {} colours, radius {:.3}, hash {:016x}", m.tris.len(), m.pos.len(), colours.len(), m.radius, h.finish());
+                }
+                Err(e) => println!("IFC {name}: error {e}"),
+            }
+        }
+    }
 }

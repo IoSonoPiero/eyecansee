@@ -145,6 +145,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
 - `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES
 - `heic_files_live` (src/heic_write/live.rs): needs FFmpeg and files: EYECANSEE_HEIC_FILES
+- `ifc_files_live` (src/model_ifc.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES; printed, to compare two versions of ifc-lite
 - `in_another_pid_namespace` (src/single.rs): run by a_start_in_another_pid_namespace_hands_over
 - `info_tags_live` (src/mpv.rs): needs libmpv and a video: EYECANSEE_VIDEO
 - `listing_time_live` (src/source/local.rs): a measure: a folder to read again, EYECANSEE_LIST_DIR (on Windows one of the NAS)
