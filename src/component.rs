@@ -102,8 +102,8 @@ pub const OCCT: Option<Component> = Some(Component {
     file: crate::occt_engine::PROGRAM,
     url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-2.tar.gz",
     archive: true,
-    sha256: "a8937abe5c9b496eb3bb1d77ac61101d1580b6d870109ed95717ad8968662418",
-    size: 11_205_792,
+    sha256: "196784f68d1d7a5bab71b496b813bacfd7588f6a48aa59636568f9aaa3fe9e7b",
+    size: 11_204_581,
     shown: "2.0",
 });
 
