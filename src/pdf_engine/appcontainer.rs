@@ -60,6 +60,10 @@ pub(super) struct Sid(pub(super) PSID);
 impl Sid {
     /// The SID of the box `name`, its profile made when it is not there.
     pub(super) fn of(name: &str) -> Result<Self, String> {
+        // One at a time: where there is no profile yet, Windows refuses some of those asked for at
+        // once (0x8007000a, 0x800703fa, 0x8000ffff), and that engine would start outside its box.
+        static MAKING: Mutex<()> = Mutex::new(());
+        let _one = MAKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let name = wide(OsStr::new(name));
         let mut sid = std::ptr::null_mut();
         // SAFETY: NUL-terminated strings, no capabilities, and where Windows writes the SID it

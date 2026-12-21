@@ -14,6 +14,7 @@ use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LUID, L
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
+use windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile;
 use windows_sys::Win32::Security::{
     CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
     SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_APPCONTAINER_INFORMATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenAppContainerSid, TokenCapabilities, TokenIntegrityLevel,
@@ -99,6 +100,34 @@ fn run(cmd: &mut Command, boxed: bool) -> (Option<i32>, String) {
 fn arguments_are_quoted_as_windows_reads_them() {
     let line = appcontainer::quoted(&[r"C:\a b\e.exe", "x", "a b", "a\"b", r"c\\", r"d\ e\", ""]);
     assert_eq!(line, r#""C:\a b\e.exe" x "a b" "a\"b" c\\ "d\ e\\" """#);
+}
+
+/// The profile, on a computer that has none, asked for by many at once (as these tests do on GitHub's
+/// computers): made for all. Windows refused some. A box of the test's own, taken away each time:
+/// that ends the programs just started in other boxes, so it runs alone.
+#[test]
+#[ignore = "alone: boxes made and taken away disturb the other tests' boxes"]
+fn many_at_once_make_the_profile() {
+    let name = format!("EyeCanSee.Test{}", std::process::id());
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    for _ in 0..10 {
+        let together = std::sync::Barrier::new(8);
+        let made: Vec<Result<(), String>> = std::thread::scope(|s| {
+            let asked: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        together.wait();
+                        Sid::of(&name).map(drop)
+                    })
+                })
+                .collect();
+            asked.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        // SAFETY: a NUL-terminated name, of a box only this test makes.
+        let gone = unsafe { DeleteAppContainerProfile(wide.as_ptr()) };
+        assert!(made.iter().all(Result::is_ok), "{made:?}");
+        assert_eq!(gone, 0, "the test's profile is left: {gone:#x}");
+    }
 }
 
 /// A file of the user's: read as it is, not from the box.
