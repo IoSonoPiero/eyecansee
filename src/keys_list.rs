@@ -116,6 +116,7 @@ impl App {
 
     /// The rows of the lists `ids` in groups: a list with a title (`group_title`) starts a group,
     /// one without goes on with the group before (the first ones make a group without a title).
+    /// A group left without keys is not shown (a video's turns where it is not turned, #446).
     pub(crate) fn keys_groups(&self, ids: &[&str]) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
         for id in ids {
@@ -125,6 +126,7 @@ impl App {
                 (title, _) => groups.push(Group { title: title.map(|t| self.i18n.t(t)), rows, whole: title.is_some() }),
             }
         }
+        groups.retain(|g| !g.rows.is_empty());
         groups
     }
 
@@ -141,8 +143,13 @@ impl App {
         #[cfg(not(feature = "pdf"))]
         let (strip, layered) = (false, false);
         let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
-        // A video with a card in its place (#446): no frame to save or copy.
-        let frame: Vec<String> = if id == "hint-video-turn" && self.video_card_shown() { FRAME_KEYS.iter().map(|k| self.i18n.t(k)).collect() } else { Vec::new() };
+        // A video with a card in its place (#446): no frame to save or copy; and on one that is not
+        // turned (an AVI, an MP4 in a trash), none of its turns and saves, as Ctrl + R (`turn_fits`).
+        let card = id == "hint-video-turn" && self.video_card_shown();
+        if card && self.turn_fits(crate::transform::Op::Cw).is_none() {
+            return Vec::new();
+        }
+        let frame: Vec<String> = if card { FRAME_KEYS.iter().map(|k| self.i18n.t(k)).collect() } else { Vec::new() };
         key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| !frame.iter().any(|f| f == k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 

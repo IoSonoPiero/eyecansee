@@ -121,7 +121,8 @@ fn the_wheel_and_space_pass_a_video_without_its_engine() {
 /// ("→, Space, Page Down: next", as on a drawing), not as pause and play; none of the playback and
 /// the volume, which reach no player; no double click, which does nothing on the card; on the
 /// video its turns and their save, which work there (Ctrl + R turns it), without the frame's
-/// rows (no frame to save or copy).
+/// rows (no frame to save or copy); none of them, and not their group, on a video that is not
+/// turned (an AVI, an MP4 in a trash), where Ctrl + R does nothing.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 // Only in debug builds, as `the_wheel_and_space_pass_a_video_without_its_engine`.
@@ -133,13 +134,17 @@ fn keys_of_a_video_without_its_engine() {
     if crate::component::VIDEO.is_none() {
         return;
     }
-    for (dir, name, playback, volume) in [("card-keys-video", "b.mp4", "hint-video-play", "hint-video-volume"), ("card-keys-sound", "b.mp3", "hint-audio-play", "hint-audio-volume")] {
+    let video = ("hint-video-play", "hint-video-volume");
+    let trash = format!("card-keys-trash/{}", crate::trash::TRASH_DIR);
+    // The folder, the file, the lists of its player and whether Ctrl + R turns it.
+    let cases = [("card-keys-video", "b.mp4", video, true), ("card-keys-avi", "b.avi", video, false), (trash.as_str(), "b.mp4", video, false), ("card-keys-sound", "b.mp3", ("hint-audio-play", "hint-audio-volume"), false)];
+    for (dir, name, (playback, volume), turns) in cases {
         // Never played: only its name says it is a video, or a sound.
         let mut h = among_pictures(dir, name, b"made up for the test", false);
         h.until(|a| a.video.is_some(), "the file opened");
         h.frame(Vec::new());
-        assert!(h.app.video_card_shown(), "{name}: no card in its place");
-        let video = name.ends_with(".mp4");
+        assert!(h.app.video_card_shown(), "{dir}/{name}: no card in its place");
+        let name = format!("{dir}/{name}");
         for (lang, space, next) in [("en", "Space", "next"), ("it", "Spazio", "successivo")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             let t = |id: &str| h.app.i18n.t(id);
@@ -153,14 +158,18 @@ fn keys_of_a_video_without_its_engine() {
             assert!(!rows.iter().any(|(_, w)| double.contains(w)), "{name} {lang}: the double click listed: {rows:?}");
             let frame = [t("key-save-copy"), t("key-copy")];
             assert!(!rows.iter().any(|(k, _)| frame.contains(k)), "{name} {lang}: the frame's keys listed: {rows:?}");
-            assert_eq!(rows.iter().any(|(k, _)| k.starts_with(&t("key-rotate-cw"))), video, "{name} {lang}: the turns: {rows:?}");
+            assert_eq!(rows.iter().any(|(k, _)| k.starts_with(&t("key-rotate-cw"))), turns, "{name} {lang}: the turns: {rows:?}");
+            // In the window: their group only with its keys, and no group left empty.
+            let groups = h.app.shown_groups(&[], crate::keys_list::viewer_lists(screen));
+            let title = t("keys-group-turn-save");
+            assert_eq!(groups.iter().any(|g| g.title.as_deref() == Some(title.as_str())), turns, "{name} {lang}: the group of the turns");
+            assert!(groups.iter().all(|g| !g.rows.is_empty()), "{name} {lang}: a group without keys");
         }
-        if video {
-            let before = h.app.turn;
-            h.key_with(Key::R, Modifiers::COMMAND);
-            h.frame(Vec::new());
-            assert_ne!(h.app.turn, before, "Ctrl + R listed and turning nothing");
-        }
+        // As listed: Ctrl + R turns the video only where its keys are there.
+        let before = h.app.turn;
+        h.key_with(Key::R, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        assert_eq!(h.app.turn != before, turns, "{name}: Ctrl + R and the list disagree");
     }
 }
 
