@@ -14,7 +14,7 @@ use bytes::Bytes;
 use russh::client::Handle;
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, StatusCode};
 
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
@@ -90,13 +90,13 @@ fn is_eof(e: &SftpError) -> bool {
 /// An open file, closed when dropped (the server limits how many stay open).
 pub struct Opened {
     conn: Arc<Conn>,
-    handle: String,
+    handle: SftpHandle,
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
         let (conn, handle) = (self.conn.clone(), std::mem::take(&mut self.handle));
-        if handle.is_empty() {
+        if handle.as_bytes().is_empty() {
             return; // closed already
         }
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
@@ -603,7 +603,7 @@ async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttribu
     let handle = c.ask(c.raw.opendir(abs(dir))).await?.handle;
     let (mut all, mut bytes) = (Vec::new(), 0usize);
     let r = loop {
-        match c.ask(c.raw.readdir(handle.as_str())).await {
+        match c.ask(c.raw.readdir(&handle)).await {
             Ok(name) => {
                 crate::place_watch::arrived(name.files.len() as u64);
                 bytes = name.files.iter().fold(bytes, |n, f| n.saturating_add(f.filename.len() + ITEM_BYTES));
@@ -636,7 +636,7 @@ async fn open_file(c: &Arc<Conn>, path: &str, flags: OpenFlags) -> Result<Opened
 /// send a file without an end (audit 6/12 T.3; FTP stops there too, `ftp::read_limit`).
 async fn read_whole(c: &Arc<Conn>, path: &str, ram: u64) -> Result<Result<Vec<u8>, Error>, SftpError> {
     let f = open_file(c, path, OpenFlags::READ).await?;
-    if let Some(size) = c.ask(c.raw.fstat(f.handle.as_str())).await?.attrs.size {
+    if let Some(size) = c.ask(c.raw.fstat(&f.handle)).await?.attrs.size {
         if let Some(refused) = crate::ftp::over_memory(path, size, ram) {
             return Ok(Err(refused));
         }
@@ -695,7 +695,7 @@ async fn read_at(f: &Opened, offset: u64, len: u64) -> Result<Vec<u8>, SftpError
 }
 
 /// `n` bytes from `at`, fewer only at the end of the file (servers may answer with less).
-async fn read_piece(c: &Conn, handle: &str, at: u64, n: u32) -> Result<Vec<u8>, SftpError> {
+async fn read_piece(c: &Conn, handle: &SftpHandle, at: u64, n: u32) -> Result<Vec<u8>, SftpError> {
     let mut data = Vec::with_capacity(n as usize);
     while data.len() < n as usize {
         match c.ask(c.raw.read(handle, at + data.len() as u64, n - data.len() as u32)).await {
@@ -785,7 +785,7 @@ fn within(path: &str, folder: &str) -> bool {
 
 /// One piece at its place, and the place back with the answer.
 async fn write_part(f: &Opened, at: u64, part: Bytes) -> (u64, Result<(), SftpError>) {
-    (at, f.conn.ask(f.conn.raw.write(f.handle.as_str(), at, part.to_vec())).await.map(|_| ()))
+    (at, f.conn.ask(f.conn.raw.write(&f.handle, at, part.to_vec())).await.map(|_| ()))
 }
 
 #[cfg(test)]

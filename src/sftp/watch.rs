@@ -66,7 +66,7 @@ pub(super) fn lost(closed: bool, e: &SftpError) -> bool {
     closed
         || match e {
             SftpError::IO(_) | SftpError::Timeout => true,
-            // russh-sftp 3.0: a request sent on an ended channel, or waiting when it ended.
+            // russh-sftp 3.0 and 4.0: a request sent on an ended channel, or waiting when it ended.
             SftpError::UnexpectedBehavior(m) => m == "session closed" || m == "sender dropped",
             _ => false,
         }
