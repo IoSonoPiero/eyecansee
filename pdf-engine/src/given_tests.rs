@@ -11,7 +11,7 @@ use crate::tests::three_pages;
 /// `pages` speaking protocol 2.
 fn given() -> Pages {
     let mut pages = Pages::new(None);
-    assert_eq!(pages.speak(2), Answer::Protocol(2));
+    assert_eq!(pages.speak(2), Answer::Protocol(2, false), "without PDFium, said");
     pages
 }
 
@@ -52,19 +52,19 @@ fn protocol_requests_are_read() {
 #[test]
 fn protocol_answers_are_written() {
     let mut out = Vec::new();
-    for a in [Answer::Protocol(2), Answer::Given(5), Answer::Error(Code::Absent, String::new())] {
+    for a in [Answer::Protocol(2, true), Answer::Protocol(2, false), Answer::Given(5), Answer::Error(Code::Absent, String::new())] {
         protocol::write_answer(&mut out, &a).unwrap();
     }
-    assert_eq!(String::from_utf8(out).unwrap(), "protocol 2\ngiven 5\nerror absent \n");
+    assert_eq!(String::from_utf8(out).unwrap(), "protocol 2 1\nprotocol 2 0\ngiven 5\nerror absent \n");
 }
 
 /// The version spoken is the highest of both; 0 is taken as 1.
 #[test]
 fn the_highest_protocol_of_both_is_spoken() {
     let mut pages = Pages::new(None);
-    assert_eq!(pages.speak(1), Answer::Protocol(1));
-    assert_eq!(pages.speak(0), Answer::Protocol(1));
-    assert_eq!(pages.speak(9), Answer::Protocol(protocol::PROTOCOL));
+    assert_eq!(pages.speak(1), Answer::Protocol(1, false));
+    assert_eq!(pages.speak(0), Answer::Protocol(1, false));
+    assert_eq!(pages.speak(9), Answer::Protocol(protocol::PROTOCOL, false));
 }
 
 /// The bytes given are what is read, not the disk: a path that is not there opens, one that holds

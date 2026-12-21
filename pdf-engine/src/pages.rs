@@ -183,7 +183,7 @@ impl Pages {
     pub fn speak(&mut self, asked: u32) -> Answer {
         let n = asked.clamp(1, crate::protocol::PROTOCOL);
         self.given = n >= 2;
-        Answer::Protocol(n)
+        Answer::Protocol(n, self.pdfium.is_some())
     }
 
     /// The file read by EyeCanSee at `path` (protocol 2): its `len` bytes read from `input` once
