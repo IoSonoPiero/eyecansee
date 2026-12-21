@@ -387,7 +387,7 @@ mod audit_family_1;
 mod audit_servers;
 #[cfg(test)]
 mod window_keys;
-#[cfg(all(windows, feature = "pdf"))]
+#[cfg(windows)]
 mod win_job;
 mod win_root;
 #[cfg(test)]

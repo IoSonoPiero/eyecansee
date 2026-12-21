@@ -650,7 +650,7 @@ impl Engine {
         let mut child = container::spawn(&mut cmd, place).map_err(|e| failed(format!("{}: {e}", program.display())))?;
         // Before it is asked anything.
         #[cfg(windows)]
-        let job = crate::win_job::hold("pdf engine", &child);
+        let job = crate::win_job::hold("pdf engine", &child, None);
         let (input, output) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
         let (tx, said) = std::sync::mpsc::channel();
         let start = self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
