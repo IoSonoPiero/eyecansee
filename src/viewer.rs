@@ -143,8 +143,10 @@ impl App {
         self.motion_keys(ctx);
         // P on a 360° panorama: the flat picture, and back.
         self.pano_keys(ctx);
-        // On a video Space plays and pauses, as in a player.
+        // On a video Space plays and pauses, as in a player; on one shown by its card (no engine,
+        // it cannot be played) it goes to the next file, as on a picture (#446).
         let video = self.viewing_video() || self.playing_motion();
+        let plays = video && !self.video_card_shown();
         // On a 3D model the arrows turn it.
         let model = self.viewed_mesh().is_some();
         // The player's keys, taken first: Ctrl and the arrows jump back and forward (issue #10), not
@@ -155,12 +157,12 @@ impl App {
         let (next, prev, first, last, close, space) = ctx.input(|i| {
             let any = |keys: &[Key]| keys.iter().any(|k| i.key_pressed(*k));
             (
-                (i.key_pressed(Key::ArrowRight) && !model) || i.key_pressed(Key::PageDown) || (i.key_pressed(Key::Space) && !video),
+                (i.key_pressed(Key::ArrowRight) && !model) || i.key_pressed(Key::PageDown) || (i.key_pressed(Key::Space) && !plays),
                 (i.key_pressed(Key::ArrowLeft) && !model) || any(&[Key::Backspace, Key::PageUp]),
                 i.key_pressed(Key::Home),
                 i.key_pressed(Key::End),
                 i.key_pressed(Key::Escape),
-                i.key_pressed(Key::Space) && video,
+                i.key_pressed(Key::Space) && plays,
             )
         });
         if space {
@@ -478,6 +480,7 @@ impl App {
     /// In place of a picture not shown: a card of what it needs (an engine, the additional
     /// formats, Open anyway), the start of its error, or the wait while it is read.
     fn viewer_card(&mut self, ui: &mut egui::Ui, current: usize) {
+        self.card_wheel(ui);
         ui.centered_and_justified(|ui| match self.full.get(&current) {
             Some(Ok(_)) => {}
             Some(Err(_)) if self.files().get(current).is_some_and(|f| crate::occt::needs_engine(&f.path)) => self.cad_engine_card(ui),
@@ -615,6 +618,17 @@ struct ZoomFrame {
 }
 
 impl App {
+    /// The wheel over a card shown in place of a file (an engine to download, an error, the wait
+    /// while it is read): set to change image, it changes file as over a picture (#446); set to
+    /// zoom, it does nothing there. Also over the card's buttons, so not `wheel_input`'s
+    /// `hovered`, which they take; not under a window over the viewer.
+    pub(crate) fn card_wheel(&mut self, ui: &egui::Ui) {
+        if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+            let (_, next, _) = ui.input(|i| wheel_events(&i.events, self.settings.wheel_zoom));
+            self.wheel_go(next);
+        }
+    }
+
     /// Notches of the wheel that change image (`wheel_input`): one image for each whole notch.
     pub(crate) fn wheel_go(&mut self, next: f32) {
         self.wheel_notches += next;
@@ -629,26 +643,29 @@ impl App {
 /// The wheel and the pinch over the viewer: notches that zoom (up positive), notches that change
 /// image (with `wheel_zoom` off and without Ctrl; forward positive), and the pinch's factor.
 pub(crate) fn wheel_input(ui: &egui::Ui, response: &egui::Response, wheel_zoom: bool) -> (f32, f32, f32) {
-    let (mut wheel, mut next, mut pinch) = (0.0, 0.0, 1.0);
     if !response.hovered() {
-        return (wheel, next, pinch);
+        return (0.0, 0.0, 1.0);
     }
-    ui.input(|i| {
-        for e in &i.events {
-            match e {
-                egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
-                    let notches = notches(*unit, *delta);
-                    if wheel_zoom || modifiers.command {
-                        wheel += notches;
-                    } else {
-                        next -= notches;
-                    }
+    ui.input(|i| wheel_events(&i.events, wheel_zoom))
+}
+
+/// `wheel_input` over the viewer, from this pass's events.
+fn wheel_events(events: &[egui::Event], wheel_zoom: bool) -> (f32, f32, f32) {
+    let (mut wheel, mut next, mut pinch) = (0.0, 0.0, 1.0);
+    for e in events {
+        match e {
+            egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
+                let notches = notches(*unit, *delta);
+                if wheel_zoom || modifiers.command {
+                    wheel += notches;
+                } else {
+                    next -= notches;
                 }
-                egui::Event::Zoom(f) => pinch *= f,
-                _ => {}
             }
+            egui::Event::Zoom(f) => pinch *= f,
+            _ => {}
         }
-    });
+    }
     (wheel, next, pinch)
 }
 
@@ -930,6 +947,21 @@ mod tests {
             key(Key::ArrowLeft, true, Modifiers::COMMAND),
         ];
         assert_eq!(take_jumps(&mut i), -1);
+    }
+
+    /// #446: the wheel over the viewer changes image only when set so and without Ctrl (down the
+    /// next one, a touchpad's points counted in notches); otherwise it zooms. The same over a
+    /// picture and over a card shown in place of a file (`card_wheel`).
+    #[test]
+    fn the_wheel_zooms_or_changes_image() {
+        let wheel = |unit, y, modifiers| Event::MouseWheel { unit, delta: egui::vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers };
+        let line = |y, m| wheel(egui::MouseWheelUnit::Line, y, m);
+        assert_eq!(wheel_events(&[line(-1.0, Modifiers::NONE)], false), (0.0, 1.0, 1.0), "down: the next image");
+        assert_eq!(wheel_events(&[line(1.0, Modifiers::NONE)], false), (0.0, -1.0, 1.0), "up: the previous image");
+        assert_eq!(wheel_events(&[wheel(egui::MouseWheelUnit::Point, -100.0, Modifiers::NONE)], false), (0.0, 2.0, 1.0), "a touchpad");
+        assert_eq!(wheel_events(&[line(1.0, Modifiers::COMMAND)], false), (1.0, 0.0, 1.0), "Ctrl zooms");
+        assert_eq!(wheel_events(&[line(1.0, Modifiers::NONE)], true), (1.0, 0.0, 1.0), "set to zoom");
+        assert_eq!(wheel_events(&[Event::Zoom(1.5)], false), (0.0, 0.0, 1.5), "a pinch");
     }
 
     #[test]

@@ -389,6 +389,8 @@ mod window_keys;
 mod win_root;
 #[cfg(test)]
 mod viewer_keys_tests;
+#[cfg(test)]
+mod viewer_card_tests;
 #[cfg(all(test, not(windows)))]
 mod deletion_by_place;
 

@@ -27,7 +27,7 @@ Fai doppio clic su un PDF, oppure selezionalo e premi **Invio**. Si apre con le 
 | Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee quando **La ✕ della finestra torna alla griglia** è spenta nelle [Opzioni](options.md) |
 | Doppio clic fuori dal testo | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 
-Su un PDF la rotellina scorre sempre le pagine, anche quando nelle [Opzioni](options.md) mostra l'immagine successiva; **Ctrl** e la rotellina ingrandiscono.
+Su un PDF la rotellina scorre sempre le pagine, anche quando nelle [Opzioni](options.md) mostra l'immagine successiva; **Ctrl** e la rotellina ingrandiscono. Senza il motore PDF, dove il visore propone di scaricarlo, la rotellina così impostata cambia file.
 
 La barra di scorrimento a destra mostra dove sei nel documento; trascinala per andare avanti in fretta. Quando le pagine ingrandite sono più larghe della finestra, una seconda barra in basso le sposta di lato.
 
