@@ -246,6 +246,7 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `characters_past_the_basic_plane` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `copy_forbidden_by_the_owner` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
 - `fonts_not_in_the_pdf_are_drawn_the_same_behind_the_fence` (pdf-engine/src/fence_windows_tests.rs): Windows: the system's fonts, and one installed for this user only, behind the fence: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_USER_FONT
+- `japanese_and_korean_not_in_the_pdf_are_drawn` (pdf-engine/src/fonts_windows_tests.rs): Windows without the optional Japanese and Korean fonts: the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `places_behind_the_fence` (pdf-engine/src/fence_windows_tests.rs): Windows: where the fence does not reach (exFAT disks, shared folders): EYECANSEE_FENCE_PLACES
 - `pdfium_draws_the_pages` (pdf-engine/src/tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `text_and_search_through_pdfium` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
