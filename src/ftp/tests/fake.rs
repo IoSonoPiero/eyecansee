@@ -56,7 +56,8 @@
 //!   `DOTLESS`), `/arr/` (`a`, `a -> b`), `/arr2/` (`a -> b`, `a`), `/cs/` (`X`, `x`), `/go-odd/`
 //!   (`a`, `a -> b`, listed as SFTPGo lists `GO`) and `/semi/` (`a;x`, `x`, as pyftpdlib), each
 //!   link to `/target/`, each folder with `in.jpg`. `LIST -a` adds "." and ".." and the hidden
-//!   names, as vsftpd does;
+//!   names, as vsftpd does; `/lsp/` (`a.jpg`, then the folder ` x` with `in.jpg`, no `x`
+//!   beside it, as pyftpdlib: MLSD with no "." nor "..");
 //!
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
@@ -149,6 +150,7 @@ const DIALECTS: &[(&str, &str)] = &[
     ("dup-off", "dir"),
     ("dup-off/real", "dir"),
     ("semi", "dir"),
+    ("lsp", "dir"),
 ];
 
 /// The folders whose LIST shows a link to a folder as the folder (`drwxr-xr-x`), as ProFTPD with
@@ -405,6 +407,10 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("semi", "a;x", Kind::Dir),
     ("semi/a;x", "in.jpg", Kind::File(PHOTO)),
     ("semi", "x", Kind::Link("target")),
+    ("", "lsp", Kind::Dir),
+    ("lsp", "a.jpg", Kind::File(PHOTO)),
+    ("lsp", " x", Kind::Dir),
+    ("lsp/ x", "in.jpg", Kind::File(PHOTO)),
 ];
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).

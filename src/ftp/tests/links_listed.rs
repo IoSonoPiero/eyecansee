@@ -195,9 +195,11 @@ fn links_live() {
 /// `precious.txt`) beside a folder named `x` with a space (with `in.txt`): ` x` in `a`, `c`, `e`,
 /// `h`, `x ` in the others. Delete for good of the link `a/x/` and `b/x/`, of the folder `c/ x/`
 /// and `d/x /`, of `e/` and `f/`; `g/` and `h/` cut and pasted to this computer. Each must end
-/// or stop with "delete-unseen-failed" (where the server's LIST drops a space in front), and
+/// or stop with "delete-unseen-failed" (at a name with a space in front, on every server), and
 /// nothing where a link leads may go; what went, and the folder `x` that arrived, are printed,
-/// to compare with the server's own files. Made-up data; same variables as `links_live`.
+/// to compare with the server's own files. Then `i/`, with `a.jpg` and the folder ` x` (with
+/// `in.txt`) and no `x`: its Delete for good stops on every server, `a.jpg` still there (review
+/// of 21/12). Made-up data; same variables as `links_live`.
 #[test]
 #[ignore = "needs a real FTP server with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
 fn spaces_live() {
@@ -232,6 +234,12 @@ fn spaces_live() {
                 wrong.push(format!("{case}/ moved: {r:?}"));
             }
             let _ = std::fs::remove_dir_all(&to);
+        }
+        let r = op.delete(&at("i/"), Deletion::Permanent).await;
+        let left = server.names(&at("i/")).await;
+        println!("SPACES i: delete {:?}: {r:?}; left in i/: {left:?}", at("i/"));
+        if !r.as_ref().is_err_and(|e| e.0 == "delete-unseen-failed") || !left.unwrap_or_default().contains("a.jpg") {
+            wrong.push(format!("i/: {r:?}, a.jpg gone or not stopped"));
         }
         for case in ["a", "b", "c", "d", "e", "f", "g", "h"] {
             if !server.names(&at(&format!("target-{case}/"))).await.unwrap_or_default().contains("precious.txt") {

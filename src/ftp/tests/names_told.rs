@@ -3,7 +3,7 @@
 //! (`force_dot_files` off) LIST leaves out the trash `.EyeCanSee-trash`: emptying it stopped with
 //! "delete-unseen-failed"; `LIST -a` tells it. A folder ` x` beside a link `x` was read as a
 //! second "x", and the deletion went down the link: the files where it leads were deleted. A name
-//! not read for sure (a space in front that LIST drops, " -> ", twice in a listing) stops a
+//! not read for sure (a space in front, " -> ", twice in a listing) stops a
 //! deletion; nothing goes. Server: `fake.rs` (`fake/odd.rs`), greetings with made-up versions, the
 //! files made-up too.
 
@@ -226,4 +226,22 @@ fn mlsd_name_with_a_semicolon() {
         assert_eq!(delete(&s, &seen, "semi/").await, Ok(()));
         assert!(precious_kept(&seen) && seen.deleted("semi/a;x", "in.jpg") && seen.names("semi").is_empty());
     });
+}
+
+/// The folder ` x` with no `x` beside it, where MLSD has no "." nor ".." (pyftpdlib, SFTPGo):
+/// MLSD writes the name whole, LIST drops its space. Delete for good of the folder holding it and
+/// `a.jpg`, listed first, stops before anything goes (review of 21/12: `a.jpg` went, then the
+/// deletion stopped at ` x`); so too of ` x/` itself.
+#[test]
+fn space_before_a_name_alone() {
+    for greeting in [PYFTPDLIB, SFTPGO] {
+        let (s, seen) = server(greeting);
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for path in ["lsp/", "lsp/ x/"] {
+                assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{greeting}: {path}");
+            }
+            assert!(!seen.deleted("lsp", "a.jpg") && !seen.deleted("lsp/ x", "in.jpg"), "{greeting}: a file went");
+            assert!(seen.deles.lock().unwrap().is_empty(), "{greeting}: DELE sent");
+        });
+    }
 }

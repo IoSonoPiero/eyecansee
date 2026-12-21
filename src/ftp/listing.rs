@@ -12,9 +12,11 @@
 //! last ";" and without its spaces in front; since 13 MLSD names are read whole). On vsftpd a
 //! folder " x" beside a link "x" was read as a second "x", and a deletion went down the link
 //! (third round of the review of 19/12). So each name is checked against its line (`Item::sure`).
-//! A name read whole with a space at an end is sure (21/12, `spaces_live` on vsftpd, ProFTPD,
+//! A name read whole with a space at its end is sure (21/12, `spaces_live` on vsftpd, ProFTPD,
 //! pyftpdlib and a Storage Box: a folder "x " beside a link "x" deleted and moved alone, the link
-//! untouched; " x" still stops where LIST drops its space).
+//! untouched); one with a space in front never, on every server (review of 21/12: where MLSD has
+//! no "." nor ".." and LIST drops the space, a folder " x" was found only once gone down, after
+//! the files listed before it had gone).
 
 use std::time::SystemTime;
 
@@ -43,10 +45,10 @@ pub(super) struct Item {
     /// (`tree::lists_links`): a line of LIST, or an item of MLSD that the LIST of the same folder
     /// shows, not as a link (`mark_links`).
     pub listed: bool,
-    /// Its name read for sure: as its line writes it (`sure_list`, `sure_mlsd`), and no other item
-    /// of the listing with that name, byte for byte; of MLSD, no line of LIST of that name that is
-    /// not so (`mark_links`). A folder or a link not so is never gone down nor deleted
-    /// (`tree.rs`): its path may be another item's.
+    /// Its name read for sure: as its line writes it (`sure_list`, `sure_mlsd`), with no space in
+    /// front (`readable`), and no other item of the listing with that name, byte for byte; of
+    /// MLSD, no line of LIST of that name that is not so (`mark_links`). A folder or a link not so
+    /// is never gone down nor deleted (`tree.rs`): its path may be another item's.
     pub sure: bool,
 }
 
@@ -168,9 +170,8 @@ fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool, bool) {
 }
 
 /// Whether the name `name` that `suppaftp` read from a line of LIST is the line's: what follows
-/// the date and one space, whole, its spaces kept (one in front, which the parser drops, so
-/// leaves the name not sure); of a link ("l") up to its only
-/// " -> ", of a link of Go ("L", no "-> where") with no " -> ". A line of DOS never.
+/// the date and one space, whole, with no space in front (`readable`); of a link ("l") up to its
+/// only " -> ", of a link of Go ("L", no "-> where") with no " -> ". A line of DOS never.
 fn sure_list(line: &str, name: &str) -> bool {
     let Some(written) = written_name(line) else { return false };
     let arrows = written.matches(" -> ").count();
@@ -180,7 +181,7 @@ fn sure_list(line: &str, name: &str) -> bool {
         Some('-' | 'd') => Some(written),
         _ => None,
     };
-    whole == Some(name) && !name.is_empty()
+    whole == Some(name) && readable(name)
 }
 
 /// The text of a line of LIST after its eighth field (`ls -l`: type and permissions, links,
@@ -195,9 +196,15 @@ fn written_name(line: &str) -> Option<&str> {
 }
 
 /// Whether the name `name` that `suppaftp` read from a line of MLSD is the line's: all that
-/// follows its facts ("; ").
+/// follows its facts ("; "), with no space in front (`readable`).
 fn sure_mlsd(line: &str, name: &str) -> bool {
-    line.trim_start().split_once("; ").is_some_and(|(_, written)| written == name) && !name.is_empty()
+    line.trim_start().split_once("; ").is_some_and(|(_, written)| written == name) && readable(name)
+}
+
+/// A name with no space in front: LIST may give one without it, as another item's name. One with
+/// a space at its end is read whole.
+fn readable(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with(char::is_whitespace)
 }
 
 /// Whether a listing of MLSD may hold a link seen as a file: a file small enough to be one; with
@@ -336,7 +343,7 @@ mod tests {
             let found = items(&line, false);
             assert_eq!(found.iter().map(|f| (f.name.as_str(), f.sure)).collect::<Vec<_>>(), [(name, sure)], "{line:?}");
         }
-        for (line, name, sure) in [("type=dir;unique=1; x", "x", true), ("type=dir;unique=1;  x", " x", true), ("type=dir;unique=1; a;x", "a;x", true), ("type=dir;unique=1; x ", "x ", true), ("type=dir;unique=1; a -> b", "a -> b", true)] {
+        for (line, name, sure) in [("type=dir;unique=1; x", "x", true), ("type=dir;unique=1;  x", " x", false), ("type=dir;unique=1; a;x", "a;x", true), ("type=dir;unique=1; x ", "x ", true), ("type=dir;unique=1; a -> b", "a -> b", true)] {
             let found = items(line, true);
             assert_eq!(found.iter().map(|f| (f.name.as_str(), f.sure)).collect::<Vec<_>>(), [(name, sure)], "{line:?}");
         }

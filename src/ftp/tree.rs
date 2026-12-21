@@ -16,7 +16,7 @@
 //! Elsewhere, where the listings tell nothing, nothing is deleted (`Folder`). vsftpd with its
 //! default leaves the names that begin with a dot out of LIST, `.EyeCanSee-trash` too: such a
 //! folder is told by `LIST -a` of the folder holding it (`Server::told`). A name not read for sure
-//! (`Item::sure`: a space in front that LIST drops, " -> ", twice in a listing) is never told: a
+//! (`Item::sure`: a space in front, " -> ", twice in a listing) is never told: a
 //! deletion that meets one stops (third round of the review of 19/12: a folder " x" beside a link
 //! "x", read as a second "x", sent the deletion down the link).
 
