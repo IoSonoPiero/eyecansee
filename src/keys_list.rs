@@ -116,12 +116,13 @@ impl App {
 
     /// The rows of the lists `ids` in groups: a list with a title (`group_title`) starts a group,
     /// one without goes on with the group before (the first ones make a group without a title).
-    /// A group left without keys is not shown (a video's turns where it is not turned, #446).
+    /// A group left without keys is not shown (a video's turns and frame on the card of one that is
+    /// not turned, #446).
     pub(crate) fn keys_groups(&self, ids: &[&str]) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
         for id in ids {
             let rows = self.list_rows(id);
-            match (group_title(id), groups.last_mut()) {
+            match (self.title_of(id), groups.last_mut()) {
                 (None, Some(last)) => last.rows.extend(rows),
                 (title, _) => groups.push(Group { title: title.map(|t| self.i18n.t(t)), rows, whole: title.is_some() }),
             }
@@ -143,14 +144,36 @@ impl App {
         #[cfg(not(feature = "pdf"))]
         let (strip, layered) = (false, false);
         let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
-        // A video with a card in its place (#446): no frame to save or copy; and on one that is not
-        // turned (an AVI, an MP4 in a trash), none of its turns and saves, as Ctrl + R (`turn_fits`).
-        let card = id == "hint-video-turn" && self.video_card_shown();
-        if card && self.turn_fits(crate::transform::Op::Cw).is_none() {
-            return Vec::new();
+        // Of a video's turns and frame, only the rows whose keys do something on it (#446).
+        let works = |k: &str| id != "hint-video-turn" || self.video_turn_row(k);
+        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+    }
+
+    /// Whether the keys `k` of `hint-video-turn` do something on the video shown (#446): the turns
+    /// and their save only where Ctrl + R turns it (`turn_fits`: not an AVI, not an MP4 in a trash);
+    /// Save frame as… and Copy frame not with a card in place of the video, and the first not in a
+    /// trash (`save_as_off`). In the grid (the tests), every row.
+    fn video_turn_row(&self, k: &str) -> bool {
+        match FRAME_KEYS.iter().position(|id| self.i18n.t(id) == k) {
+            _ if self.viewing.is_none() => true,
+            None => self.turns_shown(),
+            Some(_) if self.video_card_shown() => false,
+            Some(at) => FRAME_KEYS[at] != "key-save-copy" || !self.chosen_in_trash(),
         }
-        let frame: Vec<String> = if card { FRAME_KEYS.iter().map(|k| self.i18n.t(k)).collect() } else { Vec::new() };
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| !frame.iter().any(|f| f == k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+    }
+
+    /// Whether Ctrl + R turns the file shown.
+    fn turns_shown(&self) -> bool {
+        self.turn_fits(crate::transform::Op::Cw).is_some()
+    }
+
+    /// The title of the group the list `id` starts (`group_title`): not that of the turns over the
+    /// rows of the frame alone, on a video that is not turned (#446).
+    fn title_of(&self, id: &str) -> Option<&'static str> {
+        match id {
+            "hint-video-turn" if self.viewing.is_some() && !self.turns_shown() => Some("keys-group-file"),
+            _ => group_title(id),
+        }
     }
 
     /// Whether the viewer shows something a double click reaches: a video, a motion photo playing,
@@ -208,7 +231,7 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
         // With a card in place of the video or the sound (#446), only the keys that do something
         // there (the chat, 21/12): no playback and no volume, which reach no player; Space to the
         // next file, as on a drawing, the keys of the other files with Space; a video's turns and
-        // their save without the frame's rows (`list_rows`).
+        // their save without the frame's rows (`video_turn_row`).
         "hint-video-card" => &["hint-video-turn", "hint-cad-files", "hint-viewer-leave"],
         "hint-audio" => &["hint-audio-play", "hint-audio-volume", "hint-media-files", "hint-viewer-leave"],
         "hint-audio-card" => &["hint-cad-files", "hint-viewer-leave"],

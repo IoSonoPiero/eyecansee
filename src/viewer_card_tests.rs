@@ -1,8 +1,9 @@
 //! The wheel and Space over a file the viewer does not show (#446): a damaged file, a PDF or a
 //! video whose engine is offered in its place. With the wheel set to change image it changes file
 //! as over a picture, and Space on a video without its engine goes to the next file; the card that
-//! offers the engine stays shown until then. Tried on the app without a screen, each test in a
-//! folder of its own (`own_folder`).
+//! offers the engine stays shown until then. And what the Keys button lists over a video, on its
+//! card and playing. Tried on the app without a screen, each test in a folder of its own
+//! (`own_folder`).
 
 use eframe::egui::{self, Key, Modifiers};
 
@@ -170,6 +171,61 @@ fn keys_of_a_video_without_its_engine() {
         h.key_with(Key::R, Modifiers::COMMAND);
         h.frame(Vec::new());
         assert_eq!(h.app.turn != before, turns, "{name}: Ctrl + R and the list disagree");
+    }
+}
+
+/// #446, the Keys button over a video that plays (libmpv and ffmpeg, skipped without), in both
+/// languages: the turns and their save only where Ctrl + R turns it, not on an AVI nor on an MP4 in
+/// a trash; there the frame's rows that work stay (in a trash not Save frame as…, off there), under
+/// a title that names no turn; the playback on all of them.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn keys_of_a_video_that_plays() {
+    use crate::audit_family_1::PLAYER_SECS;
+    if !crate::mpv::available() {
+        crate::test_skip::skip("no libmpv");
+        return;
+    }
+    if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4"]) {
+        crate::test_skip::skip(&why);
+        return;
+    }
+    if own_folder("viewer_card_tests::keys_of_a_video_that_plays") {
+        return;
+    }
+    let clip = |name: &str| {
+        let path = folder("plays-clip", &[]).join(name);
+        let made = std::process::Command::new("ffmpeg").args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=4:s=160x120:r=10", "-c:v", "mpeg4"]).arg(&path).status();
+        assert!(made.is_ok_and(|s| s.success()), "ffmpeg made no {name}");
+        std::fs::read(path).unwrap()
+    };
+    let trash = format!("plays-trash/{}", crate::trash::TRASH_DIR);
+    // The folder, the file, whether Ctrl + R turns it and whether its frame is saved.
+    for (dir, name, turns, saved) in [("plays-mp4", "b.mp4", true, true), ("plays-avi", "b.avi", false, true), (trash.as_str(), "b.mp4", false, false)] {
+        let mut h = among_pictures(dir, name, &clip(name), false);
+        let shown = h.app.files()[1].path.clone();
+        h.until_within(PLAYER_SECS, |a| a.player_of(&shown).is_some(), "the video playing");
+        assert!(!h.app.video_card_shown(), "{dir}: a card in its place");
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let t = |id: &str| h.app.i18n.t(id);
+            let lists = crate::keys_list::viewer_lists(h.app.keys_hint(1).unwrap());
+            let groups = h.app.shown_groups(&[], lists);
+            let listed = |title: &str| groups.iter().find(|g| g.title.as_deref() == Some(t(title).as_str())).map(|g| g.rows.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>());
+            let all: Vec<String> = crate::keys_list::key_rows(&t("hint-video-turn")).iter().map(|(k, _)| k.to_string()).collect();
+            let mut keys = all.clone();
+            keys.retain(|k| if *k == t("key-save-copy") { saved } else { turns || *k == t("key-copy") });
+            let (there, other) = if turns { ("keys-group-turn-save", "keys-group-file") } else { ("keys-group-file", "keys-group-turn-save") };
+            assert_eq!(listed(there), Some(keys), "{dir} {lang}: the turns and the frame");
+            assert_eq!(listed(other), None, "{dir} {lang}: two groups for them");
+            assert!(listed("keys-group-playback").is_some(), "{dir} {lang}: no playback");
+        }
+        // As listed: what the keys do.
+        assert_eq!((h.app.save_as_off().is_none(), h.app.copy_image_off().is_none()), (saved, true), "{dir}: the frame saved, copied");
+        let before = h.app.turn;
+        h.key_with(Key::R, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        assert_eq!(h.app.turn != before, turns, "{dir}: Ctrl + R and the list disagree");
     }
 }
 
