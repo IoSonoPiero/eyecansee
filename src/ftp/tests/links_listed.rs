@@ -189,3 +189,55 @@ fn links_live() {
     });
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Names with a space at an end against a real server (21/12, the stop on them taken out): below
+/// `EYECANSEE_FTP_DIR`, in each of `a/` to `h/` a link `x` to `../target-<letter>/` (with
+/// `precious.txt`) beside a folder named `x` with a space (with `in.txt`): ` x` in `a`, `c`, `e`,
+/// `h`, `x ` in the others. Delete for good of the link `a/x/` and `b/x/`, of the folder `c/ x/`
+/// and `d/x /`, of `e/` and `f/`; `g/` and `h/` cut and pasted to this computer. Each must end
+/// or stop with "delete-unseen-failed" (where the server's LIST drops a space in front), and
+/// nothing where a link leads may go; what went, and the folder `x` that arrived, are printed,
+/// to compare with the server's own files. Made-up data; same variables as `links_live`.
+#[test]
+#[ignore = "needs a real FTP server with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
+fn spaces_live() {
+    use crate::source::{Deletion, Store};
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
+    let top = std::env::var("EYECANSEE_FTP_DIR").unwrap_or_default();
+    let target = crate::ftp::Target { host: var("EYECANSEE_FTP_HOST"), port: var("EYECANSEE_FTP_PORT").parse().unwrap(), user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
+    let server = Server::shared(target);
+    let op = Store::Ftp(server.clone());
+    let mut wrong = Vec::new();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let at = |p: &str| format!("{top}{p}");
+        for (case, path) in [("a", "a/x/"), ("b", "b/x/"), ("c", "c/ x/"), ("d", "d/x /"), ("e", "e/"), ("f", "f/")] {
+            let r = op.delete(&at(path), Deletion::Permanent).await;
+            println!("SPACES {case}: delete {:?}: {r:?}; left in {case}/: {:?}", at(path), server.names(&at(&format!("{case}/"))).await);
+            if r.as_ref().is_err_and(|e| e.0 != "delete-unseen-failed") {
+                wrong.push(format!("{path}: {r:?}"));
+            }
+        }
+        for case in ["g", "h"] {
+            let to = std::env::temp_dir().join(format!("eyecansee-spaces-live-{case}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&to);
+            std::fs::create_dir_all(&to).unwrap();
+            let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(to.to_str().unwrap())).unwrap());
+            let clip = crate::transfer::Clip { op: op.clone(), base: "ftp://test-spaces-live/".into(), paths: vec![at(&format!("{case}/"))], cut: true, text: String::new() };
+            let p = crate::transfer::Progress::default();
+            let (_, r) = crate::transfer::run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
+            let arrived: Vec<String> = std::fs::read_dir(to.join(case)).map(|d| d.filter_map(|e| Some(format!("{:?}", e.ok()?.file_name()))).collect()).unwrap_or_default();
+            let (named, kept, left) = (p.links_skipped.lock().unwrap().clone(), p.kept.load(std::sync::atomic::Ordering::Relaxed), p.left.lock().unwrap().len());
+            println!("SPACES {case}: cut and paste: {r:?}; arrived in {case}/: {arrived:?}; links named {named:?}; kept {kept}; left {left}; still there: {:?}", server.names(&at(&format!("{case}/"))).await);
+            if r.is_err() {
+                wrong.push(format!("{case}/ moved: {r:?}"));
+            }
+            let _ = std::fs::remove_dir_all(&to);
+        }
+        for case in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+            if !server.names(&at(&format!("target-{case}/"))).await.unwrap_or_default().contains("precious.txt") {
+                wrong.push(format!("target-{case}/precious.txt deleted, behind a link"));
+            }
+        }
+    });
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

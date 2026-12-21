@@ -3,7 +3,7 @@
 //! (`force_dot_files` off) LIST leaves out the trash `.EyeCanSee-trash`: emptying it stopped with
 //! "delete-unseen-failed"; `LIST -a` tells it. A folder ` x` beside a link `x` was read as a
 //! second "x", and the deletion went down the link: the files where it leads were deleted. A name
-//! not read for sure (spaces at its ends, " -> ", a ";" in MLSD, twice in a listing) stops a
+//! not read for sure (a space in front that LIST drops, " -> ", twice in a listing) stops a
 //! deletion; nothing goes. Server: `fake.rs` (`fake/odd.rs`), greetings with made-up versions, the
 //! files made-up too.
 
@@ -114,18 +114,35 @@ fn space_before_a_name_beside_a_link() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The folder `x ` beside the link `x`: the folder holding both stops (a name with a space at its
-/// end is not read for sure); the link alone goes, and only the link.
+/// The folder `x ` beside the link `x`: its line of LIST ends with the space, and the name is read
+/// whole (21/12: the stop on a space at a name's end taken out, after the tests on vsftpd, ProFTPD,
+/// pyftpdlib and a Storage Box). Delete for good of `x/` takes the link alone; of `x /`, that
+/// folder with what it holds and not the link; of the folder holding both, the folder `x ` and the
+/// link only as a link; a move of it ends with the folder copied and gone. Where the link leads is
+/// never touched.
 #[test]
 fn space_after_a_name_beside_a_link() {
-    let (s, seen) = server(VSFTPD);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        assert_eq!(delete(&s, &seen, "tsp/").await, Err("delete-unseen-failed"));
-        assert!(seen.deles.lock().unwrap().is_empty());
+        let (s, seen) = server(VSFTPD);
         assert_eq!(delete(&s, &seen, "tsp/x/").await, Ok(()));
-        assert_eq!(*seen.deles.lock().unwrap(), ["/tsp/x"]);
+        assert_eq!(*seen.deles.lock().unwrap(), ["/tsp/x"], "only the link");
         assert!(precious_kept(&seen) && !seen.deleted("tsp/x ", "in.jpg"));
+        let (s, seen) = server(VSFTPD);
+        assert_eq!(delete(&s, &seen, "tsp/x /").await, Ok(()));
+        assert!(seen.deleted("tsp/x ", "in.jpg") && seen.deleted("tsp", "x ") && !seen.deleted("tsp", "x"), "x / and only it");
+        assert!(precious_kept(&seen));
+        let (s, seen) = server(VSFTPD);
+        assert_eq!(delete(&s, &seen, "tsp/").await, Ok(()));
+        assert!(seen.deleted("tsp/x ", "in.jpg") && seen.deleted("tsp", "x") && seen.deleted("", "tsp"), "tsp/ still there");
+        assert!(precious_kept(&seen));
     });
+    let (dir, r, left, kept, seen) = moved(VSFTPD, &["tsp/"], "tail-space");
+    assert_eq!(r, Ok(()));
+    assert_eq!(std::fs::read(dir.join("tsp/x /in.jpg")).unwrap(), b"not a jpeg", "the copy");
+    assert_eq!((left, kept), (0, 0), "an original said not moved");
+    assert!(seen.deleted("tsp/x ", "in.jpg") && seen.deleted("tsp", "x "), "the original still there");
+    assert!(precious_kept(&seen), "move: where the link leads was touched");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The folder ` .x` beside the hidden link `.x`, on vsftpd (`LIST -a` shows both, read as ".x"):
