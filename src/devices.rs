@@ -637,7 +637,7 @@ fn drive_disk(letter: char) -> Option<DriveDisk> {
             .into_iter()
             .find(|&(kind, _)| kind == desc.BusType)
             .map_or(Bus::Other, |(_, bus)| bus);
-        Some(DriveDisk { bus, removable_media: desc.RemovableMedia })
+        Some(DriveDisk { bus, removable_media: desc.RemovableMedia != 0 })
     }
 }
 
