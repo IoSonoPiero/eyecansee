@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::ChildStdin;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
@@ -29,14 +28,15 @@ pub(super) struct Stamp {
 /// The files given to an engine that speaks protocol 2, as they were then.
 pub(super) type Given = HashMap<PathBuf, Stamp>;
 
-/// Whether the engine speaks protocol 2, asked once after its hello. An engine before it answers as
-/// to a request it has not got: protocol 1, the paths.
-pub(super) fn speaks_2(input: &mut ChildStdin, said: &Receiver<Said>, wait: Duration) -> Result<bool, (String, String)> {
+/// Whether the engine speaks protocol 2, asked once after its hello: with it, whether its PDFium is
+/// loaded (an engine that does not say has it). `None`: an engine before it, which answers as to a
+/// request it has not got: protocol 1, the paths.
+pub(super) fn speaks_2(input: &mut File, said: &Receiver<Said>, wait: Duration) -> Result<Option<bool>, (String, String)> {
     input.write_all(b"protocol 2 0\n").and_then(|()| input.flush()).map_err(|e| failed(format!("protocol: {e}")))?;
     match said.recv_timeout(wait) {
-        Ok(Said::Answer(Answer::Protocol(n))) if n >= 2 => Ok(true),
-        Ok(Said::Answer(Answer::Protocol(_))) => Ok(false),
-        Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => Ok(false),
+        Ok(Said::Answer(Answer::Protocol(n, pdfium))) if n >= 2 => Ok(Some(pdfium != Some(false))),
+        Ok(Said::Answer(Answer::Protocol(..))) => Ok(None),
+        Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => Ok(None),
         Ok(Said::Gone(why)) => Err(failed(why)),
         Err(RecvTimeoutError::Timeout) => Err(failed("no answer to protocol")),
         _ => Err(failed("not an answer to protocol")),
@@ -58,7 +58,7 @@ pub(super) enum NotGiven {
 /// Gives the file at `path` (`raw`: its path as sent, within `MAX_PATH`: `ask_once`) to the engine,
 /// unless it has it as it is now (`again`: the engine said it has it no longer), and waits for its
 /// `given`.
-pub(super) fn give(input: &mut ChildStdin, said: &Receiver<Said>, given: &mut Given, path: &Path, raw: &[u8], again: bool, wait: Duration) -> Result<(), NotGiven> {
+pub(super) fn give(input: &mut File, said: &Receiver<Said>, given: &mut Given, path: &Path, raw: &[u8], again: bool, wait: Duration) -> Result<(), NotGiven> {
     let (file, stamp) = open(path).map_err(NotGiven::File)?;
     if !again && given.get(path) == Some(&stamp) {
         return Ok(());
@@ -95,7 +95,7 @@ fn open(path: &Path) -> Result<(File, Stamp), (String, String)> {
 /// `file <len> <path length>\n<path>` and the `len` bytes of `file`, read as they are sent: not held
 /// in EyeCanSee's memory. A file shorter than it was, or one that cannot be read on, is out of
 /// step: its bytes cannot be made up. An engine that ends while it takes them is one that crashed.
-fn send(input: &mut ChildStdin, file: File, len: u64, raw: &[u8]) -> Result<(), NotGiven> {
+fn send(input: &mut File, file: File, len: u64, raw: &[u8]) -> Result<(), NotGiven> {
     let mut head = format!("file {len} {}\n", raw.len()).into_bytes();
     head.extend_from_slice(raw);
     input.write_all(&head).map_err(|_| NotGiven::Gone)?;

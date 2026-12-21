@@ -10,7 +10,6 @@
 
 use std::io::Error;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::process::Child;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::JobObjects::{
@@ -71,7 +70,7 @@ impl Job {
 }
 
 /// `engine`, just started, in a job of its own; `None` when Windows takes it in none.
-pub(super) fn hold(engine: &Child) -> Option<Job> {
+pub(super) fn hold(engine: &impl AsRawHandle) -> Option<Job> {
     for screen in [SCREEN, JOB_OBJECT_UILIMIT_NONE] {
         match Job::new(screen).and_then(|job| job.hold(engine.as_raw_handle()).map(|()| job)) {
             Ok(job) => {
@@ -87,7 +86,7 @@ pub(super) fn hold(engine: &Child) -> Option<Job> {
 /// Whether `engine`, past its hello, has the block on starting programs it asked for itself
 /// (`BLOCKS` of its fence). Looked at only when no job holds it. One that Windows does not tell is
 /// not there: its documentation promises neither the asking nor the telling.
-pub(super) fn starts_no_programs(engine: &Child) -> bool {
+pub(super) fn starts_no_programs(engine: &impl AsRawHandle) -> bool {
     let mut policy = 0u32;
     // SAFETY: our child's handle is open; `policy` is the 32 bits of this policy, with their size.
     let read = unsafe { GetProcessMitigationPolicy(engine.as_raw_handle(), ProcessChildProcessPolicy, (&raw mut policy).cast(), size_of::<u32>()) } != 0;

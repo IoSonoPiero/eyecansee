@@ -110,11 +110,13 @@ struct Files(std::collections::HashMap<Vec<u8>, Vec<u8>>);
 ///   path not given;
 /// - `given-forgets`: the same, but it lets go of a file after each `pages` about it;
 /// - `given-never`: never has the file;
-/// - `given-ends`: ends when it is given a file, without reading its bytes.
+/// - `given-ends`: ends when it is given a file, without reading its bytes;
+/// - `given-nopdfium`: as `given`, but says its PDFium is not loaded.
 fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) -> Option<Vec<u8>> {
     let line = |s: String| Some(format!("{s}\n").into_bytes());
     let v2 = mode.starts_with("given");
     match asked.request {
+        "protocol" if mode == "given-nopdfium" => line("protocol 2 0".into()),
         "protocol" if v2 => line("protocol 2".into()),
         "protocol" => line(format!("error request unknown request \"protocol {} 0\\n\"", asked.first)),
         "file" if mode == "given-ends" => std::process::exit(0),
