@@ -52,7 +52,7 @@ image = "0.25.10"
 # Components downloaded when needed (component.rs) come gzip-compressed; already compiled for image.
 flate2 = "1.1.10"
 # libmpv for videos, opened at run time (mpv.rs): not needed to build or to start.
-libloading = "0.8.9"
+libloading = "0.9.1"
 # IPTC digest of a TIFF (meta_write::tiff_iptc); already compiled for rawler and russh.
 md5 = "0.8.1"
 jxl-oxide = { version = "0.12.6", features = ["image"] }
