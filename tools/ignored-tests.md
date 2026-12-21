@@ -93,6 +93,9 @@ On Windows, in the session of the Windows test machine (not through SSH), with t
 
 - `pdf_engine_held_live` (src/pdf_engine/job_tests.rs): Windows: the PDF engine built from pdf-engine/, counting and drawing inside its job object (#396): EYECANSEE_PDF_ENGINE
 - `pdf_engine_without_a_console_live` (src/pdf_engine/job_tests.rs): Windows, in the session: the PDF engine starts with no console and no window, and answers as before (#396): EYECANSEE_PDF_ENGINE
+- `pdf_engine_in_its_box_live` (src/pdf_engine/appcontainer_tests.rs): Windows, in the session (through SSH PDFium does not start in the box): the PDF engine built from pdf-engine/ in its AppContainer and its job, counting and drawing a PDF given as bytes, and kept from the user's PDF by its path (#396): EYECANSEE_PDF_ENGINE
+- `pdf_engine_of_protocol_1_outside_its_box_live` (src/pdf_engine/appcontainer_tests.rs): Windows, also through SSH: the engine of the add-on published before protocol 2 (8206-1) does not work in the box and is started again outside it, once, where it counts and draws as before (#396): EYECANSEE_PDF_ENGINE_PUBLISHED=<its program>
+- `pdf_engine_fonts_in_its_box_live` (src/pdf_engine/appcontainer_tests.rs): Windows, in the session: PDFs whose fonts are not in them drawn with the same pixels in the box as outside it, the system's fonts truly used (#396): EYECANSEE_PDF_ENGINE; EYECANSEE_TEST_USER_FONT=<a font installed for this user only> and EYECANSEE_TEST_PDF_FOLDER=<PDFs of the collection>, both optional
 - `cancelled_in_the_queue_live` (src/print_win.rs): Windows: a print cancelled in the queue of the printer Microsoft Print to PDF, which must be installed (#385)
 
 ## By hand, when their part changes
