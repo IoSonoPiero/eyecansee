@@ -464,7 +464,7 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
         // Given back when the thumbnail is made, or the decoder fails or panics.
         let _memory = memory;
         let img = if crate::model::is_model(&file.path) {
-            crate::occt::from_file(local, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
+            crate::occt::from_file_as(local, crate::occt_engine::Use::Thumbnail, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
         } else if crate::cad::is_cad(&file.path) {
             let missed = missed(&base);
             let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);

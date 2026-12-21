@@ -1208,6 +1208,10 @@ error-drawing-too-many-placed = Il disegno ripete i suoi blocchi più di { $max 
 error-model-needs-too-much-memory = Il file chiederebbe troppa memoria per essere aperto.
 # A model that places the same parts so many times that reading them again would take too long: no number.
 error-model-takes-too-long = Il modello ripete le sue parti così tante volte che aprirlo richiederebbe troppo tempo.
+# Un modello STEP, IGES o BREP su cui il motore CAD, un programma a parte, ha lavorato più del suo tempo: è stato fermato (#175). $seconds: 60 nel visore, 15 per una miniatura.
+error-model-timeout = Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo { $seconds } secondi).
+# Un modello STEP, IGES o BREP che chiedeva più memoria di quella che il motore CAD può prendere (4 GB): è stato fermato (#175).
+error-model-memory = Il modello richiede più memoria di quella che il motore CAD può usare.
 # A few words after a file's name in the list of a message ("a.gltf: manca il file a.bin"): no capital, no full stop.
 error-gltf-bin-missing-brief = manca il file { $detail }
 error-gltf-bin-outside-brief = i dati sono fuori dalla cartella del modello ({ $detail })
@@ -1234,6 +1238,8 @@ error-drawing-too-many-placed-brief = blocchi ripetuti più di { $max } { $max -
     } di volte
 error-model-needs-too-much-memory-brief = troppa memoria per aprirlo
 error-model-takes-too-long-brief = parti ripetute troppe volte
+error-model-timeout-brief = lettura troppo lunga
+error-model-memory-brief = richiede troppa memoria
 # The keys of the viewer, under the status bar: a list for each group, with its title (`keys_list::group_title`); a `-print` list is the one before with Ctrl + P (#385).
 hint-image-files = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente
 hint-image-zoom = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100%
