@@ -39,7 +39,8 @@ pub(crate) enum Job {
     Sheets,
     Duplicates,
     Download,
-    /// An update of EyeCanSee being downloaded (`update::check`).
+    /// An update of EyeCanSee being downloaded (`update::check`), the user having asked for it:
+    /// the one of the check at startup does not hold the ✕ (Piero, 21/12).
     Update,
 }
 
@@ -79,8 +80,18 @@ pub(crate) struct Quit {
     let_go: bool,
     /// Save as… files sent to be written and not written yet: the page may be closed meanwhile.
     pub saving_as: usize,
-    /// Downloads of an update of EyeCanSee under way, counted by `update::check` on its thread.
-    pub updating: Arc<AtomicUsize>,
+    /// Downloads of an update of EyeCanSee the user started under way, counted by `update::check`
+    /// on its thread (`update_count`).
+    updating: Arc<AtomicUsize>,
+}
+
+impl Quit {
+    /// The count an update's download is kept in (`App::check_updates`): the ✕ asks for one the
+    /// user started (Help > Check for updates, or the red button looking again), not for the one
+    /// of the check at startup (Piero, 21/12), downloaded again at the next start.
+    pub(crate) fn update_count(&self, by_user: bool) -> Arc<AtomicUsize> {
+        if by_user { self.updating.clone() } else { Arc::default() }
+    }
 }
 
 impl App {
@@ -490,8 +501,9 @@ mod tests {
                 h.app.delete_restore.restore_busy = true;
                 ("help:delete", Job::Restore)
             } else {
-                // A download of an update, made up: counted as `update::check` counts it.
-                h.app.ending.quit_jobs.updating.fetch_add(1, Ordering::Relaxed);
+                // A download of an update asked for by the user, made up: counted as
+                // `update::check` counts it.
+                h.app.ending.quit_jobs.update_count(true).fetch_add(1, Ordering::Relaxed);
                 ("help:updates", Job::Update)
             };
             h.frame(Vec::new());
@@ -502,6 +514,33 @@ mod tests {
             assert!(h.commands.contains(&ViewportCommand::Close), "{what}: Close EyeCanSee did not close: {:?}", h.commands);
             assert!(h.close(), "{what}: the close of Close EyeCanSee held back");
         }
+    }
+
+    /// LL4, the update (Piero, 21/12): the ✕ asked during every download of an update, the one
+    /// started by itself at startup too. It asks only for one the user started (Help > Check for
+    /// updates, or the red button looking again); the one of the check at startup lets the ✕ close
+    /// at once, without a word.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ll4_the_x_does_not_ask_during_the_update_at_startup() {
+        if own_folder("quit_jobs::tests::ll4_the_x_does_not_ask_during_the_update_at_startup") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-update-startup", &["a.png"]));
+        // The download of the check at startup, made up: counted as `update::check` counts it.
+        let at_start = h.app.ending.quit_jobs.update_count(false);
+        at_start.fetch_add(1, Ordering::Relaxed);
+        h.frame(Vec::new());
+        assert_eq!(h.app.quit_jobs(), [], "the update downloaded by itself at startup held the ✕");
+        assert!(h.close() && !h.app.ending.quit_jobs.asking, "the ✕ during the update at startup asked");
+
+        // The same, then one asked for by the user meanwhile: that one asks.
+        let mut h = Harness::new(&folder("quit-jobs-update-startup", &["a.png"]));
+        h.app.ending.quit_jobs.update_count(false).fetch_add(1, Ordering::Relaxed);
+        h.app.ending.quit_jobs.update_count(true).fetch_add(1, Ordering::Relaxed);
+        h.frame(Vec::new());
+        assert_eq!(h.app.quit_jobs(), [Job::Update], "the update asked for by the user");
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during the update asked for did not ask");
     }
 
     /// A question of a copy or of a conversion open: this one waits under it, never two at once.
