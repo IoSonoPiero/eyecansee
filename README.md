@@ -1,6 +1,8 @@
 # EyeCanSee
 
-A viewer and manager for photos, videos, 3D models and CAD drawings, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate copies and converts them to other formats. The editor annotates images and covers private data in them. Free and open source.
+**Photos, videos, 3D, CAD and PDFs: one program.**
+
+A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate files, and converts images, videos, 3D models and drawings to other formats. The editor annotates images and covers private data in them. Free and open source.
 
 <p>
   <a href="#windows"><img src="https://img.shields.io/badge/Microsoft_Store-1D3557?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik04IDdWNmE0IDQgMCAwIDEgOCAwdjFoNGwtMSAxNUg1TDQgN3ptMiAwaDRWNmEyIDIgMCAwIDAtNCAweiIvPjwvc3ZnPgo%3D" height="28" alt="Microsoft Store"/></a>
@@ -28,7 +30,7 @@ It is under active development. This page lists only what works now: new feature
 
 ### Windows
 
-From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, or with Scoop and Chocolatey ([details](docs/download.md#windows)).
+From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from Uptodown, or with Scoop and Chocolatey ([details](docs/download.md#windows)).
 
 <a name="linux"></a>
 
@@ -53,12 +55,13 @@ The Windows installer, the zip and the AppImage update themselves and are signed
 - **[Browsing](docs/help/en/grid.md)** of folders, external disks, servers, cameras and Android phones, with thumbnails and [bookmarks](docs/help/en/bookmarks.md).
 - **[Viewer](docs/help/en/viewer.md)** with zoom, animated images, motion photos, 360° panoramas, [photo details](docs/help/en/metadata.md) and a [slideshow](docs/help/en/slideshow.md).
 - **[File management](docs/help/en/copy-move.md)**: copy and move, also from one device to another, rename and delete, with a [trash](docs/help/en/delete.md).
-- **[Videos](docs/help/en/video.md)**: thumbnails in the grid, playback in the viewer, the frame shown saved as a picture; audio files are played too.
+- **[Videos](docs/help/en/video.md)**: thumbnails in the grid, playback in the viewer, the frame shown saved as an image; audio files are played too.
 - **[Duplicates](docs/help/en/duplicates.md)**: identical photos, videos and audio files found on any device.
 - **[Image editor](docs/help/en/editor.md)**: annotations, solid boxes over private data, filters, crop, rotation, resizing.
 - **[Rotating](docs/help/en/rotate.md)** of images, without loss where the format allows it, and of videos.
 - **[3D models](docs/help/en/model-3d.md)** turned, measured, cut with a section plane and converted.
 - **[CAD drawings](docs/help/en/cad.md)** with their layers, measured, compared and exported.
+- **[PDF documents](docs/help/en/pdf.md)**: pages, text to copy and search, layers; PDFs and images can be printed.
 - **[Converting and resizing](docs/help/en/convert.md)** of images, one or many, keeping the metadata.
 - **[Video conversion](docs/help/en/convert-video.md)** with FFmpeg, also of audio files.
 - **[Servers](docs/help/en/servers.md)**: SFTP, FTP and FTPS.
@@ -76,6 +79,7 @@ In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en
 - **Images**: JPEG, PNG, WebP, GIF, BMP, TIFF, HEIC, AVIF, JPEG XL, SVG, PSD, Camera RAW and others.
 - **3D models**: STL, 3MF, OBJ, PLY, glTF, FBX, IFC, STEP and others.
 - **CAD drawings**: DWG, DXF and HP-GL.
+- **PDF documents**, with an engine downloaded once.
 
 [All the formats](docs/help/en/formats.md) and [files to try them](docs/features.md#formats).
 
@@ -109,7 +113,7 @@ Bug reports and suggestions are welcome in the [issues](https://github.com/IoSon
 Almost all of EyeCanSee is written by generative AI. [Claude Code](https://claude.com/claude-code), Anthropic's coding agent, writes the code, the automated tests and the documentation, guide included, on my instructions, and almost every commit says so in its `Co-Authored-By` line. I decide what the program does and how it behaves, and nothing is released without my go-ahead. I check what the program does, and the code is checked by the tests and the audits described below.
 
 - **By hand**: I try every new feature on Fedora and on Windows, on my own computers, disks, servers and phones, before the release that brings it. The [phones](docs/phones.md) and [servers](docs/servers.md) it was tried with are listed in their pages.
-- **Automated tests**: more than 2,500 on Linux and about 2,000 on Windows, run at every push to `main` together with Clippy (warnings are errors) and `cargo deny` (known vulnerabilities and licences), which also runs every Monday: see the [Actions](https://github.com/IoSonoPiero/eyecansee/actions). A defect that a test can reproduce gets its test first, which must fail before the fix.
+- **Automated tests**: more than 3,000 on Linux and more than 2,300 on Windows, run at every push to `main` together with Clippy (warnings are errors) and `cargo deny` (known vulnerabilities and licences), which also runs every Monday: see the [Actions](https://github.com/IoSonoPiero/eyecansee/actions). A defect that a test can reproduce gets its test first, which must fail before the fix.
 - **Code audits**: since version 0.77.0, before each scheduled release separate AI agents, in sessions of their own, read the code area by area (ten areas today, one of them security) and report what they find, without changing anything. Every finding is written down and followed until it is closed, and a defect is fixed together with its test. A security defect found by an audit is fixed before the release goes out. Each version's release notes say what was fixed, under **Security**; the whole method is in [SECURITY.md](SECURITY.md).
 - **Releases**: a stable version every second Monday; the code is frozen on the Thursday before, and from then on only corrections go in. Each one is built by GitHub Actions, which also installs and starts the Windows packages. The packages and the self-update are then tried in Linux and Windows virtual machines, and I sign every release with a key that is not on GitHub.
 - **Known limits**: the guide says what is known not to work ([Known limits](docs/help/en/limits.md)), and so does the [roadmap](ROADMAP.md#known-limitations).
@@ -134,7 +138,7 @@ The interface is available in English and Italian. To add a language, see [CONTR
 
 ## Privacy
 
-EyeCanSee collects no data. It connects only to GitHub (optional components and, in the copies installed from GitHub, the update check), to the Microsoft Store (the update check of the Store version), to the servers you add and, when you ask, to OpenStreetMap: see [PRIVACY.md](PRIVACY.md).
+EyeCanSee collects no personal data. It connects only to GitHub (optional components, the update check in the copies installed from GitHub and, only if you say yes, the count of the copies in use: a small file, one for each version and kind of copy, read at most once a day), to the Microsoft Store (the update check of the Store version), to the servers you add and, when you ask, to OpenStreetMap: see [PRIVACY.md](PRIVACY.md).
 
 ## Elsewhere
 

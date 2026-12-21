@@ -8,7 +8,7 @@
 
 The recommended way: the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK). The package is signed by Microsoft, so Windows shows no SmartScreen warning, and the Store keeps it up to date. EyeCanSee also asks the Store whether a newer version is out and offers to open its page there; Options can turn this off, as in the other copies.
 
-As an alternative, from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), either run the installer (`-setup.exe`: Start menu entry, optional desktop shortcut, "Open with" for images and videos, removal from Settings, no administrator rights needed) or download the zip, extract the whole folder anywhere and run `eyecansee.exe` (it needs the files next to it). These files are not signed with a Windows certificate, so Windows may warn you the first time: click **More info**, then **Run anyway**. They update themselves (see [Updates](#updates)).
+As an alternative, from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), either run the installer (`-setup.exe`: Start menu entry, optional desktop shortcut, EyeCanSee in Default apps and in "Open with" for images, videos, 3D models, CAD drawings and PDFs, without changing your default programs, removal from Settings, no administrator rights needed) or download the zip, extract the whole folder anywhere and run `eyecansee.exe` (it needs the files next to it). These files are not signed with a Windows certificate, so Windows may warn you the first time: click **More info**, then **Run anyway**. They update themselves (see [Updates](#updates)).
 
 With [Scoop](https://scoop.sh), from the developer's own bucket, which installs the same zip as the release, checked with its SHA-256:
 
@@ -17,7 +17,7 @@ scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
 scoop install iosonopiero/eyecansee
 ```
 
-Update it with `scoop update eyecansee`.
+Update it with `scoop update eyecansee`: EyeCanSee recognises a copy installed by Scoop and leaves its updates to Scoop.
 
 With [Chocolatey](https://community.chocolatey.org/packages/eyecansee), from a terminal opened as administrator; the package runs the release's installer for all users, checked with its SHA-256:
 
@@ -26,6 +26,10 @@ choco install eyecansee
 ```
 
 Update it with `choco upgrade eyecansee`. Each new version reaches Chocolatey after its moderators approve it, so it can come some days after the release.
+
+On [Uptodown](https://eyecansee.en.uptodown.com/windows) you get the same installer as the release, which then updates itself.
+
+However it is installed, EyeCanSee downloads its add-ons only when you ask for them: the video engine, FFmpeg, the CAD engine, the PDF engine (6.9 MB) and the less common image formats.
 
 ## Linux
 
@@ -57,9 +61,9 @@ HEIC photos also need `libheif-freeworld` from [RPM Fusion](https://rpmfusion.or
 
 For the other distributions.
 
-Download the `.AppImage` file from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), make it executable (`chmod +x EyeCanSee-*.AppImage`, or Properties → "Allow executing file as program" in the file manager) and run it. Nothing else to install: videos use the system's libmpv if there is one that plays H.264 and HEVC, otherwise EyeCanSee offers to download its video engine (11.5 MB) the first time a video is opened. It needs a distribution from 2022 or later (glibc 2.35).
+Download the `.AppImage` file from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), make it executable (`chmod +x EyeCanSee-*.AppImage`, or Properties → "Allow executing file as program" in the file manager) and run it. Nothing else to install: videos use the system's libmpv if there is one that plays H.264 and HEVC, otherwise EyeCanSee offers to download its video engine (11.5 MB) the first time a video is opened. PDF documents need a PDF engine (6.8 MB), downloaded once, when you ask for it. It needs a distribution from 2022 or later (glibc 2.35).
 
-To have it in the applications menu (and in "Open with" for images and videos), open the AppImage with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), available from the software centre of most distributions, and let it move the file into its folder and add it to the menu. EyeCanSee keeps updating itself there.
+To have it in the applications menu (and in "Open with" for images and videos), open the AppImage with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), available from the software centre of most distributions, and let it move the file into its folder and add it to the menu. For PDFs, tick **Open PDF documents with EyeCanSee** in **Options > PDF**. EyeCanSee keeps updating itself there.
 
 ### Desktops
 
@@ -67,7 +71,7 @@ On Linux it is tested on GNOME, Cinnamon (Linux Mint) and KDE Plasma 5 and 6. Ot
 
 ## Updates
 
-The Microsoft Store version is updated by the Store, on Fedora updates come from `dnf` (from `rpm-ostree` on Fedora Atomic, where the package is layered), and the Flatpak is updated by `flatpak update` or your software center. The Windows installer, the zip and the AppImage update themselves: at startup EyeCanSee checks the latest release on GitHub in the background, downloads the new version, checks its SHA-256 and its signature, and offers to install it with one click. Only files signed with the developer's [minisign](https://jedisct1.github.io/minisign/) key are installed; the key is not on GitHub, so whoever could upload files to a release could not ship an update. The check can be turned off in Options.
+The Microsoft Store version is updated by the Store, on Fedora updates come from `dnf` (from `rpm-ostree` on Fedora Atomic, where the package is layered), and the Flatpak is updated by `flatpak update` or your software center. The copy installed with Scoop is updated by `scoop update eyecansee`. The Windows installer, the zip and the AppImage update themselves: at startup EyeCanSee checks the latest release on GitHub in the background, downloads the new version, checks its SHA-256 and its signature, and offers to install it with one click. Only files signed with the developer's [minisign](https://jedisct1.github.io/minisign/) key are installed; the key is not on GitHub, so whoever could upload files to a release could not ship an update. The check can be turned off in Options.
 
 ## Checking the signatures
 

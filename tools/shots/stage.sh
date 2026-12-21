@@ -47,6 +47,18 @@ for f in "Quebec City" Denali Orchid Iceberg; do
     n=$((n + 1))
 done
 magick "$WORK"/pdf/{1,2,3,4}.png -units PixelsPerInch -density 150 "$D/Documents/Brochure.pdf"
+# A PDF with text for the scene site/pdf (docs/screenshots/pdf.png): a made-up travel booklet written
+# in PostScript (tools/shots/travel.ps), with four of the Holiday photos 1400 pixels wide, made into
+# an A4 PDF by Ghostscript, which may read only those four files.
+mkdir -p "$WORK/travel"
+for f in "Quebec City" Iceberg Denali "Lake Sherburne"; do
+    magick "$P/$f.jpg" -resize 1400x -quality 88 "$WORK/travel/${f// /_}.jpg"
+done
+ps=$(realpath "$(dirname "$0")/travel.ps")
+out="$(realpath "$D/Documents")/Travel notes.pdf"
+(cd "$WORK/travel" && gs -q -sDEVICE=pdfwrite -sPAPERSIZE=a4 --permit-file-read=Quebec_City.jpg \
+    --permit-file-read=Iceberg.jpg --permit-file-read=Denali.jpg --permit-file-read=Lake_Sherburne.jpg \
+    -o "$out" "$ps")
 # A photo with its real place for the metadata panel: a phone's raw file from raw.pixls.us (CC0),
 # above Lake Garda, with the GPS position, altitude and date the phone wrote.
 cp "$FILES/formati/RAW/Google - Pixel 6 Pro - 16bit (4-3).dng" "$H/Lake Garda.dng"

@@ -61,7 +61,7 @@ git clone https://github.com/microsoft/vcpkg.git $env:USERPROFILE\vcpkg
 & $env:USERPROFILE\vcpkg\vcpkg.exe install "libheif[core,libde265,dav1d]:x64-windows-static"
 ```
 
-The rare formats (XCF, PSB, DPX, FITS and others) need the official ImageMagick build with its development files, and LLVM (libclang generates the bindings):
+The less common formats (XCF, PSB, DPX, FITS and others) need the official ImageMagick build with its development files, and LLVM (libclang generates the bindings):
 
 ```powershell
 winget install LLVM.LLVM
@@ -70,7 +70,7 @@ winget install LLVM.LLVM
 .\ImageMagick-<version>-Q16-HDRI-x64-dll.exe /SILENT /TASKS=install_devel /DIR="$env:USERPROFILE\ImageMagick"
 ```
 
-Build and run (without `--features magick` the rare formats are left out and ImageMagick and LLVM are not needed; without `heif` HEIC and AVIF are left out too, and vcpkg is not needed):
+Build and run (without `--features magick` the less common formats are left out and ImageMagick and LLVM are not needed; without `heif` HEIC and AVIF are left out too, and vcpkg is not needed; `pdf` and `print` are the PDF documents and printing, and need nothing more to build; `count` is the counting of the copies in use, with its question in the first-start window and its box in the Options: the project's packages have it (those on GitHub and in the Microsoft Store, the Flatpak and the Fedora package), a build without `--features count` does not):
 
 ```powershell
 git clone https://github.com/IoSonoPiero/eyecansee.git
@@ -79,7 +79,7 @@ $env:VCPKG_ROOT = "$env:USERPROFILE\vcpkg"
 $env:IMAGE_MAGICK_DIR = "$env:USERPROFILE\ImageMagick"
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 $env:EYECANSEE_MAGICK = $env:IMAGE_MAGICK_DIR   # where the exe in target\release loads ImageMagick from
-cargo build --release --no-default-features --features heif,magick
+cargo build --release --no-default-features --features heif,magick,pdf,print
 .\target\release\eyecansee.exe $env:USERPROFILE\Pictures
 ```
 

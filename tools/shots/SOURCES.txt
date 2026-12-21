@@ -37,3 +37,6 @@ shows the DWG.
 
 PDF (Documents): Brochure.pdf, made by stage.sh with ImageMagick from four of the Holiday photos
 above, on white A4 pages, no words.
+Travel notes.pdf, a made-up travel booklet written for EyeCanSee in PostScript (travel.ps, this
+folder; the text and the names in it are invented), with Quebec City, Iceberg, Denali and Lake
+Sherburne above, made into a PDF by stage.sh with Ghostscript: free to use for any purpose.

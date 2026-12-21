@@ -35,8 +35,8 @@
       <li xml:lang="it">Editor delle immagini: frecce, forme, testo, evidenziatore, numeri di passaggio, timbri, lente, coperture, filtri, ritaglio e rotazione, salvati in una copia con i metadati, anche su telefoni e server</li>
       <li>Duplicate finder, rotation and cropping, saving and converting many images at once</li>
       <li xml:lang="it">Ricerca dei duplicati, rotazione e ritaglio, salvataggio e conversione di molte immagini insieme</li>
-      <li>JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, TIFF, SVG, PSD, Camera RAW and many rare formats</li>
-      <li xml:lang="it">JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, TIFF, SVG, PSD, Camera RAW e molti formati rari</li>
+      <li>JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, TIFF, SVG, PSD, Camera RAW and many less common formats</li>
+      <li xml:lang="it">JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, TIFF, SVG, PSD, Camera RAW e molti formati meno comuni</li>
     </ul>
   </description>
 
@@ -56,6 +56,18 @@
     <screenshot>
       <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/rotate.png</image>
       <caption>Rotating and cropping</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/editor.png</image>
+      <caption>The image editor, with the tools in a column on the left</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/pdf.png</image>
+      <caption>A PDF document: the pages with their thumbnails, and a search in its text</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/cad-drawing.png</image>
+      <caption>A CAD drawing (DWG) in the viewer</caption>
     </screenshot>
   </screenshots>
 

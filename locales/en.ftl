@@ -489,6 +489,7 @@ error-cancelled = Cancelled.
 error-too-deep = Copy stopped: too many folders one inside another in **{ $detail }**
 menu-about = About EyeCanSee
 menu-meta = Metadata boxes
+about-slogan = Photos, videos, 3D, CAD and PDFs: one program.
 about-tagline = Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows
 about-license = Free software under the GNU General Public License, version 3 or later.
 about-warranty =
