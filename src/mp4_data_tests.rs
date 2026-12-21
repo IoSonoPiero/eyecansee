@@ -108,6 +108,7 @@ pub(crate) fn samples_of(file: &[u8], id: u32) -> Option<Vec<Vec<u8>>> {
 }
 
 /// The numbers of the data tracks of `file`.
+#[cfg(unix)]
 pub(crate) fn data_ids(file: &[u8]) -> Vec<u32> {
     let Some((_, moov)) = moov_of(&mut std::io::Cursor::new(file)).unwrap() else { return Vec::new() };
     kids(&moov[8..]).unwrap().into_iter().filter(|(k, w, h)| k == b"trak" && is_data(&w[*h..])).filter_map(|(_, w, h)| track_id(&w[h..])).collect()
@@ -267,12 +268,14 @@ fn chunk_sizes() {
 
 /// A camera's data track put into the MP4 or MOV `file`, made by FFmpeg with `moov` last: its
 /// samples in an `mdat` of their own before `moov`, in one chunk, as a GoPro's GPS (`gpmd`)
-/// would be; the samples are made up.
+/// would be; the samples are made up. Only for the tests with FFmpeg, which run on Unix.
+#[cfg(unix)]
 pub(crate) fn put_data_track(file: &Path, samples: &[&[u8]]) {
     put_meta_track(file, samples, b"gpmd");
 }
 
 /// `put_data_track` with a sample entry of type `entry`: `mebx` for a phone's timed metadata.
+#[cfg(unix)]
 pub(crate) fn put_meta_track(file: &Path, samples: &[&[u8]], entry: &[u8; 4]) {
     let b = std::fs::read(file).unwrap();
     let (at, moov) = moov_of(&mut std::io::Cursor::new(&b)).unwrap().unwrap();
@@ -289,6 +292,7 @@ pub(crate) fn put_meta_track(file: &Path, samples: &[&[u8]], entry: &[u8; 4]) {
 }
 
 /// The samples of the data tracks of the MP4 or MOV `file`, chunk by chunk, track by track.
+#[cfg(unix)]
 pub(crate) fn data_of(file: &Path) -> Vec<Vec<Vec<u8>>> {
     let b = std::fs::read(file).unwrap();
     data_ids(&b).into_iter().map(|id| samples_of(&b, id).unwrap()).collect()
