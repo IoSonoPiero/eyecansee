@@ -41,7 +41,7 @@ If you close the window while some cards are ticked but not downloaded, from any
 
 After an update, the window comes back by itself when the new version of EyeCanSee brings a new add-on, or a newer version of an add-on you downloaded and use. It shows only those and says why it opened. Its button is **Update** instead of **Download** when it offers only newer versions. **Skip** does not ask again for that version. When you tick the PDF engine and it is new, the **Default app** page follows, as at the first start. It also comes back once for **One thing I ask**, if you have not seen it yet. If you start EyeCanSee by opening a photo, the window waits: it appears the first time you go back to the grid, never over the photo.
 
-The same list is always in **Tools > Options… > Add-ons**, with **Download** or **Update** on each add-on (see [Options](options.md)). Each one shows its version next to its name: **Video engine 1.1**, **FFmpeg 9.1**, **CAD engine 1.1**, **PDF engine 1.0**, and on Windows **Additional formats 1.0**.
+The same list is always in **Tools > Options… > Add-ons**, with **Download** or **Update** on each add-on (see [Options](options.md)). Each one shows its version next to its name: **Video engine 1.1**, **FFmpeg 9.1**, **CAD engine 2.0**, **PDF engine 1.0**, and on Windows **Additional formats 1.0**.
 
 ## Where they go
 

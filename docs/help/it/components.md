@@ -41,7 +41,7 @@ Se chiudi la finestra mentre alcune schede sono spuntate ma non scaricate, da qu
 
 Dopo un aggiornamento la finestra torna da sola quando la versione nuova di EyeCanSee porta un componente nuovo, o una versione più nuova di un componente che hai scaricato e usi. Mostra solo quelli e dice perché si è aperta. Il suo pulsante è **Aggiorna** invece di **Scarica** quando propone solo versioni più nuove. **Salta** non lo chiede più per quella versione. Quando spunti il motore PDF ed è nuovo, segue la pagina **App predefinita**, come al primo avvio. Torna anche una volta per **Una sola richiesta**, se non l'hai ancora vista. Se avvii EyeCanSee aprendo una foto, la finestra aspetta: compare la prima volta che torni alla griglia, mai sopra la foto.
 
-La stessa lista è sempre in **Strumenti > Opzioni… > Componenti aggiuntivi**, con **Scarica** o **Aggiorna** su ogni componente (vedi [Opzioni](options.md)). Ognuno mostra la sua versione accanto al nome: **Motore video 1.1**, **FFmpeg 9.1**, **Motore CAD 1.1**, **Motore PDF 1.0** e, su Windows, **Formati aggiuntivi 1.0**.
+La stessa lista è sempre in **Strumenti > Opzioni… > Componenti aggiuntivi**, con **Scarica** o **Aggiorna** su ogni componente (vedi [Opzioni](options.md)). Ognuno mostra la sua versione accanto al nome: **Motore video 1.1**, **FFmpeg 9.1**, **Motore CAD 2.0**, **Motore PDF 1.0** e, su Windows, **Formati aggiuntivi 1.0**.
 
 ## Dove vanno
 
