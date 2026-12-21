@@ -62,6 +62,8 @@ Il volume e l'audio spento restano per i video successivi e alla prossima apertu
 | Doppio clic | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 | F11 | Schermo intero: solo il video, con la sua barra sopra l'immagine finché si muove il mouse |
 
+Su un video che non si può riprodurre (il motore video non ancora scaricato, un file rovinato) **Spazio** passa al file successivo, come su una foto, e la rotellina, quando nelle [Opzioni](options.md) mostra l'immagine successiva, cambia file.
+
 **F2** rinomina il video e **Canc** lo elimina, come per le foto. Il pulsante **Tasti** nella barra di stato elenca i tasti del lettore; i tasti dei file (copia, rinomina, elimina…) sono in [Scorciatoie da tastiera](keyboard.md).
 
 ## File audio

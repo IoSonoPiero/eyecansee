@@ -27,7 +27,7 @@ Double-click a PDF, or select it and press **Enter**. It opens with its pages as
 | Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee when **The window's ✕ goes back to the grid** is off in the [Options](options.md) |
 | Double click outside the text | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 
-On a PDF the mouse wheel always scrolls the pages, also when the [Options](options.md) set it to show the next image; **Ctrl** and the wheel zoom.
+On a PDF the mouse wheel always scrolls the pages, also when the [Options](options.md) set it to show the next image; **Ctrl** and the wheel zoom. Without the PDF engine, where the viewer offers to download it, the wheel set so changes file.
 
 The scroll bar at the right shows where you are in the document; drag it to go further quickly. When the pages are zoomed wider than the window, a second bar at the bottom moves them sideways.
 

@@ -243,6 +243,7 @@ impl App {
             return;
         }
         if let Some(e) = self.video.as_ref().and_then(|v| self.video_failure(v)) {
+            self.card_wheel(ui);
             match crate::component::VIDEO {
                 Some(c) if !engine => self.component_ui(ui, c),
                 // The message is in the bar (`viewer_error`): here only its start.
@@ -367,6 +368,13 @@ impl App {
             Ok(p) => p.error().is_some(),
             Err(e) => !v.no_engine && !e.is_empty(),
         })
+    }
+
+    /// The viewer shows the video open by a card in its place, not playing (`video_view`): no
+    /// engine, or it cannot be played (#446). Not a Motion Photo's video.
+    pub(crate) fn video_card_shown(&self) -> bool {
+        let viewed = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.as_str());
+        self.video.as_ref().is_some_and(|v| Some(v.path.as_str()) == viewed && decode::is_played(&v.path) && self.video_failure(v).is_some())
     }
 
     /// The path of the video open, if the slideshow passes over it as over a file that cannot be

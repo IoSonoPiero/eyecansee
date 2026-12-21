@@ -1,0 +1,112 @@
+//! The wheel and Space over a file the viewer does not show (#446): a damaged file, a PDF or a
+//! video whose engine is offered in its place. With the wheel set to change image it changes file
+//! as over a picture, and Space on a video without its engine goes to the next file; the card that
+//! offers the engine stays shown until then. Tried on the app without a screen, each test in a
+//! folder of its own (`own_folder`).
+
+use eframe::egui::{self, Key, Modifiers};
+
+use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
+
+/// A folder of this run with `a.png`, `name` (written with `bytes`) and `c.png`, the viewer open
+/// on `name` with the wheel set as `wheel_zoom`.
+fn among_pictures(dir: &str, name: &str, bytes: &[u8], wheel_zoom: bool) -> Harness {
+    let dir = folder(dir, &["a.png", "c.png"]);
+    std::fs::write(dir.join(name), bytes).unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 3, "the three files listed");
+    h.app.settings.wheel_zoom = wheel_zoom;
+    h.app.i18n = crate::i18n::I18n::new("en");
+    h.keep_painted = true;
+    h.app.activate(1);
+    h
+}
+
+/// One notch of the mouse wheel over the middle of the viewer: down (`-1`) is the next file,
+/// up (`1`) the previous one, when the wheel changes image.
+fn wheel(h: &mut Harness, y: f32) {
+    let over = egui::Event::PointerMoved(egui::pos2(640.0, 400.0));
+    h.frame(vec![over.clone()]);
+    let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE };
+    h.frame(vec![over, wheel]);
+}
+
+/// A text starting so was painted in the last frame.
+fn painted(h: &Harness, start: &str) -> bool {
+    h.painted.iter().any(|(t, _)| t.starts_with(start))
+}
+
+/// The wheel, set to change image, over the card shown in place of file 1: down to the next
+/// file, and from file 1 again, up to the previous one. `card` is the start of the card's text,
+/// still shown after a notch of the wheel set to zoom (which stays on the file).
+fn the_wheel_passes(h: &mut Harness, card: &str) {
+    h.frame(Vec::new());
+    assert!(painted(h, card), "no card {card:?}: {:?}", h.painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
+    h.app.settings.wheel_zoom = true;
+    wheel(h, -1.0);
+    assert_eq!(h.app.viewing, Some(1), "the wheel set to zoom changed file");
+    assert!(painted(h, card), "the card gone after the wheel set to zoom");
+    h.app.settings.wheel_zoom = false;
+    wheel(h, -1.0);
+    h.until(|a| a.viewing == Some(2), "the wheel down to the next file");
+    h.app.activate(1);
+    h.frame(Vec::new());
+    wheel(h, 1.0);
+    h.until(|a| a.viewing == Some(0), "the wheel up to the previous file");
+}
+
+/// #446: a damaged picture shows the start of its error; the wheel set to change image passes it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_wheel_passes_a_damaged_file() {
+    if own_folder("viewer_card_tests::the_wheel_passes_a_damaged_file") {
+        return;
+    }
+    // Not a picture at all: made up, named as one.
+    let mut h = among_pictures("card-wheel-damaged", "b.png", b"not a picture, made up for the test", false);
+    h.until(|a| matches!(a.full.get(&1), Some(Err(_))), "the damaged file read");
+    let start = h.app.viewer_error().unwrap_or_default().chars().take(6).collect::<String>();
+    the_wheel_passes(&mut h, &start);
+}
+
+/// #446: a PDF without the PDF engine shows the card that offers it; the wheel set to change image
+/// passes it, and the card stays while the PDF is shown.
+#[cfg(feature = "pdf")]
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_wheel_passes_a_pdf_without_its_engine() {
+    if own_folder("viewer_card_tests::the_wheel_passes_a_pdf_without_its_engine") {
+        return;
+    }
+    if crate::component::PDF.is_none() {
+        return;
+    }
+    let mut h = among_pictures("card-wheel-pdf", "b.pdf", &crate::pdf::fake::file(1, None), false);
+    h.until(|a| matches!(a.full.get(&1), Some(Err(e)) if crate::pdf::is_missing(e)), "the viewer: the engine missing");
+    the_wheel_passes(&mut h, "Viewing PDF documents needs the PDF engine");
+}
+
+/// #446: a video without the video engine shows the card that offers it: the wheel set to change
+/// image passes it, and so does Space, which on a video that plays plays and pauses it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_wheel_and_space_pass_a_video_without_its_engine() {
+    // Debug only: libmpv not loaded, as on a computer without it (`mpv_load::load`).
+    if own_folder_with("viewer_card_tests::the_wheel_and_space_pass_a_video_without_its_engine", &[("EYECANSEE_NO_MPV", std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    if crate::component::VIDEO.is_none() {
+        return;
+    }
+    // Never played: only its name says it is a video.
+    let mut h = among_pictures("card-wheel-video", "b.mp4", b"made up for the test", false);
+    h.until(|a| a.video.is_some(), "the video opened");
+    assert!(!h.app.engine(), "the video engine is there");
+    let card = h.app.i18n.t("video-component-title");
+    the_wheel_passes(&mut h, &card);
+    h.app.activate(1);
+    h.until(|a| a.video.is_some(), "the video opened again");
+    h.frame(Vec::new());
+    h.key(Key::Space);
+    h.until(|a| a.viewing == Some(2), "Space to the next file");
+}

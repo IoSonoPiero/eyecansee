@@ -35,7 +35,7 @@ The copy from the installer also adds **Open with EyeCanSee** to the menu of a r
 
 - **After the last image start again from the first** (off): going back from the first image shows the last one. Off: the viewer stops at the first and the last image.
 - **The window's ✕ goes back to the grid** (on): the ✕ at the top right works like Esc, one step at a time: first it closes the editor, then the viewer, then EyeCanSee. When off, the ✕ closes EyeCanSee even from the viewer and the editor, and so does **Esc** in the viewer (from version 0.78; in full screen the first Esc leaves full screen, and holding Esc down does not close EyeCanSee); with changes not saved it asks once whether to save them. Esc in the editor still closes the editor only, and **Enter** in the viewer always goes back to the grid.
-- **Mouse wheel in the viewer**: **Zooms in and out** (the default) or **Shows the next or previous image**. Holding Ctrl, the wheel always zooms.
+- **Mouse wheel in the viewer**: **Zooms in and out** (the default) or **Shows the next or previous image**. Holding Ctrl, the wheel always zooms. Set to show the next image, it also changes file on a file the viewer cannot show: a PDF or a video whose engine is not downloaded yet, or a damaged file.
 - **Double click in the viewer**: **Goes back to the grid** (the default) or **Goes to full screen**: then at full screen another double click goes back to the window, as Esc does. While measuring, the double click stays Measure's.
 - **Largest zoom in the viewer** (2000% by default): how far the wheel and **+** can enlarge an image. At 100% one pixel of the image takes one pixel of the screen (for an SVG drawing smaller than 2048 pixels, one of the 2048 pixels it is drawn at).
 
