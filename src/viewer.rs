@@ -480,7 +480,11 @@ impl App {
     /// In place of a picture not shown: a card of what it needs (an engine, the additional
     /// formats, Open anyway), the start of its error, or the wait while it is read.
     fn viewer_card(&mut self, ui: &mut egui::Ui, current: usize) {
-        self.card_wheel(ui);
+        // Not during the wait: a PDF with its engine or a 3D model still read would be passed
+        // before it is shown, where the wheel then is its own (pages, turning).
+        if self.full.contains_key(&current) {
+            self.card_wheel(ui);
+        }
         ui.centered_and_justified(|ui| match self.full.get(&current) {
             Some(Ok(_)) => {}
             Some(Err(_)) if self.files().get(current).is_some_and(|f| crate::occt::needs_engine(&f.path)) => self.cad_engine_card(ui),
@@ -618,8 +622,8 @@ struct ZoomFrame {
 }
 
 impl App {
-    /// The wheel over a card shown in place of a file (an engine to download, an error, the wait
-    /// while it is read): set to change image, it changes file as over a picture (#446); set to
+    /// The wheel over a card shown in place of a file (an engine to download, an error; not the
+    /// wait while it is read): set to change image, it changes file as over a picture (#446); set to
     /// zoom, it does nothing there. Also over the card's buttons, so not `wheel_input`'s
     /// `hovered`, which they take; not under a window over the viewer.
     pub(crate) fn card_wheel(&mut self, ui: &egui::Ui) {

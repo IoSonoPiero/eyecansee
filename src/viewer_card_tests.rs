@@ -90,8 +90,11 @@ fn the_wheel_passes_a_pdf_without_its_engine() {
 /// image passes it, and so does Space, which on a video that plays plays and pauses it.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+// Only in debug builds: `EYECANSEE_NO_MPV` leaves libmpv out only there (`mpv_load::load`); in
+// release, on a computer with libmpv, the video would play.
+#[cfg(debug_assertions)]
 fn the_wheel_and_space_pass_a_video_without_its_engine() {
-    // Debug only: libmpv not loaded, as on a computer without it (`mpv_load::load`).
+    // libmpv not loaded, as on a computer without it.
     if own_folder_with("viewer_card_tests::the_wheel_and_space_pass_a_video_without_its_engine", &[("EYECANSEE_NO_MPV", std::ffi::OsStr::new("1"))]) {
         return;
     }
@@ -109,4 +112,63 @@ fn the_wheel_and_space_pass_a_video_without_its_engine() {
     h.frame(Vec::new());
     h.key(Key::Space);
     h.until(|a| a.viewing == Some(2), "Space to the next file");
+}
+
+/// #446, review: while a file is still read the wheel set to change image stays on it, as before:
+/// a PDF with its engine or a 3D model still read would be passed before it is shown, where the
+/// wheel then scrolls its pages or turns it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_wheel_waits_while_a_file_is_read() {
+    if own_folder("viewer_card_tests::the_wheel_waits_while_a_file_is_read") {
+        return;
+    }
+    // Not a picture at all: made up, named as one; only its place in the folder counts.
+    let mut h = among_pictures("card-wheel-loading", "b.png", b"not a picture, made up for the test", false);
+    h.until(|a| a.full.contains_key(&1), "the file read");
+    // As while it is read: not in memory yet, its reading asked for (`pending`), so not asked again.
+    h.app.pending.insert(1);
+    h.app.full.remove(&1);
+    h.frame(Vec::new());
+    let loading = h.app.i18n.t("loading-file");
+    assert!(painted(&h, &loading), "no wait shown: {:?}", h.painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
+    wheel(&mut h, -1.0);
+    for _ in 0..5 {
+        h.frame(Vec::new());
+    }
+    assert_eq!(h.app.viewing, Some(1), "the wheel passed a file still read");
+}
+
+/// #446, review: a button of a card reached with Tab keeps Space, as a button of the viewer's bars
+/// does (#311): Space presses it only, and does not go to the next file as well (`viewer_keys`
+/// reads no key while a control has the keyboard). Tried on the card of a picture too large for
+/// the memory, whose Open anyway downloads nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn space_on_a_card_button_presses_it_only() {
+    if own_folder("viewer_card_tests::space_on_a_card_button_presses_it_only") {
+        return;
+    }
+    // Not a picture at all: made up, named as one; shown as too large (a made-up 64 GB).
+    let mut h = among_pictures("card-space-button", "b.png", b"not a picture, made up for the test", false);
+    h.until(|a| a.full.contains_key(&1), "the file read");
+    h.app.full.insert(1, Err(crate::view_memory::error(64 << 30)));
+    h.frame(Vec::new());
+    let open = h.app.i18n.t("view-open-anyway");
+    let button = h.painted.iter().find(|(t, _)| *t == open).map(|(_, r)| *r).expect("no Open anyway on the card");
+    let on_button = |h: &Harness| h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).is_some_and(|r| r.rect.contains_rect(button));
+    for _ in 0..60 {
+        if on_button(&h) {
+            break;
+        }
+        h.key(Key::Tab);
+        h.frame(Vec::new());
+    }
+    assert!(on_button(&h), "Tab never reached Open anyway");
+    h.key(Key::Space);
+    for _ in 0..5 {
+        h.frame(Vec::new());
+    }
+    assert_eq!(h.app.viewing, Some(1), "Space on the card's button went to the next file too");
+    assert!(crate::view_memory::anyway(&h.app.base, &h.app.files()[1].path, false), "Space did not press Open anyway");
 }
