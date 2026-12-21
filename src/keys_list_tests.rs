@@ -25,7 +25,7 @@ fn ctrl_p_only_with_printing() {
 }
 
 /// The viewer's screens (`App::keys_hint`), each with its lists in groups (`viewer_lists`).
-const SCREENS: [&str; 11] = ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-cad-layouts", "hint-measure-3d"];
+const SCREENS: [&str; 13] = ["hint-image", "hint-pano", "hint-video", "hint-video-card", "hint-audio", "hint-audio-card", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-cad-layouts", "hint-measure-3d"];
 
 /// The text of all the lists of the viewer's screen `screen`, one after the other, as `hint-*`
 /// texts are written (the double click as `x`).
@@ -195,20 +195,51 @@ fn measure_keys_of_a_drawing_without_layouts() {
 /// frames and the saves of a video, which do nothing there.
 #[test]
 fn keys_of_a_sound_file() {
-    assert_eq!(super::file_keys("music/song.mp3", false, false, false), "hint-audio");
-    assert_eq!(super::file_keys("music/song.flac", false, false, false), "hint-audio");
-    assert_eq!(super::file_keys("clips/trip.mp4", false, false, false), "hint-video");
-    assert_eq!(super::file_keys("photos/a.jpg", false, false, false), "hint-image");
-    assert_eq!(super::file_keys("photos/a.jpg", false, true, false), "hint-pano");
-    assert_eq!(super::file_keys("plans/a.dxf", true, false, false), "hint-cad-layouts");
+    assert_eq!(super::file_keys("music/song.mp3", false, false, false, false), "hint-audio");
+    assert_eq!(super::file_keys("music/song.flac", false, false, false, false), "hint-audio");
+    assert_eq!(super::file_keys("clips/trip.mp4", false, false, false, false), "hint-video");
+    assert_eq!(super::file_keys("photos/a.jpg", false, false, false, false), "hint-image");
+    assert_eq!(super::file_keys("photos/a.jpg", false, true, false, false), "hint-pano");
+    assert_eq!(super::file_keys("plans/a.dxf", true, false, false, false), "hint-cad-layouts");
+}
+
+/// #446: a video or a sound with a card in its place (no engine, or it cannot be played), where
+/// Space goes to the next file: Space among the keys of the other files ("→, Space, Page Down:
+/// next", the drawing's), and the first row of the playback, the one left out there
+/// (`list_rows`), is Space's, in both languages. The rest as on a video or a sound that plays.
+#[test]
+fn keys_of_a_video_shown_by_a_card() {
+    assert_eq!(super::file_keys("clips/trip.mp4", false, false, false, true), "hint-video-card");
+    assert_eq!(super::file_keys("music/song.mp3", false, false, false, true), "hint-audio-card");
+    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, true, false), "hint-video");
+    for (card, plays) in [("hint-video-card", "hint-video"), ("hint-audio-card", "hint-audio")] {
+        let swapped: Vec<&str> = super::viewer_lists(plays).iter().map(|id| if *id == "hint-media-files" { "hint-cad-files" } else { id }).collect();
+        assert_eq!(super::viewer_lists(card), swapped, "{card}");
+    }
+    for (lang, space) in [("en", "Space"), ("it", "Spazio")] {
+        let i18n = crate::i18n::I18n::new(lang);
+        for id in ["hint-video-play", "hint-audio-play"] {
+            let text = i18n.t(id);
+            let first = super::key_rows(&text)[0].0;
+            assert_eq!(first.split(", ").next(), Some(space), "{lang} {id}: the first row not Space's");
+            assert_eq!(super::key_rows(&text).iter().filter(|(k, _)| k.contains(space)).count(), 1, "{lang} {id}: Space in more rows");
+        }
+        let files = i18n.t("hint-cad-files");
+        let other = i18n.t("hint-media-files");
+        let rows = super::key_rows(&files);
+        assert!(rows[0].0.split(", ").any(|k| k == space), "{lang}: no Space to the next file");
+        let without: Vec<(String, &str)> = rows.iter().map(|(k, w)| (k.split(", ").filter(|k| *k != space).collect::<Vec<_>>().join(", "), *w)).collect();
+        let media: Vec<(String, &str)> = super::key_rows(&other).iter().map(|(k, w)| (k.to_string(), *w)).collect();
+        assert_eq!(without, media, "{lang}: the drawing's other files are not the video's with Space");
+    }
 }
 
 /// A motion photo playing its video lists the keys of a video, which are those it takes then
 /// (#331); before and after, those of a picture.
 #[test]
 fn keys_of_a_motion_photo_playing() {
-    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, true), "hint-video");
-    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, false), "hint-image");
+    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, true, false), "hint-video");
+    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, false, false), "hint-image");
 }
 
 /// Every list of keys (the slideshow's too) is in both languages, with as many rows in each

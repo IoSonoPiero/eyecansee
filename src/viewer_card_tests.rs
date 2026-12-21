@@ -114,6 +114,35 @@ fn the_wheel_and_space_pass_a_video_without_its_engine() {
     h.until(|a| a.viewing == Some(2), "Space to the next file");
 }
 
+/// #446, the Keys button over a video without the video engine: Space is listed as it works
+/// there, among the keys to the other files ("→, Space, Page Down: next", as on a drawing), and
+/// not as pause and play, in both languages.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+// Only in debug builds, as `the_wheel_and_space_pass_a_video_without_its_engine`.
+#[cfg(debug_assertions)]
+fn keys_of_a_video_without_its_engine() {
+    if own_folder_with("viewer_card_tests::keys_of_a_video_without_its_engine", &[("EYECANSEE_NO_MPV", std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    if crate::component::VIDEO.is_none() {
+        return;
+    }
+    // Never played: only its name says it is a video.
+    let mut h = among_pictures("card-keys-video", "b.mp4", b"made up for the test", false);
+    h.until(|a| a.video.is_some(), "the video opened");
+    h.frame(Vec::new());
+    assert!(h.app.video_card_shown(), "no card in place of the video");
+    for (lang, space, next, pause) in [("en", "Space", "next", "pause and play"), ("it", "Spazio", "successivo", "pausa e riprendi")] {
+        h.app.i18n = crate::i18n::I18n::new(lang);
+        let screen = h.app.keys_hint(1).unwrap();
+        let rows = h.app.keys_rows(crate::keys_list::viewer_lists(screen));
+        let spaces: Vec<&(String, String)> = rows.iter().filter(|(k, _)| k.contains(space)).collect();
+        assert!(spaces.iter().all(|(_, w)| w != pause), "{lang}: Space listed as pause and play: {rows:?}");
+        assert!(spaces.iter().any(|(k, w)| k.split(", ").any(|k| k == space) && w == next), "{lang}: Space to the next file not listed: {rows:?}");
+    }
+}
+
 /// #446, review: while a file is still read the wheel set to change image stays on it, as before:
 /// a PDF with its engine or a 3D model still read would be passed before it is shown, where the
 /// wheel then scrolls its pages or turns it.

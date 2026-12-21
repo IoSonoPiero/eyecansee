@@ -141,7 +141,10 @@ impl App {
         #[cfg(not(feature = "pdf"))]
         let (strip, layered) = (false, false);
         let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        // A video or a sound with a card in its place (#446): Space goes to the next file, listed
+        // among the other files (`file_keys`); not the first row of its playback, Space's.
+        let space = usize::from(matches!(id, "hint-video-play" | "hint-audio-play") && self.video_card_shown());
+        key_rows(&text).into_iter().skip(space).filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 
     /// Whether the viewer shows something a double click reaches: a video, a motion photo playing,
@@ -162,20 +165,22 @@ impl App {
             return Some("hint-model");
         }
         let path = &self.files().get(current)?.path;
-        Some(file_keys(path, self.cad_has_sheets(current), self.sphere_shown(), self.playing_motion()))
+        Some(file_keys(path, self.cad_has_sheets(current), self.sphere_shown(), self.playing_motion(), self.video_card_shown()))
     }
 }
 
 /// The Fluent id of the keys of the file at `path` in the viewer (not a model, not measuring):
 /// `sheets`, a drawing with layouts; `sphere`, a 360° panorama seen from inside (#188); `motion`,
-/// a motion photo playing its video, which has the keys of a video (`viewer_keys`, #331).
-fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static str {
+/// a motion photo playing its video, which has the keys of a video (`viewer_keys`, #331); `card`,
+/// a video or a sound with a card in its place (no engine, or it cannot be played), where Space
+/// goes to the next file (#446).
+fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool, card: bool) -> &'static str {
     match () {
         _ if motion => "hint-video",
         _ if crate::cad::is_cad(path) => if sheets { "hint-cad-layouts" } else { "hint-cad" },
         // No turns, no frames and no saves on a sound (#331).
-        _ if crate::decode::is_audio(path) => "hint-audio",
-        _ if crate::decode::is_played(path) => "hint-video",
+        _ if crate::decode::is_audio(path) => if card { "hint-audio-card" } else { "hint-audio" },
+        _ if crate::decode::is_played(path) => if card { "hint-video-card" } else { "hint-video" },
         // Its pages, no turns, edits or saves yet (#396).
         _ if crate::decode::is_pdf(path) => "hint-pdf",
         _ if sphere => "hint-pano",
@@ -193,7 +198,12 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
         "hint-image" => &["hint-image-files", "hint-image-zoom", "hint-image-edit", "hint-image-view"],
         "hint-pano" => &["hint-pano-files", "hint-pano-zoom", "hint-pano-edit", "hint-pano-view"],
         "hint-video" => &["hint-video-play", "hint-video-volume", "hint-video-turn", "hint-media-files", "hint-viewer-leave"],
+        // With a card in place of the video or the sound (#446): Space to the next file, as on a
+        // drawing, the keys of the other files with Space; the row of Space left out of the
+        // playback (`list_rows`).
+        "hint-video-card" => &["hint-video-play", "hint-video-volume", "hint-video-turn", "hint-cad-files", "hint-viewer-leave"],
         "hint-audio" => &["hint-audio-play", "hint-audio-volume", "hint-media-files", "hint-viewer-leave"],
+        "hint-audio-card" => &["hint-audio-play", "hint-audio-volume", "hint-cad-files", "hint-viewer-leave"],
         "hint-pdf" => &["hint-pdf-pages", "hint-pdf-zoom", "hint-pdf-text", "hint-pdf-view", "hint-pdf-files"],
         "hint-model" => &["hint-model-turn", "hint-model-section", "hint-viewer-measure", "hint-model-files", "hint-viewer-leave"],
         "hint-cad" => &["hint-cad-zoom", "hint-cad-layers", "hint-viewer-measure", "hint-cad-files", "hint-viewer-leave"],
