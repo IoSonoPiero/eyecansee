@@ -46,7 +46,7 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
 use russh::{Channel, ChannelId};
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version};
+use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version};
 
 use crate::sftp::{Server, Target};
 
@@ -279,6 +279,11 @@ impl Sftp {
     }
 }
 
+/// A handle as the text it was made from (our handles are paths and "dir-<n>").
+fn text(handle: &SftpHandle) -> String {
+    String::from_utf8_lossy(handle.as_bytes()).into_owned()
+}
+
 impl russh_sftp::server::Handler for Sftp {
     type Error = StatusCode;
 
@@ -320,10 +325,11 @@ impl russh_sftp::server::Handler for Sftp {
         self.opened += 1;
         let handle = format!("dir-{}", self.opened);
         self.unread.insert(handle.clone(), real);
-        Ok(Handle { id, handle })
+        Ok(Handle { id, handle: handle.into() })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        let handle = text(&handle);
         let slow = self.unread.get(&handle).is_some_and(|real| real == "/slow");
         if slow {
             tokio::time::sleep(SLOW).await;
@@ -348,7 +354,7 @@ impl russh_sftp::server::Handler for Sftp {
         if flags.contains(OpenFlags::CREATE)
             && let Some(real) = self.world.make(&filename)
         {
-            return Ok(Handle { id, handle: real });
+            return Ok(Handle { id, handle: real.into() });
         }
         match self.world.at(&filename)? {
             _ if flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE) => Err(StatusCode::Failure),
@@ -356,13 +362,14 @@ impl russh_sftp::server::Handler for Sftp {
                 if flags.contains(OpenFlags::TRUNCATE) {
                     self.world.written.lock().unwrap().insert(real.clone(), Vec::new());
                 }
-                Ok(Handle { id, handle: real })
+                Ok(Handle { id, handle: real.into() })
             }
             _ => Err(StatusCode::Failure),
         }
     }
 
-    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
+        let handle = text(&handle);
         if handle.starts_with("/slow-") {
             tokio::time::sleep(SLOW).await;
         }
@@ -379,12 +386,12 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(ok(id))
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusCode> {
-        Ok(Attrs { id, attrs: self.world.attrs(&handle)? })
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusCode> {
+        Ok(Attrs { id, attrs: self.world.attrs(&text(&handle))? })
     }
 
-    async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, StatusCode> {
-        let (real, Item::File(_, content)) = self.world.at(&handle)? else { return Err(StatusCode::Failure) };
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, StatusCode> {
+        let (real, Item::File(_, content)) = self.world.at(&text(&handle))? else { return Err(StatusCode::Failure) };
         if self.world.drop_now(&real) {
             self.hang_up().await;
         }
@@ -400,7 +407,7 @@ impl russh_sftp::server::Handler for Sftp {
         if data.is_empty() { Err(StatusCode::Eof) } else { Ok(Data { id, data: data.to_vec() }) }
     }
 
-    async fn close(&mut self, id: u32, _handle: String) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, StatusCode> {
         Ok(ok(id))
     }
 

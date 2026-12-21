@@ -78,7 +78,9 @@ skrifa = "0.44.0"
 # exchanges and ML-DSA keys.
 russh = { version = "0.66.0", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-config = "0.65.3"
-russh-sftp = "3.0.1"
+# Without the `raw-string` feature names stay `String`, a name that is not UTF-8 read with
+# U+FFFD in its place, as in 3.0.
+russh-sftp = "4.0.0"
 # Saved servers: the key file chosen in the system window (XDG portal on Linux, on zbus already built
 # for accessibility; the common dialog on Windows).
 rfd = "0.18.0"
