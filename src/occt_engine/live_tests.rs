@@ -59,6 +59,8 @@ fn occt_engine_low_cap_live() {
         let read = read_capped(Path::new(&engine), Path::new(&model), kind, Use::Viewer, wait, mb << 20).map(|raw| raw.tris.len());
         println!("{mb} MB: {read:?} after {:.1?}", t.elapsed());
         assert_ne!(read, Err(timeout(wait)), "{mb} MB: waited until its time");
+        // There the engine ends at the first allocation that fails, whatever Open CASCADE would do.
+        assert!(!cfg!(windows) || read.is_ok() || read == Err(memory()), "{mb} MB: {read:?}");
         assert!(t.elapsed() < Duration::from_secs(20), "{mb} MB: {:?}", t.elapsed());
     }
 }

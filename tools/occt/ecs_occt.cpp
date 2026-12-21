@@ -4,6 +4,13 @@
 // built by tools/build-occt-linux.sh and tools/build-occt-windows.ps1 and downloaded when needed
 // (src/component.rs). Up to 8.0.2-1 this was a library loaded inside EyeCanSee (#175).
 
+#ifdef _WIN32
+// Before OCCT's headers, which include it without the conversions from UTF-16 (NONLS).
+#define NOMINMAX
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
+
 #include <BinTools.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -183,29 +190,45 @@ class EcsThreads : public OSD_ThreadPool {
         // Every thread of the pool woken with a job that does nothing. False when one of them
         // does not exist: then it must never be waited for.
         bool all() {
-            Nothing job;
+            // Not on the stack: without the wait below, a thread that starts late runs it after
+            // this function has returned.
+            static Nothing job;
+            const int before = threads();
             // Each thread not yet started is created here, this one runs the job last.
             run(job);
-            if (threads() < NbThreads()) return false;
+            const int now = threads();
+            if (before >= 0 && now >= 0 && now - before < NbThreads() - 1) return false;
             wait();
             return true;
         }
     };
 
-    // The threads this process has: on Linux, its tasks. Elsewhere, or without /proc, not
-    // counted: a thread that did not start is then waited for as before (the time EyeCanSee
-    // gives the engine still ends it).
+    // The threads this process has, or -1 when the system does not say: a thread that did not
+    // start is then waited for (the time EyeCanSee gives the engine still ends it). Windows may
+    // have started some of its own before (to load the DLLs), so only the new ones count.
     static int threads() {
+        int n = -1;
 #ifdef __linux__
         if (DIR* tasks = opendir("/proc/self/task")) {
-            int n = 0;
+            n = 0;
             while (const dirent* t = readdir(tasks))
                 if (t->d_name[0] != '.') ++n;
             closedir(tasks);
-            return n;
         }
+#elif defined(_WIN32)
+        const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (all == INVALID_HANDLE_VALUE) return n;
+        THREADENTRY32 t = {};
+        t.dwSize = sizeof(t);
+        if (Thread32First(all, &t)) {
+            n = 0;
+            do {
+                if (t.th32OwnerProcessID == GetCurrentProcessId()) ++n;
+            } while (Thread32Next(all, &t));
+        }
+        CloseHandle(all);
 #endif
-        return INT32_MAX;
+        return n;
     }
 
 public:
