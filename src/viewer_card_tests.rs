@@ -138,3 +138,37 @@ fn the_wheel_waits_while_a_file_is_read() {
     }
     assert_eq!(h.app.viewing, Some(1), "the wheel passed a file still read");
 }
+
+/// #446, review: a button of a card reached with Tab keeps Space, as a button of the viewer's bars
+/// does (#311): Space presses it only, and does not go to the next file as well (`viewer_keys`
+/// reads no key while a control has the keyboard). Tried on the card of a picture too large for
+/// the memory, whose Open anyway downloads nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn space_on_a_card_button_presses_it_only() {
+    if own_folder("viewer_card_tests::space_on_a_card_button_presses_it_only") {
+        return;
+    }
+    // Not a picture at all: made up, named as one; shown as too large (a made-up 64 GB).
+    let mut h = among_pictures("card-space-button", "b.png", b"not a picture, made up for the test", false);
+    h.until(|a| a.full.contains_key(&1), "the file read");
+    h.app.full.insert(1, Err(crate::view_memory::error(64 << 30)));
+    h.frame(Vec::new());
+    let open = h.app.i18n.t("view-open-anyway");
+    let button = h.painted.iter().find(|(t, _)| *t == open).map(|(_, r)| *r).expect("no Open anyway on the card");
+    let on_button = |h: &Harness| h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).is_some_and(|r| r.rect.contains_rect(button));
+    for _ in 0..60 {
+        if on_button(&h) {
+            break;
+        }
+        h.key(Key::Tab);
+        h.frame(Vec::new());
+    }
+    assert!(on_button(&h), "Tab never reached Open anyway");
+    h.key(Key::Space);
+    for _ in 0..5 {
+        h.frame(Vec::new());
+    }
+    assert_eq!(h.app.viewing, Some(1), "Space on the card's button went to the next file too");
+    assert!(crate::view_memory::anyway(&h.app.base, &h.app.files()[1].path, false), "Space did not press Open anyway");
+}
