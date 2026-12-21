@@ -1,7 +1,8 @@
 ﻿; Windows installer, built by .github/workflows/release.yml with Inno Setup:
 ;   ISCC /DAppVersion=<version> /DPkg=<folder with eyecansee.exe and the licences> tools\eyecansee.iss
 ; Installs for the current user (no administrator) unless "all users" is chosen at the start.
-; Settings and thumbnails (%APPDATA%, %LOCALAPPDATA%) stay after uninstalling.
+; Settings and thumbnails (%APPDATA%, %LOCALAPPDATA%) stay after uninstalling; the profile of the
+; PDF engine's box goes (CurUninstallStepChanged).
 
 [Setup]
 ; Never change AppId: it is how Windows recognises an update of the same program.
@@ -1102,6 +1103,32 @@ begin
   SetPreviousData(PreviousDataKey, 'OwnFolder', Value);
 end;
 
+// REC (#396): on Windows the PDF engine starts in a box of its own, an AppContainer whose profile
+// Windows keeps for the user who opened a PDF (src/pdf_engine/appcontainer.rs, NAME): the folder
+// %LOCALAPPDATA%\Packages\eyecansee.pdfengine and a key under HKCU\Software\Classes\Local Settings\
+// Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings. DeleteAppContainerProfile (Windows
+// 8 and later) takes both away; the permission the box had on the engine's folder goes with that
+// folder ([UninstallDelete]). Loaded only when called (delayload): a Windows without it raises an
+// error, caught below.
+function DeleteAppContainerProfile(Name: String): Integer;
+  external 'DeleteAppContainerProfile@userenv.dll stdcall delayload uninstallonly';
+
+// The box's profile of the user who uninstalls, theirs as their HKCU is: installed for all users
+// and uninstalled by another account (an administrator's), that account's, and the profile of
+// whoever opened the PDFs stays; so do those of the other users of the computer. Not there (no PDF
+// opened) or not taken away: only logged, uninstalling goes on.
+procedure RemovePdfBox;
+var
+  Code: Integer;
+begin
+  try
+    Code := DeleteAppContainerProfile('EyeCanSee.PdfEngine');
+    Log('DeleteAppContainerProfile(EyeCanSee.PdfEngine): 0x' + Format('%.8x', [Code]));
+  except
+    Log('DeleteAppContainerProfile(EyeCanSee.PdfEngine) not called: ' + GetExceptionMessage);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
@@ -1110,5 +1137,8 @@ begin
     // The public desktop only when installed for all users: it needs the rights it had.
     if IsAdminInstallMode then
       RemoveOwnIcons(ExpandConstant('{commondesktop}'));
-  end;
+  end
+  // After the files: EyeCanSee and its PDF engine are closed by then.
+  else if CurUninstallStep = usPostUninstall then
+    RemovePdfBox;
 end;

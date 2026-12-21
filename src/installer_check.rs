@@ -102,3 +102,27 @@ fn s2_in1_rights_only_on_what_is_ours() {
     let pf = code_of("function UnderProgramFiles(Dir: String): Boolean;");
     assert!(pf.contains("{commonpf64}") && pf.contains("{commonpf32}"), "{pf}");
 }
+
+/// REC (#396; the chat, 21/12, on w80rec's proposal): the uninstaller takes away the profile of the
+/// PDF engine's box (an AppContainer: a folder in `%LOCALAPPDATA%\Packages` and a key in HKCU),
+/// with `DeleteAppContainerProfile` and the box's name in `src/pdf_engine/appcontainer.rs`, after
+/// the files; loaded only when called, its error caught and only logged, so that it never stops
+/// uninstalling. The zip and the Store have no uninstaller of ours.
+#[test]
+fn rec_the_pdf_engine_box_goes_with_the_program() {
+    let name = include_str!("pdf_engine/appcontainer.rs").split("pub(super) const NAME: &str = \"").nth(1).and_then(|s| s.split('"').next()).expect("no NAME in appcontainer.rs");
+    assert_eq!(name, "EyeCanSee.PdfEngine");
+    assert!(ISS.contains("function DeleteAppContainerProfile(Name: String): Integer;\n  external 'DeleteAppContainerProfile@userenv.dll stdcall delayload uninstallonly';"));
+    let remove = code_of("procedure RemovePdfBox;");
+    // The call inside try, the error only logged: each part after the one before.
+    let mut rest = remove;
+    for part in ["try", &format!("DeleteAppContainerProfile('{name}');"), "except", "Log(", "end;"] {
+        let at = rest.find(part).unwrap_or_else(|| panic!("{part} not where it belongs\n{remove}"));
+        rest = &rest[at + part.len()..];
+    }
+    assert!(!remove.contains("MsgBox") && !remove.contains("RaiseException") && !remove.contains("Abort"), "{remove}");
+    let step = code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);");
+    let post = step.find("else if CurUninstallStep = usPostUninstall then\n    RemovePdfBox;").unwrap_or_else(|| panic!("not after the files: {step}"));
+    assert_eq!(step.matches("RemovePdfBox").count(), 1, "{step}");
+    assert!(step.find("RemoveOwnIcons").is_some_and(|i| i < post), "{step}");
+}
