@@ -235,3 +235,20 @@ fn occt_engine_ends_with_eyecansee_live() {
     eyecansee.wait().unwrap();
     assert!(until(|| children(pid).is_empty()), "still there without EyeCanSee: {:?}", children(pid));
 }
+
+/// The real engine on a model that takes it longer than its time: stopped within it, the error says
+/// so, and no engine is left.
+#[test]
+#[ignore = "needs the CAD engine and a large model: EYECANSEE_OCCT, EYECANSEE_STEP_BIG"]
+fn occt_engine_stopped_live() {
+    let var = |v: &str| PathBuf::from(std::env::var_os(v).unwrap_or_else(|| panic!("{v}")));
+    let (engine, model, wait) = (var("EYECANSEE_OCCT"), var("EYECANSEE_STEP_BIG"), Duration::from_secs(4));
+    let kind = crate::occt::kind_of(&std::fs::read(&model).unwrap(), &model.to_string_lossy());
+    let t = Instant::now();
+    let e = read(&engine, &model, kind, Use::Thumbnail, wait);
+    println!("{:?} after {:.1?}", e.as_ref().map(|raw| raw.tris.len()), t.elapsed());
+    assert_eq!(e.err(), Some(timeout(wait)));
+    assert!(t.elapsed() < wait + Duration::from_secs(2), "{:?}", t.elapsed());
+    let left = children(std::process::id());
+    assert!(!left.iter().any(|p| p == PROGRAM), "{left:?}");
+}
