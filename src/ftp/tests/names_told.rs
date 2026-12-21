@@ -66,9 +66,12 @@ fn vsftpd_trash_list_a_refused_stops() {
     });
 }
 
-/// Cut and Paste to this computer, `paths` of the server; the local folder, the result, the
-/// originals left and kept, and the server.
-fn moved(greeting: &'static str, paths: &[&str], tag: &str) -> (std::path::PathBuf, Result<(), &'static str>, usize, usize, std::sync::Arc<fake::Seen>) {
+/// What `moved` gives back: the local folder, the result, the originals left and kept, the
+/// names left out (`Progress::refused`), and the server.
+type Moved = (std::path::PathBuf, Result<(), &'static str>, usize, usize, Vec<String>, std::sync::Arc<fake::Seen>);
+
+/// Cut and Paste to this computer, `paths` of the server (`Moved`).
+fn moved(greeting: &'static str, paths: &[&str], tag: &str) -> Moved {
     use crate::transfer::{Clip, Progress, run};
     let dir = std::env::temp_dir().join(format!("eyecansee-names-told-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -79,15 +82,16 @@ fn moved(greeting: &'static str, paths: &[&str], tag: &str) -> (std::path::PathB
     let p = Progress::default();
     let (_, r) = tokio::runtime::Runtime::new().unwrap().block_on(run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p));
     let (left, kept) = (p.left.lock().unwrap().len(), p.kept.load(std::sync::atomic::Ordering::Relaxed));
-    println!("move of {paths:?}: {r:?}; left {left}; kept {kept}; DELE: {:?}", seen.deles.lock().unwrap());
-    (dir, r.map_err(|e| e.0), left, kept, seen)
+    let refused = p.refused.lock().unwrap().clone();
+    println!("move of {paths:?}: {r:?}; left {left}; kept {kept}; refused {refused:?}; DELE: {:?}", seen.deles.lock().unwrap());
+    (dir, r.map_err(|e| e.0), left, kept, refused, seen)
 }
 
 /// Fault 1 at the end of a move: a hidden folder on vsftpd (`.album`, which LIST leaves out) is
 /// told by `LIST -a`, and goes once copied, as on `main`.
 #[test]
 fn vsftpd_hidden_folder_moved() {
-    let (dir, r, left, kept, seen) = moved(VSFTPD, &["vs-hidden/.album/"], "hidden");
+    let (dir, r, left, kept, _, seen) = moved(VSFTPD, &["vs-hidden/.album/"], "hidden");
     assert_eq!(r, Ok(()));
     assert_eq!(std::fs::read(dir.join(".album/c.jpg")).unwrap(), b"not a jpeg", "the copy");
     assert_eq!((left, kept), (0, 0), "an original said not moved");
@@ -108,7 +112,7 @@ fn space_before_a_name_beside_a_link() {
         assert!(precious_kept(&seen), "where the link leads was touched");
         assert!(!seen.deleted("sp/ x", "in.jpg") && seen.deles.lock().unwrap().is_empty());
     });
-    let (dir, _, _, _, seen) = moved(VSFTPD, &["sp/"], "space");
+    let (dir, _, _, _, _, seen) = moved(VSFTPD, &["sp/"], "space");
     assert!(precious_kept(&seen), "move: where the link leads was touched");
     assert!(!seen.deleted("sp/ x", "in.jpg") && seen.deles.lock().unwrap().is_empty(), "move: DELE sent");
     let _ = std::fs::remove_dir_all(&dir);
@@ -119,7 +123,9 @@ fn space_before_a_name_beside_a_link() {
 /// pyftpdlib and a Storage Box). Delete for good of `x/` takes the link alone; of `x /`, that
 /// folder with what it holds and not the link; of the folder holding both, the folder `x ` and the
 /// link only as a link; a move of it ends with the folder copied and gone. Where the link leads is
-/// never touched.
+/// never touched. On Windows, where a name cannot end with a space, the move leaves `x ` and what
+/// it holds on the server and names them at the end (audit 2.4, as a name with `:`): nothing
+/// goes, and `tsp` is made on the disk empty.
 #[test]
 fn space_after_a_name_beside_a_link() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -136,11 +142,18 @@ fn space_after_a_name_beside_a_link() {
         assert!(seen.deleted("tsp/x ", "in.jpg") && seen.deleted("tsp", "x") && seen.deleted("", "tsp"), "tsp/ still there");
         assert!(precious_kept(&seen));
     });
-    let (dir, r, left, kept, seen) = moved(VSFTPD, &["tsp/"], "tail-space");
+    let (dir, r, left, kept, refused, seen) = moved(VSFTPD, &["tsp/"], "tail-space");
     assert_eq!(r, Ok(()));
-    assert_eq!(std::fs::read(dir.join("tsp/x /in.jpg")).unwrap(), b"not a jpeg", "the copy");
-    assert_eq!((left, kept), (0, 0), "an original said not moved");
-    assert!(seen.deleted("tsp/x ", "in.jpg") && seen.deleted("tsp", "x "), "the original still there");
+    if cfg!(windows) {
+        assert_eq!(refused, ["tsp/x /", "tsp/x /in.jpg"], "the names Windows cannot hold");
+        assert!(seen.deles.lock().unwrap().is_empty(), "move: DELE sent");
+        let on_disk: Vec<_> = std::fs::read_dir(dir.join("tsp")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(on_disk.is_empty(), "tsp on the disk holds {on_disk:?}");
+    } else {
+        assert_eq!(std::fs::read(dir.join("tsp/x /in.jpg")).unwrap(), b"not a jpeg", "the copy");
+        assert_eq!((left, kept, refused.len()), (0, 0, 0), "an original said not moved");
+        assert!(seen.deleted("tsp/x ", "in.jpg") && seen.deleted("tsp", "x "), "the original still there");
+    }
     assert!(precious_kept(&seen), "move: where the link leads was touched");
     let _ = std::fs::remove_dir_all(&dir);
 }
