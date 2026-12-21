@@ -3,7 +3,7 @@
 //! registry. It can read what Windows lets every app read (its own DLLs, the fonts) and the engine's
 //! folder, which EyeCanSee lets it read and run; the PDFs it is given (protocol 2, `given.rs`). The
 //! engine's own fence (`pdf-engine/src/fence_windows.rs`: low integrity, its blocks) and its job
-//! (`job.rs`) stay behind, as second and third wall. Where the box cannot be made, the engine starts
+//! (`win_job`) stay behind, as second and third wall. Where the box cannot be made, the engine starts
 //! as in 0.79.0 (`container.rs`).
 //!
 //! The box needs its profile (without one `CreateProcessW` fails, seen in winvm): made at the first

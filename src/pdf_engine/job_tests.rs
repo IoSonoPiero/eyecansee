@@ -1,4 +1,4 @@
-//! The job of the PDF engine on Windows (`job.rs`), with this test program in the engine's place:
+//! The job of the PDF engine on Windows (`win_job`), with this test program in the engine's place:
 //! started again on the one test `apart`, which waits for a line before it does its part.
 
 use std::io::{BufRead, BufReader, Write};
@@ -18,8 +18,8 @@ use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, IsWindowVisible};
 use windows_sys::core::BOOL;
 
-use super::job::{self, Job, SCREEN};
-use super::{Engine, IDLE, WAIT};
+use super::{Engine, IDLE, WAIT, job};
+use crate::win_job::{Job, SCREEN, hold};
 
 /// Which part `apart` does; without it, nothing.
 const PART: &str = "EYECANSEE_TEST_JOB_PART";
@@ -80,7 +80,7 @@ fn apart() {
         // In EyeCanSee's place: starts the one below, holds it, and is ended from outside.
         "eyecansee" => {
             let mut long = again("long");
-            let job = job::hold(&long);
+            let job = hold("pdf engine", &long);
             assert!(job.is_some());
             println!("started {}", long.id());
             long.wait().unwrap();
@@ -89,7 +89,7 @@ fn apart() {
         "shut in" => {
             wait();
             let mut long = again("long");
-            let job = job::hold(&long);
+            let job = hold("pdf engine", &long);
             println!("held {}", job.as_ref().map_or("in none", |j| if in_a_job(long.as_raw_handle(), j.handle.as_raw_handle()) { "in its own" } else { "in another" }));
             long.kill().unwrap();
             long.wait().unwrap();
@@ -127,7 +127,7 @@ fn the_engine_starts_no_other_program() {
     let mut out = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
     let mut number = |word: &str| out.by_ref().find_map(|l| l.split_once(&format!("{word} "))?.1.parse::<u32>().ok()).unwrap_or_else(|| panic!("no {word:?}"));
     assert_eq!(number("before"), 0, "no program started without the job either");
-    let job = job::hold(&child).expect("a job");
+    let job = hold("pdf engine", &child).expect("a job");
     eprintln!("these tests in a job: {nested}; limits on the screen: {:#x}", job.screen);
     assert!(in_a_job(child.as_raw_handle(), job.handle.as_raw_handle()));
     assert!(job.screen == SCREEN || (nested && job.screen == JOB_OBJECT_UILIMIT_NONE), "{:#x}", job.screen);
@@ -255,7 +255,7 @@ fn started_with(flags: u32, in_job: bool, pdf: &std::path::Path) -> (String, Str
     let program = std::env::var_os("EYECANSEE_PDF_ENGINE").expect("EYECANSEE_PDF_ENGINE");
     let mut engine = Command::new(program).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(flags).spawn().unwrap();
     // Kept until the engine has ended: closing its job ends it (KILL_ON_JOB_CLOSE).
-    let job = in_job.then(|| job::hold(&engine));
+    let job = in_job.then(|| hold("pdf engine", &engine));
     let mut seen = std::collections::BTreeSet::new();
     let end = std::time::Instant::now() + Duration::from_secs(1);
     while std::time::Instant::now() < end {

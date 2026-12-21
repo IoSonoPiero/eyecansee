@@ -324,7 +324,7 @@ fn an_engine_without_protection_is_started_once() {
 }
 
 /// On Windows `Engine::start` puts the engine in a job of one process before it asks it anything
-/// (`job.rs`): the engine it started cannot start another program (P.3, audit 15/12). On Linux
+/// (`win_job`): the engine it started cannot start another program (P.3, audit 15/12). On Linux
 /// EyeCanSee adds nothing: the engine shuts itself in (its fence, tested in `pdf-engine/`).
 #[test]
 fn the_engine_is_shut_in_before_it_is_asked() {

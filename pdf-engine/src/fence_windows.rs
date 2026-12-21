@@ -12,7 +12,7 @@
 //! permissions (FAT32 and exFAT: most USB sticks and cards) have no levels: files there can be
 //! written; a shared folder is on another computer, which decides by itself. win32k stays open:
 //! PDFium takes the system's fonts through GDI. Started by EyeCanSee, the engine is also in a job
-//! object (`src/pdf_engine/job.rs` there): one process only.
+//! object (`src/win_job.rs` there): one process only.
 
 use std::io::Error;
 

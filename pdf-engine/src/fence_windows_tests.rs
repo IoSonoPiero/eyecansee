@@ -219,7 +219,7 @@ fn whole(folder: &Path) {
         assert_eq!(policy_of_this(policy).map(|b| b & bits), Some(bits), "block {policy}");
     }
     // Not promised by Windows' documentation for a process already running: seen here, and read from
-    // outside by EyeCanSee when it counts (`job.rs`). Said to be on, it must hold.
+    // outside by EyeCanSee when it counts (`win_job`). Said to be on, it must hold.
     let (block, program) = (policy_of_this(ProcessChildProcessPolicy), a_program());
     println!("other programs: block {block:?}, one started here: error {program}");
     assert!(block.is_none_or(|b| b & 1 == 0) || program != ERROR_SUCCESS, "said to be blocked, a program started");
