@@ -29,6 +29,56 @@ fn a_font_without_the_letters_is_changed_for_one_of_windows() {
     }
 }
 
+/// `GetFaceName` as PDFium 8206's (`DefaultGetFaceName`): the name `font` points to, none for null.
+/// Its length counts the zero; it is written only when all of it fits.
+unsafe extern "C" fn as_pdfium(_: *mut FPDF_SYSFONTINFO, font: *mut c_void, buffer: *mut c_char, room: c_ulong) -> c_ulong {
+    if font.is_null() {
+        return 0;
+    }
+    // SAFETY: the tests give a name ended by a zero, and a buffer of `room` bytes.
+    unsafe {
+        let name = CStr::from_ptr(font.cast()).to_bytes_with_nul();
+        if name.len() <= room as usize {
+            buffer.copy_from_nonoverlapping(name.as_ptr().cast(), name.len());
+        }
+        name.len() as c_ulong
+    }
+}
+
+/// One that ends its names with no zero, and does not count one.
+unsafe extern "C" fn without_zero(_: *mut FPDF_SYSFONTINFO, _: *mut c_void, buffer: *mut c_char, _: c_ulong) -> c_ulong {
+    // SAFETY: the test gives a buffer long enough.
+    unsafe { buffer.copy_from_nonoverlapping(c"Verdana".as_ptr(), 7) };
+    7
+}
+
+/// The zero at the end of a font's name is not a letter of it: PDFium asks for the room first, then
+/// gives a buffer of that room.
+#[test]
+fn a_font_s_name_is_as_long_as_its_letters() {
+    let verdana = c"Verdana".as_ptr().cast_mut().cast::<c_void>();
+    let mut buffer = [b'#'; 12];
+    let mut name = |theirs: FaceName, font, room: c_ulong| {
+        buffer.fill(b'#');
+        let to = if room == 0 { std::ptr::null_mut() } else { buffer.as_mut_ptr().cast() };
+        // SAFETY: a name or null, a buffer of at least `room` bytes or null for none.
+        (unsafe { name_into(theirs, std::ptr::null_mut(), font, to, room) }, buffer)
+    };
+    let room = name(as_pdfium, verdana, 0).0;
+    assert_eq!(room, 8);
+    // Of the room asked for, all of it written and nothing past it; the same with more.
+    assert_eq!(name(as_pdfium, verdana, room), (7, *b"Verdana\0####"));
+    assert_eq!(name(as_pdfium, verdana, 12), (7, *b"Verdana\0####"));
+    // One byte short: nothing written, the whole room said again.
+    assert_eq!(name(as_pdfium, verdana, 7), (8, [b'#'; 12]));
+    // No name: 0 stays 0; an empty one is no letters.
+    assert_eq!(name(as_pdfium, std::ptr::null_mut(), 0).0, 0);
+    assert_eq!(name(as_pdfium, std::ptr::null_mut(), 12).0, 0);
+    assert_eq!(name(as_pdfium, c"".as_ptr().cast_mut().cast(), 12).0, 0);
+    // Without a zero no letter is lost.
+    assert_eq!(name(without_zero, verdana, 12), (7, *b"Verdana#####"));
+}
+
 /// A page with `letters` and nothing else, in the font `name`, not in the file, of Adobe's
 /// characters `ordering` for the PDF's `encoding` (UCS2).
 fn cjk_pdf(name: &str, ordering: &str, encoding: &str, letters: &str) -> Vec<u8> {
