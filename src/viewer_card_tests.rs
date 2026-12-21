@@ -90,8 +90,11 @@ fn the_wheel_passes_a_pdf_without_its_engine() {
 /// image passes it, and so does Space, which on a video that plays plays and pauses it.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+// Only in debug builds: `EYECANSEE_NO_MPV` leaves libmpv out only there (`mpv_load::load`); in
+// release, on a computer with libmpv, the video would play.
+#[cfg(debug_assertions)]
 fn the_wheel_and_space_pass_a_video_without_its_engine() {
-    // Debug only: libmpv not loaded, as on a computer without it (`mpv_load::load`).
+    // libmpv not loaded, as on a computer without it.
     if own_folder_with("viewer_card_tests::the_wheel_and_space_pass_a_video_without_its_engine", &[("EYECANSEE_NO_MPV", std::ffi::OsStr::new("1"))]) {
         return;
     }
