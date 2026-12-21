@@ -525,6 +525,10 @@ impl I18n {
         if let Some(text) = crate::model_limit::said(self, id, detail, false) {
             return text;
         }
+        // The CAD engine stopped for its time or its memory (#175).
+        if let Some(text) = crate::occt_engine::said(self, id, detail, false) {
+            return text;
+        }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| id == NOT_OPENED) {
             return self.not_opened(name, raw).0;
         }
@@ -633,7 +637,7 @@ impl I18n {
         if id == NAME_NOT_HERE {
             return Some(self.t("fault-bad-name-brief"));
         }
-        if let Some(text) = crate::model_limit::said(self, id, detail, true) {
+        if let Some(text) = crate::model_limit::said(self, id, detail, true).or_else(|| crate::occt_engine::said(self, id, detail, true)) {
             return Some(text);
         }
         recognise(detail).map(|(kind, _)| self.t(&format!("{}-brief", kind.id())))
@@ -666,7 +670,7 @@ impl I18n {
             let text = self.t_args(id, &[("name", &md(name))]);
             return if raw.is_empty() { text } else { format!("{text}\n({})", md(raw)) };
         }
-        let special = detail.contains('\u{1}') || detail == crate::decode::MAGICK_MISSING || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
+        let special = detail.contains('\u{1}') || detail == crate::decode::MAGICK_MISSING || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || crate::occt_engine::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
         if special {
             return md(&self.error(id, detail));
         }

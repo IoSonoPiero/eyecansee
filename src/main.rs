@@ -207,6 +207,7 @@ mod name_find;
 mod name_match;
 mod navigation;
 mod occt;
+mod occt_engine;
 mod other_windows;
 mod open_copy;
 mod opening;

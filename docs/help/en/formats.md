@@ -79,7 +79,7 @@ Shown in the grid as an image and in the viewer in 3D, drawn by the graphics car
 | AMF (also zipped, constellations, colours) | amf | `roxmltree` |
 | VRML 97 and X3D (XML and classic, also gzipped; inlined files next to it; line and point sets, texts) | wrl, wrz, x3d, x3dv, x3dz, x3dvz | EyeCanSee, `roxmltree` |
 
-STEP, IGES and BREP need the CAD engine, an add-on downloaded once (7.5 MB on Windows, 10.7 MB on Linux): see [Add-ons](components.md).
+STEP, IGES and BREP need the CAD engine, an add-on downloaded once (7.5 MB on Windows, 10.7 MB on Linux): see [Add-ons](components.md). It reads each model on its own and is stopped after a time or past a memory limit: see [3D models](model-3d.md).
 
 ### CAD drawings
 

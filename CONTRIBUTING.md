@@ -34,7 +34,7 @@ EyeCanSee has no command-line options (every argument is a path to open), so wha
 | `EYECANSEE_NO_GPU_3D` | Set (any value): 3D models are drawn by the processor, as on a computer without a usable graphics card. |
 | `WGPU_POWER_PREF` | `low`: the integrated graphics card of a computer that has two, instead of the faster one. |
 | `EYECANSEE_MULTI` | Any value but empty or `0`: this process runs on its own, neither handing its path to an EyeCanSee already open nor taking those of later starts. For tests with several windows; give each one its own settings, cache and log (`src/single.rs`). |
-| `EYECANSEE_OCCT` | The path of a CAD engine library (`libecs_occt.so`, `ecs_occt.dll`) to use instead of the downloaded one, to try a build of it. |
+| `EYECANSEE_OCCT` | The path of a CAD engine program (`eyecansee-occt-engine`, `eyecansee-occt-engine.exe`) to use instead of the downloaded one, to try a build of it. |
 
 Only in debug builds (`cargo build`, `cargo run`), to check the interface from a script:
 

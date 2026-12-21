@@ -1204,6 +1204,10 @@ error-drawing-too-many-placed = The drawing repeats its blocks more than { $max 
 error-model-needs-too-much-memory = The file would take too much memory to open.
 # A model that places the same parts so many times that reading them again would take too long: no number.
 error-model-takes-too-long = The model repeats its parts so many times that it would take too long to open.
+# A STEP, IGES or BREP model on which the CAD engine, a program of its own, worked longer than its time: it was stopped (#175). $seconds: 60 in the viewer, 15 for a thumbnail.
+error-model-timeout = The CAD engine took too long on this model and was stopped (after { $seconds } seconds).
+# A STEP, IGES or BREP model that needed more memory than the CAD engine may take (4 GB): it was stopped (#175).
+error-model-memory = The model needs more memory than the CAD engine may use.
 # A few words after a file's name in the list of a message ("a.gltf: the file a.bin is missing"): no capital, no full stop.
 error-gltf-bin-missing-brief = the file { $detail } is missing
 error-gltf-bin-outside-brief = the data is outside the model's folder ({ $detail })
@@ -1224,6 +1228,8 @@ error-drawing-too-many-entities-brief = more than { $max } million elements
 error-drawing-too-many-placed-brief = blocks repeated more than { $max } million times
 error-model-needs-too-much-memory-brief = too much memory to open
 error-model-takes-too-long-brief = parts repeated too many times
+error-model-timeout-brief = took too long to read
+error-model-memory-brief = needs too much memory
 # The keys of the viewer, under the status bar: a list for each group, with its title (`keys_list::group_title`); a `-print` list is the one before with Ctrl + P (#385).
 hint-image-files = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Page Down, Page Up on a TIFF with pages: next, previous page
 hint-image-zoom = Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100%

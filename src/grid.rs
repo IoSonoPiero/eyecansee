@@ -640,7 +640,8 @@ pub(crate) fn too_large_sign(error: &str) -> Option<Icon> {
     if error == crate::thumb_memory::TOO_LARGE {
         Some(Icon::Picture)
     } else {
-        error.split_once('\u{1}').filter(|(id, _)| crate::model_limit::is_error(id)).map(|_| Icon::Model)
+        let model = error.split_once('\u{1}').is_some_and(|(id, _)| crate::model_limit::is_error(id)) || crate::occt_engine::is_too_large(error);
+        model.then_some(Icon::Model)
     }
 }
 
