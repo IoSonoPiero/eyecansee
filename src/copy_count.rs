@@ -25,8 +25,9 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Its file in the release `usage-count`, for this version: `0.79.0-installer.txt`. Every
-    /// release adds its own files; until they are there, the copy gets a 404 (`REFUSED`).
+    /// Its file in the release of this version, `usage-count-<version>`: `0.80.0-installer.txt`.
+    /// Every version has its own release (the 0.79.0 kept the release `usage-count`); until it is
+    /// there, the copy gets a 404 (`REFUSED`).
     fn file(self) -> &'static str {
         match self {
             Kind::Store => concat!(env!("CARGO_PKG_VERSION"), "-microsoft-store.txt"),
@@ -39,8 +40,9 @@ impl Kind {
     }
 }
 
-/// Where this build reads the files; `None`: it counts nothing, and the address is not even in the
-/// program (a constant: what is not chosen is not built in).
+/// Where this build reads the files, the release of its version (`usage-count-<version>`); `None`:
+/// it counts nothing, and the address is not even in the program (a constant: what is not chosen is
+/// not built in).
 const BASE: Option<&str> = base(cfg!(feature = "count"), cfg!(feature = "test-copy"), cfg!(feature = "shots"), cfg!(test));
 
 /// `BASE` from what the build has on. The special copy (`TRIAL`) reads from a made-up server on
@@ -51,7 +53,7 @@ const fn base(count: bool, test_copy: bool, shots: bool, tests: bool) -> Option<
     } else if test_copy {
         Some("http://127.0.0.1:48079/")
     } else {
-        Some("https://github.com/IoSonoPiero/eyecansee/releases/download/usage-count/")
+        Some(concat!("https://github.com/IoSonoPiero/eyecansee/releases/download/usage-count-", env!("CARGO_PKG_VERSION"), "/"))
     }
 }
 
@@ -203,8 +205,8 @@ enum Read {
     Refused(u16),
 }
 
-/// Not found (the release `usage-count` or its file missing, also the files of a version not added
-/// yet), forbidden, gone, too many requests.
+/// Not found (the release of the version or its file missing, also a version whose release is not
+/// made yet), forbidden, gone, too many requests.
 const REFUSED: [u16; 4] = [404, 403, 410, 429];
 
 /// The file at `url`, read whole and thrown away: GitHub counts it.
@@ -536,7 +538,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The release `usage-count`, or its file, missing: also a version whose files are not there
+    /// The release of the version, or its file, missing: also a version whose release is not made
     /// yet.
     #[test]
     fn a_missing_file_is_the_read_of_the_day() {
@@ -674,7 +676,8 @@ mod tests {
     /// special copy Piero tries. And the files as they are called in the release.
     #[test]
     fn the_address_only_in_the_packages() {
-        let github = "https://github.com/IoSonoPiero/eyecansee/releases/download/usage-count/";
+        let github = format!("https://github.com/IoSonoPiero/eyecansee/releases/download/usage-count-{VERSION}/");
+        let github = github.as_str();
         // count, test-copy, shots, the tests.
         assert_eq!(base(true, false, false, false), Some(github), "our packages");
         assert_eq!(base(true, true, false, false), Some("http://127.0.0.1:48079/"), "the special copy");
@@ -688,6 +691,16 @@ mod tests {
         for (kind, file) in FILES {
             assert_eq!(kind.file(), format!("{VERSION}-{file}"));
         }
+    }
+
+    /// One release for each version from 0.80.0 (Piero, 20/12): `usage-count-<version>`, never the
+    /// release `usage-count`, which stays the 0.79.0's.
+    #[test]
+    fn a_release_for_each_version() {
+        let address = base(true, false, false, false).unwrap();
+        let release = address.strip_prefix("https://github.com/IoSonoPiero/eyecansee/releases/download/").and_then(|r| r.strip_suffix('/'));
+        assert_eq!(release, Some(format!("usage-count-{VERSION}").as_str()), "{address}");
+        assert!(!address.ends_with("/usage-count/"), "{address}");
     }
 
     /// One file for each version and kind of copy: its name is the version of the program, a `-`
