@@ -8,6 +8,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\build-occt-windows.ps1
 # Output: target\occt-windows\occt-windows-x64-<version>-<build>.tar.gz
 $ErrorActionPreference = "Stop"
+# Without its progress bar PowerShell 5.1 downloads many times faster.
+$ProgressPreference = "SilentlyContinue"
 $Occt = "8.0.2"; $Tag = "V8_0_2"; $Build = 2
 # SHA-256 of the tag's archive, the same as in build-occt-linux.sh. OCCT publishes no hash of its
 # sources; the commit inside the archive is the tag's. To update: the new one here.

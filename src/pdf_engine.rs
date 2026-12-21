@@ -344,9 +344,9 @@ enum Answer {
 struct Running {
     program: PathBuf,
     child: container::Process,
-    /// What holds it in (`job.rs`); it ends with this too.
+    /// What holds it in (`win_job`); it ends with this too.
     #[cfg(windows)]
-    job: Option<job::Job>,
+    job: Option<crate::win_job::Job>,
     input: File,
     said: Receiver<Said>,
     /// The files given, when it speaks protocol 2 (`given`); `None`: it reads the paths.
@@ -650,7 +650,7 @@ impl Engine {
         let mut child = container::spawn(&mut cmd, place).map_err(|e| failed(format!("{}: {e}", program.display())))?;
         // Before it is asked anything.
         #[cfg(windows)]
-        let job = job::hold(&child);
+        let job = crate::win_job::hold("pdf engine", &child, None);
         let (input, output) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
         let (tx, said) = std::sync::mpsc::channel();
         let start = self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;

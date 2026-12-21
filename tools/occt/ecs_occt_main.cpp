@@ -7,6 +7,9 @@
 //                                                     positions f32 x3 per vertex, indices u32 x3
 //                                                     per triangle, colours u8 x3 per triangle if 1
 //   error <why>\n                                     instead of ok: one line, in English
+// On Windows it reads the file only after a line on standard input ("go"): EyeCanSee starts it, puts
+// it in the job object that holds its memory and its life, then says so. By hand:
+//   echo go | eyecansee-occt-engine.exe 0 part.step
 // Exit code 0 with ok, 1 with error, 2 when started wrongly. Nothing on standard error: what
 // Open CASCADE might print goes nowhere, the answer leaves through a copy of standard output.
 
@@ -15,7 +18,9 @@
 #include <cstdio>
 #include <fcntl.h>
 #ifdef _WIN32
+#include <atomic>
 #include <io.h>
+#include <new.h>
 #include <windows.h>
 #else
 #include <sys/resource.h>
@@ -111,11 +116,44 @@ static void held() {
 #endif
 }
 
+#ifdef _WIN32
+// An allocation that fails ends the engine there, saying so. Open CASCADE often goes on after one:
+// it crashed, or answered "no surfaces in the file" for a model it had not finished reading (seen
+// under a low cap, #175); it might as well have given half of one.
+static int no_memory(size_t) {
+    static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    // Another thread is already saying it.
+    if (said.test_and_set()) Sleep(INFINITE);
+    say_error(OUT_OF_MEMORY);
+    std::_Exit(1);
+}
+#endif
+
+static void watch_memory() {
+#ifdef _WIN32
+    _set_new_handler(no_memory);
+    // For malloc too, which Open CASCADE takes its memory from.
+    _set_new_mode(1);
+#endif
+}
+
+// Whether EyeCanSee says to go on: at once on Linux, where the limits are there from the start; on
+// Windows once the engine is in its job. False when EyeCanSee ended before it could: nothing
+// would stop this engine.
+static bool go() {
+#ifdef _WIN32
+    return std::getchar() != EOF;
+#else
+    return true;
+#endif
+}
+
 static int run(int argc, const char* kind_arg, const char* path) {
     held();
     take_stdout();
     std::fprintf(answer, "eyecansee-occt-engine %d\n", PROTOCOL);
     std::fflush(answer);
+    watch_memory();
     if (argc != 3 || !path || !*path) {
         say_error("the CAD engine was started without a file");
         return 2;
@@ -125,6 +163,7 @@ static int run(int argc, const char* kind_arg, const char* path) {
         say_error("the CAD engine was started with an unknown kind of file");
         return 2;
     }
+    if (!go()) return 2;
     // Not returning: a thread that did not start would be waited for when the engine ends.
     if (!EcsThreads::start()) {
         say_error(OUT_OF_MEMORY);

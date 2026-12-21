@@ -7,14 +7,16 @@
 //! 1 IGES, 2 BREP), the engine says `eyecansee-occt-engine 1` on a line of its own, then either
 //! `ok <vertices> <triangles> <colours 0|1>` followed by the raw little-endian numbers (positions
 //! f32 × 3 a vertex, indices u32 × 3 a triangle, colours u8 × 3 a triangle when it has them) or
-//! `error <text>` (`notes/piani/motore-cad-processo.md`, §2).
+//! `error <text>` (`notes/piani/motore-cad-processo.md`, §2). On Windows the engine reads the file
+//! only once told `go` on its standard input: by then it is in its job object (`win_job`), with its
+//! memory cap and its end tied to ours; if EyeCanSee ends before, so does the engine.
 //!
 //! One engine at a time in each lane (`Use::lane`): the viewer's, and the thumbnails' with the
 //! conversion of a folder (Piero, 21/12: one file at a time).
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
@@ -31,7 +33,8 @@ pub(crate) const TIMEOUT: &str = "error-model-timeout";
 pub(crate) const MEMORY: &str = "error-model-memory";
 /// How the engine says its memory ran out.
 const OUT_OF_MEMORY: &str = "out of memory";
-/// The most memory the engine may take (Piero, 21/12): `RLIMIT_AS` on Linux.
+/// The most memory the engine may take (Piero, 21/12): `RLIMIT_AS` on Linux, the memory its job
+/// object lets it commit on Windows.
 pub(crate) const MEMORY_CAP: u64 = 4 << 30;
 /// The longest line the engine says: its errors are at most 511 bytes.
 const MAX_LINE: u64 = 4096;
@@ -84,26 +87,36 @@ enum Said {
 }
 
 /// The engine's process: stopped and waited for when dropped, whatever happened.
-struct Running(Child);
+struct Running {
+    child: Child,
+    /// What holds it in: its memory, and its end when EyeCanSee ends.
+    #[cfg(windows)]
+    job: Option<crate::win_job::Job>,
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
         // Our own child, by its handle: nothing else is stopped.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 /// The model in the file at `path` (`kind` 0 STEP, 1 IGES, 2 BREP), read by the engine
 /// `program` within `wait`, in the lane of `use_`.
 pub(crate) fn read(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration) -> Result<Raw, String> {
+    read_capped(program, path, kind, use_, wait, MEMORY_CAP)
+}
+
+/// `read`, with `cap` bytes of memory at most for the engine.
+fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration, cap: u64) -> Result<Raw, String> {
     let _lane = use_.lane().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut cmd = Command::new(program);
-    cmd.arg(kind.to_string()).arg(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    held(&mut cmd);
+    cmd.arg(kind.to_string()).arg(path).stdin(if cfg!(windows) { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
+    held(&mut cmd, cap);
     let start = Instant::now();
-    let mut child = Running(cmd.spawn().map_err(|e| format!("the CAD engine did not start: {}: {e}", program.display()))?);
-    let output = child.0.stdout.take().expect("piped");
+    let mut child = start_held(cmd, cap).map_err(|e| format!("the CAD engine did not start: {}: {e}", program.display()))?;
+    let output = child.child.stdout.take().expect("piped");
     let (tx, said) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("occt-engine-reader".into()).spawn(move || tx.send(listen(BufReader::new(output)))).map_err(|e| e.to_string())?;
     let answer = said.recv_timeout(wait.saturating_sub(start.elapsed()));
@@ -112,13 +125,32 @@ pub(crate) fn read(program: &Path, path: &Path, kind: u8, use_: Use, wait: Durat
         Ok(Said::Error(text)) if text.starts_with(OUT_OF_MEMORY) => Err(memory()),
         Ok(Said::Error(text)) => Err(text),
         Ok(Said::TooMany(e)) => Err(e),
-        Ok(Said::Wrong(why)) => Err(ended(&mut child, why)),
+        Ok(Said::Wrong(why)) => Err(ended(&mut child, why, cap)),
         Err(RecvTimeoutError::Timeout) => {
             log!("occt engine: stopped after {:.1?}: {}", start.elapsed(), path.display());
             Err(timeout(wait))
         }
         Err(RecvTimeoutError::Disconnected) => Err("the CAD engine's reader ended".into()),
     }
+}
+
+/// The engine `cmd`, held in from its start (`held`).
+#[cfg(not(windows))]
+fn start_held(mut cmd: Command, _cap: u64) -> std::io::Result<Running> {
+    Ok(Running { child: cmd.spawn()? })
+}
+
+/// The engine `cmd`, in its job object before it reads the file: only then it is told to go on.
+/// Where Windows takes it in no job (the log says so) it reads the file all the same, stopped by
+/// its time alone.
+#[cfg(windows)]
+fn start_held(mut cmd: Command, cap: u64) -> std::io::Result<Running> {
+    let child = cmd.spawn()?;
+    let job = crate::win_job::hold("occt engine", &child, Some(cap));
+    let mut engine = Running { child, job };
+    // One that has already ended: its output says so.
+    let _ = std::io::Write::write_all(&mut engine.child.stdin.take().expect("piped"), b"go\n");
+    Ok(engine)
 }
 
 pub(crate) fn timeout(wait: Duration) -> String {
@@ -129,13 +161,12 @@ pub(crate) fn memory() -> String {
     format!("{MEMORY}\u{1}")
 }
 
-/// An engine that gave no answer (`why`): out of memory if a signal ended it, as `RLIMIT_AS`
-/// does when a library does not say it (an allocation that fails, then a crash); otherwise said
-/// as it is.
-fn ended(child: &mut Running, why: String) -> String {
+/// An engine that gave no answer (`why`): out of memory if it crashed as it does under its `cap` when
+/// a library does not say it (an allocation that fails, then a crash); otherwise said as it is.
+fn ended(child: &mut Running, why: String, cap: u64) -> String {
     let end = Instant::now() + Duration::from_secs(1);
     let status = loop {
-        match child.0.try_wait() {
+        match child.child.try_wait() {
             // Its output has ended, it is about to.
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
             Ok(status) => break status,
@@ -143,19 +174,41 @@ fn ended(child: &mut Running, why: String) -> String {
         }
     };
     log!("occt engine: no answer ({why}), ended with {status:?}");
-    #[cfg(unix)]
-    if let Some(signal) = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s))
-        && [libc::SIGSEGV, libc::SIGABRT, libc::SIGBUS, libc::SIGKILL].contains(&signal)
-    {
-        return memory();
-    }
-    format!("the CAD engine gave no answer: {why}")
+    if status.is_some_and(|s| ran_out(child, s, cap)) { memory() } else { format!("the CAD engine gave no answer: {why}") }
+}
+
+/// Whether an engine that ended with `status` ran out of memory: any crash. Nothing tells here how
+/// much it had.
+#[cfg(unix)]
+fn ran_out(_engine: &Running, status: ExitStatus, _cap: u64) -> bool {
+    std::os::unix::process::ExitStatusExt::signal(&status).is_some_and(|s| [libc::SIGSEGV, libc::SIGABRT, libc::SIGBUS, libc::SIGKILL].contains(&s))
+}
+
+/// Whether an engine that ended with `status` ran out of memory (`crash_of_memory`), by the most its
+/// job says it had.
+#[cfg(windows)]
+fn ran_out(engine: &Running, status: ExitStatus, cap: u64) -> bool {
+    let peak = engine.job.as_ref().and_then(crate::win_job::Job::peak_memory);
+    log!("occt engine: the most memory it had: {peak:?} bytes of {cap}");
+    crash_of_memory(status, peak, cap)
+}
+
+/// Whether `status` is the crash of an engine out of memory: an exception Windows ended it for (its
+/// code is an error of Windows, 0xC0000005 for a wrong access) or `abort` (3; by itself it ends with
+/// 0, 1 or 2), after it had had at least half of its `cap` (`peak`). What it could not get is at
+/// most as much again: its lists grow by doubling. Open CASCADE also crashes on some damaged files,
+/// with some tens of MB (`stepcode_ATS4-out.stp` of test-files, 21/12): that is not memory.
+#[cfg(windows)]
+fn crash_of_memory(status: ExitStatus, peak: Option<u64>, cap: u64) -> bool {
+    let crashed = status.code().is_some_and(|code| code == 3 || code as u32 >= 0xC000_0000);
+    crashed && peak.is_some_and(|peak| peak >= cap / 2)
 }
 
 /// The engine held in: on Linux it dies with the thread that started it (which waits for it,
-/// `read`), may take at most `MEMORY_CAP`, leaves no core dump and gets none of our files open. On Windows, no window;
-/// its memory cap is a job object (the Windows round of #175).
-fn held(cmd: &mut Command) {
+/// `read`), may take at most `cap`, leaves no core dump and gets none of our files open. On Windows, no
+/// console; the rest is its job object's (`start_held`).
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn held(cmd: &mut Command, cap: u64) {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -170,7 +223,7 @@ fn held(cmd: &mut Command) {
                 if libc::getppid() != parent {
                     libc::_exit(1);
                 }
-                let cap = libc::rlimit { rlim_cur: MEMORY_CAP, rlim_max: MEMORY_CAP };
+                let cap = libc::rlimit { rlim_cur: cap, rlim_max: cap };
                 if libc::setrlimit(libc::RLIMIT_AS, &cap) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -278,3 +331,9 @@ pub(crate) fn is_too_large(e: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod win_tests;
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod live_tests;

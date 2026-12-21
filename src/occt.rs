@@ -37,13 +37,13 @@ pub(crate) fn occt_name(name: &str) -> bool {
 }
 
 /// Where the engine is: `EYECANSEE_OCCT` (to try a build), otherwise the program in the
-/// component's folder (`occt_engine::PROGRAM`).
+/// component's folder.
 fn program() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("EYECANSEE_OCCT") {
         return Some(PathBuf::from(p));
     }
     let c = crate::component::OCCT?;
-    crate::component::path(&c).map(|p| p.with_file_name(crate::occt_engine::PROGRAM)).filter(|p| p.is_file()).map(crate::win_root::for_a_child)
+    crate::component::path(&c).filter(|p| p.is_file()).map(crate::win_root::for_a_child)
 }
 
 /// The error without the engine: the grid shows the model's sign waiting for the download.
