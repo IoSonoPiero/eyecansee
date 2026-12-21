@@ -6,7 +6,9 @@
 
 use eframe::egui::{self, Key, Modifiers};
 
-use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
+#[cfg(debug_assertions)]
+use crate::audit_family_1::own_folder_with;
+use crate::audit_family_1::{Harness, folder, own_folder};
 
 /// A folder of this run with `a.png`, `name` (written with `bytes`) and `c.png`, the viewer open
 /// on `name` with the wheel set as `wheel_zoom`.
