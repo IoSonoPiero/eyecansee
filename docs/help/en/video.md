@@ -62,7 +62,7 @@ The volume, and whether the audio is off, are kept for the next videos and the n
 | Double click | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | F11 | Full screen: the video alone, its bar over the frame while the mouse moves |
 
-On a video that cannot play (the video engine not downloaded yet, a damaged file) **Space** goes to the next file, as on a photo, and the mouse wheel, when the [Options](options.md) set it to show the next image, changes file.
+On a video that cannot play (the video engine not downloaded yet, a damaged file) **Space** goes to the next file, as on a photo, and the mouse wheel, when the [Options](options.md) set it to show the next image, changes file. There the **Keys** button lists only the keys that do something.
 
 **F2** renames the video and **Del** deletes it, as for photos. The **Keys** button in the status bar lists the keys of the player; the keys for files (copy, rename, delete…) are in [Keyboard shortcuts](keyboard.md).
 

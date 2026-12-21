@@ -116,9 +116,12 @@ fn the_wheel_and_space_pass_a_video_without_its_engine() {
     h.until(|a| a.viewing == Some(2), "Space to the next file");
 }
 
-/// #446, the Keys button over a video without the video engine: Space is listed as it works
-/// there, among the keys to the other files ("→, Space, Page Down: next", as on a drawing), and
-/// not as pause and play, in both languages.
+/// #446, the Keys button over a video or a sound without the video engine: only the keys that do
+/// something there (the chat, 21/12), in both languages. Space among the keys to the other files
+/// ("→, Space, Page Down: next", as on a drawing), not as pause and play; none of the playback and
+/// the volume, which reach no player; no double click, which does nothing on the card; on the
+/// video its turns and their save, which work there (Ctrl + R turns it), without the frame's
+/// rows (no frame to save or copy).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 // Only in debug builds, as `the_wheel_and_space_pass_a_video_without_its_engine`.
@@ -130,18 +133,34 @@ fn keys_of_a_video_without_its_engine() {
     if crate::component::VIDEO.is_none() {
         return;
     }
-    // Never played: only its name says it is a video.
-    let mut h = among_pictures("card-keys-video", "b.mp4", b"made up for the test", false);
-    h.until(|a| a.video.is_some(), "the video opened");
-    h.frame(Vec::new());
-    assert!(h.app.video_card_shown(), "no card in place of the video");
-    for (lang, space, next, pause) in [("en", "Space", "next", "pause and play"), ("it", "Spazio", "successivo", "pausa e riprendi")] {
-        h.app.i18n = crate::i18n::I18n::new(lang);
-        let screen = h.app.keys_hint(1).unwrap();
-        let rows = h.app.keys_rows(crate::keys_list::viewer_lists(screen));
-        let spaces: Vec<&(String, String)> = rows.iter().filter(|(k, _)| k.contains(space)).collect();
-        assert!(spaces.iter().all(|(_, w)| w != pause), "{lang}: Space listed as pause and play: {rows:?}");
-        assert!(spaces.iter().any(|(k, w)| k.split(", ").any(|k| k == space) && w == next), "{lang}: Space to the next file not listed: {rows:?}");
+    for (dir, name, playback, volume) in [("card-keys-video", "b.mp4", "hint-video-play", "hint-video-volume"), ("card-keys-sound", "b.mp3", "hint-audio-play", "hint-audio-volume")] {
+        // Never played: only its name says it is a video, or a sound.
+        let mut h = among_pictures(dir, name, b"made up for the test", false);
+        h.until(|a| a.video.is_some(), "the file opened");
+        h.frame(Vec::new());
+        assert!(h.app.video_card_shown(), "{name}: no card in its place");
+        let video = name.ends_with(".mp4");
+        for (lang, space, next) in [("en", "Space", "next"), ("it", "Spazio", "successivo")] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let t = |id: &str| h.app.i18n.t(id);
+            let screen = h.app.keys_hint(1).unwrap();
+            let rows = h.app.keys_rows(crate::keys_list::viewer_lists(screen));
+            let of = |id: &str| crate::keys_list::key_rows(&t(id)).into_iter().map(|(k, w)| (k.to_string(), w.to_string())).collect::<Vec<_>>();
+            let player: Vec<(String, String)> = [playback, volume].iter().flat_map(|id| of(id)).collect();
+            assert!(!rows.iter().any(|r| player.contains(r)), "{name} {lang}: playback or volume listed: {rows:?}");
+            assert!(rows.iter().any(|(k, w)| k.split(", ").any(|k| k == space) && w == next), "{name} {lang}: Space to the next file not listed: {rows:?}");
+            let double = [t("keys-double-grid"), t("keys-double-full")];
+            assert!(!rows.iter().any(|(_, w)| double.contains(w)), "{name} {lang}: the double click listed: {rows:?}");
+            let frame = [t("key-save-copy"), t("key-copy")];
+            assert!(!rows.iter().any(|(k, _)| frame.contains(k)), "{name} {lang}: the frame's keys listed: {rows:?}");
+            assert_eq!(rows.iter().any(|(k, _)| k.starts_with(&t("key-rotate-cw"))), video, "{name} {lang}: the turns: {rows:?}");
+        }
+        if video {
+            let before = h.app.turn;
+            h.key_with(Key::R, Modifiers::COMMAND);
+            h.frame(Vec::new());
+            assert_ne!(h.app.turn, before, "Ctrl + R listed and turning nothing");
+        }
     }
 }
 

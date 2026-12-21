@@ -33,7 +33,8 @@ fn screen_text(i18n: &crate::i18n::I18n, screen: &str) -> String {
     super::viewer_lists(screen).iter().map(|id| i18n.t_args(super::with_print(id), &[("double", "x")])).collect::<Vec<_>>().join(" | ")
 }
 
-/// TKG (Piero, 8/12): every screen of the viewer has its keys in three to five groups, each list
+/// TKG (Piero, 8/12): every screen of the viewer has its keys in three to five groups (two on a
+/// sound with a card in its place, #446), each list
 /// a group with its title, in both languages; every list is in the messages and none is left
 /// empty by the rows shown only at a moment (F9, Ctrl + L, the double click). Ctrl + P (#385) in
 /// the image's and the panorama's with printing built in.
@@ -43,7 +44,9 @@ fn viewer_keys_in_groups() {
         let i18n = crate::i18n::I18n::new(lang);
         for screen in SCREENS {
             let lists = super::viewer_lists(screen);
-            assert!((3..=5).contains(&lists.len()), "{screen}: {} groups", lists.len());
+            // A sound with a card in its place has only its other files and the view (#446).
+            let fewest = if screen.ends_with("-card") { 2 } else { 3 };
+            assert!((fewest..=5).contains(&lists.len()), "{screen}: {} groups", lists.len());
             for id in lists {
                 let title = super::group_title(id).unwrap_or_else(|| panic!("{screen}: {id} without a title"));
                 assert_ne!(i18n.t(title), title, "{lang}: {title} not translated");
@@ -203,27 +206,24 @@ fn keys_of_a_sound_file() {
     assert_eq!(super::file_keys("plans/a.dxf", true, false, false, false), "hint-cad-layouts");
 }
 
-/// #446: a video or a sound with a card in its place (no engine, or it cannot be played), where
-/// Space goes to the next file: Space among the keys of the other files ("→, Space, Page Down:
-/// next", the drawing's), and the first row of the playback, the one left out there
-/// (`list_rows`), is Space's, in both languages. The rest as on a video or a sound that plays.
+/// #446: a video or a sound with a card in its place (no engine, or it cannot be played) lists
+/// only the keys that do something there (the chat, 21/12): no playback and no volume, whose
+/// keys reach no player; Space among the keys of the other files ("→, Space, Page Down: next",
+/// the drawing's); on a video the turns and their save, without the frame's rows (Save frame as…
+/// and Copy frame: no frame), left out by their keys as the menus write them (`list_rows`), in
+/// both languages. The rest as on a video or a sound that plays.
 #[test]
 fn keys_of_a_video_shown_by_a_card() {
     assert_eq!(super::file_keys("clips/trip.mp4", false, false, false, true), "hint-video-card");
     assert_eq!(super::file_keys("music/song.mp3", false, false, false, true), "hint-audio-card");
     assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, true, false), "hint-video");
+    let player = ["hint-video-play", "hint-audio-play", "hint-video-volume", "hint-audio-volume"];
     for (card, plays) in [("hint-video-card", "hint-video"), ("hint-audio-card", "hint-audio")] {
-        let swapped: Vec<&str> = super::viewer_lists(plays).iter().map(|id| if *id == "hint-media-files" { "hint-cad-files" } else { id }).collect();
-        assert_eq!(super::viewer_lists(card), swapped, "{card}");
+        let left: Vec<&str> = super::viewer_lists(plays).iter().filter(|id| !player.contains(id)).map(|id| if *id == "hint-media-files" { "hint-cad-files" } else { id }).collect();
+        assert_eq!(super::viewer_lists(card), left, "{card}");
     }
     for (lang, space) in [("en", "Space"), ("it", "Spazio")] {
         let i18n = crate::i18n::I18n::new(lang);
-        for id in ["hint-video-play", "hint-audio-play"] {
-            let text = i18n.t(id);
-            let first = super::key_rows(&text)[0].0;
-            assert_eq!(first.split(", ").next(), Some(space), "{lang} {id}: the first row not Space's");
-            assert_eq!(super::key_rows(&text).iter().filter(|(k, _)| k.contains(space)).count(), 1, "{lang} {id}: Space in more rows");
-        }
         let files = i18n.t("hint-cad-files");
         let other = i18n.t("hint-media-files");
         let rows = super::key_rows(&files);
@@ -231,6 +231,12 @@ fn keys_of_a_video_shown_by_a_card() {
         let without: Vec<(String, &str)> = rows.iter().map(|(k, w)| (k.split(", ").filter(|k| *k != space).collect::<Vec<_>>().join(", "), *w)).collect();
         let media: Vec<(String, &str)> = super::key_rows(&other).iter().map(|(k, w)| (k.to_string(), *w)).collect();
         assert_eq!(without, media, "{lang}: the drawing's other files are not the video's with Space");
+        // The frame's two rows are found by the keys of the menus, and only they.
+        let turn = i18n.t("hint-video-turn");
+        let frame: Vec<String> = super::FRAME_KEYS.iter().map(|id| i18n.t(id)).collect();
+        let found: Vec<&str> = super::key_rows(&turn).into_iter().filter(|(k, _)| frame.iter().any(|f| f == k)).map(|(_, w)| w).collect();
+        assert_eq!(found.len(), 2, "{lang}: the frame's rows not found by {frame:?}: {turn}");
+        assert!(super::key_rows(&turn).len() > 2, "{lang}: nothing left but the frame");
     }
 }
 

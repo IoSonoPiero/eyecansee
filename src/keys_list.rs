@@ -141,16 +141,16 @@ impl App {
         #[cfg(not(feature = "pdf"))]
         let (strip, layered) = (false, false);
         let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
-        // A video or a sound with a card in its place (#446): Space goes to the next file, listed
-        // among the other files (`file_keys`); not the first row of its playback, Space's.
-        let space = usize::from(matches!(id, "hint-video-play" | "hint-audio-play") && self.video_card_shown());
-        key_rows(&text).into_iter().skip(space).filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        // A video with a card in its place (#446): no frame to save or copy.
+        let frame: Vec<String> = if id == "hint-video-turn" && self.video_card_shown() { FRAME_KEYS.iter().map(|k| self.i18n.t(k)).collect() } else { Vec::new() };
+        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| !frame.iter().any(|f| f == k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 
     /// Whether the viewer shows something a double click reaches: a video, a motion photo playing,
-    /// a 3D model or a picture (a drawing's too). "Loading…" and the cards of an error are not.
+    /// a 3D model or a picture (a drawing's too). "Loading…" and the cards of an error are not, nor
+    /// a video's or a sound's in place of its player (#446).
     pub(crate) fn viewer_clickable(&self, current: usize) -> bool {
-        self.viewing_video() || self.playing_motion() || self.viewed_mesh().is_some() || matches!(self.full.get(&current), Some(Ok(_)))
+        (self.viewing_video() && !self.video_card_shown()) || self.playing_motion() || self.viewed_mesh().is_some() || matches!(self.full.get(&current), Some(Ok(_)))
     }
 
     /// The keys of the file shown (a 3D model, a CAD drawing, a video or sound, an image): the
@@ -198,12 +198,13 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
         "hint-image" => &["hint-image-files", "hint-image-zoom", "hint-image-edit", "hint-image-view"],
         "hint-pano" => &["hint-pano-files", "hint-pano-zoom", "hint-pano-edit", "hint-pano-view"],
         "hint-video" => &["hint-video-play", "hint-video-volume", "hint-video-turn", "hint-media-files", "hint-viewer-leave"],
-        // With a card in place of the video or the sound (#446): Space to the next file, as on a
-        // drawing, the keys of the other files with Space; the row of Space left out of the
-        // playback (`list_rows`).
-        "hint-video-card" => &["hint-video-play", "hint-video-volume", "hint-video-turn", "hint-cad-files", "hint-viewer-leave"],
+        // With a card in place of the video or the sound (#446), only the keys that do something
+        // there (the chat, 21/12): no playback and no volume, which reach no player; Space to the
+        // next file, as on a drawing, the keys of the other files with Space; a video's turns and
+        // their save without the frame's rows (`list_rows`).
+        "hint-video-card" => &["hint-video-turn", "hint-cad-files", "hint-viewer-leave"],
         "hint-audio" => &["hint-audio-play", "hint-audio-volume", "hint-media-files", "hint-viewer-leave"],
-        "hint-audio-card" => &["hint-audio-play", "hint-audio-volume", "hint-cad-files", "hint-viewer-leave"],
+        "hint-audio-card" => &["hint-cad-files", "hint-viewer-leave"],
         "hint-pdf" => &["hint-pdf-pages", "hint-pdf-zoom", "hint-pdf-text", "hint-pdf-view", "hint-pdf-files"],
         "hint-model" => &["hint-model-turn", "hint-model-section", "hint-viewer-measure", "hint-model-files", "hint-viewer-leave"],
         "hint-cad" => &["hint-cad-zoom", "hint-cad-layers", "hint-viewer-measure", "hint-cad-files", "hint-viewer-leave"],
@@ -214,6 +215,11 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+
+/// The keys of the rows of a video's frame (Save frame as…, Copy frame), as the menus write them:
+/// left out of its turns and saves with a card in place of the video, where there is no frame
+/// (#446).
+const FRAME_KEYS: [&str; 2] = ["key-save-copy", "key-copy"];
 
 /// The Fluent ids of the lists of the page of the duplicates (#150), in groups with a title as
 /// the grid's (#331).
@@ -323,7 +329,7 @@ fn double_keys(to_full: bool) -> &'static str {
 
 /// "Wheel: zoom | Drag: move" → ("Wheel", "zoom"), ("Drag", "move"): the keys and what they do,
 /// as the `hint-*` texts write them.
-fn key_rows(text: &str) -> Vec<(&str, &str)> {
+pub(crate) fn key_rows(text: &str) -> Vec<(&str, &str)> {
     text.split('|').filter_map(|part| part.split_once(':')).map(|(k, w)| (k.trim(), w.trim())).collect()
 }
 
