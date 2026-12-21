@@ -110,3 +110,28 @@ fn the_wheel_and_space_pass_a_video_without_its_engine() {
     h.key(Key::Space);
     h.until(|a| a.viewing == Some(2), "Space to the next file");
 }
+
+/// #446, review: while a file is still read the wheel set to change image stays on it, as before:
+/// a PDF with its engine or a 3D model still read would be passed before it is shown, where the
+/// wheel then scrolls its pages or turns it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_wheel_waits_while_a_file_is_read() {
+    if own_folder("viewer_card_tests::the_wheel_waits_while_a_file_is_read") {
+        return;
+    }
+    // Not a picture at all: made up, named as one; only its place in the folder counts.
+    let mut h = among_pictures("card-wheel-loading", "b.png", b"not a picture, made up for the test", false);
+    h.until(|a| a.full.contains_key(&1), "the file read");
+    // As while it is read: not in memory yet, its reading asked for (`pending`), so not asked again.
+    h.app.pending.insert(1);
+    h.app.full.remove(&1);
+    h.frame(Vec::new());
+    let loading = h.app.i18n.t("loading-file");
+    assert!(painted(&h, &loading), "no wait shown: {:?}", h.painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
+    wheel(&mut h, -1.0);
+    for _ in 0..5 {
+        h.frame(Vec::new());
+    }
+    assert_eq!(h.app.viewing, Some(1), "the wheel passed a file still read");
+}
