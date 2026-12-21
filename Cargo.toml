@@ -151,7 +151,9 @@ encoding_rs = "0.8.44"
 zip = { version = "5.1.1", default-features = false, features = ["deflate"] }
 rayon = "1.12.0"
 acadrust = { version = "0.6.8", default-features = false }
-ifc-lite-processing = "35.0.0"
+# Without `ifczip` (on by default, it brings zip 9 beside our zip 5): `model_ifc::read` takes
+# plain IFC only; `native-result-cache` is an opt-in cache we do not use.
+ifc-lite-processing = { version = "35.0.0", default-features = false }
 # FBX models (model_fbx.rs): the ufbx C library (MIT or public domain), built with cc.
 ufbx = "0.11.5"
 # Texts of VRML and X3D models turned into triangles (model_text.rs); already built for ifc-lite.
