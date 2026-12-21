@@ -5,7 +5,7 @@
 //! `model::Mesh` for the 3D viewer.
 
 use std::ffi::{CStr, CString, c_char, c_int};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::model::{Builder, Mesh};
@@ -80,16 +80,21 @@ fn engine() -> Result<&'static Engine, String> {
         return Ok(e);
     }
     let path = library().ok_or(MISSING)?;
+    let e = open_engine(&path)?;
+    Ok(ENGINE.get_or_init(|| e))
+}
+
+/// The engine at `path`, its interface checked.
+fn open_engine(path: &Path) -> Result<Engine, String> {
     // SAFETY: our own library, checked by SHA-256 when downloaded; its functions have these types.
-    let e = unsafe {
-        let lib = libloading::Library::new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    unsafe {
+        let lib = libloading::Library::new(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let api: unsafe extern "C" fn() -> c_int = *lib.get(b"ecs_occt_api\0").map_err(|e| e.to_string())?;
         if api() != API {
             return Err(format!("{}: interface {} instead of {API}", path.display(), api()));
         }
-        Engine { read: *lib.get(b"ecs_occt_read\0").map_err(|e| e.to_string())?, free: *lib.get(b"ecs_occt_free\0").map_err(|e| e.to_string())?, _lib: lib }
-    };
-    Ok(ENGINE.get_or_init(|| e))
+        Ok(Engine { read: *lib.get(b"ecs_occt_read\0").map_err(|e| e.to_string())?, free: *lib.get(b"ecs_occt_free\0").map_err(|e| e.to_string())?, _lib: lib })
+    }
 }
 
 /// A temporary copy of the file, deleted when dropped.
