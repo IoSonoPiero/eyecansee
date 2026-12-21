@@ -1,12 +1,14 @@
 # The CAD engine for Windows, as tools/build-occt-linux.sh does for Linux: Open CASCADE Technology
 # from its official sources, only the toolkits for reading STEP and IGES (with colours and
 # assemblies) and for turning surfaces into triangles, statically with the static C runtime (/MT,
-# as EyeCanSee), linked with tools/occt/ecs_occt.cpp into one ecs_occt.dll.
+# as EyeCanSee), linked with tools/occt/ecs_occt_main.cpp and ecs_occt.cpp into one program,
+# eyecansee-occt-engine.exe, that EyeCanSee starts for each model (#175; up to 8.0.2-1 it was a
+# library, ecs_occt.dll).
 # Needs the Visual Studio 2022 Build Tools and CMake. Run from the repository's folder:
 #   powershell -ExecutionPolicy Bypass -File tools\build-occt-windows.ps1
 # Output: target\occt-windows\occt-windows-x64-<version>-<build>.tar.gz
 $ErrorActionPreference = "Stop"
-$Occt = "8.0.2"; $Tag = "V8_0_2"; $Build = 1
+$Occt = "8.0.2"; $Tag = "V8_0_2"; $Build = 2
 # SHA-256 of the tag's archive, the same as in build-occt-linux.sh. OCCT publishes no hash of its
 # sources; the commit inside the archive is the tag's. To update: the new one here.
 $OcctSha256 = "4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c"
@@ -53,20 +55,27 @@ if ($LASTEXITCODE) { Get-Content "$B\build.log" -Tail 40; exit 1 }
 $Out = Join-Path $B "out"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $libs = (Get-ChildItem "$P\win64\vc14\lib*", "$P\lib*" -Recurse -Filter "TK*.lib" -ErrorAction SilentlyContinue).FullName
-cl /nologo /LD /MT /O2 /std:c++17 /EHsc /DOCCT_STATIC_BUILD "/I$P\inc" "/I$P\include\opencascade" `
-    "$Root\tools\occt\ecs_occt.cpp" "/Fe:$Out\ecs_occt.dll" "/Fo:$B\ecs_occt.obj" `
-    /link /OPT:REF /OPT:ICF $libs user32.lib advapi32.lib wsock32.lib
+$Engine = Join-Path $Out "eyecansee-occt-engine.exe"
+# ecs_occt_main.cpp includes ecs_occt.cpp: one file to compile. wmain: a console program, started
+# by EyeCanSee without a console (DETACHED_PROCESS, as the PDF engine).
+cl /nologo /MT /O2 /std:c++17 /EHsc /DOCCT_STATIC_BUILD "/I$P\inc" "/I$P\include\opencascade" `
+    "$Root\tools\occt\ecs_occt_main.cpp" "/Fe:$Engine" "/Fo:$B\ecs_occt_main.obj" `
+    /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF $libs user32.lib advapi32.lib wsock32.lib
 if ($LASTEXITCODE) { exit 1 }
-Remove-Item "$Out\ecs_occt.lib", "$Out\ecs_occt.exp" -ErrorAction SilentlyContinue
-dumpbin /exports "$Out\ecs_occt.dll" | Select-String "ecs_"
-dumpbin /dependents "$Out\ecs_occt.dll" | Select-String "\.dll"
+dumpbin /dependents $Engine | Select-String "\.dll"
+# Started without a file it must still say who it is, then why not, and stop with 2.
+$Said = @(& $Engine)
+if ($LASTEXITCODE -ne 2 -or $Said[0] -ne "eyecansee-occt-engine 1" -or $Said[1] -notlike "error *") {
+    "the engine said ($LASTEXITCODE): $($Said -join '|')"; exit 1
+}
+"== the engine answers: $($Said -join '|')"
 
 Copy-Item "$Src\LICENSE_LGPL_21.txt" "$Out\LICENSE.occt-LGPL-2.1"
 Copy-Item "$Src\OCCT_LGPL_EXCEPTION.txt" "$Out\LICENSE.occt-exception"
 @"
 Open CASCADE Technology $Occt, built by EyeCanSee's tools/build-occt-windows.ps1 from
 https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/$Tag.tar.gz
-with tools/occt/ecs_occt.cpp (https://github.com/IoSonoPiero/eyecansee).
+with tools/occt/ecs_occt.cpp and ecs_occt_main.cpp (https://github.com/IoSonoPiero/eyecansee).
 "@ | Out-File -Encoding ascii "$Out\SOURCE.txt"
 $Name = "occt-windows-x64-$Occt-$Build.tar.gz"
 tar -czf "$Root\target\occt-windows\$Name" -C $Out .
