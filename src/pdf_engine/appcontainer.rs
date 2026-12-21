@@ -6,9 +6,11 @@
 //! (`job.rs`) stay behind, as second and third wall. Where the box cannot be made, the engine starts
 //! as in 0.79.0 (`container.rs`).
 //!
-//! No profile is made (`CreateAppContainerProfile` would leave keys and a folder of the user's): the
-//! box's SID is derived from its name, the same at every start, and the one thing left on the PC is
-//! the permission on the engine's folder. `std` cannot start a program in an AppContainer (its
+//! The box needs its profile (without one `CreateProcessW` fails, seen in winvm): made at the first
+//! start, it leaves the folder `%LOCALAPPDATA%\Packages\eyecansee.pdfengine` and the key `HKCU\Software\
+//! Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings\<its SID>`,
+//! both taken away by `DeleteAppContainerProfile("EyeCanSee.PdfEngine")`; and the permission on the
+//! engine's folder. `std` cannot start a program in an AppContainer (its
 //! attributes are unstable): `CreateProcessW` here, the input and output piped as `std` does and
 //! only those two handles inherited.
 
