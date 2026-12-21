@@ -31,10 +31,10 @@ libc = "0.2.191"
 # The same on Windows (`fence_windows.rs`): the version EyeCanSee has. The registry and the memory
 # are for the tests of what the fence refuses.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_SystemServices", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_Memory", "Win32_System_Registry"] }
+windows-sys = { version = "0.101.0", features = ["Win32_System_Memory", "Win32_System_Registry"] }
 
 # The same checks as EyeCanSee's (its Cargo.toml); the limit of `too_many_lines` comes from the
 # clippy.toml at the root of the repository, which clippy finds going up from here.
