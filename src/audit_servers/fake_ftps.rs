@@ -76,6 +76,8 @@ trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
 fn tls_config() -> Arc<rustls::ServerConfig> {
+    // ring, as the client (`ftp::tls::connector`).
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec()));
     let config = rustls::ServerConfig::builder_with_provider(provider)
