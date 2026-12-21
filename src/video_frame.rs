@@ -23,7 +23,7 @@ pub(crate) struct FrameMeta {
     make: Option<String>,
     model: Option<String>,
     /// The moment the frame shows, in the computer's time zone (EXIF dates are local).
-    taken: Option<jiff::Zoned>,
+    taken: Option<jiff::ZonedDateTime>,
     place: Option<Place>,
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn frame_meta(tags: &[(&str, String)], at: f64, track: Option<Place>,
         .filter(|t| t.as_second() > 0)
         // A position past jiff's bounds, or infinite, leaves no date (audit 6/12 V.1: a panic before).
         .and_then(|t| t.checked_add(jiff::SignedDuration::try_from_secs_f64(at.max(0.0)).ok()?).ok())
-        .map(|t| t.to_zoned(tz.clone()));
+        .map(|t| t.to_zoned_datetime(tz.clone()));
     let located = tag(&["location", "com.apple.quicktime.location.ISO6709"]).and_then(|l| crate::meta::iso6709(&l));
     FrameMeta {
         make: tag(&["com.android.manufacturer", "com.apple.quicktime.make", "make"]),

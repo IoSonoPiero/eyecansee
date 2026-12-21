@@ -767,7 +767,7 @@ mod tests {
         let key = super::phone_modified(taken);
         assert_eq!(key, "2026-11-24T10:30:05");
         // Shown and sorted in the computer's zone: the phone's clock time, whatever the zone.
-        let at = |tz: &TimeZone| crate::human::parse_modified_in(&key, tz).unwrap().to_zoned(tz.clone()).datetime();
+        let at = |tz: &TimeZone| crate::human::parse_modified_in(&key, tz).unwrap().to_zoned_datetime(tz.clone()).datetime();
         let clock = jiff::civil::date(2026, 11, 24).at(10, 30, 5, 0);
         assert_eq!((at(&rome), at(&new_york)), (clock, clock));
         assert_eq!(crate::human::parse_modified_in(&key, &rome).unwrap().as_second(), 1795516205 - 3600);

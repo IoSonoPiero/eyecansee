@@ -456,7 +456,7 @@ pub(crate) fn old_phone_key_in(modified: &str, tz: &jiff::tz::TimeZone) -> Optio
         return None;
     }
     let civil = modified.parse::<jiff::civil::DateTime>().ok()?;
-    Some(civil.to_zoned(tz.clone()).ok()?.timestamp().as_second().to_string())
+    Some(civil.to_zoned_datetime(tz.clone()).ok()?.timestamp().as_second().to_string())
 }
 
 /// `old_phone_key_in` the computer's time zone: the key the same file had before #335 if the zone
@@ -865,7 +865,7 @@ mod tests {
     fn old_phone_key_only_in_the_same_zone() {
         use jiff::tz::{Offset, TimeZone};
         let rome = TimeZone::fixed(Offset::constant(1));
-        let old = (jiff::civil::date(2026, 11, 24).at(10, 30, 5, 0).to_zoned(rome.clone()).unwrap().timestamp().as_second()).to_string();
+        let old = (jiff::civil::date(2026, 11, 24).at(10, 30, 5, 0).to_zoned_datetime(rome.clone()).unwrap().timestamp().as_second()).to_string();
         assert_eq!(old_phone_key_in("2026-11-24T10:30:05", &rome), Some(old.clone()));
         assert_ne!(old_phone_key_in("2026-11-24T10:30:05", &TimeZone::fixed(Offset::constant(-5))), Some(old));
         for other in ["1795516205", "2026-04-16T10:00:00Z", "2026-04-16T10:00:00+02:00", ""] {

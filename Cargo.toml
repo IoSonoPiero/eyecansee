@@ -46,8 +46,8 @@ egui_commonmark = "0.26.0"
 fluent-bundle = "0.16.0"
 # Stream of chunks for uploads to phones (copy and move).
 futures-util = "0.3.34"
-# File date in the status bar; already compiled for OpenDAL.
-jiff = "0.2.38"
+# File date in the status bar; jiff 1, already built for trash (OpenDAL 0.59 keeps its own 0.2).
+jiff = "1.1.1"
 image = "0.25.10"
 # Components downloaded when needed (component.rs) come gzip-compressed; already compiled for image.
 flate2 = "1.1.10"

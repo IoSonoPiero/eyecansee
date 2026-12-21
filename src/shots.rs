@@ -305,7 +305,7 @@ impl crate::App {
 
 /// The date `stage.sh` gives to every file, so that no picture shows when it was taken.
 fn fake_date(path: &std::path::Path) {
-    let when = jiff::civil::datetime(2025, 7, 14, 18, 30, 0, 0).to_zoned(jiff::tz::TimeZone::system()).expect("shots: date");
+    let when = jiff::civil::datetime(2025, 7, 14, 18, 30, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::system()).expect("shots: date");
     let file = std::fs::File::options().write(true).open(path).unwrap_or_else(|e| panic!("shots: date {}: {e}", path.display()));
     file.set_modified(when.timestamp().into()).expect("shots: date");
 }

@@ -687,7 +687,7 @@ fn codec_name(codec: &str) -> String {
 /// none for the zero dates some cameras write.
 fn local_time(t: &str) -> Option<String> {
     let ts: jiff::Timestamp = first(t).parse().ok()?;
-    let local = ts.to_zoned(jiff::tz::TimeZone::system());
+    let local = ts.to_zoned_datetime(jiff::tz::TimeZone::system());
     (local.year() >= 1990).then(|| local.strftime("%Y-%m-%d %H:%M:%S").to_string())
 }
 

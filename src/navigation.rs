@@ -676,8 +676,8 @@ mod tests {
         let dir = crate::audit_family_1::folder("sort-dirs", &["a.png"]);
         for (name, year) in [("a", 2020), ("b", 2024), ("c", 2022)] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
-            let at = jiff::civil::date(year, 1, 1).at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
-            std::fs::File::open(dir.join(name)).unwrap().set_modified(std::time::SystemTime::from(at.timestamp())).unwrap();
+            let at = jiff::civil::date(year, 1, 1).at(12, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap();
+            std::fs::File::open(dir.join(name)).unwrap().set_modified(std::time::SystemTime::try_from(at.timestamp()).unwrap()).unwrap();
         }
         let mut h = crate::audit_family_1::Harness::new(&dir);
         h.app.set_sort(SortBy::Name, false);

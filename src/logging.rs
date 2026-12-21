@@ -150,7 +150,7 @@ fn log_time() -> f64 {
 /// The local date and time in the name of a log file, `2026-11-22_143005`: sorted by name, the
 /// files are in the order they were made.
 fn stamp() -> String {
-    let t = jiff::Zoned::now().datetime();
+    let t = jiff::ZonedDateTime::now().datetime();
     format!("{:04}-{:02}-{:02}_{:02}{:02}{:02}", t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second())
 }
 
