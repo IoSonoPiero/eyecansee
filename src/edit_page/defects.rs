@@ -317,7 +317,7 @@ fn drawn_width(text: &str, font: &str) -> f32 {
     use resvg::usvg;
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><text font-family="'{font}', sans-serif" font-size="100">{text}</text></svg>"#);
     let tree = usvg::Tree::from_str(&svg, &crate::decode::usvg_options()).unwrap();
-    tree.root().abs_bounding_box().width() / 100.0
+    tree.root().abs_bounding_box().map_or(0.0, |r| r.width()) / 100.0
 }
 
 /// #310, first part: the letters being typed are in the text's font, as wide as they will be

@@ -252,10 +252,10 @@ fn kept_before(frames: Vec<(f64, ColorImage)>, target: f64, max_bytes: usize) ->
         }
     }
     kept.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut bytes: usize = kept.iter().map(|(_, i)| i.pixels.len() * 4).sum();
+    let mut bytes: usize = kept.iter().map(|(_, i)| i.pixels().len() * 4).sum();
     let mut drop = 0;
     while bytes > max_bytes && drop < kept.len() {
-        bytes -= kept[drop].1.pixels.len() * 4;
+        bytes -= kept[drop].1.pixels().len() * 4;
         drop += 1;
     }
     kept.split_off(drop)

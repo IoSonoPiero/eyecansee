@@ -39,7 +39,7 @@ fn td3_phone_thumbnails_live() {
         for f in &files {
             let name = source::name(&f.path).to_string();
             let t = Instant::now();
-            let made = generate(&op, &base, f.clone(), || true).await.map(|img| img.size);
+            let made = generate(&op, &base, f.clone(), || true).await.map(|img| img.resolution());
             let whole = t.elapsed();
             let t = Instant::now();
             let head = op.read_range(&f.path, 0, head_len).await.unwrap();

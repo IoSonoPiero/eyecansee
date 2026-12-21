@@ -289,15 +289,15 @@ impl App {
         drawn.asked = drawn.asked.max(side);
         match image {
             Ok(h) => {
-                let [w, ht] = h.image.size;
+                let [w, ht] = h.image.resolution();
                 if open.column.drawn(page, [w as u32, ht as u32]) {
                     open.strip.sizes_changed();
                 }
-                drawn.bytes = (w * ht * 4) + h.halves.iter().map(|c| c.size[0] * c.size[1] * 4).sum::<usize>();
+                drawn.bytes = (w * ht * 4) + h.halves.iter().map(|c| c.resolution()[0] * c.resolution()[1] * 4).sum::<usize>();
                 let picture = crate::mipmap::Picture::halved(ctx, "pdf page", h);
                 let copies: Vec<&egui::TextureHandle> = picture.copies().collect();
-                let small = copies[crate::pdf_column::small_copy(&copies.iter().map(|t| t.size()).collect::<Vec<_>>())].clone();
-                drawn.small_bytes = small.size()[0] * small.size()[1] * 4;
+                let small = copies[crate::pdf_column::small_copy(&copies.iter().map(|t| t.resolution()).collect::<Vec<_>>())].clone();
+                drawn.small_bytes = small.resolution()[0] * small.resolution()[1] * 4;
                 drawn.small = Some(small);
                 drawn.picture = Some(picture);
                 drawn.failed = None;

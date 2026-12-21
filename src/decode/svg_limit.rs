@@ -235,7 +235,7 @@ mod tests {
     /// grid, the options with the fonts (CAD, editor) and the icons.
     fn shown(svg: &[u8]) -> [bool; 4] {
         let red = |[r, g, _, a]: [u8; 4]| r > 200 && g < 50 && a > 200;
-        let middle = |c: &eframe::egui::ColorImage| red(c.pixels[c.size[1] / 2 * c.size[0] + c.size[0] / 2].to_array());
+        let middle = |c: &eframe::egui::ColorImage| red(c.pixels()[c.resolution()[1] / 2 * c.resolution()[0] + c.resolution()[0] / 2].to_array());
         let grid = thumbnail(svg, "a.svg", 64).unwrap().to_rgba8();
         let fonts = usvg::Tree::from_data(svg, &usvg_options()).unwrap();
         [middle(&decode(svg, "a.svg").unwrap()), red(grid.get_pixel(grid.width() / 2, grid.height() / 2).0), fonts.root().has_children(), middle(&crate::icons::render(std::str::from_utf8(svg).unwrap(), 16))]
@@ -374,7 +374,7 @@ mod tests {
         use std::io::Write;
         let svgz = padded_svgz(1000);
         let middle = |c: &eframe::egui::ColorImage| {
-            let [r, g, _, a] = c.pixels[c.size[1] / 2 * c.size[0] + c.size[0] / 2].to_array();
+            let [r, g, _, a] = c.pixels()[c.resolution()[1] / 2 * c.resolution()[0] + c.resolution()[0] / 2].to_array();
             r > 200 && g < 50 && a > 200
         };
         assert!(middle(&decode(&svgz, "x.svgz").unwrap()), "the SVGZ");
@@ -399,7 +399,7 @@ mod tests {
         let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30">{images}</svg>"#);
         let shown = decode(svg.as_bytes(), "x.svg").unwrap();
         let red = |i: usize| {
-            let [r, g, _, a] = shown.pixels[shown.size[1] / 2 * shown.size[0] + shown.size[0] * (2 * i + 1) / 6].to_array();
+            let [r, g, _, a] = shown.pixels()[shown.resolution()[1] / 2 * shown.resolution()[0] + shown.resolution()[0] * (2 * i + 1) / 6].to_array();
             r > 200 && g < 50 && a > 200
         };
         assert_eq!([red(0), red(1), red(2)], [true, true, false]);

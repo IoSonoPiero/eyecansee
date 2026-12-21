@@ -158,7 +158,7 @@ impl App {
         let (area, pixels) = match (w.clip_patch(img.as_deref()), img) {
             (Some(patch), _) => patch,
             (None, Some(img)) => {
-                let [iw, ih] = img.size;
+                let [iw, ih] = img.resolution();
                 if !crate::edit::resize::fits(iw, ih) {
                     let (max, mp) = (crate::edit::resize::MAX_SIDE.to_string(), (crate::new_image::MAX_PIXELS / 1_000_000).to_string());
                     self.error = Some(self.i18n.t_args("edit-paste-too-big", &[("w", &iw.to_string()), ("h", &ih.to_string()), ("max", &max), ("mp", &mp)]));
@@ -202,7 +202,7 @@ impl super::Window {
     /// The part copied as a patch a little aside of where it was; none when `img`, the image in
     /// the clipboard, is of another size: copied elsewhere after the part, it wins.
     fn clip_patch(&self, img: Option<&ColorImage>) -> Option<(crate::edit::doc::Area, crate::edit::doc::Pixels)> {
-        let (a, p) = self.clip.as_ref().filter(|(_, p)| img.is_none_or(|i| i.size == [p.image().width() as usize, p.image().height() as usize]))?;
+        let (a, p) = self.clip.as_ref().filter(|(_, p)| img.is_none_or(|i| i.resolution() == [p.image().width() as usize, p.image().height() as usize]))?;
         let step = self.long() / 40.0;
         Some((crate::edit::doc::Area { centre: Pt::new(a.centre.x + step, a.centre.y + step), ..*a }, p.clone()))
     }
@@ -219,7 +219,7 @@ impl super::Window {
 /// The pixels of an image from the clipboard of another program, for a patch. `None` for one
 /// larger than the editor takes (audit 5.10).
 fn patch_pixels(img: &ColorImage) -> Option<crate::edit::doc::Pixels> {
-    if !crate::edit::resize::fits(img.size[0], img.size[1]) {
+    if !crate::edit::resize::fits(img.resolution()[0], img.resolution()[1]) {
         return None;
     }
     Some(crate::edit::doc::Pixels::new(crate::frames::unmultiplied(img)))
@@ -326,7 +326,7 @@ mod tests {
         let img = std::sync::Arc::new(ColorImage::filled([2, 1], egui::Color32::RED));
         let mut v = CtrlV::default();
         let (a, keep) = clip_event(&Event::PasteImage(img), &mut v);
-        assert!(matches!(&a, Some(Act::EditPaste(Some(i))) if i.size == [2, 1]) && !keep, "the image with the paste");
+        assert!(matches!(&a, Some(Act::EditPaste(Some(i))) if i.resolution() == [2, 1]) && !keep, "the image with the paste");
         assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut v), (None, true)));
         // Nothing on the clipboard: Ctrl let go after V, then before it (P101W).
         assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut v), (Some(Act::EditPaste(None)), true)));

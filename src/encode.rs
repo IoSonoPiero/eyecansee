@@ -732,7 +732,7 @@ pub(crate) mod tests {
             }
         }
         // The preview of Save as… and of the editor: its own pixels, no copy of the picture.
-        let (p, most) = crate::test_alloc::peak(|| crate::decode::preview(&rgb).size);
+        let (p, most) = crate::test_alloc::peak(|| crate::decode::preview(&rgb).resolution());
         let shown = p[0] * p[1] * 4;
         println!("preview: {most} bytes at most for {shown} shown");
         if most >= shown + rgb.as_bytes().len() / 2 {

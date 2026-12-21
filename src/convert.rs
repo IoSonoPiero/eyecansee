@@ -233,7 +233,7 @@ impl crate::App {
         }
         w.original = Some(r.map(|(original, preview, size)| {
             if before != Some((original.image.width(), original.image.height())) {
-                w.pan = egui::vec2(preview.image.size[0] as f32, preview.image.size[1] as f32) / 2.0;
+                w.pan = egui::vec2(preview.image.resolution()[0] as f32, preview.image.resolution()[1] as f32) / 2.0;
             }
             // With its halves, made where it was read: shown fitted, smaller than its pixels (`mipmap`).
             (original, Picture::halved(ctx, "convert-original", preview), size)

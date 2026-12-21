@@ -153,7 +153,7 @@ fn picture(ctx: &egui::Context, p: &Pixels) -> Picture {
 fn piece(ui: &egui::Ui, painter: &egui::Painter, w: &Window, view: &View, i: usize) {
     let Some(Obj { shape: Shape::Patch { area, pixels, mirrored }, style }) = w.doc.objects.get(i) else { return };
     let Some((_, pic)) = w.objects.pieces.iter().find(|(p, _)| p == pixels) else { return };
-    let [tw, th] = pic.size().map(|v| v as f32);
+    let [tw, th] = pic.resolution().map(|v| v as f32);
     let ppp = ui.ctx().pixels_per_point();
     let out = [area.w.abs() * view.k * ppp, area.h.abs() * view.k * ppp];
     let scale = (out[0] / tw).max(out[1] / th);

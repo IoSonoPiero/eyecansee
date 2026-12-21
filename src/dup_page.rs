@@ -395,9 +395,9 @@ impl App {
         }
         match w.thumbs.get(&file.path) {
             Some(Some(Ok(tex))) => {
-                let fit = egui::Rect::from_center_size(rect.center(), tex.size_vec2() * (THUMB / tex.size_vec2().max_elem()));
+                let fit = egui::Rect::from_center_size(rect.center(), tex.resolution_vec2() * (THUMB / tex.resolution_vec2().max_elem()));
                 // Smaller than its pixels: from the halved copy of its size (`mipmap`).
-                let id = tex.id_at(fit.width() * ui.ctx().pixels_per_point() / tex.size_vec2().x);
+                let id = tex.id_at(fit.width() * ui.ctx().pixels_per_point() / tex.resolution_vec2().x);
                 egui::Image::new(egui::load::SizedTexture::new(id, fit.size())).paint_at(ui, fit);
             }
             Some(Some(Err(e))) => {

@@ -738,7 +738,7 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
         // 4K draws 33 MB frames (Fable's review, 23/11/2026).
         if let Some(kept) = st.record.as_mut() {
             kept.push((at, frame.clone()));
-            let each = frame.pixels.len() * 4;
+            let each = frame.pixels().len() * 4;
             while kept.len() > RECORDED || kept.len() * each > RECORD_BYTES {
                 kept.remove(0);
             }
@@ -1203,7 +1203,7 @@ pub(crate) mod tests {
                 }
                 if let Some(f) = player.frame() {
                     first_frame.get_or_insert_with(Instant::now);
-                    frames.push(f.size);
+                    frames.push(f.resolution());
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }

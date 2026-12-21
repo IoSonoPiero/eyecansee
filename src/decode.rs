@@ -271,9 +271,7 @@ pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, Strin
     };
     let svg = (kind(name) == Some(Kind::Svg)).then(|| svg_header(bytes)).flatten();
     let [w, h] = svg.map(|h| h.size).or(own).unwrap_or([img.width(), img.height()]);
-    let mut image = to_color_image(fit_texture(img));
-    image.source_size = eframe::egui::vec2(w as f32, h as f32);
-    Ok(image)
+    Ok(to_color_image(fit_texture(img)).with_source_size(eframe::egui::vec2(w as f32, h as f32)))
 }
 
 /// `img`, reduced when it is larger than a texture, without a copy of it in floats (`reduce`).
@@ -284,8 +282,8 @@ fn fit_texture(img: DynamicImage) -> DynamicImage {
 /// The own size of a picture `decode` made, when it is not the size it is shown at (a picture
 /// larger than the texture limit, an SVG): what the status bar says, as the metadata panel.
 pub fn own_size(image: &ColorImage) -> Option<[u32; 2]> {
-    let own = [image.source_size.x.round() as u32, image.source_size.y.round() as u32];
-    (own != [image.size[0] as u32, image.size[1] as u32]).then_some(own)
+    let own = [image.source_size().x.round() as u32, image.source_size().y.round() as u32];
+    (own != [image.resolution()[0] as u32, image.resolution()[1] as u32]).then_some(own)
 }
 
 /// Thumbnail for the grid, long side at most `side`.
@@ -835,7 +833,7 @@ pub(crate) mod tests {
             v
         };
         let big = decode(&png(8200, 4), "big.png").unwrap();
-        assert_eq!(big.size[0], 8192);
+        assert_eq!(big.resolution()[0], 8192);
         assert_eq!(own_size(&big), Some([8200, 4]));
         assert_eq!(own_size(&decode(&png(30, 20), "small.png").unwrap()), None);
     }
@@ -854,9 +852,9 @@ pub(crate) mod tests {
         let bytes = c.compress_to_vec(pixels).unwrap();
         let shown = decode(&bytes, "a.jpg").unwrap();
         let before = to_color_image(jpeg_scaled(&bytes, u32::MAX).unwrap().resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle));
-        assert_eq!(shown.size, before.size);
+        assert_eq!(shown.resolution(), before.resolution());
         assert_eq!(own_size(&shown), Some([w, h]));
-        let diff: Vec<u8> = shown.pixels.iter().zip(&before.pixels).flat_map(|(a, b)| [a.r().abs_diff(b.r()), a.g().abs_diff(b.g()), a.b().abs_diff(b.b())]).collect();
+        let diff: Vec<u8> = shown.pixels().iter().zip(before.pixels()).flat_map(|(a, b)| [a.r().abs_diff(b.r()), a.g().abs_diff(b.g()), a.b().abs_diff(b.b())]).collect();
         let mean = diff.iter().map(|&d| f64::from(d)).sum::<f64>() / diff.len() as f64;
         assert!(mean < 2.0, "mean difference {mean}");
         // EXIF orientation 6 (turned 90°), in an APP1 segment after SOI.
@@ -868,12 +866,12 @@ pub(crate) mod tests {
         app1.extend(0u32.to_le_bytes());
         let turned = [&bytes[..2], &app1, &bytes[2..]].concat();
         let shown = decode(&turned, "a.jpg").unwrap();
-        assert_eq!(shown.size, [before.size[1], before.size[0]]);
+        assert_eq!(shown.resolution(), [before.resolution()[1], before.resolution()[0]]);
         assert_eq!(own_size(&shown), Some([h, w]));
         let o = crate::encode::Options { format: crate::encode::Format::Jpeg, jpeg_lossless: true, ..Default::default() };
         let lossless = crate::encode::Original::with_meta(DynamicImage::ImageRgb8(image::RgbImage::new(8200, 4)), &[]).encode(&o).unwrap();
         let shown = decode(&lossless, "a.jpg").unwrap();
-        assert_eq!((shown.size, own_size(&shown)), ([8192, 4], Some([8200, 4])));
+        assert_eq!((shown.resolution(), own_size(&shown)), ([8192, 4], Some([8200, 4])));
     }
 
     /// The thumbnail of a JPEG smaller than the thumbnail is the picture at its own size, as a
@@ -905,14 +903,14 @@ pub(crate) mod tests {
         let mut gif = Vec::new();
         let frame = |c| image::Frame::new(image::RgbaImage::from_pixel(4, 4, c));
         image::codecs::gif::GifEncoder::new(&mut gif).encode_frames([frame(red), frame(blue)]).unwrap();
-        let first = decode(&gif, "a.gif").unwrap().pixels[0];
+        let first = decode(&gif, "a.gif").unwrap().pixels()[0];
         assert!(first.r() > 200 && first.b() < 50, "{first:?}");
         let mut tiff = Vec::new();
         let mut enc = tiff::encoder::TiffEncoder::new(std::io::Cursor::new(&mut tiff)).unwrap();
         for c in [[255u8, 0, 0], [0, 0, 255]] {
             enc.write_image::<tiff::encoder::colortype::RGB8>(4, 4, &c.repeat(16)).unwrap();
         }
-        assert_eq!(decode(&tiff, "a.tif").unwrap().pixels[0], Color32::RED);
+        assert_eq!(decode(&tiff, "a.tif").unwrap().pixels()[0], Color32::RED);
     }
 
     #[test]
@@ -929,10 +927,10 @@ pub(crate) mod tests {
 
         let svg_src = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
         let img = decode(svg_src, "x.svg").unwrap();
-        assert_eq!(img.size, [2048, 1024]);
+        assert_eq!(img.resolution(), [2048, 1024]);
         // The status bar says the SVG's own size, as the metadata panel.
         assert_eq!(own_size(&img), Some([20, 10]));
-        assert_eq!(img.pixels[0], eframe::egui::Color32::RED);
+        assert_eq!(img.pixels()[0], eframe::egui::Color32::RED);
         // Its own size in the metadata panel, not the one it is drawn at; no colour model.
         let h = header(svg_src, "x.svg").unwrap();
         assert_eq!((h.format.as_str(), h.size, h.color.is_none()), ("SVG", [20, 10], true));
@@ -941,12 +939,12 @@ pub(crate) mod tests {
         let mut png = Vec::new();
         RgbaImage::new(3, 2).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         // Wrong extension: the PNG content is recognised anyway.
-        assert_eq!(decode(&png, "photo.heic").unwrap().size, [3, 2]);
+        assert_eq!(decode(&png, "photo.heic").unwrap().resolution(), [3, 2]);
 
         // TGA has no signature: the extension must be enough.
         let mut tga = Vec::new();
         RgbaImage::new(4, 1).write_to(&mut Cursor::new(&mut tga), image::ImageFormat::Tga).unwrap();
-        assert_eq!(decode(&tga, "x.tga").unwrap().size, [4, 1]);
+        assert_eq!(decode(&tga, "x.tga").unwrap().resolution(), [4, 1]);
 
         assert!(decode(b"I am not an image", "x.jpg").is_err());
         assert_eq!(thumbnail(&png, "x.png", 2).unwrap().width(), 2);
@@ -960,7 +958,7 @@ pub(crate) mod tests {
         let near = |got: [u8; 4], what: &str| assert!(got.iter().zip([255u8, 128, 0, 128]).all(|(&g, w)| g.abs_diff(w) <= 2), "{what}: {got:?}");
         let img = svg(half.as_bytes()).unwrap().to_rgba8();
         near(img.get_pixel(img.width() / 2, img.height() / 2).0, "picture");
-        near(crate::icons::render(half, 8).pixels[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
+        near(crate::icons::render(half, 8).pixels()[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
         // The app's icon: its pixels as tiny-skia draws them, each one unmultiplied.
         let side = 48;
         let tree = usvg::Tree::from_data(crate::test_copy::ICON_SVG, &usvg_plain()).unwrap();
@@ -988,7 +986,7 @@ pub(crate) mod tests {
         ];
         for start in starts {
             let bytes = format!("{start}{svg}").into_bytes();
-            let img = decode(&bytes, "x.jpg").map(|i| (i.size, i.pixels[0]));
+            let img = decode(&bytes, "x.jpg").map(|i| (i.resolution(), i.pixels()[0]));
             assert_eq!(img, Ok(([2048, 1024], eframe::egui::Color32::RED)), "starting with {start:?}");
             assert!(sniff(&bytes) == Some(Kind::Svg), "not recognised: {start:?}");
             assert_eq!(decode_full(&bytes, "x.jpg").map(|i| (i.width(), i.height())), Ok((2048, 1024)));
@@ -1137,9 +1135,9 @@ pub(crate) mod tests {
             let t = std::time::Instant::now();
             match decode(&std::fs::read(&p).unwrap(), &name) {
                 Ok(img) => {
-                    println!("OK   {name:28} {:?} {:?}", img.size, t.elapsed());
+                    println!("OK   {name:28} {:?} {:?}", img.resolution(), t.elapsed());
                     if let Some(out) = &out {
-                        let [w, h] = img.size.map(|s| s as u32);
+                        let [w, h] = img.resolution().map(|s| s as u32);
                         let rgba = RgbaImage::from_raw(w, h, img.as_raw().to_vec()).unwrap();
                         rgba.save(out.join(format!("{name}.png"))).unwrap();
                     }

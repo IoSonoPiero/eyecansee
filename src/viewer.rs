@@ -535,13 +535,13 @@ impl App {
         }
         let turn = held.map_or(self.turn, |(turn, _)| turn);
         // Two drawings compared: N and Shift+N zoom to a change.
-        if let Some((zoom, pan)) = self.compare_jump(tex.size_vec2(), rect, ppp) {
+        if let Some((zoom, pan)) = self.compare_jump(tex.resolution_vec2(), rect, ppp) {
             (self.zoom, self.pan) = (Some(zoom), pan);
         }
         let t = paint::turned_size(tex, turn);
         // A layout of a drawing has no file pixels: its percentages stay the texture's.
         let own = if sheet.is_some() { None } else { self.files().get(current).and_then(|f| self.own_sizes.get(&f.path).copied()) };
-        let per = zoom::file_per_texture(own, tex.size());
+        let per = zoom::file_per_texture(own, tex.resolution());
         let cad = self.files().get(current).is_some_and(|f| crate::cad::is_cad(&f.path));
         let bounds = zoom::view_bounds([rect.width() * ppp, rect.height() * ppp], [t.x, t.y], per, self.settings.max_zoom, cad);
         let frame = ZoomFrame { rect, ppp, turned: t, turn, per, bounds, cad };
@@ -594,7 +594,7 @@ impl App {
             }
         };
         // A CAD drawing: drawn again sharp once the view stops.
-        self.cad_sharpen(ui, current, tex.size_vec2(), dest, uv);
+        self.cad_sharpen(ui, current, tex.resolution_vec2(), dest, uv);
         self.cad_measure(ui, response, current, dest, uv);
         if cad && turn.is_none() {
             crate::cad_view::ucs_corner(&painter, rect);

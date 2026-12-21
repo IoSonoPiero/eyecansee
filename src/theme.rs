@@ -265,6 +265,8 @@ pub fn strip(v: &Visuals) -> [Color32; 4] {
 pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     ctx.set_visuals_of(Theme::Light, light());
     ctx.set_visuals_of(Theme::Dark, dark());
+    // Rows 3 points apart, as up to egui 0.37 (0.38 made it 4: every list and window grew).
+    ctx.all_styles_mut(|s| s.spacing.item_spacing.y = 3.0);
     choose(ctx, choice);
 }
 
@@ -296,6 +298,12 @@ pub fn viewer_bar() -> [Color32; 5] {
     [w.inactive.bg_fill, w.inactive.bg_stroke.color, v.weak_text_color(), v.text_color(), w.hovered.fg_stroke.color]
 }
 
+/// Inline code (`code` in the guide) as egui 0.37 drew it: square corners, no room beside the
+/// letters, the background one pixel above and below them; egui 0.38 rounds it and pads it.
+fn code(bg_color: Color32) -> egui::style::CodeVisuals {
+    egui::style::CodeVisuals { bg_color, corner_radius: CornerRadius::ZERO, margin: egui::Margin { left: 0, right: 0, top: 1, bottom: 1 }, ..Default::default() }
+}
+
 /// Buttons with the same rounding as windows and tiles.
 fn rounded(v: &mut Visuals) {
     let r = CornerRadius::same(5);
@@ -313,7 +321,7 @@ fn light() -> Visuals {
     v.window_fill = rgb(255, 255, 255);
     v.extreme_bg_color = rgb(255, 255, 255);
     v.faint_bg_color = rgb(238, 240, 242);
-    v.code_bg_color = rgb(236, 238, 241);
+    v.code = code(rgb(236, 238, 241));
     v.window_stroke = Stroke::new(1.0, rgb(208, 212, 218));
     v.weak_text_color = Some(rgb(87, 96, 106));
     v.hyperlink_color = rgb(31, 95, 214);
@@ -355,7 +363,7 @@ fn dark() -> Visuals {
     v.window_fill = rgb(38, 40, 43);
     v.extreme_bg_color = rgb(20, 21, 23);
     v.faint_bg_color = rgb(38, 40, 43);
-    v.code_bg_color = rgb(44, 46, 50);
+    v.code = code(rgb(44, 46, 50));
     v.window_stroke = Stroke::new(1.0, rgb(58, 61, 66));
     v.weak_text_color = Some(rgb(139, 145, 153));
     v.hyperlink_color = rgb(121, 168, 255);
@@ -478,6 +486,16 @@ pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// egui 0.38 put 4 points between rows, 3 before: every list, menu and window grew taller.
+    #[test]
+    fn rows_as_close_as_before() {
+        let ctx = egui::Context::default();
+        apply(&ctx, ThemeChoice::Dark);
+        for theme in [Theme::Light, Theme::Dark] {
+            assert_eq!(ctx.style_of(theme).spacing.item_spacing, egui::vec2(8.0, 3.0), "{theme:?}");
+        }
+    }
 
     /// WCAG contrast ratio of two colours.
     fn contrast(a: Color32, b: Color32) -> f32 {

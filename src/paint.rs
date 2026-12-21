@@ -22,7 +22,7 @@ pub fn paint_zoomed(painter: &egui::Painter, rect: egui::Rect, tex: &Picture, sc
 }
 
 pub fn turned_size(tex: &TextureHandle, turn: Turn) -> egui::Vec2 {
-    let t = tex.size_vec2();
+    let t = tex.resolution_vec2();
     if turn.sideways() { egui::vec2(t.y, t.x) } else { t }
 }
 

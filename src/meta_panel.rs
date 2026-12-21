@@ -338,7 +338,7 @@ impl App {
             } else if let Some(Ok(tex)) = self.full.get(&current) {
                 // Its own size, as the metadata panel: not the reduced one beyond 8192 px, nor the
                 // 2048 px an SVG is drawn at.
-                let [w, h] = self.own_sizes.get(&f.path).copied().unwrap_or_else(|| tex.size().map(|n| n as u32));
+                let [w, h] = self.own_sizes.get(&f.path).copied().unwrap_or_else(|| tex.resolution().map(|n| n as u32));
                 let size = if self.turn.sideways() { [h, w] } else { [w, h] };
                 ui.separator();
                 ui.label(self.size_text(&f.path, size));

@@ -29,7 +29,7 @@ impl App {
         let name = self.files().get(index).map(|f| f.path.clone()).unwrap_or_default();
         match &image {
             Err(e) => log!("{} {index} {name:?}: ERROR {e}", if thumb { "thumbnail" } else { "image" }),
-            Ok(img) if !thumb => log!("image {index} {name:?}: {}x{}", img.size[0], img.size[1]),
+            Ok(img) if !thumb => log!("image {index} {name:?}: {}x{}", img.resolution()[0], img.resolution()[1]),
             Ok(_) => {}
         }
         if thumb {
