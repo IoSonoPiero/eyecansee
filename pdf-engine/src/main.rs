@@ -29,6 +29,9 @@ mod fence {
     }
 }
 mod fold;
+/// The fonts of Windows in place of those a PDF names and has not in it.
+#[cfg(windows)]
+mod fonts_windows;
 mod layers;
 mod lex;
 mod pages;
