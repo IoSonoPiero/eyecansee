@@ -1112,7 +1112,7 @@ mod tests {
         };
         // The oracle: the grid shows the thumbnails made from the files, 8x6.
         h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails shown");
-        let shown: Vec<[usize; 2]> = (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).size()).collect();
+        let shown: Vec<[usize; 2]> = (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).resolution()).collect();
         assert_eq!(shown, vec![[8, 6]; 3], "the thumbnails of the files are not 8x6");
         let old = image::DynamicImage::new_rgb8(5, 5);
         for f in h.app.files().to_vec() {
@@ -1139,7 +1139,7 @@ mod tests {
         h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails shown again");
         let _ = release.send(());
         settled();
-        (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).size()).collect()
+        (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).resolution()).collect()
     }
 
     /// #326: after "Empty the thumbnail cache" the grid shows thumbnails made again from the

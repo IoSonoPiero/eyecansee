@@ -1,4 +1,4 @@
-//! The memory resvg 0.48.1 takes to draw an SVG, counted on its `usvg::Tree` before it is drawn
+//! The memory resvg 0.50.0 takes to draw an SVG, counted on its `usvg::Tree` before it is drawn
 //! (DS2N). resvg draws each group with an opacity, a mask, a clip, a filter or a blend on a layer
 //! of its own, as large as what the group holds and up to 5 times the canvas a side, and keeps
 //! the layers of the groups one inside the other all at once: 126 of them, each as large as the
@@ -110,12 +110,33 @@ impl Walk {
 
     /// resvg's `render_group`: a group that is not isolated draws on the pixmap it is in; one
     /// that is, on a layer as large as what it holds, 2 pixels more a side without a filter,
-    /// within `most`.
+    /// within `most`. A group with a filter is drawn on its layer not turned (nor skewed), only
+    /// scaled, and put turned on the pixmap after (`rest`, since resvg 0.50).
     fn group(&self, g: &usvg::Group, transform: tiny_skia::Transform, size: [u32; 2]) -> Layers {
         let transform = transform.pre_concat(g.transform());
         if !g.should_isolate() {
             return self.nodes(g, transform, size);
         }
+        let Some((walk, transform)) = self.unturned(g, transform) else { return Layers::default() };
+        walk.isolated(g, transform)
+    }
+
+    /// resvg's `rest` of `render_group`: for a group with a filter, the turn of `transform` taken
+    /// away, with the largest layer turned back as well; for one without, as they are.
+    fn unturned(&self, g: &usvg::Group, transform: tiny_skia::Transform) -> Option<(Walk, tiny_skia::Transform)> {
+        let rest = if g.filters().is_empty() {
+            tiny_skia::Transform::identity()
+        } else {
+            let (sx, sy) = (transform.sx.hypot(transform.ky), transform.kx.hypot(transform.sy));
+            tiny_skia::Transform::from_row(transform.sx / sx, transform.ky / sx, transform.kx / sy, transform.sy / sy, 0.0, 0.0)
+        };
+        let back = rest.invert()?;
+        let most = self.most.to_rect().transform(back)?.round_out()?;
+        Some((Walk { most }, back.pre_concat(transform)))
+    }
+
+    /// resvg's `render_layer`: the layer of the isolated group `g` and what is drawn on it.
+    fn isolated(&self, g: &usvg::Group, transform: tiny_skia::Transform) -> Layers {
         let Some(area) = self.layer(g, transform) else { return Layers::default() };
         let shifted = tiny_skia::Transform::from_translate(-area.x() as f32, -area.y() as f32).pre_concat(transform);
         let own = [area.width(), area.height()];
@@ -144,7 +165,7 @@ impl Walk {
 
     /// The layer resvg makes for the isolated group `g`, or none when it makes none.
     fn layer(&self, g: &usvg::Group, transform: tiny_skia::Transform) -> Option<tiny_skia::IntRect> {
-        let b = g.layer_bounding_box().transform(transform)?;
+        let b = g.layer_bounding_box()?.transform(transform)?;
         let area = if g.filters().is_empty() {
             tiny_skia::IntRect::from_xywh(
                 (b.x().floor() as i32).checked_sub(2)?,
@@ -248,6 +269,27 @@ mod tests {
         assert!(middle && size[0] < 2048, "drawn at {size:?}, middle shown {middle}");
     }
 
+    /// resvg 0.50 draws a group with a filter on a layer that is not turned with it: turned by 45
+    /// degrees, the same square with a blur takes as large a layer as upright (resvg 0.48 made it
+    /// as large as the turned square's box, twice as many pixels), counted and measured.
+    /// Made-up test SVGs.
+    #[test]
+    fn filtered_group_turned_takes_the_layer_of_the_upright_one() {
+        let text = |turn: &str| svg(&format!(r#"<defs><filter id="f"><feGaussianBlur stdDeviation="0.2"/></filter></defs><g filter="url(#f)"{turn}><rect x="3" y="3" width="4" height="4"/></g>"#));
+        let layers_of = |turn: &str| {
+            let tree = super::super::svg_tree(text(turn).as_bytes(), crate::decode::usvg_plain()).unwrap();
+            super::layers(&tree, resvg::tiny_skia::Transform::from_scale(100.0, 100.0), [1000, 1000])
+        };
+        let turn = r#" transform="rotate(45 5 5)""#;
+        let (upright, turned) = (layers_of(""), layers_of(turn));
+        assert!(upright.held > 0, "no layer counted");
+        let ratio = turned.held as f64 / upright.held as f64;
+        assert!((0.95..1.05).contains(&ratio), "counted: turned {} bytes, upright {} bytes", turned.held, upright.held);
+        let ((_, _, upright, _), (_, _, turned, _)) = (drawn(&text(""), super::LAYERS_MOST), drawn(&text(turn), super::LAYERS_MOST));
+        let ratio = turned as f64 / upright as f64;
+        assert!((0.8..1.25).contains(&ratio), "measured: turned {turned} bytes, upright {upright} bytes");
+    }
+
     /// DS2N: an SVG within `LAYERS_MOST`, a few groups with an opacity, a mask and a filter, is
     /// drawn at 2048 px exactly as resvg draws it.
     #[test]
@@ -263,8 +305,8 @@ mod tests {
         let mut pixmap = tiny_skia::Pixmap::new(2048, 2048).unwrap();
         resvg::render(&tree, tiny_skia::Transform::from_scale(204.8, 204.8), &mut pixmap.as_mut());
         let before = crate::decode::preview(&image::DynamicImage::ImageRgba8(crate::decode::pixmap_rgba(&pixmap)));
-        assert_eq!(shown.size, [2048, 2048]);
-        assert!(shown.pixels == before.pixels, "drawn otherwise");
+        assert_eq!(shown.resolution(), [2048, 2048]);
+        assert!(shown.pixels() == before.pixels(), "drawn otherwise");
     }
 
     /// DS2N: no SVG of the system is drawn smaller: each within `LAYERS_MOST` at 2048 px, so drawn
@@ -310,10 +352,10 @@ mod tests {
             let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(canvas[0].max(1), canvas[1].max(1)) else { unreadable.push(path.to_string()); continue };
             resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
             let before = crate::decode::preview(&image::DynamicImage::ImageRgba8(crate::decode::pixmap_rgba(&pixmap)));
-            if before.size == shown.size && before.pixels == shown.pixels {
+            if before.resolution() == shown.resolution() && before.pixels() == shown.pixels() {
                 same += 1;
             } else {
-                different.push(format!("{path}: before {:?}, now {:?}", before.size, shown.size));
+                different.push(format!("{path}: before {:?}, now {:?}", before.resolution(), shown.resolution()));
             }
         }
         println!("same {same}, different {}, skipped {}, unreadable {}", different.len(), skipped.len(), unreadable.len());

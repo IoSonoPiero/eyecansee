@@ -640,7 +640,7 @@ mod tests {
         assert!(path.file_name().unwrap().to_string_lossy().starts_with(&temp_prefix()));
         let (first, doc) = copy.opened().unwrap();
         assert_eq!(doc.pages, 3);
-        assert_eq!(first.pixels[0], eframe::egui::Color32::from_rgba_unmultiplied(0, 100, 200, 255));
+        assert_eq!(first.pixels()[0], eframe::egui::Color32::from_rgba_unmultiplied(0, 100, 200, 255));
         let second = doc.file.page(1, PAGE_SIDE).unwrap();
         assert_eq!(second.get_pixel(0, 0).0, fake::colour(1));
         drop(doc);
@@ -695,7 +695,7 @@ mod tests {
         assert_eq!((doc.sizes, doc.guessed), (vec![[600.0, 800.0], [600.0, 800.0], [800.0, 600.0]], vec![false, true, false]));
         assert_eq!(OnDisk::local(dir.join("mixed.pdf")).page(2, 40).unwrap().dimensions(), (40, 30));
         let (first, doc) = OnDisk::local(old).opened().unwrap();
-        assert_eq!(first.size, [60, 80]);
+        assert_eq!(first.resolution(), [60, 80]);
         assert_eq!((doc.sizes, doc.guessed), (vec![[631.5, 842.0], [631.5, 842.0]], vec![false, true]));
         std::fs::remove_dir_all(&dir).unwrap();
     }

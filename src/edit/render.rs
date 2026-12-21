@@ -69,7 +69,7 @@ pub fn local(objects: &[Obj], a: &Area, (w, h): (u32, u32), options: &usvg::Opti
 pub fn bounds(doc: &Doc, size: (u32, u32), options: &usvg::Options) -> Option<[f32; 4]> {
     let (w, h) = doc.crop.pixels();
     let tree = tree(&svg(doc, size, &View { x: 0.0, y: 0.0, w, h, scale: 1.0 }, options), options)?;
-    let r = tree.root().abs_stroke_bounding_box();
+    let r = tree.root().abs_stroke_bounding_box()?;
     (r.width() > 0.0 && r.height() > 0.0).then(|| [r.left(), r.top(), r.right(), r.bottom()])
 }
 
@@ -425,7 +425,7 @@ fn text_box(out: &mut String, (at, size, rot): (Pt, f32, f32), (text, font): (&s
     let mut alone = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">"#);
     self::text(&mut alone, (Pt::new(0.0, 0.0), size, 0.0), text, font, "")?;
     alone.push_str("</svg>");
-    let Some((left, right)) = usvg::Tree::from_str(&alone, options).ok().map(|t| t.root().abs_bounding_box()).map(|r| (r.left(), r.right())) else { return Ok(()) };
+    let Some((left, right)) = usvg::Tree::from_str(&alone, options).ok().map(|t| t.root().abs_bounding_box().map_or((0.0, 0.0), |r| (r.left(), r.right()))) else { return Ok(()) };
     let lines = text.lines().count().max(1) as f32;
     let m = back.margin * size;
     let (x, y) = (at.x + left - m, at.y - 0.6 * size * lines - m);

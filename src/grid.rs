@@ -441,7 +441,7 @@ impl App {
         painter.rect(thumb_rect.expand(4.0), 6.0, tile, stroke, egui::StrokeKind::Inside);
         match self.thumbs.get(&file) {
             Some(Ok(tex)) => {
-                let size = tex.size_vec2();
+                let size = tex.resolution_vec2();
                 let scale = (side / size.x).min(side / size.y).min(1.0);
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 // In the centre of the tile: the tile keeps the photo together with its name.

@@ -22,8 +22,8 @@ fn noisy_blue(w: u32, h: u32) -> Vec<u8> {
 
 /// The colour in the middle of a thumbnail.
 fn middle(img: &ColorImage) -> [u8; 3] {
-    let [w, h] = img.size;
-    let c = img.pixels[(h / 2) * w + w / 2];
+    let [w, h] = img.resolution();
+    let c = img.pixels()[(h / 2) * w + w / 2];
     [c.r(), c.g(), c.b()]
 }
 
@@ -51,7 +51,7 @@ fn td3_a_phones_photo_gets_the_picture_inside_it_unless_damaged() {
         let mut made = Vec::new();
         for name in ["good.jpg", "damaged.jpg"] {
             let f = files.iter().find(|f| f.path.ends_with(name)).unwrap().clone();
-            made.push(generate(&op, &base, f, || true).await.map(|img| (img.size, middle(&img))));
+            made.push(generate(&op, &base, f, || true).await.map(|img| (img.resolution(), middle(&img))));
         }
         made
     });

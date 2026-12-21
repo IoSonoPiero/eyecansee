@@ -102,7 +102,7 @@ fn measure(line: &str, size: f32, font: Option<&str>, options: &usvg::Options) -
     let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">"#);
     let _ = super::render::text(&mut svg, (Pt::new(0.0, 0.0), size, 0.0), line, font, "");
     svg.push_str("</svg>");
-    usvg::Tree::from_str(&svg, options).map_or(0.0, |t| t.root().abs_bounding_box().width())
+    usvg::Tree::from_str(&svg, options).ok().and_then(|t| t.root().abs_bounding_box()).map_or(0.0, |r| r.width())
 }
 
 /// The width the letters of a bubble of `w` may take.

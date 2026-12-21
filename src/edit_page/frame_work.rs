@@ -275,5 +275,5 @@ fn r1_a_piece_dragged_is_not_drawn_again() {
     h.frame(Vec::new());
     let pieces = &h.app.editor.as_ref().unwrap().objects.pieces;
     assert_eq!(pieces.len(), 1, "only the piece shown has a picture");
-    assert_eq!(pieces[0].1.size()[0], crate::decode::MAX_SIDE as usize, "the picture of a piece 9000 pixels wide");
+    assert_eq!(pieces[0].1.resolution()[0], crate::decode::MAX_SIDE as usize, "the picture of a piece 9000 pixels wide");
 }

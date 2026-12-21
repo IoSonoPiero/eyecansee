@@ -37,7 +37,7 @@ fn line(e: &Event, typing: bool) -> Option<String> {
         Event::Zoom(z) => format!("ZOOM {z:.3}"),
         Event::Text(t) => format!("TEXT {} characters", t.chars().count()),
         Event::Paste(t) => format!("PASTE {} characters", t.chars().count()),
-        Event::PasteImage(img) => format!("PASTE an image {}×{}", img.size[0], img.size[1]),
+        Event::PasteImage(img) => format!("PASTE an image {}×{}", img.resolution()[0], img.resolution()[1]),
         Event::MiddleClickPaste { text, .. } => format!("PASTE (middle button) {} characters", text.chars().count()),
         Event::Copy => "COPY".to_string(),
         Event::Cut => "CUT".to_string(),

@@ -576,8 +576,8 @@ mod tests {
             if let Some(size) = player.video_size() {
                 player.set_size(size);
             }
-            if let Some(f) = player.frame().filter(|f| f.size[0] > 32 && f.pixels.iter().any(|p| *p != egui::Color32::BLACK)) {
-                return quarters_of(f.size[0], f.size[1], |x, y| std::array::from_fn(|i| f.pixels[y * f.size[0] + x].to_array()[i]));
+            if let Some(f) = player.frame().filter(|f| f.resolution()[0] > 32 && f.pixels().iter().any(|p| *p != egui::Color32::BLACK)) {
+                return quarters_of(f.resolution()[0], f.resolution()[1], |x, y| std::array::from_fn(|i| f.pixels()[y * f.resolution()[0] + x].to_array()[i]));
             }
             assert!(!wait.over(), "no frame, or all black: {:?}", player.error());
             std::thread::sleep(std::time::Duration::from_millis(5));

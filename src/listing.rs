@@ -744,7 +744,7 @@ mod tests {
         for (k, r) in &h.app.full {
             let Ok(p) = r else { continue };
             let name = crate::source::name(&h.app.files()[*k].path).to_string();
-            assert_eq!(Some(p.texture_at(1.0).size()), size(&name), "the image at {k} is not the one of {name}");
+            assert_eq!(Some(p.texture_at(1.0).resolution()), size(&name), "the image at {k} is not the one of {name}");
         }
     }
 
@@ -965,7 +965,7 @@ mod tests {
             for (k, r) in &app.thumbs {
                 let (Ok(p), Some(f)) = (r, app.files().get(*k)) else { continue };
                 let name = crate::source::name(&f.path);
-                if Some(p.texture_at(1.0).size()) != size(name) {
+                if Some(p.texture_at(1.0).resolution()) != size(name) {
                     wrong.push(format!("{k} ({name})"));
                 }
             }

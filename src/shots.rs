@@ -329,8 +329,8 @@ fn shot(ctx: &egui::Context, run: &Run, name: String, part: Option<Rect>, width:
 /// The part (in points) of the window's pixels, made `width` pixels wide (default: one pixel per
 /// point), as a lossy WebP. Returns its size and bytes.
 fn save(img: &egui::ColorImage, ppp: f32, part: Option<Rect>, width: Option<u32>, to: &std::path::Path) -> Result<(u32, u32, usize), String> {
-    let [iw, ih] = img.size;
-    let rgb: Vec<u8> = img.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
+    let [iw, ih] = img.resolution();
+    let rgb: Vec<u8> = img.pixels().iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
     let full = image::RgbImage::from_raw(iw as u32, ih as u32, rgb).ok_or("size")?;
     let part = part.unwrap_or(Rect::from_min_size(Pos2::ZERO, vec2(iw as f32, ih as f32) / ppp));
     let px = |v: f32, max: usize| ((v * ppp).round().max(0.0) as u32).min(max as u32);

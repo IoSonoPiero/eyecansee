@@ -33,7 +33,7 @@ impl App {
         let path = &self.files().get(current)?.path;
         let pano = self.pano.read.get(path)?;
         let Some(Ok(tex)) = self.full.get(&current) else { return None };
-        pano.fits([tex.size()[0] as f32, tex.size()[1] as f32]).then(|| (path.clone(), *pano))
+        pano.fits([tex.resolution()[0] as f32, tex.resolution()[1] as f32]).then(|| (path.clone(), *pano))
     }
 
     /// The open panorama is shown as a sphere now: not chosen flat, not turned, not measured.
@@ -65,9 +65,9 @@ impl App {
         }
         let (rect, ppp) = (response.rect, ui.ctx().pixels_per_point());
         let size = [rect.width() * ppp, rect.height() * ppp];
-        let width = tex.size()[0] as f32;
+        let width = tex.resolution()[0] as f32;
         let own = self.files().get(current).and_then(|f| self.own_sizes.get(&f.path).copied());
-        let per = crate::zoom::file_per_texture(own, tex.size());
+        let per = crate::zoom::file_per_texture(own, tex.resolution());
         let before = match &self.pano.view {
             Some((p, v)) if *p == path => *v,
             _ => pano.first,

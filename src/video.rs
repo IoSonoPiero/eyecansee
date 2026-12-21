@@ -574,7 +574,7 @@ fn bar_shown(ui: &egui::Ui, hide: &mut crate::video_full::Hide, bar: Rect) -> Op
 fn paint_fitted(painter: &egui::Painter, area: Rect, player: &mpv::Player, texture: &mut Option<TextureHandle>, turn: Turn) -> bool {
     let video = player.video_size();
     if let Some(image) = player.frame()
-        && (texture.is_none() || video.is_none_or(|v| same_shape(image.size, v)))
+        && (texture.is_none() || video.is_none_or(|v| same_shape(image.resolution(), v)))
     {
         crate::mipmap::put_in(texture, painter.ctx(), "video", image);
     }
@@ -584,7 +584,7 @@ fn paint_fitted(painter: &egui::Painter, area: Rect, player: &mpv::Player, textu
     let (drawn, shown) = frame_sizes(turned(video, turn), room);
     player.set_size(turned(drawn, turn));
     let Some(t) = texture else { return false };
-    let shown = if same_shape(t.size(), video) { shown } else { frame_sizes(turned(t.size().map(|v| v as u32), turn), room).1 };
+    let shown = if same_shape(t.resolution(), video) { shown } else { frame_sizes(turned(t.resolution().map(|v| v as u32), turn), room).1 };
     let shown = Rect::from_center_size(area.center(), vec2(shown[0] as f32, shown[1] as f32) / ppp);
     crate::paint::paint_frame(painter, t.id(), shown, turn);
     true

@@ -187,7 +187,7 @@ fn pages(bytes: &[u8], name: &str) -> Result<Sequence, String> {
     for offset in offsets {
         point_at(&mut page, offset).ok_or("not a TIFF header")?;
         let image = crate::decode::decode(&page, name)?;
-        size += image.pixels.len() * 4;
+        size += image.pixels().len() * 4;
         if size > MAX_BYTES {
             return Ok(Sequence::PagesTooLarge);
         }
@@ -237,8 +237,8 @@ thread_local! {
 /// The pixels of a picture of the viewer (egui's, with the colour multiplied by the alpha) as an
 /// image: a frame or page shown, printed (#385) or copied (#430), or an image pasted in the editor.
 pub fn unmultiplied(frame: &ColorImage) -> image::RgbaImage {
-    let [w, h] = frame.size;
-    let raw = frame.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    let [w, h] = frame.resolution();
+    let raw = frame.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     image::RgbaImage::from_raw(w as u32, h as u32, raw).unwrap_or_default()
 }
 
@@ -280,8 +280,8 @@ mod tests {
         // No delay: shown as the browsers show it.
         assert_eq!(f[1].1, SLOW);
         assert_eq!(f[2].1, Duration::from_millis(50));
-        assert_eq!(f[1].0.size, [8, 6]);
-        assert_eq!(f[1].0.pixels[0], eframe::egui::Color32::from_rgb(0, 255, 0));
+        assert_eq!(f[1].0.resolution(), [8, 6]);
+        assert_eq!(f[1].0.pixels()[0], eframe::egui::Color32::from_rgb(0, 255, 0));
     }
 
     #[test]
@@ -321,10 +321,10 @@ mod tests {
         let bytes = tiff_pages(&[(4, 3, 10), (5, 2, 200), (2, 2, 90)]);
         let Some(Sequence::Pages(p)) = read(&bytes, "scan.tif") else { panic!("not pages") };
         assert_eq!(p.len(), 3);
-        assert_eq!(p[0].size, [4, 3]);
-        assert_eq!(p[1].size, [5, 2]);
-        assert_eq!(p[1].pixels[0], eframe::egui::Color32::from_gray(200));
-        assert_eq!(p[2].pixels[0], eframe::egui::Color32::from_gray(90));
+        assert_eq!(p[0].resolution(), [4, 3]);
+        assert_eq!(p[1].resolution(), [5, 2]);
+        assert_eq!(p[1].pixels()[0], eframe::egui::Color32::from_gray(200));
+        assert_eq!(p[2].pixels()[0], eframe::egui::Color32::from_gray(90));
     }
 
     #[test]

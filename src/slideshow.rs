@@ -479,7 +479,7 @@ fn fit(room: Vec2, size: Vec2, enlarge: bool) -> f32 {
 
 /// `tex` fitted into `rect` (`fit`), scaled by `scale` around the centre and moved by `dx` points.
 fn fitted(rect: Rect, (tex, enlarge): (&TextureHandle, bool), ppp: f32, scale: f32, dx: f32) -> Rect {
-    let size = tex.size_vec2() / ppp;
+    let size = tex.resolution_vec2() / ppp;
     Rect::from_center_size(rect.center() + Vec2::new(dx, 0.0), size * fit(rect.size(), size, enlarge) * scale)
 }
 

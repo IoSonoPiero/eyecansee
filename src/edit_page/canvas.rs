@@ -104,7 +104,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, w: &mut Window, tex: &Picture, size: Vec
 fn shown_texture(ui: &egui::Ui, w: &Window, tex: &Picture, view: &View, (iw, ih): (f32, f32)) -> (TextureId, Vec2) {
     let turned = crate::paint::turned_size(tex, w.doc.turn);
     let scale = view.k * ui.ctx().pixels_per_point() * iw.max(ih) / turned.x.max(turned.y);
-    let out = tex.size().map(|v| (v as f32 * scale).round() as u32);
+    let out = tex.resolution().map(|v| (v as f32 * scale).round() as u32);
     let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     match crate::mipmap::smoothed(scale).then(|| crate::smooth_gpu::resampled(tex, scale, whole, out)).flatten() {
         Some(filtered) => filtered,

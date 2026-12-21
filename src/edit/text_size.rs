@@ -62,6 +62,6 @@ fn measured(text: &str, font: Option<&str>) -> Extent {
     let tree = usvg::Tree::from_str(&alone, &crate::decode::usvg_options()).ok()?;
     // The outlines of the letters, not the boxes of their advances (wider in a font with fixed
     // widths: an "i" takes as much room as an "M").
-    let (l, r) = tree.root().children().iter().filter_map(|n| if let usvg::Node::Text(t) = n { Some(t.flattened().abs_bounding_box()) } else { None }).fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), b| (l.min(b.left()), r.max(b.right())));
+    let (l, r) = tree.root().children().iter().filter_map(|n| if let usvg::Node::Text(t) = n { t.flattened().abs_bounding_box() } else { None }).fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), b| (l.min(b.left()), r.max(b.right())));
     (r > l).then_some((l / AT, r / AT))
 }

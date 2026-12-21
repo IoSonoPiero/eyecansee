@@ -292,7 +292,7 @@ pub(crate) fn fingerprint_rgba(image: &RgbaImage) -> u64 {
 
 /// The fingerprint of an image a paste gave (`egui::Event::PasteImage`).
 pub(crate) fn fingerprint_pasted(image: &ColorImage) -> u64 {
-    fingerprint(image.size, |i| image.pixels[i])
+    fingerprint(image.resolution(), |i| image.pixels()[i])
 }
 
 #[cfg(test)]

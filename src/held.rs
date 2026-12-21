@@ -90,7 +90,7 @@ impl App {
 
     /// Of the same size as the picture shown, turned: the same picture, seen as closely.
     fn as_shown(&self, p: &Picture) -> bool {
-        self.viewing.and_then(|i| self.full.get(&i)).is_some_and(|t| t.as_ref().is_ok_and(|t| crate::paint::turned_size(t, self.turn) == p.size_vec2()))
+        self.viewing.and_then(|i| self.full.get(&i)).is_some_and(|t| t.as_ref().is_ok_and(|t| crate::paint::turned_size(t, self.turn) == p.resolution_vec2()))
     }
 
     /// The picture of a file the editor saved over the viewer (`Msg::Held`), sent before the save

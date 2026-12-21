@@ -529,7 +529,7 @@ pub(crate) fn notice_text(ui: &mut egui::Ui, text: &str) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let bold = egui::FontId::new(font.size, egui::FontFamily::Name(BOLD.into()));
     let mono = egui::FontId::monospace(font.size + 1.0);
-    let (color, code_bg) = (ui.visuals().text_color(), ui.visuals().code_bg_color);
+    let (color, code_bg) = (ui.visuals().text_color(), ui.visuals().code.bg_color);
     let strong_color = ui.visuals().strong_text_color();
     let format = |look: Look| match look {
         Look::Plain => egui::TextFormat::simple(font.clone(), color),
