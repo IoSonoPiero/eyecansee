@@ -42,6 +42,7 @@ $missing = @()
 $cNoNotice = @{
     "libsqlite3-sys" = "SQLite is in the public domain"
     "wayland-backend" = "a small shim of the crate itself, under the crate's licence"
+    "walkdir" = "its C files are comparisons never built and a shim built for DragonFly BSD only"
 }
 $unlisted = @()
 # The standard texts appended at the end: a crate without a licence file must be covered by them.
