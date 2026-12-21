@@ -86,14 +86,15 @@ fn engine() -> Result<&'static Engine, String> {
 
 /// The engine at `path`, its interface checked.
 fn open_engine(path: &Path) -> Result<Engine, String> {
+    use crate::mpv_load::why;
     // SAFETY: our own library, checked by SHA-256 when downloaded; its functions have these types.
     unsafe {
-        let lib = libloading::Library::new(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let api: unsafe extern "C" fn() -> c_int = *lib.get(b"ecs_occt_api\0").map_err(|e| e.to_string())?;
+        let lib = libloading::Library::new(path).map_err(|e| format!("{}: {}", path.display(), why(&e)))?;
+        let api: unsafe extern "C" fn() -> c_int = *lib.get(b"ecs_occt_api\0").map_err(|e| why(&e))?;
         if api() != API {
             return Err(format!("{}: interface {} instead of {API}", path.display(), api()));
         }
-        Ok(Engine { read: *lib.get(b"ecs_occt_read\0").map_err(|e| e.to_string())?, free: *lib.get(b"ecs_occt_free\0").map_err(|e| e.to_string())?, _lib: lib })
+        Ok(Engine { read: *lib.get(b"ecs_occt_read\0").map_err(|e| why(&e))?, free: *lib.get(b"ecs_occt_free\0").map_err(|e| why(&e))?, _lib: lib })
     }
 }
 
@@ -228,6 +229,23 @@ mod tests {
         let huge = format!("\nCASCADE Topology V1\n1 0 -{}.0 {}.0\n", "2".repeat(104), "2".repeat(104));
         assert!(endless(huge.as_bytes()) && !endless(b"\nCASCADE Topology V1\n1 0 -1000.0 1000.0\n"));
         assert!(occt_name("a.STEP") && occt_name("b.stp") && occt_name("c.igs") && occt_name("d.brep") && !occt_name("e.stl"));
+    }
+
+    /// An engine that cannot be loaded says the system's reason, as with libloading 0.8: a file
+    /// that is not a library, a library without our functions.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn engine_errors_say_why() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-occt-load-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let not_lib = dir.join("libecs_occt.so");
+        // Longer than an ELF header, so the system reads it and says what it is not.
+        std::fs::write(&not_lib, "not a library, just text long enough to be read as an ELF header and refused".repeat(2)).unwrap();
+        let e = open_engine(&not_lib).err().unwrap();
+        assert!(e.contains("invalid ELF header"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = open_engine(Path::new("libc.so.6")).err().unwrap();
+        assert!(e.contains("undefined symbol: ecs_occt_api"), "{e}");
     }
 
     /// Every STEP, IGES and BREP under `EYECANSEE_STEP` read with the engine in `EYECANSEE_OCCT`

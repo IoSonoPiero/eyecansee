@@ -242,9 +242,11 @@ fn open_downloaded(p: &Path) -> Result<libloading::Library, String> {
     unsafe { libloading::Library::new(p) }.map_err(|e| why(&e))
 }
 
-/// A library that could not be loaded, with the system's reason ("The specified module could not
-/// be found. (os error 126)"), which libloading keeps as the source of its own message.
-fn why(e: &libloading::Error) -> String {
+/// A library that could not be loaded, or a function not found in it, with the system's reason
+/// ("The specified module could not be found. (os error 126)", "undefined symbol: mpv_create"),
+/// which libloading keeps as the source of its own message ("dlopen failed"); also for the CAD
+/// engine (`occt.rs`).
+pub(crate) fn why(e: &libloading::Error) -> String {
     match std::error::Error::source(e) {
         Some(s) => format!("{e}: {s}"),
         None => e.to_string(),
@@ -276,7 +278,7 @@ fn open(lib: libloading::Library) -> Result<Api, String> {
     unsafe {
         macro_rules! sym {
             ($name:literal) => {
-                *lib.get(concat!($name, "\0").as_bytes()).map_err(|e| e.to_string())?
+                *lib.get(concat!($name, "\0").as_bytes()).map_err(|e| why(&e))?
             };
         }
         Ok(Api {
@@ -329,6 +331,17 @@ mod tests {
         let with_loader = open_downloaded(&lib).err().unwrap();
         assert!(with_loader.starts_with(&alone) && with_loader.contains("vulkan-1.dll"), "{with_loader}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A libmpv without one of our functions (too old) names the missing one, as with libloading
+    /// 0.8: the system's reason, not only "dlsym failed".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missing_function_named() {
+        // SAFETY: the C library is already loaded in every process; nothing of it is called.
+        let libc = unsafe { libloading::Library::new("libc.so.6") }.unwrap();
+        let e = open(libc).err().unwrap();
+        assert!(e.contains("undefined symbol: mpv_create"), "{e}");
     }
 
     #[test]
