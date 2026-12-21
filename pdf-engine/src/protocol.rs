@@ -96,7 +96,9 @@
 //! it cannot read the user's files (Windows' AppContainer). EyeCanSee opens and reads each file and
 //! hands its bytes over; the requests above stay as they are, their path naming the file given.
 //! - `protocol <n> 0\n`: the highest version of this protocol EyeCanSee speaks, asked once after the
-//!   hello. Answered by `protocol <m>\n`, the highest both speak (2 here). From 2 on the engine opens
+//!   hello. Answered by `protocol <m> <p>\n`: `m` the highest both speak (2 here), `p` 1 when PDFium
+//!   is loaded and 0 when it is not (on Windows an engine in its box whose PDFium would not start
+//!   there: EyeCanSee starts it again outside the box, REC). From 2 on the engine opens
 //!   no file by itself: a request about a path it was not given is answered `error absent`. An
 //!   engine before it answers `error request unknown request …`: protocol 1, the paths, as before.
 //! - `file <bytes> <len>\n<path>` and then `bytes` bytes, at most `MAX_FILE`: the file EyeCanSee read
@@ -221,8 +223,8 @@ pub enum Answer {
     Layers(crate::layers::Layers),
     /// Whether the owner allows printing and copying (engine 1.4).
     Permissions { print: bool, copy: bool },
-    /// The version of the protocol spoken from now on.
-    Protocol(u32),
+    /// The version of the protocol spoken from now on, and whether PDFium is loaded.
+    Protocol(u32, bool),
     /// A file given (protocol 2), of so many bytes.
     Given(u64),
     Error(Code, String),
@@ -363,7 +365,7 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         Answer::Found { pages, total } => out.write_all(found_text(pages, *total).as_bytes())?,
         Answer::Layers(l) => out.write_all(layers_text(l).as_bytes())?,
         Answer::Permissions { print, copy } => writeln!(out, "permissions {} {}", u8::from(*print), u8::from(*copy))?,
-        Answer::Protocol(n) => writeln!(out, "protocol {n}")?,
+        Answer::Protocol(n, pdfium) => writeln!(out, "protocol {n} {}", u8::from(*pdfium))?,
         Answer::Given(n) => writeln!(out, "given {n}")?,
         Answer::Error(code, detail) => writeln!(out, "error {} {}", code.word(), one_line(detail))?,
     }

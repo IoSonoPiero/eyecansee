@@ -134,11 +134,44 @@ fn outside_its_box_the_engine_starts_all_the_same() {
     let mut child = container::spawn(&mut program(), |c| {
         let child = c.spawn().unwrap();
         boxed_id = Some(child.id());
-        Some(Ok(child))
+        Some(Ok(container::Process::from(child)))
     })
     .unwrap();
     assert_eq!(Some(child.id()), boxed_id, "the boxed one, not another");
     child.wait().unwrap();
-    let mut child = container::spawn(&mut program(), container::boxed).unwrap();
-    assert!(child.wait().unwrap().success());
+    // Where there is no box. Windows' is tried with programs that need nothing outside it
+    // (`appcontainer_tests.rs`): this one does not start in it (seen in winvm, 21/12).
+    #[cfg(not(windows))]
+    assert!(container::spawn(&mut program(), container::boxed).unwrap().wait().unwrap().success());
+}
+
+/// A pretend box: the program as it is, its process said to be boxed.
+fn pretend_box(cmd: &mut Command) -> container::Boxed {
+    Some(
+        cmd.spawn()
+            .map(|c| {
+                let mut p = container::Process::from(c);
+                p.boxed = true;
+                p
+            })
+            .map_err(|e| e.to_string()),
+    )
+}
+
+/// An engine that does not work in its box (its PDFium does not start there, or it speaks protocol 1
+/// and reads the paths) is started again outside it, once, and works there; one that works in it
+/// stays (Piero, 19/12 20:09: the protection of 0.79.0 rather than no PDF).
+#[test]
+fn an_engine_that_does_not_work_in_its_box_is_started_again_outside_it() {
+    let dir = scratch("box-again");
+    let pdf = dir.join("a.pdf");
+    std::fs::write(&pdf, b"12345").unwrap();
+    for (name, mode, starts, boxed) in [("box-nopdfium", "given-nopdfium", 2, false), ("box-paths", "path", 2, false), ("box-given", "given", 1, true)] {
+        let program = fake(name, HELLO, mode);
+        let e: &'static Engine = Box::leak(Box::new(Engine { place: pretend_box, ..Engine::new(Duration::from_secs(5), Duration::from_secs(60)) }));
+        let count = e.count(&program, &pdf);
+        assert!(mode == "path" || count == Ok(5), "{mode}: {count:?}");
+        assert_eq!(starts_of(&program), starts, "{mode}");
+        assert_eq!(e.running.lock().unwrap().as_ref().unwrap().child.boxed, boxed, "{mode}");
+    }
 }

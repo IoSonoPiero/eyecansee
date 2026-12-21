@@ -11,18 +11,23 @@
 //! The functions block: they are called from the loader's threads, with the path of a local file
 //! (one from a phone or a server goes to a temporary copy first, as for the CAD engine). Errors
 //! are `(Fluent id, detail)`. EyeCanSee reads the file and gives the engine its bytes (protocol 2,
-//! `given`); an engine before it is given the path, and reads the file itself.
+//! `given`); an engine before it is given the path, and reads the file itself. On Windows the
+//! engine is started in a box without network and without the user's files (`appcontainer`), or,
+//! where it cannot be, behind its own fence only (`container`).
 
 use std::collections::HashMap;
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::fs::File;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::pdf_text::{FoundBlock, PageText, TextBlock};
 
+#[cfg(windows)]
+mod appcontainer;
 mod container;
 mod given;
 mod said;
@@ -328,8 +333,9 @@ enum Answer {
     Permissions { print: bool },
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
-    /// The version of the protocol it speaks (`given::speaks_2`).
-    Protocol(u32),
+    /// The version of the protocol it speaks (`given::speaks_2`), and whether its PDFium is loaded
+    /// (`None`: not said).
+    Protocol(u32, Option<bool>),
     /// A file given, of so many bytes (protocol 2, `given::give`).
     Given(u64),
 }
@@ -337,11 +343,11 @@ enum Answer {
 /// The engine while it runs.
 struct Running {
     program: PathBuf,
-    child: Child,
+    child: container::Process,
     /// What holds it in (`job.rs`); it ends with this too.
     #[cfg(windows)]
     job: Option<job::Job>,
-    input: ChildStdin,
+    input: File,
     said: Receiver<Said>,
     /// The files given, when it speaks protocol 2 (`given`); `None`: it reads the paths.
     given: Option<given::Given>,
@@ -366,6 +372,8 @@ pub(crate) struct Engine {
     /// The program that ended for want of protection (`UNSAFE`): not started again, as nothing
     /// changes while the system runs. Another one (the add-on updated) is tried.
     unsafe_program: Mutex<Option<PathBuf>>,
+    /// Where the engine is started (`container::boxed`).
+    place: fn(&mut Command) -> container::Boxed,
     starts: std::sync::atomic::AtomicU64,
     wait: Duration,
     idle: Duration,
@@ -388,7 +396,7 @@ fn without_protection(status: std::process::ExitStatus) -> bool {
 
 impl Engine {
     pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
-        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), place: container::boxed, starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
     }
 
     fn passwords(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Password>> {
@@ -610,11 +618,25 @@ impl Engine {
         (UNSAFE.to_string(), String::new())
     }
 
-    /// Starts `program` and waits for its hello; then a thread closes it once idle.
+    /// Starts `program` and waits for its hello; then a thread closes it once idle. In its box first
+    /// (`place`): one that does not start or work there (an engine of protocol 1 reads the PDFs by
+    /// their paths, which the box does not let it) is started again outside it, behind its own
+    /// fence, as in 0.79.0 (Piero, 19/12 20:09).
     fn start(&'static self, program: &Path) -> Result<Running, (String, String)> {
         if self.refused(program) {
             return Err((UNSAFE.to_string(), String::new()));
         }
+        match self.start_in(program, self.place) {
+            Err(container::Start::Unboxed(why)) => {
+                log!("pdf engine: not working in its box ({why}): started again behind its own fence only");
+                self.start_in(program, |_| None).map_err(container::Start::error)
+            }
+            r => r.map_err(container::Start::error),
+        }
+    }
+
+    /// `start`, in the place `place` gives.
+    fn start_in(&'static self, program: &Path, place: fn(&mut Command) -> container::Boxed) -> Result<Running, container::Start> {
         log!("pdf engine: started: {}", program.display());
         let mut cmd = Command::new(program);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -625,7 +647,7 @@ impl Engine {
             // (conhost.exe), in a job made for one.
             cmd.creation_flags(windows_sys::Win32::System::Threading::DETACHED_PROCESS);
         }
-        let mut child = container::spawn(&mut cmd, container::boxed).map_err(|e| failed(format!("{}: {e}", program.display())))?;
+        let mut child = container::spawn(&mut cmd, place).map_err(|e| failed(format!("{}: {e}", program.display())))?;
         // Before it is asked anything.
         #[cfg(windows)]
         let job = job::hold(&child);
@@ -646,19 +668,28 @@ impl Engine {
         std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), &tx)).map_err(failed)?;
         match r.said.recv_timeout(START) {
             Ok(Said::Ready) => {}
-            Ok(Said::Gone(why)) => return Err(self.not_started(&mut r, why)),
-            _ => return Err(failed("the engine did not say hello")),
+            Ok(Said::Gone(why)) if r.child.boxed => return Err(container::Start::Unboxed(format!("no hello: {why}"))),
+            Ok(Said::Gone(why)) => return Err(self.not_started(&mut r, why).into()),
+            _ if r.child.boxed => return Err(container::Start::Unboxed("no hello".into())),
+            _ => return Err(failed("the engine did not say hello").into()),
         }
         // In no job nothing would keep it from starting programs but its own block.
         #[cfg(windows)]
         if r.job.is_none() && !job::starts_no_programs(&r.child) {
             log!("pdf engine: closed: in no job, and nothing keeps it from starting other programs");
-            return Err(self.unprotected(&r));
+            return Err(self.unprotected(&r).into());
         }
-        if given::speaks_2(&mut r.input, &r.said, START)? {
-            r.given = Some(given::Given::new());
-        } else {
-            log!("pdf engine: protocol 1 (an older engine): it reads the files by their paths");
+        match given::speaks_2(&mut r.input, &r.said, START) {
+            // Hayro alone in its box, PDFium outside it: the box is what is given up.
+            Ok(Some(false)) if r.child.boxed => return Err(container::Start::Unboxed("PDFium does not start there".into())),
+            Ok(Some(_)) => r.given = Some(given::Given::new()),
+            Ok(None) if r.child.boxed => return Err(container::Start::Unboxed("protocol 1, the paths".into())),
+            Ok(None) => log!("pdf engine: protocol 1 (an older engine): it reads the files by their paths"),
+            Err(e) if r.child.boxed => return Err(container::Start::Unboxed(e.1)),
+            Err(e) => return Err(e.into()),
+        }
+        if r.child.boxed {
+            log!("pdf engine: in its box (AppContainer: no network, none of the user's files)");
         }
         r.last = Instant::now();
         std::thread::Builder::new().name("pdf-engine-idle".into()).spawn(move || self.close_when_idle(start)).map_err(failed)?;
@@ -728,7 +759,7 @@ fn path_bytes(path: &Path) -> Result<Vec<u8>, (String, String)> {
     path.to_str().map(|s| s.as_bytes().to_vec()).ok_or_else(|| ("pdf-error-read".to_string(), path.display().to_string()))
 }
 
-fn send(input: &mut ChildStdin, words: &str, path: &[u8]) -> std::io::Result<()> {
+fn send(input: &mut File, words: &str, path: &[u8]) -> std::io::Result<()> {
     let mut request = format!("{words} {}\n", path.len()).into_bytes();
     request.extend_from_slice(path);
     input.write_all(&request)?;
@@ -740,3 +771,6 @@ mod tests;
 
 #[cfg(all(test, windows))]
 mod job_tests;
+
+#[cfg(all(test, windows))]
+mod appcontainer_tests;

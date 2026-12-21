@@ -69,7 +69,14 @@ const GOOD: &str = "good";
 /// with an error and goes on.
 const OLD: &str = "old";
 
+/// An engine for the pretend ones, started without the box (`container::unboxed`): in it they could
+/// not write their `starts` beside themselves. The box has tests of its own (`appcontainer_tests.rs`).
 fn engine(wait: Duration, idle: Duration) -> &'static Engine {
+    Box::leak(Box::new(Engine { place: container::unboxed, ..Engine::new(wait, idle) }))
+}
+
+/// An engine for the real one, started as EyeCanSee starts it: in its box on Windows.
+fn real(wait: Duration, idle: Duration) -> &'static Engine {
     Box::leak(Box::new(Engine::new(wait, idle)))
 }
 
@@ -617,7 +624,7 @@ fn pdf_of(pages: &[(f32, f32, u32)]) -> Vec<u8> {
 }
 
 /// A PDF of these objects, numbered from 1, the first its catalog.
-fn pdf_from(objects: &[String]) -> Vec<u8> {
+pub(super) fn pdf_from(objects: &[String]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objects.iter().enumerate() {

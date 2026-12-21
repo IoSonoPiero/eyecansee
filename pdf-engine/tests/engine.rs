@@ -155,7 +155,8 @@ fn given_files_are_drawn_and_paths_are_not_read() {
     let mut input = child.stdin.take().unwrap();
     input.write_all(b"protocol 2 0\n").unwrap();
     input.flush().unwrap();
-    assert_eq!(line(&mut out), "protocol 2\n");
+    let protocol = line(&mut out);
+    assert!(protocol == "protocol 2 0\n" || protocol == "protocol 2 1\n", "{protocol:?}: with PDFium or without, said");
     ask(&mut input, "pages", &pdf);
     assert_eq!(line(&mut out), "error absent \n", "a path is not read");
     let nowhere = "/nowhere at all/given.pdf";

@@ -15,7 +15,7 @@ fn pdf_engine_text_live() {
     let dir = scratch("text-live");
     let pdf = dir.join("words.pdf");
     std::fs::write(&pdf, text_pdf(&[(72.0, 700.0, "La cooperazione inter-"), (72.0, 676.0, "nazionale \\350 Perch\\351 no"), (72.0, 652.0, "fine")])).unwrap();
-    let e = engine(WAIT, IDLE);
+    let e = real(WAIT, IDLE);
     let page = e.chars(&program, &pdf, 0).unwrap().expect("engine 1.2");
     assert!(page.copy);
     assert_eq!(page.size, [600.0, 800.0]);
@@ -31,7 +31,7 @@ fn pdf_engine_text_live() {
     assert_eq!(hit.boxes.len(), 2, "on two lines");
     let found = e.find(&program, &pdf, 0, 10, crate::pdf_text::FIND_FLAGS, "perche").unwrap().unwrap();
     assert_eq!(found.pages[0].hits.len(), 1, "accents and case ignored");
-    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(started_once(e), "started again");
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn pdf_engine_live() {
     let dir = scratch("live");
     let pdf = dir.join("two pages.pdf");
     std::fs::write(&pdf, blank_pdf(2)).unwrap();
-    let e = engine(WAIT, IDLE);
+    let e = real(WAIT, IDLE);
     assert_eq!(e.count(&program, &pdf).unwrap(), 2);
     let page = e.draw(&program, &pdf, 1, 300).unwrap();
     assert_eq!(page.dimensions(), (212, 300));
@@ -60,7 +60,7 @@ fn pdf_engine_live() {
     let want = vec![size(595.0, 842.0), size(842.0, 595.0), size(842.0, 595.0), size(1008.25, 612.5)];
     assert_eq!(e.sizes(&program, &mixed).unwrap(), Some(want));
     assert_eq!(e.sizes(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
-    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(started_once(e), "started again");
     // Many pages, through the engine, with the time: the first request opens the file.
     let many = dir.join("many.pdf");
     let list: Vec<(f32, f32, u32)> = (0..500).map(|i| (400.0 + (i % 4) as f32 * 100.0, 800.0, if i % 3 == 0 { 90 } else { 0 })).collect();
@@ -85,7 +85,7 @@ fn pdf_engine_old_live() {
     let dir = scratch("old-live");
     let pdf = dir.join("two pages.pdf");
     std::fs::write(&pdf, blank_pdf(2)).unwrap();
-    let e = engine(WAIT, IDLE);
+    let e = real(WAIT, IDLE);
     // 1.0 does not know the sizes, 1.1 does; neither the text (#425).
     let sizes = e.sizes(&program, &pdf).unwrap();
     assert!(sizes.as_ref().is_none_or(|s| s.len() == 2), "{sizes:?}");
@@ -94,7 +94,10 @@ fn pdf_engine_old_live() {
     assert_eq!(e.find(&program, &pdf, 0, 2, 7, "perché"), Ok(None));
     assert_eq!(e.count(&program, &pdf).unwrap(), 2);
     assert_eq!(e.draw(&program, &pdf, 1, 300).unwrap().dimensions(), (212, 300));
-    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // On Windows it was put in its box first, where it cannot read the paths: started again outside
+    // it, once.
+    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), if cfg!(windows) { 2 } else { 1 });
+    assert!(!e.running.lock().unwrap().as_ref().unwrap().child.boxed);
 }
 
 /// A PDF of one page, 600 × 800 points, with these lines `(x, y, text)` in Helvetica of 20 points.
@@ -123,7 +126,7 @@ fn pdf_engine_password_live() {
     let dir = scratch("password-live");
     let pdf = dir.join("locked.pdf");
     std::fs::write(&pdf, include_bytes!("../../../pdf-engine/src/fixtures/locked-r6.pdf")).unwrap();
-    let e = engine(WAIT, Duration::from_millis(300));
+    let e = real(WAIT, Duration::from_millis(300));
     assert_eq!(e.count(&program, &pdf).unwrap_err().0, PASSWORD);
     assert_eq!(e.unlock(&program, &pdf, &Password::new("wrong")), Ok(Unlocked::Wrong));
     assert_eq!(e.count(&program, &pdf).unwrap_err().0, PASSWORD, "opened by a wrong password");
@@ -135,4 +138,11 @@ fn pdf_engine_password_live() {
     assert!(matches!(e.ask(&program, "permissions", &pdf), Ok(Answer::Permissions { print: false })), "printing allowed after the password");
     assert!(soon(|| e.pid().is_none()), "not closed when idle");
     assert_eq!(e.count(&program, &pdf), Ok(2), "the password not given again to the new engine");
+}
+
+/// Started once: in its box, or, on Windows where the box does not work for it (an SSH session, where
+/// its PDFium does not start in it), once more outside it.
+fn started_once(e: &Engine) -> bool {
+    let n = e.starts.load(std::sync::atomic::Ordering::SeqCst);
+    n == 1 || (cfg!(windows) && n == 2 && e.running.lock().unwrap().as_ref().is_some_and(|r| !r.child.boxed))
 }

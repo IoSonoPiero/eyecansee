@@ -72,7 +72,7 @@ fn next(output: &mut impl BufRead) -> Said {
             _ => Said::Gone(format!("bad answer {line:?}")),
         },
         "protocol" => match num() {
-            Some(n) => Said::Answer(Answer::Protocol(n)),
+            Some(n) => Said::Answer(Answer::Protocol(n, num().map(|p| p == 1))),
             None => Said::Gone(format!("bad answer {line:?}")),
         },
         "given" => match rest.parse::<u64>() {
