@@ -18,7 +18,7 @@ pub fn token() -> String {
 /// then its answer: the response code (0 done, 1 cancelled, 2 failed) and the results. `None` when
 /// the portal gave no answer, or the connection has no name to wait on.
 #[cfg(target_os = "linux")]
-pub async fn ask<B>(conn: &zbus::Connection, interface: &str, method: &str, token: &str, body: &B) -> zbus::Result<Option<(u32, std::collections::HashMap<String, zbus::zvariant::OwnedValue>)>>
+pub async fn ask<B>(conn: &zbus::Connection, interface: &str, method: &str, token: &str, body: &B) -> zbus::Result<Option<(u32, std::collections::HashMap<String, zbus::OwnedVariant>)>>
 where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
@@ -32,7 +32,7 @@ where
     let request = zbus::Proxy::new(conn, "org.freedesktop.portal.Desktop", path, "org.freedesktop.portal.Request").await?;
     let mut answers = request.receive_signal("Response").await?;
     let portal = zbus::Proxy::new(conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", interface).await?;
-    let _: zbus::zvariant::OwnedObjectPath = portal.call(method, body).await?;
+    let _: zbus::OwnedObjectPath = portal.call(method, body).await?;
     let Some(answer) = answers.next().await else { return Ok(None) };
     Ok(Some(answer.body().deserialize()?))
 }

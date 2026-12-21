@@ -46,18 +46,19 @@ egui_commonmark = "0.27.0"
 fluent-bundle = "0.16.0"
 # Stream of chunks for uploads to phones (copy and move).
 futures-util = "0.3.34"
-# File date in the status bar; already compiled for OpenDAL.
-jiff = "0.2.38"
+# File date in the status bar; jiff 1, already built for trash (OpenDAL 0.59 keeps its own 0.2).
+jiff = "1.1.1"
 image = "0.25.10"
 # Components downloaded when needed (component.rs) come gzip-compressed; already compiled for image.
 flate2 = "1.1.10"
 # libmpv for videos, opened at run time (mpv.rs): not needed to build or to start.
-libloading = "0.8.9"
+libloading = "0.9.1"
 # IPTC digest of a TIFF (meta_write::tiff_iptc); already compiled for rawler and russh.
 md5 = "0.8.1"
 jxl-oxide = { version = "0.12.6", features = ["image"] }
-# The compressed metadata boxes ("brob") of a JPEG XL (meta::jxl_box); already compiled for jxl-oxide.
-brotli-decompressor = "5.0.3"
+# The compressed metadata boxes ("brob") of a JPEG XL (meta::jxl_box). 6, with its fixes for broken
+# streams; jxl-oxide 0.12 still builds 5 for its own decoding.
+brotli-decompressor = "6.4.2"
 libheif-rs = { version = "3.0.0", optional = true }
 # Saving HEIC (heic_plugin.rs): our encoder registered in libheif, which libheif-rs does not wrap.
 # The version libheif-rs already builds.
@@ -86,7 +87,7 @@ russh-sftp = "4.0.0"
 rfd = "0.18.0"
 # FTP servers (ftp.rs): passive mode to the server's own address, several connections, rename;
 # already built for OpenDAL.
-suppaftp = { version = "10.0.2", features = ["tokio-rustls-ring"] }
+suppaftp = { version = "13.1.0", features = ["tokio-rustls-ring"] }
 # FTPS (ftp/tls.rs): certificates checked against the usual authorities or trusted by the user;
 # the versions suppaftp and ureq already build.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -112,7 +113,10 @@ trash = "5.2.9"
 notify = "9.0"
 image-extras = "0.1.1"
 psd = "0.3.5"
-hayro-jpeg2000 = "0.4.1"
+hayro-jpeg2000 = "0.6.0"
+# The colour profile of a JPEG 2000 applied to its pixels (decode/jp2.rs); already built for image and
+# hayro-jpeg2000, same version.
+moxcms = "0.8.2"
 # Updates from the GitHub releases: download over HTTPS (on rustls, already built for FTPS) and SHA-256 check;
 # 3.5 for the time limit between two pieces of a download (`timeout_per_read`). Held at 3.5.x: 3.6 brings
 # aws-lc-rs, a C library built with cmake and nasm (review of 21/12/2026).
@@ -147,7 +151,7 @@ encoding_rs = "0.8.44"
 zip = { version = "5.1.1", default-features = false, features = ["deflate"] }
 rayon = "1.12.0"
 acadrust = { version = "0.6.8", default-features = false }
-ifc-lite-processing = "27.1.0"
+ifc-lite-processing = "35.0.0"
 # FBX models (model_fbx.rs): the ufbx C library (MIT or public domain), built with cc.
 ufbx = "0.11.5"
 # Texts of VRML and X3D models turned into triangles (model_text.rs); already built for ifc-lite.
@@ -183,9 +187,10 @@ winresource = "0.1.34"
 libc = "0.2"
 
 [target."cfg(target_os = \"linux\")".dependencies]
-# The editor's eyedropper on the whole screen, through the desktop's portal (eyedropper.rs);
-# already built for the accessibility of egui (accesskit), with the same features.
-zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
+# The desktop's portal (eyedropper.rs, system_theme/portal.rs, print/linux.rs, gpu_start.rs): the
+# editor's eyedropper on the whole screen, the theme, printing, a notice. zbus 6 with its own runtime
+# (`default-rt`) and `Proxy` (`proxy`); the accessibility of egui (accesskit) still builds zbus 5.
+zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy"] }
 # Whether the clipboard goes through X11, as arboard decides it (edit/clip_limit.rs); already built
 # for arboard, with the same (no) features.
 wl-clipboard-rs = "0.9.4"

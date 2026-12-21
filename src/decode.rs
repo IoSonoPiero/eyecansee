@@ -30,6 +30,9 @@ mod xcf;
 #[cfg(test)]
 pub(crate) mod desktop_types;
 
+// JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
+mod jp2;
+
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_limit;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
@@ -727,9 +730,7 @@ fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
             .map_err(|_| "PSD: unsupported variant")??;
             DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, rgba).ok_or("PSD: buffer")?)
         }
-        e if JPEG2000.contains(&e) => {
-            whole(hayro_jpeg2000::Image::new(bytes, &Default::default())?)?
-        }
+        e if JPEG2000.contains(&e) => jp2::decode(bytes)?,
         // These limits bound only the PNG's own buffers, a row at a time: the picture is `whole`'s.
         "ora" => whole(ora::OpenRasterDecoder::with_limits(r, image::Limits::default())?)?,
         "pcx" => whole(pcx::PCXDecoder::new(r)?)?,

@@ -195,15 +195,18 @@ fn go_link_with_an_arrow() {
     });
 }
 
-/// pyftpdlib: the folder `a;x` (MLSD read up to the ";": "x") beside the link `x`, which its MLSD
-/// calls a folder: stops.
+/// pyftpdlib: the folder `a;x` beside the link `x`, which its MLSD calls a folder. Up to suppaftp 10
+/// MLSD was read up to the ";" ("x" twice) and both deletions stopped; since 13 the name is read
+/// whole: the link goes alone (its LIST says it is one), then the folder with what it holds, and
+/// nothing behind the link.
 #[test]
 fn mlsd_name_with_a_semicolon() {
     let (s, seen) = server(PYFTPDLIB);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        for path in ["semi/x/", "semi/"] {
-            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
-        }
-        assert!(precious_kept(&seen) && !seen.deleted("semi/a;x", "in.jpg") && seen.deles.lock().unwrap().is_empty());
+        assert_eq!(delete(&s, &seen, "semi/x/").await, Ok(()));
+        assert_eq!(*seen.deles.lock().unwrap(), ["/semi/x"], "only the link");
+        assert!(precious_kept(&seen) && !seen.deleted("semi/a;x", "in.jpg"));
+        assert_eq!(delete(&s, &seen, "semi/").await, Ok(()));
+        assert!(precious_kept(&seen) && seen.deleted("semi/a;x", "in.jpg") && seen.names("semi").is_empty());
     });
 }

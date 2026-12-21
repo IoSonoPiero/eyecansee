@@ -7,10 +7,11 @@
 //! something else, exclusive use), which the parser of `suppaftp` knew only as "l". So when MLSD
 //! shows a small file, one LIST of the same folder tells which items are links (`mark_links`).
 //!
-//! The parser of `suppaftp` may read two names alike: it drops the spaces before a name of LIST,
-//! cuts the name of a link at its first " -> " and one of MLSD at its last ";". On vsftpd a folder
-//! " x" beside a link "x" was read as a second "x", and a deletion went down the link (third round
-//! of the review of 19/12). So each name is checked against its line (`Item::sure`).
+//! The parser of `suppaftp` may read two names alike: it drops the spaces before a name of LIST
+//! and cuts the name of a link at its first " -> " (up to suppaftp 10, also one of MLSD at its
+//! last ";" and without its spaces in front; since 13 MLSD names are read whole). On vsftpd a
+//! folder " x" beside a link "x" was read as a second "x", and a deletion went down the link
+//! (third round of the review of 19/12). So each name is checked against its line (`Item::sure`).
 
 use std::time::SystemTime;
 
@@ -336,7 +337,7 @@ mod tests {
             let found = items(&line, false);
             assert_eq!(found.iter().map(|f| (f.name.as_str(), f.sure)).collect::<Vec<_>>(), [(name, sure)], "{line:?}");
         }
-        for (line, name, sure) in [("type=dir;unique=1; x", "x", true), ("type=dir;unique=1;  x", "x", false), ("type=dir;unique=1; a;x", "x", false), ("type=dir;unique=1; x ", "x ", false), ("type=dir;unique=1; a -> b", "a -> b", true)] {
+        for (line, name, sure) in [("type=dir;unique=1; x", "x", true), ("type=dir;unique=1;  x", " x", false), ("type=dir;unique=1; a;x", "a;x", true), ("type=dir;unique=1; x ", "x ", false), ("type=dir;unique=1; a -> b", "a -> b", true)] {
             let found = items(line, true);
             assert_eq!(found.iter().map(|f| (f.name.as_str(), f.sure)).collect::<Vec<_>>(), [(name, sure)], "{line:?}");
         }
@@ -352,7 +353,7 @@ mod tests {
         let mut found = items("type=dir;unique=1;  x\r\ntype=dir;unique=2; X\r\n", true);
         mark_links(&mut found, list, true);
         let marked: Vec<(&str, bool, bool)> = found.iter().map(|f| (f.name.as_str(), f.sure, f.listed)).collect();
-        assert_eq!(marked, [("x", false, false), ("X", true, true)]);
+        assert_eq!(marked, [(" x", false, false), ("X", true, true)]);
     }
 
     /// `LIST -a` as vsftpd answers it, "." and ".." first: its items, hidden ones too; an answer

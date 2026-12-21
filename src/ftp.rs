@@ -22,7 +22,7 @@ use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 mod data;
 mod listing;
 mod tls;
-use data::{Data, close_data, open_data, resync};
+use data::{Data, abort, close_data, open_data, resync};
 #[cfg(test)]
 use data::{epsv_port, pasv_port};
 use listing::{Dots, Item};
@@ -354,7 +354,7 @@ impl Server {
         self.lists_links.store(tree::lists_links(s.get_welcome_msg().unwrap_or_default()), Ordering::Relaxed);
         // EPSV in IPv6, where PASV cannot work (a Storage Box answers it with 421); PASV in IPv4,
         // where old servers may lack EPSV.
-        if s.get_ref().peer_addr().is_ok_and(|a| a.is_ipv6()) {
+        if s.get_ref().await.peer_addr().is_ok_and(|a| a.is_ipv6()) {
             s.set_mode(Mode::ExtendedPassive);
         } else {
             s.set_mode(Mode::Passive);
@@ -596,7 +596,7 @@ impl Server {
             let data = read_up_to(&mut d, len).await?;
             if (data.len() as u64) < len {
                 waited(close_data(&mut c.s, d, false)).await?;
-            } else if let Err(e) = waited(async { c.s.abort(d).await?; resync(&mut c.s).await }).await {
+            } else if let Err(e) = waited(async { abort(&mut c.s, d).await?; resync(&mut c.s).await }).await {
                 log!("ftp: abort after a partial read of {path}: {e}");
                 c.ok = false;
             }
@@ -736,7 +736,7 @@ impl Server {
                     };
                     if let Some(e) = failed {
                         *pushed.lock().unwrap() = Some(e);
-                        if waited(async { c.s.abort(r).await?; resync(&mut c.s).await }).await.is_err() {
+                        if waited(async { abort(&mut c.s, r).await?; resync(&mut c.s).await }).await.is_err() {
                             c.ok = false;
                         }
                         return Ok(());
@@ -757,6 +757,7 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod aborts;
     mod links_listed;
     mod links_off;
     mod links_told;
