@@ -307,7 +307,7 @@ impl crate::App {
 fn fake_date(path: &std::path::Path) {
     let when = jiff::civil::datetime(2025, 7, 14, 18, 30, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::system()).expect("shots: date");
     let file = std::fs::File::options().write(true).open(path).unwrap_or_else(|e| panic!("shots: date {}: {e}", path.display()));
-    file.set_modified(when.timestamp().into()).expect("shots: date");
+    file.set_modified(std::time::SystemTime::try_from(when.timestamp()).expect("shots: date")).expect("shots: date");
 }
 
 /// Asks egui for the window's pixels; the picture is written when they arrive.
