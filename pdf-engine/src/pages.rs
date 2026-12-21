@@ -133,7 +133,12 @@ impl Pages {
     /// there or does not load.
     pub fn new(dir: Option<&Path>) -> Self {
         let pdfium = dir.and_then(|d| Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(d)).ok());
-        Pages { pdfium: pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b)))), open: Vec::new(), passwords: HashMap::new(), kept_bytes: KEPT_BYTES, given: false }
+        let pdfium = pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b))));
+        #[cfg(windows)]
+        if let Some(p) = pdfium {
+            crate::fonts_windows::set(p);
+        }
+        Pages { pdfium, open: Vec::new(), passwords: HashMap::new(), kept_bytes: KEPT_BYTES, given: false }
     }
 
     /// The files open, oldest first.
