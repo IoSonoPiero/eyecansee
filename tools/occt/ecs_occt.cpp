@@ -25,6 +25,7 @@
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <XCAFPrs_DocumentExplorer.hxx>
+#include <OSD_ThreadPool.hxx>
 
 #include <cmath>
 #include <cstdint>
@@ -34,6 +35,9 @@
 #include <new>
 #include <string>
 #include <vector>
+#ifdef __linux__
+#include <dirent.h>
+#endif
 
 // What ecs_occt_read gives: 3 floats per vertex, 3 indices per triangle into them, 3 sRGB
 // bytes per triangle (meant only when `coloured`).
@@ -162,6 +166,64 @@ static std::string collect(const Handle(TDocStd_Document)& doc, EcsMesh& out) {
     return "";
 }
 
+// The threads of OCCT's pool, all started at once while the engine is still small (#175).
+// Open CASCADE starts them the first time it meshes, in parallel, and does not look whether
+// each one started: one that did not (no room left under the memory cap for its stack) is
+// then waited for forever. Started here, they fit; if one does not, it is known now.
+// Derived from OSD_ThreadPool only to reach its job interface, as OCCT's own OSD_Parallel does.
+class EcsThreads : public OSD_ThreadPool {
+    struct Nothing : JobInterface {
+        void Perform(int) override {}
+    };
+
+    class Start : public Launcher {
+    public:
+        Start() : Launcher(*OSD_ThreadPool::DefaultPool(), -1) {}
+
+        // Every thread of the pool woken with a job that does nothing. False when one of them
+        // does not exist: then it must never be waited for.
+        bool all() {
+            Nothing job;
+            // Each thread not yet started is created here, this one runs the job last.
+            run(job);
+            if (threads() < NbThreads()) return false;
+            wait();
+            return true;
+        }
+    };
+
+    // The threads this process has: on Linux, its tasks. Elsewhere, or without /proc, not
+    // counted: a thread that did not start is then waited for as before (the time EyeCanSee
+    // gives the engine still ends it).
+    static int threads() {
+#ifdef __linux__
+        if (DIR* tasks = opendir("/proc/self/task")) {
+            int n = 0;
+            while (const dirent* t = readdir(tasks))
+                if (t->d_name[0] != '.') ++n;
+            closedir(tasks);
+            return n;
+        }
+#endif
+        return INT32_MAX;
+    }
+
+public:
+    static bool start() {
+        try {
+            return Start().all();
+        } catch (...) {
+            return false;
+        }
+    }
+};
+
+// Whether a failure of Open CASCADE is memory that ran out: also when a thread of its pool ran
+// out, which comes back as "Standard_OutOfMemory: ..." or "St9bad_alloc: ..." (OSD_ThreadPool).
+static bool out_of_memory(const char* what) {
+    return what && (std::strstr(what, "OutOfMemory") || std::strstr(what, "bad_alloc"));
+}
+
 // kind: 0 STEP, 1 IGES, 2 BREP. Returns "" when read into `out`, otherwise why not (in English,
 // shown by EyeCanSee as it is).
 static std::string ecs_occt_read(const char* path, int kind, EcsMesh& out) {
@@ -175,6 +237,7 @@ static std::string ecs_occt_read(const char* path, int kind, EcsMesh& out) {
     } catch (const Standard_OutOfMemory&) {
         return OUT_OF_MEMORY;
     } catch (const Standard_Failure& e) {
+        if (out_of_memory(e.what())) return OUT_OF_MEMORY;
         return std::string("CAD engine: ") + e.what();
     } catch (const std::bad_alloc&) {
         return OUT_OF_MEMORY;

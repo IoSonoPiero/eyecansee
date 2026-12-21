@@ -18,7 +18,11 @@
 #include <io.h>
 #include <windows.h>
 #else
+#include <sys/resource.h>
 #include <unistd.h>
+#endif
+#ifdef __GLIBC__
+#include <malloc.h>
 #endif
 
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
@@ -91,7 +95,24 @@ static int say_mesh(const EcsMesh& m) {
     return std::fflush(answer) == 0 && sent ? 0 : 1;
 }
 
+// Memory as it is used, and no core dump (#175). glibc gives each thread that allocates at the
+// same time its own arena, 64 MB of addresses reserved and mostly unused: with a thread for each
+// processor they filled the memory cap EyeCanSee gives (RLIMIT_AS) with nothing, so that a model
+// well under it was refused. Four arenas: on the models measured about as fast as one for each
+// thread (one alone is much slower). A crash, which is how memory that runs out often ends, leaves no core dump of
+// hundreds of MB on the disk (EyeCanSee also starts it so).
+static void held() {
+#ifdef __GLIBC__
+    mallopt(M_ARENA_MAX, 4);
+#endif
+#ifndef _WIN32
+    const rlimit none = {0, 0};
+    setrlimit(RLIMIT_CORE, &none);
+#endif
+}
+
 static int run(int argc, const char* kind_arg, const char* path) {
+    held();
     take_stdout();
     std::fprintf(answer, "eyecansee-occt-engine %d\n", PROTOCOL);
     std::fflush(answer);
@@ -103,6 +124,11 @@ static int run(int argc, const char* kind_arg, const char* path) {
     if (kind != "0" && kind != "1" && kind != "2") {
         say_error("the CAD engine was started with an unknown kind of file");
         return 2;
+    }
+    // Not returning: a thread that did not start would be waited for when the engine ends.
+    if (!EcsThreads::start()) {
+        say_error(OUT_OF_MEMORY);
+        std::_Exit(1);
     }
     EcsMesh m;
     const std::string why = ecs_occt_read(path, kind[0] - '0', m);

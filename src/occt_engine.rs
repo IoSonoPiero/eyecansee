@@ -153,7 +153,7 @@ fn ended(child: &mut Running, why: String) -> String {
 }
 
 /// The engine held in: on Linux it dies with the thread that started it (which waits for it,
-/// `read`), may take at most `MEMORY_CAP` and gets none of our files open. On Windows, no window;
+/// `read`), may take at most `MEMORY_CAP`, leaves no core dump and gets none of our files open. On Windows, no window;
 /// its memory cap is a job object (the Windows round of #175).
 fn held(cmd: &mut Command) {
     #[cfg(target_os = "linux")]
@@ -172,6 +172,12 @@ fn held(cmd: &mut Command) {
                 }
                 let cap = libc::rlimit { rlim_cur: MEMORY_CAP, rlim_max: MEMORY_CAP };
                 if libc::setrlimit(libc::RLIMIT_AS, &cap) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // No core dump: memory that runs out often ends in a crash, which would leave
+                // hundreds of MB on the disk each time (systemd-coredump keeps none at 0).
+                let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                if libc::setrlimit(libc::RLIMIT_CORE, &none) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 // The AppImage's mount (fd 1023, `new_window::open`) and our files stay ours.
