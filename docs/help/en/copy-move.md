@@ -76,7 +76,7 @@ Closing EyeCanSee (the window's ✕) during a copy or a move asks first (**Close
 
 ## Undoing a move or a copy
 
-**Ctrl + Z** in the grid, or **Edit > Undo move** (**Undo copy** after a copy), undoes the last move or copy of files, made by dragging or with **Ctrl + C**, **Ctrl + X** and **Ctrl + V**.
+**Ctrl + Z** in the grid or in the panel on the left, or **Edit > Undo move** (**Undo copy** after a copy), undoes the last move or copy of files, made by dragging or with **Ctrl + C**, **Ctrl + X** and **Ctrl + V**.
 
 - Undoing a move puts the files and folders back in the folder they came from, under their own names.
 - Undoing a copy moves the copies to the trash (see [Deleting and the trash](delete.md)); the originals stay where they are.

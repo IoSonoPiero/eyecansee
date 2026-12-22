@@ -63,7 +63,8 @@ pub(crate) type Offers<'a> = &'a [(&'static str, bool)];
 pub(crate) type Updates<'a> = &'a [(&'static str, String)];
 
 /// The pages to show at this start; `None`: no window. Started with an address (a double click on
-/// a picture) it waits for the next normal start. A start that shows it shows no tip of the day:
+/// a picture) none now: asked again at the grid (`Later`). A start that shows it shows
+/// no tip of the day:
 /// today counts as the tip's day, the tip comes tomorrow (as #210 decided for its question).
 /// With nothing to show, a new add-on that offers nothing here (already downloaded or on the
 /// system) is remembered as offered at once: it never brings the window back (Piero, 21/11).
@@ -199,10 +200,10 @@ pub(crate) fn download_text(plan: &Plan) -> &'static str {
     if why(plan) == Some(Why::Update) { "addon-update" } else { "first-start-download" }
 }
 
-/// The window of who updated, when EyeCanSee was started with an address (Piero, 12/12): it waits
-/// for the grid, the first time it is in front, and never covers the picture. Who always opens
-/// the photos with a double click would never see the new add-ons otherwise; closed from the
-/// picture, EyeCanSee shows it at a later start. The first start of all waits for a normal one.
+/// The window when EyeCanSee was started with an address, for who updated (Piero, 12/12) and for
+/// who installed it new (PAV, #443): it waits for the grid, the first time it is in front, and
+/// never covers the picture. Who always opens the photos with a double click would never see it
+/// otherwise; closed from the picture, EyeCanSee shows it at a later start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Later {
     #[default]
@@ -212,9 +213,9 @@ pub(crate) enum Later {
 }
 
 impl Later {
-    /// At the start with an address: waits, if the welcome was seen.
-    pub(crate) fn at_start(s: &Settings) -> Self {
-        if s.welcome_seen { Later::Waiting { away: true } } else { Later::No }
+    /// At the start with an address: waits.
+    pub(crate) fn at_start() -> Self {
+        Later::Waiting { away: true }
     }
 
     /// At every frame, with the grid in front (`grid`) and nothing over it nor a copy under way
@@ -231,7 +232,7 @@ impl Later {
 /// What waits in the app (`App::first_start_after`).
 #[derive(Default)]
 pub(crate) struct Waits {
-    /// Started with an address: the window of who updates waits for the grid.
+    /// Started with an address: the window waits for the grid.
     pub grid: Later,
     /// The PDFs to open with EyeCanSee once the engine under way is here.
     pub pdfs: bool,
@@ -681,7 +682,7 @@ mod tests {
 
         let mut s = Settings::default();
         assert_eq!(start(&mut s, DAY, How::Done, true), (false, None), "g: with a file, no window and no tip");
-        assert!(!s.welcome_seen, "the window waits for a normal start");
+        assert!(!s.welcome_seen, "the window waits");
 
         let mut s = Settings { tips: false, ..Settings::default() };
         assert_eq!(start(&mut s, DAY, How::Done, false), (true, None), "h: tips off in the Options");
@@ -783,7 +784,8 @@ mod tests {
         assert_eq!(to_read(&s, &["libmpv", "ffmpeg", "occt"], v3, false), Vec::<&str>::new());
     }
 
-    /// Started with an address: nothing, not even remembered; the next normal start shows it.
+    /// Started with an address: nothing, not even remembered; asked again (at the grid,
+    /// or at the next start) it shows.
     #[test]
     fn started_with_an_address_waits() {
         let mut s = Settings::default();
@@ -898,13 +900,11 @@ mod tests {
         assert_eq!(without.pages, [Page::Welcome, Page::Addons]);
     }
 
-    /// Piero, 12/12: started with an address, the window of who updates waits for the grid and
-    /// comes once; with something in the way, at the next time the grid is reached. The first
-    /// start of all never waits (`at_start`: the next normal start shows it).
+    /// Piero, 12/12: started with an address, the window waits for the grid and comes once; with
+    /// something in the way, at the next time the grid is reached.
     #[test]
     fn the_window_waits_for_the_grid() {
-        assert_eq!(Later::at_start(&Settings::default()), Later::No);
-        let mut l = Later::at_start(&from_0_78());
+        let mut l = Later::at_start();
         let steps = [
             (false, true, false, "the picture"),
             (false, true, false, "the picture, later"),
@@ -919,7 +919,7 @@ mod tests {
         for (grid, free, due, when) in steps {
             assert_eq!(l.due(grid, free), due, "{when}");
         }
-        assert!(Later::at_start(&from_0_78()).due(true, true), "a folder: the grid is there at once");
+        assert!(Later::at_start().due(true, true), "a folder: the grid is there at once");
     }
 
     /// The condition of Piero (12/12): EyeCanSee becomes the default only with the PDF engine

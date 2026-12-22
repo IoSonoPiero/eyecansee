@@ -33,6 +33,7 @@ impl App {
         self.trash_bar(ui);
         self.filter_keys(ui.ctx());
         self.filter_bar(ui);
+        self.undo_files_key(ui.ctx());
         let Some((ndirs, nfiles)) = self.grid_counts(ui) else { return self.hidden_keys(ui.ctx()) };
         let n = ndirs + nfiles;
         // First cell "..", to go up with the mouse too; not at the root, where there is no up.

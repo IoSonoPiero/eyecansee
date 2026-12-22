@@ -332,6 +332,64 @@ fn started_with_a_photo() {
     assert_eq!(pages(&start(None, &dir, None)), [Page::Count]);
 }
 
+/// PAV: installed new and started with a photo: nothing over it nor remembered; the pages of the
+/// first start of all at the first passage to the grid, once, whatever is opened next. Not when
+/// another window showed them meanwhile. Closed from the photo, they come the next time, with a
+/// photo too.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn installed_new_and_started_with_a_photo() {
+    const NEW: &str = r#"{"check_updates": false, "tips": false}"#;
+    if own_folder("first_start_count::tests::installed_new_and_started_with_a_photo") {
+        return;
+    }
+    let dir = folder("welcome-photo", &["a.png", "b.png"]);
+    let photo = dir.join("a.png").display().to_string();
+    let on_the_grid = pages(&start(Some(NEW), &dir, None));
+    assert_eq!((on_the_grid.first(), on_the_grid.last()), (Some(&Page::Welcome), Some(&Page::Count)), "from the menu, as always");
+    let over_the_photo = |text| {
+        let mut h = start(text, &dir, Some(&photo));
+        h.until(|a| a.viewing.is_some(), "the photo");
+        settle(&mut h);
+        assert!(h.app.first_start.is_none() && h.app.tip.is_none() && !h.app.settings.welcome_seen, "over the photo");
+        h
+    };
+    let h = over_the_photo(Some(NEW));
+    // Closed from the photo.
+    h.app.settings.save_at_exit();
+    drop(h);
+    let mut h = over_the_photo(None);
+    h.key(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.app.viewing.is_none());
+    assert_eq!(pages(&h), on_the_grid, "at the first passage to the grid");
+    h.key(egui::Key::Escape);
+    settle(&mut h);
+    let seen = on_disk();
+    assert_eq!((&seen["welcome_seen"], &seen["count_copy"]), (&true.into(), &false.into()));
+    h.app.viewing = Some(1);
+    settle(&mut h);
+    h.key(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.app.viewing.is_none() && h.app.first_start.is_none(), "once");
+    drop(h);
+    for address in [None, Some(photo.as_str())] {
+        let mut h = start(None, &dir, address);
+        if address.is_some() {
+            h.until(|a| a.viewing.is_some(), "the photo");
+            h.key(egui::Key::Escape);
+            settle(&mut h);
+        }
+        assert!(h.app.viewing.is_none() && h.app.first_start.is_none(), "never again, {address:?}");
+    }
+    // Another window went through the pages while this one showed the photo.
+    let mut h = over_the_photo(Some(NEW));
+    std::fs::write(file(), seen.to_string()).unwrap();
+    h.key(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.app.viewing.is_none() && h.app.first_start.is_none(), "seen in another window");
+}
+
 /// Two windows on their first pages, the question answered in the other: this one does not ask it
 /// again and leaves the answer as it is, with Next (which finds nothing more and closes as Done)
 /// and with Skip.

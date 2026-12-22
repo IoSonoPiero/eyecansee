@@ -577,10 +577,12 @@ impl Settings {
         true
     }
 
-    /// The add-ons offered by another window since this one read the settings: the window of the
-    /// new ones, which here waited for the grid, comes once (`App::first_start_later`).
-    pub(crate) fn read_addons_offered(&mut self) {
-        let disk = path().and_then(|p| crate::settings_merge::now(&p, "addons_offered")).and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
+    /// The welcome seen and the add-ons offered in another window since this one read the settings:
+    /// the first-start window, which here waited for the grid, comes once (`App::first_start_later`).
+    pub(crate) fn read_first_start(&mut self) {
+        let now = |key| path().and_then(|p| crate::settings_merge::now(&p, key));
+        self.welcome_seen |= now("welcome_seen") == Some(serde_json::Value::Bool(true));
+        let disk = now("addons_offered").and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
         for kind in disk.unwrap_or_default() {
             if !self.addons_offered.contains(&kind) {
                 self.addons_offered.push(kind);

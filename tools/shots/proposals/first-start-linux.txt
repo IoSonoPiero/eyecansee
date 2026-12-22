@@ -2,6 +2,9 @@
 # PDF engine ticked, the default app with the box off and on. Not pictures of the guide: taken with
 # EYECANSEE_SHOTS_TO set to another folder. The PDF engine is the last card, under the others.
 desktop-file
+set welcome_seen false
+set addons_offered []
+set count_copy null
 1 first-start
 2 key Enter
 3 shot linux-1-add-ons 310 140 580 520

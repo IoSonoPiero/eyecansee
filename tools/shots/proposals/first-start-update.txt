@@ -2,6 +2,7 @@
 # the default app after it.
 desktop-file
 set welcome_seen true
+set count_copy null
 set addons_offered ["libmpv", "ffmpeg", "occt"]
 2 shot update-1-new 310 140 580 520
 2.5 click 600 400
