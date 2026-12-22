@@ -871,7 +871,7 @@ mod tests {
         assert!(a.contains("-vf scale_qsv=w='round(iw*50/100/2)*2':h='round(ih*50/100/2)*2' -c:v hevc_qsv"), "{a}");
         // #442: every audio track, and the subtitles the container holds, each with its language
         // also without the metadata; a subtitle made of pictures does not go into MP4.
-        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from) };
+        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), default: false };
         let tracks = Tracks { video: vec![track("h264", None)], audio: vec![track("aac", Some("ita")), track("ac3", Some("eng"))], subtitles: vec![track("hdmv_pgs_subtitle", None), track("subrip", Some("eng"))] };
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: false };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[], &tracks)).join(" ");

@@ -308,6 +308,40 @@ pub fn turn_file(f: &mut (impl std::io::Read + std::io::Write + std::io::Seek), 
     Ok(true)
 }
 
+/// The first subtitle tracks of the MP4 or MOV `f`, new from FFmpeg, turned off where `off` says so,
+/// in their order (SUBDEF): the "enabled" flag of their header cleared at its place, one byte
+/// each, every other byte as it was. `false`, and nothing written: not a file as FFmpeg writes it
+/// (`subtitle_flags`), or with fewer subtitles than `off`.
+pub fn subtitles_off(f: &mut (impl std::io::Read + std::io::Write + std::io::Seek), off: &[bool]) -> std::io::Result<bool> {
+    use std::io::SeekFrom;
+    let len = f.seek(SeekFrom::End(0))?;
+    let Some((at, size)) = find_in_file(f, len, b"moov")? else { return Ok(false) };
+    let Some(moov) = read_at(f, at, size)? else { return Ok(false) };
+    let Some(flags) = subtitle_flags(&moov).filter(|flags| flags.len() >= off.len()) else { return Ok(false) };
+    for (&flag, _) in flags.iter().zip(off).filter(|(_, off)| **off) {
+        f.seek(SeekFrom::Start(at + flag as u64))?;
+        f.write_all(&[moov[flag] & !1])?;
+    }
+    Ok(true)
+}
+
+/// Where the byte with the "enabled" flag of each text track of `moov` is: the subtitles, "sbtl"
+/// in an MP4 and "text" in a MOV, then the titles of the chapters ("text"), which FFmpeg writes
+/// last. `None`: a fragmented file, or a track header not of version 0 or 1 with its size.
+fn subtitle_flags(moov: &[u8]) -> Option<Vec<usize>> {
+    let (s, e) = inside(moov, &[b"moov"], 0, moov.len())?;
+    let children = boxes(moov, s, e);
+    if children.iter().any(|b| &b.0 == b"mvex") {
+        return None;
+    }
+    let text = children.into_iter().filter(|b| &b.0 == b"trak" && matches!(handler(moov, b.1, b.2), Some(b"sbtl" | b"text")));
+    text.map(|(_, ts, te)| {
+        let (s, end) = inside(moov, &[b"tkhd"], ts, te)?;
+        matches!((moov.get(s)?, end - s), (0, 84) | (1, 96)).then_some(s + 3)
+    })
+    .collect()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::thumbnail;
@@ -495,6 +529,40 @@ pub(crate) mod tests {
         f.set_len(65 << 20).unwrap();
         assert!(!super::turn_file(&mut f, 1).unwrap());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// SUBDEF (#442): of three subtitles the first two are turned off where asked, one byte each,
+    /// the text of the chapters after them and the audio stay as they are. A file not as FFmpeg
+    /// writes it is not touched.
+    #[test]
+    fn subtitles_turned_off() {
+        let file = |tracks: &[Vec<u8>]| [mp4_box(b"ftyp", b"mp42mp42"), mp4_box(b"moov", &tracks.concat()), mp4_box(b"mdat", &[9; 30])].concat();
+        let on = |b: &[u8]| -> Vec<u8> { b.windows(4).enumerate().filter(|(_, w)| w == b"tkhd").map(|(at, _)| b[at + 7]).collect() };
+        let off = |b: &[u8], off: &[bool]| {
+            let mut f = std::io::Cursor::new(b.to_vec());
+            (super::subtitles_off(&mut f, off).unwrap(), f.into_inner())
+        };
+        // A track header of version 1, with 64-bit times.
+        let long = mp4_box(b"trak", &[mp4_box(b"tkhd", &[&[1, 0, 0, 3][..], &[0; 92]].concat()), mp4_box(b"mdia", &mp4_box(b"hdlr", &[&[0; 8][..], b"sbtl", &[0; 13]].concat()))].concat());
+        let made = file(&[trak(b"vide", 64, 32), trak(b"soun", 0, 0), trak(b"sbtl", 64, 32), long, trak(b"sbtl", 64, 32), trak(b"text", 0, 0)]);
+        assert_eq!(on(&made), [1, 1, 1, 3, 1, 1]);
+        let (done, got) = off(&made, &[true, true, false]);
+        assert_eq!((done, on(&got)), (true, vec![1, 1, 0, 2, 1, 1]));
+        assert_eq!(made.iter().zip(&got).filter(|(a, b)| a != b).count(), 2, "only the two flags change");
+        // A MOV's are "text", as its chapters, which come after.
+        let (done, got) = off(&file(&[trak(b"vide", 64, 32), trak(b"text", 64, 32), trak(b"text", 0, 0)]), &[true]);
+        assert_eq!((done, on(&got)), (true, vec![1, 0, 1]));
+        let odd = mp4_box(b"trak", &[mp4_box(b"tkhd", &[0, 0, 0, 1]), mp4_box(b"mdia", &mp4_box(b"hdlr", &[&[0; 8][..], b"sbtl", &[0; 13]].concat()))].concat());
+        let cases = [
+            ("no moov", mp4_box(b"mdat", &[9; 30])),
+            ("fragmented", file(&[trak(b"sbtl", 64, 32), mp4_box(b"mvex", &[0; 8])])),
+            ("an odd header", file(&[odd])),
+            ("no subtitles", video(64, 32)),
+            ("cut off", made[..made.len() / 2].to_vec()),
+        ];
+        for (what, b) in cases {
+            assert_eq!(off(&b, &[true]), (false, b.clone()), "{what}");
+        }
     }
 
     #[test]
