@@ -203,6 +203,9 @@ wl-clipboard-rs = "0.9.4"
 raw-window-handle = "0.6.2"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+# Files dragged to other programs on X11 (#448, drag_out/x11.rs), on a connection of its own; already
+# built for winit and arboard.
+x11rb = "0.13.2"
 # Printing (#385, feature `print`): the PDF of the pages handed to the desktop's print portal
 # (src/print/linux.rs), one image a page as a JPEG kept as it is. MIT OR Apache-2.0. Without its
 # text and fonts (`simple-text`): only images go in.
