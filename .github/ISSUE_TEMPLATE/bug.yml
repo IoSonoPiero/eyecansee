@@ -1,0 +1,91 @@
+name: Problem with EyeCanSee
+description: Something in EyeCanSee does not work as it should. For a phone or camera, use the other form.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! For a security problem, please don't write here: see [SECURITY.md](https://github.com/IoSonoPiero/eyecansee/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: EyeCanSee version
+      description: Shown at the right end of the menu bar, and in Help > About.
+      placeholder: "e.g. 0.79.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and version
+      placeholder: "e.g. Linux Mint 22.3, or Windows 11 25H2"
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: How did you install EyeCanSee?
+      options:
+        - "Linux: AppImage"
+        - "Linux: Flatpak"
+        - "Linux: Fedora package (COPR)"
+        - "Windows: Microsoft Store"
+        - "Windows: installer"
+        - "Windows: zip"
+        - "Windows: Scoop"
+        - "Windows: Chocolatey"
+        - "Built from source"
+        - "Other, or not sure"
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop (Linux only)
+      placeholder: "e.g. GNOME, KDE Plasma, Xfce, Cinnamon"
+    validations:
+      required: false
+  - type: dropdown
+    id: session
+    attributes:
+      label: X11 or Wayland (Linux only)
+      description: "To find out, in a terminal: `echo $XDG_SESSION_TYPE`"
+      options:
+        - X11
+        - Wayland
+        - Not sure
+    validations:
+      required: false
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The exact message too, if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce it
+      placeholder: |
+        1. Open…
+        2. Click…
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Attachments (optional)
+      description: |
+        A screenshot, the file that shows the problem, or the log. Everything here is public: remove what you prefer to keep private.
+
+        For the log: in **Tools > Options… > Diagnostics** turn on **Write a diagnostic log**, close EyeCanSee, start it again and repeat the problem. **Open the logs folder**, in the same tab, shows the files: the log holds file names and folder names.
+    validations:
+      required: false
