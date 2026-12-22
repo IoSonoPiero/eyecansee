@@ -15,6 +15,13 @@ const OLDEST: u32 = 3;
 /// then it is asked again; let go, then the drag is given up.
 const STATUS_WAIT: Duration = Duration::from_secs(5);
 
+/// A program that says no is asked again this often: Nemo says no at first, while it reads the
+/// list to know what comes, and says yes only to the next position (22/12).
+const ASK_AGAIN: Duration = Duration::from_millis(50);
+
+/// How long a program that says no is still asked, once the button is let go.
+const LAST_ASKS: Duration = Duration::from_millis(500);
+
 /// How long the list stays ready for a program the files were let go over, if it never says it is
 /// done: it may first ask what to do with them, in a menu.
 const FINISH_WAIT: Duration = Duration::from_secs(60);
@@ -118,12 +125,14 @@ pub(super) struct Course {
     asked: Option<Instant>,
     /// The program under the pointer takes the files.
     takes: bool,
+    /// When it last said that it does not.
+    refused: Option<Instant>,
     todo: Vec<Do>,
 }
 
 impl Course {
     pub(super) fn new(scale: f32) -> Course {
-        Course { scale, phase: Phase::Held, over: Under::Nothing, at: (0, 0), sent: None, asked: None, takes: false, todo: vec![Do::Tell(Back::Takes(false))] }
+        Course { scale, phase: Phase::Held, over: Under::Nothing, at: (0, 0), sent: None, asked: None, takes: false, refused: None, todo: vec![Do::Tell(Back::Takes(false))] }
     }
 
     /// The button is still held, as far as known: the pointer is to be looked at.
@@ -167,6 +176,7 @@ impl Course {
             return;
         }
         self.asked = None;
+        self.refused = (!takes).then_some(now);
         self.taking(takes);
         self.go_on(now);
     }
@@ -204,6 +214,7 @@ impl Course {
                 self.end("the other program did not answer", None);
             }
             Phase::Dropped(since) if now - since >= FINISH_WAIT => self.end("let go in another program, which did not say it was done", None),
+            Phase::LetGo(_) => self.go_on(now),
             _ => {}
         }
     }
@@ -243,7 +254,7 @@ impl Course {
                 self.todo.push(Do::Tell(Back::Left));
             }
             self.leave();
-            (self.sent, self.asked) = (None, None);
+            (self.sent, self.asked, self.refused) = (None, None, None);
             self.taking(false);
         }
         self.over = under;
@@ -254,26 +265,28 @@ impl Course {
         }
     }
 
-    /// Over a program that has answered: told where the pointer is, if it moved since; there, the
-    /// button let go, the files are given or not.
+    /// Over a program that has answered: told where the pointer is, if it moved since or if it said
+    /// no a while ago; there, the button let go, the files are given or not.
     fn go_on(&mut self, now: Instant) {
         let Under::Theirs(t) = self.over else { return };
         let let_go = match self.phase {
-            Phase::Held => false,
-            Phase::LetGo(_) => true,
+            Phase::Held => None,
+            Phase::LetGo(since) => Some(since),
             _ => return,
         };
         // An answer that never comes: asked again while held; let go, `tick` gives up.
-        if self.asked.is_some_and(|since| let_go || now - since < STATUS_WAIT) {
+        if self.asked.is_some_and(|since| let_go.is_some() || now - since < STATUS_WAIT) {
             return;
         }
-        if self.sent != Some(self.at) {
+        let given_up = let_go.is_some_and(|since| now - since >= LAST_ASKS);
+        let again = !given_up && self.refused.is_some_and(|since| now - since >= ASK_AGAIN);
+        if self.sent != Some(self.at) || again {
             (self.sent, self.asked) = (Some(self.at), Some(now));
             self.todo.push(Do::Position(t, self.at));
-        } else if let_go && self.takes {
+        } else if let_go.is_some() && self.takes {
             self.todo.push(Do::Drop(t));
             self.phase = Phase::Dropped(now);
-        } else if let_go {
+        } else if given_up {
             self.leave();
             self.end("not taken by the program under the pointer", None);
         }
@@ -329,7 +342,7 @@ mod tests {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
-    use super::{Answer, Course, Do, FINISH_WAIT, Formats, STATUS_WAIT, Target, Under, Windows, answer, enter, position, takes, under};
+    use super::{ASK_AGAIN, Answer, Course, Do, FINISH_WAIT, Formats, LAST_ASKS, STATUS_WAIT, Target, Under, Windows, answer, enter, position, takes, under};
     use crate::drag_out::Back;
 
     const ROOT: u32 = 1;
@@ -444,13 +457,42 @@ mod tests {
         c.see(Under::Theirs(t), (9, 9), false, now);
         c.todo();
         c.status(11, false, now);
-        assert_eq!(c.todo(), [Do::Tell(Back::Takes(false)), Do::Leave(t)]);
-        assert!(c.over().is_some());
+        assert_eq!(c.todo(), [Do::Tell(Back::Takes(false))]);
+        // Asked for a while more, always the same answer.
+        let mut at = now;
+        while c.over().is_none() && at < now + STATUS_WAIT {
+            at += ASK_AGAIN;
+            c.tick(at);
+            c.status(11, false, at);
+        }
+        assert_eq!(at, now + LAST_ASKS);
+        assert_eq!(c.todo().last(), Some(&Do::Leave(t)));
         let mut c = Course::new(1.0);
         c.todo();
         c.see(Under::Nothing, (5, 5), false, now);
         assert_eq!(c.todo(), [Do::Tell(Back::Ended)]);
         assert!(c.over().is_some());
+    }
+
+    /// #448, Nemo in Linux Mint: brought over it and let go at once, it says no while it reads the
+    /// list, then yes at the same place; the files were not given. The same with the button held
+    /// and the pointer still.
+    #[test]
+    fn no_at_first_then_yes() {
+        let (t, now) = (theirs(11), Instant::now());
+        for held in [true, false] {
+            let mut c = Course::new(1.0);
+            c.see(Under::Theirs(t), (5, 5), held, now);
+            c.status(11, false, now);
+            c.todo();
+            let later = now + ASK_AGAIN;
+            c.see(Under::Theirs(t), (5, 5), held, later);
+            c.tick(later);
+            assert_eq!(c.todo(), [Do::Position(t, (5, 5))], "not asked again, held {held}");
+            c.status(11, true, later);
+            let given = if held { vec![Do::Tell(Back::Takes(true))] } else { vec![Do::Tell(Back::Takes(true)), Do::Drop(t)] };
+            assert_eq!(c.todo(), given);
+        }
     }
 
     /// #448: from a program to another, and given up there: each is told that the drag left.
