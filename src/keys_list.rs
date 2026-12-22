@@ -164,10 +164,10 @@ impl App {
         }
     }
 
-    /// Whether Ctrl + R turns the file shown (`turn_fits`: not an AVI, not an MP4 in a trash) and
-    /// there is a picture to turn: on an MP4 with sound only nothing is seen turned and Save fails.
+    /// Whether Ctrl + R turns the file shown (`turn_fits`: not an AVI, not an MP4 in a trash, not
+    /// one with sound only).
     fn turns_shown(&self) -> bool {
-        self.turn_fits(crate::transform::Op::Cw).is_some() && !self.video_without_picture()
+        self.turn_fits(crate::transform::Op::Cw).is_some()
     }
 
     /// The title of the group the list `id` starts (`group_title`): not that of the turns over the

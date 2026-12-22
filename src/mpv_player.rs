@@ -461,6 +461,12 @@ impl Player {
         self.shared.state.lock().unwrap().tracks_ready
     }
 
+    /// The file has no picture, only sound, whatever its name (an MP4 of a recorder): known once
+    /// its tracks are read, not while it opens (#446).
+    pub(crate) fn sound_only(&self) -> bool {
+        self.tracks_ready() && !self.tracks().iter().any(|t| t.is(crate::video_tracks::Kind::Video))
+    }
+
     /// Played to the end (the last frame stays, see keep-open). Not before its tracks are chosen:
     /// until then mpv has nothing to play and says it is at its end, and the slideshow could take
     /// a video just opened for over (MV1, 16/12).

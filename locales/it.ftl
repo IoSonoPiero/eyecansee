@@ -68,6 +68,7 @@ lang-ja = Giapponese
 lang-zh = Cinese
 lang-ko = Coreano
 video-no-audio = Questo video non ha l'audio
+video-sound-only = Questo file contiene solo audio.
 video-not-video = Il file non è un video, o è rovinato.
 video-no-frame = Nessun fotogramma si può mostrare: il video è rovinato.
 video-no-sound = L'audio non si sente: EyeCanSee non ha trovato un'uscita audio che funziona (casse o cuffie).

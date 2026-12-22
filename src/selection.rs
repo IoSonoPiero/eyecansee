@@ -269,7 +269,8 @@ impl App {
         }
         let shown = self.target().filter(|p| !source::in_trash(p));
         match self.viewing {
-            Some(_) => shown.filter(|p| turned(p, op)).map(|_| true),
+            // Not a video with sound only: nothing is seen turned, and Save fails (#446).
+            Some(_) => shown.filter(|p| turned(p, op) && !self.video_without_picture()).map(|_| true),
             None => turned_fit(&self.grid_chosen_now(), op),
         }
     }

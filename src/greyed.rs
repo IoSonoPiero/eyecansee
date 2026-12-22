@@ -270,6 +270,10 @@ impl App {
 
     /// A flip or a turn (`turn_fits`): where it is off, why, by the kind of the files.
     pub(crate) fn turn_op_off(&self, op: crate::transform::Op) -> Option<String> {
+        // What the viewer says in its place (#446), not that this kind of video keeps no rotation.
+        if self.video_without_picture() {
+            return self.trash_off().or_else(|| self.off(Some("video-sound-only")));
+        }
         let files = self.files_chosen_now();
         let videos: Vec<&String> = files.iter().filter(|p| crate::decode::is_video(p)).collect();
         let video = (!videos.is_empty()).then(|| videos.iter().any(|p| crate::video_turn::holds_rotation(p)));
