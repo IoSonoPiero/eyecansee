@@ -19,6 +19,7 @@ fn what_each_kind_copies() {
     assert_eq!(plan(&Facts { frame_shown: true, ..facts() }), Plan::Shown, "an animation");
     assert_eq!(plan(&Facts { played: true, player: true, ..facts() }), Plan::Frame, "a video");
     assert_eq!(plan(&Facts { played: true, ..facts() }), Plan::Off("off-copy-frame-wait"), "a video not open yet");
+    assert_eq!(plan(&Facts { played: true, sound_only: true, ..facts() }), Plan::Off("video-sound-only"), "a video with sound only");
     assert_eq!(plan(&Facts { played: true, audio: true, player: true, ..facts() }), Plan::Off("off-copy-image-audio"));
     assert_eq!(plan(&Facts { pdf: true, ..facts() }), Plan::Off("off-copy-image-pdf"));
     assert_eq!(plan(&Facts { busy: true, ..facts() }), Plan::Off("off-copy-image-busy"));

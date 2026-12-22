@@ -58,6 +58,9 @@ fn spin_in(waited: std::time::Duration) -> Option<std::time::Duration> {
 }
 
 
+/// Said of a video without a picture, in its place and where what works on it is off (#446).
+pub(crate) const SOUND_ONLY: &str = "video-sound-only";
+
 /// Seconds a jump with Ctrl and an arrow moves a video (issue #10).
 pub(crate) const JUMP: f64 = 5.0;
 
@@ -90,7 +93,7 @@ impl App {
     /// The video shown has no picture, only sound (an MP4 of a recorder): known once its tracks are
     /// read, not while it opens (#446).
     pub(crate) fn video_without_picture(&self) -> bool {
-        self.viewing_video() && self.playing().is_some_and(|(_, p)| p.sound_only())
+        self.viewing_video() && self.playing().is_some_and(|(path, p)| self.viewed(path) && p.sound_only())
     }
 
     /// The video or audio file open and its player, once it opened (#193).
@@ -499,7 +502,7 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Respons
             crate::icons::paint(ui.painter(), crate::icons::Icon::Audio, note);
             if !audio {
                 // Named as a video: said why there is no picture (Piero, 22/12).
-                ui.painter().text(note.center_bottom() + vec2(0.0, 16.0), egui::Align2::CENTER_TOP, i18n.t("video-sound-only"), egui::FontId::proportional(18.0), Color32::from_gray(220));
+                ui.painter().text(note.center_bottom() + vec2(0.0, 16.0), egui::Align2::CENTER_TOP, i18n.t(SOUND_ONLY), egui::FontId::proportional(18.0), Color32::from_gray(220));
             }
         } else if let Some((share, text)) = wait {
             // No frames come while copying: the bar moves only if asked.

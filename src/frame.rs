@@ -18,6 +18,8 @@ pub(crate) const LEAST_WINDOW: [f32; 2] = [675.0, 300.0];
 impl App {
     /// Every frame, before drawing: messages, retries, keys, title and window size.
     pub(crate) fn before_frame(&mut self, ctx: &egui::Context) {
+        // Before the ✕ asks about it.
+        self.drop_turn_of_sound(ctx);
         let asked = ctx.input(|i| i.viewport().close_requested());
         if asked {
             log!("close requested (the window's ✕ or the system), editor open {}, EyeCanSee closing itself {}", self.editor.is_some(), self.ending.quitting.is_some());

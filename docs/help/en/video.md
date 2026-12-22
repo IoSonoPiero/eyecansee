@@ -70,7 +70,7 @@ On a video that cannot play (the video engine not downloaded yet, a damaged file
 
 Audio files (for example MP3, M4A, FLAC, Opus) appear in the grid with their cover and the ![Audio](icon://color-audio) icon, or with a note when they have no cover. They play in the viewer with the same bar and the same volume; the cover shows as the image.
 
-A video without a picture, with sound only (for example an MP4 from a recorder), plays in the same way: in place of the picture the viewer shows a note and says **This file has only sound.** There is nothing to rotate, so the rotations are off there.
+A video without a picture, with sound only (for example an MP4 from a recorder), plays in the same way: in place of the picture the viewer shows a note and says **This file has only sound.** There is nothing to rotate and no frame to save or copy, so those commands are off there.
 
 ## The video engine
 

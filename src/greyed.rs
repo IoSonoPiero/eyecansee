@@ -158,7 +158,7 @@ impl App {
     /// says why and offers Save as…).
     pub(crate) fn save_off(&self) -> Option<String> {
         let changed = self.viewing.is_some() && self.turn_changed() && self.save_ready.is_none();
-        self.trash_off().or_else(|| self.off(save_id(self.shown(), changed)))
+        self.trash_off().or_else(|| self.sound_only_off()).or_else(|| self.off(save_id(self.shown(), changed)))
     }
 
     /// The name of Save as…: on a video in the viewer it saves its frame (#16).
@@ -171,7 +171,7 @@ impl App {
         let files = self.files_chosen_now();
         let saved = files.iter().filter(|p| SAVED_AS.contains(&kind(p))).count();
         let frame = self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| self.player_of(&f.path).is_some());
-        self.trash_off().or_else(|| self.off(save_as_id(self.shown(), saved, frame)))
+        self.trash_off().or_else(|| self.sound_only_off()).or_else(|| self.off(save_as_id(self.shown(), saved, frame)))
     }
 
     /// Export drawing…, on how the CAD drawings fit the files chosen (`selection::fits`): one
@@ -199,6 +199,13 @@ impl App {
     /// Why what changes the file chosen (turns, the editor, Save, Save as…) is off in a trash.
     fn trash_off(&self) -> Option<String> {
         self.off(self.chosen_in_trash().then_some("off-trash-change"))
+    }
+
+    /// Why what works on the picture of a video (turns, the editor, Save, Save frame as…) is off on
+    /// one with sound only: what the viewer says in its place (#446), not that the frame comes once
+    /// it has opened, nor that this kind of video keeps no rotation.
+    pub(crate) fn sound_only_off(&self) -> Option<String> {
+        self.off(self.video_without_picture().then_some(crate::video::SOUND_ONLY))
     }
 
     /// Restore of the File and Edit menus, inside a trash: its label, and why it is off.
@@ -270,15 +277,11 @@ impl App {
 
     /// A flip or a turn (`turn_fits`): where it is off, why, by the kind of the files.
     pub(crate) fn turn_op_off(&self, op: crate::transform::Op) -> Option<String> {
-        // What the viewer says in its place (#446), not that this kind of video keeps no rotation.
-        if self.video_without_picture() {
-            return self.trash_off().or_else(|| self.off(Some("video-sound-only")));
-        }
         let files = self.files_chosen_now();
         let videos: Vec<&String> = files.iter().filter(|p| crate::decode::is_video(p)).collect();
         let video = (!videos.is_empty()).then(|| videos.iter().any(|p| crate::video_turn::holds_rotation(p)));
         let id = turn_id(crate::video_turn::turns_videos(op), self.turn_fits(op).is_some(), self.shown(), video);
-        self.trash_off().or_else(|| self.off(id))
+        self.trash_off().or_else(|| self.sound_only_off()).or_else(|| self.off(id))
     }
 
     /// Edit image… and Rotate and crop…: one picture, not animated, not in a trash.
