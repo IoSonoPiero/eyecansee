@@ -107,6 +107,61 @@ fn pages_of_the_other_byte_order() {
     assert_eq!(greys, [0x1234, 0xABCD]);
 }
 
+/// `bytes` with a tag of the page `n` made one that cannot go to another file (519, the tables of
+/// an old JPEG), as an empty one: the page is read from the whole file (`rewrite::alone`).
+fn unmovable(mut bytes: Vec<u8>, n: usize) -> Vec<u8> {
+    assert_eq!(bytes[..4], *b"II*\0");
+    let at = tiff_file::pages(&mut Cursor::new(&bytes)).unwrap().list[n].at as usize;
+    // Written again at the end, one entry longer, and the header or the page before sent there.
+    let end = at + 2 + 12 * usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let mut entries: Vec<_> = bytes[at + 2..end].chunks(12).map(<[u8]>::to_vec).collect();
+    entries.push([519u16.to_le_bytes(), 4u16.to_le_bytes(), 1u16.to_le_bytes(), [0; 2], [0; 2], [0; 2]].concat());
+    entries.sort_by_key(|e| u16::from_le_bytes([e[0], e[1]]));
+    let to = bytes.len() as u32;
+    let table = [&(entries.len() as u16).to_le_bytes()[..], &entries.concat(), &bytes[end..end + 4]].concat();
+    let link = if n == 0 { 4 } else {
+        let before = tiff_file::pages(&mut Cursor::new(&bytes)).unwrap().list[n - 1].at as usize;
+        before + 2 + 12 * usize::from(u16::from_le_bytes([bytes[before], bytes[before + 1]]))
+    };
+    bytes.extend(table);
+    bytes[link..link + 4].copy_from_slice(&to.to_le_bytes());
+    bytes
+}
+
+/// Pages that cannot be taken out of their file as they are (an old JPEG) but are read: converted
+/// as the others, each its own picture. They were all left out as "animated".
+#[test]
+fn pages_read_from_the_whole_file_are_converted() {
+    let bytes = unmovable(unmovable(tiff(&[(40, 10), (60, 20), (80, 30)]), 1), 2);
+    assert_eq!(rewrite::one(&bytes, 1), Err(tiff_file::Error::Unsupported(519)));
+    assert_eq!(rewrite::one(&bytes, 2), Err(tiff_file::Error::Unsupported(519)));
+    for format in [Format::Png, Format::Jpeg] {
+        let made = all(&bytes, "scan.tif", &half(Some(format))).unwrap();
+        let sides: Vec<_> = made.iter().map(|(name, data)| seen(data, name)).map(|s| (s.0, s.2)).collect();
+        assert_eq!(sides, [of(20, 10), of(30, 20), of(40, 30)].map(|s| (s.0, s.2)), "{format:?}");
+    }
+    // In one TIFF, all of them; and only turned, though the pages cannot be moved.
+    assert_eq!(seen_all(&all(&bytes, "scan.tif", &half(Some(Format::Tiff))).unwrap()[0].1), [of(20, 10), of(30, 20), of(40, 30)]);
+    let turned = Job { size: Size::Same, turn: Turn::default().then(Op::Cw), ..half(None) };
+    assert_eq!(rewrite::whole(&all(&bytes, "scan.tif", &turned).unwrap()[0].1), Ok(3));
+    // Said by the work on a folder too: three files, none left out.
+    let (p, saved) = worked("old", &[("scan.tif", bytes)], half(Some(Format::Jpeg)), false);
+    assert_eq!((saved.len(), p.pages_left_out.lock().unwrap().len(), p.failed.lock().unwrap().len()), (3, 0, 0));
+}
+
+/// The same with true old JPEGs, that only ImageMagick reads.
+#[test]
+#[cfg(feature = "magick")]
+fn old_jpegs_are_converted() {
+    let bytes = crate::tiff_file::tests::old_jpegs(&[40, 120, 200]);
+    assert_eq!(rewrite::one(&bytes, 1), Err(tiff_file::Error::Unsupported(513)));
+    for format in [Format::Jpeg, Format::Png] {
+        let made = all(&bytes, "fax.tif", &half(Some(format))).unwrap();
+        let greys: Vec<_> = made.iter().map(|(name, data)| crate::decode::decode_full(data, name).unwrap().to_luma8().get_pixel(9, 9)[0]).collect();
+        assert!(greys.len() == 3 && greys.iter().zip([40u8, 120, 200]).all(|(is, was)| is.abs_diff(was) < 4), "{format:?}: {greys:?}");
+    }
+}
+
 /// Only turned, in its own format: every page turned, its data as they were.
 #[test]
 fn only_turned_nothing_is_encoded_again() {

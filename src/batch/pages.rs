@@ -60,7 +60,7 @@ impl Paged {
         if !self.anyway && too_large(job, (&page, page.len() as u64, &name), self.ram).is_some() {
             return Err((SKIP_TOO_LARGE, name));
         }
-        picture_made(&page, &name, job, &|_| None, self.sidecar.as_deref())
+        picture_made(&page, &name, job, &|_| None, (self.sidecar.as_deref(), true))
     }
 
     /// The new file of the page `n`, for a format of one picture.

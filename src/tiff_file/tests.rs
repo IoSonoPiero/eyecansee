@@ -828,3 +828,24 @@ pub(crate) fn deep_and_compressed() -> Vec<u8> {
     let row = |r: u16| [35].into_iter().chain((0..18u16).flat_map(move |v| (r * 9000 + v * 500).to_be_bytes()));
     file(MM, &[0, 1].map(|n| picture((6, 4), (3, 16), 32773, (0..4).flat_map(|r| row(r + n)).collect())))
 }
+
+/// A page for each of `greys`, 64 × 48, as an old JPEG (compression 6) whose length is not said:
+/// only ImageMagick reads it, and the page cannot go to another file as it is.
+#[cfg(feature = "magick")]
+pub(crate) fn old_jpegs(greys: &[u8]) -> Vec<u8> {
+    let page = |grey: &u8| {
+        let pixels = [*grey; 64 * 48];
+        let image = turbojpeg::Image { pixels: &pixels[..], width: 64, pitch: 64, height: 48, format: turbojpeg::PixelFormat::GRAY };
+        let mut to = turbojpeg::Compressor::new().unwrap();
+        to.set_subsamp(turbojpeg::Subsamp::Gray).unwrap();
+        // Where the JPEG is, known once written.
+        picture((64, 48), (1, 8), 6, to.compress_to_vec(image).unwrap()).with(number(513, 0))
+    };
+    let mut bytes = file(II, &greys.iter().map(page).collect::<Vec<_>>());
+    for page in read(&bytes).list {
+        let entry = |tag: u16| (0..).map(|n| page.at as usize + 2 + 12 * n).find(|e| bytes[*e..e + 2] == tag.to_le_bytes()).unwrap() + 8;
+        let (strip, jpeg) = (entry(273), entry(513));
+        bytes.copy_within(strip..strip + 4, jpeg);
+    }
+    bytes
+}
