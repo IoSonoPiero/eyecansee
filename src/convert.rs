@@ -279,7 +279,7 @@ impl crate::App {
     }
 
     pub(crate) fn convert_saved(&mut self, asked: &str, r: Result<String, crate::source::Error>) {
-        self.ending.quit_jobs.saving_as = self.ending.quit_jobs.saving_as.saturating_sub(1);
+        let stopped = self.ending.quit_jobs.saved(asked);
         match r {
             Ok(path) => {
                 log!("saved as {path:?}");
@@ -312,6 +312,12 @@ impl crate::App {
                 if here {
                     self.relist(crate::source::parent(&path));
                 }
+            }
+            // Stopped by "Close EyeCanSee", which goes on: no error. The page goes, so that the
+            // editor under it asks about its changes (Piero, 22/12).
+            Err((crate::save_stop::STOPPED, _)) if stopped => {
+                log!("save as {asked:?}: stopped by Close EyeCanSee");
+                self.convert = None;
             }
             Err((id, detail)) => {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
@@ -416,28 +422,31 @@ impl crate::App {
         // A name Windows cannot hold ("Beach 12:30" from a server) would go into a hidden stream
         // of another file: not written, said as Convert says it (DS6), the page left open.
         let to = w.dest_store().cloned().or_else(|| self.loader.as_ref().map(crate::loader::Loader::store));
-        if !crate::source::new_name_fits(to.is_some_and(|s| crate::source::windows_folder(windows, &s)), final_name) {
+        if !crate::source::new_name_fits(to.as_ref().is_some_and(|s| crate::source::windows_folder(windows, s)), final_name) {
             log!("{}", failed_line("save as: name", &format!("{dir}{final_name}"), crate::fault::NAME_NOT_HERE, final_name));
             w.error = Some(self.i18n.error(crate::fault::NAME_NOT_HERE, final_name));
             return;
         }
         let (path, bytes) = (format!("{dir}{final_name}"), bytes.clone());
+        // A phone is given the whole file: never stopped (`quit_jobs`).
+        let phone = matches!(to, Some(crate::source::Store::Mtp(_)));
+        let stop = crate::save_stop::Stop::default();
         let sent = match (w.dest_store(), &self.loader) {
-            (Some(store), _) => self.save_in_place(ctx, store.clone(), path, bytes),
+            (Some(store), _) => self.save_in_place(ctx, store.clone(), path.clone(), bytes, stop.clone()),
             (None, Some(loader)) if self.convert_free(w, dir, final_name).is_some() => {
-                loader.save(path, bytes);
+                loader.save(path.clone(), bytes, stop.clone());
                 true
             }
             // Without the folder's names (a listing gone or in error) the name shown may be taken,
             // the original's even: written under a name free there, read again (audit 27/11 F.3).
-            (None, Some(loader)) => self.save_in_place(ctx, loader.store(), path, bytes),
+            (None, Some(loader)) => self.save_in_place(ctx, loader.store(), path.clone(), bytes, stop.clone()),
             (None, None) => false,
         };
         if sent {
             w.saving = true;
             w.error = None;
             // Counted until written, the page closed or not: the ✕ asks meanwhile (LL3).
-            self.ending.quit_jobs.saving_as += 1;
+            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path, phone, stop });
         }
     }
 
@@ -461,10 +470,10 @@ impl crate::App {
     /// Save as… from the editor, into a folder chosen, or with no good listing of its folder:
     /// written there (`place`, `folder`), under a name free there: the grid may show another place,
     /// whose names say nothing of that folder. `true`: sent.
-    fn save_in_place(&self, ctx: &egui::Context, store: crate::source::Store, path: String, data: Arc<Vec<u8>>) -> bool {
+    pub(crate) fn save_in_place(&self, ctx: &egui::Context, store: crate::source::Store, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) -> bool {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.rt.spawn(async move {
-            let r = write_free(&store, &path, data.to_vec()).await;
+            let r = crate::save_stop::write_free(&store, &path, data.to_vec(), &stop).await;
             let _ = tx.send(crate::loader::Msg::Saved(path, r));
             ctx.request_repaint();
         });
@@ -683,15 +692,6 @@ fn failed_line(what: &str, path: &str, id: &str, detail: &str) -> String {
     }
 }
 
-/// Writes `data` as `path` in `store`, or under the first free name beside it; the path written.
-async fn write_free(store: &crate::source::Store, path: &str, data: Vec<u8>) -> Result<String, crate::source::Error> {
-    let dir = crate::source::parent(path);
-    let taken = store.names(&dir).await?;
-    let path = format!("{dir}{}", crate::source::free_name(&taken, crate::source::name(path)));
-    // Taken between the reading and the writing: not replaced either (D17).
-    crate::replace::write_beside(store, &path, data).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,12 +792,12 @@ mod tests {
         std::fs::write(dir.join("p/a.png"), b"there before").unwrap();
         let store = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
-        assert_eq!(rt.block_on(write_free(&store, "p/b.png", b"b".to_vec())).unwrap(), "p/b.png");
-        assert_eq!(rt.block_on(write_free(&store, "p/a.png", b"new".to_vec())).unwrap(), "p/a (2).png");
+        assert_eq!(rt.block_on(crate::save_stop::write_free(&store, "p/b.png", b"b".to_vec(), &Default::default())).unwrap(), "p/b.png");
+        assert_eq!(rt.block_on(crate::save_stop::write_free(&store, "p/a.png", b"new".to_vec(), &Default::default())).unwrap(), "p/a (2).png");
         assert_eq!(std::fs::read(dir.join("p/a.png")).unwrap(), b"there before");
         assert_eq!(std::fs::read(dir.join("p/a (2).png")).unwrap(), b"new");
         // A name that is only the case of the others is theirs (Windows, FAT, phones; audit 3.18).
-        assert_eq!(rt.block_on(write_free(&store, "p/A.PNG", b"upper".to_vec())).unwrap(), "p/A (3).PNG");
+        assert_eq!(rt.block_on(crate::save_stop::write_free(&store, "p/A.PNG", b"upper".to_vec(), &Default::default())).unwrap(), "p/A (3).PNG");
         assert_eq!(std::fs::read(dir.join("p/a.png")).unwrap(), b"there before");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -812,7 +812,7 @@ mod tests {
         std::fs::write(dir.join("p"), b"a file").unwrap();
         let store = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let (id, detail) = rt.block_on(write_free(&store, "p/b.png", b"b".to_vec())).unwrap_err();
+        let (id, detail) = rt.block_on(crate::save_stop::write_free(&store, "p/b.png", b"b".to_vec(), &Default::default())).unwrap_err();
         let line = failed_line("save as: write", "p/b.png", id, &detail);
         assert!(line.starts_with("save as: write \"p/b.png\" failed: "), "{line}");
         assert!(line.contains(id) && line.ends_with(&detail) && !detail.is_empty(), "{line}");

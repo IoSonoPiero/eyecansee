@@ -635,9 +635,18 @@ quit-export-ask = **An export is still in progress.**
     - the models already exported **stay**
     - no file **is left half written**
 quit-export-no = Keep exporting
-quit-save-as-ask = **A file is still being saved.**
+quit-save-as-ask = { $to ->
+        [phone]
+            { "**" }A file is still being saved.**
 
-    If you close now, EyeCanSee **closes once the file is saved**.
+            If you close now, EyeCanSee **closes once the file is saved**.
+       *[other]
+            { "**" }A file is still being saved.**
+
+            If you close now, the save **is cancelled**:
+            - the original **stays as it is**
+            - the file cut short **is removed**
+    }
 quit-save-as-no = Keep saving
 quit-delete-ask = **A deletion is still in progress.**
 

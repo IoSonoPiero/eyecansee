@@ -310,6 +310,7 @@ impl Server {
             Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
             Err(e) => return Err(e),
         };
+        crate::save_stop::opened();
         let mut w = Pending::default();
         let failed = loop {
             match write_all(&f, &mut chunks, &mut w).await {
@@ -789,12 +790,12 @@ async fn write_part(f: &Opened, at: u64, part: Bytes) -> (u64, Result<(), SftpEr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::source::{self, Deletion, Store};
     use bytes::Bytes;
 
     mod failed;
-    mod fake;
+    pub(crate) mod fake;
     mod key_live;
     mod reads;
     mod writes;

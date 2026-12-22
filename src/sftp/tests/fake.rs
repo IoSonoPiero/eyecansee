@@ -25,7 +25,8 @@
 //!   the server does not tell (declared `NO_SIZE`);
 //! - as a slow server that goes on sending (audit 15/12 T.1): files of `start` named `slow-…`,
 //!   every read answered after `SLOW`, and `/slow/`, listed as `/endless/`, an answer every `SLOW`;
-//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2);
+//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2),
+//!   and of one made as `/up/slow-…` after a tenth of it;
 //! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
 //!   are there. A file made there is listed with no size and reads as empty; every write of a
 //!   file whose name holds `full-` past its first `FULL` bytes is refused with a plain failure,
@@ -372,6 +373,8 @@ impl russh_sftp::server::Handler for Sftp {
         let handle = text(&handle);
         if handle.starts_with("/slow-") {
             tokio::time::sleep(SLOW).await;
+        } else if handle.starts_with("/up/slow-") {
+            tokio::time::sleep(SLOW / 10).await;
         }
         let mut written = self.world.written.lock().unwrap();
         let content = written.get_mut(&handle).ok_or(StatusCode::OpUnsupported)?;

@@ -196,6 +196,7 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
     let _permit = gvfs_permit(op, path).await;
     let r = async {
         let mut writer = op.writer(path).await.map_err(dal_error)?;
+        crate::save_stop::opened();
         while let Some(chunk) = chunks.recv().await {
             let written = match chunk {
                 Ok(c) => writer.write(c).await.map_err(dal_error),

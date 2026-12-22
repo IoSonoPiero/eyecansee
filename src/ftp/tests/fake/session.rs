@@ -173,10 +173,40 @@ fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListe
     seen.stors.lock().unwrap().push(path.to_string());
     say("150 send it")?;
     let (mut from, _) = listener.accept()?;
+    if path.contains("slow-up") || path.contains("mute-up") {
+        return receive_slowly(say, from, path, seen);
+    }
     let mut got = Vec::new();
     std::io::Read::read_to_end(&mut from, &mut got)?;
     seen.stored.lock().unwrap().insert(path.to_string(), got);
     say("226 received")
+}
+
+/// `receive` of a file taken slowly, in the folder from its first bytes, as a server writes it;
+/// one deleted meanwhile stays so. `mute-up`: after 64 KiB nothing more is read or answered.
+fn receive_slowly(say: &mut impl FnMut(&str) -> std::io::Result<()>, mut from: TcpStream, path: &str, seen: &Seen) -> std::io::Result<()> {
+    seen.stored.lock().unwrap().insert(path.to_string(), Vec::new());
+    let (mut piece, mut had) = (vec![0; 16 << 10], 0);
+    loop {
+        let n = std::io::Read::read(&mut from, &mut piece)?;
+        if n == 0 {
+            return say("226 received");
+        }
+        had += n;
+        if let Some(file) = seen.stored.lock().unwrap().get_mut(path) {
+            file.extend_from_slice(&piece[..n]);
+        }
+        if path.contains("mute-up") && had >= 64 << 10 {
+            seen.mute.store(true, Ordering::SeqCst);
+            silence();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Nothing more from this connection, left open (longer than any test waits).
+fn silence() {
+    std::thread::sleep(std::time::Duration::from_secs(120));
 }
 
 /// STOR `path`: refused in `IN_REFUSED` (TFD), else received (`receive`).
@@ -191,6 +221,9 @@ fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListe
 }
 
 pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
+    if seen.mute.load(Ordering::SeqCst) {
+        silence();
+    }
     let mut out = control.try_clone()?;
     let rtt = seen.pace.lock().unwrap().map(|p| p.0);
     let mut say = |line: &str| {

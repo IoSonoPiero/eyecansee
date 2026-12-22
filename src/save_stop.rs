@@ -1,0 +1,177 @@
+//! Save as… stopped by "Close EyeCanSee" (Piero, 22/12): the file cut short is removed from where
+//! it was going, and EyeCanSee closes, instead of waiting for a slow server to have it all. The
+//! original is never touched: Save as… always writes a new file. A phone must be given the whole
+//! file, so a save to one is never stopped (`quit_jobs::SaveAs::phone`).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use bytes::Bytes;
+use tokio::sync::watch;
+
+use crate::replace::{BESIDE_TRIES, take_name, write_file};
+use crate::source::{Deletion, Error, Store, free_name, name, parent};
+
+/// The error of a save stopped here; any other is the save's own.
+pub(crate) const STOPPED: &str = "error-cancelled";
+
+/// Bytes handed over at a time: the save stops between two pieces. Small, as SFTP sends many before
+/// the first is confirmed (`sftp::IN_FLIGHT`), and the deletion waits behind them.
+const PIECE: usize = 32 << 10;
+/// How long a write told to stop has to end and remove its file by itself; then it is let go.
+const GRACE: Duration = Duration::from_secs(2);
+/// How long the file cut short is tried to be removed, on a server that does not answer or still
+/// holds it open: then it may stay, said in the log. With `GRACE`, below `quit_jobs::CLOSE_AT_MOST`.
+const REMOVE_AT_MOST: Duration = Duration::from_secs(20);
+
+/// Raised once, by "Close EyeCanSee"; one for each save.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Stop(Arc<watch::Sender<bool>>);
+
+impl Stop {
+    pub(crate) fn raise(&self) {
+        self.0.send_replace(true);
+    }
+
+    pub(crate) fn raised(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    async fn wait(&self) {
+        let _ = self.0.subscribe().wait_for(|on| *on).await;
+    }
+
+    /// `f`, or `STOPPED` as soon as the save is stopped: for what writes nothing.
+    async fn or<T>(&self, f: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+        tokio::select! {
+            biased;
+            () = self.wait() => Err(stopped()),
+            r = f => r,
+        }
+    }
+}
+
+fn stopped() -> Error {
+    (STOPPED, String::new())
+}
+
+tokio::task_local! {
+    /// The write under way has made its file: what is under the name is ours (`opened`).
+    static OPENED: Arc<AtomicBool>;
+}
+
+/// The writer has made its file, under a name that was free: told by the writers of the stores.
+/// Nothing outside a save of this module.
+pub(crate) fn opened() {
+    let _ = OPENED.try_with(|o| o.store(true, Ordering::Relaxed));
+}
+
+/// `write_beside` under the first name free beside `path`, the folder's names read again.
+pub(crate) async fn write_free(op: &Store, path: &str, data: Vec<u8>, stop: &Stop) -> Result<String, Error> {
+    let dir = parent(path);
+    let taken = stop.or(op.names(&dir)).await?;
+    // Taken between the reading and the writing: not replaced either (D17).
+    write_beside(op, &format!("{dir}{}", free_name(&taken, name(path))), data, stop).await
+}
+
+/// `replace::write_beside` that `stop` ends: then `STOPPED`, and nothing left of the file.
+pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>, stop: &Stop) -> Result<String, Error> {
+    if matches!(op, Store::Mtp(_)) {
+        return crate::replace::write_beside(op, path, data).await;
+    }
+    let (dir, wanted, data) = (parent(path), name(path).to_string(), Bytes::from(data));
+    let mut path = path.to_string();
+    for tried in 1.. {
+        match write_new(op, &path, &data, stop).await {
+            Err(("error-exists", _)) if tried < BESIDE_TRIES => {
+                let taken = stop.or(op.names(&dir)).await?;
+                path = format!("{dir}{}", free_name(&taken, &wanted));
+            }
+            r => return r.map(|()| path),
+        }
+    }
+    unreachable!("the last try returns")
+}
+
+/// `data` as the new file `path`. Stopped with pieces left, the writer is told by an error among
+/// them, as a copy cancelled, and removes its file; not done within `GRACE`, or stopped with all
+/// the pieces gone (a server slow to take them), it is let go and the file removed here.
+async fn write_new(op: &Store, path: &str, data: &Bytes, stop: &Stop) -> Result<(), Error> {
+    if stop.raised() {
+        return Err(stopped());
+    }
+    take_name(op, path).await?;
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    // On this computer the name was just taken with an empty file of ours (`take_name`).
+    let claimed = op.local_file(path).is_some() && !op.gvfs(path);
+    let (opened, all_sent) = (Arc::new(AtomicBool::new(claimed)), AtomicBool::new(false));
+    let feed = async {
+        for at in (0..data.len()).step_by(PIECE) {
+            if stop.raised() {
+                let _ = tx.send(Err(std::io::Error::other("stopped"))).await;
+                break;
+            }
+            if tx.send(Ok(data.slice(at..(at + PIECE).min(data.len())))).await.is_err() {
+                break;
+            }
+        }
+        all_sent.store(!stop.raised(), Ordering::Relaxed);
+        drop(tx);
+    };
+    let write = OPENED.scope(opened.clone(), async { tokio::join!(write_file(op, path, data.len() as u64, rx, Some(false)), feed).0 });
+    let let_go = async {
+        stop.wait().await;
+        if !all_sent.load(Ordering::Relaxed) {
+            tokio::time::sleep(GRACE).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        r = write => return match r {
+            // The file was whole: it stays.
+            Ok(()) => Ok(()),
+            // Its name taken meanwhile is no end of ours; the caller stops before another one.
+            Err(e) if stop.raised() => {
+                log!("save as {path:?}: stopped, removed by its writer ({e:?})");
+                Err(stopped())
+            }
+            e => e,
+        },
+        () = let_go => {}
+    }
+    if opened.load(Ordering::Relaxed) {
+        remove(op, path).await;
+    } else {
+        // What is there, if anything, may be someone else's.
+        log!("save as {path:?}: stopped before its file was seen made, nothing removed");
+    }
+    Err(stopped())
+}
+
+/// The file cut short `path`, made by this save, removed, tried again while the place holds it.
+async fn remove(op: &Store, path: &str) {
+    let began = std::time::Instant::now();
+    let gone = tokio::time::timeout(REMOVE_AT_MOST, async {
+        loop {
+            let e = match op.delete(path, Deletion::Permanent).await {
+                Ok(()) => break,
+                Err(e) => e,
+            };
+            // Already removed by the place itself.
+            if op.names(&parent(path)).await.is_ok_and(|n| !n.contains(name(path))) {
+                break;
+            }
+            log!("save as {path:?}: stopped, not removed yet: {e:?}");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await;
+    match gone {
+        Ok(()) => log!("save as {path:?}: stopped, the file cut short removed in {:.1?}", began.elapsed()),
+        Err(_) => log!("save as {path:?}: stopped, but the file cut short was not removed in {REMOVE_AT_MOST:?}: it may stay"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

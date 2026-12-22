@@ -633,9 +633,18 @@ quit-export-ask = **Un'esportazione è ancora in corso.**
     - i modelli già esportati **restano**
     - nessun file **resta a metà**
 quit-export-no = Continua l'esportazione
-quit-save-as-ask = **Un file è ancora in salvataggio.**
+quit-save-as-ask = { $to ->
+        [phone]
+            { "**" }Un file è ancora in salvataggio.**
 
-    Se chiudi adesso, EyeCanSee **si chiude appena il file è salvato**.
+            Se chiudi adesso, EyeCanSee **si chiude appena il file è salvato**.
+       *[other]
+            { "**" }Un file è ancora in salvataggio.**
+
+            Se chiudi adesso, il salvataggio **viene interrotto**:
+            - l'originale **resta com'è**
+            - il file a metà **viene tolto**
+    }
 quit-save-as-no = Continua il salvataggio
 quit-delete-ask = **Un'eliminazione è ancora in corso.**
 

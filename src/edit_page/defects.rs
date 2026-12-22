@@ -253,13 +253,13 @@ fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
     h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
     // A save under way, made up: counted by hand; its answer below, a failure, made up too.
-    h.app.ending.quit_jobs.saving_as = 1;
+    let path = format!("{}.made-up", h.app.editor.as_ref().unwrap().path);
+    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: path.clone(), ..Default::default() });
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
-    let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.tx.send(crate::loader::Msg::Saved(format!("{path}.made-up"), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+    h.app.tx.send(crate::loader::Msg::Saved(path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
     for _ in 0..3 {
         h.frame(Vec::new());
         assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed after a Save as… that failed, the drawing lost");
@@ -269,32 +269,54 @@ fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
     assert_eq!(w.doc.objects.len(), 1, "the drawing lost");
 }
 
-/// Third pass (Piero, 19/12 evening: Save as… is waited for to its end, from the editor too):
-/// Save as… over the editor with changes not saved, "Close EyeCanSee" answered while it was
-/// written, the write slow: 40 s later EyeCanSee closed all the same, the drawing lost without
-/// the editor's question. It stays open while the file is written, the drawing kept.
+/// Third pass (Piero, 19/12 evening): Save as… over the editor with changes not saved, "Close
+/// EyeCanSee" answered while it was written, the write slow: 40 s later EyeCanSee closed all the
+/// same, the drawing lost without the editor's question. Since 22/12 the save is stopped: once it
+/// has (or 40 s later, the server mute) the editor's question comes, the drawing kept. To a phone
+/// the file is waited for.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn ll3_a_slow_save_as_after_close_keeps_the_drawing() {
     if own_folder("edit_page::defects::ll3_a_slow_save_as_after_close_keeps_the_drawing") {
         return;
     }
+    for how in ["stopped", "mute", "phone"] {
+        slow_save_as_then_close(how);
+    }
+}
+
+fn slow_save_as_then_close(how: &str) {
     let mut h = Harness::new(&white("ll3-save-as-slow"));
     editor(&mut h, "a.png", Tool::Select);
     red_cover(&mut h);
     h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
-    // A save held by a slow server, made up: counted by hand, its answer never comes.
+    // A save held by a slow place, made up: counted by hand.
     h.clock = Some(1000.0);
-    h.app.ending.quit_jobs.saving_as = 1;
+    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: "made-up.png".into(), phone: how == "phone", ..Default::default() });
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
-    h.clock = Some(1000.0 + 41.0);
+    if how == "stopped" {
+        h.app.tx.send(crate::loader::Msg::Saved("made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
+    } else {
+        h.clock = Some(1000.0 + 41.0);
+    }
+    let mut closing = false;
     for _ in 0..3 {
         h.frame(Vec::new());
-        assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed 41 s after Close EyeCanSee, the drawing lost");
+        closing = h.commands.contains(&egui::ViewportCommand::Close);
+        // egui gives the ✕ back in the next frame, below.
+        if closing {
+            break;
+        }
+    }
+    assert_eq!(closing, how != "phone", "{how}: Close EyeCanSee");
+    if closing {
+        // The ✕ egui gives back: held, the editor's question open.
+        assert!(!h.close(), "{how}: closed, the drawing lost");
+        assert!(h.app.editor.as_ref().is_some_and(|w| w.leaving), "{how}: the editor did not ask");
     }
     let w = h.app.editor.as_ref().expect("the editor closed");
     assert_eq!(w.doc.objects.len(), 1, "the drawing lost");

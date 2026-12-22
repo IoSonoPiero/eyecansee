@@ -39,7 +39,7 @@ Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o
 
 **Annulla**, accanto a **Salva**, chiude la pagina senza salvare, come **Esc** o la ✕ della finestra: dall'editor torni all'editor, altrimenti dove l'avevi aperta. Mentre il file viene scritto è grigio.
 
-Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima chiede, e la pagina resta aperta. **Continua il salvataggio** (evidenziato, anche **Esc**) lascia tutto com'è. **Chiudi EyeCanSee** lascia finire la scrittura: EyeCanSee si chiude appena il file è salvato.
+Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima chiede, e la pagina resta aperta. **Continua il salvataggio** (evidenziato, anche **Esc**) lascia tutto com'è. **Chiudi EyeCanSee** interrompe il salvataggio e si chiude: il file a metà viene tolto dalla cartella o dal server in cui andava, e l'originale resta com'è. Se il server non risponde, EyeCanSee si chiude lo stesso, entro 40 secondi, e il file a metà può restare lì. Un telefono deve invece ricevere il file intero: lì EyeCanSee si chiude appena il file è salvato. Se la pagina è aperta dall'editor, l'editor chiede poi cosa fare delle modifiche non salvate.
 
 ## Formati e opzioni
 

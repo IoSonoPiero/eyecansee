@@ -428,11 +428,12 @@ impl Loader {
 
     /// A new file written whole (an image saved in another format), under a name the listing
     /// shows free: taken since, the file is never replaced, the new one goes under the first name
-    /// free then (D17, `replace::write_beside`); the path written is in `Msg::Saved`.
-    pub fn save(&self, path: String, data: Arc<Vec<u8>>) {
+    /// free then (D17, `replace::write_beside`); the path written is in `Msg::Saved`. `stop` ends it,
+    /// the file cut short removed (`save_stop`).
+    pub fn save(&self, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) {
         let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let r = crate::replace::write_beside(&op, &path, data.to_vec()).await;
+            let r = crate::save_stop::write_beside(&op, &path, data.to_vec(), &stop).await;
             let _ = tx.send(Msg::Saved(path, r));
             ctx.request_repaint();
         });

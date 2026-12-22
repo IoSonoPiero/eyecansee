@@ -39,7 +39,7 @@ If you opened the page from the viewer, the viewer then shows the new file, alre
 
 **Cancel**, next to **Save**, closes the page without saving, as **Esc** or the window's ✕ do: from the editor you are back in the editor, otherwise where you opened it. While the file is being written it is greyed out.
 
-If you close EyeCanSee (the window's ✕) while the file is being written, it asks first, and the page stays open. **Keep saving** (highlighted, **Esc** too) leaves everything as it is. **Close EyeCanSee** lets the file be written: EyeCanSee closes as soon as it is saved.
+If you close EyeCanSee (the window's ✕) while the file is being written, it asks first, and the page stays open. **Keep saving** (highlighted, **Esc** too) leaves everything as it is. **Close EyeCanSee** cancels the save and closes: the file cut short is removed from the folder or the server it was going to, and the original stays as it is. If the server does not answer, EyeCanSee closes all the same, within 40 seconds, and the file cut short may stay there. A phone, instead, must be given the whole file: there EyeCanSee closes as soon as it is saved. If the page was opened from the editor, the editor then asks what to do with the changes not saved.
 
 ## Formats and options
 

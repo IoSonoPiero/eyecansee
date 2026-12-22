@@ -95,7 +95,9 @@
 //! Files are measured (SIZE), read (RETR) and deleted (DELE), folders deleted only when empty
 //! (RMD), items renamed (RNFR, RNTO: a file there is replaced, a folder is not), as a real server
 //! does. A link leads nowhere once what it leads to is gone or renamed. A file sent (STOR) is kept
-//! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path. It has no MLSD (as vsftpd) but in `GO` and in
+//! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path.
+//! One named `slow-up…` is taken 16 KiB every 50 ms, there from its start; `mute-up…` the same up to
+//! 64 KiB, then the server never answers again (`Seen::mute`). It has no MLSD (as vsftpd) but in `GO` and in
 //! the folders of `DIALECTS`: the client falls back to LIST, whose Unix lines describe the links.
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
@@ -465,6 +467,8 @@ pub struct Seen {
     pub sent: std::sync::atomic::AtomicU64,
     /// Every SIZE and CWD, with its path, in order.
     pub asked: Mutex<Vec<String>>,
+    /// The server stopped answering (a STOR of `mute-up`): neither the connections open nor new ones.
+    pub mute: std::sync::atomic::AtomicBool,
     /// The path of every DELE, in order.
     pub deles: Mutex<Vec<String>>,
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
