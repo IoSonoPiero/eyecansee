@@ -691,7 +691,7 @@ fn titled_screen_keys_in_columns_in_a_low_window() {
 /// in both languages. The network block came on 9/12, after the text.
 #[test]
 fn grid_tab_row_names_every_part_in_order() {
-    let parts = [("en", ["bookmarks", "devices", "network folders", "the folders"]), ("it", ["segnalibri", "dispositivi", "cartelle di rete", "le cartelle"])];
+    let parts = [("en", ["bookmarks", "devices", "network folders", "the folders on the left"]), ("it", ["segnalibri", "dispositivi", "cartelle di rete", "le cartelle a sinistra"])];
     for (lang, names) in parts {
         let text = crate::i18n::I18n::new(lang).t("hint-grid-move");
         let rows = super::key_rows(&text);
