@@ -210,6 +210,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `save_live_gvfs` (src/loader.rs): needs a file on a gvfs mount: EYECANSEE_GVFS_FILE
 - `save_live_lossless` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_readonly` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
+- `save_live_usbw_paste_on_a_stick` (src/transfer/on_stick.rs): needs a USB stick: EYECANSEE_STICK
 - `save_live_recover` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_trash_leftover` (src/loader.rs): uses the real system trash
 - `save_live_trash` (src/loader.rs): uses the real system trash

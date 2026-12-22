@@ -468,6 +468,8 @@ pub(crate) mod tests {
         assert!(matches!(right(&have, &State::Idle, &Control::Button), Right::Button("addon-update")));
         // Options > Add-ons: Update painted once, on the PDF engine's card (the nearest title).
         let mut h = Harness::new(&folder("pdf-older-addons", &["a.png"]));
+        // The window of the first grid offers the same update: closed, or Update is there twice.
+        assert!(h.app.first_start.take().is_some(), "an older engine not offered at the grid");
         h.keep_painted = true;
         (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
         let (pdf, update) = (title(&h.app.i18n, &a), h.app.i18n.t("addon-update"));
