@@ -105,10 +105,11 @@ fn no_memory_asked() {
     let huge = {
         let mut v = document(true);
         let read = crate::tiff_file::pages(&mut std::io::Cursor::new(&v)).unwrap();
-        // The width and the height of the first page: the values of its first two tags.
+        // Its sides and its strip as long, in a fax: that no rows are missing is not known.
         let at = read.list[0].at as usize + 2;
-        for e in [at, at + 12] {
-            v[e + 8..e + 12].copy_from_slice(&60_000u32.to_le_bytes());
+        for (tag, value) in [(256u16, 60_000u32), (257, 60_000), (278, 60_000), (259, 4)] {
+            let e = (0..).map(|n| at + 12 * n).find(|e| v[*e..e + 2] == tag.to_le_bytes()).unwrap();
+            v[e + 8..e + 12].copy_from_slice(&value.to_le_bytes());
         }
         v
     };

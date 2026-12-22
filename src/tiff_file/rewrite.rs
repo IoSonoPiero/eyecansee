@@ -5,7 +5,8 @@
 //!
 //! What cannot be moved right is an error (`Error::Unsupported`, `Error::ByteOrder`), never a page
 //! less; only what readers skip is left out: entries of a type nobody knows, the free space of
-//! the old file, a maker note that counts from the start of the file (`movable_maker_note`).
+//! the old file, a maker note that counts from the start of the file (`movable_maker_note`). Data
+//! that readers can find though the lengths do not say them all are such an error too (`all_there`).
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -155,6 +156,16 @@ pub(super) const COMPRESSION: u16 = 259;
 pub(crate) const BITS_PER_SAMPLE: u16 = 258;
 pub(crate) const PHOTOMETRIC: u16 = 262;
 const SAMPLE_FORMAT: u16 = 339;
+const WIDTH: u16 = 256;
+const HEIGHT: u16 = 257;
+const SAMPLES: u16 = 277;
+const ROWS_PER_STRIP: u16 = 278;
+/// 2: a plane for each colour, one after the other.
+const PLANAR: u16 = 284;
+const TILE_WIDTH: u16 = 322;
+const TILE_HEIGHT: u16 = 323;
+/// Of a YCbCr picture: how many pixels each of its colours is for, across and down.
+const SUBSAMPLING: u16 = 530;
 const STRIP_OFFSETS: u16 = 273;
 const STRIP_COUNTS: u16 = 279;
 const TILE_OFFSETS: u16 = 324;
@@ -165,6 +176,8 @@ const SUB_DIRECTORIES: u16 = 330;
 /// The picture of an old JPEG (compression 6), whole at one address, and its length.
 const JPEG: u16 = 513;
 const JPEG_LENGTH: u16 = 514;
+/// Where the picture is and how long: never left out.
+const PIXELS: [u16; 6] = [STRIP_OFFSETS, STRIP_COUNTS, TILE_OFFSETS, TILE_COUNTS, JPEG, JPEG_LENGTH];
 const XMP: u16 = 700;
 const IPTC: u16 = 33723;
 const EXIF: u16 = 34665;
@@ -242,7 +255,12 @@ impl<'a> Source<'a> {
             let (count, value) = e[4..].split_at(kind.offset_size());
             let count = kind.number(count);
             // A reader skips what it does not know, as the specification asks.
-            let Some((each, _)) = sizes(ty) else { continue };
+            let Some((each, _)) = sizes(ty) else {
+                if PIXELS.contains(&tag) {
+                    return Err(Error::Unsupported(tag));
+                }
+                continue;
+            };
             let len = count.checked_mul(each as u64).ok_or(Error::Cut)?;
             let data = if len <= after { &value[..len as usize] } else { slice(self.file, kind.number(value), len)? };
             entries.push(Entry { tag, ty, count, data });
@@ -267,6 +285,60 @@ impl<'a> Source<'a> {
     /// The whole numbers of the tag `tag`; none without it.
     fn of(&self, entries: &[Entry], tag: u16) -> Vec<u64> {
         find(entries, tag).and_then(|e| self.numbers(e).ok()).unwrap_or_default()
+    }
+
+    /// That the strips or tiles of the picture `entries`, as many and as long as `lengths` (of the
+    /// tag `tag`), are all those its measures ask for, and, without compression, long enough for
+    /// their rows: a reader that goes by the measures finds the rest in the file, and it would not
+    /// be in the new one. More of them, or longer, are copied as they are. A block at no address
+    /// and of no length is an empty one.
+    fn all_there(&self, entries: &[Entry], tag: u16, at: &[u64], lengths: &[u64]) -> Result<(), Error> {
+        const YCBCR: u64 = 6;
+        let number = |tag, or| self.of(entries, tag).first().copied().unwrap_or(or);
+        let bits = self.of(entries, BITS_PER_SAMPLE);
+        let samples = number(SAMPLES, bits.len().max(1) as u64);
+        let (w, h) = (number(WIDTH, 0), number(HEIGHT, 0));
+        let tiled = find(entries, TILE_WIDTH).is_some();
+        let (across, down) = match number(ROWS_PER_STRIP, 0) {
+            _ if tiled => (number(TILE_WIDTH, 0), number(TILE_HEIGHT, 0)),
+            0 => (w, h),
+            rows => (w, rows.min(h)),
+        };
+        // Without its measures no reader shows it.
+        if [w, h, across, down].contains(&0) {
+            return Ok(());
+        }
+        let apart = number(PLANAR, 1) == 2;
+        let plane = w.div_ceil(across).saturating_mul(h.div_ceil(down));
+        let blocks = plane.saturating_mul(if apart { samples } else { 1 });
+        if (lengths.len() as u64) < blocks {
+            return Err(Error::Cut);
+        }
+        if number(COMPRESSION, 1) != 1 {
+            return Ok(());
+        }
+        let depth = |sample: u64| bits.get(sample as usize).or(bits.first()).copied().unwrap_or(1);
+        // Of a pixel; of a YCbCr one, of its grey alone.
+        let ycbcr = number(PHOTOMETRIC, 0) == YCBCR;
+        let pixel = if bits.len() as u64 == samples { bits.iter().fold(0, |all: u64, b| all.saturating_add(*b)) } else { depth(0).saturating_mul(samples) };
+        let by = self.of(entries, SUBSAMPLING);
+        let (x, y) = if ycbcr { (by.first().map_or(2, |x| (*x).max(1)), by.get(1).map_or(2, |y| (*y).max(1))) } else { (1, 1) };
+        for (n, (at, length)) in at.iter().zip(lengths).enumerate().take(blocks as usize) {
+            let n = n as u64;
+            let rows = if tiled { down } else { down.min(h - n % plane * down) };
+            let (units, rows, depth) = match n / plane {
+                0 if apart => (across, rows, depth(0)),
+                sample if apart => (across.div_ceil(x), rows.div_ceil(y), depth(sample)),
+                // A row of blocks: the greys of each, and its two colours.
+                _ if ycbcr => (across.div_ceil(x), rows.div_ceil(y), x.saturating_mul(y).saturating_add(2).saturating_mul(depth(0))),
+                _ => (across, rows, pixel),
+            };
+            let least = units.saturating_mul(depth).div_ceil(8).saturating_mul(rows);
+            if *length < least && (*at, *length) != (0, 0) {
+                return Err(Error::Unsupported(tag));
+            }
+        }
+        Ok(())
     }
 
     /// The bytes of each number in the pixels of the picture `entries`, for them to go in the
@@ -520,10 +592,18 @@ impl Writer {
             STRIP_OFFSETS => &[STRIP_COUNTS, TILE_COUNTS],
             _ => &[TILE_COUNTS, STRIP_COUNTS],
         };
-        let counts = sizes.iter().find_map(|tag| find(entries, *tag)).ok_or(Error::Unsupported(e.tag))?;
-        let (at, counts) = (source.numbers(e)?, source.numbers(counts)?);
+        let lengths = sizes.iter().find_map(|tag| find(entries, *tag)).ok_or(Error::Unsupported(e.tag))?;
+        let (at, counts) = (source.numbers(e)?, source.numbers(lengths)?);
         if at.len() != counts.len() {
             return Err(Error::Cut);
+        }
+        // Some data are there, and nothing says how long.
+        if at.iter().zip(&counts).any(|(at, count)| *at != 0 && *count == 0) {
+            return Err(Error::Unsupported(lengths.tag));
+        }
+        // An old JPEG is copied whole, its strips are inside it.
+        if find(entries, JPEG).is_none() {
+            source.all_there(entries, lengths.tag, &at, &counts)?;
         }
         let unit = if swap { source.sample(entries).ok_or(Error::ByteOrder)? } else { 1 };
         at.iter().zip(counts).map(|(at, count)| self.data(slice(source.file, *at, count)?, unit, |data| turn_round(data, unit))).collect()
