@@ -336,6 +336,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
         a.extend(crate::ffmpeg_tracks::audio_maps(tracks));
     }
     a.extend(crate::ffmpeg_tracks::subtitle_maps(c.muxer, tracks));
+    a.extend(crate::ffmpeg_tracks::marks_kept(c.muxer).iter().map(|s| s.to_string()));
     let filters: Vec<String> = match card {
         _ if copy => Vec::new(),
         Some(card) => card_filters(card, v.encoder, size, enlarge, turn),
@@ -878,7 +879,7 @@ mod tests {
         assert!(a.contains("-c:a aac -b:a 128k -c:s:0 mov_text -dn -map_metadata -1 -metadata:s:a:0 language=ita -metadata:s:a:1 language=eng -metadata:s:s:0 language=eng -movflags"), "{a}");
         let v = Video { container: 1, encoder: "copy", meta: true, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
-        assert!(a.contains("-map 0:V:0 -map 0:a? -map 0:s:0 -map 0:s:1 -c:v copy -c:a copy -c:s:0 copy -c:s:1 copy -dn -map_metadata 0 -f matroska b"), "{a}");
+        assert!(a.contains("-map 0:V:0 -map 0:a? -map 0:s:0 -map 0:s:1 -disposition +0 -default_mode passthrough -c:v copy -c:a copy -c:s:0 copy -c:s:1 copy -dn -map_metadata 0 -f matroska b"), "{a}");
         // AVI: no subtitles; the sound without a language when it does not go.
         let v = Video { container: 4, encoder: "mpeg4", audio: false, meta: false, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");

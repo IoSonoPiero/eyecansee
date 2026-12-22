@@ -141,6 +141,15 @@ pub fn languages(muxer: &str, tracks: &Tracks, audio: bool) -> Vec<String> {
     a
 }
 
+/// Each track marked as default or not as in the original (SUBDEF): with two tracks of a kind and
+/// none marked, FFmpeg marks the first one, unless some `-disposition` is given; `+0` adds
+/// nothing to the marks it copies. Before 5.0 the Matroska muxer did the same by itself
+/// (`default_mode`). Nothing for MP4 and MOV, whose muxer turns on the first track of each kind
+/// whatever it is told, nor for AVI, which holds no marks.
+pub fn marks_kept(muxer: &str) -> &'static [&'static str] {
+    if matches!(muxer, "matroska" | "webm") { &["-disposition", "+0", "-default_mode", "passthrough"] } else { &[] }
+}
+
 /// Whether some subtitles of the original cannot go into a file of `muxer`: the summary names
 /// the video.
 pub fn left_out(muxer: &str, tracks: &Tracks) -> bool {
@@ -388,6 +397,64 @@ pub(crate) mod tests {
                 let out = dir.join(format!("out.{}", CONTAINERS[v.container].ext));
                 if let Err(e) = converted(&ffmpeg, (input, &out), &v, false, &encoders) {
                     failed.push(format!("{} into {container} ({encoder}, meta {meta}): {e}", input.display()));
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// What `ffmpeg -i` says of each audio and subtitle track of `file`: "default", "forced",
+    /// both or nothing.
+    fn marks(program: &Path, file: &Path) -> Vec<String> {
+        let out = crate::ffmpeg::describe(program, file).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).to_string();
+        let tracks = text.lines().filter(|l| l.trim_start().starts_with("Stream #0:") && (l.contains(": Audio: ") || l.contains(": Subtitle: ")));
+        tracks.map(|l| ["default", "forced"].into_iter().filter(|m| l.contains(&format!("({m})"))).collect::<Vec<_>>().join("+")).collect()
+    }
+
+    /// A `clip` of `dir` copied into an MKV whose two audio tracks and two subtitles are marked
+    /// as `want` says, also by an FFmpeg before 5.0 (`default_mode`).
+    fn marked(program: &Path, dir: &Path, want: [&str; 4]) -> PathBuf {
+        let (plain, input) = (clip(program, dir, "plain.mkv", ("mpeg4", "aac")), dir.join("marked.mkv"));
+        let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-i", &plain.to_string_lossy(), "-map", "0", "-c", "copy", "-default_mode", "passthrough"].map(String::from).to_vec();
+        for (track, mark) in ["a:0", "a:1", "s:0", "s:1"].into_iter().zip(want) {
+            a.extend([format!("-disposition:{track}"), if mark.is_empty() { "0" } else { mark }.to_string()]);
+        }
+        a.push(input.to_string_lossy().into());
+        run(program, &a, |_| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(marks(program, &input), want);
+        input
+    }
+
+    /// SUBDEF (#442): with two tracks of a kind and none marked as default, FFmpeg marked the
+    /// first one in the new file, and a player could show subtitles that were off. Each track
+    /// keeps the marks of the original in MKV and WebM (AVI holds none).
+    #[test]
+    fn marks_as_in_the_original() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac", "srt", "ass", "libvpx", "libopus", "webvtt"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-track-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg = PathBuf::from("ffmpeg");
+        let encoders = ["aac".to_string(), "libopus".to_string()];
+        let mut failed = Vec::new();
+        for want in [["", "", "", "forced"], ["", "default", "", "default+forced"], ["default", "default", "forced", ""]] {
+            let input = marked(&ffmpeg, &dir, want);
+            let tracks = Tracks::read(&ffmpeg, &input);
+            for (container, encoder) in [("MKV", "mpeg4"), ("MKV", "copy"), ("WebM", "libvpx")] {
+                let container = CONTAINERS.iter().position(|c| c.name == container).unwrap();
+                let out = dir.join(format!("marks-out.{}", CONTAINERS[container].ext));
+                for meta in [true, false] {
+                    let v = Video { container, encoder, quality: Quality::Small, audio: true, meta };
+                    let a = crate::ffmpeg::args(&v, crate::batch::Size::Same, false, crate::transform::Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &encoders, (&[], &tracks));
+                    let r = run(&ffmpeg, &a, |_| {}, &AtomicBool::new(false));
+                    let got = marks(&ffmpeg, &out);
+                    if r.is_err() || got != want {
+                        failed.push(format!("{want:?} into {} ({encoder}, meta {meta}): {got:?} {r:?}", CONTAINERS[container].name));
+                    }
                 }
             }
         }
