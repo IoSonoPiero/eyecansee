@@ -136,7 +136,7 @@ fn said_and_not_turned() {
         let mut h = app_on(&format!("sound-said-{}", &name[2..]), name, 60);
         h.app.activate(0);
         h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| p.tracks_ready() && p.position() > 0.6), "the sound playing");
-        for (lang, words) in [("en", "This file has only sound."), ("it", "Questo file contiene solo audio.")] {
+        for (lang, words) in [("en", "This file has only audio."), ("it", "Questo file contiene solo audio.")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             h.frame(Vec::new());
             assert_eq!(h.visible(words), video, "{name} {lang}");
