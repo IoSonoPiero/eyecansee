@@ -175,7 +175,7 @@ impl Open {
 
 impl App {
     /// At the start, before the tip of the day: true when the window opens (then no tip today).
-    /// With an address the window of who updates waits for the grid (`first_start_later`).
+    /// With an address the window waits for the grid (`first_start_later`).
     pub(crate) fn first_start_at_start(&mut self, opened_with_address: bool) -> bool {
         self.first_start_after.count = crate::copy_count::offered();
         self.first_start_opens(opened_with_address)
@@ -183,7 +183,7 @@ impl App {
 
     /// `first_start_at_start`, knowing whether this copy asks the question of the count.
     pub(crate) fn first_start_opens(&mut self, opened_with_address: bool) -> bool {
-        self.first_start_after.grid = if opened_with_address { crate::first_start::Later::at_start(&self.settings) } else { Default::default() };
+        self.first_start_after.grid = if opened_with_address { crate::first_start::Later::at_start() } else { Default::default() };
         let addons = crate::component::addons();
         let kinds: Vec<_> = addons.iter().map(|a| a.component.kind).collect();
         let updates = crate::component::updates(&addons);
@@ -201,9 +201,8 @@ impl App {
         true
     }
 
-    /// After a start with an address, at the end of every frame: the window of who updates opens
-    /// the first time the grid is in front with nothing over it (`first_start::Later`), as at a
-    /// normal start. The grid seen while the file to open is on its way does not count.
+    /// After a start with an address, at the end of every frame: the window opens the first
+    /// time the grid is in front with nothing over it (`first_start::Later`), as at a normal start. The grid seen while the file to open is on its way does not count.
     pub(crate) fn first_start_later(&mut self, ctx: &egui::Context) {
         if self.first_start_after.grid == crate::first_start::Later::No {
             return;
@@ -216,7 +215,7 @@ impl App {
         }
         log!("first start: the grid after a start with an address");
         // Another window may have shown it meanwhile.
-        self.settings.read_addons_offered();
+        self.settings.read_first_start();
         self.settings.read_count();
         self.first_start_opens(false);
         ctx.request_repaint();

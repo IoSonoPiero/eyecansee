@@ -1,5 +1,8 @@
 # The first-start window as on Windows (#396, Piero 12/12), taken on Linux with
 # EYECANSEE_DEFAULT_PAGE=1: the add-ons, then the default app last, with the sentence about the PDFs.
+set welcome_seen false
+set addons_offered []
+set count_copy null
 1 first-start
 2 key Enter
 3 shot windows-1-add-ons 310 140 580 520

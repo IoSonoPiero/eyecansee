@@ -116,8 +116,10 @@ for f in "Lake Sherburne.jpg" "Grand Canyon.jpg" Iceberg.jpg Sunset.jpg "Bees on
         Flowers.webm; do
     cp "$P/$f" "$T/" && touch -d "2025-07-14 19:$m" "$T/$f"; m=$((m + 1))
 done
+# The first-start window closed already: started on a folder, it would come over the grid.
 cat > "$WORK/settings.json" <<'JSON'
-{"check_updates": false, "tips": false, "theme": "dark", "remember_location": false, "window_start": "normal", "meta_collapsed": true}
+{"check_updates": false, "tips": false, "theme": "dark", "remember_location": false, "window_start": "normal", "meta_collapsed": true,
+ "welcome_seen": true, "addons_offered": ["libmpv", "ffmpeg", "occt", "magick", "pdf-engine"], "count_copy": false}
 JSON
 # The bookmarks, only in the scenes with the line `bookmarks` (tools/shots.sh): with one, the left
 # panel has a Bookmarks block at the top (#351), and every other picture of it would change.
