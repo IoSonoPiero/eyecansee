@@ -97,6 +97,13 @@ pub(crate) fn check(made: &[u8], pages: usize) -> Result<(), Error> {
     if read.cut { Err(Error::Cut) } else if found != pages { Err(Error::Check { expected: pages, found }) } else { Ok(()) }
 }
 
+/// The memory that writing again a TIFF of `size` bytes takes, itself and the new one, when it is
+/// over half of `ram`: nothing is decoded, but the file is read whole (Extract, Remove, Save).
+pub(crate) fn too_large(size: u64, ram: u64) -> Option<u64> {
+    let need = size.saturating_mul(2);
+    crate::thumb_memory::over_half(need, ram).then_some(need)
+}
+
 /// How many pages the TIFF `bytes` has, when all of them are there: none is left out unsaid by
 /// what writes the whole file again.
 pub(crate) fn whole(bytes: &[u8]) -> Result<usize, Error> {

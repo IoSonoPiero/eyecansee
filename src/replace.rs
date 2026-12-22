@@ -200,8 +200,8 @@ async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Erro
 pub(crate) const TOO_LARGE: &str = "save-too-large";
 
 /// The image read and turned in its own format, and whether it lost quality. Unless `anyway`, one
-/// too large for the memory once decoded is not turned (`TOO_LARGE`); a JPEG turned without
-/// re-encoding never is. Of a TIFF of several pages the page `only` (from 0), or all of them.
+/// too large for the memory, once decoded or, of a TIFF turned by its pages, with the new file, is
+/// not turned (`TOO_LARGE`); a JPEG turned without re-encoding never is. Of a TIFF of several pages the page `only` (from 0), or all of them.
 pub(crate) async fn turned(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool) -> Result<(Vec<u8>, bool), source::Error> {
     turned_for(op, path, (turn, only), anyway, crate::thumb_memory::ram()).await
 }
@@ -234,12 +234,15 @@ pub(crate) async fn turned_bytes(bytes: Vec<u8>, path: &str, turn: crate::transf
 
 /// The memory the turn of the file `bytes` (`size` bytes, `bytes` its start or all of it)
 /// needs, when more than half of `ram`; `None` for a file that is not turned at all (`SKIPPED`
-/// after, by `rewritten`).
+/// after, by `rewritten`). A TIFF turned by its pages is not decoded, but is held whole with the
+/// new one (`rewrite::too_large`), as a TIFF of one picture at the least.
 fn too_large_to_turn(bytes: &[u8], size: u64, name: &str, turn: crate::transform::Turn, ram: u64) -> Option<u64> {
+    use crate::encode::Format;
     let whole = bytes.len() as u64 >= size;
-    // A TIFF turned by its pages is not decoded; from its start it is not known to be one.
+    // From its start it is not known whether it is turned by its pages.
     if tiff_file::is_tiff(bytes) && (!whole || crate::save_back::pages::in_pages(bytes, name)) {
-        return None;
+        let tiff = Format::of_file(&crate::inside::real_name(bytes, name)) == Some(Format::Tiff);
+        return tiff_file::rewrite::too_large(size, ram).filter(|_| tiff);
     }
     let skipped = whole && !crate::save_back::can_turn_in_place(bytes, name) && !crate::ultrahdr::turns_whole(bytes);
     if skipped { None } else { crate::save_back::turn_too_large(bytes, size, name, turn, ram) }
@@ -647,6 +650,36 @@ mod tests {
         rt.block_on(crate::view_memory::read(&op, "dcim/open-copy-large.png", None, crate::view_memory::Use::View, true)).unwrap();
         let r = rt.block_on(turned_for(&op, "dcim/open-copy-large.png", (turn, None), false, ram));
         assert_eq!(r.err().map(|e| e.0), Some(TOO_LARGE), "from the copy kept on this computer");
+    }
+
+    /// A TIFF of several pages is not decoded, but read whole and written again: with the two over
+    /// half of the memory Save asks, as for a picture too large (Extract and Remove refuse it),
+    /// from the file, from its start alone and from the copy kept of it.
+    #[test]
+    fn tiff_turned_by_its_pages_minds_the_memory() {
+        let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let op = Store::Dal(dal.clone());
+        let bytes = crate::tiff_file::tests::document(true);
+        let size = bytes.len() as u64;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
+        for path in ["made-up/scan.tif", "made-up/scan-open.jpg"] {
+            rt.block_on(dal.write(path, bytes.clone())).unwrap();
+        }
+        rt.block_on(crate::view_memory::read(&op, "made-up/scan-open.jpg", None, crate::view_memory::Use::View, true)).unwrap();
+        for path in ["made-up/scan.tif", "made-up/scan-open.jpg"] {
+            for only in [None, Some(2)] {
+                let r = |ram, anyway| rt.block_on(turned_for(&op, path, (turn, only), anyway, ram)).map(|r| r.1);
+                assert_eq!(r(size * 4 - 1, false), Err((TOO_LARGE, (size * 2).to_string())), "{path}, {only:?}");
+                assert_eq!(r(size * 4, false), Ok(false), "{path}, {only:?}: room enough");
+                assert_eq!(r(0, true), Ok(false), "{path}, {only:?}: anyway");
+            }
+        }
+        // By its start, without reading the rest.
+        let head = |size, name| too_large_to_turn(&bytes[..64], size, name, turn, 1 << 30);
+        assert_eq!(head(1 << 29, "scan.tif"), Some(1 << 30));
+        assert_eq!(head(1 << 28, "scan.tif"), None);
+        assert_eq!(head(1 << 29, "made-up.nef"), None, "a RAW photo, not turned at all");
     }
 
     /// The editor's overwrite: with a trash folder that cannot be made (a file has its name) the
