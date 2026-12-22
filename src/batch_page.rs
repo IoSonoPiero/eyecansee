@@ -206,7 +206,7 @@ impl Form {
         let video = v.encoder.filter(|_| self.videos).map(|encoder| Video { container: v.container, encoder, quality: v.quality, audio: v.audio, meta: v.meta });
         let drawing = self.drawing.then_some(self.kept.unwrap_or(Drawn::Side(self.side)));
         let sound = (self.audios && self.sound.ready).then_some(Sound { format: self.sound.format, quality: self.sound.quality });
-        Job { format: self.format, options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new() }
+        Job { format: self.format, options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: String::new() }
     }
 
     /// The job with what the names of the copies of Custom… say (`Job::named`): the size of the
@@ -583,6 +583,7 @@ impl App {
     fn start_batch(&self, w: &mut Window, mut job: Job, to: Dest, ctx: &egui::Context) {
         let Some(loader) = &self.loader else { return };
         job.base = self.base.clone();
+        job.page = self.i18n.t("batch-page");
         job.layers = Arc::new(self.cad_layer_choices());
         let p = Arc::new(Progress::default());
         w.progress = Some(p.clone());
@@ -646,13 +647,15 @@ impl App {
     /// What was saved and where, what was left out and why, how long it took (`batch_summary`);
     /// the folders shown again.
     fn batch_done(&mut self, w: &Window, p: &Progress) {
-        let saved = p.saved.lock().unwrap().len();
+        // The originals, not the file of each page of a TIFF (#439).
+        let pages = p.page_files.load(Ordering::Relaxed);
+        let saved = p.saved.lock().unwrap().len() - pages + p.paged.load(Ordering::Relaxed);
         // The files of another kind first, then those the work left out.
         let other_kind = w.left_out.iter().map(|path| (left_out_id(w.kinds, path), source::name(path).to_string()));
         let failed: Vec<_> = other_kind.chain(std::mem::take(&mut *p.failed.lock().unwrap())).collect();
         let (done, total) = (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed));
         let took = w.started.map(|s| s.elapsed()).unwrap_or_default();
-        log!("batch: {saved} saved, {} left out, {done} of {total} done in {took:?}, sizes {:?}", failed.len(), p.sizes());
+        log!("batch: {saved} saved, {pages} files of single pages, {} left out, {done} of {total} done in {took:?}, sizes {:?}", failed.len(), p.sizes());
         for (id, detail) in &failed {
             log!("batch: left out: {id} {detail}");
         }
@@ -685,11 +688,15 @@ impl App {
         for name in &frames_only {
             log!("batch: drawing saved with some pictures as their frame only: {name}");
         }
+        let pages_left_out = std::mem::take(&mut *p.pages_left_out.lock().unwrap());
+        for (id, detail) in &pages_left_out {
+            log!("batch: page left out: {id} {detail}");
+        }
         // Closing after "Close EyeCanSee" (`quit_convert`): no summary, as after a copy.
         if self.ending.quitting.is_some() {
             return;
         }
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {

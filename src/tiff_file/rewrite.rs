@@ -40,6 +40,20 @@ pub(crate) fn one(bytes: &[u8], page: usize) -> Result<Vec<u8>, Error> {
     write(&[Piece { file: bytes, page, turn: Turn::default() }])
 }
 
+/// The page `page` as a file of one picture, to decode it and read its metadata: alone (`one`), or,
+/// when it cannot be moved (an old JPEG) or is not all there, the whole file with its header at
+/// that page. A page that is not there gives the file as it is.
+pub(crate) fn alone(bytes: &[u8], page: usize) -> Vec<u8> {
+    one(bytes, page).unwrap_or_else(|e| {
+        log!("page {} of a TIFF not taken out of it: {e:?}", page + 1);
+        let mut whole = bytes.to_vec();
+        if let Some(p) = super::pages(&mut Cursor::new(bytes)).ok().and_then(|p| Some(p.list.get(page)?.at)) {
+            super::point_at(&mut whole, p);
+        }
+        whole
+    })
+}
+
 /// The pages `pages`, in this order (Extract and Remove).
 pub(crate) fn keep(bytes: &[u8], pages: &[usize]) -> Result<Vec<u8>, Error> {
     whole(bytes)?;

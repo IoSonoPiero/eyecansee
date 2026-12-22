@@ -1678,7 +1678,11 @@ edit-place-kept =
     Scegli "Tutti tranne il luogo" per toglierlo.
 convert-keep-density = Mantieni i metadati (solo la risoluzione)
 convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo se la salvi in JPEG e mantieni i metadati.
-convert-first-only = Questa immagine è animata o ha più pagine: viene salvata solo l'immagine mostrata.
+convert-first-only = Questa immagine è animata: viene salvato solo il fotogramma mostrato.
+convert-one-page = Questo file ha { $total } pagine: viene salvata solo la pagina { $n }.
+convert-all-pages = Tutte le pagine ({ $total })
+convert-page-size = Solo la pagina { $n }: { $size } su disco
+convert-page-failed = La pagina { $detail } non si può convertire, quindi non è stato salvato niente. Togli la spunta a Tutte le pagine per salvare solo la pagina mostrata.
 convert-no-meta = L'originale non ha metadati.
 convert-meta-unsupported = Questo formato non può contenere metadati.
 convert-meta-density-only = Questo formato mantiene solo la risoluzione (dpi), se l'originale ce l'ha.
@@ -2521,6 +2525,8 @@ batch-start-resize = Ridimensiona
 batch-title-copy-meta = Copia con i metadati
 batch-start-copy = Copia
 batch-working-copy = Copia in corso
+# In the name of the file of each page of a TIFF: "scan (pagina 3).jpg".
+batch-page = pagina
 batch-tag-rotated = ruotata
 batch-tag-flipped = riflessa
 preset-small = Piccola
@@ -2593,6 +2599,14 @@ summary-saved = { $n ->
     [one] **1 file** salvato in **{ $folder }**.
    *[other] **{ $n } file** salvati in **{ $folder }**.
 }
+summary-pages = { $n ->
+    [one] **1 pagina** salvata in un file suo.
+   *[other] **{ $n } pagine** salvate, ognuna in un file suo.
+}
+summary-pages-left-out = { $n ->
+    [one] **1 pagina** esclusa.
+   *[other] **{ $n } pagine** escluse.
+}
 summary-left-out = { $n ->
     [one] **1 file** escluso.
    *[other] **{ $n } file** esclusi.
@@ -2621,8 +2635,8 @@ summary-same-size = { $n ->
    *[other] { $n } file già di questa misura, o più piccoli e non ingranditi:
 }
 summary-inside = { $n ->
-    [one] 1 file animato o con più pagine, che nel file nuovo avrebbe solo la prima immagine:
-   *[other] { $n } file animati o con più pagine, che nei file nuovi avrebbero solo la prima immagine:
+    [one] 1 file animato, che nel file nuovo avrebbe solo la prima immagine:
+   *[other] { $n } file animati, che nei file nuovi avrebbero solo la prima immagine:
 }
 summary-no-ffmpeg = { $n ->
     [one] 1 video o file audio, e FFmpeg manca:
@@ -2655,6 +2669,10 @@ summary-frames-left-out = { $n ->
 summary-frames-group = { $n ->
     [one] 1 disegno salvato con alcune immagini solo come cornice:
    *[other] { $n } disegni salvati con alcune immagini solo come cornice:
+}
+summary-pages-group = { $n ->
+    [one] 1 pagina esclusa, le altre del suo file salvate:
+   *[other] { $n } pagine escluse, le altre dei loro file salvate:
 }
 summary-errors = { $n ->
     [one] 1 errore:
@@ -2696,7 +2714,13 @@ drawing-cad-hint = Tutto il disegno nell'altro formato AutoCAD, nella versione i
 batch-skip-format = { $detail }: EyeCanSee non sa scrivere il suo formato; scegli un altro formato.
 batch-skip-same-size = { $detail }: ha già questa misura, o è più piccola e non viene ingrandita; nessuna copia.
 batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di questo computer; esclusa.
-batch-skip-inside = { $detail }: animata o con più pagine; il file nuovo avrebbe solo la prima.
+batch-skip-inside = { $detail }: animata; il file nuovo avrebbe solo la prima immagine.
+# Pages of a TIFF; $detail: the page, "scan (pagina 3).tif".
+batch-page-not-made = { $detail } non si può convertire: il nuovo TIFF non è stato creato, perché gli mancherebbe questa pagina.
+# $detail: the file.
+batch-pages-cut = { $detail }: il file è incompleto o danneggiato e non si riescono a leggere tutte le pagine. Il nuovo TIFF non è stato creato.
+batch-pages-cut-some = { $detail }: il file è incompleto o danneggiato. Sono state salvate solo le pagine che si riescono a leggere.
+batch-pages-not-joined = { $detail }: le sue pagine non si possono riunire in un nuovo TIFF.
 batch-failed = { $detail }
 batch-failed-other = errore imprevisto
 batch-failed-unreadable = il file è rovinato o non si legge

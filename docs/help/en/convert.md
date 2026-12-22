@@ -80,8 +80,9 @@ If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep 
 At the end a summary, titled with the command, says:
 
 - how many files were saved, and where; how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were left out; how many were not done, when you stopped the work (a count of zero is not shown);
+- for TIFF files with several pages, how many pages were saved each in a file of its own, and which pages could not be, with the reason: the count of the files is always that of the originals;
 - how long it took and, when files were saved, their size on disk before and after, with the percentage;
-- the files left out, grouped by reason (another kind of file, a format EyeCanSee cannot write, already of that size, animated or with several pages, too large for the memory of this computer, FFmpeg missing, an error), each group with its file names, in order. A group of more than five files is collapsed: click its line to expand it. The list scrolls when it is long. ![Copy the message](icon://copy) at the right of the buttons copies the summary with every file left out, including those in collapsed groups.
+- the files left out, grouped by reason (another kind of file, a format EyeCanSee cannot write, already of that size, animated, too large for the memory of this computer, FFmpeg missing, an error), each group with its file names, in order. A group of more than five files is collapsed: click its line to expand it. The list scrolls when it is long. ![Copy the message](icon://copy) at the right of the buttons copies the summary with every file left out, including those in collapsed groups.
 - after them, for **Copy without audio**, the copies saved without the preview stored by the camera, which could not be written into them (see [Converting videos](convert-video.md)).
 
 **Open the folder** shows the thumbnails of the folder where the files went, on this computer, a phone or a server; it is there only when something was saved in a folder other than the one on screen, and it is greyed out while a page (the editor, Save as, the slideshow or the duplicates) covers the thumbnails. **Close**, **Enter** or **Esc** close the summary.
@@ -90,7 +91,9 @@ When a copy or a move ends while this summary is open, or ends with something to
 
 ## Things to know
 
-- Animated images and images with several pages are left out: the new file would keep only the first image.
+- Animated images are left out: the new file would keep only the first image.
+- A **TIFF with several pages** saved as TIFF, or only resized or turned, makes one file with all its pages, each with its own metadata; only turned, nothing is compressed again. Resized by a side, the pages already within that size stay as they are. If a page cannot be read the new TIFF is not made, and the summary says which page it is.
+- In any other format each page makes a file of its own, with its number in the name: "scan.tif" makes "scan (page 1).jpg", "scan (page 2).jpg" and so on. A page that cannot be read is named in the summary, and the others are saved. If you stop the work halfway, the pages already saved stay.
 - An image that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is left out, without asking: the summary lists it. An image you chose to open anyway since EyeCanSee started (in the viewer, the editor, Save as or when saving a rotation) is not left out, nor is a JPEG only rotated or flipped without losing quality, which is not decoded. For a file larger than 32 MB, only the start is read, when the size of the image is written there.
 - A phone's motion photo keeps its video only when it is just rotated and stays a JPEG; otherwise the new file is the photo alone, and the video stays in the original.
 - It works on every source: the computer, disks, phones and servers.

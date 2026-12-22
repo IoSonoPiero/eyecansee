@@ -42,6 +42,10 @@ pub(crate) struct Outcome<'a> {
     /// Drawings saved with some of their pictures drawn as their frame only, too many to draw:
     /// their names (audit 15/12 M.3).
     pub(crate) frames_only: &'a [String],
+    /// Files made of the single pages of TIFFs (#439), whose originals alone `saved` counts; and
+    /// the pages left out of TIFFs of which others were saved, as `failed`.
+    pub(crate) pages: usize,
+    pub(crate) pages_left_out: &'a [(&'static str, String)],
     /// Resize with a preset: its own words for a format not written (it has no format to choose).
     pub(crate) preset: bool,
     /// The destination, as the address bar shows it.
@@ -158,6 +162,12 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     if o.saved > 0 {
         lines.push(i18n.t_args("summary-saved", &[("n", &n(o.saved)), ("folder", &md(o.folder))]));
     }
+    if o.pages > 0 {
+        lines.push(i18n.t_args("summary-pages", &[("n", &n(o.pages))]));
+    }
+    if !o.pages_left_out.is_empty() {
+        lines.push(i18n.t_args("summary-pages-left-out", &[("n", &n(o.pages_left_out.len()))]));
+    }
     if !o.left_out_meta.is_empty() {
         lines.push(i18n.t_args("summary-meta-left-out", &[("n", &n(o.left_out_meta.len()))]));
     }
@@ -183,6 +193,7 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     // The files saved first, then those left out, then the copies without the preview.
     let mut all: Vec<Group> = groups(i18n, o.left_out_meta, o.preset);
     all.extend(named(i18n, "summary-frames-group", o.frames_only));
+    all.extend(pages_group(i18n, o.pages_left_out));
     all.extend(groups(i18n, o.failed, o.preset));
     all.extend(named(i18n, "summary-no-preview", o.no_preview));
     all.extend(named(i18n, "summary-no-audio-tracks", o.no_audio_tracks));
@@ -192,7 +203,13 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&text, &lists);
-    Summary { title: i18n.t(title), text, groups: all, open: (o.saved > 0).then_some(open), copy }
+    Summary { title: i18n.t(title), text, groups: all, open: (o.saved + o.pages > 0).then_some(open), copy }
+}
+
+/// The pages left out of TIFFs of which others were saved, each with why, in their order.
+fn pages_group(i18n: &I18n, pages: &[(&'static str, String)]) -> Option<Group> {
+    let (items, copied): (Vec<_>, Vec<_>) = pages.iter().map(|(id, detail)| item(i18n, id, detail, false)).unzip();
+    (!items.is_empty()).then(|| Group { heading: i18n.t_args("summary-pages-group", &[("n", &items.len().to_string())]), items, copied })
 }
 
 /// Files saved that the user should know about, by name, as a group under the Fluent id
@@ -288,7 +305,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// One line per outcome with its count, none for a count of zero; the time and the sizes.
@@ -539,5 +556,18 @@ mod tests {
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { frames_only: &frames, ..outcome(&[], 2, 2, 2) }, String::new());
         assert!(it.text.contains("**2 disegni** salvati con alcune immagini solo come cornice: troppe da disegnare."), "{}", it.text);
         assert_eq!(it.groups[0].heading, "2 disegni salvati con alcune immagini solo come cornice:");
+    }
+
+    /// #439: the originals counted, the files of their pages apart, and the page left out named.
+    #[test]
+    fn pages_of_tiffs() {
+        let left = [crate::fault::not_opened("scan (page 2).tif", "cut")];
+        let s = summary(&I18n::new("en"), "batch-title", &Outcome { pages: 4, pages_left_out: &left, ..outcome(&[], 2, 2, 2) }, String::new());
+        assert!(s.text.starts_with("**2 files**") && s.text.contains("\n**4 pages** saved, each in a file of its own.\n**1 page** left out."), "{}", s.text);
+        assert_eq!(s.groups.len(), 1);
+        assert!(s.copy.contains("scan (page 2).tif"), "{}", s.copy);
+        // Stopped halfway through the first: its pages saved are said, and their folder opens.
+        let s = summary(&I18n::new("it"), "batch-title", &Outcome { pages: 1, ..outcome(&[], 0, 0, 1) }, String::new());
+        assert!(s.text.starts_with("**1 pagina** salvata in un file suo.") && s.open.is_some(), "{}", s.text);
     }
 }

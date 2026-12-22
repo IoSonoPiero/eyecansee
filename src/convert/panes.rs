@@ -125,7 +125,12 @@ impl App {
             }
             Some(Ok((bytes, _))) => {
                 ui.label(format!("{} · {pixels}", w.options.format.label()));
-                let on_disk = i18n.t_args("convert-file-size", &[("size", &self.human_size(bytes.len() as u64))]);
+                let on_disk = self.human_size(bytes.len() as u64);
+                // Of all the pages only the one shown is made before Save (`pages`).
+                let on_disk = match self.convert_whole(w) {
+                    true => i18n.t_args("convert-page-size", &[("n", &(w.at.unwrap_or(0) + 1).to_string()), ("size", &on_disk)]),
+                    false => i18n.t_args("convert-file-size", &[("size", &on_disk)]),
+                };
                 match ratio(bytes.len() as u64, size) {
                     Some(percent) => ui.label(format!("{on_disk} ({})", i18n.t_args("convert-ratio", &[("percent", &percent.to_string())]))),
                     None => ui.label(on_disk),

@@ -60,6 +60,16 @@ If you close EyeCanSee (the window's ✕) while the file is being written, it as
 - Arithmetic coding and Lossless JPEG make smaller or exact files, but many programs cannot open them.
 - HEIC is written by FFmpeg, with its HEVC encoder (x265, or kvazaar, which writes only 8 bits): EyeCanSee has none of its own, because of the HEVC patents. When no FFmpeg on this computer can write it, the list shows **HEIC (needs FFmpeg)**, greyed: choosing it opens **FFmpeg needed**, where **Download FFmpeg** downloads it once (see [Add-ons](components.md)); once it is there, HEIC is chosen. With **Always the system's, whatever its version** in **Tools > Options… > Video**, and a system FFmpeg that cannot write HEVC, it cannot be chosen; pointing at it says why. **10 bits per colour** is greyed when that FFmpeg writes only 8.
 
+## Files with several pages
+
+For a TIFF with several pages the page shows the one you were looking at in the viewer, or the first when you open it from the grid. The new file can have all of them or only that one:
+
+- With **TIFF** as the format there is a box, **All the pages**, with their number, ticked at first: the new file has every page, each saved with the options and the metadata you chose. The turn made in the viewer is only of the page shown. The size on the right is that of the page shown alone.
+- Without the tick, or with another format, only the page shown is saved, at its full quality, and the page says which.
+- If a page cannot be read, or needs more memory than an image may take, no file is saved, and the page says which one it is: a file never comes out with fewer pages without telling you. Untick **All the pages** to save the page shown.
+
+To make a JPEG or a PNG of every page use [Converting and resizing](convert.md). After saving all the pages from the viewer, it shows the new file from its first page.
+
 ## Metadata
 
 **Metadata** says what the new file keeps of the original's, and starts on **All (EXIF, XMP, IPTC, colour profile)**: the camera, the date the photo was taken, the place (GPS), author, copyright, descriptions, keywords, the colour profile and the resolution (dots per inch). The other two choices are for a copy to share:
@@ -80,7 +90,7 @@ The choice starts again on **All** each time the page opens.
 
 - JPEG and Radiance HDR have no transparency: transparent parts become white. The page says so.
 - An icon (ICO) holds at most 256 × 256 pixels: a larger image is reduced. The page says so.
-- An animated image (GIF, WebP, APNG, AVIF) or one with several pages (TIFF) is saved as a single image: opened from the viewer, the frame or page shown there, at its full quality; from the grid, the first. Where the viewer shows only the first (see [Known limits](limits.md)), that one is saved. The page says that the new file has only one image.
+- An animated image (GIF, WebP, APNG, AVIF) is saved as a single image: opened from the viewer, the frame shown there, at its full quality; from the grid, the first. Where the viewer shows only the first (see [Known limits](limits.md)), that one is saved. The page says so.
 - A glTF model that places one of its parts more than once in its hierarchy, which the format does not allow, shows that part once: the new file has it once, and the page says so.
 - An image that would need more than half of the computer's memory once read whole is not opened at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee). The choice holds for that file until EyeCanSee is closed. **Cancel** is the default (also with **Enter** and **Esc**) and closes the page.
 - EyeCanSee cannot write JPEG XL, and writes HEIC only through FFmpeg: see [Supported formats](formats.md).
