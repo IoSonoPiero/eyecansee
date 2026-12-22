@@ -91,6 +91,7 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | ← | Collapse the folder; if already collapsed, go to its parent |
 | Backspace | Parent folder |
 | **Ctrl + Z** | Undo the last move or copy of files, as in the grid (see [Copying and moving](copy-move.md)) |
+| Esc | Closes the filter, then stops copying everything, as in the grid (see [Copying and moving](copy-move.md), "Correcting the copy") |
 | Tab | Leave the tree, whatever folder is selected: to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the tree), otherwise to the grid |
 | **Shift + Tab** | Leave the tree, whatever folder is selected: to the last network folder, or without network folders to the last device, or without devices to the last bookmark (without any of them, to the last item of the grid) |
 

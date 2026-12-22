@@ -48,7 +48,7 @@ On Windows and on Linux with Wayland you can also drag files and folders out of 
 
 - You copied a file by mistake: right-click that file, **Don't copy this file any more** (**Don't cut this file any more** if you cut it; on a folder **Don't copy this folder any more**). It takes out only that one, even if the others are still selected. The others stay ready to paste.
 - To take out several at once: select them (click the first, **Ctrl + click** the others), right-click one of them, **Don't copy the 5 selected any more** (the item says how many). There is also **Edit > Don't copy the selected any more**, or **Ctrl + Shift + C** in the grid: it takes out the selected files that have the badge, and does nothing when none of them has it.
-- To drop it all: the ![Close](icon://x) in the status bar, **Esc** in the grid, or **Edit > Don't copy anything any more**. If the box of the letters or the filter is open, **Esc** closes that first.
+- To drop it all: the ![Close](icon://x) in the status bar, **Esc** in the grid or in the panel on the left, or **Edit > Don't copy anything any more**. If the box of the letters or the filter is open, **Esc** closes that first.
 - With the pointer on the text in the status bar you see which folder the files come from. A file is taken out on its own in its folder, where its badge shows.
 - Taking files out of the copy does not touch them: they stay where they are. The files left go on the clipboard in place of the ones before, so **Ctrl + V** pastes exactly the files with the badge.
 - When you take everything out, EyeCanSee also empties the clipboard, so the file manager does not paste those files either; if you have copied something else in another program meanwhile, the clipboard stays as it was.

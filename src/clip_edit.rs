@@ -251,17 +251,19 @@ impl App {
         self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
     }
 
-    /// Esc in the grid, after the box of the letters and the filter (`name_keys`) left it: the
-    /// third step, everything out of the copy. Only an Esc pressed on purpose: not a repeat of the
-    /// key held down, nor one still held from leaving full screen in the viewer (`viewer::esc_held`);
-    /// not while dragging (`drag_end` reads that Esc to give the drag up), nor under a window.
-    pub(crate) fn clip_esc(&mut self, ctx: &egui::Context) {
+    /// An Esc for the grid or the panel on the left, pressed on purpose: not a repeat of the key held
+    /// down, nor one still held from leaving full screen in the viewer (`viewer::esc_held`); not
+    /// while dragging (`drag_end` reads that Esc to give the drag up), nor under a window.
+    pub(crate) fn esc_free(&self, ctx: &egui::Context) -> bool {
         let held = crate::viewer::esc_held(ctx);
         let pressed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())));
-        if !pressed || held || self.clip.is_none() || self.drag.now.is_some() || self.asking() || self.help.open || egui::Popup::is_any_open(ctx) {
-            return;
-        }
-        if self.take_out_all_off().is_none() {
+        pressed && !held && self.drag.now.is_none() && !self.asking() && !self.help.open && !egui::Popup::is_any_open(ctx)
+    }
+
+    /// Esc in the grid (`name_keys`) or in the panel on the left (`panel_esc`), after the box of the
+    /// letters and the filter left it: the third step, everything out of the copy.
+    pub(crate) fn clip_esc(&mut self, ctx: &egui::Context) {
+        if self.esc_free(ctx) && self.take_out_all_off().is_none() {
             ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
             self.take_out_all(ctx);
         }
