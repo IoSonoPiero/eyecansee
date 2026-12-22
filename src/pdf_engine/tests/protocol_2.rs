@@ -146,7 +146,7 @@ fn outside_its_box_the_engine_starts_all_the_same() {
 }
 
 /// A pretend box: the program as it is, its process said to be boxed.
-fn pretend_box(cmd: &mut Command) -> container::Boxed {
+pub(super) fn pretend_box(cmd: &mut Command) -> container::Boxed {
     Some(
         cmd.spawn()
             .map(|c| {

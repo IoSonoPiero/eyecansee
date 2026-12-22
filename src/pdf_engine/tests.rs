@@ -4,6 +4,7 @@
 use super::*;
 
 mod fake_engine;
+mod first_start;
 mod protocol_2;
 mod live;
 

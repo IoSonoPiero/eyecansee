@@ -58,7 +58,8 @@ const SIZES: &str = "sizes 3\n595 842\n842 595\n0.5 0\n";
 /// The password of the PDF of `locked`, made up for the tests.
 const PASSWORD: &str = "pässwörd €";
 
-/// Says `plan`'s hello and answers as its mode says, until its input ends.
+/// Says `plan`'s hello (in a mode `late <n> <mode>` after n ms) and answers as its mode says, until
+/// its input ends.
 fn engine(plan: &str) {
     let (hello, mode) = plan.split_once('\n').expect("two lines");
     let mode = mode.trim_end_matches(['\r', '\n']);
@@ -71,6 +72,13 @@ fn engine(plan: &str) {
         // SAFETY: raising a signal on this process; its default action ends it.
         unsafe { libc::raise(signal.parse().expect("a number")) };
     }
+    let mode = match mode.strip_prefix("late ").and_then(|m| m.split_once(' ')) {
+        Some((ms, mode)) => {
+            std::thread::sleep(Duration::from_millis(ms.parse().expect("a number")));
+            mode
+        }
+        None => mode,
+    };
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{hello}").and_then(|()| out.flush());
     let mut input = std::io::stdin().lock();

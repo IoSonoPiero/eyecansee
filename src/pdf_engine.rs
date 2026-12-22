@@ -85,8 +85,12 @@ const MAX_PASSWORD: usize = 1024;
 const WAIT: Duration = Duration::from_secs(30);
 /// How long the engine stays open without requests.
 const IDLE: Duration = Duration::from_secs(60);
-/// How long the engine has to say it is there.
+/// How long the engine has to say it is there, and then what it speaks.
 const START: Duration = Duration::from_secs(10);
+/// The same for the first start of a program: Windows and the antivirus read a file new to them
+/// before it runs, and on a slow or busy PC that alone took over 10 s: the engine, just started,
+/// was given up and started again outside its box (winvm, 21/12: no hello after 12 s in it).
+const FIRST_START: Duration = Duration::from_secs(30);
 
 /// The engine's program: `EYECANSEE_PDF_ENGINE` (to try a build), otherwise the add-on.
 fn program() -> Option<PathBuf> {
@@ -372,11 +376,16 @@ pub(crate) struct Engine {
     /// The program that ended for want of protection (`UNSAFE`): not started again, as nothing
     /// changes while the system runs. Another one (the add-on updated) is tried.
     unsafe_program: Mutex<Option<PathBuf>>,
+    /// The program started last: another one, or the first, has `first_start` to say its hello.
+    known: Mutex<Option<PathBuf>>,
     /// Where the engine is started (`container::boxed`).
     place: fn(&mut Command) -> container::Boxed,
     starts: std::sync::atomic::AtomicU64,
     wait: Duration,
     idle: Duration,
+    /// `FIRST_START` and `START`.
+    first_start: Duration,
+    later_start: Duration,
 }
 
 /// Whether an engine that ended so before its hello has no protection here: it says it
@@ -396,7 +405,7 @@ fn without_protection(status: std::process::ExitStatus) -> bool {
 
 impl Engine {
     pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
-        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), place: container::boxed, starts: std::sync::atomic::AtomicU64::new(0), wait, idle }
+        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), known: Mutex::new(None), place: container::boxed, starts: std::sync::atomic::AtomicU64::new(0), wait, idle, first_start: FIRST_START, later_start: START }
     }
 
     fn passwords(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Password>> {
@@ -618,25 +627,37 @@ impl Engine {
         (UNSAFE.to_string(), String::new())
     }
 
+    /// Until when `program`, started now, may take to say its hello: longer the first time
+    /// (`FIRST_START`), as later its file has been read already.
+    fn hello_by(&self, program: &Path) -> Instant {
+        let last = self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner).replace(program.to_path_buf());
+        Instant::now() + if last.as_deref() == Some(program) { self.later_start } else { self.first_start }
+    }
+
     /// Starts `program` and waits for its hello; then a thread closes it once idle. In its box first
     /// (`place`): one that does not start or work there (an engine of protocol 1 reads the PDFs by
     /// their paths, which the box does not let it) is started again outside it, behind its own
-    /// fence, as in 0.79.0 (Piero, 19/12 20:09).
+    /// fence, as in 0.79.0 (Piero, 19/12 20:09). The time of a first start is one for both: an
+    /// engine that ended at once in its box leaves the rest of it to the other; after one that took
+    /// it all, the other has `START`, as its file has been read by then. So a program that never
+    /// says anything is given up after 40 s, not 60.
     fn start(&'static self, program: &Path) -> Result<Running, (String, String)> {
         if self.refused(program) {
             return Err((UNSAFE.to_string(), String::new()));
         }
-        match self.start_in(program, self.place) {
+        let by = self.hello_by(program);
+        match self.start_in(program, self.place, by) {
             Err(container::Start::Unboxed(why)) => {
                 log!("pdf engine: not working in its box ({why}): started again behind its own fence only");
-                self.start_in(program, |_| None).map_err(container::Start::error)
+                self.start_in(program, |_| None, by).map_err(container::Start::error)
             }
             r => r.map_err(container::Start::error),
         }
     }
 
-    /// `start`, in the place `place` gives.
-    fn start_in(&'static self, program: &Path, place: fn(&mut Command) -> container::Boxed) -> Result<Running, container::Start> {
+    /// `start`, in the place `place` gives; the engine has until `by` to say its hello and what it
+    /// speaks, and `later_start` at least for each.
+    fn start_in(&'static self, program: &Path, place: fn(&mut Command) -> container::Boxed, by: Instant) -> Result<Running, container::Start> {
         log!("pdf engine: started: {}", program.display());
         let mut cmd = Command::new(program);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -666,7 +687,8 @@ impl Engine {
             start,
         };
         std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), &tx)).map_err(failed)?;
-        match r.said.recv_timeout(START) {
+        let left = || by.saturating_duration_since(Instant::now()).max(self.later_start);
+        match r.said.recv_timeout(left()) {
             Ok(Said::Ready) => {}
             Ok(Said::Gone(why)) if r.child.boxed => return Err(container::Start::Unboxed(format!("no hello: {why}"))),
             Ok(Said::Gone(why)) => return Err(self.not_started(&mut r, why).into()),
@@ -679,7 +701,7 @@ impl Engine {
             log!("pdf engine: closed: in no job, and nothing keeps it from starting other programs");
             return Err(self.unprotected(&r).into());
         }
-        match given::speaks_2(&mut r.input, &r.said, START) {
+        match given::speaks_2(&mut r.input, &r.said, left()) {
             // Hayro alone in its box, PDFium outside it: the box is what is given up.
             Ok(Some(false)) if r.child.boxed => return Err(container::Start::Unboxed("PDFium does not start there".into())),
             Ok(Some(_)) => r.given = Some(given::Given::new()),
