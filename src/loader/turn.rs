@@ -1,0 +1,88 @@
+//! Saving an image over itself after a turn: made in memory, then written over the original.
+//! Moved out of `loader.rs` on 2026-12-22, without changes.
+
+use std::sync::Arc;
+
+use super::{Loader, Msg, replaced};
+use crate::replace::turned;
+use crate::source;
+
+impl Loader {
+    /// Can "Save" overwrite `path`? It needs renaming (not on FTP), and not under gvfs, where
+    /// renaming can lose the original, nor on a temporary copy made by Windows (`replace::replace`).
+    pub fn can_overwrite(&self, path: &str) -> bool {
+        self.no_overwrite(path).is_none()
+    }
+
+    /// Why "Save" cannot overwrite `path`: the text id, or `None` when it can.
+    pub fn no_overwrite(&self, path: &str) -> Option<&'static str> {
+        self.op.no_overwrite(path)
+    }
+
+    /// "Save" from the viewer, first half: the image turned in memory. The confirmation shows
+    /// whether it lost quality, then `replace_with` writes exactly that.
+    pub fn prepare(&self, path: String, turn: crate::transform::Turn, anyway: bool) {
+        let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
+        self.rt.spawn(async move {
+            // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
+            let r = match crate::inside::is_video(&op, &path).await {
+                Ok(true) => Ok((Vec::new(), false)),
+                Ok(false) => turned(&op, &path, turn, anyway).await,
+                Err(e) => Err(e),
+            };
+            let r = r.map(|(data, lossy)| (Arc::new(data), lossy));
+            let _ = tx.send(Msg::Prepared(path, turn, r));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn replace_with(&self, path: String, data: Arc<Vec<u8>>, how: source::Deletion) {
+        let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
+        self.rt.spawn(async move {
+            let r = crate::kept::replace(&op, &base, &path, data.to_vec(), how).await;
+            let _ = tx.send(replaced(path, r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// A kept image sent again ("Try again" of its window), to the place it was going.
+    pub fn replace_kept(&self, k: crate::kept::Kept) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            let store = crate::kept::retry_store(&k);
+            // The phone opened here: the open folder of that phone may still hold the session that
+            // broke (#40).
+            let renewed = store.as_ref().ok().filter(|_| k.store.is_none()).cloned();
+            let r = match (store, tokio::fs::read(&k.file).await) {
+                (Ok(store), Ok(data)) => crate::kept::send(&store, &k.base, &k.path, data, k.how, k.send).await,
+                (Err(e), _) => Err((e, Some(Box::new(k.clone())))),
+                (_, Err(e)) => Err((("error-detail", e.to_string()), Some(Box::new(k.clone())))),
+            };
+            for msg in crate::kept::retried(&k.base, k.path, renewed, r) {
+                let _ = tx.send(msg);
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// "Save" on images of the grid: each turned in its own format and written over itself, one
+    /// after the other; those that cannot be (`SKIPPED`) are left as they are.
+    pub fn replace(&self, paths: Vec<String>, turn: crate::transform::Turn, how: source::Deletion) {
+        let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
+        self.rt.spawn(async move {
+            for path in paths {
+                // A video: only its rotation changes, the streams copied, never read here whole (#125).
+                let r = match crate::inside::is_video(&op, &path).await {
+                    Ok(true) => crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None)),
+                    Ok(false) => match turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
+                        Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
+                        Err(e) => Err((e, None)),
+                    },
+                    Err(e) => Err((e, None)),
+                };
+                let _ = tx.send(replaced(path, r));
+                ctx.request_repaint();
+            }
+        });
+    }
+}
