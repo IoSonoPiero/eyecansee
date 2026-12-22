@@ -148,6 +148,11 @@ impl App {
         self.after_save = None;
     }
 
+    /// The turn of the video shown went (`turn_undo`): FFmpeg is not asked for to save it.
+    pub(crate) fn ffmpeg_not_for_save(&mut self) {
+        self.ffmpeg_ask.take_if(|a| matches!(a.then, Then::Save));
+    }
+
     /// HEIC chosen in Save as… or Convert (from `before` to `after`) and no FFmpeg writes it:
     /// true, the caller keeps `before`, and the window offers FFmpeg (#388).
     pub(crate) fn heic_needs_ffmpeg(&mut self, before: Option<Format>, after: Option<Format>) -> bool {

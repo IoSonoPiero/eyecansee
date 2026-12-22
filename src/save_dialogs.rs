@@ -70,7 +70,7 @@ impl App {
     }
 
     /// What was asked, now that the changes are saved or dropped.
-    fn run_after(&mut self, ctx: &egui::Context, after: After) {
+    pub(crate) fn run_after(&mut self, ctx: &egui::Context, after: After) {
         // Quitting: the turn is left on screen, not taken back for the last frames.
         if matches!(after, After::Quit) {
             self.ending.quit_dropped_turn = true;

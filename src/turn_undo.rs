@@ -55,6 +55,28 @@ impl Steps {
 }
 
 impl App {
+    /// Every frame: a turn made while a video opened goes once it is known to have sound only
+    /// (#446): nothing is seen turned, and Save would fail. What waited for the question about it
+    /// (the next file, closing) is done, as with nothing changed.
+    pub(crate) fn drop_turn_of_sound(&mut self, ctx: &egui::Context) {
+        if !self.video_without_picture() {
+            return;
+        }
+        // Nor done again with Ctrl+Y.
+        self.turn_steps = Steps::default();
+        if self.turn.is_none() {
+            return;
+        }
+        log!("viewer: the turn of a video with sound only dropped");
+        self.turn = Turn::default();
+        self.save_ready = None;
+        self.ffmpeg_not_for_save();
+        let after = (self.after_turn.take(), self.after_save.take());
+        if let Some(after) = after.0.or(after.1) {
+            self.run_after(ctx, after);
+        }
+    }
+
     /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z on the picture shown.
     pub(crate) fn turn_undo_keys(&mut self, ctx: &egui::Context, current: usize) {
         if ctx.egui_wants_keyboard_input() {

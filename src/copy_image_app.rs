@@ -62,6 +62,7 @@ impl App {
             audio: crate::decode::is_audio(&path),
             pdf: cfg!(feature = "pdf") && crate::decode::is_pdf(&path),
             player: played && self.player_of(&path).is_some(),
+            sound_only: self.video_without_picture(),
             frame_shown: self.frame_shown(&path).is_some(),
             busy: self.copy_image.busy,
         };

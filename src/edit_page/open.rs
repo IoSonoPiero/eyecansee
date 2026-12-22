@@ -57,6 +57,9 @@ impl App {
     /// Why the editor is off for the item (`greyed::editor_id`): no picture (a video, an audio file,
     /// a 3D model, a CAD drawing), several, or one found animated.
     pub(crate) fn edit_off(&self, path: Option<String>) -> Option<String> {
+        if let Some(why) = self.sound_only_off() {
+            return Some(why);
+        }
         let files = match path {
             None => self.files_chosen_now(),
             path => std::rc::Rc::new(self.files_chosen(path)),

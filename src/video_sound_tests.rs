@@ -156,3 +156,110 @@ fn said_and_not_turned() {
         assert!(crate::mpv::wait_closed(Duration::from_secs(PLAYER_SECS)), "a player still closing");
     }
 }
+
+/// The app on `name` in the viewer while it opens, its player held before its tracks are read
+/// (`held_on`); what lets it go on.
+fn opening(h: &mut Harness, name: &str) -> std::sync::mpsc::Sender<()> {
+    let shown = h.app.files().iter().find(|f| f.path.ends_with(name)).unwrap().path.clone();
+    let (player, go) = crate::mpv_player::tests::held_on(crate::mpv::Input::File(format!("/{shown}").into()), &Default::default());
+    h.app.activate(0);
+    h.app.video = Some(crate::video::Playing::with(shown, player));
+    h.frame(Vec::new());
+    assert!(!h.app.video_without_picture(), "{name}: not held while opening");
+    go
+}
+
+/// Ctrl + R, the menu's and the toolbar's turns while a video opens (SOLOAP, #446). With sound
+/// only the turn goes once its tracks are read: nothing changed, nothing to do again with Ctrl + Y,
+/// and what waited for the question about it is done. A video with a picture keeps its turn, and
+/// the question.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn turned_while_it_opens() {
+    use crate::transform::Op;
+    use eframe::egui::{Key, Modifiers};
+    if !can_play() || own_folder("video::sound_tests::turned_while_it_opens") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    // The file, whether it has a picture, the turn from the keys or the menu, then Esc or not.
+    for (name, picture) in [("a.mp4", false), ("a.mkv", false), ("b.mp4", true)] {
+        for (menu, esc, back) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)] {
+            let told = format!("{name}, menu {menu}, esc {esc}, back {back}");
+            let dir = format!("sound-opening-{}-{menu}-{esc}-{back}", name.replace('.', "-"));
+            let mut h = if picture {
+                let dir = folder(&dir, &[]);
+                std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join(name)).unwrap();
+                let mut h = Harness::new(&dir);
+                (h.app.i18n, h.keep_painted) = (crate::i18n::I18n::new("en"), true);
+                h
+            } else {
+                app_on(&dir, name, 60)
+            };
+            h.until(|a| a.files().len() == 1, "the file listed");
+            let go = opening(&mut h, name);
+            if menu {
+                h.app.act = Some(crate::actions::Act::Transform(Op::Half, None));
+                h.frame(Vec::new());
+            } else {
+                h.key_with(Key::R, Modifiers::COMMAND);
+            }
+            h.frame(Vec::new());
+            assert!(h.app.turn_unsaved() && h.visible(" Changed, not saved "), "{told}: not turned while opening");
+            if esc {
+                h.key(Key::Escape);
+                h.frame(Vec::new());
+                assert!(h.app.after_turn.is_some() && h.app.viewing.is_some(), "{told}: not asked");
+            }
+            if back {
+                h.key_with(Key::Z, Modifiers::COMMAND);
+                h.frame(Vec::new());
+                assert!(!h.app.turn_unsaved(), "{told}: the turn not taken back");
+            }
+            go.send(()).unwrap();
+            h.until_within(PLAYER_SECS, |a| a.viewing.is_none() || a.playing().is_some_and(|(_, p)| p.tracks_ready()), "the tracks read");
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            if back {
+                h.key_with(Key::Y, Modifiers::COMMAND);
+                h.frame(Vec::new());
+            }
+            let seen = (h.app.turn_unsaved(), h.visible(" Changed, not saved "), h.app.after_turn.is_some(), h.app.viewing.is_some());
+            let right = (picture, picture, picture && esc, picture || !esc);
+            if seen != right {
+                wrong.push(format!("{told}: (changed, said, asked, in the viewer) {seen:?}, not {right:?}"));
+            }
+            h.app.video = None;
+            assert!(crate::mpv::wait_closed(Duration::from_secs(PLAYER_SECS)), "a player still closing");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Why Save, Save frame as…, Copy frame and the editor are off on a video with sound only
+/// (SOLOSAL, #446): its words, not that the frame comes once it has opened, nor to turn it first.
+/// While it opens, as on any video.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn why_its_frame_is_off() {
+    if !can_play() || own_folder("video::sound_tests::why_its_frame_is_off") {
+        return;
+    }
+    for name in ["a.mp4", "a.mkv"] {
+        let mut h = app_on(&format!("sound-frame-{}", &name[2..]), name, 60);
+        h.until(|a| a.files().len() == 1, "the file listed");
+        let go = opening(&mut h, name);
+        let reasons = |h: &Harness| [h.app.save_off(), h.app.save_as_off(), h.app.copy_image_off(), h.app.editor_off()].map(Option::unwrap);
+        let said = |h: &Harness, ids: [&str; 4]| ids.map(|id| h.app.i18n.t(id));
+        assert_eq!(reasons(&h), said(&h, ["off-save-played", "off-save-frame-wait", "off-copy-frame-wait", "off-edit-video"]), "{name}: while opening");
+        go.send(()).unwrap();
+        h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| p.tracks_ready()), "the tracks read");
+        for lang in ["en", "it"] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            assert_eq!(reasons(&h), said(&h, ["video-sound-only"; 4]), "{name} {lang}");
+        }
+        h.app.video = None;
+        assert!(crate::mpv::wait_closed(Duration::from_secs(PLAYER_SECS)), "a player still closing");
+    }
+}

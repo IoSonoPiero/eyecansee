@@ -70,7 +70,7 @@ Su un video che non si può riprodurre (il motore video non ancora scaricato, un
 
 I file audio (per esempio MP3, M4A, FLAC, Opus) compaiono nella griglia con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota se non hanno copertina. Il visore li riproduce con la stessa barra e lo stesso volume; la copertina si vede come immagine.
 
-Un video senza immagini, con solo l'audio (per esempio un MP4 di un registratore), si ascolta allo stesso modo: al posto dell'immagine il visore mostra una nota e scrive **Questo file contiene solo audio.** Non c'è niente da ruotare, quindi le rotazioni lì sono spente.
+Un video senza immagini, con solo l'audio (per esempio un MP4 di un registratore), si ascolta allo stesso modo: al posto dell'immagine il visore mostra una nota e scrive **Questo file contiene solo audio.** Non c'è niente da ruotare e nessun fotogramma da salvare o copiare, quindi quei comandi lì sono spenti.
 
 ## Il motore video
 

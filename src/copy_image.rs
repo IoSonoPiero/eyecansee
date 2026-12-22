@@ -28,6 +28,8 @@ pub(crate) struct Facts {
     pub pdf: bool,
     /// The video's player is there: its frame can be asked for.
     pub player: bool,
+    /// The video has no picture, only sound (`App::video_without_picture`).
+    pub sound_only: bool,
     /// An animation or a TIFF with pages shows a frame or page of its own (`frame_shown`).
     pub frame_shown: bool,
     /// A copy is being prepared.
@@ -53,6 +55,7 @@ pub(crate) fn plan(f: &Facts) -> Plan {
         _ if f.busy => Plan::Off("off-copy-image-busy"),
         _ if f.pdf => Plan::Off("off-copy-image-pdf"),
         _ if f.audio => Plan::Off("off-copy-image-audio"),
+        _ if f.sound_only => Plan::Off(crate::video::SOUND_ONLY),
         _ if f.played && !f.player => Plan::Off("off-copy-frame-wait"),
         _ if f.played => Plan::Frame,
         _ if f.frame_shown => Plan::Shown,
