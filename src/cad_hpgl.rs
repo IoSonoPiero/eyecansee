@@ -108,8 +108,12 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, String> {
         i = end;
     }
     p.flush()?;
-    if commands == 0 || unknown * 2 > commands || p.out.items.is_empty() {
-        return Err("not an HP-GL plot file, or nothing drawn".into());
+    if commands == 0 || unknown * 2 > commands {
+        log!("drawing not opened: not an HP-GL plot file: {commands} commands, {unknown} not known");
+        return Err(crate::occt_engine::unreadable());
+    }
+    if p.out.items.is_empty() {
+        return Err(crate::occt_engine::empty_drawing());
     }
     Ok(p.out)
 }

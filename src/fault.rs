@@ -833,21 +833,20 @@ mod tests {
         assert_eq!(recognise("No space left on device (os error 28)"), None);
     }
 
-    /// Compare drawings on a text file renamed `.dwg` (R13 of 2026-11-21), with the error as the
-    /// CAD library gives it: the bar says that the drawings were not compared and which one did
-    /// not open, as the viewer says it; the library's English stays out, in the log only (Piero,
-    /// 7/12, 17:42). A drawing that is gone is said plainly; an error without a file, the
+    /// Compare drawings on a text file renamed `.dwg` (R13 of 2026-11-21): the bar says that the
+    /// drawings were not compared, which one did not open and why, as the viewer says it; the
+    /// library's English stays out, in the log only (Piero, 7/12, 17:42; `cad::not_read`). A drawing that is gone is said plainly; an error without a file, the
     /// sentence alone.
     #[test]
     fn drawings_not_compared() {
         let none: crate::model::Sibling = &|_| None;
         let Err(raw) = crate::cad::read_with(b"Questo non e un disegno DWG.\nFile di testo rinominato per la prova.\n", "rotto.dwg", none) else { panic!("a text file read as a drawing") };
-        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", "Impossibile aprire rotto.dwg"), ("en", "The drawings could not be compared", "Cannot open rotto.dwg")] {
+        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", ["Impossibile aprire rotto.dwg", "il file è rovinato o non si legge"]), ("en", "The drawings could not be compared", ["Cannot open rotto.dwg", "the file is damaged or cannot be read"])] {
             let i18n = I18n::new(lang);
             let text = i18n.compare_failed(&format!("rotto.dwg\u{1}{raw}"));
-            assert_eq!(text, format!("{lead}\n{open}"));
+            assert_eq!(text, format!("{lead}\n{}", open.join("\n")));
             let p = crate::error_bar::bar_parts(&text);
-            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", vec![open], Vec::<&str>::new()));
+            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", open.to_vec(), Vec::<&str>::new()));
             assert_eq!(i18n.compare_failed("task 7 panicked"), lead);
         }
         let gone = "NotFound (permanent) at read, context: { service: fs, path: disegni/a.dxf } => entry not found";

@@ -8,7 +8,7 @@ use std::io::Cursor;
 
 use acadrust::entities::{Dimension, EntityType};
 use acadrust::types::{Color, Vector3};
-use acadrust::{CadDocument, DwgReader, DxfReader};
+use acadrust::{CadDocument, DwgReader, DxfError, DxfReader};
 
 use crate::cad_geom::{self, Affine, P};
 use crate::cad_shape::{boundary, shape};
@@ -154,9 +154,9 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
         return crate::cad_hpgl::read(bytes);
     }
     let doc = if lower.ends_with(".dwg") {
-        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| e.to_string())?
+        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| not_read(name, e))?
     } else {
-        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| e.to_string())?
+        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| not_read(name, e))?
     };
     let (layers, index) = crate::cad_layers::table(&doc);
     let index = std::rc::Rc::new(index);
@@ -177,12 +177,25 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
     let mut spent = walk.spent();
     let mut pictures = std::mem::take(&mut walk.pictures);
     if d.items.is_empty() {
-        return Err("nothing to draw in the model space".into());
+        return Err(crate::occt_engine::empty_drawing());
     }
     if layouts {
         d.sheets = crate::cad_layout::sheets(&doc, sibling, &fonts, (&layers[..], &index), &mut spent, &mut pictures);
     }
     Ok(d)
+}
+
+/// The error of the drawing `name` that `acadrust` did not read: its words, always in English, go to
+/// the log, and the user reads why in their language (ERR2D, 22/12), as of a model (`model::said`).
+/// By the kind of the error, not by its words: those quote the file.
+fn not_read(name: &str, e: DxfError) -> String {
+    log!("drawing not opened: {name}: {}", e.to_string().chars().take(200).collect::<String>().escape_debug());
+    match e {
+        // "AC1099", "AC2.10", "MC0.0": a DWG, of a version left out. Anything else is not a DWG.
+        DxfError::UnsupportedVersion(v) if v.starts_with("MC0.") || v.strip_prefix("AC").is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit())) => crate::occt_engine::other_version(),
+        DxfError::Decryption(_) => crate::occt_engine::protected_drawing(),
+        _ => crate::occt_engine::unreadable(),
+    }
 }
 
 /// The model space's extents AutoCAD stored, when set (an unset one is ±1e20) and not empty.
@@ -740,6 +753,9 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod said_tests;
 
 #[cfg(test)]
 mod tests {

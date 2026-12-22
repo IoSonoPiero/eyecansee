@@ -1226,8 +1226,12 @@ error-model-memory = Il modello richiede più memoria di quella che il motore CA
 error-model-no-surfaces = Il modello non ha superfici da mostrare.
 # Un modello BREP con uno spigolo o una superficie senza fine, o un modello di qualunque formato coi punti troppo lontani per essere disegnati.
 error-model-endless = Il modello ha parti che vanno all'infinito: EyeCanSee non può mostrarlo.
-# Un modello 3D in una versione del formato che non viene letta (glTF 1.0, VRML 1.0, OFF a quattro dimensioni o binari).
+# Un modello 3D o un disegno DWG in una versione del formato che non viene letta (glTF 1.0, VRML 1.0, OFF a quattro dimensioni o binari, DWG prima di R12).
 error-model-version = Il file è in una versione del formato che EyeCanSee non sa leggere.
+# Un disegno DXF, DWG o HP-GL con niente nello spazio modello, o solo con cose che non si disegnano.
+error-drawing-empty = Nel disegno non c'è niente che EyeCanSee possa mostrare.
+# Un disegno DWG che chiede una password per aprirsi.
+error-drawing-protected = Il disegno è protetto da una password: EyeCanSee non può aprirlo.
 # A few words after a file's name in the list of a message ("a.gltf: manca il file a.bin"): no capital, no full stop.
 error-gltf-bin-missing-brief = manca il file { $detail }
 error-gltf-bin-outside-brief = i dati sono fuori dalla cartella del modello ({ $detail })
@@ -1259,6 +1263,8 @@ error-model-memory-brief = richiede troppa memoria
 error-model-no-surfaces-brief = nessuna superficie da mostrare
 error-model-endless-brief = parti che vanno all'infinito
 error-model-version-brief = versione del formato non leggibile
+error-drawing-empty-brief = niente da mostrare
+error-drawing-protected-brief = protetto da una password
 # The keys of the viewer, under the status bar: a list for each group, with its title (`keys_list::group_title`); a `-print` list is the one before with Ctrl + P (#385).
 hint-image-files = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente
 hint-image-zoom = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100%

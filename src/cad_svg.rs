@@ -107,7 +107,7 @@ impl Drawing {
     /// As `svg`, with only the items that reach `part` of the picture (x, y, width, height in its
     /// pixels): at a high zoom most of the drawing is neither written nor parsed (audit 6.13).
     pub(crate) fn svg_part(&self, side: u32, stroke: f32, part: Option<[f64; 4]>) -> Result<String, String> {
-        let Placement { origin: [ox, oy], scale: s, size: [pw, ph] } = self.placement(side).ok_or("nothing to draw")?;
+        let Placement { origin: [ox, oy], scale: s, size: [pw, ph] } = self.placement(side).ok_or_else(crate::occt_engine::empty_drawing)?;
         let px = |p: P| ((p[0] - ox) * s, (oy - p[1]) * s);
         let rgb = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
         let [br, bg, bb] = BACKGROUND;

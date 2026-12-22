@@ -8,24 +8,30 @@ const NO_SURFACES: (&str, &str) = ("The model has no surfaces to show.", "Il mod
 const ENDLESS: (&str, &str) = ("The model has parts that run to infinity: EyeCanSee cannot show it.", "Il modello ha parti che vanno all'infinito: EyeCanSee non può mostrarlo.");
 const VERSION: (&str, &str) = ("The file is in a version of its format that EyeCanSee cannot read.", "Il file è in una versione del formato che EyeCanSee non sa leggere.");
 
-/// The model `bytes` named `name` does not open, and `words` say why wherever it is shown: the
-/// viewer, the thumbnail (the same error), the end of a conversion, a message window, the lists.
+/// The model `bytes` named `name` does not open, and `words` say why wherever it is shown.
 fn refused(name: &str, bytes: &[u8], words: (&str, &str)) {
     let e = crate::model::parse(bytes, name).map(|m| m.tris.len()).unwrap_err();
+    said_everywhere(name, bytes, &e, words);
+}
+
+/// The error `e` of the file `name`, a model or a drawing of `bytes`, is said with `words` (en, it)
+/// wherever it is shown: the viewer, the thumbnail (the same error), the end of a conversion, a
+/// message window, the lists.
+pub(crate) fn said_everywhere(name: &str, bytes: &[u8], e: &str, words: (&str, &str)) {
     let job = crate::batch::Job { format: Some(crate::encode::Format::Png), ..Default::default() };
     let (id, detail) = crate::batch::convert(bytes, name, &job).unwrap_err();
     for (lang, cannot, words) in [("en", "Cannot open", words.0), ("it", "Impossibile aprire", words.1)] {
         let i18n = I18n::new(lang);
         let shown = format!("{cannot} {name}\n{words}");
-        assert_eq!(i18n.cannot_load(name, &e), shown, "{name}, {lang}: {e:?}");
-        assert_eq!(i18n.not_opened(name, &e), (shown.clone(), None), "{name}, {lang}");
+        assert_eq!(i18n.cannot_load(name, e), shown, "{name}, {lang}: {e:?}");
+        assert_eq!(i18n.not_opened(name, e), (shown.clone(), None), "{name}, {lang}");
         assert_eq!(i18n.error(id, &detail), shown, "{name} converted, {lang}");
         let (id, detail) = e.split_once('\u{1}').unwrap();
         assert_eq!(crate::save_dialogs::plain(&i18n.error_md(id, detail)), words, "{name}, {lang}");
-        let brief = i18n.brief_load(&e).unwrap_or_else(|| panic!("{name}: no few words, {lang}"));
+        let brief = i18n.brief_load(e).unwrap_or_else(|| panic!("{name}: no few words, {lang}"));
         assert!(!brief.contains("brief") && !brief.contains('\u{1}'), "{brief}");
     }
-    assert_eq!(crate::grid::too_large_sign(&e), None, "{name}: taken for a model too large");
+    assert_eq!(crate::grid::too_large_sign(e), None, "{name}: taken for one too large");
 }
 
 /// A binary STL of one triangle.
