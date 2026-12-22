@@ -136,7 +136,7 @@ impl Pages {
         let pdfium = pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b))));
         #[cfg(windows)]
         if let Some(p) = pdfium {
-            crate::fonts_windows::set(p);
+            crate::fonts::set(p);
         }
         Pages { pdfium, open: Vec::new(), passwords: HashMap::new(), kept_bytes: KEPT_BYTES, given: false }
     }
