@@ -6,7 +6,7 @@ use std::io::Cursor;
 use ply_rs_bw::parser::{Parser, Reader};
 use ply_rs_bw::ply::{Encoding, Header, Property, PropertyAccess, PropertyAccessResult, PropertyType, ScalarType};
 
-use crate::model::{Builder, Mesh, TOO_FAR, average};
+use crate::model::{Builder, Mesh, average};
 use crate::model_limit::{Limit, PLY_BINARY, PLY_BINARY_WHOLE, PLY_TEXT};
 
 /// The mark of the PLY files `model_export` writes with Z up, as Blender expects them (tried with
@@ -49,7 +49,7 @@ fn parsed(bytes: &[u8], z_up: bool) -> Result<Mesh, String> {
     let left = bytes.len().saturating_sub(usize::try_from(reader.get_ref().position()).unwrap_or(usize::MAX));
     parser_may_read(&mut header, left)?;
     let payload = parser.read_payload(&mut reader, &header).map_err(|e| e.to_string())?;
-    let vertices = payload.get("vertex").ok_or("no vertices in the file")?;
+    let vertices = payload.get("vertex").ok_or_else(crate::occt_engine::no_surfaces)?;
     let pos = vertices.iter().map(|v| v.xyz).collect();
     let rgb: Vec<[f32; 3]> = vertices.iter().filter_map(Row::color).collect();
     let rgb = if rgb.len() == vertices.len() { rgb } else { Vec::new() };
@@ -419,7 +419,7 @@ fn binary(bytes: &[u8], z_up: bool) -> Option<Result<Mesh, String>> {
         return None;
     }
     if !names.contains(&"vertex") {
-        return Some(Err("no vertices in the file".into()));
+        return Some(Err(crate::occt_engine::no_surfaces()));
     }
     if let Err(e) = cloud_first(&elements) {
         return Some(Err(e));
@@ -490,6 +490,10 @@ fn point_cloud(pos: Vec<[f32; 3]>, rgb: &[[f32; 3]], limit: Limit) -> Result<Mes
         }
     }
     let diag = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f32>().sqrt();
+    // Too far apart for their distance to be a number: every tetrahedron would be endless.
+    if !pos.is_empty() && !diag.is_finite() {
+        return Err(crate::occt_engine::endless());
+    }
     let s = (diag / (pos.len() as f32).sqrt() * 0.6).clamp(diag / 2000.0, diag / 100.0) / 3f32.sqrt();
     let corners = [[1.0, 1.0, 1.0], [1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, 1.0f32]];
     let mut b = Builder::up_to(limit);
@@ -498,7 +502,7 @@ fn point_cloud(pos: Vec<[f32; 3]>, rgb: &[[f32; 3]], limit: Limit) -> Result<Mes
     let colors: Vec<Option<[u8; 3]>> = pos.iter().map(|(_, c)| *c).collect();
     let points = pos.iter().flat_map(|(p, _)| corners.map(|c| std::array::from_fn(|k| p[k] + c[k] * s))).collect();
     b.add(points, tris, |i| colors[i / 4])?;
-    b.finish(false).map_err(|e| if e == TOO_FAR { e } else { "no points in the file".to_string() })
+    b.finish(false)
 }
 
 /// A row of a file read by the parser of `ply-rs-bw` (a point, a face, a strip), with only what

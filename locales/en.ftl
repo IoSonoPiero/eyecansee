@@ -1218,10 +1218,12 @@ error-model-takes-too-long = The model repeats its parts so many times that it w
 error-model-timeout = The CAD engine took too long on this model and was stopped (after { $seconds } seconds).
 # A STEP, IGES or BREP model that needed more memory than the CAD engine may take (4 GB): it was stopped (#175).
 error-model-memory = The model needs more memory than the CAD engine may use.
-# A STEP, IGES or BREP model with only lines and points, or empty.
+# A 3D model, of any format, with only lines and points, or empty.
 error-model-no-surfaces = The model has no surfaces to show.
-# A BREP model with an edge or a surface without an end.
+# A BREP model with an edge or a surface without an end, or a model of any format with points too far apart to be drawn.
 error-model-endless = The model has parts that run to infinity: EyeCanSee cannot show it.
+# A 3D model in a version of its format that is not read (glTF 1.0, VRML 1.0, OFF in four dimensions or binary).
+error-model-version = The file is in a version of its format that EyeCanSee cannot read.
 # A few words after a file's name in the list of a message ("a.gltf: the file a.bin is missing"): no capital, no full stop.
 error-gltf-bin-missing-brief = the file { $detail } is missing
 error-gltf-bin-outside-brief = the data is outside the model's folder ({ $detail })
@@ -1246,6 +1248,7 @@ error-model-timeout-brief = took too long to read
 error-model-memory-brief = needs too much memory
 error-model-no-surfaces-brief = no surfaces to show
 error-model-endless-brief = parts that run to infinity
+error-model-version-brief = a format version that cannot be read
 # The keys of the viewer, under the status bar: a list for each group, with its title (`keys_list::group_title`); a `-print` list is the one before with Ctrl + P (#385).
 hint-image-files = →, Space, Page Down: next | ←, Backspace, Page Up: previous | Home, End: first, last | Page Down, Page Up on a TIFF with pages: next, previous page
 hint-image-zoom = Wheel, + and −: zoom (Ctrl + wheel when the wheel changes image) | Drag: move a zoomed image | 0: fit the window | 1: 100%

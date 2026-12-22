@@ -24,7 +24,7 @@ pub fn read(bytes: &[u8]) -> Result<Mesh, String> {
         b.add(pos, tris, |_| Some(rgb))?;
     }
     // Buildings keep Z up.
-    b.finish(true).map_err(|_| "no geometry in the IFC file".to_string())
+    b.finish(true)
 }
 
 #[cfg(test)]

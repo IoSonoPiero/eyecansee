@@ -32,10 +32,13 @@ const HELLO: &str = "eyecansee-occt-engine 1";
 pub(crate) const TIMEOUT: &str = "error-model-timeout";
 /// The error of a model that needed more memory than `MEMORY_CAP`, sent as `id\u{1}`.
 pub(crate) const MEMORY: &str = "error-model-memory";
-/// The error of a model without a surface to draw, sent as `id\u{1}`.
+/// The error of a model, of any format, without a surface to draw, sent as `id\u{1}`.
 const NO_SURFACES: &str = "error-model-no-surfaces";
-/// The error of a model with parts running to infinity (`occt::endless`), sent as `id\u{1}`.
+/// The error of a model with parts running to infinity (`occt::endless`), or, in any format, with
+/// points too far apart to be drawn (`Builder::finish`), sent as `id\u{1}`.
 const ENDLESS: &str = "error-model-endless";
+/// The error of a model in a version of its format left out (`model::said`), sent as `id\u{1}`.
+const VERSION: &str = "error-model-version";
 /// How the engine says its memory ran out.
 const OUT_OF_MEMORY: &str = "out of memory";
 /// The most memory the engine may take (Piero, 21/12): `RLIMIT_AS` on Linux, the memory its job
@@ -178,6 +181,11 @@ pub(crate) fn endless() -> String {
     format!("{ENDLESS}\u{1}")
 }
 
+/// The model is in a version of its format that is not read (glTF 1.0, VRML 1.0).
+pub(crate) fn other_version() -> String {
+    format!("{VERSION}\u{1}")
+}
+
 /// The error for what the engine says after `error` (`tools/occt/`), always in English: that goes to
 /// the log, and the user reads why in their language (22/12). Words not known here, as those of
 /// Open CASCADE itself or of a newer engine, are a file that cannot be read.
@@ -204,8 +212,8 @@ pub(crate) fn no_copy(e: &std::io::Error) -> String {
 
 /// The error of a model on which the engine ended or answered nonsense: the file is damaged or
 /// cannot be read, in words every language has. What happened goes to the log only: the user read
-/// "the CAD engine gave no answer", in English (22/12).
-fn unreadable() -> String {
+/// "the CAD engine gave no answer", in English (22/12). Also of the other formats (`model::said`).
+pub(crate) fn unreadable() -> String {
     fault::said(fault::JOB_UNREADABLE, "")
 }
 
@@ -362,14 +370,14 @@ fn model(output: &mut impl BufRead, rest: &str) -> Said {
     Said::Model(Raw { pos: f32s.as_chunks::<3>().0.to_vec(), tris: u32s.as_chunks::<3>().0.to_vec(), colors: colors.map(|c| c.as_chunks::<3>().0.to_vec()) })
 }
 
-/// The sentence of `TIMEOUT`, `MEMORY`, `NO_SURFACES` or `ENDLESS` with its `detail`, or its few
-/// words for the lists (`brief`); the words of `unreadable`, `not_working` and `no_copy`, the same
-/// in both; `None` for another error (`fault`).
+/// The sentence of `TIMEOUT`, `MEMORY`, `NO_SURFACES`, `ENDLESS` or `VERSION` with its `detail`,
+/// or its few words for the lists (`brief`); the words of `unreadable`, `not_working` and
+/// `no_copy`, the same in both; `None` for another error (`fault`).
 pub(crate) fn said(i18n: &crate::i18n::I18n, id: &str, detail: &str, brief: bool) -> Option<String> {
     let key = |id: &str| if brief { format!("{id}-brief") } else { id.to_string() };
     match id {
         TIMEOUT => Some(i18n.t_args(&key(id), &[("seconds", detail)])),
-        MEMORY | NO_SURFACES | ENDLESS => Some(i18n.t(&key(id))),
+        MEMORY | NO_SURFACES | ENDLESS | VERSION => Some(i18n.t(&key(id))),
         fault::JOB_UNREADABLE | fault::JOB_FAILED_OTHER | "fault-denied-brief" | "fault-read-only-brief" | "fault-no-space-brief" => Some(i18n.t(id)),
         _ => None,
     }

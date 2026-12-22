@@ -459,7 +459,7 @@ mod tests {
         let (scene, scene_peak) = crate::test_alloc::peak(|| parse(&wrz, &Unpacked::default()).map(|_| ()));
         let (model, peak) = crate::test_alloc::peak(|| crate::model::parse(&wrz, "a.wrz").map(|m| m.tris.len()));
         println!("{scene_peak} bytes for the scene, {peak} in all, for {text} of text: {model:?}");
-        assert!(scene.is_ok() && model.is_err_and(|e| e.contains("no triangles")));
+        assert!(scene.is_ok() && model.is_err_and(|e| e == crate::occt_engine::no_surfaces()));
         // The scene: the text and its numbers, 4 bytes for 2 of text in a list that grows by
         // doubling (5 times the text; it was 19). The model then copies the points twice more, as
         // for a .wrl (10 times; it was 19 too).

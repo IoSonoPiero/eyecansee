@@ -27,8 +27,6 @@ pub(crate) const MAX_VISITS: usize = 1_000_000;
 /// The most of them takes 0.9 times the offered cap (`audit_d6_work_live`, 28/11/2026). At the
 /// cap, 10 to 20 GB gone over: at a few GB a second, seconds instead of hours (not measured).
 pub(crate) const WORK_TIMES: usize = 256;
-/// The error of a model whose points are too far apart to be drawn (`Builder::finish`).
-pub(crate) const TOO_FAR: &str = "points too far apart to be drawn";
 /// Normals are worked out (`model_smooth`) up to this many triangles: 36 bytes each.
 const SMOOTH_MAX: usize = 20_000_000;
 
@@ -305,7 +303,7 @@ impl Builder {
         let finite = |p: &[f32; 3]| p.iter().all(|c| c.is_finite());
         let tris: Vec<(usize, [u32; 3])> = tris.into_iter().enumerate().filter(|(_, t)| t.iter().all(|&v| finite(&pos[v as usize]))).collect();
         if tris.is_empty() {
-            return Err("no triangles in the file".into());
+            return Err(crate::occt_engine::no_surfaces());
         }
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for &(_, t) in &tris {
@@ -322,7 +320,7 @@ impl Builder {
         let radius = ((0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f32>().sqrt() / 2.0).max(f32::MIN_POSITIVE);
         // Points so far apart (beyond about 10^19) that the box is endless: nothing could be drawn.
         if !(radius.is_finite() && center.iter().chain(&half).all(|v| v.is_finite())) {
-            return Err(TOO_FAR.into());
+            return Err(crate::occt_engine::endless());
         }
         let colors = if colors.iter().any(Option::is_some) { tris.iter().map(|&(i, _)| colors.get(i).copied().flatten().unwrap_or(DEFAULT)).collect() } else { Vec::new() };
         let textured = uv.iter().any(Option::is_some);
@@ -389,11 +387,27 @@ pub fn parse_with(bytes: &[u8], name: &str, sibling: Sibling) -> Result<Mesh, St
     if bytes.len() >= GIVE_BACK_BYTES || mesh.as_ref().is_ok_and(|m| m.tris.len() >= GIVE_BACK_TRIANGLES) {
         give_back();
     }
-    let mut mesh = mesh?;
+    let mut mesh = mesh.map_err(|e| said(name, e))?;
     if mesh.unit.is_none() {
         mesh.unit = ext(name).and_then(|e| crate::model_export::unit_written(bytes, &e)).or_else(|| unit_of(name));
     }
     Ok(mesh)
+}
+
+/// The error `e` of the model `name` as it travels: ours, sent with their id, as they are; the words
+/// of a library and of the readers here, always in English, go to the log, and the user reads why
+/// in their language (ERR3D, 22/12): a version of the format left out, or a file that cannot be read.
+fn said(name: &str, e: String) -> String {
+    if e == crate::occt::MISSING {
+        return e;
+    }
+    log!("model not opened: {name}: {}", e.replace('\u{1}', " "));
+    let words = e.to_lowercase();
+    match () {
+        _ if e.contains('\u{1}') => e,
+        _ if words.contains("not supported") || words.contains("unsupported") => crate::occt_engine::other_version(),
+        _ => crate::occt_engine::unreadable(),
+    }
 }
 
 /// After reading a file this large, or a model of this many triangles, the memory freed is given
@@ -634,6 +648,9 @@ pub(crate) fn rotation(axis: [f32; 3], angle: f32) -> Mat4 {
     [[t * x * x + c, t * x * y + s * z, t * x * z - s * y, 0.0], [t * x * y - s * z, t * y * y + c, t * y * z + s * x, 0.0], [t * x * z + s * y, t * y * z - s * x, t * z * z + c, 0.0], [0.0, 0.0, 0.0, 1.0]]
 }
 
+
+#[cfg(test)]
+mod said_tests;
 
 #[cfg(test)]
 mod tests {

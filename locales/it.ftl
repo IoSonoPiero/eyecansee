@@ -1222,10 +1222,12 @@ error-model-takes-too-long = Il modello ripete le sue parti così tante volte ch
 error-model-timeout = Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo { $seconds } secondi).
 # Un modello STEP, IGES o BREP che chiedeva più memoria di quella che il motore CAD può prendere (4 GB): è stato fermato (#175).
 error-model-memory = Il modello richiede più memoria di quella che il motore CAD può usare.
-# Un modello STEP, IGES o BREP con sole linee e punti, o vuoto.
+# Un modello 3D, di qualunque formato, con sole linee e punti, o vuoto.
 error-model-no-surfaces = Il modello non ha superfici da mostrare.
-# Un modello BREP con uno spigolo o una superficie senza fine.
+# Un modello BREP con uno spigolo o una superficie senza fine, o un modello di qualunque formato coi punti troppo lontani per essere disegnati.
 error-model-endless = Il modello ha parti che vanno all'infinito: EyeCanSee non può mostrarlo.
+# Un modello 3D in una versione del formato che non viene letta (glTF 1.0, VRML 1.0, OFF a quattro dimensioni o binari).
+error-model-version = Il file è in una versione del formato che EyeCanSee non sa leggere.
 # A few words after a file's name in the list of a message ("a.gltf: manca il file a.bin"): no capital, no full stop.
 error-gltf-bin-missing-brief = manca il file { $detail }
 error-gltf-bin-outside-brief = i dati sono fuori dalla cartella del modello ({ $detail })
@@ -1256,6 +1258,7 @@ error-model-timeout-brief = lettura troppo lunga
 error-model-memory-brief = richiede troppa memoria
 error-model-no-surfaces-brief = nessuna superficie da mostrare
 error-model-endless-brief = parti che vanno all'infinito
+error-model-version-brief = versione del formato non leggibile
 # The keys of the viewer, under the status bar: a list for each group, with its title (`keys_list::group_title`); a `-print` list is the one before with Ctrl + P (#385).
 hint-image-files = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente
 hint-image-zoom = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100%

@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::model::{Builder, Mesh, TOO_FAR};
+use crate::model::{Builder, Mesh};
 use crate::occt_engine::{Raw, Use, no_copy};
 
 pub(crate) const OCCT: &[&str] = &["step", "stp", "iges", "igs", "brep", "brp"];
@@ -170,11 +170,8 @@ fn mesh(raw: Raw) -> Result<Mesh, String> {
     let colors = raw.colors;
     let color = |i: usize| colors.as_ref().and_then(|c| c.get(i).copied());
     b.add(raw.pos, raw.tris, color)?;
-    // CAD programs keep Z up. What the viewer cannot draw of it said as the engine's own errors.
-    b.finish(true).map_err(|e| {
-        log!("occt engine: nothing to draw: {e}");
-        if e == TOO_FAR { crate::occt_engine::endless() } else { crate::occt_engine::no_surfaces() }
-    })
+    // CAD programs keep Z up.
+    b.finish(true)
 }
 
 #[cfg(test)]
@@ -361,8 +358,8 @@ mod tests {
         assert_eq!(m.colors[0], [255, 0, 0]);
     }
 
-    /// What cannot be drawn is said as the engine's errors are, not in the English of `model`: a BREP
-    /// running to infinity (the engine not even asked), an empty model, points too far apart.
+    /// What cannot be drawn is said as the engine's errors are: a BREP running to
+    /// infinity (the engine not even asked), an empty model, points too far apart.
     #[test]
     fn nothing_to_draw() {
         use crate::occt_engine::{endless, no_surfaces};
