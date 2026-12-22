@@ -328,6 +328,7 @@ mod still_reads;
 mod stick;
 mod thumbcache;
 mod ticked;
+mod tiff_file;
 mod tips;
 mod toolbar;
 mod toolbar_end;

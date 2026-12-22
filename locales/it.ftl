@@ -2127,6 +2127,15 @@ save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 save-yes = Salva
 save-failed = Impossibile salvare.
     { $detail }
+## Pagine di un TIFF (src/tiff_file.rs, #439)
+tiff-error-not-tiff = Il file non è un TIFF.
+tiff-error-cut = Il file è incompleto o danneggiato: non si riescono a leggere tutte le pagine.
+tiff-error-no-such-page = Il file non ha la pagina { $detail }.
+tiff-error-no-pages = Nel file deve restare almeno una pagina.
+tiff-error-unsupported = Questo TIFF è scritto in un modo vecchio, che EyeCanSee non può cambiare senza perdere qualcosa.
+tiff-error-byte-order = Queste pagine sono scritte in due modi diversi e non possono stare nello stesso TIFF.
+tiff-error-too-large = Il nuovo TIFF sarebbe troppo grande.
+tiff-error-check = Il file nuovo, riletto, non è intero: l'originale è rimasto com'era.
 ## Errors said plainly (src/fault.rs). $known is "yes" when the file's name is known, then in $name.
 fault-denied = { $known ->
     [yes] Accesso negato a **"{ $name }"**: il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.

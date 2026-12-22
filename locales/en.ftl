@@ -2114,6 +2114,15 @@ save-confirm-permanent = Save the changes over **{ $name }**?
 save-yes = Save
 save-failed = Cannot save.
     { $detail }
+## Pages of a TIFF (src/tiff_file.rs, #439)
+tiff-error-not-tiff = The file is not a TIFF.
+tiff-error-cut = The file is incomplete or damaged: not all its pages can be read.
+tiff-error-no-such-page = The file has no page { $detail }.
+tiff-error-no-pages = At least one page must stay in the file.
+tiff-error-unsupported = This TIFF is written in an old way that EyeCanSee cannot change without losing something.
+tiff-error-byte-order = These pages are written in two different ways and cannot go in the same TIFF.
+tiff-error-too-large = The new TIFF would be too large.
+tiff-error-check = The new file, read again, is not whole: the original was left as it was.
 ## Errors said plainly (src/fault.rs). $known is "yes" when the file's name is known, then in $name.
 fault-denied = { $known ->
     [yes] Access denied to **"{ $name }"**: the file or the folder is protected, and you do not have permission to read or change it.

@@ -152,6 +152,11 @@ pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage>
     if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("ImageMagick: not used by the content without its policy".into());
     }
+    if let Some((flat, orientation)) = crate::tiff_file::fax_without_orientation(bytes) {
+        let mut img = magick(&flat, format)?;
+        img.apply_orientation(orientation);
+        return Ok(img);
+    }
     let mut wand = magick_read(bytes, format)?;
     // Files with several images (GIF, MNG, layered PSD): the first is shown. An XCF gives one
     // image per layer and no merged one: its layers are flattened, keeping the transparency.
