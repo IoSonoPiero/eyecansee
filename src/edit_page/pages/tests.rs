@@ -9,7 +9,7 @@ use super::super::Tool;
 use super::super::save::{Prepared, make, prepare};
 use super::*;
 use crate::audit_family_1::{Harness, enter, folder, own_folder};
-use crate::frames_view::saved_tests::on_page;
+use crate::frames_view::saved_tests::{on_page, read_again, watch};
 use crate::rotate::Crop;
 use crate::source::{Deletion, Store};
 use crate::tiff_file::tests::{blocks, decoded, deep_and_compressed, document, one_with_thumbnail, tags};
@@ -27,7 +27,7 @@ fn assert_others_kept(before: &[u8], after: &[u8], edited: usize) {
 
 /// The page `at` of `bytes` as the editor reads it.
 fn read(bytes: &[u8], at: usize) -> Arc<Original> {
-    let (image, file) = crate::frames::picture(bytes, "a.tif", at).unwrap();
+    let (image, file) = crate::frames::picture(bytes, "a.tif", at, false).unwrap();
     Arc::new(Original::with_meta_beside(image, &file, "a.tif", None))
 }
 
@@ -255,9 +255,9 @@ fn overwritten_and_shown_on_the_same_page() {
         assert!(h.visible(&says), "{says}: {:?}", h.painted);
     }
     h.key(enter());
-    h.until(|a| a.held.is_some(), "the picture held");
-    assert_eq!(h.app.held.as_ref().unwrap().tex.resolution(), [2, 3], "the page edited, not the first");
-    h.until(|a| a.editor.is_none() && a.saving.is_empty() && a.frames.read.len() == 1 && a.held.is_none(), "read again");
+    // The page edited from the first frame, held and then as read: never the first page, nor the
+    // one before the change.
+    watch(&mut h, [2, 3], &|a| a.editor.is_none() && read_again(a));
     h.frame(Vec::new());
     let path = h.app.files()[0].path.clone();
     assert_eq!(h.app.page_on_screen(&path), 1);

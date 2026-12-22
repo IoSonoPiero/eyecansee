@@ -9,7 +9,6 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - An image that needs more than half of the computer's memory gets no thumbnail. The viewer, Save as and the editor open it only with **Open anyway**, a choice that holds until EyeCanSee is closed (see [Viewing images](viewer.md)). Convert and Resize leave it out and say so in their summary. Saving a rotation over the original (**Save**, see [Rotating and flipping](rotate.md)) asks the same, or leaves it out when done from the grid; a JPEG rotated without losing quality is not decoded, so it is never asked about.
 - HDR images (EXR, HDR, PFM) are shown without tone mapping and may look overexposed.
 - AVIF sequences show only their first frame in the viewer (animated GIF, PNG and WebP are played).
-- A TIFF of more than 1000 pages, or of more than 256 MB once decoded, shows only its first page (see [Viewing images](viewer.md)).
 - For a Photoshop file, the viewer shows only the merged image, not its layers.
 - Ultra HDR photos are shown as normal photos, even on a screen that supports HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
 - EyeCanSee cannot save JPEG XL files, and saves HEIC only through FFmpeg (the system's or the one it downloads once): see [Supported formats](formats.md).

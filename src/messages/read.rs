@@ -48,6 +48,9 @@ impl App {
             }
         } else {
             self.pending.remove(&index);
+            if self.page_in_place(index, &name) {
+                return;
+            }
             // A PDF's picture without the PDF (let go by `on_pdf_read`, or as the viewer moved far
             // from it): not kept, so that it is asked again, with the PDF, when it is shown.
             #[cfg(feature = "pdf")]
@@ -61,6 +64,7 @@ impl App {
             };
             let tex = image.map(|img| Picture::new(ctx, &name, img, halves));
             self.full.insert(index, tex);
+            self.frames.first_drawn(&name);
         }
     }
 

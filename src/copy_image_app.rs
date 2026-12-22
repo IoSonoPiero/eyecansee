@@ -2,7 +2,8 @@
 //! app asks for and says. Which image and how it goes on the clipboard: `copy_image`. The picture
 //! comes as for Save as… (`Msg::Original` with its own number, `convert::ask`): the video's frame
 //! paused, the 3D model or the CAD layout as shown, any other file read again from its source and
-//! decoded whole; the frame or page shown of an animation is taken from the viewer. Turned and put
+//! decoded whole, of a TIFF the page shown (#439); the frame shown of an animation is taken from the
+//! viewer. Turned and put
 //! on the clipboard on a thread of its own (`Msg::ImageCopied`), the window never waiting.
 
 use std::sync::Arc;
@@ -63,7 +64,8 @@ impl App {
             pdf: cfg!(feature = "pdf") && crate::decode::is_pdf(&path),
             player: played && self.player_of(&path).is_some(),
             sound_only: self.video_without_picture(),
-            frame_shown: self.frame_shown(&path).is_some(),
+            // Not a page: from the file, as large as it is there and also while it is being read.
+            frame_shown: !self.frames.has_pages(&path) && self.frame_shown(&path).is_some(),
             busy: self.copy_image.busy,
         };
         Some((path, facts))
@@ -147,7 +149,7 @@ impl App {
     /// Any other file read again from its source and decoded whole, as Save as… reads it.
     fn copy_read(&self, path: &str, asked: u64) -> bool {
         let Some(loader) = &self.loader else { return false };
-        loader.load_original(asked, path.to_string(), self.listed(path), false, None, false);
+        loader.load_original(asked, path.to_string(), self.listed(path), false, self.frame_at(path), false);
         true
     }
 

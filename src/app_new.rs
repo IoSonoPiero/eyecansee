@@ -170,6 +170,7 @@ impl App {
             new_folder: None,
             new_image: None,
             model_export: None,
+            page_choice: Default::default(),
             model_export_kind: crate::model_export::Kind::Stl,
             select_after: None,
             watcher: None,

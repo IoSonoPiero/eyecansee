@@ -2135,6 +2135,56 @@ save-confirm-permanent = Save the changes over **{ $name }**?
 save-yes = Save
 save-failed = Cannot save.
     { $detail }
+## Extract pages… and Remove pages… of a TIFF (src/pages_page.rs, #439)
+menu-pages-extract = Extract pages…
+menu-pages-remove = Remove pages…
+pages-extract-title = Extract pages
+pages-remove-title = Remove pages
+pages-extract-what = Tick the pages of **{ $name }** to copy into a new file. This file does not change.
+pages-choose-remove = Tick the pages to take out of **{ $name }**.
+pages-extract-ok = Extract
+pages-remove-ok = Remove…
+pages-all = All
+pages-none = None
+pages-page = Page { $n }
+pages-unreadable = Cannot be read
+pages-chosen = Pages ticked: { $n } of { $total }
+pages-shift-hint = Shift + click ticks all the pages up to that one.
+# The name of the new file: { $name }.
+pages-new-file = New file: { $name }
+# In the name of the new file, between brackets: { $n } pages; { $pages } which ones, as "2-4, 7", when { $known } is yes.
+pages-new-name = { $known ->
+    [yes] { $n ->
+        [one] page { $pages }
+       *[other] pages { $pages }
+    }
+   *[no] { $n } pages
+}
+pages-extracted = Pages saved in { $name }
+pages-none-chosen = Tick at least one page.
+pages-file-changed = **{ $detail }** has changed in the meantime: nothing was removed. Open it again and choose the pages.
+# The question of Remove: { $n } pages go, { $pages } which ones, { $left } stay in the file { $name }.
+pages-remove-what = { $n ->
+    [one] Remove page **{ $pages }** from **{ $name }**?
+   *[other] Remove **{ $n } pages** ({ $pages }) from **{ $name }**?
+}
+pages-remove-left = { $left ->
+    [one] **1 page** stays in the file.
+   *[other] **{ $left } pages** stay in the file.
+}
+pages-remove-trash = The original, with all its pages, goes **to the trash**.
+pages-remove-folder = The original, with all its pages, goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
+pages-remove-permanent = The original is deleted **for good**: the pages removed cannot be recovered.
+pages-remove-yes = { $n ->
+    [one] Remove 1 page
+   *[other] Remove { $n } pages
+}
+pages-too-large = This file is too large for this computer's memory: its pages cannot be extracted or removed here.
+pages-off-choose = Select one TIFF with several pages.
+pages-off-kind = Only for a TIFF with several pages.
+pages-off-one = This file has only one page.
+pages-off-temp = This is a temporary copy made by Windows: first copy the file to a folder of the computer.
+pages-off-here = Here a file cannot be replaced safely. Use Extract pages… and tick the pages to keep.
 ## Pages of a TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = The file is not a TIFF.
 tiff-error-cut = The file is incomplete or damaged: not all its pages can be read.
@@ -2961,7 +3011,11 @@ frames-page-prev = Previous page (Page Up)
 frames-page-next = Next page (Page Down)
 status-page-mm = { $w } × { $h } mm
 frames-too-large = Too large to play here: only the first frame is shown
-frames-pages-too-large = Too large to turn the pages here: only the first page is shown
+frames-pages-cut = The file is damaged: some pages may be missing
+# In place of a page of a TIFF that cannot be read, {$n} its number.
+frames-page-broken =
+    Page { $n } cannot be read: it is damaged or written in a way EyeCanSee does not know.
+    The other pages can be opened with the arrows below.
 motion-play = Play motion (Space)
 
 ## Tips at startup (issue #113)
@@ -3095,9 +3149,11 @@ letter-menu-open-clipboard = C
 letter-menu-save = S
 letter-menu-save-copy = A
 letter-menu-save-frame = A
-letter-menu-export-3d = T
+letter-menu-export-3d = L
 letter-menu-export-drawings = X
 letter-menu-compare = N
+letter-menu-pages-extract = T
+letter-menu-pages-remove = V
 letter-menu-print = P
 letter-menu-restore = O
 letter-menu-restore-all = O

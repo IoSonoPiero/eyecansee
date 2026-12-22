@@ -1,8 +1,7 @@
 //! The page of a TIFF the viewer shows, for what saves over the file (#439): which page a turn is
 //! of, and what is drawn from a save until the pages of the new file are read.
 
-use eframe::egui;
-
+use super::PageNow;
 use crate::App;
 
 /// The page `path`, of `len`, opens on: the one asked for (`App::show_page_of`), else the first.
@@ -31,22 +30,28 @@ impl App {
         }
     }
 
-    /// The viewer went to another page of `path` while the turn of the one it showed is saved: the
-    /// turn is not of this page, neither is the picture held for the file.
-    pub(super) fn page_left_while_saved(&mut self, ctx: &egui::Context, path: &str) {
-        if !self.saving.contains(path) {
-            return;
+    /// The TIFF `path` was written: the page on screen stays drawn until it is read from the new
+    /// file, also when the page saved is another, or some were taken out; not one taken out itself.
+    pub(crate) fn hold_page(&mut self, path: &str) {
+        let Some(current) = self.viewing.filter(|_| self.viewed(path) && self.has_pages(path)) else { return };
+        let gone = self.frames.removing.get(path).is_some_and(|gone| gone.contains(&self.page_on_screen(path)));
+        if !gone && !self.held.as_ref().is_some_and(|h| h.path == path) && self.page_now(current) == PageNow::Drawn {
+            self.held = crate::held::shown(&self.full, self.viewing, path, self.turn);
         }
-        self.turn = Default::default();
-        // The texture held is the one the pages are drawn in: with this page in it from now.
-        if let Some(current) = self.viewing {
-            self.frames_tick(ctx, current);
-        }
-        let drawn = self.frames.shown.as_ref().is_some_and(|s| s.drawn == Some(s.at));
-        self.held.take_if(|h| h.path == path && !drawn);
-        if let Some(h) = self.held.as_mut().filter(|h| h.path == path) {
-            h.turn = Default::default();
-        }
+    }
+
+    /// The page on screen of the TIFF `path`, the file `index`, not its first, is in its texture
+    /// already, read from the new file before its first page came: that one is not to take its place.
+    pub(crate) fn page_in_place(&self, index: usize, path: &str) -> bool {
+        let at = self.page_on_screen(path);
+        at > 0 && self.frames.has_pages(path) && self.frames.drawn.get(path) == Some(&at) && matches!(self.full.get(&index), Some(Ok(_)))
+    }
+
+    /// The picture the viewer has of the TIFF `path` is of another page than the one on screen.
+    pub(crate) fn other_page(&self, path: &str) -> bool {
+        let asked = self.frames.open_on.as_ref().filter(|a| a.0 == path).map(|a| a.1);
+        let at = asked.unwrap_or_else(|| self.page_on_screen(path));
+        (self.has_pages(path) || self.frames.has_pages(path)) && at != self.frames.drawn.get(path).copied().unwrap_or(0)
     }
 
     /// The pages of `path`, just saved, are still to be read: its first is not to be shown in the

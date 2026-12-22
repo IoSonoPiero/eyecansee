@@ -40,7 +40,7 @@ impl Loader {
                     }
                     // The frame or page shown, its metadata from the file with that page first.
                     let (image, file, notes) = match at {
-                        Some(at) => crate::frames::picture(&bytes, &path, at).map(|(image, file)| (image, file, Vec::new()))?,
+                        Some(at) => crate::frames::picture(&bytes, &path, at, anyway).map(|(image, file)| (image, file, Vec::new()))?,
                         None => {
                             let (image, notes) = crate::occt::from_file(local, || decode::decode_full_noted(&bytes, &path, &sibling))?;
                             (image, std::borrow::Cow::Borrowed(&bytes[..]), notes)

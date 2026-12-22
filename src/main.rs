@@ -211,6 +211,8 @@ mod network_panel;
 mod drive_moved;
 mod greyed;
 mod held;
+mod pages_jobs;
+mod pages_page;
 mod paint;
 mod phone_copy_window;
 mod phone_left;
@@ -699,6 +701,8 @@ struct App {
     new_image: Option<new_image::Form>,
     /// Export as a 3D model…: its window is open.
     model_export: Option<model_export_page::Form>,
+    /// Extract pages… and Remove pages… of a TIFF (#439).
+    page_choice: pages_page::State,
     /// The format of the last export of a 3D model, proposed again.
     model_export_kind: model_export::Kind,
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)

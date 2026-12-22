@@ -66,6 +66,9 @@ impl App {
         let elsewhere = self.editor.as_ref().is_some_and(|w| w.saves_elsewhere(&self.base, &path));
         self.saving.remove(&path);
         self.edit_saved(&path, r.is_ok());
+        if r.is_err() {
+            self.frames.removing(&path, None);
+        }
         // Not written: the picture shown is right as it is, with its turn still to save.
         if r.is_err() && self.held.as_ref().is_some_and(|h| h.path == path) {
             self.held = None;
@@ -78,6 +81,7 @@ impl App {
                     *n += 1;
                     *videos += crate::decode::is_video(&path) as usize;
                 }
+                self.hold_page(&path);
                 // Same name, maybe the same size: what is in memory is the old image (a Save from
                 // the viewer holds it until the new one is read, `held`).
                 if let Some(i) = self.files().iter().position(|f| f.path == path) {

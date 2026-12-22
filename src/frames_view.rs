@@ -1,6 +1,7 @@
 //! Animated images and pages in the viewer (issues #121 and #122): the pictures read by
 //! `frames::read` shown in turn in the open image's texture, and a small bar over the image to
-//! play and pause an animation or to turn the pages.
+//! play and pause an animation or to turn the pages. The pages of a TIFF are read a few at a time
+//! (`frames::Pages`): what is seen while one is read, or cannot be, is in `page_view.rs`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,6 +13,9 @@ use crate::App;
 use crate::frames::Sequence;
 use crate::icons::Line;
 
+mod page_view;
+
+pub(crate) use page_view::PageNow;
 /// The page shown and the saves of a turn or of the editor.
 mod saved;
 #[cfg(test)]
@@ -26,13 +30,59 @@ pub(crate) struct State {
     /// How many pages the TIFFs read have, by place and path (`Msg::Paged`): from the grid too,
     /// whose picture chosen is looked into.
     pages: HashMap<String, usize>,
+    /// The frame or page the texture of a file holds (`App::full`), by path: not there, the first,
+    /// as the loader gives it.
+    drawn: HashMap<String, usize>,
+    /// The pages (from 0) being taken out of a TIFF, by path, until it is written.
+    removing: HashMap<String, Vec<usize>>,
+    /// The TIFF whose pages were asked for as it came on screen (`App::pages_missing`).
+    asked: Option<String>,
     /// The page to open a file on, once: the one the editor saved in it (`App::show_page_of`).
     open_on: Option<(String, usize)>,
 }
 
 impl State {
+    /// The picture of `path` came from the loader: its first frame or page.
+    pub(crate) fn first_drawn(&mut self, path: &str) {
+        self.drawn.remove(path);
+    }
+
+    /// `old` of the place `base` renamed `new`: the viewer stays on its page.
+    pub(crate) fn renamed(&mut self, base: &str, old: &str, new: &str) {
+        if let Some(seq) = self.read.remove(old) {
+            self.read.insert(new.to_string(), seq);
+        }
+        if let Some(at) = self.drawn.remove(old) {
+            self.drawn.insert(new.to_string(), at);
+        }
+        if let Some(n) = self.pages.remove(&format!("{base}{old}")) {
+            self.count(base, new, n);
+        }
+        if let Some(s) = self.shown.as_mut().filter(|s| s.path == old) {
+            s.path = new.to_string();
+        }
+    }
+
+    /// The pages `gone` are being taken out of `path` (`pages_page.rs`); `None`: they are still
+    /// there, the file was not written.
+    pub(crate) fn removing(&mut self, path: &str, gone: Option<Vec<usize>>) {
+        match gone {
+            Some(gone) => self.removing.insert(path.to_string(), gone),
+            None => self.removing.remove(path),
+        };
+    }
+
+    /// The pages of `path`, a TIFF with more than one, are here.
+    pub(crate) fn has_pages(&self, path: &str) -> bool {
+        self.read.get(path).is_some_and(|s| matches!(**s, Sequence::Pages(_)))
+    }
+
     /// The TIFF `path` of the place `base` has `pages` pages.
     pub(crate) fn count(&mut self, base: &str, path: &str, pages: usize) {
+        // One page left of several (Remove pages…): a picture as any other.
+        if pages < 2 {
+            self.shown.take_if(|s| s.path == path);
+        }
         self.pages.insert(format!("{base}{path}"), pages);
     }
 }
@@ -43,8 +93,6 @@ struct Shown {
     playing: bool,
     /// When the next frame is due, in egui's time.
     next: f64,
-    /// The picture the texture holds now.
-    drawn: Option<usize>,
     /// The file was written again: the same page, once its pages are read (`App::pages_reread`).
     again: bool,
 }
@@ -74,7 +122,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         let shown = match &mut self.frames.shown {
             Some(s) if s.path == path => s,
-            slot => slot.insert(Shown { at: saved::open_on(&mut self.frames.open_on, &path, seq.len()), path, playing: true, next: now + delay(&seq, 0), drawn: None, again: false }),
+            slot => slot.insert(Shown { at: saved::open_on(&mut self.frames.open_on, &path, seq.len()), path: path.clone(), playing: true, next: now + delay(&seq, 0), again: false }),
         };
         if std::mem::take(&mut shown.again) {
             shown.at = shown.at.min(seq.len().saturating_sub(1));
@@ -90,12 +138,16 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_secs_f64((shown.next - now).max(0.0)));
         }
-        if shown.drawn != Some(shown.at)
+        let at = shown.at;
+        if let Sequence::Pages(_) = &*seq {
+            return self.page_tick(ctx, current, &path, &seq, at);
+        }
+        if self.frames.drawn.get(&path) != Some(&at)
             && let Some(Ok(tex)) = self.full.get_mut(&current)
-            && let Some(image) = seq.image(shown.at)
+            && let Some(image) = seq.image(at)
         {
             tex.set(ctx, image);
-            shown.drawn = Some(shown.at);
+            self.frames.drawn.insert(path, at);
         }
     }
 
@@ -124,7 +176,7 @@ impl App {
                 shown.playing = !shown.playing;
                 shown.next = ctx.input(|i| i.time) + delay(&seq, shown.at);
             }
-            Click::Page(n) => self.turn_to_page(ctx, n),
+            Click::Page(n) => self.go_to_page(ctx, n),
         }
         ctx.request_repaint();
     }
@@ -132,9 +184,6 @@ impl App {
     /// The page `n` (from 0) of the TIFF open, the last when it has fewer. With a turn not saved,
     /// first the question of what leaves an image (`save_dialogs::After`): the turn is of the page
     /// shown.
-    // For the viewer's part of #439: today the pages are turned over with the turn kept, as none
-    // of them can be saved.
-    #[allow(dead_code)]
     pub(crate) fn go_to_page(&mut self, ctx: &egui::Context, n: usize) {
         if !self.hold_for_turn(crate::save_dialogs::After::Page(n)) {
             self.turn_to_page(ctx, n);
@@ -146,9 +195,12 @@ impl App {
         let Some((path, seq)) = self.sequence() else { return };
         let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) else { return };
         shown.at = n.min(seq.len().saturating_sub(1));
-        // Another page may have another size: fitted again.
+        // Another page may have another size: fitted again. The turn of the page left is not its
+        // own (a save of it still under way, or not saved), nor the steps back of it.
         self.zoom = None;
-        self.page_left_while_saved(ctx, &path);
+        self.turn = Default::default();
+        self.turn_steps = Default::default();
+        self.held.take_if(|h| h.path == path);
         ctx.request_repaint();
     }
 
@@ -170,8 +222,12 @@ impl App {
         self.frames.read.remove(path);
         self.frames.pages.remove(&format!("{}{path}", self.base));
         self.animated.forget(&self.base, path);
+        self.frames.first_drawn(path);
+        let gone = self.frames.removing.remove(path).unwrap_or_default();
         if let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) {
-            (shown.drawn, shown.again) = (None, true);
+            shown.again = true;
+            // The same page, with fewer before it; itself taken out, the one that has its place.
+            shown.at -= gone.iter().filter(|n| **n < shown.at).count();
         }
     }
 
@@ -205,10 +261,13 @@ impl App {
                                     let back = button(ui, Line::Back, "frames-page-prev", at > 0);
                                     counter(ui, i18n, "frames-page", place, text);
                                     let on = button(ui, Line::Forward, "frames-page-next", at + 1 < p.len());
+                                    if p.cut {
+                                        ui.label(egui::RichText::new(i18n.t("frames-pages-cut")).color(light));
+                                    }
                                     if back { Some(Click::Page(at - 1)) } else { on.then_some(Click::Page(at + 1)) }
                                 }
-                                Sequence::TooLarge | Sequence::PagesTooLarge => {
-                                    ui.label(egui::RichText::new(i18n.t(seq.too_large_note().unwrap_or("frames-too-large"))).color(light));
+                                Sequence::TooLarge => {
+                                    ui.label(egui::RichText::new(i18n.t("frames-too-large")).color(light));
                                     None
                                 }
                             }
@@ -223,8 +282,9 @@ impl App {
         }
     }
 
-    /// The frame or page the viewer shows of `path`, when it has more than one: what File >
-    /// Print… prints of it (#385) and Ctrl + C copies (#430).
+    /// The frame or page the viewer shows of `path`, when it has more than one and it is read: the
+    /// frame is what File > Print… prints (#385) and Ctrl + C copies (#430), of a page `frame_at`
+    /// is, read again from the file.
     pub(crate) fn frame_shown(&self, path: &str) -> Option<Arc<eframe::egui::ColorImage>> {
         self.frames.read.get(path)?.image(self.frame_at(path)?)
     }
@@ -239,7 +299,7 @@ impl App {
     /// The page (from 0) the viewer shows of `path`, a TIFF of several, or showed when it was
     /// closed on it; otherwise the first.
     pub(crate) fn page_last_shown(&self, path: &str) -> usize {
-        self.frames.shown.as_ref().filter(|s| s.path == path && self.has_pages(path)).map_or(0, |s| s.at)
+        self.frames.shown.as_ref().filter(|s| s.path == path).map_or(0, |s| s.at.min(self.page_count(path).unwrap_or(1).saturating_sub(1)))
     }
 
     /// The page (from 0) the viewer shows of `path`, a TIFF with more than one: File > Print…
@@ -259,7 +319,7 @@ impl App {
         let id = match &*seq {
             Sequence::Animation(_) => "frames-frame",
             Sequence::Pages(_) => "frames-page",
-            Sequence::TooLarge | Sequence::PagesTooLarge => return None,
+            Sequence::TooLarge => return None,
         };
         Some((id, (shown.at + 1, seq.len())))
     }
@@ -288,6 +348,8 @@ fn delay(seq: &Sequence, at: usize) -> f64 {
 
 #[cfg(test)]
 mod app_tests;
+#[cfg(test)]
+mod page_tests;
 
 #[cfg(test)]
 mod tests {

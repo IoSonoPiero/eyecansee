@@ -244,3 +244,37 @@ fn edit_entries_in_the_viewer_and_the_grid() {
     assert!(menu.contains(&(t(&h, "menu-copy-image"), t(&h, "key-copy"))) && menu.contains(&(t(&h, "menu-copy-file"), String::new())), "{menu:?}");
     assert!(!menu.contains(&(t(&h, "menu-copy"), t(&h, "key-copy"))), "the old Copy still there: {menu:?}");
 }
+
+/// #439: Ctrl + C on a page of a TIFF copies that page, as large as it is in the file (the viewer's
+/// picture is no larger than a texture), turned as shown; also right after the page was turned
+/// over, while it is still being read.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_c_on_a_page_copies_that_page() {
+    use crate::frames::pages::tests::tiff_pages;
+    if own_folder("copy_image_app::tests::ctrl_c_on_a_page_copies_that_page") {
+        return;
+    }
+    let sizes = [(30, 20, 10), (9000, 4, 60), (40, 10, 110)];
+    let dir = folder("copy-image-page", &[]);
+    std::fs::write(dir.join("a.tif"), tiff_pages(&sizes)).unwrap();
+    let mut h = Harness::new(&dir);
+    view(&mut h, "a.tif");
+    h.until(|a| a.frames.read.len() == 1, "the pages");
+    h.frame(Vec::new());
+    let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
+    for (n, &(w, height, grey)) in sizes.iter().enumerate() {
+        if n > 0 {
+            h.key(Key::PageDown);
+        }
+        let (mut size, mut of) = ((w, height), crate::transform::Turn::default());
+        if n == 2 {
+            (h.app.turn, size, of) = (turn, (height, w), turn);
+        }
+        copy_image(&mut h);
+        let want = image::RgbaImage::from_pixel(size.0, size.1, image::Rgba([grey, grey, grey, 255]));
+        assert_eq!(h.app.copy_image.own, Some(crate::copy_image::fingerprint_rgba(&want)), "page {}, {of:?}", n + 1);
+        h.app.status.status_note = None;
+        h.app.turn = Default::default();
+    }
+}

@@ -64,6 +64,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `restore_all_ftp_live` (src/loader/trash_folders.rs): needs a real FTP server: EYECANSEE_FTP
 - `sidecars_live` (src/sidecar_follow.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `edit_server_live` (src/kept.rs): needs a real server or the phone: EYECANSEE_SFTP, EYECANSEE_FTP or EYECANSEE_MTP
+- `pages_on_a_server_live` (src/pages_jobs/tests.rs): needs a server: EYECANSEE_SFTP or EYECANSEE_FTP
 
 ## Every release, on Windows
 
@@ -226,7 +227,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `stuck_stream_live` (src/mpv_player.rs): lasts more than 30 s and only prints
 - `thumb_peak_live` (src/thumb_memory.rs): a measure: one file a process, EYECANSEE_PEAK_FILE, in --release
 - `thumb_timing` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
-- `tiff_pages_of_the_samples` (src/frames.rs): the private collection: EYECANSEE_TIFF_SAMPLES, in --release
+- `real_files_written_again_live` (src/tiff_file/tests.rs): the private collection: EYECANSEE_TIFF_SAMPLES, in --release
 - `tiff_size_live` (src/raw_meta.rs): the private collection: EYECANSEE_SAMPLES
 - `turned_from_the_first_frame_live` (src/mpv_player.rs): a video of your own: EYECANSEE_VIDEO
 - `ultra_hdr_edit_live` (src/ultrahdr.rs): phone photos of your own: EYECANSEE_SAMPLES

@@ -2148,6 +2148,56 @@ save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 save-yes = Salva
 save-failed = Impossibile salvare.
     { $detail }
+## Estrai pagine… e Togli pagine… di un TIFF (src/pages_page.rs, #439)
+menu-pages-extract = Estrai pagine…
+menu-pages-remove = Togli pagine…
+pages-extract-title = Estrai pagine
+pages-remove-title = Togli pagine
+pages-extract-what = Spunta le pagine di **{ $name }** da copiare in un file nuovo. Questo file non cambia.
+pages-choose-remove = Spunta le pagine da togliere da **{ $name }**.
+pages-extract-ok = Estrai
+pages-remove-ok = Togli…
+pages-all = Tutte
+pages-none = Nessuna
+pages-page = Pagina { $n }
+pages-unreadable = Non si può leggere
+pages-chosen = Pagine spuntate: { $n } di { $total }
+pages-shift-hint = Maiusc + clic spunta tutte le pagine fino a quella.
+# Il nome del file nuovo: { $name }.
+pages-new-file = File nuovo: { $name }
+# Nel nome del file nuovo, tra parentesi: { $n } pagine; { $pages } quali, come "2-4, 7", quando { $known } è yes.
+pages-new-name = { $known ->
+    [yes] { $n ->
+        [one] pagina { $pages }
+       *[other] pagine { $pages }
+    }
+   *[no] { $n } pagine
+}
+pages-extracted = Pagine salvate in { $name }
+pages-none-chosen = Spunta almeno una pagina.
+pages-file-changed = **{ $detail }** nel frattempo è cambiato: non è stato tolto niente. Riaprilo e scegli le pagine.
+# La domanda di Togli: { $n } pagine se ne vanno, { $pages } quali, { $left } restano nel file { $name }.
+pages-remove-what = { $n ->
+    [one] Togliere la pagina **{ $pages }** da **{ $name }**?
+   *[other] Togliere **{ $n } pagine** ({ $pages }) da **{ $name }**?
+}
+pages-remove-left = { $left ->
+    [one] Nel file resta **1 pagina**.
+   *[other] Nel file restano **{ $left } pagine**.
+}
+pages-remove-trash = L'originale, con tutte le sue pagine, va **nel cestino**.
+pages-remove-folder = L'originale, con tutte le sue pagine, va nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristina con **Apri il cestino**.
+pages-remove-permanent = L'originale viene eliminato **definitivamente**: le pagine tolte non si recuperano.
+pages-remove-yes = { $n ->
+    [one] Togli 1 pagina
+   *[other] Togli { $n } pagine
+}
+pages-too-large = Questo file è troppo grande per la memoria di questo computer: qui non si possono estrarre né togliere pagine.
+pages-off-choose = Seleziona un solo TIFF con più pagine.
+pages-off-kind = Solo per un TIFF con più pagine.
+pages-off-one = Questo file ha una pagina sola.
+pages-off-temp = Questa è una copia temporanea fatta da Windows: prima copia il file in una cartella del computer.
+pages-off-here = Qui un file non si può sostituire senza rischi. Usa Estrai pagine… e spunta le pagine da tenere.
 ## Pagine di un TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = Il file non è un TIFF.
 tiff-error-cut = Il file è incompleto o danneggiato: non si riescono a leggere tutte le pagine.
@@ -2974,7 +3024,11 @@ frames-page-prev = Pagina precedente (Pag↑)
 frames-page-next = Pagina successiva (Pag↓)
 status-page-mm = { $w } × { $h } mm
 frames-too-large = Troppo grande da riprodurre qui: si vede solo il primo fotogramma
-frames-pages-too-large = Troppo grande da sfogliare qui: si vede solo la prima pagina
+frames-pages-cut = Il file è danneggiato: forse mancano delle pagine
+# In place of a page of a TIFF that cannot be read, {$n} its number.
+frames-page-broken =
+    La pagina { $n } non si può leggere: è danneggiata o scritta in un modo che EyeCanSee non conosce.
+    Le altre pagine si aprono con le frecce qui sotto.
 motion-play = Riproduci il movimento (Spazio)
 
 ## Suggerimenti all'avvio (issue #113)
@@ -3100,7 +3154,7 @@ letter-menu-bookmarks = S
 letter-menu-tools = T
 letter-menu-help = A
 letter-menu-new-window = U
-letter-menu-open-location = I
+letter-menu-open-location = Z
 letter-menu-servers = G
 letter-menu-new-folder = N
 letter-menu-new-image = M
@@ -3111,6 +3165,8 @@ letter-menu-save-frame = C
 letter-menu-export-3d = O
 letter-menu-export-drawings = D
 letter-menu-compare = F
+letter-menu-pages-extract = I
+letter-menu-pages-remove = P
 letter-menu-print = T
 letter-menu-restore = P
 letter-menu-restore-all = P

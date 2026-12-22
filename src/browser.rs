@@ -254,6 +254,11 @@ impl App {
         if !in_viewer && files.iter().any(|p| crate::cad::is_cad(p)) {
             items.push(Some((t("menu-compare"), String::new(), self.compare_off(&files).map_or(Act::Compare, Act::Off))));
         }
+        if self.pages_offered(&files) {
+            for (op, label) in crate::pages_jobs::MENU {
+                items.push(Some((t(label), String::new(), self.pages_off(op, path.clone()).map_or(Act::Pages(op, path.clone()), Act::Off))));
+            }
+        }
         if !in_viewer {
             items.extend(self.tool_items(path.clone(), self.tools_off(), &partial));
         }

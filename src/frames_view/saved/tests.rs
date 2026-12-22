@@ -50,6 +50,27 @@ fn drawn(h: &mut Harness) -> Option<[usize; 2]> {
     Some([size.x as usize, size.y as usize])
 }
 
+/// Frames until `done`: in each, the viewer has on screen a picture of the size `size`, never
+/// another nor none.
+#[track_caller]
+pub(crate) fn watch(h: &mut Harness, size: [usize; 2], done: &dyn Fn(&crate::App) -> bool) {
+    let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+    while !done(&h.app) {
+        wait.check(|| format!("saving {:?}, held {}, page drawn {:?}, error {:?}", h.app.saving, h.app.held.is_some(), h.app.frames.drawn, h.app.error));
+        h.frame(Vec::new());
+        if h.app.editor.is_none() {
+            assert_eq!(drawn(h), Some(size), "on screen");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The one file of the folder was saved, and the page on screen is the one read from it.
+pub(crate) fn read_again(a: &crate::App) -> bool {
+    let path = &a.files()[0].path;
+    a.saving.is_empty() && a.editor.is_none() && a.held.is_none() && a.frames.read.contains_key(path) && a.frames.drawn.get(path) == Some(&a.page_on_screen(path))
+}
+
 /// The button `id` of the window open clicked.
 fn click(h: &mut Harness, id: &str) {
     for _ in 0..4 {
@@ -90,16 +111,7 @@ fn only_the_page_shown_is_saved() {
             assert!(h.visible(&says), "{says}: {:?}", h.painted);
             click(&mut h, "save-yes");
             let turned = if quarters == 1 { [6, 4] } else { [4, 6] };
-            let mut wrong = Vec::new();
-            h.until(
-                |a| a.saving.is_empty() && a.frames.read.len() == 1 && a.held.is_none(),
-                "saved, and read again",
-            );
-            for _ in 0..3 {
-                h.frame(Vec::new());
-                wrong.extend(drawn(&mut h).filter(|size| *size != turned));
-            }
-            assert!(wrong.is_empty(), "{wrong:?}");
+            watch(&mut h, turned, &read_again);
             assert!(shown(&h) == 2 && h.app.turn.is_none());
             let turn = (0..quarters).fold(Turn::default(), |t, _| t.then(Op::Cw));
             assert_turned(&before, &std::fs::read(&file).unwrap(), turn, Some(2));
@@ -125,11 +137,19 @@ fn page_saved_stays_until_the_pages_are_read() {
     h.app.full.insert(0, Ok(first));
     h.app.frames.count(&h.app.base.clone(), &path, 4);
     assert_eq!(drawn(&mut h), Some([6, 4]), "page 3, turned");
-    h.app.frames.read.insert(path, pages);
+    h.app.frames.read.insert(path.clone(), pages);
+    // The listing of the file saved, come after its first page and before the viewer drew.
+    h.app.hold_read_again(0, path);
+    assert_eq!(drawn(&mut h), Some([6, 4]), "page 1 held for page 3");
     let ctx = h.ctx.clone();
     h.app.frames_tick(&ctx, 0);
     assert_eq!(drawn(&mut h), Some([4, 6]), "page 3 as read");
     assert!(h.app.held.is_none());
+    // The first page come after it, as from a file read slowly: page 3 stays.
+    let first = eframe::egui::ColorImage::filled([16, 8], eframe::egui::Color32::WHITE);
+    h.app.tx.send(crate::loader::Msg::Loaded { generation: h.app.generation, index: 0, thumb: false, image: Ok(first), halves: Vec::new() }).unwrap();
+    h.app.receive(&ctx);
+    assert_eq!(drawn(&mut h), Some([4, 6]), "page 1 in the place of page 3");
 }
 
 /// Page 3 turned and another page asked for: Save in the question saves page 3, then the viewer
@@ -211,4 +231,42 @@ fn a_save_that_fails_leaves_the_file_and_the_turn() {
     assert!(h.app.error.is_some(), "not said");
     assert!(shown(&h) == 1 && h.app.turn == cw());
     assert!(std::fs::read(&file).unwrap() == before);
+}
+
+/// With the true keys: Ctrl+S on page 3 turned, and the viewer never shows page 1 on the way; then
+/// turned again, Page Up asks, Save there saves page 3 and goes to page 2.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn saved_with_the_keys() {
+    if own_folder("frames_view::saved::tests::saved_with_the_keys") {
+        return;
+    }
+    let before = document(true);
+    let (file, mut h) = on_page("turn-page-keys", "scan.tif", &before, 2);
+    // To the trash of the test: Save is then the button Enter presses.
+    h.app.settings.local_permanent = false;
+    h.key_with(Key::R, eframe::egui::Modifiers::COMMAND);
+    assert_eq!((h.app.turn, drawn(&mut h)), (cw(), Some([6, 4])));
+    h.key_with(Key::S, eframe::egui::Modifiers::COMMAND);
+    watch(&mut h, [6, 4], &|a| a.save_ready.is_some());
+    h.frame(Vec::new());
+    h.key(Key::Enter);
+    assert!(h.app.save_ready.is_none(), "Enter did not save");
+    watch(&mut h, [6, 4], &|a| std::fs::read(&file).unwrap() != before && read_again(a));
+    assert_eq!((shown(&h), h.app.turn.is_none()), (2, true));
+    assert_turned(&before, &std::fs::read(&file).unwrap(), cw(), Some(2));
+
+    let once = std::fs::read(&file).unwrap();
+    h.key_with(Key::R, eframe::egui::Modifiers::COMMAND);
+    h.key(Key::PageUp);
+    assert!(h.app.after_turn.is_some() && shown(&h) == 2, "Page Up did not ask");
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    h.key(Key::Enter);
+    h.until(|a| a.save_ready.is_some(), "Save ready");
+    h.frame(Vec::new());
+    h.key(Key::Enter);
+    h.until(|a| std::fs::read(&file).unwrap() != once && read_again(a), "saved, and read again");
+    assert_eq!((shown(&h), h.app.turn.is_none()), (1, true));
+    assert_turned(&once, &std::fs::read(&file).unwrap(), cw(), Some(2));
 }

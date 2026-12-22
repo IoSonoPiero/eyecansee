@@ -7,10 +7,6 @@
 //! less; only what readers skip is left out: entries of a type nobody knows, the free space of
 //! the old file, a maker note that counts from the start of the file (`movable_maker_note`).
 
-// The parts of #439 that call these (the viewer's pages, saving over the file, Convert) come
-// after this one: to be taken out once they are in.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::io::Cursor;
 

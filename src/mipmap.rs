@@ -97,7 +97,7 @@ impl Halved {
 /// Options > Look > Smooth pictures shown below 100% (#151), set at every frame (`set_smooth`):
 /// off, every picture is drawn from itself by the card's linear filter, as up to 0.76.2. The
 /// copies are still made, so that turning it on shows them at once; not those of the frames of
-/// an animation and of the pages (`Picture::set`).
+/// an animation (`Picture::set`).
 static SMOOTH: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn set_smooth(on: bool) {
@@ -177,7 +177,7 @@ pub(crate) struct Picture {
 }
 
 impl Picture {
-    pub(crate) fn new(ctx: &egui::Context, name: &str, image: ColorImage, halves: Vec<ColorImage>) -> Self {
+    pub(crate) fn new(ctx: &egui::Context, name: &str, image: impl Into<egui::ImageData>, halves: Vec<impl Into<egui::ImageData>>) -> Self {
         let halves = halves.into_iter().enumerate().map(|(i, h)| ctx.load_texture(format!("{name} 1/{}", 2 << i), h, TextureOptions::LINEAR)).collect();
         Self { tex: ctx.load_texture(name, image, TextureOptions::LINEAR), halves, version: 0, set_in: None }
     }
@@ -216,7 +216,7 @@ impl Picture {
         }
     }
 
-    /// Another picture in its place (the next frame of an animation, another page), with its
+    /// Another picture in its place (the next frame of an animation), with its
     /// copies made again: the old ones would still show the first.
     pub(crate) fn set(&mut self, ctx: &egui::Context, image: Arc<ColorImage>) {
         self.set_with(ctx, image, smooth() && filter() == crate::settings::SmoothFilter::Halves);
@@ -224,9 +224,14 @@ impl Picture {
 
     /// `set`, `used`: whether the picture is drawn from its halved copies (Options > Look). When
     /// not, none are made (audit 4.9): the filter reads the whole picture, and so it does when
-    /// they are turned on, until the next frame or page.
+    /// they are turned on, until the next frame.
     fn set_with(&mut self, ctx: &egui::Context, image: Arc<ColorImage>, used: bool) {
         let halves = if used { picture_halves(&image) } else { Vec::new() };
+        self.set_made(ctx, image, halves);
+    }
+
+    /// `set`, with the copies already made (`picture_halves`): a page of a TIFF (#439).
+    pub(crate) fn set_made(&mut self, ctx: &egui::Context, image: Arc<ColorImage>, halves: Vec<impl Into<egui::ImageData>>) {
         self.halves.truncate(halves.len());
         for (i, h) in halves.into_iter().enumerate() {
             match self.halves.get_mut(i) {

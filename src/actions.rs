@@ -60,6 +60,9 @@ pub(crate) enum Act {
     /// Export as a 3D model…: the window that saves the 3D models chosen in another 3D format,
     /// next to them (`None` = the marked ones, the selected one or the one in the viewer).
     ExportModel(Option<String>),
+    /// Extract pages… or Remove pages… of a TIFF (#439), its window (`None` = the selected one or the
+    /// one in the viewer).
+    Pages(crate::pages_jobs::Op, Option<String>),
     /// Convert…: the window of Convert and resize on the pictures and videos of the grid, on the
     /// part of the format (`None` = the marked ones or the selected one).
     Batch(Option<String>),
@@ -367,6 +370,7 @@ impl App {
             Act::OpenClipboard => self.open_clipboard(ctx),
             Act::Convert(path) => self.open_convert(self.save_as_target(path)),
             Act::ExportModel(path) => self.open_model_export(path),
+            Act::Pages(op, path) => self.open_pages(op, path),
             Act::Duplicates(dir) => self.open_duplicates(dir),
             Act::Batch(path) => self.open_batch(path),
             Act::Resize(size, path) => self.resize_now(ctx, size, path),
