@@ -178,6 +178,7 @@ dependencies = [
  "hayro",
  "libc",
  "pdfium-render",
+ "read-fonts 0.46.0",
  "unicode-normalization",
  "windows-sys",
 ]

@@ -1,11 +1,15 @@
 //! What PDFium asks for the fonts that are not in a PDF: its own functions, with ours before two of
-//! them. Which font is given in place of another is the system's (`map_font` of `fonts_windows`).
+//! them. Which font is given in place of another is the system's (`map_font` of `fonts_windows` and
+//! `fonts_linux`).
 
 use std::ffi::{c_char, c_int, c_ulong, c_void};
 use std::sync::OnceLock;
 
 use pdfium_render::prelude::*;
 
+#[cfg(target_os = "linux")]
+use crate::fonts_linux::map_font;
+#[cfg(windows)]
 use crate::fonts_windows::map_font;
 
 /// Windows' number of the Korean set of characters (HANGUL_CHARSET), PDFium's on every system.

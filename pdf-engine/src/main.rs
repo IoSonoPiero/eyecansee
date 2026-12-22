@@ -29,9 +29,11 @@ mod fence {
     }
 }
 mod fold;
-/// The fonts of Windows in place of those a PDF names and has not in it.
-#[cfg(windows)]
+/// The fonts of the system in place of those a PDF names and has not in it.
+#[cfg(any(windows, target_os = "linux"))]
 mod fonts;
+#[cfg(target_os = "linux")]
+mod fonts_linux;
 #[cfg(windows)]
 mod fonts_windows;
 mod layers;

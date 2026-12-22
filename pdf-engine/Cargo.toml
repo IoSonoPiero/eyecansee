@@ -23,6 +23,10 @@ pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdf
 # finds the ligature «ﬁ» (engine 1.2).
 unicode-normalization = "0.1"
 
+# Which letters a font has (`fonts_linux.rs`): the version hayro has, so no crate more is built.
+[target.'cfg(target_os = "linux")'.dependencies]
+read-fonts = { version = "0.46.0", default-features = false, features = ["std"] }
+
 # The fence the engine puts around itself (`fence_linux.rs`): the numbers of the system calls and
 # the few calls it makes. Nothing else of Landlock or seccomp is a crate.
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]

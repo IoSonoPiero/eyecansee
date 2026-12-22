@@ -134,7 +134,7 @@ impl Pages {
     pub fn new(dir: Option<&Path>) -> Self {
         let pdfium = dir.and_then(|d| Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(d)).ok());
         let pdfium = pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b))));
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(p) = pdfium {
             crate::fonts::set(p);
         }
