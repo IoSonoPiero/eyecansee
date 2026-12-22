@@ -1064,6 +1064,66 @@ begin
     Restrict(ChangeFileExt(Uninst, '.msg'), '');
 end;
 
+// Installed over an open EyeCanSee, nothing was installed: CloseApplications did not manage to close
+// it (exit code 5; winvm, 21/12). The installer asks to close it, as the uninstaller does (CloseFirst),
+// with Inno Setup's own words: closed by the user, EyeCanSee asks about its jobs and changes. Seen
+// from eyecansee.exe in use, not from the mutex: also versions before 0.80.0, which make none, and
+// one open in another user's session; the zip, Scoop's and the test copy run from other folders.
+function OpenForWriting(Name: String; Access, Share, Security, Disposition, Flags: Cardinal; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall setuponly';
+function CloseOpened(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
+// Windows refuses to open for writing the exe of a program that runs: ERROR_SHARING_VIOLATION (32).
+// Any other refusal (not there, no rights) is not this one's to tell.
+function InUse(FileName: String): Boolean;
+var
+  Handle: THandle;
+begin
+  Result := False;
+  // GENERIC_WRITE, shared with everyone, OPEN_EXISTING.
+  Handle := OpenForWriting(FileName, $40000000, 7, 0, 3, 0, 0);
+  if Handle = $FFFFFFFF then
+    Result := DLLGetLastError = 32
+  else
+    CloseOpened(Handle);
+end;
+
+// Whether it still is after Tenths of a second: asked again until then, as the exe can stay in use
+// for a moment after EyeCanSee has closed.
+function StillInUse(FileName: String; Tenths: Integer): Boolean;
+begin
+  Result := InUse(FileName);
+  while Result and (Tenths > 0) do
+  begin
+    Sleep(100);
+    Tenths := Tenths - 1;
+    Result := InUse(FileName);
+  end;
+end;
+
+// Before anything is touched. Cancel, or the message suppressed (winget, Chocolatey, the updates of
+// 0.79.0 and before): not installed, exit code 7. Silent, it waits first: an update starts the
+// installer as EyeCanSee closes.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: String;
+  Tenths: Integer;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\eyecansee.exe');
+  Tenths := 0;
+  if WizardSilent then
+    Tenths := 50;
+  while (Result = '') and StillInUse(Exe, Tenths) do
+  begin
+    Log(Exe + ' is in use');
+    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
+      Result := SetupMessage(msgSetupAborted);
+    Tenths := 50;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   App: String;
@@ -1132,9 +1192,9 @@ end;
 // Uninstalled with EyeCanSee open, eyecansee.exe and its folder stayed, with no word on why and exit
 // code 0. What AppMutex does in Inno Setup's own uninstaller, at the same point and with its own
 // message ("... is currently running. Please close all instances of it now..."; suppressed, it
-// cancels, exit code 1). Not AppMutex itself, which stops the installer too: installing over an open
-// EyeCanSee, and the updates from inside it, stay with CloseApplications, as before. The mutex is
-// made only by the copy that the installer put here (src/update/running.rs).
+// cancels, exit code 1). Not AppMutex itself, which stops the installer too: that one asks on its own
+// (PrepareToInstall), also for the versions that make no mutex. The mutex is made only by the copy
+// that the installer put here (src/update/running.rs).
 procedure CloseFirst;
 begin
   while CheckForMutexes('EyeCanSee.Installed.Running') do

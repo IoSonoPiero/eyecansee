@@ -29,7 +29,8 @@ const PUBLIC_KEYS: &[&str] = &["RWRgiMFmEPRN5JASovMqT3NdY1Ui/mhebEzDTdsmKDiXno3K
 #[derive(Debug, Clone)]
 pub enum Kind {
     /// Windows, Inno Setup: the new installer runs in the same mode (per user or for all), with only
-    /// its progress window (`/SILENT`): no questions, but on a slow PC it shows that something happens.
+    /// its progress window (`/SILENT`), which on a slow PC shows that something happens; it asks only
+    /// for an EyeCanSee opened meanwhile to be closed, or when something goes wrong.
     Installer { all_users: bool },
     /// Windows zip: the files of the new zip replace the ones next to the exe.
     Zip,
@@ -676,12 +677,14 @@ fn hash_is(file: &Path, sha: &str) -> String {
 
 /// The PowerShell script that runs the installer `setup` once the process `pid` has exited, then
 /// removes it and starts `exe`. The installer runs only if its SHA-256 is still `sha` (audit 6/12
-/// S.8b): otherwise it is only removed, and the version already installed starts again.
+/// S.8b): otherwise it is only removed, and the version already installed starts again. Its messages
+/// are not suppressed: with another EyeCanSee opened meanwhile (`App::install_update` stops before
+/// if one is open already) it asks to close it, and an error is told.
 fn installer_script(pid: u32, setup: &Path, sha: &str, all_users: bool, exe: &Path) -> String {
     let mode = if all_users { "/ALLUSERS" } else { "/CURRENTUSER" };
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         if {same} {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','{mode}' }}; \
+         if {same} {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/NORESTART','{mode}' }}; \
          Remove-Item -LiteralPath {setup}; Start-Process -FilePath {exe}",
         same = hash_is(setup, sha),
         setup = quote(setup),
@@ -1022,6 +1025,16 @@ pub(crate) mod tests {
         let z = zip_script(7, zip, "ab12", &zip.with_extension("unpacked"), Path::new(r"C:\Apps\EyeCanSee"), exe);
         let check = z.find(&format!("try {{ if (-not ((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq 'ab12')) {{ throw", quote(zip)));
         assert!(check.is_some_and(|c| c < z.find("Expand-Archive").unwrap()), "{z}");
+    }
+
+    /// An EyeCanSee opened after the click on the red button (a photo opened from Explorer while
+    /// the update waits) is still there when the installer starts: the installer's request to
+    /// close it is shown (`PrepareToInstall` in `tools/eyecansee.iss`). Suppressed, nothing was
+    /// installed and the version of before started again without a word.
+    #[test]
+    fn the_installer_of_an_update_shows_its_messages() {
+        let s = installer_script(7, Path::new(r"C:\Temp\setup.exe"), "ab12", false, Path::new(r"C:\Apps\EyeCanSee\eyecansee.exe"));
+        assert!(s.contains("-ArgumentList '/SILENT','/NORESTART','/CURRENTUSER' }"), "{s}");
     }
 
     /// Audit 6/12 S.8b with `sh` itself: the new AppImage takes the place of the old one and starts

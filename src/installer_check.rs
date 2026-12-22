@@ -129,8 +129,7 @@ fn rec_the_pdf_engine_box_goes_with_the_program() {
 
 /// Uninstalled with the program open, eyecansee.exe stayed, with exit code 0 (winvm, 21/12): the
 /// uninstaller asks first to close it, with Inno Setup's own check and words, before it removes
-/// anything. In the uninstaller only: `AppMutex` stops the installer too, and the updates from
-/// inside the program go on as before.
+/// anything. In the uninstaller only: `AppMutex` stops the installer too, which asks on its own.
 #[test]
 fn the_uninstaller_asks_to_close_the_program() {
     let name = include_str!("update/running.rs").split("const NAME: &str = \"").nth(1).and_then(|s| s.split('"').next()).expect("no NAME in running.rs");
@@ -139,5 +138,33 @@ fn the_uninstaller_asks_to_close_the_program() {
     assert!(ask.contains("SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then\n      Abort;"), "{ask}");
     let step = code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);");
     assert!(step.contains("if CurUninstallStep = usAppMutexCheck then\n    CloseFirst\n  else if CurUninstallStep = usUninstall then"), "{step}");
-    assert!(!section("Setup").iter().any(|l| l.starts_with("AppMutex")), "the installer would stop too");
+    assert!(!section("Setup").iter().any(|l| l.starts_with("AppMutex")), "the installer asks on its own");
+}
+
+/// Installed over an open EyeCanSee nothing was installed, Inno Setup's `CloseApplications` having
+/// failed to close it (winvm, 21/12): the installer asks first to close it, with Inno Setup's own
+/// words, before it touches anything. It looks at eyecansee.exe in use, not at the mutex, which
+/// 0.79.0 and before do not make; only a sharing violation counts, not a file without rights. An
+/// update starts it as EyeCanSee closes: silent, it waits a moment before giving up. Suppressed or
+/// cancelled, it stops with exit code 7. Never closed by force: a job or a drawing would be lost.
+#[test]
+fn the_installer_asks_to_close_the_program() {
+    let ask = code_of("function PrepareToInstall(var NeedsRestart: Boolean): String;");
+    let order = [
+        "Result := '';",
+        r"Exe := ExpandConstant('{app}\eyecansee.exe');",
+        "if WizardSilent then\n    Tenths := 50;",
+        "while (Result = '') and StillInUse(Exe, Tenths) do",
+        "SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then\n      Result := SetupMessage(msgSetupAborted);",
+    ];
+    let mut rest = ask;
+    for part in order {
+        let at = rest.find(part).unwrap_or_else(|| panic!("{part} not where it belongs\n{ask}"));
+        rest = &rest[at + part.len()..];
+    }
+    let used = code_of("function InUse(FileName: String): Boolean;");
+    assert!(used.contains("Result := DLLGetLastError = 32") && used.contains("CloseOpened(Handle);"), "{used}");
+    let still = code_of("function StillInUse(FileName: String; Tenths: Integer): Boolean;");
+    assert!(still.contains("while Result and (Tenths > 0) do") && still.contains("Sleep(100);"), "{still}");
+    assert!(!section("Setup").iter().any(|l| l.starts_with("ForceCloseApplications") || l.starts_with("CloseApplications=force")), "closed by force");
 }
