@@ -26,6 +26,7 @@ body:
     attributes:
       label: How did you install EyeCanSee?
       options:
+        - Choose one
         - "Linux: AppImage"
         - "Linux: Flatpak"
         - "Linux: Fedora package (COPR)"
@@ -51,6 +52,7 @@ body:
       label: X11 or Wayland (Linux only)
       description: "To find out, in a terminal: `echo $XDG_SESSION_TYPE`"
       options:
+        - Choose one
         - X11
         - Wayland
         - Not sure
