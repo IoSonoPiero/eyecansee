@@ -336,6 +336,7 @@ mod test_wait;
 mod read_live;
 #[cfg(all(test, unix))]
 mod still_reads;
+mod stick;
 mod thumbcache;
 mod ticked;
 mod tips;

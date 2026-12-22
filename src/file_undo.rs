@@ -459,6 +459,7 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
     let mut src = std::fs::File::open(from)?;
     let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
     made.push(to.to_path_buf());
+    let mut steps = crate::stick::Steps::new(to.to_path_buf());
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if u.cancel.load(Ordering::Relaxed) {
@@ -469,6 +470,7 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
             break;
         }
         dst.write_all(&buf[..n])?;
+        steps.wrote(&dst, n)?;
         u.bytes.fetch_add(n as u64, Ordering::Relaxed);
     }
     dst.sync_all()?;
@@ -753,6 +755,24 @@ mod tests {
         u.cancel.store(true, Ordering::Relaxed);
         assert!(!copy_all(&dir.join("b/sub2"), &dir.join("a/sub3"), &u, &mut Vec::new()).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// USBW: a big file put back on a USB stick reaches it in steps (`stick::Steps`), as a paste
+    /// there; on another disk only at its end. 20 MB, made up; the stick is a folder called so.
+    #[test]
+    fn put_back_on_a_stick_in_steps() {
+        let dir = folder("back-stick");
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        crate::stick::pretend::plug(&dir.join("stick"));
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        let waits = |to: &str| {
+            std::fs::write(dir.join("moved.mp4"), vec![5u8; 20 << 20]).unwrap();
+            assert_eq!(back_with(&dir.join(to), &dir.join("moved.mp4"), &Undoing::default(), other), Ok(()));
+            crate::stick::pretend::waits(&dir).len()
+        };
+        let (stick, elsewhere) = (waits("stick/a.mp4"), waits("a.mp4"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((stick, elsewhere), (2, 0));
     }
 
     /// `back` where a rename cannot go (another disk): copied, then the item moved goes; an error

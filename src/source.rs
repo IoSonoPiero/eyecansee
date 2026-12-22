@@ -197,9 +197,17 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
     let r = async {
         let mut writer = op.writer(path).await.map_err(dal_error)?;
         crate::save_stop::opened();
+        let mut steps = crate::stick::Steps::new(local_path(op, path));
         while let Some(chunk) = chunks.recv().await {
             let written = match chunk {
-                Ok(c) => writer.write(c).await.map_err(dal_error),
+                Ok(c) => {
+                    let n = c.len();
+                    match writer.write(c).await {
+                        // Worded as OpenDAL's own errors (`fault::recognise`).
+                        Ok(()) => steps.wrote_by_path(n).await.map_err(|e| ("error-detail", format!("write, context: {{ path: {path} }} => {e}"))),
+                        Err(e) => Err(dal_error(e)),
+                    }
+                }
                 Err(e) => Err(("error-detail", e.to_string())),
             };
             if let Err(e) = written {
