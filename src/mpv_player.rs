@@ -714,6 +714,8 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
     }
     shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
     open_tracks(mpv, shared, seek, choice);
+    // The window is told what the file has: with sound only no frame wakes it.
+    repaint();
     loop {
         let (size, grab) = {
             let mut st = shared.state.lock().unwrap();

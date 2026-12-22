@@ -70,6 +70,8 @@ Su un video che non si può riprodurre (il motore video non ancora scaricato, un
 
 I file audio (per esempio MP3, M4A, FLAC, Opus) compaiono nella griglia con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota se non hanno copertina. Il visore li riproduce con la stessa barra e lo stesso volume; la copertina si vede come immagine.
 
+Un video senza immagini, con solo l'audio (per esempio un MP4 di un registratore), si ascolta allo stesso modo: al posto dell'immagine il visore mostra una nota e scrive **Questo file contiene solo audio.** Non c'è niente da ruotare, quindi le rotazioni lì sono spente.
+
 ## Il motore video
 
 I video li riproduce mpv. Quando EyeCanSee ha bisogno di una copia sua (di solito su Windows; su Linux quando il sistema non ce l'ha, ne ha una troppo vecchia o una che non sa riprodurre H.264 e HEVC, i formati in cui registrano i telefoni), il visore propone di scaricarla la prima volta che apri un video, e in alto a destra nella barra dei menu compare il pulsante rosso **Scarica il motore video** appena la cartella aperta contiene un video o un file audio. Si scarica una volta sola. Vedi [Componenti aggiuntivi](components.md).
