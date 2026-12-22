@@ -107,6 +107,16 @@ pub(crate) fn whole(bytes: &[u8]) -> Result<usize, Error> {
     if pages.cut { Err(Error::Cut) } else { Ok(pages.list.len()) }
 }
 
+/// The whole numbers of the tag `tag` of the page `page`; none without it, or without the page.
+pub(crate) fn numbers(bytes: &[u8], page: usize, tag: u16) -> Vec<u64> {
+    let read = || {
+        let source = Source { file: bytes, kind: Kind::of(bytes)?, pages: super::pages(&mut Cursor::new(bytes)).ok()? };
+        let (entries, ..) = source.directory(source.pages.list.get(page)?.at).ok()?;
+        Some(source.of(&entries, tag))
+    };
+    read().unwrap_or_default()
+}
+
 /// A file the pages come from.
 struct Source<'a> {
     file: &'a [u8],
@@ -146,7 +156,8 @@ fn write_like(pieces: &[Piece], like: &[u8]) -> Result<Vec<u8>, Error> {
 const CLASSIC: usize = 0xF000_0000;
 
 pub(super) const COMPRESSION: u16 = 259;
-const BITS_PER_SAMPLE: u16 = 258;
+pub(crate) const BITS_PER_SAMPLE: u16 = 258;
+pub(crate) const PHOTOMETRIC: u16 = 262;
 const SAMPLE_FORMAT: u16 = 339;
 const STRIP_OFFSETS: u16 = 273;
 const STRIP_COUNTS: u16 = 279;

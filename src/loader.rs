@@ -646,7 +646,7 @@ mod tests {
     /// Saving as the grid does: read, turned (`SKIPPED` if not possible), written over itself.
     fn save(rt: &tokio::runtime::Runtime, op: &Store, path: &str, turn: Turn, how: Deletion) -> Result<(), source::Error> {
         rt.block_on(async {
-            let (data, _) = turned(op, path, turn, false).await?;
+            let (data, _) = turned(op, path, (turn, None), false).await?;
             replace(op, path, data, how).await
         })
     }
@@ -795,7 +795,7 @@ mod tests {
         let (dir, op) = live_dir(dir, "save-excluded");
         fixtures(&dir);
         let rt = tokio::runtime::Runtime::new().unwrap();
-        for name in ["animated.webp", "animated.png", "pages.tif", "motion.jpg"] {
+        for name in ["animated.webp", "animated.png", "motion.jpg"] {
             let before = std::fs::read(dir.join(name)).unwrap();
             let r = save(&rt, &op, name, Turn::default().then(Op::Cw), Deletion::Permanent);
             assert_eq!(r.map_err(|e| e.0), Err(SKIPPED), "{name}");

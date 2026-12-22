@@ -433,8 +433,8 @@ impl App {
         // Its picture, or the one held for it after a save until it is read (`held`).
         let held = self.held_now(current);
         let shown = match (self.full.get(&current), held) {
-            (Some(Ok(tex)), _) => Some((tex.clone(), None)),
-            (None, Some((tex, turn, keep_zoom))) => Some((tex, Some((turn, keep_zoom)))),
+            (_, Some((tex, turn, keep_zoom))) => Some((tex, Some((turn, keep_zoom)))),
+            (Some(Ok(tex)), None) => Some((tex.clone(), None)),
             _ => None,
         };
         if let Some((tex, held)) = shown {

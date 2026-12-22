@@ -2070,8 +2070,15 @@ edit-patch-front = Porta in primo piano
 edit-patch-back = Porta dietro
 edit-select-hint = Seleziona un oggetto per cambiarlo, o scegli uno strumento.
 edit-text-hint = Fai clic sull'immagine dove va il testo, poi scrivilo qui.
-edit-animated = **{ $name }** non si può modificare: è animata o ha più pagine, e si salverebbe solo la prima immagine.
-edit-animated-off = Questa immagine è animata o ha più pagine: si salverebbe solo la prima immagine.
+edit-animated = **{ $name }** non si può modificare: è animata, e si salverebbe solo la prima immagine.
+edit-animated-off = Questa immagine è animata: si salverebbe solo la prima immagine.
+# The editor on a page of a TIFF of several: in the status bar, then in the questions of its saves.
+edit-page = Pagina { $page } di { $total }
+edit-copy-pages = La copia ha tutte le { $total } pagine: solo la pagina **{ $page }** è modificata, le altre restano come sono.
+edit-page-1-bit = La pagina è in **bianco e nero a 1 bit** per pixel (come un fax): una volta modificata viene salvata in scala di grigi o a colori, e occupa più spazio.
+edit-page-cmyk = La pagina è in **CMYK**, i colori della stampa: una volta modificata viene salvata in RGB.
+# Under the choice of the metadata, when not all of it.
+edit-pages-keep = Le altre pagine tengono tutti i loro metadati.
 edit-overwrite = Sovrascrivi l'originale…
 edit-overwrite-short = Sovrascrivi…
 edit-overwrite-hint = Scrive l'immagine modificata sopra l'originale, dopo aver chiesto; l'originale va nel cestino, anche quando nelle Opzioni è scelta l'eliminazione definitiva.
@@ -2294,8 +2301,8 @@ save-lossy = Questa immagine viene **compressa di nuovo** e può perdere un po' 
     Un JPEG viene ruotato senza perdita solo quando i lati sono multipli di 16 pixel; i WebP con perdita, gli AVIF e i GIF vengono sempre compressi di nuovo.
 save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
     È un'immagine animata: salvandoci sopra resterebbe solo il primo fotogramma.
-save-pages = Le modifiche non si possono salvare sopra **{ $detail }**.
-    Ha più pagine: salvandoci sopra resterebbe solo la prima.
+# Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
+save-one-page = Cambia solo la pagina **{ $page }** di { $total }: le altre restano come sono.
 save-extra = Le modifiche non si possono salvare sopra **{ $detail }**.
     Contiene anche il video di una foto in movimento o una mappa di profondità, che andrebbero persi.
 save-temp-copy = Qui non si può **salvare sopra l'originale**: questa è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo.
@@ -2308,15 +2315,17 @@ save-no-rename = Qui non si può **salvare sopra l'originale**.
 save-video-no-rotation = { $detail }: così si ruotano solo i video MP4, MOV, MKV e WebM. Per ruotarlo usa Converti…
 batch-turn-videos = I **video** non perdono qualità: cambia solo l'indicazione di come mostrarli, in pochi secondi.
 off-video-flip = Un video qui si può solo ruotare: per rifletterlo usa Converti…
-batch-animated = Le immagini **animate** o **con più pagine**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltate: salvandoci sopra quelle parti andrebbero perse.
+batch-animated = Le immagini **animate**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltate: salvandoci sopra quelle parti andrebbero perse.
     Le foto Ultra HDR vengono ruotate insieme alla loro mappa HDR, e al loro video se sono anche foto in movimento.
+# Turning or flipping from the grid, with TIFFs among the images.
+batch-pages = In un TIFF con più pagine cambiano **tutte le pagine**.
 batch-skipped-heading = { $n ->
     [one] 1 immagine saltata:
    *[other] { $n } immagini saltate:
 }
 batch-skipped-why = { $n ->
-    [one] È animata, ha più pagine, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
-   *[other] Sono animate, hanno più pagine, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
+    [one] È animata, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
+   *[other] Sono animate, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
 }
 batch-skipped-format = Salva non riscrive i file in questo formato (HEIC, RAW…).
 # $op is the id of the menu item of the change (tf-…).

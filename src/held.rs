@@ -44,6 +44,8 @@ impl App {
         let here = self.files().get(current).is_some_and(|f| f.path == h.path);
         match self.full.get(&current) {
             None if here => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
+            // A page after the first of a TIFF saved: the file's own picture is its first page.
+            Some(Ok(_)) if here && self.turn.is_none() && self.page_awaited(&h.path) => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
             // The very picture held (a Save not written yet): drawn as usual.
             Some(Ok(t)) if here && t.id() == h.tex.id() => return None,
             // The file not written yet (the editor's), or written beside and not listed yet: kept

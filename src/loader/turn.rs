@@ -20,18 +20,19 @@ impl Loader {
     }
 
     /// "Save" from the viewer, first half: the image turned in memory. The confirmation shows
-    /// whether it lost quality, then `replace_with` writes exactly that.
-    pub fn prepare(&self, path: String, turn: crate::transform::Turn, anyway: bool) {
+    /// whether it lost quality, then `replace_with` writes exactly that. Of a TIFF of several pages
+    /// only `page` (from 0), the one shown.
+    pub fn prepare(&self, path: String, turn: crate::transform::Turn, page: usize, anyway: bool) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
             let r = match crate::inside::is_video(&op, &path).await {
                 Ok(true) => Ok((Vec::new(), false)),
-                Ok(false) => turned(&op, &path, turn, anyway).await,
+                Ok(false) => turned(&op, &path, (turn, Some(page)), anyway).await,
                 Err(e) => Err(e),
             };
             let r = r.map(|(data, lossy)| (Arc::new(data), lossy));
-            let _ = tx.send(Msg::Prepared(path, turn, r));
+            let _ = tx.send(Msg::Prepared(path, (turn, page), r));
             ctx.request_repaint();
         });
     }
@@ -66,7 +67,8 @@ impl Loader {
     }
 
     /// "Save" on images of the grid: each turned in its own format and written over itself, one
-    /// after the other; those that cannot be (`SKIPPED`) are left as they are.
+    /// after the other; those that cannot be (`SKIPPED`) are left as they are. A TIFF of several
+    /// pages with all of them turned.
     pub fn replace(&self, paths: Vec<String>, turn: crate::transform::Turn, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         self.rt.spawn(async move {
@@ -74,7 +76,7 @@ impl Loader {
                 // A video: only its rotation changes, the streams copied, never read here whole (#125).
                 let r = match crate::inside::is_video(&op, &path).await {
                     Ok(true) => crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None)),
-                    Ok(false) => match turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
+                    Ok(false) => match turned(&op, &path, (turn, None), crate::view_memory::anyway(&base, &path, false)).await {
                         Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
                         Err(e) => Err((e, None)),
                     },

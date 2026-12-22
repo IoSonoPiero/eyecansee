@@ -11,17 +11,19 @@ use crate::actions::Act;
 use crate::{App, encode, loader, source, transform};
 
 impl App {
-    pub(super) fn on_prepared(&mut self, path: String, turn: transform::Turn, r: Result<(Arc<Vec<u8>>, bool), source::Error>) {
+    pub(super) fn on_prepared(&mut self, path: String, (turn, page): (transform::Turn, usize), r: Result<(Arc<Vec<u8>>, bool), source::Error>) {
         self.saving.remove(&path);
         self.preparing = None;
+        // Only for the image still open, on the same page with the same turn: the confirmation is
+        // about it.
+        let same = self.viewed(&path) && turn == self.turn && page == self.page_on_screen(&path);
         match r {
-            // Only for the image still open with the same turn: the confirmation is about it.
-            Ok((data, lossy)) if self.viewed(&path) && turn == self.turn => {
+            Ok((data, lossy)) if same => {
                 self.save_ready = Some((path, turn, data, lossy));
             }
             Ok(_) => {}
             // Too large for the memory once decoded: asked (`view_memory::save_big_window`).
-            Err((crate::replace::TOO_LARGE, need)) if self.viewed(&path) && turn == self.turn => self.save_big = need.parse().ok().map(|need| (path, turn, need)),
+            Err((crate::replace::TOO_LARGE, need)) if same => self.save_big = need.parse().ok().map(|need| (path, turn, need)),
             Err((crate::replace::TOO_LARGE, _)) => self.after_save = None,
             Err(e) => {
                 // Not under the name of a video, whose Save as… saves its frame (#16).
@@ -41,7 +43,6 @@ impl App {
                 // Say exactly what would be lost, from what the file is, not from its name (#440).
                 let (name, real) = detail.split_once('\u{1}').unwrap_or((&detail, &detail));
                 let id = match encode::Format::of_file(real) {
-                    Some(encode::Format::Tiff) => "save-pages",
                     Some(encode::Format::Jpeg) => "save-extra",
                     Some(_) => "save-animated",
                     None => "save-format",

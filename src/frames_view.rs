@@ -12,6 +12,11 @@ use crate::App;
 use crate::frames::Sequence;
 use crate::icons::Line;
 
+/// The page shown and the saves of a turn or of the editor.
+mod saved;
+#[cfg(test)]
+pub(crate) use saved::tests as saved_tests;
+
 #[derive(Default)]
 pub(crate) struct State {
     /// The frames or pages of the images read for the viewer (and around it), by path.
@@ -21,6 +26,8 @@ pub(crate) struct State {
     /// How many pages the TIFFs read have, by place and path (`Msg::Paged`): from the grid too,
     /// whose picture chosen is looked into.
     pages: HashMap<String, usize>,
+    /// The page to open a file on, once: the one the editor saved in it (`App::show_page_of`).
+    open_on: Option<(String, usize)>,
 }
 
 impl State {
@@ -67,7 +74,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         let shown = match &mut self.frames.shown {
             Some(s) if s.path == path => s,
-            slot => slot.insert(Shown { path, at: 0, playing: true, next: now + delay(&seq, 0), drawn: None, again: false }),
+            slot => slot.insert(Shown { at: saved::open_on(&mut self.frames.open_on, &path, seq.len()), path, playing: true, next: now + delay(&seq, 0), drawn: None, again: false }),
         };
         if std::mem::take(&mut shown.again) {
             shown.at = shown.at.min(seq.len().saturating_sub(1));
@@ -141,6 +148,7 @@ impl App {
         shown.at = n.min(seq.len().saturating_sub(1));
         // Another page may have another size: fitted again.
         self.zoom = None;
+        self.page_left_while_saved(ctx, &path);
         ctx.request_repaint();
     }
 
