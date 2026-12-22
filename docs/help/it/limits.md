@@ -9,7 +9,6 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - Un'immagine che chiede più di metà della memoria del computer non ha la miniatura. Il visore, Salva come e l'editor la aprono solo con **Apri comunque**, una scelta che vale finché EyeCanSee resta aperto (vedi [Guardare le immagini](viewer.md)). Converti e Ridimensiona la lasciano fuori e lo dicono nel riepilogo. Il salvataggio di una rotazione sopra l'originale (**Salva**, vedi [Ruotare e riflettere](rotate.md)) chiede lo stesso, o la lascia fuori se parte dalla griglia; un JPEG ruotato senza perdere qualità non viene decodificato, quindi per un JPEG così la domanda non compare mai.
 - Le immagini HDR (EXR, HDR, PFM) vengono mostrate senza tone mapping e possono sembrare sovraesposte.
 - Le sequenze AVIF mostrano nel visore solo il primo fotogramma (GIF, PNG e WebP animati vengono riprodotti).
-- Un TIFF con più di 1000 pagine, o più grande di 256 MB una volta decodificato, mostra solo la prima pagina (vedi [Guardare le immagini](viewer.md)).
 - Di un file Photoshop il visore mostra solo l'immagine unita, non i livelli.
 - Le foto Ultra HDR vengono mostrate come foto normali, anche su uno schermo che supporta l'HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
 - EyeCanSee non sa salvare file JPEG XL, e salva in HEIC solo tramite FFmpeg (quello del sistema o quello che scarica una volta sola): vedi [Formati supportati](formats.md).

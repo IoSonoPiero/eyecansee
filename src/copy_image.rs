@@ -30,7 +30,7 @@ pub(crate) struct Facts {
     pub player: bool,
     /// The video has no picture, only sound (`App::video_without_picture`).
     pub sound_only: bool,
-    /// An animation or a TIFF with pages shows a frame or page of its own (`frame_shown`).
+    /// An animation shows a frame of its own (`frame_shown`).
     pub frame_shown: bool,
     /// A copy is being prepared.
     pub busy: bool,
@@ -41,10 +41,11 @@ pub(crate) struct Facts {
 pub(crate) enum Plan {
     /// The frame of the video, paused, as Save frame as… takes it (already turned).
     Frame,
-    /// The frame or page shown of an animation or a TIFF with pages.
+    /// The frame shown of an animation.
     Shown,
     /// The picture Save as… reads: a 3D model or a CAD layout as shown, any other file decoded
-    /// whole (a 360° panorama flat, a motion photo's photo, a RAW developed).
+    /// whole (of a TIFF the page shown, a 360° panorama flat, a motion photo's photo, a RAW
+    /// developed).
     Asked,
     /// Nothing: why, a Fluent id.
     Off(&'static str),

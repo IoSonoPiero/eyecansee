@@ -352,7 +352,6 @@ impl Loader {
     /// (`view_memory::opens`): the viewer shows a card with Open anyway. `listed`: from the listing.
     pub fn load_full(&self, generation: u64, index: usize, path: String, listed: Option<File>, wanted: crate::view_memory::Wanted) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::opens(&self.base, &path, wanted));
-        #[cfg(feature = "pdf")]
         let base = self.base.clone();
         let current = self.generation.clone();
         let permits = self.full.clone();
@@ -387,12 +386,15 @@ impl Loader {
                             }
                             if !crate::model::is_model(&path) {
                                 let _ = tx.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
-                                if let Some(pages) = crate::tiff_file::count(&bytes, &path) {
+                                let pages = crate::tiff_file::count(&bytes, &path);
+                                if let Some(pages) = pages {
                                     let _ = tx.send(Msg::Paged(path.clone(), pages));
                                 }
                                 if crate::edit::save::animated(&bytes, &path) {
                                     let _ = tx.send(Msg::Animated(path.clone()));
-                                    frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());
+                                    if pages.is_none() {
+                                        frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());
+                                    }
                                 }
                                 if let Some(start) = crate::motion::video_start(&bytes) {
                                     let _ = tx.send(Msg::Motion(path.clone(), Arc::new(bytes[start..].to_vec())));
@@ -400,7 +402,7 @@ impl Loader {
                                 // Also when it is none: a file written again without its tags (a panorama
                                 // saved upside down) loses the one read before (audit 27/11 V.3).
                                 let _ = tx.send(Msg::Pano(path.clone(), crate::pano::detect(&bytes)));
-                                return decode::decode(&bytes, &path);
+                                return paged(&base, &path, bytes, (wanted, anyway), &tx);
                             }
                             let mesh = Arc::new(crate::occt::from_file(local, || crate::model::parse_with(&bytes, &path, &sibling))?);
                             // Shown only until the viewer's graphics card takes over (and in the slideshow):
@@ -437,8 +439,23 @@ fn viewer_drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, want
     Ok(Arc::new(crate::view_memory::charged(d, path, wanted, held)?))
 }
 
-/// The frames or pages of an animated or multi-page image, read apart: the first picture is
-/// shown meanwhile.
+/// The picture of the file `path` of the source `base`; of a TIFF with several pages the first,
+/// the others sent to the viewer to be read as they are shown, unless it is a neighbour
+/// (`wanted`) whose file is large: read again once it is shown (`App::pages_missing`).
+fn paged(base: &str, path: &str, bytes: Vec<u8>, (wanted, anyway): (crate::view_memory::Wanted, bool), tx: &Sender<Msg>) -> Result<egui::ColorImage, String> {
+    let pages = match crate::frames::Pages::new(base, path, bytes) {
+        Ok(pages) => pages,
+        Err(bytes) => return decode::decode(&bytes, path),
+    };
+    let image = pages.decode(0, anyway);
+    // Before `Msg::Loaded`: a first page that cannot be read is the page's error, not the file's.
+    if wanted != crate::view_memory::Wanted::Ahead || pages.file_size() as u64 <= crate::view_memory::ONCE {
+        let _ = tx.send(Msg::Frames(path.to_string(), Arc::new(crate::frames::Sequence::Pages(Box::new(pages)))));
+    }
+    image
+}
+
+/// The frames of an animated image, read apart: the first is shown meanwhile.
 fn frames(bytes: Vec<u8>, path: String, tx: Sender<Msg>, ctx: Context) {
     tokio::task::spawn_blocking(move || {
         if let Some(seq) = crate::frames::read(&bytes, &path) {

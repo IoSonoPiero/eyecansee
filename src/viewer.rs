@@ -347,6 +347,9 @@ impl App {
     pub(crate) fn prefetch_full(&mut self, current: usize) {
         let set = self.viewer_set();
         let Some(at) = set.find(current) else { return };
+        let open = self.files().get(current).map(|f| f.path.clone()).unwrap_or_default();
+        // Read again with its pages, its picture staying meanwhile.
+        let pages_missing = self.full.contains_key(&current) && self.pages_missing(&open);
         let (Some(loader), Some(Ok(listing))) = (&self.loader, self.listings.get(&self.dir)) else { return };
         let n = set.len();
         let near = |r: usize| (0..=r).flat_map(move |d| [at + d, at + n * r - d]).map(|p| set.get(p % n)).collect::<Vec<_>>();
@@ -367,6 +370,7 @@ impl App {
             // and kept the other, so Measure never came on it again (#348).
             let path = &listing.files[i].path;
             let lost = crate::cad::is_cad(path) && matches!(self.full.get(&i), Some(Ok(_))) && !self.model.cad.drawings.contains_key(path) && !self.comparing(path);
+            let lost = lost || (i == current && pages_missing);
             // A drawing not prepared in advance, its pictures over the memory of the drawings
             // held (M15.1B): asked for again only when shown.
             let later = i != current && self.model.cad.not_ahead.contains(path);
@@ -381,11 +385,12 @@ impl App {
         self.model.meshes.retain(|p, _| paths.contains(&p));
         self.model.cad.drawings.retain(|p, _| paths.contains(&p));
         self.model.cad.keep_only(&paths);
-        self.frames.read.retain(|p, _| paths.contains(&p));
         #[cfg(feature = "pdf")]
         self.pdf.keep_only(&paths);
         self.motion.read.retain(|p, _| paths.contains(&p));
         self.pano.read.retain(|p, _| paths.contains(&p));
+        let near: Vec<String> = paths.into_iter().cloned().collect();
+        self.keep_pages(&near, &open);
         self.drawings_within(current, &keep);
     }
 
@@ -432,9 +437,13 @@ impl App {
         self.frames_tick(ui.ctx(), current);
         // Its picture, or the one held for it after a save until it is read (`held`).
         let held = self.held_now(current);
+        let page = self.page_now(current);
+        if held.is_none() && page != crate::frames_view::PageNow::Drawn {
+            return self.page_card(ui, current, &page);
+        }
         let shown = match (self.full.get(&current), held) {
-            (Some(Ok(tex)), _) => Some((tex.clone(), None)),
-            (None, Some((tex, turn, keep_zoom))) => Some((tex, Some((turn, keep_zoom)))),
+            (_, Some((tex, turn, keep_zoom))) => Some((tex, Some((turn, keep_zoom)))),
+            (Some(Ok(tex)), None) => Some((tex.clone(), None)),
             _ => None,
         };
         if let Some((tex, held)) = shown {
@@ -495,7 +504,10 @@ impl App {
             Some(Err(e)) if e == crate::decode::MAGICK_MISSING && crate::magick_addon::offered().is_some() => self.magick_card(ui),
             // Not opened by its own reader, without the additional formats: its true error, and
             // their download under it as a last try.
-            Some(Err(e)) if self.files().get(current).is_some_and(|f| crate::magick_addon::may_help(&f.path, e)) => self.magick_try(ui),
+            Some(Err(e)) if self.files().get(current).is_some_and(|f| crate::magick_addon::may_help(&f.path, e)) => {
+                let error = self.viewer_error().unwrap_or_default();
+                self.magick_try(ui, &error);
+            }
             // Too large for the memory: a card with Open anyway (`view_memory`).
             Some(Err(e)) if let Some(need) = crate::view_memory::need_of(e) => self.big_picture_card(ui, current, need),
             // The message is in the bar (`viewer_error`): here only its start, grey, on one line.

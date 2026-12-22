@@ -2939,7 +2939,11 @@ frames-page-prev = Pagina precedente (Pag↑)
 frames-page-next = Pagina successiva (Pag↓)
 status-page-mm = { $w } × { $h } mm
 frames-too-large = Troppo grande da riprodurre qui: si vede solo il primo fotogramma
-frames-pages-too-large = Troppo grande da sfogliare qui: si vede solo la prima pagina
+frames-pages-cut = Il file è danneggiato: forse mancano delle pagine
+# In place of a page of a TIFF that cannot be read, {$n} its number.
+frames-page-broken =
+    La pagina { $n } non si può leggere: è danneggiata o scritta in un modo che EyeCanSee non conosce.
+    Le altre pagine si aprono con le frecce qui sotto.
 motion-play = Riproduci il movimento (Spazio)
 
 ## Suggerimenti all'avvio (issue #113)

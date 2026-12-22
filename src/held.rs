@@ -42,7 +42,9 @@ impl App {
     pub(crate) fn held_now(&mut self, current: usize) -> Option<(Picture, Turn, bool)> {
         let h = self.held.as_ref()?;
         let here = self.files().get(current).is_some_and(|f| f.path == h.path);
-        match self.full.get(&current) {
+        // Of a TIFF its first page is read before the one shown (#439).
+        let waits = self.page_now(current) == crate::frames_view::PageNow::Waiting;
+        match self.full.get(&current).filter(|_| !waits) {
             None if here => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
             // The very picture held (a Save not written yet): drawn as usual.
             Some(Ok(t)) if here && t.id() == h.tex.id() => return None,

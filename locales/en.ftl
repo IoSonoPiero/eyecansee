@@ -2926,7 +2926,11 @@ frames-page-prev = Previous page (Page Up)
 frames-page-next = Next page (Page Down)
 status-page-mm = { $w } × { $h } mm
 frames-too-large = Too large to play here: only the first frame is shown
-frames-pages-too-large = Too large to turn the pages here: only the first page is shown
+frames-pages-cut = The file is damaged: some pages may be missing
+# In place of a page of a TIFF that cannot be read, {$n} its number.
+frames-page-broken =
+    Page { $n } cannot be read: it is damaged or written in a way EyeCanSee does not know.
+    The other pages can be opened with the arrows below.
 motion-play = Play motion (Space)
 
 ## Tips at startup (issue #113)

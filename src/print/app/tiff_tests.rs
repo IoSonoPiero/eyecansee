@@ -244,13 +244,13 @@ fn print_small_copies_masks_and_raw_photos_make_no_pages() {
     assert_eq!(f.print(&job, grey)[..4], [10, 10, 160, 60].map(Some));
 }
 
-/// A scan too long for the viewer, which keeps its pages in memory (`frames::MAX_BYTES`), prints
-/// whole: one page at a time.
+/// A scan larger, once decoded, than what the viewer holds of it at once (`frames::MAX_BYTES`)
+/// prints whole: one page at a time.
 #[test]
-fn print_a_tiff_too_large_for_the_viewer() {
+fn print_a_tiff_larger_than_the_viewer_holds() {
     let big = Page { size: (2480, 3508), dpi: 300, ..page(10) };
     let bytes = tiff(&[10, 40, 70, 100, 130, 160, 190, 220].map(|grey| Page { grey, ..big }));
-    assert!(matches!(crate::frames::read(&bytes, "scan.tif"), Some(crate::frames::Sequence::PagesTooLarge)));
+    const { assert!(8 * 2480 * 3508 * 4 > crate::frames::MAX_BYTES) };
     let f = Folder::new("large", &[("scan.tif", bytes)]);
     let job = f.counted();
     assert_eq!(job.parts.len(), 8);
@@ -329,6 +329,32 @@ fn print_the_page_shown_with_its_own_density() {
     assert_eq!(shown(&h), (60, (60, 40), 300));
     h.app.turn = h.app.turn.then(crate::transform::Op::Cw);
     assert_eq!(shown(&h), (60, (40, 60), 300), "turned in the viewer");
+}
+
+/// #439: a page far in a long scan, beyond those the viewer had (1000 pages): it prints, not the
+/// first; so it does while the viewer is still reading it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn print_a_page_far_in_a_long_scan() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    if own_folder("print::app::tiff_tests::print_a_page_far_in_a_long_scan") {
+        return;
+    }
+    let dir = folder("print-tiff-far", &[]);
+    let mut pages = vec![page(10); 1200];
+    pages[1100] = Page { dpi: 300, ..page(60) };
+    std::fs::write(dir.join("scan.tif"), tiff(&pages)).unwrap();
+    let mut h = Harness::new(&dir);
+    h.app.activate(0);
+    h.until(|a| a.frame_at(&a.files()[0].path).is_some(), "the pages");
+    let ctx = h.ctx.clone();
+    h.app.go_to_page(&ctx, 1100);
+    let path = h.app.files()[0].path.clone();
+    assert!(h.app.frame_shown(&path).is_none(), "the page read already");
+    let job = h.app.print_job().unwrap().counted();
+    let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
+    let p = sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap();
+    assert_eq!((p.pixels.get_pixel(0, 0)[0], natural_dpi(p.density.as_ref()).round() as u32), (60, 300));
 }
 
 /// The whole way in the app: TIFFs chosen in the grid are counted before the print window, and

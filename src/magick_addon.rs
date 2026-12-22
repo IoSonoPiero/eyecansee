@@ -87,6 +87,12 @@ impl App {
         let tried: Vec<usize> = self.full.iter().filter(|(i, r)| matches!(r, Err(e) if again(i, e) && e != MAGICK_MISSING)).map(|(i, _)| *i).collect();
         self.on_forgotten(failed);
         crate::cad_engine::drop_missing(&mut self.full, MAGICK_MISSING);
+        // The pages of a TIFF that could not be read.
+        for seq in self.frames.read.values() {
+            if let crate::frames::Sequence::Pages(pages) = &**seq {
+                pages.try_again();
+            }
+        }
         for i in tried {
             self.full.remove(&i);
         }
@@ -111,16 +117,15 @@ impl App {
 
     /// In the viewer, on a picture its own reader could not open, without the additional formats
     /// (`may_help`): its true error as always, and under it their download, as a last try.
-    pub(crate) fn magick_try(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn magick_try(&mut self, ui: &mut egui::Ui, error: &str) {
         let Some(c) = offered() else { return };
         let state = self.magick_state(ui.ctx());
-        let error = self.viewer_error().unwrap_or_default();
         let mut download = false;
         ui.scope(|ui| {
             crate::theme::on_dark(ui);
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() / 2.0 - 40.0).max(0.0));
-                ui.add(egui::Label::new(crate::error_bar::short_text(ui, &error).size(18.0)).truncate().selectable(false));
+                ui.add(egui::Label::new(crate::error_bar::short_text(ui, error).size(18.0)).truncate().selectable(false));
                 ui.add_space(14.0);
                 let id = crate::component::button_id(&c, "magick-button", "magick-update-button");
                 download = self.offer_tail(ui, &c, &state, id, false);

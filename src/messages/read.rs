@@ -61,6 +61,7 @@ impl App {
             };
             let tex = image.map(|img| Picture::new(ctx, &name, img, halves));
             self.full.insert(index, tex);
+            self.frames.first_drawn(&name);
         }
     }
 

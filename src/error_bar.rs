@@ -151,6 +151,10 @@ impl App {
         if let Some(video) = self.video_error(path) {
             return video;
         }
+        // Of a TIFF of several pages the page says it, in its own place (`page_card`).
+        if self.frames.has_pages(path) {
+            return None;
+        }
         match self.full.get(&current)? {
             Err(e) if !crate::occt::needs_engine(path) && !magick_card(e) && !pdf_card(e) && crate::view_memory::need_of(e).is_none() => Some(self.i18n.cannot_load(crate::source::shown(path), e)),
             _ => None,

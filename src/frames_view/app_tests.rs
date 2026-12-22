@@ -9,6 +9,7 @@ use tiff::tags::{ResolutionUnit, Tag};
 
 use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::encode::Format;
+use crate::frames_view::PageNow;
 
 const PROFILE: &[u8] = include_bytes!("../../assets/icc/sRGB-v2-micro.icc");
 
@@ -40,7 +41,7 @@ pub(super) fn scan() -> Vec<u8> {
 const FRAMES: [[u8; 4]; 3] = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
 
 /// An animated GIF of `FRAMES`, slow: the frame shown stays a while.
-fn moving() -> Vec<u8> {
+pub(super) fn moving() -> Vec<u8> {
     let mut out = Vec::new();
     {
         let mut e = image::codecs::gif::GifEncoder::new(&mut out);
@@ -50,7 +51,7 @@ fn moving() -> Vec<u8> {
 }
 
 /// The app on the folder `dir` with `bytes` in the file `name`, open in the viewer.
-fn viewed(dir: &str, name: &str, bytes: &[u8]) -> Harness {
+pub(super) fn viewed(dir: &str, name: &str, bytes: &[u8]) -> Harness {
     let dir = folder(dir, &[]);
     std::fs::write(dir.join(name), bytes).unwrap();
     let mut h = Harness::new(&dir);
@@ -61,7 +62,7 @@ fn viewed(dir: &str, name: &str, bytes: &[u8]) -> Harness {
     h
 }
 
-fn shown(h: &Harness) -> Option<usize> {
+pub(super) fn shown(h: &Harness) -> Option<usize> {
     h.app.frames.shown.as_ref().map(|s| s.at)
 }
 
@@ -207,6 +208,7 @@ fn page_shown_stays_when_its_file_is_written_again() {
     assert!(shown(&h) == Some(1) && h.app.turn.is_none());
     // The second page on its side: 20 × 30 becomes 30 × 20.
     let size = |h: &Harness| h.app.frame_shown(&path).map(|i| i.resolution());
+    h.until(|a| a.frame_shown(&path).is_some(), "the page read");
     assert_eq!(size(&h), Some([20, 30]));
     let made = rewrite::turn(&scan(), Turn::default().then(Op::Cw), Some(1)).unwrap();
     std::fs::write(folder("page-again", &[]).join("a.tif"), &made).unwrap();
@@ -214,7 +216,7 @@ fn page_shown_stays_when_its_file_is_written_again() {
     assert_eq!((h.app.page_count(&path), size(&h)), (None, None), "what was read of the old file is still there");
     h.until(|a| a.frame_shown(&path).is_some(), "the pages of the new file");
     assert_eq!((shown(&h), size(&h), h.app.page_count(&path)), (Some(1), Some([30, 20]), Some(3)));
-    h.until(|a| a.frames.shown.as_ref().is_some_and(|s| s.drawn == Some(1)), "the page drawn");
+    h.until(|a| a.page_now(0) == PageNow::Drawn && a.frames.drawn.get(&path) == Some(&1), "the page drawn");
     // One page left: a picture as any other, that the editor opens.
     std::fs::write(folder("page-again", &[]).join("a.tif"), rewrite::one(&made, 0).unwrap()).unwrap();
     h.app.on_replaced(&ctx, path.clone(), Ok(()));

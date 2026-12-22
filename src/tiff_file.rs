@@ -147,8 +147,6 @@ fn directory(file: &mut (impl Read + Seek), kind: Kind, at: u64, len: u64) -> Op
 
 /// Whether the file `bytes` called `name` is a TIFF (not a camera's RAW photo, a TIFF inside with
 /// directories of its own), whatever its name, with two pages or more.
-// For the parts of #439 that come after.
-#[allow(dead_code)]
 pub(crate) fn is_paged(bytes: &[u8], name: &str) -> bool {
     count(bytes, name).is_some_and(|n| n > 1)
 }

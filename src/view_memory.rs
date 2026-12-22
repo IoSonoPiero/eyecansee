@@ -379,6 +379,13 @@ impl App {
         if self.remembered_too_large(index) {
             return self.open_full(index, Wanted::Shown);
         }
+        if self.too_large_card(ui, need) {
+            self.open_full(index, Wanted::Anyway);
+        }
+    }
+
+    /// The card of `big_picture_card`, also of a page of a TIFF: whether Open anyway was chosen.
+    pub(crate) fn too_large_card(&self, ui: &mut egui::Ui, need: u64) -> bool {
         let light = egui::Color32::from_gray(230);
         let text = self.i18n.t_args("view-too-large-ask", &[("need", &gigabytes(&self.i18n, need)), ("ram", &gigabytes(&self.i18n, thumb_memory::ram()))]);
         let (title, yes) = (self.i18n.t("view-too-large-title"), self.i18n.t("view-open-anyway"));
@@ -399,9 +406,7 @@ impl App {
                 });
             });
         });
-        if open {
-            self.open_full(index, Wanted::Anyway);
-        }
+        open
     }
 
     /// The picture at `index`, too large for the memory, decoded all the same: Open anyway chosen
