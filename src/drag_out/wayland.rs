@@ -69,7 +69,8 @@ fn own_type() -> String {
     format!("application/x-eyecansee-drag-{}", std::process::id())
 }
 
-fn tell(b: super::Back) {
+/// To the drag inside, at the next frame (also from `x11.rs`).
+pub(super) fn tell(b: super::Back) {
     if let Ok(mut back) = BACK.lock() {
         back.push(b);
     }

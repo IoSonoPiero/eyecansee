@@ -64,12 +64,15 @@ pub(crate) struct Drag {
     /// failed (not tried again).
     pub(crate) told: bool,
     pub(crate) out_failed: bool,
+    /// The pointer left the window in this frame (X11, #448: over a window that covers this one
+    /// its positions stay inside).
+    pub(crate) gone: bool,
 }
 
 impl Drag {
     pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
         REAL.with(|r| r.borrow_mut().clear());
-        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false }
+        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false, gone: false }
     }
 }
 
@@ -91,6 +94,9 @@ pub(crate) struct Drags {
     pub(crate) out_test: Option<Vec<std::path::PathBuf>>,
     #[cfg(test)]
     pub(crate) out_events: Vec<crate::drag_out::Back>,
+    /// Tests: the window as one of X11.
+    #[cfg(test)]
+    pub(crate) out_x11: bool,
 }
 
 /// What a drop does, on the same device or not: Ctrl copies, Shift moves; without them a move on
@@ -240,7 +246,7 @@ impl App {
     /// Once the frame is drawn: the drag dropped on the folder under the pointer, given up (Esc,
     /// or the button let go elsewhere), or still going on, with what a drop would do beside it.
     pub(crate) fn drag_end(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.drag.now.take() else { return };
+        let Some(mut d) = self.drag.now.take() else { return self.drag_out_pointer(ctx) };
         let (mut pos, mut released, mut down, esc, mods) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
         // Handed to the system and back over the window (#382): the compositor says where and when.
         let guided = self.drag_guided(ctx);

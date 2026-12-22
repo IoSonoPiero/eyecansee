@@ -4,8 +4,8 @@
 //! items go on as a drag of the system, and the drag inside is over. Always a copy (Piero, 1/12).
 //! Only items of this computer (`Store::local_file`: its disks, and what the desktop mounts with
 //! gvfs), folders too; from a phone connected directly or a server nothing goes out, and the
-//! status bar says to copy them to the computer first. On Linux with Wayland (`wayland.rs`) and on
-//! Windows (`ole.rs`); on X11 nothing happens outside the window, as before.
+//! status bar says to copy them to the computer first. On Linux with Wayland (`wayland.rs`) and with
+//! X11 (`x11.rs`, #448), and on Windows (`ole.rs`).
 //!
 //! On Wayland, brought back over the window, the system's drag is ours again, as in GNOME Files
 //! and Dolphin: the window takes the offer of its own source, and the compositor's positions and
@@ -13,6 +13,10 @@
 //! again, it is still the system's. During it the keyboard is the compositor's (Esc cancels the drag there): Ctrl
 //! and Shift are read when the window has the keyboard back after the drop (winit says the keys held
 //! on `wl_keyboard.enter`), waiting at most `KEYS_WAIT`.
+//!
+//! On X11 the same, but for the keyboard and the pointer, which stay with the window all along: Esc
+//! gives the drag up here, Ctrl and Shift are known at once, and the pointer's shape over the other
+//! programs is this window's (`Back::Takes`).
 
 use std::path::PathBuf;
 
@@ -26,6 +30,8 @@ use crate::source::Store;
 mod ole;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "linux")]
+mod x11;
 
 /// The image copied in the viewer offered on the clipboard on Wayland (#430).
 #[cfg(target_os = "linux")]
@@ -41,8 +47,8 @@ const NOTE_SECS: f64 = 8.0;
 /// Seconds a drop over the window waits for the keyboard to come back, to read Ctrl and Shift.
 const KEYS_WAIT: f64 = 0.5;
 
-/// What the compositor says of the drag handed to it.
-// Only the Wayland code builds these; elsewhere they stay unused.
+/// What the compositor says of the drag handed to it; on X11, what our own thread sees of it.
+// Only the code of Linux builds these; elsewhere they stay unused.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Back {
@@ -54,6 +60,9 @@ pub(crate) enum Back {
     Dropped,
     /// Let go in another program, or cancelled (Esc).
     Ended,
+    /// Out of the window, whether what is under the pointer takes the files (X11 only: elsewhere
+    /// the system shapes the pointer).
+    Takes(bool),
 }
 
 /// The drag handed to the system: its items, and where it is over the window.
@@ -63,6 +72,8 @@ pub(crate) struct Handed {
     over: Option<Pos2>,
     /// When it was let go over the window (`egui` time).
     dropped: Option<f64>,
+    /// The latest `Back::Takes`.
+    takes: Option<bool>,
 }
 
 /// What leads the drag inside while the system has it.
@@ -173,7 +184,10 @@ pub(crate) fn release_events(pos: Pos2) -> [Event; 2] {
 /// Once, at the first frames: what the drag of the system needs, where there is one.
 pub(crate) fn bind(ctx: &egui::Context, frame: &eframe::Frame) {
     #[cfg(target_os = "linux")]
-    wayland::bind(ctx, frame);
+    {
+        wayland::bind(ctx, frame);
+        x11::bind(frame);
+    }
     #[cfg(windows)]
     ole::bind();
     #[cfg(not(target_os = "linux"))]
@@ -187,6 +201,9 @@ impl App {
         if let Some(pos) = self.drag.release_at.take() {
             raw.events.splice(0..0, release_events(pos));
         }
+        if self.out_on_x11() {
+            self.drag_input_x11(raw);
+        }
         #[allow(unused_mut)]
         let mut back = system_back();
         #[cfg(test)]
@@ -194,6 +211,47 @@ impl App {
         for b in back {
             self.on_back(ctx, raw, b);
         }
+    }
+
+    /// On X11 the pointer and the keyboard stay the window's while the button is held. The pointer
+    /// gone is then really out of what is seen of the window, also over another one that covers it
+    /// in part, where the positions that follow are inside this one. Esc gives up the drag handed
+    /// over, and does nothing else.
+    fn drag_input_x11(&mut self, raw: &mut egui::RawInput) {
+        if let Some(d) = &mut self.drag.now {
+            d.gone = raw.events.iter().any(|e| matches!(e, Event::PointerGone));
+        }
+        if !self.drag.handed.as_ref().is_some_and(|h| h.dropped.is_none()) {
+            return;
+        }
+        let esc = |e: &Event| matches!(e, Event::Key { key: egui::Key::Escape, pressed: true, .. });
+        if raw.events.iter().any(esc) {
+            raw.events.retain(|e| !esc(e));
+            #[cfg(target_os = "linux")]
+            x11::cancel();
+            self.drag.handed = None;
+            self.drag.now = None;
+        }
+    }
+
+    /// In `drag_end`, the drag out of the window: on X11 the pointer says whether the files are
+    /// taken where it is.
+    pub(crate) fn drag_out_pointer(&self, ctx: &egui::Context) {
+        if let Some(takes) = self.drag.handed.as_ref().and_then(|h| h.takes) {
+            ctx.set_cursor_icon(if takes { egui::CursorIcon::Copy } else { egui::CursorIcon::NoDrop });
+        }
+    }
+
+    /// The window is one of X11, and drags go out of it.
+    fn out_on_x11(&self) -> bool {
+        #[cfg(test)]
+        if self.drag.out_x11 {
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        return x11::ready();
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 
     fn on_back(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, b: Back) {
@@ -214,6 +272,7 @@ impl App {
                 self.drag.now = None;
             }
             Back::Dropped => h.dropped = Some(ctx.input(|i| i.time)),
+            Back::Takes(takes) => h.takes = Some(takes),
             // After a drop over the window, `drag_end` ends it.
             Back::Ended if h.dropped.is_some() => {}
             Back::Ended => {
@@ -243,7 +302,7 @@ impl App {
     pub(crate) fn drag_out(&mut self, ctx: &egui::Context, d: &mut Drag, pos: Option<Pos2>, down: bool) -> Out {
         d.last = pos.or(d.last);
         let (viewport, latest, now) = ctx.input(|i| (i.viewport_rect(), i.pointer.latest_pos(), i.time));
-        if !down || !outside(viewport, latest) {
+        if !down || !(d.gone || outside(viewport, latest)) {
             d.told = false;
             return Out::Inside;
         }
@@ -259,11 +318,13 @@ impl App {
             }
             return Out::Refused;
         };
-        match self.out_start(&files) {
+        // Pixels of the window for one of its logical pixels, without the zoom of the program.
+        let scale = ctx.pixels_per_point() / ctx.zoom_factor();
+        match self.out_start(&files, scale) {
             Ok(()) => {
                 log!("drag out: {} items handed to the system, as a copy", files.len());
                 self.drag.release_at = Some(d.last.unwrap_or(viewport.center()));
-                self.drag.handed = Some(Handed { paths: d.paths.clone(), base: d.base.clone(), over: None, dropped: None });
+                self.drag.handed = Some(Handed { paths: d.paths.clone(), base: d.base.clone(), over: None, dropped: None, takes: None });
                 ctx.request_repaint();
                 Out::Handed
             }
@@ -283,24 +344,24 @@ impl App {
         system_ready()
     }
 
-    fn out_start(&mut self, files: &[PathBuf]) -> Result<(), String> {
+    fn out_start(&mut self, files: &[PathBuf], scale: f32) -> Result<(), String> {
         #[cfg(test)]
         if let Some(handed) = &mut self.drag.out_test {
             handed.extend_from_slice(files);
             return Ok(());
         }
-        system_start(files)
+        system_start(files, scale)
     }
 }
 
 #[cfg(target_os = "linux")]
 fn system_ready() -> bool {
-    wayland::ready()
+    wayland::ready() || x11::ready()
 }
 
 #[cfg(target_os = "linux")]
-fn system_start(files: &[PathBuf]) -> Result<(), String> {
-    wayland::start(files)
+fn system_start(files: &[PathBuf], scale: f32) -> Result<(), String> {
+    if x11::ready() { x11::start(files, scale) } else { wayland::start(files) }
 }
 
 #[cfg(target_os = "linux")]
@@ -314,7 +375,7 @@ fn system_ready() -> bool {
 }
 
 #[cfg(windows)]
-fn system_start(files: &[PathBuf]) -> Result<(), String> {
+fn system_start(files: &[PathBuf], _: f32) -> Result<(), String> {
     ole::start(files)
 }
 
@@ -335,7 +396,7 @@ fn system_ready() -> bool {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn system_start(_: &[PathBuf]) -> Result<(), String> {
+fn system_start(_: &[PathBuf], _: f32) -> Result<(), String> {
     Err("no drag of the system here".into())
 }
 
@@ -344,7 +405,7 @@ mod tests {
     use super::{Back, keys_known, local_files, outside, release_events};
     use crate::audit_family_1::{Harness, folder, own_folder};
     use crate::drag::tests::{cells, drag_to};
-    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+    use eframe::egui::{CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 
     /// #382: out of the window is a position outside it, or none (`PointerGone`).
     #[test]
@@ -474,8 +535,8 @@ mod tests {
     }
 
     /// #382: photos of a server stay inside: out of the window the status bar says to copy them
-    /// to the computer first, and the drag goes on. Where there is no drag of the system (X11)
-    /// nothing changes outside the window and nothing is said.
+    /// to the computer first, and the drag goes on. Where there is no drag of the system nothing
+    /// changes outside the window and nothing is said.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_servers_files_stay_inside() {
@@ -582,5 +643,45 @@ mod tests {
         h.app.drag.out_events.push(Back::Ended);
         h.frame(Vec::new());
         assert!(h.app.drag.handed.is_none() && h.app.drag.now.is_none() && h.app.transfer.is_none());
+    }
+
+    /// #448, X11: over a window that covers part of ours the pointer leaves ours, but its
+    /// positions stay inside: the drag goes out all the same. There the pointer says whether the
+    /// files are taken; Esc, which comes here, gives the drag up and touches nothing else (in the
+    /// grid it would take the files out of the copy).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn out_on_x11() {
+        if own_folder("drag_out::tests::out_on_x11") {
+            return;
+        }
+        let dir = folder("drag-out-x11", &["a.png", "b.png"]);
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 2, "the folder listed");
+        h.frame(Vec::new());
+        h.app.drag.out_test = Some(Vec::new());
+        h.app.drag.out_x11 = true;
+        let from = cells(&h)[0].center();
+        drag_to(&mut h, from, from + vec2(40.0, 0.0));
+        assert!(h.app.drag.now.is_some() && h.app.drag.handed.is_none(), "inside, the drag is not the app's");
+        // The pointer leaves for the window above, still at positions of ours.
+        h.frame(vec![Event::PointerGone, Event::PointerMoved(from + vec2(60.0, 0.0))]);
+        assert_eq!(h.app.drag.out_test.as_deref(), Some(&[dir.join("a.png")][..]));
+        assert!(h.app.drag.now.is_none() && h.app.drag.handed.is_some());
+        let ctx = h.ctx.clone();
+        for (takes, icon) in [(true, CursorIcon::Copy), (false, CursorIcon::NoDrop)] {
+            h.app.drag.out_events.push(Back::Takes(takes));
+            h.frame(Vec::new());
+            // The frame took what it gave egui: asked again after it.
+            h.app.drag_end(&ctx);
+            assert_eq!(ctx.output(|o| o.cursor_icon), icon);
+        }
+        let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut raw = eframe::egui::RawInput { events: vec![Event::PointerMoved(from), esc], ..Default::default() };
+        h.app.drag_input(&ctx, &mut raw);
+        assert_eq!(raw.events, [Event::PointerMoved(from)], "Esc also reaches the grid");
+        assert!(h.app.drag.handed.is_none() && h.app.drag.now.is_none(), "Esc did not give the drag up");
+        h.frame(Vec::new());
+        assert!(dir.join("a.png").exists() && h.app.transfer.is_none());
     }
 }
