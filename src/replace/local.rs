@@ -143,7 +143,7 @@ fn replace(file: &Path, real: &Path, mut chunks: Chunks, away: Option<source::De
 /// `like`, given what the file it replaces has (`keep`). Deleted at any failure.
 fn write_new(mut f: File, to: &Path, chunks: &mut Chunks, like: Option<(&Path, &Metadata)>) -> Result<(), Error> {
     let disk = at(to, "write");
-    let r = fill(&mut f, chunks, &disk).and_then(|()| {
+    let r = fill(&mut f, to, chunks, &disk).and_then(|()| {
         if let Some((real, meta)) = like {
             keep(&f, real, meta);
         }
@@ -156,11 +156,13 @@ fn write_new(mut f: File, to: &Path, chunks: &mut Chunks, like: Option<(&Path, &
     r
 }
 
-/// The chunks written into `f`.
-fn fill(f: &mut File, chunks: &mut Chunks, disk: &impl Fn(std::io::Error) -> Error) -> Result<(), Error> {
+/// The chunks written into `f`, the file `to`.
+fn fill(f: &mut File, to: &Path, chunks: &mut Chunks, disk: &impl Fn(std::io::Error) -> Error) -> Result<(), Error> {
+    let mut steps = crate::stick::Steps::new(to.to_path_buf());
     while let Some(chunk) = chunks.blocking_recv() {
         let chunk = chunk.map_err(|e| ("error-detail", e.to_string()))?;
         f.write_all(&chunk).map_err(disk)?;
+        steps.wrote(f, chunk.len()).map_err(disk)?;
     }
     Ok(())
 }
@@ -176,7 +178,7 @@ pub(crate) fn closed_folder(e: &std::io::Error) -> bool {
 fn write_in_place(real: &Path, chunks: &mut Chunks) -> Result<(), Error> {
     let disk = at(real, "write");
     let mut f = OpenOptions::new().write(true).truncate(true).open(real).map_err(&disk)?;
-    fill(&mut f, chunks, &disk)?;
+    fill(&mut f, real, chunks, &disk)?;
     f.sync_all().map_err(&disk)
 }
 

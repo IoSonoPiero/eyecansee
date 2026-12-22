@@ -25,6 +25,8 @@ mod merge94_live;
 mod mt42_live;
 mod names;
 pub(crate) use names::folds;
+#[cfg(test)]
+mod on_stick;
 mod originals;
 mod progress;
 mod renames;

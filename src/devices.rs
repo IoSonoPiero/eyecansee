@@ -199,7 +199,7 @@ fn is_external(dev: &str) -> bool {
 /// USB, or a card in a slot: the memory card driver tells its kind in `device/type`, "SD" for a
 /// card, "MMC" for an eMMC, the memory soldered inside cheap laptops and mini PCs, which is no
 /// external disk (#303 d). A kind not known stays a card, as every mmcblk was before.
-fn external_in(block: &Path, dev: &str) -> bool {
+pub(crate) fn external_in(block: &Path, dev: &str) -> bool {
     if let Some(disk) = mmc_disk(dev) {
         return std::fs::read_to_string(block.join(disk).join("device/type")).map_or(true, |kind| kind.trim() != "MMC");
     }
@@ -239,7 +239,7 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
 /// Windows, where a disk unplugged takes its root with it.
 pub fn mount_of(path: &str) -> Option<String> {
     let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
-    mount_in(&mounts, path).map(|(mount, _)| mount)
+    mount_in(&mounts, path).map(|(_, mount, _)| mount)
 }
 
 /// Is this absolute path on an NTFS disk? (Linux: `ntfs3`, or `fuseblk`, which is ntfs-3g on the
@@ -256,20 +256,25 @@ fn ntfs_in(mounts: &str, path: &str) -> bool {
 /// The type of the file system that holds the absolute `path`, as `mounts` (/proc/self/mounts)
 /// says: the one mounted deepest above it.
 fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
-    mount_in(mounts, path).map(|(_, kind)| kind)
+    mount_in(mounts, path).map(|(_, _, kind)| kind)
 }
 
-/// The mount point of `mount_kind`, and its type.
-fn mount_in<'a>(mounts: &'a str, path: &str) -> Option<(String, &'a str)> {
+/// What is mounted there (`/dev/sda1`), as `mount_kind`.
+pub(crate) fn disk_of<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
+    mount_in(mounts, path).map(|(disk, _, _)| disk)
+}
+
+/// The mount of `mount_kind`: what is mounted, where, and its type.
+fn mount_in<'a>(mounts: &'a str, path: &str) -> Option<(&'a str, String, &'a str)> {
     let inside = |mount: &str| path == mount || path.starts_with(&format!("{}/", mount.trim_end_matches('/')));
     mounts
         .lines()
         .filter_map(|l| {
             let mut f = l.split(' ');
-            let (_, mount, kind) = (f.next()?, unescape_mount(f.next()?), f.next()?);
-            inside(&mount).then_some((mount, kind))
+            let (disk, mount, kind) = (f.next()?, unescape_mount(f.next()?), f.next()?);
+            inside(&mount).then_some((disk, mount, kind))
         })
-        .max_by_key(|(mount, _)| mount.len())
+        .max_by_key(|(_, mount, _)| mount.len())
 }
 
 /// Is this path of this computer on a share of the network, mounted as a folder (SMB, NFS, sshfs,
