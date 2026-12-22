@@ -145,7 +145,7 @@ fn not_written_leaves_the_original() {
         allow(0o555);
         let r = saved(&op, name, cw(), only);
         allow(0o755);
-        assert!(r.is_err());
+        assert!(r.is_err_and(|e| e.0 != crate::loader::SKIPPED), "refused before writing");
         assert!(std::fs::read(dir.join(name)).unwrap() == before && std::fs::read_dir(&dir).unwrap().count() == 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
