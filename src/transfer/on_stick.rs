@@ -21,14 +21,16 @@ fn a_big_file_reaches_the_stick_in_steps() {
     std::fs::write(dir.join("from/big.mp4"), vec![7u8; BIG]).unwrap();
     std::fs::write(dir.join("from/small.jpg"), vec![7u8; 3 << 20]).unwrap();
     std::fs::write(dir.join("stick/there.mp4"), b"old").unwrap();
-    pretend::plug(&dir.join("stick"));
+    // As OpenDAL makes its root: on Windows "\\?\C:\…", which does not start with "C:\…".
+    let real = dir.canonicalize().unwrap();
+    pretend::plug(&real.join("stick"));
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
     let waits = |from: &str, to: &str, existed| {
         let p = Progress::default();
         let size = std::fs::metadata(dir.join(from)).unwrap().len();
         assert!(rt.block_on(copy_file(&op, from, (&op, to, Some(existed)), size, &p)).is_ok(), "{to}");
         assert_eq!(std::fs::metadata(dir.join(to)).unwrap().len(), size, "{to}: whole");
-        pretend::waits(&dir).len()
+        pretend::waits(&real).len()
     };
     let new = waits("from/big.mp4", "stick/big.mp4", false);
     let replaced = waits("from/big.mp4", "stick/there.mp4", true);
