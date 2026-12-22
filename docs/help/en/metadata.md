@@ -6,7 +6,7 @@ Under the grid, the metadata panel shows what is known about the selected file: 
 
 ## The boxes
 
-- **File**: name, size (also in bytes), file date and size in pixels. Every file has it, even without metadata. The same details appear when you rest the mouse on a file in the grid (see [The thumbnail grid](grid.md)).
+- **File**: name, size (also in bytes), file date and size in pixels, and for a TIFF with several pages how many there are. Every file has it, even without metadata. The same details appear when you rest the mouse on a file in the grid (see [The thumbnail grid](grid.md)).
 - **Camera**: make, model, lens and software.
 - **Shot**: date taken, exposure, aperture, ISO, focal length and flash. The date taken is read like the caption (see Description below): a photo without EXIF shows it too when its IPTC or XMP has it (only the day if they give no time).
 - **Image**: format, width and height, colour and bits per channel, colour space. For a Camera RAW photo they are those of the image EyeCanSee develops from it (cropped as the camera says); an SVG drawing has its own size and no colour or bits.
@@ -44,5 +44,6 @@ EyeCanSee remembers which boxes are open, whether the panel is collapsed and its
 ## Good to know
 
 - The panel follows the selected file in the grid; it is not shown in the viewer. The viewer's status bar shows the date taken once the metadata has been read in the grid (see [Viewing images](viewer.md)).
+- For a TIFF with several pages the boxes have the data of one page, and the File box says which: the one the viewer showed last, or the first when the file has not been opened.
 - To read the metadata, EyeCanSee reads again the parts of the file where it is stored (all of it when the file is small), so on a phone or a server it takes a moment. For a quarter of a second the panel still shows the details of the file selected before, so that it does not blink when the answer is quick; after that the boxes empty and say "Reading…" until the details come. Once read, the metadata is kept with the thumbnails and shows at once the next time, until the file changes.
 - When you convert or save a photo, its metadata, the resolution (dpi) included, is kept in the new file where the format allows it. See [Save as](save-as.md).

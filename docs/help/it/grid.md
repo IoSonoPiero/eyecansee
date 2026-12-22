@@ -10,6 +10,7 @@ La griglia mostra cosa c'è nella cartella aperta: prima la cella ![..](icon://c
 - I **file audio**, con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota musicale se non hanno copertina.
 - I **modelli 3D** e i **disegni CAD**, con un'immagine del modello o del disegno. Vedi [Modelli 3D](model-3d.md) e [Disegni CAD](cad.md).
 - I **documenti PDF**, con la loro prima pagina, o un lucchetto quando chiedono una password. Vedi [Documenti PDF](pdf.md).
+- I **TIFF con più pagine**, con la prima pagina e il numero di pagine in un quadratino in basso a destra. Per i file su un telefono o su un server EyeCanSee non scarica un file intero solo per contare: una miniatura fatta da una versione precedente può non avere il numero finché non apri il file.
 
 Tieni il mouse fermo su un file per vederne i dettagli, in due colonne: il nome intero con l'estensione (quello sotto la miniatura può essere tagliato), il peso, la data del file e, quando i suoi metadati sono già stati letti, le dimensioni in pixel. Su una cartella compare il suo nome.
 
