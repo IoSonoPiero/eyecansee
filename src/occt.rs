@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::model::{Builder, Mesh};
-use crate::occt_engine::{Raw, Use};
+use crate::model::{Builder, Mesh, TOO_FAR};
+use crate::occt_engine::{Raw, Use, no_copy};
 
 pub(crate) const OCCT: &[&str] = &["step", "stp", "iges", "igs", "brep", "brp"];
 
@@ -76,9 +76,9 @@ pub(crate) fn temp_prefix() -> String {
 /// the user can read, under a name nobody can work out beforehand, never written through a link
 /// or over a file already there (`create_new`).
 fn temp_copy(bytes: &[u8], ext: &str) -> Result<Temp, String> {
-    let (path, mut f) = crate::temp_file::create(&temp_prefix(), ext).map_err(|e| e.to_string())?;
+    let (path, mut f) = crate::temp_file::create(&temp_prefix(), ext).map_err(|e| no_copy(&e))?;
     let temp = Temp(path);
-    std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, bytes).map_err(|e| no_copy(&e))?;
     Ok(temp)
 }
 
@@ -157,7 +157,8 @@ fn read_with(program: Option<PathBuf>, use_: Use, wait: Duration, bytes: &[u8], 
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
     let kind = kind_of(bytes, name);
     if kind == 2 && endless(bytes) {
-        return Err("the BREP has geometry running to infinity".into());
+        log!("occt engine: not asked, the BREP has geometry running to infinity: {name}");
+        return Err(crate::occt_engine::endless());
     }
     let program = program.ok_or(MISSING)?;
     let (path, _copy) = engine_file(bytes, &ext)?;
@@ -169,8 +170,11 @@ fn mesh(raw: Raw) -> Result<Mesh, String> {
     let colors = raw.colors;
     let color = |i: usize| colors.as_ref().and_then(|c| c.get(i).copied());
     b.add(raw.pos, raw.tris, color)?;
-    // CAD programs keep Z up.
-    b.finish(true)
+    // CAD programs keep Z up. What the viewer cannot draw of it said as the engine's own errors.
+    b.finish(true).map_err(|e| {
+        log!("occt engine: nothing to draw: {e}");
+        if e == TOO_FAR { crate::occt_engine::endless() } else { crate::occt_engine::no_surfaces() }
+    })
 }
 
 #[cfg(test)]
@@ -355,6 +359,18 @@ mod tests {
         let m = read_with(Some(fake(&dir)), Use::Viewer, Duration::from_secs(20), script.as_bytes(), "part.step").unwrap();
         assert_eq!((m.tris.len(), m.colors.len()), (1, 1));
         assert_eq!(m.colors[0], [255, 0, 0]);
+    }
+
+    /// What cannot be drawn is said as the engine's errors are, not in the English of `model`: a BREP
+    /// running to infinity (the engine not even asked), an empty model, points too far apart.
+    #[test]
+    fn nothing_to_draw() {
+        use crate::occt_engine::{endless, no_surfaces};
+        let huge = format!("\nCASCADE Topology V1\n1 0 -{}.0\n", "2".repeat(104));
+        assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), huge.as_bytes(), "a.brep").err(), Some(endless()));
+        assert_eq!(mesh(Raw::default()).err(), Some(no_surfaces()));
+        let far = Raw { pos: vec![[-3e38, 0.0, 0.0], [3e38, 0.0, 0.0], [0.0, 3e38, 0.0]], tris: vec![[0, 1, 2]], colors: None };
+        assert_eq!(mesh(far).err(), Some(endless()));
     }
 
     /// Without the engine, the error the grid and the viewer know (`MISSING`), as with the library.

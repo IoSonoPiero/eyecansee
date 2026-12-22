@@ -48,3 +48,51 @@ fn an_engine_that_gave_no_answer() {
         assert_eq!(crate::grid::too_large_sign(&error), None);
     }
 }
+
+/// Everything the engine may say after `error` (`tools/occt/`), and a newer one: why in the user's
+/// language, never its English (INGMOT, 22/12).
+#[test]
+fn the_engines_words_are_not_shown() {
+    let (en, it) = (I18n::new("en"), I18n::new("it"));
+    let damaged = ("the file is damaged or cannot be read", "il file è rovinato o non si legge");
+    let ours = ("unexpected error", "errore imprevisto");
+    for (text, (in_en, in_it)) in [
+        ("not a STEP file, or damaged", damaged),
+        ("nothing could be read from the STEP file", damaged),
+        ("not an IGES file, or damaged", damaged),
+        ("nothing could be read from the IGES file", damaged),
+        ("not a BREP file, or damaged", damaged),
+        ("CAD engine: Standard_ConstructionError: made up", damaged),
+        ("CAD engine: unknown error", damaged),
+        ("made up by a newer engine (os error 13)", damaged),
+        ("", damaged),
+        ("no surfaces in the file", ("The model has no surfaces to show.", "Il modello non ha superfici da mostrare.")),
+        ("out of memory", ("The model needs more memory than the CAD engine may use.", "Il modello richiede più memoria di quella che il motore CAD può usare.")),
+        ("the CAD engine was started without a file", ours),
+        ("the CAD engine was started with an unknown kind of file", ours),
+    ] {
+        let e = engine_error(text);
+        assert_eq!((en.load_error(&e).as_str(), it.load_error(&e).as_str()), (in_en, in_it), "{text}");
+        assert_eq!(it.cannot_load("a.step", &e), format!("Impossibile aprire a.step\n{in_it}"), "{text}");
+        assert_eq!(it.not_opened("a.step", &e).1, None, "{text}");
+        assert!(it.brief_load(&e).is_some() && en.brief_load(&e).is_some(), "{text}");
+        let (id, detail) = e.split_once('\u{1}').unwrap();
+        assert_eq!(crate::save_dialogs::plain(&it.error_md(id, detail)), in_it, "{text}");
+    }
+    assert_eq!(engine_error("too many triangles"), OTHER.error());
+    assert_eq!(it.brief_load(&no_surfaces()).as_deref(), Some("nessuna superficie da mostrare"));
+    assert_eq!(it.load_error(&endless()), "Il modello ha parti che vanno all'infinito: EyeCanSee non può mostrarlo.");
+    assert_eq!(en.load_error(&endless()), "The model has parts that run to infinity: EyeCanSee cannot show it.");
+    assert_eq!((en.brief_load(&endless()).unwrap().as_str(), it.brief_load(&endless()).unwrap().as_str()), ("parts that run to infinity", "parti che vanno all'infinito"));
+}
+
+/// The copy of a phone's or a server's model not written: the reason the user can act on, or none.
+#[test]
+fn a_copy_not_written() {
+    use std::io::{Error, ErrorKind};
+    let it = I18n::new("it");
+    for (kind, words) in [(ErrorKind::StorageFull, "sul disco non c'è più spazio"), (ErrorKind::PermissionDenied, "accesso negato"), (ErrorKind::ReadOnlyFilesystem, "disco o cartella in sola lettura"), (ErrorKind::BrokenPipe, "errore imprevisto")] {
+        let e = no_copy(&Error::new(kind, "made up"));
+        assert_eq!((it.load_error(&e).as_str(), it.brief_load(&e).as_deref()), (words, Some(words)));
+    }
+}

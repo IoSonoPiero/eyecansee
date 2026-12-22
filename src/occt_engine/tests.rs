@@ -60,16 +60,17 @@ fn a_model_comes_back() {
 fn kind_and_path_given() {
     let dir = Scratch::new("eyecansee-occt-engine-args");
     let model = dir.join("model.iges");
-    std::fs::write(&model, format!("{HELLO_SH}echo \"error kind $1 path $2\"\n")).unwrap();
-    let e = read(&fake(&dir), &model, 1, Use::Viewer, Duration::from_secs(20)).unwrap_err();
-    assert_eq!(e, format!("kind 1 path {}", model.display()));
+    let seen = dir.join("seen");
+    std::fs::write(&model, format!("{HELLO_SH}echo \"kind $1 path $2\" > '{}'\n", seen.display())).unwrap();
+    let _ = read(&fake(&dir), &model, 1, Use::Viewer, Duration::from_secs(20));
+    assert_eq!(std::fs::read_to_string(seen).unwrap(), format!("kind 1 path {}\n", model.display()));
 }
 
-/// The engine's own words, said as they are (the texts of the library of 0.79.0).
+/// The engine's own words do not come through: only why, as one of ours (`engine_error`).
 #[test]
 fn the_engines_error() {
     let e = said_by("error", &format!("{HELLO_SH}echo 'error no surfaces in the file'\nexit 1\n"), Duration::from_secs(20));
-    assert_eq!(e, Err("no surfaces in the file".to_string()));
+    assert_eq!(e, Err(no_surfaces()));
 }
 
 /// Whether the process `pid` is gone, waited for: not even a zombie left.
@@ -138,19 +139,25 @@ fn out_of_memory() {
     assert_eq!(e, Err(memory()));
 }
 
+/// What the shell commands `ask` print in the engine's place.
+fn limits(name: &str, ask: &str) -> String {
+    let dir = Scratch::new(&format!("eyecansee-occt-engine-{name}-limits"));
+    let seen = dir.join("seen");
+    let _ = said_by(name, &format!("{HELLO_SH}{{ {ask}; }} > '{}'\n", seen.display()), Duration::from_secs(20));
+    std::fs::read_to_string(seen).unwrap()
+}
+
 /// The engine may take at most 4 GB (Piero, 21/12), as the shell counts it (KB).
 #[test]
 fn memory_capped() {
-    let e = said_by("cap", &format!("{HELLO_SH}echo \"error $(ulimit -v)\"\n"), Duration::from_secs(20)).unwrap_err();
-    assert_eq!(e, (MEMORY_CAP / 1024).to_string());
+    assert_eq!(limits("cap", "ulimit -v"), format!("{}\n", MEMORY_CAP / 1024));
 }
 
 /// No core dump when the engine crashes, as memory that runs out often ends: none of hundreds of
 /// MB left on the disk each time (#175). The shell counts it in blocks: 0, none.
 #[test]
 fn no_core_dump() {
-    let e = said_by("core", &format!("{HELLO_SH}echo \"error $(ulimit -c) $(ulimit -H -c)\"\n"), Duration::from_secs(20)).unwrap_err();
-    assert_eq!(e, "0 0");
+    assert_eq!(limits("core", "ulimit -c; ulimit -H -c"), "0\n0\n");
 }
 
 /// The times decided by Piero on 21/12, and one lane for the thumbnails and the conversion of a

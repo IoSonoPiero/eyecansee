@@ -1222,6 +1222,10 @@ error-model-takes-too-long = Il modello ripete le sue parti così tante volte ch
 error-model-timeout = Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo { $seconds } secondi).
 # Un modello STEP, IGES o BREP che chiedeva più memoria di quella che il motore CAD può prendere (4 GB): è stato fermato (#175).
 error-model-memory = Il modello richiede più memoria di quella che il motore CAD può usare.
+# Un modello STEP, IGES o BREP con sole linee e punti, o vuoto.
+error-model-no-surfaces = Il modello non ha superfici da mostrare.
+# Un modello BREP con uno spigolo o una superficie senza fine.
+error-model-endless = Il modello ha parti che vanno all'infinito: EyeCanSee non può mostrarlo.
 # A few words after a file's name in the list of a message ("a.gltf: manca il file a.bin"): no capital, no full stop.
 error-gltf-bin-missing-brief = manca il file { $detail }
 error-gltf-bin-outside-brief = i dati sono fuori dalla cartella del modello ({ $detail })
@@ -1250,6 +1254,8 @@ error-model-needs-too-much-memory-brief = troppa memoria per aprirlo
 error-model-takes-too-long-brief = parti ripetute troppe volte
 error-model-timeout-brief = lettura troppo lunga
 error-model-memory-brief = richiede troppa memoria
+error-model-no-surfaces-brief = nessuna superficie da mostrare
+error-model-endless-brief = parti che vanno all'infinito
 # The keys of the viewer, under the status bar: a list for each group, with its title (`keys_list::group_title`); a `-print` list is the one before with Ctrl + P (#385).
 hint-image-files = →, Spazio, Pag↓: successiva | ←, Backspace, Pag↑: precedente | Inizio, Fine: prima, ultima | Pag↓, Pag↑ su un TIFF con più pagine: pagina successiva, precedente
 hint-image-zoom = Rotellina, + e −: zoom (Ctrl + rotellina se la rotellina cambia immagine) | Trascinare: spostare un'immagine ingrandita | 0: adatta alla finestra | 1: 100%
@@ -3149,9 +3155,9 @@ tip-print-text =
     - Ogni immagine o pagina va su un foglio a parte: un'immagine intera e girata come la vedi, un PDF alla sua misura vera.
     - Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
-pdf-engine-failed = Il motore PDF ha smesso di funzionare ({ $detail }).
+pdf-engine-failed = Il motore PDF ha smesso di funzionare.
 pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.
-pdf-error-read = Non si riesce a leggere il PDF: { $detail }.
+pdf-error-read = Non si riesce a leggere il PDF.
 pdf-error-open = Il PDF non si apre: forse è rovinato, o non è un PDF.
 pdf-error-password = Il PDF è protetto da una password.
 # La finestrella che chiede la password di un PDF che ne chiede una per aprirsi (PDFPW, #425).

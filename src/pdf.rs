@@ -64,6 +64,11 @@ pub(crate) fn temp_prefix() -> String {
     format!("{}-pdf-", crate::test_copy::NAME)
 }
 
+/// The error of a PDF whose copy could not be written: why, in the user's language when it is known.
+fn not_copied(e: std::io::Error) -> String {
+    said(("pdf-error-read".into(), e.to_string()))
+}
+
 impl OnDisk {
     /// The file on this computer (`occt::local`), read where it is.
     pub(crate) fn local(path: PathBuf) -> Self {
@@ -73,9 +78,9 @@ impl OnDisk {
     /// A copy of a PDF of a phone or a server: a new file only the user can read
     /// (`temp_file::create`).
     pub(crate) fn copy(bytes: &[u8]) -> Result<Self, String> {
-        let (path, mut f) = crate::temp_file::create(&temp_prefix(), "pdf").map_err(|e| e.to_string())?;
+        let (path, mut f) = crate::temp_file::create(&temp_prefix(), "pdf").map_err(not_copied)?;
         let copy = OnDisk { path, copy: true };
-        std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, bytes).map_err(not_copied)?;
         Ok(copy)
     }
 

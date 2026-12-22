@@ -56,7 +56,7 @@ fn an_answer_comes_back() {
     let (said, raw) = triangle();
     assert_eq!(said_by("good", &said, "", LONG), Ok(raw));
     let e = said_by("error", b"eyecansee-occt-engine 1\nerror no surfaces in the file\n", "exit 1", LONG);
-    assert_eq!(e, Err("no surfaces in the file".to_string()));
+    assert_eq!(e, Err(no_surfaces()));
 }
 
 /// Out of memory as the engine says it. A crash with little memory is a file Open CASCADE cannot

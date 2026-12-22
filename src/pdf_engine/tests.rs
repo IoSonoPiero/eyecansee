@@ -395,8 +395,8 @@ fn a_pdf_too_large_and_one_too_slow_said_as_they_are() {
 }
 
 /// PDFE (Piero 7/12): a PDF that does not open is said without the engine's words, which go to
-/// the log; the engine stopped keeps them in brackets, a PDF not read after a colon (blocco 4,
-/// voce 9; PDT, Piero 8/12: the message of a file that does not open already brackets its line).
+/// the log; so are the engine stopped and a PDF not read (INGMOT, 22/12), which had them in
+/// brackets and after a colon.
 #[test]
 fn pdfe_damaged_pdf_said_without_the_engine_words() {
     let raw = "PDFium: PdfiumLibraryInternalError(FormatError)";
@@ -409,8 +409,29 @@ fn pdfe_damaged_pdf_said_without_the_engine_words() {
     }
     let it = crate::i18n::I18n::new("it");
     assert_eq!(it.error("pdf-error-open", &detail), "Il PDF non si apre: forse è rovinato, o non è un PDF.");
-    assert_eq!(it.error("pdf-engine-failed", "the engine ended"), "Il motore PDF ha smesso di funzionare (the engine ended).");
-    assert_eq!(it.error("pdf-error-read", "gone"), "Non si riesce a leggere il PDF: gone.");
+}
+
+/// The English of the engine, and ours about it, is never shown (INGMOT, 22/12): the sentence alone,
+/// or with why under it when the system's error is one said in the user's language.
+#[test]
+fn ingmot_no_english_under_the_sentence() {
+    let (en, it) = (crate::i18n::I18n::new("en"), crate::i18n::I18n::new("it"));
+    let stopped = ["the engine did not say hello", "no answer to protocol", "request: bad path length", "made up (x)", ""];
+    for detail in stopped {
+        let (id, detail) = failed(detail);
+        assert_eq!(it.error(&id, &detail), "Il motore PDF ha smesso di funzionare.");
+        assert_eq!(en.error(&id, &detail), "The PDF engine stopped working.");
+        assert_eq!(it.error_md(&id, &detail), "Il motore PDF ha smesso di funzionare.");
+        assert_eq!(it.cannot_load("a.pdf", &format!("{id}\u{1}{detail}")), "Impossibile aprire a.pdf\nIl motore PDF ha smesso di funzionare.");
+    }
+    for detail in ["path too long", "query or path too long", "not a file", "1 bytes of 2: the file changed while it was read", ""] {
+        assert_eq!(it.error("pdf-error-read", detail), "Non si riesce a leggere il PDF.");
+        assert_eq!(en.error("pdf-error-read", detail), "The PDF cannot be read.");
+    }
+    // Gone meanwhile: 2 is "not found" on Linux and on Windows.
+    let gone = std::io::Error::from_raw_os_error(2).to_string();
+    assert_eq!(it.error("pdf-error-read", &gone), format!("Non si riesce a leggere il PDF.\n({})", it.error("error-detail", &gone)));
+    assert!(!it.error("pdf-error-read", &gone).contains("os error"));
 }
 
 #[test]

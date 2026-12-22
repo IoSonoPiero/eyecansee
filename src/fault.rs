@@ -411,7 +411,7 @@ const BRIEF: [&str; 7] = [
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
 /// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
-const ALONE: [&str; 11] = [
+const ALONE: [&str; 13] = [
     "error-phone-disconnected",
     "error-phone-timeout",
     "error-phone-name-taken",
@@ -423,6 +423,9 @@ const ALONE: [&str; 11] = [
     "error-use-mount",
     "error-no-sftp",
     "error-trash-failed",
+    // The PDF engine's own words and ours about it (INGMOT, #396).
+    "pdf-engine-failed",
+    "pdf-error-read",
 ];
 
 /// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,

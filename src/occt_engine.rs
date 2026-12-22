@@ -32,6 +32,10 @@ const HELLO: &str = "eyecansee-occt-engine 1";
 pub(crate) const TIMEOUT: &str = "error-model-timeout";
 /// The error of a model that needed more memory than `MEMORY_CAP`, sent as `id\u{1}`.
 pub(crate) const MEMORY: &str = "error-model-memory";
+/// The error of a model without a surface to draw, sent as `id\u{1}`.
+const NO_SURFACES: &str = "error-model-no-surfaces";
+/// The error of a model with parts running to infinity (`occt::endless`), sent as `id\u{1}`.
+const ENDLESS: &str = "error-model-endless";
 /// How the engine says its memory ran out.
 const OUT_OF_MEMORY: &str = "out of memory";
 /// The most memory the engine may take (Piero, 21/12): `RLIMIT_AS` on Linux, the memory its job
@@ -125,8 +129,7 @@ fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration,
     let answer = said.recv_timeout(wait.saturating_sub(start.elapsed()));
     match answer {
         Ok(Said::Model(raw)) => Ok(raw),
-        Ok(Said::Error(text)) if text.starts_with(OUT_OF_MEMORY) => Err(memory()),
-        Ok(Said::Error(text)) => Err(text),
+        Ok(Said::Error(text)) => Err(engine_error(&text)),
         Ok(Said::TooMany(e)) => Err(e),
         Ok(Said::Wrong(why)) => Err(if ran_out_of_memory(&mut child, &why, cap) { memory() } else { unreadable() }),
         Ok(Said::NotOurs(why)) => Err(if ran_out_of_memory(&mut child, &why, cap) { memory() } else { not_working("no hello") }),
@@ -163,6 +166,40 @@ pub(crate) fn timeout(wait: Duration) -> String {
 
 pub(crate) fn memory() -> String {
     format!("{MEMORY}\u{1}")
+}
+
+/// The model has nothing to draw.
+pub(crate) fn no_surfaces() -> String {
+    format!("{NO_SURFACES}\u{1}")
+}
+
+/// The model runs to infinity.
+pub(crate) fn endless() -> String {
+    format!("{ENDLESS}\u{1}")
+}
+
+/// The error for what the engine says after `error` (`tools/occt/`), always in English: that goes to
+/// the log, and the user reads why in their language (22/12). Words not known here, as those of
+/// Open CASCADE itself or of a newer engine, are a file that cannot be read.
+fn engine_error(text: &str) -> String {
+    log!("occt engine: error: {text}");
+    match text {
+        _ if text.starts_with(OUT_OF_MEMORY) => memory(),
+        "no surfaces in the file" => no_surfaces(),
+        // Past 2^31 of them, more than are drawn.
+        "too many triangles" => OTHER.error(),
+        // Without a file, or with a kind it does not know: ours, not the file's fault.
+        _ if text.starts_with("the CAD engine was started") => not_working("started wrong"),
+        // "not a STEP file, or damaged", "nothing could be read from the STEP file", "CAD engine: …".
+        _ => unreadable(),
+    }
+}
+
+/// The error of a model whose copy for the engine could not be written: a disk full or a folder
+/// that refuses it said as such, in words every language has; the system's own go to the log.
+pub(crate) fn no_copy(e: &std::io::Error) -> String {
+    log!("occt engine: no copy of the model: {e}");
+    fault::said(fault::io_brief(e).unwrap_or(fault::JOB_FAILED_OTHER), "")
 }
 
 /// The error of a model on which the engine ended or answered nonsense: the file is damaged or
@@ -325,15 +362,15 @@ fn model(output: &mut impl BufRead, rest: &str) -> Said {
     Said::Model(Raw { pos: f32s.as_chunks::<3>().0.to_vec(), tris: u32s.as_chunks::<3>().0.to_vec(), colors: colors.map(|c| c.as_chunks::<3>().0.to_vec()) })
 }
 
-/// The sentence of `TIMEOUT` or `MEMORY` with its `detail`, or its few words for the lists
-/// (`brief`); the words of `unreadable` and `not_working`, the same in both; `None` for another
-/// error (`fault`).
+/// The sentence of `TIMEOUT`, `MEMORY`, `NO_SURFACES` or `ENDLESS` with its `detail`, or its few
+/// words for the lists (`brief`); the words of `unreadable`, `not_working` and `no_copy`, the same
+/// in both; `None` for another error (`fault`).
 pub(crate) fn said(i18n: &crate::i18n::I18n, id: &str, detail: &str, brief: bool) -> Option<String> {
     let key = |id: &str| if brief { format!("{id}-brief") } else { id.to_string() };
     match id {
         TIMEOUT => Some(i18n.t_args(&key(id), &[("seconds", detail)])),
-        MEMORY => Some(i18n.t(&key(id))),
-        fault::JOB_UNREADABLE | fault::JOB_FAILED_OTHER => Some(i18n.t(id)),
+        MEMORY | NO_SURFACES | ENDLESS => Some(i18n.t(&key(id))),
+        fault::JOB_UNREADABLE | fault::JOB_FAILED_OTHER | "fault-denied-brief" | "fault-read-only-brief" | "fault-no-space-brief" => Some(i18n.t(id)),
         _ => None,
     }
 }
