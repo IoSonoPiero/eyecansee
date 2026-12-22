@@ -78,6 +78,13 @@ impl App {
         v.player.as_ref().ok().filter(|p| p.video_size().is_some())
     }
 
+    /// The video shown has no picture, only sound (an MP4 of a recorder): known once its tracks are
+    /// read, not while it opens (#446).
+    pub(crate) fn video_without_picture(&self) -> bool {
+        let sound_only = |p: &mpv::Player| p.tracks_ready() && !p.tracks().iter().any(|t| t.is(crate::video_tracks::Kind::Video));
+        self.viewing_video() && self.playing().is_some_and(|(_, p)| sound_only(p))
+    }
+
     /// The video or audio file open and its player, once it opened (#193).
     pub(crate) fn playing(&self) -> Option<(&str, &mpv::Player)> {
         let v = self.video.as_ref()?;

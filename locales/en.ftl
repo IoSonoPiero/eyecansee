@@ -1349,6 +1349,7 @@ keys-group-tools = Tools
 keys-group-view = View
 keys-group-changes = Edits
 keys-group-file = File
+keys-group-frame = Frame
 keys-group-copies = Copies
 menu-export-3d = Export as a 3D model…
 status-exported = Saved as { $name }

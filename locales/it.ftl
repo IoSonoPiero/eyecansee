@@ -1359,6 +1359,7 @@ keys-group-tools = Strumenti
 keys-group-view = Vista
 keys-group-changes = Modifiche
 keys-group-file = File
+keys-group-frame = Fotogramma
 keys-group-copies = Copie
 menu-export-3d = Esporta come modello 3D…
 status-exported = Salvato come { $name }

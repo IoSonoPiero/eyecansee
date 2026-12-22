@@ -44,6 +44,14 @@ impl Default for State {
     }
 }
 
+#[cfg(test)]
+impl State {
+    /// As while a copy is being prepared.
+    pub(crate) fn set_busy(&mut self, busy: bool) {
+        self.busy = busy;
+    }
+}
+
 impl App {
     /// The file shown in the viewer and what is known of it for `copy_image::plan`.
     fn copy_image_facts(&self) -> Option<(String, Facts)> {
@@ -68,6 +76,12 @@ impl App {
             Plan::Off(id) => self.off(Some(id)),
             _ => None,
         }
+    }
+
+    /// Whether Ctrl + C copies the image or the frame of the file shown, a copy under way aside: the
+    /// Keys button's row stays while the frame is copied (#446).
+    pub(crate) fn copies_image(&self) -> bool {
+        self.copy_image_facts().is_some_and(|(_, f)| !matches!(copy_image::plan(&Facts { busy: false, ..f }), Plan::Off(_)))
     }
 
     /// The text of the entry: Copy frame on a video, Copy image on anything else.

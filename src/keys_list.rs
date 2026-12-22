@@ -150,28 +150,31 @@ impl App {
     }
 
     /// Whether the keys `k` of `hint-video-turn` do something on the video shown (#446): the turns
-    /// and their save only where Ctrl + R turns it (`turn_fits`: not an AVI, not an MP4 in a trash);
-    /// Save frame as… and Copy frame not with a card in place of the video, and the first not in a
-    /// trash (`save_as_off`). In the grid (the tests), every row.
+    /// and their save as `turns_shown` says; Save frame as… and Copy frame where the menus have them
+    /// on (`save_as_off`, `copies_image`: not while the video opens, not without a picture, the
+    /// first not in a trash), and not with a card in place of the video. In the grid (the tests),
+    /// every row.
     fn video_turn_row(&self, k: &str) -> bool {
         match FRAME_KEYS.iter().position(|id| self.i18n.t(id) == k) {
             _ if self.viewing.is_none() => true,
             None => self.turns_shown(),
             Some(_) if self.video_card_shown() => false,
-            Some(at) => FRAME_KEYS[at] != "key-save-copy" || !self.chosen_in_trash(),
+            Some(at) if FRAME_KEYS[at] == "key-save-copy" => self.save_as_off().is_none(),
+            Some(_) => self.copies_image(),
         }
     }
 
-    /// Whether Ctrl + R turns the file shown.
+    /// Whether Ctrl + R turns the file shown (`turn_fits`: not an AVI, not an MP4 in a trash) and
+    /// there is a picture to turn: on an MP4 with sound only nothing is seen turned and Save fails.
     fn turns_shown(&self) -> bool {
-        self.turn_fits(crate::transform::Op::Cw).is_some()
+        self.turn_fits(crate::transform::Op::Cw).is_some() && !self.video_without_picture()
     }
 
     /// The title of the group the list `id` starts (`group_title`): not that of the turns over the
     /// rows of the frame alone, on a video that is not turned (#446).
     fn title_of(&self, id: &str) -> Option<&'static str> {
         match id {
-            "hint-video-turn" if self.viewing.is_some() && !self.turns_shown() => Some("keys-group-file"),
+            "hint-video-turn" if self.viewing.is_some() && !self.turns_shown() => Some("keys-group-frame"),
             _ => group_title(id),
         }
     }

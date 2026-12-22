@@ -177,7 +177,7 @@ fn keys_of_a_video_without_its_engine() {
 /// #446, the Keys button over a video that plays (libmpv and ffmpeg, skipped without), in both
 /// languages: the turns and their save only where Ctrl + R turns it, not on an AVI nor on an MP4 in
 /// a trash; there the frame's rows that work stay (in a trash not Save frame as…, off there), under
-/// a title that names no turn; the playback on all of them.
+/// the title "Frame"; the playback on all of them.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn keys_of_a_video_that_plays() {
@@ -215,9 +215,10 @@ fn keys_of_a_video_that_plays() {
             let all: Vec<String> = crate::keys_list::key_rows(&t("hint-video-turn")).iter().map(|(k, _)| k.to_string()).collect();
             let mut keys = all.clone();
             keys.retain(|k| if *k == t("key-save-copy") { saved } else { turns || *k == t("key-copy") });
-            let (there, other) = if turns { ("keys-group-turn-save", "keys-group-file") } else { ("keys-group-file", "keys-group-turn-save") };
+            let (there, others) = if turns { ("keys-group-turn-save", ["keys-group-frame", "keys-group-file"]) } else { ("keys-group-frame", ["keys-group-turn-save", "keys-group-file"]) };
             assert_eq!(listed(there), Some(keys), "{dir} {lang}: the turns and the frame");
-            assert_eq!(listed(other), None, "{dir} {lang}: two groups for them");
+            assert!(others.iter().all(|o| listed(o).is_none()), "{dir} {lang}: two groups for them");
+            assert_eq!(t("keys-group-frame"), if lang == "en" { "Frame" } else { "Fotogramma" });
             assert!(listed("keys-group-playback").is_some(), "{dir} {lang}: no playback");
         }
         // As listed: what the keys do.
@@ -226,6 +227,115 @@ fn keys_of_a_video_that_plays() {
         h.key_with(Key::R, Modifiers::COMMAND);
         h.frame(Vec::new());
         assert_eq!(h.app.turn != before, turns, "{dir}: Ctrl + R and the list disagree");
+    }
+}
+
+/// The group of a video's turns and frame as the Keys button lists it for file 1 in `lang`: its
+/// title and its keys, `None` when neither is there.
+fn turn_group(h: &mut Harness, lang: &str) -> Option<(String, Vec<String>)> {
+    h.app.i18n = crate::i18n::I18n::new(lang);
+    let t = |id: &str| h.app.i18n.t(id);
+    let all: Vec<String> = crate::keys_list::key_rows(&t("hint-video-turn")).iter().map(|(k, _)| k.to_string()).collect();
+    let groups = h.app.shown_groups(&[], crate::keys_list::viewer_lists(h.app.keys_hint(1).unwrap()));
+    let titles = [t("keys-group-turn-save"), t("keys-group-frame"), t("keys-group-file")];
+    let group = groups.iter().find(|g| g.title.as_ref().is_some_and(|t| titles.contains(t)) || g.rows.iter().any(|(k, _)| all.contains(k)))?;
+    Some((group.title.clone().unwrap_or_default(), group.rows.iter().map(|(k, _)| k.clone()).collect()))
+}
+
+/// #446 (TFA), the Keys button over a video still opening (libmpv, skipped without), its player
+/// held before its first frame: Save frame as… and Copy frame, off until then, are not listed; the
+/// turns of an MP4 stay, which work already; of an AVI nothing is left, nor its title. Once open,
+/// the frame's rows are back, and a copy under way does not take them away.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn keys_of_a_video_still_opening() {
+    use crate::audit_family_1::PLAYER_SECS;
+    if !crate::mpv::available() {
+        crate::test_skip::skip("no libmpv");
+        return;
+    }
+    if own_folder("viewer_card_tests::keys_of_a_video_still_opening") {
+        return;
+    }
+    // Only its name says AVI: mpv reads what is inside.
+    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap();
+    for (dir, name, turns) in [("opening-mp4", "b.mp4", true), ("opening-avi", "b.avi", false)] {
+        let mut h = among_pictures(dir, name, &bytes, false);
+        h.app.settings.video_mute = true;
+        let shown = h.app.files()[1].path.clone();
+        let file = std::env::temp_dir().join(format!("held-{name}"));
+        std::fs::write(&file, &bytes).unwrap();
+        let (player, go) = crate::mpv_player::tests::held_on(crate::mpv::Input::File(file), &Default::default());
+        h.app.video = Some(crate::video::Playing::with(shown.clone(), player));
+        h.frame(Vec::new());
+        assert!(h.app.player_of(&shown).is_none() && !h.app.video_card_shown(), "{dir}: not held while opening");
+        assert!(h.app.save_as_off().is_some() && h.app.copy_image_off().is_some(), "{dir}: the frame's actions on without a frame");
+        let mut frame_rows = Vec::new();
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let frame = [i18n.t("key-save-copy"), i18n.t("key-copy")];
+            let mut keys: Vec<String> = crate::keys_list::key_rows(&i18n.t("hint-video-turn")).iter().map(|(k, _)| k.to_string()).collect();
+            let open = (i18n.t(if turns { "keys-group-turn-save" } else { "keys-group-frame" }), keys.iter().filter(|k| turns || frame.contains(k)).cloned().collect::<Vec<_>>());
+            keys.retain(|k| !frame.contains(k));
+            assert_eq!(turn_group(&mut h, lang), turns.then(|| (i18n.t("keys-group-turn-save"), keys)), "{dir} {lang}: while opening");
+            frame_rows.push((lang, open));
+        }
+        let _ = go.send(());
+        h.until_within(PLAYER_SECS, |a| a.player_of(&shown).is_some(), "the video playing once let go");
+        for (lang, open) in &frame_rows {
+            assert_eq!(turn_group(&mut h, lang).as_ref(), Some(open), "{dir} {lang}: once open");
+        }
+        h.app.copy_image.set_busy(true);
+        assert!(h.app.copy_image_off().is_some(), "{dir}: the copy not off while one is under way");
+        for (lang, open) in &frame_rows {
+            assert_eq!(turn_group(&mut h, lang).as_ref(), Some(open), "{dir} {lang}: during a copy");
+        }
+        h.app.copy_image.set_busy(false);
+        h.app.video = None;
+        assert!(crate::mpv::wait_closed(std::time::Duration::from_secs(20)), "a player still closing");
+    }
+}
+
+/// #446 (TFA), the Keys button over an MP4 and an MKV with sound only (libmpv and ffmpeg, skipped
+/// without): no frame to save or copy, and no picture to turn, whose Save fails; so none of those
+/// keys, nor a title over nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn keys_of_a_video_with_sound_only() {
+    use crate::audit_family_1::PLAYER_SECS;
+    if !crate::mpv::available() {
+        crate::test_skip::skip("no libmpv");
+        return;
+    }
+    if let Some(why) = crate::test_skip::ffmpeg_lacks(&["aac"]) {
+        crate::test_skip::skip(&why);
+        return;
+    }
+    if own_folder("viewer_card_tests::keys_of_a_video_with_sound_only") {
+        return;
+    }
+    for (dir, name) in [("sound-only-mp4", "b.mp4"), ("sound-only-mkv", "b.mkv")] {
+        let path = folder("sound-only-clip", &[]).join(name);
+        let made = std::process::Command::new("ffmpeg").args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=20", "-c:a", "aac"]).arg(&path).status();
+        assert!(made.is_ok_and(|s| s.success()), "ffmpeg made no {name}");
+        if name == "b.mp4" {
+            // Why its turns are left out: there is nothing to write the rotation in.
+            let mut file = std::io::Cursor::new(std::fs::read(&path).unwrap());
+            assert!(!crate::mp4::turn_file(&mut file, 1).unwrap(), "a rotation written in a file with sound only");
+        }
+        let mut h = among_pictures(dir, name, &std::fs::read(&path).unwrap(), false);
+        h.app.settings.video_mute = true;
+        h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| p.tracks_ready()), "the sound opened");
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.save_as_off().is_some() && h.app.copy_image_off().is_some(), "{dir}: the frame's actions on without a picture");
+        for lang in ["en", "it"] {
+            // On its card too, where no sound output opens (a computer without one).
+            assert_eq!(turn_group(&mut h, lang), None, "{dir} {lang}");
+        }
+        h.app.video = None;
+        assert!(crate::mpv::wait_closed(std::time::Duration::from_secs(20)), "a player still closing");
     }
 }
 
