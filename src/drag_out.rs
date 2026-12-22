@@ -245,13 +245,10 @@ impl App {
     /// The window is one of X11, and drags go out of it.
     fn out_on_x11(&self) -> bool {
         #[cfg(test)]
-        if self.drag.out_x11 {
-            return true;
-        }
-        #[cfg(target_os = "linux")]
-        return x11::ready();
-        #[cfg(not(target_os = "linux"))]
-        false
+        let tried = self.drag.out_x11;
+        #[cfg(not(test))]
+        let tried = false;
+        tried || system_x11()
     }
 
     fn on_back(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, b: Back) {
@@ -352,6 +349,16 @@ impl App {
         }
         system_start(files, scale)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn system_x11() -> bool {
+    x11::ready()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_x11() -> bool {
+    false
 }
 
 #[cfg(target_os = "linux")]
