@@ -8,6 +8,6 @@ width 640
 3.2 mark Iceberg.jpg
 3.4 mark Lake Garda.dng
 4 click 16 12
-4.5 move 60 310 0.2
+4.5 move 60 356 0.2
 4.9 shot print 0 0 960 540
 5.5 end
