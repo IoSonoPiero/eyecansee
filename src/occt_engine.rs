@@ -21,6 +21,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+use crate::fault;
 use crate::model_limit::{OFFERED, OTHER, too_many};
 
 /// The engine's program, in the component's folder.
@@ -82,8 +83,10 @@ enum Said {
     Error(String),
     /// A model past the caps, refused before its numbers are read (`model_limit`).
     TooMany(String),
-    /// It ended without an answer, or said something that is not in the protocol.
+    /// After its hello it ended without an answer, or said something that is not in the protocol.
     Wrong(String),
+    /// No hello of ours: it did not get to the model.
+    NotOurs(String),
 }
 
 /// The engine's process: stopped and waited for when dropped, whatever happened.
@@ -115,22 +118,23 @@ fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration,
     cmd.arg(kind.to_string()).arg(path).stdin(if cfg!(windows) { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
     held(&mut cmd, cap);
     let start = Instant::now();
-    let mut child = start_held(cmd, cap).map_err(|e| format!("the CAD engine did not start: {}: {e}", program.display()))?;
+    let mut child = start_held(cmd, cap).map_err(|e| not_working(&format!("{} did not start: {e}", program.display())))?;
     let output = child.child.stdout.take().expect("piped");
     let (tx, said) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("occt-engine-reader".into()).spawn(move || tx.send(listen(BufReader::new(output)))).map_err(|e| e.to_string())?;
+    std::thread::Builder::new().name("occt-engine-reader".into()).spawn(move || tx.send(listen(BufReader::new(output)))).map_err(|e| not_working(&e.to_string()))?;
     let answer = said.recv_timeout(wait.saturating_sub(start.elapsed()));
     match answer {
         Ok(Said::Model(raw)) => Ok(raw),
         Ok(Said::Error(text)) if text.starts_with(OUT_OF_MEMORY) => Err(memory()),
         Ok(Said::Error(text)) => Err(text),
         Ok(Said::TooMany(e)) => Err(e),
-        Ok(Said::Wrong(why)) => Err(ended(&mut child, why, cap)),
+        Ok(Said::Wrong(why)) => Err(if ran_out_of_memory(&mut child, &why, cap) { memory() } else { unreadable() }),
+        Ok(Said::NotOurs(why)) => Err(if ran_out_of_memory(&mut child, &why, cap) { memory() } else { not_working("no hello") }),
         Err(RecvTimeoutError::Timeout) => {
             log!("occt engine: stopped after {:.1?}: {}", start.elapsed(), path.display());
             Err(timeout(wait))
         }
-        Err(RecvTimeoutError::Disconnected) => Err("the CAD engine's reader ended".into()),
+        Err(RecvTimeoutError::Disconnected) => Err(not_working("its reader ended")),
     }
 }
 
@@ -161,9 +165,23 @@ pub(crate) fn memory() -> String {
     format!("{MEMORY}\u{1}")
 }
 
-/// An engine that gave no answer (`why`): out of memory if it crashed as it does under its `cap` when
-/// a library does not say it (an allocation that fails, then a crash); otherwise said as it is.
-fn ended(child: &mut Running, why: String, cap: u64) -> String {
+/// The error of a model on which the engine ended or answered nonsense: the file is damaged or
+/// cannot be read, in words every language has. What happened goes to the log only: the user read
+/// "the CAD engine gave no answer", in English (22/12).
+fn unreadable() -> String {
+    fault::said(fault::JOB_UNREADABLE, "")
+}
+
+/// The error of an engine that did not get to the model (`why`, for the log), which is not the file's
+/// fault: unexpected, in words every language has.
+fn not_working(why: &str) -> String {
+    log!("occt engine: not working: {why}");
+    fault::said(fault::JOB_FAILED_OTHER, "")
+}
+
+/// Whether an engine that gave no answer (`why`, for the log) ran out of memory: it crashed as it does
+/// under its `cap` when a library does not say it (an allocation that fails, then a crash).
+fn ran_out_of_memory(child: &mut Running, why: &str, cap: u64) -> bool {
     let end = Instant::now() + Duration::from_secs(1);
     let status = loop {
         match child.child.try_wait() {
@@ -174,7 +192,7 @@ fn ended(child: &mut Running, why: String, cap: u64) -> String {
         }
     };
     log!("occt engine: no answer ({why}), ended with {status:?}");
-    if status.is_some_and(|s| ran_out(child, s, cap)) { memory() } else { format!("the CAD engine gave no answer: {why}") }
+    status.is_some_and(|s| ran_out(child, s, cap))
 }
 
 /// Whether an engine that ended with `status` ran out of memory: any crash. Nothing tells here how
@@ -261,8 +279,8 @@ fn line(output: &mut impl BufRead) -> Result<String, String> {
 fn listen(mut output: impl BufRead) -> Said {
     match line(&mut output) {
         Ok(hello) if hello == HELLO => {}
-        Ok(other) => return Said::Wrong(format!("not the CAD engine this EyeCanSee knows: {other:?}")),
-        Err(e) => return Said::Wrong(e),
+        Ok(other) => return Said::NotOurs(format!("not the CAD engine this EyeCanSee knows: {other:?}")),
+        Err(e) => return Said::NotOurs(e),
     }
     let answer = match line(&mut output) {
         Ok(answer) => answer,
@@ -308,17 +326,19 @@ fn model(output: &mut impl BufRead, rest: &str) -> Said {
 }
 
 /// The sentence of `TIMEOUT` or `MEMORY` with its `detail`, or its few words for the lists
-/// (`brief`); `None` for another error (`fault`).
+/// (`brief`); the words of `unreadable` and `not_working`, the same in both; `None` for another
+/// error (`fault`).
 pub(crate) fn said(i18n: &crate::i18n::I18n, id: &str, detail: &str, brief: bool) -> Option<String> {
     let key = |id: &str| if brief { format!("{id}-brief") } else { id.to_string() };
     match id {
         TIMEOUT => Some(i18n.t_args(&key(id), &[("seconds", detail)])),
         MEMORY => Some(i18n.t(&key(id))),
+        fault::JOB_UNREADABLE | fault::JOB_FAILED_OTHER => Some(i18n.t(id)),
         _ => None,
     }
 }
 
-/// Whether `id` is one of the errors `said` says.
+/// Whether `id` is the engine's time or memory.
 pub(crate) fn is_said(id: &str) -> bool {
     id == TIMEOUT || id == MEMORY
 }
@@ -331,6 +351,9 @@ pub(crate) fn is_too_large(e: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod said_tests;
 
 #[cfg(all(test, windows))]
 mod win_tests;

@@ -93,15 +93,17 @@ fn stopped_after_its_time() {
     assert!(gone(pid), "the engine {pid} is still there");
 }
 
-/// An answer cut short, or a line without its end, is an engine that answered wrong, not a model.
+/// An answer cut short, or a line without its end, is an engine that answered wrong, not a model:
+/// said as a file that cannot be read, why in the log only.
 #[test]
 fn answer_cut_short() {
-    let e = said_by("cut", &format!("{HELLO_SH}printf 'ok 3 1 0\\n'\nprintf '\\000\\000\\000\\000'\n"), Duration::from_secs(20)).unwrap_err();
-    assert!(e.contains("cut short: 4 bytes of 36"), "{e}");
-    let e = said_by("line", &format!("{HELLO_SH}head -c 10000 /dev/zero | tr '\\0' a\n"), Duration::from_secs(20)).unwrap_err();
-    assert!(e.contains("a line cut short"), "{e}");
-    let e = said_by("words", &format!("{HELLO_SH}echo 'ok 3 1'\n"), Duration::from_secs(20)).unwrap_err();
-    assert!(e.contains("bad answer \"ok 3 1\""), "{e}");
+    for (name, script) in [
+        ("cut", "printf 'ok 3 1 0\\n'\nprintf '\\000\\000\\000\\000'\n"),
+        ("line", "head -c 10000 /dev/zero | tr '\\0' a\n"),
+        ("words", "echo 'ok 3 1'\n"),
+    ] {
+        assert_eq!(said_by(name, &format!("{HELLO_SH}{script}"), Duration::from_secs(20)), Err(unreadable()), "{name}");
+    }
 }
 
 /// Counts past the caps are refused before a byte is read, as the cap of the triangles says
@@ -116,16 +118,15 @@ fn counts_past_the_caps() {
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
 }
 
-/// Not our engine, or one that ends without an answer.
+/// Not our engine, or one that does not start, is not the file's fault; one that ends without an
+/// answer about the model is.
 #[test]
 fn no_answer() {
-    let e = said_by("hello", "echo 'eyecansee-occt-engine 2'\n", Duration::from_secs(20)).unwrap_err();
-    assert!(e.contains("not the CAD engine this EyeCanSee knows"), "{e}");
-    let e = said_by("ended", &format!("{HELLO_SH}exit 0\n"), Duration::from_secs(20)).unwrap_err();
-    assert_eq!(e, "the CAD engine gave no answer: it ended");
+    assert_eq!(said_by("hello", "echo 'eyecansee-occt-engine 2'\n", Duration::from_secs(20)), Err(not_working("")));
+    assert_eq!(said_by("silent", "exit 0\n", Duration::from_secs(20)), Err(not_working("")));
+    assert_eq!(said_by("ended", &format!("{HELLO_SH}exit 0\n"), Duration::from_secs(20)), Err(unreadable()));
     let dir = Scratch::new("eyecansee-occt-engine-absent");
-    let e = read(&dir.join(PROGRAM), &dir.join("model.step"), 0, Use::Viewer, Duration::from_secs(20)).unwrap_err();
-    assert!(e.starts_with("the CAD engine did not start"), "{e}");
+    assert_eq!(read(&dir.join(PROGRAM), &dir.join("model.step"), 0, Use::Viewer, Duration::from_secs(20)), Err(not_working("")));
 }
 
 /// Out of memory, as the engine says it or as the system ends it (Piero, 21/12: its own message).
@@ -159,26 +160,4 @@ fn times_and_lanes() {
     assert_eq!([Use::Viewer, Use::Thumbnail, Use::Batch].map(|u| u.wait().as_secs()), [60, 15, 60]);
     assert!(std::ptr::eq(Use::Thumbnail.lane(), Use::Batch.lane()));
     assert!(!std::ptr::eq(Use::Viewer.lane(), Use::Batch.lane()));
-}
-
-/// The new messages, in the viewer, in the lists and on the thumbnail.
-#[test]
-fn said_to_the_user() {
-    use crate::i18n::I18n;
-    let (en, it) = (I18n::new("en"), I18n::new("it"));
-    let late = timeout(Use::Viewer.wait());
-    assert_eq!(en.load_error(&late), "The CAD engine took too long on this model and was stopped (after 60 seconds).");
-    assert_eq!(it.load_error(&late), "Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo 60 secondi).");
-    assert_eq!(en.brief_load(&late).as_deref(), Some("took too long to read"));
-    assert_eq!(it.brief_load(&late).as_deref(), Some("lettura troppo lunga"));
-    assert_eq!(en.load_error(&memory()), "The model needs more memory than the CAD engine may use.");
-    assert_eq!(it.load_error(&memory()), "Il modello richiede più memoria di quella che il motore CAD può usare.");
-    assert_eq!(en.brief_load(&memory()).as_deref(), Some("needs too much memory"));
-    assert_eq!(it.brief_load(&memory()).as_deref(), Some("richiede troppa memoria"));
-    assert_eq!(en.cannot_load("a.step", &late), "Cannot open a.step\nThe CAD engine took too long on this model and was stopped (after 60 seconds).");
-    let (id, detail) = late.split_once('\u{1}').unwrap();
-    assert_eq!(en.error_md(id, detail), crate::save_dialogs::md(&en.load_error(&late)));
-    for e in [late.as_str(), &memory()] {
-        assert_eq!(crate::grid::too_large_sign(e), Some(crate::icons::Icon::Model), "{e}");
-    }
 }
