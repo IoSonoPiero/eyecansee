@@ -274,12 +274,13 @@ pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::
     if job.does_nothing() {
         return Ok((name.to_string(), bytes.to_vec(), LeftOut::default()));
     }
-    picture_made(bytes, name, job, sibling, sidecar).map(|((name, data, left), resized)| (job.named(name, resized), data, left))
+    picture_made(bytes, name, job, sibling, (sidecar, false)).map(|((name, data, left), resized)| (job.named(name, resized), data, left))
 }
 
 /// `convert_with` of a picture decoded: its name without the tags of the job (`Job::named`), and
-/// whether it was resized.
-fn picture_made(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, sidecar: Option<&[u8]>) -> Result<(Made, bool), (&'static str, String)> {
+/// whether it was resized. `page`: `bytes` are the page of a TIFF that `pages` asks for, though the
+/// others may be there after it, when it cannot be taken out of its file (`rewrite::alone`).
+fn picture_made(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, (sidecar, page): (Option<&[u8]>, bool)) -> Result<(Made, bool), (&'static str, String)> {
     // What it is, its name aside (#440): the new file keeps the name.
     let real = &*crate::inside::real_name(bytes, name);
     if job.format.is_none() && !encode::saves_back(real) {
@@ -304,7 +305,7 @@ fn picture_made(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibl
     // file is the picture, the original keeps the rest. Of a TIFF its other pages, which come here
     // one by one (`pages`); not the small copy of its page, made again by who needs it (#439).
     let more = match Format::of_file(real) {
-        Some(Format::Tiff) => crate::tiff_file::count(bytes, real) != Some(1),
+        Some(Format::Tiff) => !page && crate::tiff_file::count(bytes, real) != Some(1),
         Some(Format::Jpeg) | None => false,
         Some(_) => !crate::save_back::can_turn_in_place(bytes, real),
     };

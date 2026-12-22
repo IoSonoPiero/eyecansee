@@ -588,6 +588,120 @@ fn made_up_addresses_are_errors() {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
+/// `dir`, its strips or tiles said to be `lengths` long, whatever is there; at address 0 with
+/// `nowhere`.
+fn said_long(kind: Kind, dir: &Dir, lengths: &[u64], nowhere: bool) -> Vec<u8> {
+    let mut bytes = file(kind, std::slice::from_ref(dir));
+    let (offsets, counts) = if dir.tiles { (324, 325) } else { (273, 279) };
+    let at = read(&bytes).first as usize + kind.count_size();
+    let mut set = |tag: u16, numbers: &[u64]| {
+        let entry = (0..).map(|n| at + n * kind.entry_size()).find(|e| kind.number(&bytes[*e..e + 2]) == u64::from(tag)).unwrap();
+        let size = if kind.number(&bytes[entry + 2..entry + 4]) == 16 { 8 } else { 4 };
+        let value = entry + 4 + kind.offset_size();
+        let start = if size * numbers.len() > kind.offset_size() { kind.number(&bytes[value..value + kind.offset_size()]) as usize } else { value };
+        for (n, v) in numbers.iter().enumerate() {
+            bytes[start + n * size..start + (n + 1) * size].copy_from_slice(&kind.bytes(*v, size).unwrap());
+        }
+    };
+    set(counts, lengths);
+    if nowhere {
+        set(offsets, &vec![0; lengths.len()]);
+    }
+    bytes
+}
+
+/// Strips and tiles whose data are in the file but not all said by their lengths (none, too short
+/// for a picture without compression), or fewer than the picture has: some readers find the rest
+/// by the measures, and it would not be in the new file. Refused, by the pages and by what is
+/// beside and under them; a tile at no address and of no length is an empty one, and stays.
+#[test]
+fn data_not_said_by_the_lengths_are_not_left_out_unsaid() {
+    let of = |name| of_every_kind(II).into_iter().find(|d| d.0 == name).unwrap().1;
+    let without = |mut dir: Dir, tag| {
+        dir.tags.retain(|t| t.0 != tag);
+        dir
+    };
+    let (strips, tiles, fax) = (of("strips"), of("tiles"), of("fax"));
+    let refused = [
+        ("no length", grey(9), &[0][..], Error::Unsupported(279)),
+        ("no length of a fax", fax.clone(), &[0][..], Error::Unsupported(279)),
+        ("a strip without", strips.clone(), &[4, 0, 4][..], Error::Unsupported(279)),
+        ("a tile without", tiles.clone(), &[256, 0][..], Error::Unsupported(325)),
+        ("a strip short", grey(9), &[11][..], Error::Unsupported(279)),
+        ("the last short", strips.clone(), &[4, 4, 3][..], Error::Unsupported(279)),
+        ("a tile short", tiles.clone(), &[255, 256][..], Error::Unsupported(325)),
+        ("CMYK short", of("CMYK"), &[15][..], Error::Unsupported(279)),
+        ("1 bit short", of("black and white"), &[5][..], Error::Unsupported(279)),
+        ("one strip said, three there", without(strips.clone(), 278), &[4, 4, 4][..], Error::Unsupported(279)),
+    ];
+    let cw = Turn::default().then(Op::Cw);
+    for (what, dir, lengths, want) in refused {
+        for kind in KINDS {
+            let bytes = said_long(kind, &dir, lengths, false);
+            for made in [one(&bytes, 0), keep(&bytes, &[0]), turn(&bytes, cw, None), join(&[bytes.clone(), bytes.clone()])] {
+                assert_eq!(made, Err(want.clone()), "{kind:?}, {what}");
+            }
+        }
+    }
+    for kind in KINDS {
+        // Two strips of three.
+        let mut two = strips.clone();
+        two.blocks.pop();
+        assert_eq!(one(&file(kind, &[two]), 0), Err(Error::Cut), "{kind:?}");
+        // Beside a page, and under it.
+        let short = marked(picture((4, 3), (1, 8), 1, vec![1; 11]), REDUCED);
+        assert_eq!(one(&file(kind, &[grey(1), short.clone()]), 0), Err(Error::Unsupported(279)), "{kind:?}, beside");
+        assert_eq!(one(&file(kind, &[grey(1).holding(330, vec![short])]), 0), Err(Error::Unsupported(279)), "{kind:?}, under");
+        // Addresses of a type nobody knows: skipped, they left a page without its picture.
+        let mut odd = grey(1);
+        odd.blocks.clear();
+        odd.tags.push((273, 14, Value::Numbers(Vec::new())));
+        assert_eq!(one(&file(kind, &[odd]), 0), Err(Error::Unsupported(273)), "{kind:?}, type");
+        // Empty tiles; more in a strip than its rows; compressed, any length.
+        let empty = said_long(kind, &tiles, &[0, 0], true);
+        assert_eq!(tags(&one(&empty, 0).unwrap(), 0), tags(&empty, 0), "{kind:?}");
+        assert_eq!(at_page(&one(&empty, 0).unwrap(), 0).get_tag_u64_vec(Tag::TileOffsets).unwrap(), [0, 0]);
+        let padded = picture((4, 3), (1, 8), 1, vec![7; 16]);
+        assert_eq!(blocks(&one(&file(kind, &[padded]), 0).unwrap(), 0), [vec![7; 16]]);
+        assert!(one(&said_long(kind, &fax, &[2], false), 0).is_ok());
+    }
+}
+
+/// Whole pictures without compression laid out in less usual ways: the last strip shorter, a plane
+/// for each colour, colours of half the measure; none refused, one byte less is.
+#[test]
+fn whole_pictures_of_every_layout_are_written() {
+    let of = |tags: Vec<(u16, u16, Value)>, lengths: &[usize]| {
+        let mut dir = picture((5, 7), (3, 8), 1, Vec::new());
+        dir.tags.retain(|t| !tags.iter().any(|new| new.0 == t.0) && t.0 != 278);
+        dir.tags.extend(tags);
+        dir.blocks = lengths.iter().map(|n| vec![5; *n]).collect();
+        dir
+    };
+    let ycc = |v: u64| shorts(262, &[v]);
+    let layouts = [
+        ("the last strip of one row", of(vec![number(278, 3)], &[45, 45, 15])),
+        ("all rows in one", of(vec![number(278, u64::from(u32::MAX))], &[105])),
+        ("planes", of(vec![number(278, 4), shorts(284, &[2])], &[20, 15, 20, 15, 20, 15])),
+        // Blocks of 2 × 2: 4 greys and 2 colours, 3 blocks in a row, 4 rows of them.
+        ("YCbCr, 2 × 2 unsaid", of(vec![ycc(6)], &[72])),
+        ("YCbCr, 2 × 1", of(vec![ycc(6), shorts(530, &[2, 1])], &[84])),
+        ("YCbCr, whole", of(vec![ycc(6), shorts(530, &[1, 1])], &[105])),
+        ("4 bits a colour", of(vec![shorts(258, &[4, 4, 4])], &[56])),
+    ];
+    for (what, dir) in layouts {
+        for kind in KINDS {
+            let bytes = file(kind, std::slice::from_ref(&dir));
+            assert_eq!(blocks(&one(&bytes, 0).unwrap_or_else(|e| panic!("{kind:?}, {what}: {e:?}")), 0), dir.blocks, "{kind:?}, {what}");
+            for n in 0..dir.blocks.len() {
+                let mut less = dir.clone();
+                less.blocks[n].pop();
+                assert_eq!(one(&file(kind, &[less]), 0), Err(Error::Unsupported(279)), "{kind:?}, {what}, {n}");
+            }
+        }
+    }
+}
+
 /// Files changed at random: never a panic, and what is written has the pages asked for.
 #[test]
 fn files_changed_at_random_are_written_whole_or_not_at_all() {
@@ -713,4 +827,25 @@ pub(crate) fn deep_and_compressed() -> Vec<u8> {
     // Each row as it is, after its length less one.
     let row = |r: u16| [35].into_iter().chain((0..18u16).flat_map(move |v| (r * 9000 + v * 500).to_be_bytes()));
     file(MM, &[0, 1].map(|n| picture((6, 4), (3, 16), 32773, (0..4).flat_map(|r| row(r + n)).collect())))
+}
+
+/// A page for each of `greys`, 64 × 48, as an old JPEG (compression 6) whose length is not said:
+/// only ImageMagick reads it, and the page cannot go to another file as it is.
+#[cfg(feature = "magick")]
+pub(crate) fn old_jpegs(greys: &[u8]) -> Vec<u8> {
+    let page = |grey: &u8| {
+        let pixels = [*grey; 64 * 48];
+        let image = turbojpeg::Image { pixels: &pixels[..], width: 64, pitch: 64, height: 48, format: turbojpeg::PixelFormat::GRAY };
+        let mut to = turbojpeg::Compressor::new().unwrap();
+        to.set_subsamp(turbojpeg::Subsamp::Gray).unwrap();
+        // Where the JPEG is, known once written.
+        picture((64, 48), (1, 8), 6, to.compress_to_vec(image).unwrap()).with(number(513, 0))
+    };
+    let mut bytes = file(II, &greys.iter().map(page).collect::<Vec<_>>());
+    for page in read(&bytes).list {
+        let entry = |tag: u16| (0..).map(|n| page.at as usize + 2 + 12 * n).find(|e| bytes[*e..e + 2] == tag.to_le_bytes()).unwrap() + 8;
+        let (strip, jpeg) = (entry(273), entry(513));
+        bytes.copy_within(strip..strip + 4, jpeg);
+    }
+    bytes
 }

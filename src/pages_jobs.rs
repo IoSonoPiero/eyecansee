@@ -122,7 +122,7 @@ pub(crate) fn off_id(op: Op, one: bool, tiff: bool, pages: Option<usize>, trash:
 pub(crate) async fn read(op: &Store, base: &str, path: &str) -> Result<Arc<Sequence>, Error> {
     // Read whole and written again: the two together within the memory, as the viewer's pictures.
     let size = op.size(path).await?;
-    if crate::thumb_memory::over_half(size.saturating_mul(2), crate::thumb_memory::ram()) {
+    if rewrite::too_large(size, crate::thumb_memory::ram()).is_some() {
         return Err(("pages-too-large", String::new()));
     }
     let bytes = crate::open_copy::read(op, path).await?;
