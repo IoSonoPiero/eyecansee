@@ -91,6 +91,7 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
 | **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, come nella griglia (vedi [Copiare e spostare](copy-move.md)) |
+| Esc | Chiude il filtro, poi non copia più niente, come nella griglia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
 | **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza nessuno di questi, all'ultimo elemento della griglia) |
 

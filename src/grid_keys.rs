@@ -16,7 +16,7 @@ impl App {
     /// cell (`up` = 1) included; Home goes to the first item, the ".." cell is reached with the
     /// arrows. With Shift they mark from the anchor, without it they clear the marks.
     pub(crate) fn grid_keys(&mut self, ctx: &egui::Context, cols: usize, n: usize, up: usize) {
-        if ctx.egui_wants_keyboard_input() {
+        if field_keys(ctx) {
             return;
         }
         self.name_keys(ctx);
@@ -73,7 +73,7 @@ impl App {
     /// up, which ends the wait, and Esc still takes the copy out; the keys on the items do nothing.
     pub(crate) fn hidden_keys(&mut self, ctx: &egui::Context) {
         // As `grid_keys`: with the tree in front its own keys go up (`tree_keys`).
-        if !self.list_hidden() || self.focus != crate::Focus::Grid || ctx.egui_wants_keyboard_input() {
+        if !self.list_hidden() || self.focus != crate::Focus::Grid || field_keys(ctx) {
             return;
         }
         self.clip_esc(ctx);
@@ -82,6 +82,37 @@ impl App {
             self.act = Some(crate::actions::Act::Up);
         }
     }
+
+    /// Esc with the keyboard in the panel on the left, before the grid is drawn: as the Keys list
+    /// says, the filter first, then everything out of the copy (`clip_esc`). It did nothing there,
+    /// read by the grid's keys alone (TPAN). The box of the letters is only the grid's (`jump_box`).
+    pub(crate) fn panel_esc(&mut self, ctx: &egui::Context) {
+        if self.focus == crate::Focus::Grid || field_keys(ctx) {
+            return;
+        }
+        if self.names.filter.is_none() {
+            self.clip_esc(ctx);
+        } else if self.esc_free(ctx) {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+            self.close_filter();
+        }
+    }
+}
+
+/// Before the frame: whether a field or a button has the keyboard, for `field_keys`.
+pub(crate) fn note_field(ctx: &egui::Context) {
+    let had = ctx.egui_wants_keyboard_input();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(HAD_FIELD), had));
+}
+
+const HAD_FIELD: &str = "a field had the keyboard";
+
+/// The keys of this frame are a field's: it has the keyboard, or had it until this Esc, at which
+/// egui takes it away before the frame. Left to the grid, the Esc that leaves the address bar or
+/// the filter's field took everything out of the copy too (TPAN).
+fn field_keys(ctx: &egui::Context) -> bool {
+    let had = || ctx.data(|d| d.get_temp(egui::Id::unique(HAD_FIELD))).unwrap_or(false);
+    ctx.egui_wants_keyboard_input() || (had() && ctx.input(|i| i.key_pressed(Key::Escape)))
 }
 
 /// Where the arrows, Home and End pressed in a frame (`pressed`) take the position `pos` in a grid

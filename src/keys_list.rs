@@ -103,8 +103,7 @@ impl App {
     /// The grid's lists of keys (Piero, 5/12): in groups, with the keys of the box of the letters
     /// only while it is open and those of the panel on the left only while it has the keyboard.
     pub(crate) fn grid_key_lists(&self) -> Vec<&'static str> {
-        let left = matches!(self.focus, Focus::Tree | Focus::Bookmarks(_) | Focus::Devices(_) | Focus::Network(_));
-        grid_lists(left, self.names.jump.is_some())
+        grid_lists(self.focus != Focus::Grid, self.names.jump.is_some())
     }
 
     /// The rows of the keys window for the lists `ids`, out of their groups: the keys and what
@@ -146,7 +145,10 @@ impl App {
         let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
         // Of a video's turns and frame, only the rows whose keys do something on it (#446).
         let works = |k: &str| id != "hint-video-turn" || self.video_turn_row(k);
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        // Ctrl + Shift + C only with the keyboard in the grid: in the panel on the left nothing counts
+        // as selected (`App::chosen`), and the Edit menu's entry is greyed out (TPAN).
+        let chosen = |k: &str| id != "hint-grid-files" || self.focus == Focus::Grid || k != self.i18n.t("key-take-out-chosen");
+        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k) && chosen(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 
     /// Whether the keys `k` of `hint-video-turn` do something on the video shown (#446): the turns

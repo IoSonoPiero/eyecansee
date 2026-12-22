@@ -540,3 +540,147 @@ fn paste_into_a_folder_waits_for_a_late_read() {
     assert!(to.is_none(), "kept with nothing read");
     assert_eq!(paste_target(&mut to, true, late), None, "a Ctrl+V after: into the folder open");
 }
+
+/// The five files in the copy, still marked.
+fn copy_all(h: &mut Harness) {
+    h.app.select_all();
+    run(h, Act::Copy(None));
+    assert_eq!(copied(h).len(), 5);
+}
+
+/// The filter open with "png" typed, the keyboard then on `focus`.
+fn filter_on(h: &mut Harness, focus: crate::Focus) {
+    h.app.open_filter();
+    h.frame(Vec::new());
+    h.frame(vec![Event::Text("png".into())]);
+    h.key(Key::Enter);
+    h.app.focus = focus;
+    h.frame(Vec::new());
+    assert!(h.app.names.filter.is_some() && !h.ctx.egui_wants_keyboard_input());
+}
+
+fn esc(pressed: bool, repeat: bool) -> Event {
+    Event::Key { key: Key::Escape, physical_key: None, pressed, repeat, modifiers: Modifiers::NONE }
+}
+
+/// TPAN: with the keyboard in the panel on the left (whichever of its blocks) Esc does what the
+/// Keys button says: it closes the filter, then takes everything out of the copy, one thing for
+/// each press, its repeats none. Ctrl + Shift + C is not listed there: nothing counts as selected
+/// with the keyboard in the panel (`chosen`), and the Edit menu's entry is greyed out.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tpan_esc_with_the_keyboard_in_the_panel() {
+    use crate::Focus;
+    if own_folder("clip_edit::tests::tpan_esc_with_the_keyboard_in_the_panel") {
+        return;
+    }
+    let mut h = five("clip-panel");
+    let take_out = h.app.i18n.t("key-take-out-chosen");
+    let listed = |h: &Harness| h.app.keys_rows(&h.app.grid_key_lists()).iter().any(|(k, _)| *k == take_out);
+    assert!(listed(&h), "Ctrl + Shift + C not listed with the keyboard in the grid");
+    // A real click on the title of a block: the keyboard goes to the panel.
+    h.keep_painted = true;
+    h.app.settings.bookmarks = vec![crate::bookmarks::Bookmark { name: "Made up".into(), address: format!("/{}", h.app.dir) }];
+    // A row for the Network block: a recent share, made up.
+    h.app.settings.network_recent = vec!["smb://nas-prova/foto".into()];
+    h.frame(Vec::new());
+    let title = h.app.i18n.t("bm-title").to_uppercase();
+    let at = h.painted.iter().find(|p| p.0 == title && p.1.max.x < 260.0).expect("the title of the bookmarks").1.center();
+    h.keep_painted = false;
+    h.click(at);
+    assert_eq!(h.app.focus, Focus::Tree);
+    assert!(h.app.grid_key_lists().contains(&"hint-grid-tree"), "the Keys list is not the panel's");
+    for focus in [Focus::Tree, Focus::Bookmarks(0), Focus::Devices(0), Focus::Network(0)] {
+        h.app.focus = Focus::Grid;
+        copy_all(&mut h);
+        h.app.focus = focus;
+        // The five still marked in the grid, but none selected for a command.
+        assert!(h.app.marked.len() == 5 && h.app.take_out_chosen_off().is_some() && !listed(&h), "Ctrl + Shift + C listed on {focus:?}");
+        // Esc: the filter only, then the copy; its repeats nothing.
+        filter_on(&mut h, focus);
+        h.frame(vec![esc(true, false)]);
+        assert!(h.app.names.filter.is_none(), "Esc left the filter, {focus:?}");
+        h.frame(vec![esc(true, true)]);
+        h.frame(vec![esc(false, false)]);
+        assert_eq!(copied(&h).len(), 5, "the Esc of the filter took the copy out too, {focus:?}");
+        h.key(Key::Escape);
+        assert!(h.app.clip.is_none(), "Esc left the copy, {focus:?}");
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
+        assert_eq!(h.app.focus, focus);
+    }
+}
+
+/// TPAN: the Esc of others with the keyboard in the panel on the left: the copy and the filter stay
+/// as they are.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tpan_the_esc_of_others_with_the_keyboard_in_the_panel() {
+    use crate::Focus;
+    if own_folder("clip_edit::tests::tpan_the_esc_of_others_with_the_keyboard_in_the_panel") {
+        return;
+    }
+    let mut h = five("clip-panel-others");
+    copy_all(&mut h);
+    filter_on(&mut h, Focus::Tree);
+    let still = |h: &mut Harness, why: &str| {
+        h.key(Key::Escape);
+        assert!(copied(h).len() == 5 && h.app.names.filter.is_some(), "Esc {why}");
+    };
+    h.app.notice = Some(crate::save_dialogs::Notice::new("t".into(), "x".into()));
+    still(&mut h, "behind a message");
+    h.app.notice = None;
+    h.frame(Vec::new());
+    h.app.help.open = true;
+    still(&mut h, "under the guide");
+    h.app.help.open = false;
+    h.frame(Vec::new());
+    // egui takes the keyboard from a field at its Esc, before the frame.
+    h.focus_somewhere();
+    still(&mut h, "from a field");
+    h.ctx.memory_mut(|m| m.request_focus(crate::menu::address_id()));
+    h.frame(Vec::new());
+    still(&mut h, "from the address bar");
+    h.blur();
+    egui::Popup::open_id(&h.ctx, egui::Id::unique("a menu"));
+    assert!(egui::Popup::is_any_open(&h.ctx));
+    still(&mut h, "under a menu");
+    h.app.focus = Focus::Tree;
+    h.app.activate(0);
+    h.until(|a| a.viewing.is_some(), "the viewer open");
+    h.frame(vec![esc(true, false)]);
+    assert!(h.app.viewing.is_none(), "Esc went back to the grid");
+    h.frame(vec![esc(true, true)]);
+    h.frame(vec![esc(false, false)]);
+    assert!(copied(&h).len() == 5 && h.app.names.filter.is_some(), "the Esc of the viewer");
+}
+
+/// TPAN: the Esc that leaves a field does only that. egui takes the keyboard from the field before
+/// the frame, so the grid read the same Esc: leaving the address bar closed the filter, and leaving
+/// either took everything out of the copy.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tpan_esc_in_a_field_leaves_the_copy() {
+    use crate::Focus;
+    if own_folder("clip_edit::tests::tpan_esc_in_a_field_leaves_the_copy") {
+        return;
+    }
+    let mut h = five("clip-field-esc");
+    h.app.select_all();
+    h.frame(vec![Event::Copy]);
+    for from in [Focus::Grid, Focus::Tree] {
+        h.app.focus = from;
+        h.key_with(Key::I, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        h.ctx.memory_mut(|m| m.request_focus(crate::menu::address_id()));
+        h.frame(Vec::new());
+        h.key(Key::Escape);
+        assert!(!h.ctx.egui_wants_keyboard_input() && h.app.names.filter.is_some() && copied(&h).len() == 5, "Esc in the address bar, {from:?}");
+        // Back in the filter's field.
+        h.key_with(Key::I, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        h.key(Key::Escape);
+        assert!(h.app.names.filter.is_none() && copied(&h).len() == 5, "Esc in the filter's field, {from:?}");
+    }
+    h.key(Key::Escape);
+    assert!(h.app.clip.is_none(), "the Esc after it, in the grid");
+}
