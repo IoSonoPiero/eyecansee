@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::batch::{Progress, SKIP_VIDEO, keep_thumbnail};
 use crate::ffmpeg_files::{Input, Output, failed, send};
+use crate::ffmpeg_tracks::Tracks;
 use crate::mp4_data::DataTracks;
 use crate::source::{self, Store};
 
@@ -27,6 +28,18 @@ const START: [&str; 6] = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1
 
 fn ext_of(file: &str) -> String {
     file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// FFmpeg's muxer for the container of `file`, by its extension, as `ffmpeg_tracks` names those
+/// that hold subtitles; empty for the others.
+fn muxer_of(file: &str) -> &'static str {
+    match ext_of(file).as_str() {
+        "mp4" | "m4v" | "3gp" => "mp4",
+        "mov" => "mov",
+        "mkv" => "matroska",
+        "webm" => "webm",
+        _ => "",
+    }
 }
 
 /// The metadata copied, then the file. MP4, MOV and their kin write only a few tags unless asked,
@@ -49,6 +62,7 @@ pub fn strip_args(input: &str, file: &str, data: bool) -> Vec<String> {
     if !data {
         a.extend(["-map".into(), "-0:d".into()]);
     }
+    a.extend(crate::ffmpeg_tracks::marks_kept(muxer_of(file)).iter().map(|s| s.to_string()));
     a.extend(["-c".into(), "copy".into()]);
     output(&mut a, file);
     a
@@ -109,11 +123,12 @@ pub fn new_names(job: AudioJob, name: &str, codecs: &[String], taken: &HashSet<S
         .collect()
 }
 
-/// The codecs of the audio tracks of a local file. `ffmpeg -i` without an output ends with an
-/// error, after listing the streams.
-fn tracks(program: &Path, input: &Path) -> Result<Vec<String>, String> {
+/// The codecs of the audio tracks of a local file, and all its tracks. `ffmpeg -i` without an
+/// output ends with an error, after listing the streams.
+fn tracks(program: &Path, input: &Path) -> Result<(Vec<String>, Tracks), String> {
     let out = crate::ffmpeg::describe(program, input).output().map_err(|e| e.to_string())?;
-    Ok(audio_codecs(&String::from_utf8_lossy(&out.stderr)))
+    let text = String::from_utf8_lossy(&out.stderr);
+    Ok((audio_codecs(&text), Tracks::of(&text)))
 }
 
 /// One video of `batch::run`: the new files written into the folder `dest` of `out` with free
@@ -154,7 +169,7 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
     // The original's name: a temporary copy has another one.
     let name = input.name.clone();
     let (p, file) = (program.to_path_buf(), input.file.clone());
-    let codecs = tokio::task::spawn_blocking(move || tracks(&p, &file)).await.unwrap_or_else(|e| Err(e.to_string())).map_err(Err)?;
+    let (codecs, all) = tokio::task::spawn_blocking(move || tracks(&p, &file)).await.unwrap_or_else(|e| Err(e.to_string())).map_err(Err)?;
     if codecs.is_empty() {
         return Err(Ok((NO_AUDIO, name)));
     }
@@ -181,6 +196,9 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
     let mut without = (false, false);
     if r.is_ok() && job == AudioJob::Strip {
         (r, without) = with_camera(program, input, &outputs[0], (&source, data, camera), thumb, put).await;
+        if r.is_ok() {
+            subtitles_off(muxer_of(&name), &all, &outputs[0]).await;
+        }
     }
     send(out, &mut outputs, &input.phases, r.map_err(Err), Err).await?;
     let p = &input.phases.p;
@@ -231,6 +249,13 @@ pub(crate) async fn data_tracks(original: &Path, output: &Output, put: PutData) 
     let copied = tokio::task::spawn_blocking(move || put(&original, &to)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     log!("ffmpeg: the camera's data tracks of {}: {copied:?}", output.to);
     Ok(copied)
+}
+
+/// The subtitles off in the original, whose `tracks` these are, turned off in the new file of
+/// `muxer` too, after all else is written into it (`ffmpeg_tracks::keep_off`, SUBDEF).
+pub(crate) async fn subtitles_off(muxer: &'static str, tracks: &Tracks, output: &Output) {
+    let (tracks, file) = (tracks.clone(), output.file.clone());
+    let _ = tokio::task::spawn_blocking(move || crate::ffmpeg_tracks::keep_off(muxer, &tracks, &file)).await;
 }
 
 /// The camera's preview, which FFmpeg leaves out, copied by `put` from the original into the
@@ -289,7 +314,7 @@ mod tests {
         let a = strip_args("in.mp4", "out.mp4", true).join(" ");
         assert!(a.ends_with("-i in.mp4 -map 0 -map -0:a -c copy -map_metadata 0 -movflags +use_metadata_tags out.mp4"), "{a}");
         let a = strip_args("in.mkv", "out.mkv", false).join(" ");
-        assert!(a.ends_with("-map 0 -map -0:a -map -0:d -c copy -map_metadata 0 out.mkv"), "{a}");
+        assert!(a.ends_with("-map 0 -map -0:a -map -0:d -disposition +0 -default_mode passthrough -c copy -map_metadata 0 out.mkv"), "{a}");
         let a = extract_args("in.mkv", &["a.m4a".into(), "b.opus".into()]).join(" ");
         assert!(a.ends_with("-i in.mkv -vn -map 0:a:0 -c:a copy -map_metadata 0 -movflags +use_metadata_tags a.m4a -vn -map 0:a:1 -c:a copy -map_metadata 0 b.opus"), "{a}");
     }
@@ -501,6 +526,58 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// SUBDEF (#442): Copy without audio of a video with its subtitles off turned the first one on,
+    /// in an MP4 or a MOV (also with chapters, a camera's preview and its data tracks, all made
+    /// up) and, when there are two, in an MKV; a player showed it by itself. Each stays as it is
+    /// in the original, one that is on too.
+    #[cfg(unix)]
+    #[test]
+    fn subtitles_stay_as_they_are_without_audio() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac", "srt", "mov_text"]) {
+            return crate::test_skip::skip(&why);
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-subtitles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("fake.srt"), "1\n00:00:00,000 --> 00:00:00,800\nMade-up line\n").unwrap();
+        std::fs::write(dir.join("chapters.txt"), ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=Made-up chapter\n").unwrap();
+        let ffmpeg = |args: &[&str]| assert!(std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y"]).args(args).status().unwrap().success(), "{args:?}");
+        let mkv = |name: &str, first: &str, second: &str| ffmpeg(&["-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-i", "fake.srt", "-i", "fake.srt", "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "mpeg4", "-c:a", "aac", "-c:s", "srt", "-default_mode", "passthrough", "-disposition:s:0", first, "-disposition:s:1", second, name]);
+        mkv("off.mkv", "0", "0");
+        mkv("second.mkv", "0", "default");
+        // FFmpeg cannot write an MP4 or a MOV with every subtitle off: turned off here.
+        let off = Tracks::read(Path::new("ffmpeg"), &dir.join("off.mkv"));
+        for (name, muxer) in [("off.mp4", "mp4"), ("cam.mp4", "mp4"), ("off.mov", "mov")] {
+            let chapters = if name == "cam.mp4" { "0" } else { "1" };
+            ffmpeg(&["-i", "off.mkv", "-i", "chapters.txt", "-map", "0", "-map_chapters", chapters, "-c", "copy", "-c:s", "mov_text", name]);
+            crate::ffmpeg_tracks::keep_off(muxer, &off, &dir.join(name));
+        }
+        ffmpeg(&["-i", "second.mkv", "-map", "0", "-c", "copy", "-c:s", "mov_text", "second.mp4"]);
+        crate::mp4::tests::put_camera_preview(&dir.join("cam.mp4"), &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+        crate::mp4_data::tests::put_data_track(&dir.join("cam.mp4"), &[b"made-up gps"]);
+        let on = |file: &Path| -> Vec<bool> { Tracks::read(Path::new("ffmpeg"), file).subtitles.iter().map(|t| t.default).collect() };
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut wrong = Vec::new();
+        for (name, want) in [("off.mp4", [false, false]), ("cam.mp4", [false, false]), ("off.mov", [false, false]), ("off.mkv", [false, false]), ("second.mp4", [false, true]), ("second.mkv", [false, true])] {
+            assert_eq!(on(&dir.join(name)), want, "{name}: the original");
+            rt.block_on(async {
+                let input = Input::fetch(&op, name, (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(Path::new("ffmpeg"), &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, PUT).await.unwrap();
+            });
+            let file = dir.join("out").join(name);
+            let whole = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&file).args(["-f", "null", "-"]).output().unwrap();
+            if on(&file) != want || !whole.status.success() || !whole.stderr.is_empty() {
+                wrong.push(format!("{name}: on {:?}, not {want:?}; {}", on(&file), String::from_utf8_lossy(&whole.stderr)));
+            }
+        }
+        let cam = dir.join("out/cam.mp4");
+        let (preview, data) = (crate::mp4::tests::camera_preview_of(&cam).is_some(), crate::mp4_data::tests::data_of(&cam).len());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!((preview, data), (true, 1), "the camera's preview and data track");
     }
 
     /// The jobs that copy the streams (both audio jobs and "Same as the original") on

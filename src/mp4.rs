@@ -325,17 +325,20 @@ pub fn subtitles_off(f: &mut (impl std::io::Read + std::io::Write + std::io::See
     Ok(true)
 }
 
-/// Where the byte with the "enabled" flag of each text track of `moov` is: the subtitles, "sbtl"
-/// in an MP4 and "text" in a MOV, then the titles of the chapters ("text"), which FFmpeg writes
-/// last. `None`: a fragmented file, or a track header not of version 0 or 1 with its size.
+/// Where the byte with the "enabled" flag of each subtitle track of `moov` is: "sbtl" in an MP4,
+/// where "text" are the titles of the chapters, copied (Copy without audio) even before the
+/// subtitles; "text" in a MOV, where FFmpeg writes those of the chapters last. `None`: a
+/// fragmented file, or a track header not of version 0 or 1 with its size.
 fn subtitle_flags(moov: &[u8]) -> Option<Vec<usize>> {
     let (s, e) = inside(moov, &[b"moov"], 0, moov.len())?;
     let children = boxes(moov, s, e);
     if children.iter().any(|b| &b.0 == b"mvex") {
         return None;
     }
-    let text = children.into_iter().filter(|b| &b.0 == b"trak" && matches!(handler(moov, b.1, b.2), Some(b"sbtl" | b"text")));
-    text.map(|(_, ts, te)| {
+    let of = |kind: &[u8; 4]| children.iter().copied().filter(|b| &b.0 == b"trak" && handler(moov, b.1, b.2) == Some(kind)).collect::<Vec<_>>();
+    let (sbtl, text) = (of(b"sbtl"), of(b"text"));
+    let subtitles = if sbtl.is_empty() { text } else { sbtl };
+    subtitles.into_iter().map(|(_, ts, te)| {
         let (s, end) = inside(moov, &[b"tkhd"], ts, te)?;
         matches!((moov.get(s)?, end - s), (0, 84) | (1, 96)).then_some(s + 3)
     })
@@ -549,6 +552,9 @@ pub(crate) mod tests {
         let (done, got) = off(&made, &[true, true, false]);
         assert_eq!((done, on(&got)), (true, vec![1, 1, 0, 2, 1, 1]));
         assert_eq!(made.iter().zip(&got).filter(|(a, b)| a != b).count(), 2, "only the two flags change");
+        // The titles of the chapters copied before the subtitles are not one of them.
+        let (done, got) = off(&file(&[trak(b"vide", 64, 32), trak(b"text", 0, 0), trak(b"sbtl", 64, 32), trak(b"sbtl", 64, 32)]), &[false, true]);
+        assert_eq!((done, on(&got)), (true, vec![1, 1, 1, 0]));
         // A MOV's are "text", as its chapters, which come after.
         let (done, got) = off(&file(&[trak(b"vide", 64, 32), trak(b"text", 64, 32), trak(b"text", 0, 0)]), &[true]);
         assert_eq!((done, on(&got)), (true, vec![1, 0, 1]));

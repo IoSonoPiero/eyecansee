@@ -527,9 +527,7 @@ async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job:
         };
     }
     if holds {
-        let (tracks, file) = (tags.1.clone(), output.file.clone());
-        let muxer = crate::ffmpeg::CONTAINERS[v.container].muxer;
-        let _ = tokio::task::spawn_blocking(move || crate::ffmpeg_tracks::keep_off(muxer, &tracks, &file)).await;
+        crate::audio_job::subtitles_off(crate::ffmpeg::CONTAINERS[v.container].muxer, tags.1, output).await;
     }
     Ok(kept)
 }
