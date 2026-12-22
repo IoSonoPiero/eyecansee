@@ -142,7 +142,11 @@ fn said_and_not_turned() {
             assert_eq!(h.visible(words), video, "{name} {lang}");
             for op in [Op::Cw, Op::Ccw, Op::Half, Op::FlipH, Op::FlipV] {
                 let off = h.app.turn_op_off(op);
-                assert!(if video { off.as_deref() == Some(words) } else { off.is_some() }, "{name} {lang} {op:?}: {off:?}");
+                assert!(off.as_deref().is_some_and(|w| (w == words) == video), "{name} {lang} {op:?}: {off:?}");
+            }
+            // A sound file keeps its own reasons (Save as… sends to Convert…).
+            for (what, off) in [("save", h.app.save_off()), ("save as", h.app.save_as_off()), ("editor", h.app.edit_off(None))] {
+                assert!(off.as_deref().is_some_and(|w| (w == words) == video), "{name} {lang} {what}: {off:?}");
             }
         }
         for modifiers in [Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT] {

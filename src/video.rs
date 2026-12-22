@@ -91,9 +91,9 @@ impl App {
     }
 
     /// The video shown has no picture, only sound (an MP4 of a recorder): known once its tracks are
-    /// read, not while it opens (#446).
+    /// read, not while it opens (#446). Not a sound file (MP3, M4A), whose commands say their own.
     pub(crate) fn video_without_picture(&self) -> bool {
-        self.viewing_video() && self.playing().is_some_and(|(path, p)| self.viewed(path) && p.sound_only())
+        self.viewing_video() && self.playing().is_some_and(|(path, p)| self.viewed(path) && !decode::is_audio(path) && p.sound_only())
     }
 
     /// The video or audio file open and its player, once it opened (#193).
