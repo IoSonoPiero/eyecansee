@@ -476,7 +476,8 @@ fn keeps_camera_preview(v: &crate::ffmpeg::Video, turn: Turn) -> bool {
 /// written with `moov` last, without `+faststart`, and gets them from `put`, as Copy without
 /// sound does (#216); if that fails, the new file is made again without them. Every other
 /// video is converted as before. The data tracks left out by a container that cannot hold them
-/// are `NotHeld`; with Keep the metadata off they go unsaid.
+/// are `NotHeld`; with Keep the metadata off they go unsaid. The subtitles off in the original
+/// are turned off in a new MP4 or MOV last of all (`ffmpeg_tracks::keep_off`).
 #[allow(clippy::too_many_arguments)]
 async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: (&[(String, String)], &crate::ffmpeg_tracks::Tracks), put: crate::audio_job::Put) -> Result<(CameraPreview, DataTracks), String> {
     let has = |f: fn(&std::path::Path) -> bool| {
@@ -524,6 +525,9 @@ async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job:
                 DataTracks::NotWritten
             }
         };
+    }
+    if holds {
+        crate::audio_job::subtitles_off(crate::ffmpeg::CONTAINERS[v.container].muxer, tags.1, output).await;
     }
     Ok(kept)
 }
@@ -897,7 +901,8 @@ mod tests {
         let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
             let output = Output::free(op, "out/", new, new).await.unwrap();
-            run_ffmpeg(probe, v, &job, &input, &output, (&[], &crate::ffmpeg_tracks::Tracks::default()), put).await.unwrap()
+            let tracks = crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &input.file);
+            run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap()
         });
         (preview, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(String::from).collect())
     }
@@ -1045,6 +1050,53 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(data, DataTracks::NotHeld);
         assert!(whole && !about.contains("Data: "), "{about}");
+    }
+
+    /// SUBDEF (#442): the subtitles a video has turned off came out turned on in MP4 and MOV, and a
+    /// player showed them by itself. They stay off, also with the camera's preview and data tracks
+    /// written after FFmpeg, and with the video turned; one that is on stays on.
+    #[cfg(unix)]
+    #[test]
+    fn subtitles_off_stay_off() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("subtitles-off") else { return };
+        std::fs::write(dir.join("fake.srt"), "1\n00:00:00,000 --> 00:00:00,800\nMade-up line\n").unwrap();
+        clip(&dir, "plain.mp4", None);
+        let original = |name: &str, first: &str, second: &str| {
+            let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-i", "plain.mp4", "-i", "fake.srt", "-i", "fake.srt", "-map", "0", "-map", "1", "-map", "2", "-c", "copy", "-c:s", "srt", "-default_mode", "passthrough", "-disposition:s:0", first, "-disposition:s:1", second, name]).status();
+            assert!(made.unwrap().success());
+        };
+        original("off.mkv", "0", "0");
+        original("second.mkv", "0", "default");
+        // On or off, each subtitle track of a new file.
+        let on = |new: &str| -> Vec<bool> { read_by_ffmpeg(&dir.join("out").join(new)).0.lines().filter(|l| l.contains(": Subtitle: ")).map(|l| l.contains("(default)")).collect() };
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let (copy, mov) = (Video { encoder: "copy", ..mp4.clone() }, Video { container: 3, ..mp4.clone() });
+        let mut wrong = Vec::new();
+        let mut check = |name: &str, new: &str, v: &Video, turn: Turn, want: [bool; 2]| {
+            let (kept, _) = converted_with(&dir, &op, &probe, (name, new), (v, turn), crate::audio_job::PUT);
+            let (got, whole) = (on(new), read_by_ffmpeg(&dir.join("out").join(new)).1);
+            if got != want || !whole {
+                wrong.push(format!("{name} into {new}: on {got:?}, not {want:?}; whole {whole}"));
+            }
+            kept
+        };
+        for (name, want) in [("off.mkv", [false, false]), ("second.mkv", [false, true])] {
+            for (new, v) in [("a.mp4", &mp4), ("b.mp4", &copy), ("c.mov", &mov)] {
+                check(name, &format!("{name}-{new}"), v, Turn::default(), want);
+            }
+        }
+        // An MP4 with its subtitles off, the preview of a dashcam and a GPS track, all made up.
+        let camera = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-i", "off.mkv", "-map", "0", "-c", "copy", "-c:s", "mov_text", "cam.mp4"]).status();
+        assert!(camera.unwrap().success());
+        crate::ffmpeg_tracks::keep_off("mp4", &crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &dir.join("off.mkv")), &dir.join("cam.mp4"));
+        crate::mp4::tests::put_camera_preview(&dir.join("cam.mp4"), &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+        crate::mp4_data::tests::put_data_track(&dir.join("cam.mp4"), &[b"made-up gps"]);
+        let kept = check("cam.mp4", "d.mp4", &copy, Turn::default(), [false, false]);
+        let turned = check("cam.mp4", "e.mp4", &mp4, Turn::default().then(crate::transform::Op::Cw), [false, false]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!((kept, turned), ((CameraPreview::Copied, DataTracks::Copied), (CameraPreview::None, DataTracks::Copied)));
     }
 
     /// VTR, way A (Piero, 19/12): the data tracks of the other cameras exiftool reads went missing

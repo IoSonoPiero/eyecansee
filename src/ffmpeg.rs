@@ -336,6 +336,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
         a.extend(crate::ffmpeg_tracks::audio_maps(tracks));
     }
     a.extend(crate::ffmpeg_tracks::subtitle_maps(c.muxer, tracks));
+    a.extend(crate::ffmpeg_tracks::marks_kept(c.muxer).iter().map(|s| s.to_string()));
     let filters: Vec<String> = match card {
         _ if copy => Vec::new(),
         Some(card) => card_filters(card, v.encoder, size, enlarge, turn),
@@ -870,7 +871,7 @@ mod tests {
         assert!(a.contains("-vf scale_qsv=w='round(iw*50/100/2)*2':h='round(ih*50/100/2)*2' -c:v hevc_qsv"), "{a}");
         // #442: every audio track, and the subtitles the container holds, each with its language
         // also without the metadata; a subtitle made of pictures does not go into MP4.
-        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from) };
+        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), default: false };
         let tracks = Tracks { video: vec![track("h264", None)], audio: vec![track("aac", Some("ita")), track("ac3", Some("eng"))], subtitles: vec![track("hdmv_pgs_subtitle", None), track("subrip", Some("eng"))] };
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: false };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[], &tracks)).join(" ");
@@ -878,7 +879,7 @@ mod tests {
         assert!(a.contains("-c:a aac -b:a 128k -c:s:0 mov_text -dn -map_metadata -1 -metadata:s:a:0 language=ita -metadata:s:a:1 language=eng -metadata:s:s:0 language=eng -movflags"), "{a}");
         let v = Video { container: 1, encoder: "copy", meta: true, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
-        assert!(a.contains("-map 0:V:0 -map 0:a? -map 0:s:0 -map 0:s:1 -c:v copy -c:a copy -c:s:0 copy -c:s:1 copy -dn -map_metadata 0 -f matroska b"), "{a}");
+        assert!(a.contains("-map 0:V:0 -map 0:a? -map 0:s:0 -map 0:s:1 -disposition +0 -default_mode passthrough -c:v copy -c:a copy -c:s:0 copy -c:s:1 copy -dn -map_metadata 0 -f matroska b"), "{a}");
         // AVI: no subtitles; the sound without a language when it does not go.
         let v = Video { container: 4, encoder: "mpeg4", audio: false, meta: false, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
