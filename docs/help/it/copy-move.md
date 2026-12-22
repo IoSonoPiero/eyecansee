@@ -76,7 +76,7 @@ Chiudere EyeCanSee (la ✕ della finestra) durante una copia o uno spostamento c
 
 ## Annullare uno spostamento o una copia
 
-**Ctrl + Z** nella griglia, oppure **Modifica > Annulla lo spostamento** (**Annulla la copia** dopo una copia), annulla l'ultimo spostamento o l'ultima copia di file, fatti trascinando o con **Ctrl + C**, **Ctrl + X** e **Ctrl + V**.
+**Ctrl + Z** nella griglia o nel pannello a sinistra, oppure **Modifica > Annulla lo spostamento** (**Annulla la copia** dopo una copia), annulla l'ultimo spostamento o l'ultima copia di file, fatti trascinando o con **Ctrl + C**, **Ctrl + X** e **Ctrl + V**.
 
 - Annullare uno spostamento rimette i file e le cartelle nella cartella da cui venivano, con i loro nomi.
 - Annullare una copia manda le copie nel cestino (vedi [Eliminare e cestino](delete.md)); gli originali restano dove sono.

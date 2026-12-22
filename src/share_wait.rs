@@ -551,10 +551,19 @@ mod tests {
         assert_eq!(h.app.dir, top, "not moved up");
         h.frame(Vec::new());
         assert!(!drawn(&h, "a.png") && !drawn(&h, "b.png") && h.app.target().is_none(), "the old grid drawn, not the grid turning");
+        // Ctrl+Z does nothing meanwhile (CZPAN); then it answers, here that there is nothing to undo.
+        let nothing = Some(h.app.i18n.t("off-undo-nothing"));
+        for focus in [crate::Focus::Grid, crate::Focus::Tree] {
+            h.app.focus = focus;
+            h.key_with(egui::Key::Z, egui::Modifiers::COMMAND);
+            assert_ne!(h.app.status.status_note, nothing, "Ctrl+Z over a folder on its way, {focus:?}");
+        }
         release(&mut h, held);
         h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the listing come");
         h.frame(Vec::new());
         assert!(drawn(&h, "a.png") && h.app.error.is_none(), "the folder not shown once listed");
+        h.key_with(egui::Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(h.app.status.status_note, nothing);
     }
 
     /// NET20, as Piero changed it on 10/12 evening: Up inside a NAS with no answer within

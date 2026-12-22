@@ -96,11 +96,15 @@ impl App {
         (self.i18n.t(undo_label(&self.files_undo.last)), self.i18n.t("key-undo"))
     }
 
-    /// Ctrl+Z in the grid (in the viewer it undoes the turns, `turn_undo`). When there is nothing
-    /// it can undo, the status bar says why, as the tip of the menu's entry.
+    /// Ctrl+Z over the grid (in the viewer it undoes the turns, `turn_undo`), whichever has the
+    /// keyboard, the grid or a block of the panel on the left: a click there to open the folder of
+    /// a paste left Ctrl+Z without effect (CZPAN). Not from a field, nor while the grid turns
+    /// (`list_hidden`). When there is nothing it can undo, the status bar says why, as the tip of
+    /// the menu's entry.
     pub(crate) fn undo_files_key(&mut self, ctx: &egui::Context) {
         // A window that asks or tells is on top, or the guide: the keys are not the grid's.
-        if self.asking() || self.help.open || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+        let elsewhere = self.asking() || self.help.open || self.list_hidden() || ctx.egui_wants_keyboard_input();
+        if elsewhere || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             return;
         }
         match self.undo_files_off() {
@@ -397,6 +401,61 @@ mod tests {
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("off-undo-nothing")));
         h.until(|app| app.files().len() == 2, "the file back in the grid");
+    }
+
+    /// CZPAN: the whole app, a move into a folder opened from the panel on the left, then Ctrl+Z
+    /// with the keyboard still in the panel (on the bookmark clicked, on the folders): one press
+    /// undoes it, once. Nothing with the cursor in a field, under a message or under the guide
+    /// (nor while the grid turns: `share_wait`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn czpan_ctrl_z_with_the_keyboard_in_the_panel() {
+        use crate::Focus;
+        if crate::audit_family_1::own_folder("file_undo_app::tests::czpan_ctrl_z_with_the_keyboard_in_the_panel") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("undo-panel", &["a.png", "b.png"]);
+        let to = dir.join("dest");
+        std::fs::create_dir_all(&to).unwrap();
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder listed");
+        let here = h.app.dir.clone();
+        let mark = |name: &str, address: String| crate::bookmarks::Bookmark { name: name.into(), address };
+        h.app.settings.bookmarks = vec![mark("Made up", format!("{}/", to.display()))];
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &crate::audit_family_1::Harness, text: &str| h.painted.iter().find(|p| p.0 == text && p.1.max.x < 260.0).unwrap_or_else(|| panic!("{text} not in the panel")).1.center();
+        let title = h.app.i18n.t("bm-title").to_uppercase();
+        for (row, focus) in [("Made up", Focus::Bookmarks(0)), (title.as_str(), Focus::Tree)] {
+            h.click(at(&h, row));
+            h.until(|app| app.listing_pending.is_empty(), "the folder of the panel listed");
+            let op = h.app.loader.as_ref().unwrap().store();
+            h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: true, text: String::new() });
+            h.app.paste(Some(format!("{here}dest/")));
+            h.until(|app| app.paste_ask.is_none() && app.transfer.is_none() && app.files_undo.sealing.is_none(), "the move done");
+            assert_eq!(h.app.focus, focus, "the keyboard not in the panel");
+            let still = |h: &mut crate::audit_family_1::Harness, why: &str| {
+                h.key_with(Key::Z, Modifiers::COMMAND);
+                assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)) && to.join("a.png").exists(), "undone {why}");
+            };
+            h.app.notice = Some(Notice::new("t".into(), "x".into()));
+            still(&mut h, "behind a message");
+            h.app.notice = None;
+            h.app.help.open = true;
+            still(&mut h, "under the guide");
+            h.app.help.open = false;
+            h.frame(Vec::new());
+            h.focus_somewhere();
+            still(&mut h, "from a field");
+            h.blur();
+            h.app.status.status_note = None;
+            h.key_with(Key::Z, Modifiers::COMMAND);
+            // A second one in the same press would find the undo running, and say so.
+            assert_ne!(h.app.status.status_note, Some(h.app.i18n.t("off-undo-busy")), "twice for one press");
+            assert!(!matches!(h.app.files_undo.last, Last::Local(_)), "Ctrl+Z did nothing with the keyboard on {focus:?}");
+            h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
+            assert!(dir.join("a.png").exists() && !to.join("a.png").exists(), "{focus:?}");
+        }
     }
 
     /// The whole app: a copy into a folder, then Ctrl+Z sends the copy to the trash (the one of

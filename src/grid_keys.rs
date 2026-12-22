@@ -23,7 +23,6 @@ impl App {
         // The third Esc: after the box of the letters and the filter, the copy (#384).
         self.clip_esc(ctx);
         self.take_out_key(ctx);
-        self.undo_files_key(ctx);
         let total = n + up;
         let pos = match (self.cursor, self.up_selected) {
             (true, _) if n > 0 => Some(self.selected.min(n - 1) + up),
