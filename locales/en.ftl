@@ -2051,8 +2051,15 @@ edit-patch-front = Bring to front
 edit-patch-back = Send to back
 edit-select-hint = Select an object to change it, or choose a tool.
 edit-text-hint = Click on the image where the text goes, then type it here.
-edit-animated = **{ $name }** cannot be edited: it is animated or has several pages, and only the first image would be saved.
-edit-animated-off = This image is animated or has several pages: only the first image would be saved.
+edit-animated = **{ $name }** cannot be edited: it is animated, and only the first image would be saved.
+edit-animated-off = This image is animated: only the first image would be saved.
+# The editor on a page of a TIFF of several: in the status bar, then in the questions of its saves.
+edit-page = Page { $page } of { $total }
+edit-copy-pages = The copy has all { $total } pages: only page **{ $page }** is edited, the others stay as they are.
+edit-page-1-bit = The page is in **black and white, 1 bit** per pixel (as a fax): once edited it is saved in greys or in colour, and takes more space.
+edit-page-cmyk = The page is in **CMYK**, the colours of printing: once edited it is saved in RGB.
+# Under the choice of the metadata, when not all of it.
+edit-pages-keep = The other pages keep all their metadata.
 edit-overwrite = Overwrite the original…
 edit-overwrite-short = Overwrite…
 edit-overwrite-hint = Writes the edited image over the original, after asking; the original goes to the trash, also when deleting for good is chosen in the Options.

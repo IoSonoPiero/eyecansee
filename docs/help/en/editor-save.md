@@ -53,6 +53,15 @@ Where the original cannot be overwritten (a format EyeCanSee does not write back
 - An Ultra HDR photo from a phone stays HDR. The video of a motion photo is not kept, unless you only turned or flipped the photo. Neither is a depth map, nor the other images or data a phone photo may carry after the photo: the window before saving says so.
 - Every object, filter and crop is applied at full size.
 
+## A TIFF with several pages
+
+The editor works on one page of the file, and its saves keep the others:
+
+- **Save copy** and **Overwrite the original…** write all the pages: the one you edited, and the others as they are in the file, not compressed again. The window before saving says which page changes.
+- **Save as…** writes only the page you edited.
+- A page in black and white at 1 bit per pixel (a fax, many scans) is saved in greys or in colour once edited, and takes more space; a page in CMYK, the colours of printing, is saved in RGB. The window before saving says so. A page only turned or flipped stays as it was, unless you choose not to keep all its metadata.
+- The choice of the **Metadata** is for the page you edited: the others keep theirs, the place included, and the window says so.
+
 ## Closing with changes not saved
 
 Close, the window's ✕ or Esc first ask what to do:

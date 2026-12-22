@@ -10,8 +10,8 @@ use crate::source::File;
 
 impl Loader {
     /// Original for "Save in another format": decoded in full, with a preview no larger than a texture.
-    /// `edit`: for the editor, which does not take animations and files of several pages
-    /// (`edit_page::ANIMATED`). A picture too large for the memory is not decoded (over 32 MB not
+    /// `edit`: for the editor, which does not take animations (`edit_page::ANIMATED`), and of a
+    /// TIFF of several pages takes the page `at`. A picture too large for the memory is not decoded (over 32 MB not
     /// read past the header that tells so), unless `anyway` now or before: the page asks first.
     /// `at`: the frame or page the viewer shows (`App::frame_at`), else the first is read.
     pub fn load_original(&self, asked: u64, path: String, listed: Option<File>, edit: bool, at: Option<usize>, anyway: bool) {
@@ -26,11 +26,16 @@ impl Loader {
                     if let Some(pages) = crate::tiff_file::count(&bytes, &path) {
                         let _ = told.send(Msg::Paged(path.clone(), pages));
                     }
-                    if edit && crate::edit::save::animated(&bytes, &path) {
+                    let at = if edit { at.filter(|_| crate::save_back::pages::in_pages(&bytes, &path)) } else { at };
+                    if edit && at.is_none() && crate::edit::save::animated(&bytes, &path) {
                         return Err(crate::edit_page::ANIMATED.to_string());
                     }
+                    // The memory was asked of the first page (`view_memory::read`): this one may be larger.
+                    if let Some(need) = at.filter(|at| edit && *at > 0 && !anyway).and_then(|at| crate::edit_page::page_too_large(&bytes, &path, at)) {
+                        return Err(crate::view_memory::error(need));
+                    }
                     // Before the picture: Save as… says that it saves only this one.
-                    if crate::edit::save::animated(&bytes, &path) {
+                    if !edit && crate::edit::save::animated(&bytes, &path) {
                         let _ = told.send(Msg::Animated(path.clone()));
                     }
                     // The frame or page shown, its metadata from the file with that page first.

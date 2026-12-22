@@ -679,3 +679,11 @@ pub(crate) fn document(little: bool) -> Vec<u8> {
 pub(crate) fn one_with_thumbnail() -> Vec<u8> {
     file(II, &[picture((4, 3), (1, 8), 1, (0..12).collect()), marked(grey(9), (254, 1))])
 }
+
+/// Two pages of 16 bits per colour, 6 × 4, compressed (PackBits), in the byte order of Motorola:
+/// they cannot go in the other one without being decoded.
+pub(crate) fn deep_and_compressed() -> Vec<u8> {
+    // Each row as it is, after its length less one.
+    let row = |r: u16| [35].into_iter().chain((0..18u16).flat_map(move |v| (r * 9000 + v * 500).to_be_bytes()));
+    file(MM, &[0, 1].map(|n| picture((6, 4), (3, 16), 32773, (0..4).flat_map(|r| row(r + n)).collect())))
+}

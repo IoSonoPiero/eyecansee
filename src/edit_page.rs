@@ -41,6 +41,7 @@ mod open;
 #[cfg(test)]
 mod options_open;
 mod page;
+mod pages;
 mod patch;
 mod pick;
 mod previews;
@@ -60,6 +61,7 @@ const ZOOM_MOST: f32 = 64.0;
 const ZOOM_SALT: &str = "editor-zoom";
 pub(crate) use save::{Prepared, Written};
 pub(crate) use open::Animated;
+pub(crate) use pages::page_too_large;
 #[cfg(test)]
 pub(crate) use tools::every_tool_keys;
 
@@ -289,6 +291,8 @@ pub struct Window {
     /// What Overwrite writes, `None` where it cannot: from its name until the picture is read,
     /// then from what the file is (`App::real_name`, #440).
     pub(crate) format: Option<Format>,
+    /// The page of a TIFF of several it edits, from 0: the one the viewer showed.
+    at: usize,
     /// The number of the picture this page asked for (`convert::ask`): another is not its own
     /// (#200).
     pub(crate) asked: u64,
@@ -301,6 +305,7 @@ impl Window {
         let transparent = format != Some(Format::Jpeg);
         Window {
             format,
+            at: 0,
             asked: crate::convert::ask(),
             path,
             place: None,
@@ -680,7 +685,7 @@ impl App {
             open = false;
         } else {
             open &= self.edit_not_ready(ui, &w);
-            open &= self.big_picture_page(ui.ctx(), &mut w.original, (&w.path, w.asked, None), true);
+            open &= self.big_picture_page(ui.ctx(), &mut w.original, (&w.path, w.asked, Some(w.at)), true);
         }
         // Closing (Esc, ✕, Close) with changes not saved: asked first.
         if !open && w.changed() && w.ready.is_none() {

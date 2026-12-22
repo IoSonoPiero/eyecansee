@@ -5,7 +5,17 @@ use eframe::egui;
 
 use crate::App;
 
+/// The page `path`, of `len`, opens on: the one asked for (`App::show_page_of`), else the first.
+pub(super) fn open_on(asked: &mut Option<(String, usize)>, path: &str, len: usize) -> usize {
+    asked.take_if(|a| a.0 == path).map_or(0, |a| a.1.min(len.saturating_sub(1)))
+}
+
 impl App {
+    /// The next time the viewer opens the TIFF `path`, it is on the page `at`.
+    pub(crate) fn show_page_of(&mut self, path: &str, at: usize) {
+        self.frames.open_on = Some((path.to_string(), at));
+    }
+
     /// The page (from 0) of `path` the viewer shows, or goes back to once a file just saved is read
     /// again: the one a turn is of. The first of any other picture.
     pub(crate) fn page_on_screen(&self, path: &str) -> usize {
@@ -42,9 +52,10 @@ impl App {
     /// The pages of `path`, just saved, are still to be read: its first is not to be shown in the
     /// place of the page that was on screen (`App::held_now`).
     pub(crate) fn page_awaited(&self, path: &str) -> bool {
-        self.has_pages(path) && self.frames.shown.as_ref().is_some_and(|s| s.path == path && s.again && s.at > 0)
+        let again = self.frames.shown.as_ref().is_some_and(|s| s.path == path && s.again && s.at > 0);
+        self.has_pages(path) && !self.frames.read.contains_key(path) && (again || self.frames.open_on.as_ref().is_some_and(|(p, at)| p == path && *at > 0))
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
