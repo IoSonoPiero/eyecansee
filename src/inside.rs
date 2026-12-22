@@ -86,6 +86,11 @@ fn raw_tiff(bytes: &[u8]) -> bool {
     if bytes.get(8..10) == Some(b"CR") || matches!(bytes.get(8..12), Some(b"IIII" | b"MMMM")) {
         return true;
     }
+    // A BigTIFF is written otherwise: read as below, its pixels were taken for tags, now and then
+    // of a sensor (#439). No camera writes one.
+    if bytes[2..4].contains(&43) {
+        return false;
+    }
     let mut todo: Vec<usize> = u32_at(4).map(|at| at as usize).into_iter().collect();
     for _ in 0..MOST {
         let Some(at) = todo.pop() else { return false };

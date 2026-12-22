@@ -103,12 +103,15 @@ fn pages_and_animations_not_lost_under_any_name() {
         for name in NAMES {
             assert!(crate::decode::decode_full(&bytes, name).is_ok(), "{what} called {name} opens");
             let made = [("overwrite", overwritten(&bytes, name)), ("save", turned(&bytes, name)), ("convert", converted(&bytes, name, Some(Format::Png))), ("resize", converted(&bytes, name, None))];
-            lost.extend(made.iter().filter(|m| m.1.is_ok()).map(|m| format!("{what} called {name}: {}", m.0)));
+            // What is written has them all: the pages of a TIFF (#439).
+            let kept = |out: &[u8]| crate::tiff_file::count(out, "a.tif").is_some_and(|n| Some(n) == crate::tiff_file::count(&bytes, "a.tif"));
+            lost.extend(made.iter().filter(|m| m.1.as_ref().is_ok_and(|out| !kept(out))).map(|m| format!("{what} called {name}: {}", m.0)));
         }
     }
     assert!(lost.is_empty(), "{} ways to lose them:\n{}", lost.len(), lost.join("\n"));
     for (what, bytes) in files_of_several() {
         assert!(NAMES.iter().all(|name| crate::edit::save::animated(&bytes, name)), "{what}");
+        assert!(NAMES.iter().all(|name| crate::tiff_file::is_paged(&bytes, name) == (what == "TIFF")), "{what}: its pages");
     }
 }
 
@@ -282,5 +285,24 @@ fn raw_photos_by_content_live() {
         let real = crate::inside::real_name(&bytes, "a.jpg");
         println!("{:?}: {real} in {:?}", file.file_name(), start.elapsed());
         assert!(crate::decode::is_raw(&real), "{:?}: {real}", file.file_name());
+    }
+}
+
+/// A BigTIFF is never taken for a RAW photo (#439): its first pixels, read as the directory of a
+/// small TIFF, may say "a sensor's" (here made to).
+#[test]
+fn big_tiff_is_no_raw_photo() {
+    let mut out = Cursor::new(Vec::new());
+    let mut enc = tiff::encoder::TiffEncoder::new_big(&mut out).unwrap();
+    // As the entries from byte 10, each PhotometricInterpretation (262), one SHORT, 32803.
+    let entry = [6u8, 1, 3, 0, 1, 0, 0, 0, 0x23, 0x80, 0, 0];
+    let pixels: Vec<u8> = (0..64 * 64).map(|n| entry[(n + 6) % 12]).collect();
+    enc.write_image::<tiff::encoder::colortype::Gray8>(64, 64, &pixels).unwrap();
+    let bytes = out.into_inner();
+    assert_eq!(bytes[16..22], pixels[..6], "the pixels come first");
+    for name in ["a.tif", "a.jpg"] {
+        assert!(super::real_name(&bytes, name).ends_with(".tif"), "{name}: {}", super::real_name(&bytes, name));
+        assert_eq!(crate::decode::decode_full(&bytes, name).unwrap().to_luma8().as_raw(), &pixels);
+        assert_eq!(crate::tiff_file::count(&bytes, name), Some(1));
     }
 }
