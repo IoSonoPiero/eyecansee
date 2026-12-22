@@ -106,10 +106,10 @@ impl App {
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
                 Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),
                 Msg::Animated(path) => _ = self.animated.insert(path),
-                Msg::Paged(path, pages) => self.frames.count(&self.base, &path, pages),
+                Msg::Paged(path, pages) => self.on_paged(&path, pages),
                 Msg::TurnLooked(number, names) => self.on_turn_looked(number, names),
                 Msg::RealName(path, real) => self.real_names.extend([(path, real)]),
-                Msg::Frames(path, seq) => self.frames.read.extend([(path, seq)]),
+                Msg::Frames(path, seq) => self.on_frames(path, seq),
                 #[cfg(feature = "pdf")]
                 Msg::Pdf(got) => self.on_pdf_read(ctx, got),
                 #[cfg(feature = "print")]

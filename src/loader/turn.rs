@@ -21,14 +21,18 @@ impl Loader {
 
     /// "Save" from the viewer, first half: the image turned in memory. The confirmation shows
     /// whether it lost quality, then `replace_with` writes exactly that. Of a TIFF of several pages
-    /// only `page` (from 0), the one shown.
-    pub fn prepare(&self, path: String, turn: crate::transform::Turn, page: usize, anyway: bool) {
+    /// only `page` (from 0), the one shown; `seen`: the pages the viewer has of the file, of which it
+    /// must still be that one.
+    pub fn prepare(&self, path: String, turn: crate::transform::Turn, page: usize, seen: Option<Arc<crate::frames::Sequence>>, anyway: bool) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
             let r = match crate::inside::is_video(&op, &path).await {
                 Ok(true) => Ok((Vec::new(), false)),
-                Ok(false) => turned(&op, &path, (turn, Some(page)), anyway).await,
+                Ok(false) => match turned(&op, &path, (turn, Some(page)), anyway).await {
+                    Ok(made) => page_seen(made, seen, page, &path).await,
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             };
             let r = r.map(|(data, lossy)| (Arc::new(data), lossy));
@@ -87,4 +91,18 @@ impl Loader {
             }
         });
     }
+}
+
+/// The file with a page of a TIFF turned (`made`), when that page, `page`, is the one of the pages
+/// `seen`: another program may have written the file since, with its pages in other places (#439).
+async fn page_seen(made: (Vec<u8>, bool), seen: Option<Arc<crate::frames::Sequence>>, page: usize, path: &str) -> Result<(Vec<u8>, bool), source::Error> {
+    let same = move || {
+        let same = match seen.as_deref() {
+            Some(crate::frames::Sequence::Pages(pages)) => pages.with_file(|file| crate::tiff_file::mark::same_page(file, &made.0, page)),
+            _ => true,
+        };
+        same.then_some(made)
+    };
+    let made = tokio::task::spawn_blocking(same).await.map_err(|e| ("error-detail", e.to_string()))?;
+    made.ok_or_else(|| ("save-file-changed", source::name(path).to_string()))
 }

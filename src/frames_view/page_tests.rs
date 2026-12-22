@@ -255,3 +255,87 @@ fn the_page_saved_stays_drawn_until_read() {
     h.app.turn_to_page(&ctx, 2);
     assert!(h.app.held.is_none(), "the page before drawn as this one");
 }
+
+/// The file written again by another program with fewer pages, the viewer on one it has no more: the
+/// last there is, with no turn of the one that was there; with one page left, a picture as any
+/// other. It stayed on "Loading", "Page 7 / 3".
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn written_from_outside_with_fewer_pages() {
+    if own_folder("frames_view::page_tests::written_from_outside_with_fewer_pages") {
+        return;
+    }
+    let scan = |w: u32, n: u8| tiff_pages(&(1..=n).map(|v| (w, 300, 10 * v)).collect::<Vec<_>>());
+    let mut h = viewed("page-outside", "a.tif", &scan(400, 7));
+    let ctx = h.ctx.clone();
+    pages(&mut h);
+    h.app.go_to_page(&ctx, 6);
+    assert_eq!(grey(&mut h), 70);
+    let (file, path) = (folder("page-outside", &[]).join("a.tif"), h.app.files()[0].path.clone());
+    // Drawn with the width of the new file.
+    let written = |h: &mut Harness, w, n: u8| {
+        std::fs::write(&file, scan(w, n)).unwrap();
+        h.app.relist(crate::source::parent(&path));
+        let drawn = |a: &crate::App| a.full.get(&0).and_then(|p| p.as_ref().ok()).is_some_and(|p| crate::paint::turned_size(p, Turn::default()).x == w as f32);
+        h.until(|a| a.page_count(&path) == Some(n.into()) && drawn(a) && a.page_now(0) == PageNow::Drawn, "the page of the new file drawn");
+        h.frame(Vec::new());
+    };
+    // As many pages: the same one, as it is now; the first too.
+    h.app.go_to_page(&ctx, 0);
+    written(&mut h, 410, 7);
+    assert_eq!((shown(&h), grey(&mut h)), (Some(0), 10));
+    h.app.go_to_page(&ctx, 6);
+    assert_eq!(grey(&mut h), 70);
+    written(&mut h, 420, 7);
+    assert_eq!((shown(&h), grey(&mut h)), (Some(6), 70));
+    h.app.turn = Turn::default().then(Op::Cw);
+    written(&mut h, 440, 3);
+    assert_eq!((shown(&h), grey(&mut h)), (Some(2), 30));
+    assert!(h.app.turn.is_none(), "the turn of the page 7 on the page 3");
+    assert!(h.app.held_now(0).is_none() && h.app.held.is_none(), "the picture of before held for ever");
+    h.frame(Vec::new());
+    assert!(h.visible(&h.app.i18n.t_args("frames-page", &[("n", "3"), ("total", "3")])), "{:?}", h.painted);
+    written(&mut h, 460, 1);
+    h.frame(Vec::new());
+    assert!(shown(&h).is_none() && h.app.page_now(0) == PageNow::Drawn, "still on the pages of before");
+    let bar = |total: &str| h.app.i18n.t_args("frames-page", &[("n", total), ("total", total)]);
+    assert!(!h.visible(&bar("3")) && !h.visible(&bar("1")), "{:?}", h.painted);
+}
+
+/// Save of a turn on a file that another program wrote meanwhile, its pages in other places: nothing
+/// is turned but the page on screen.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_turn_is_never_of_another_page() {
+    if own_folder("frames_view::page_tests::a_turn_is_never_of_another_page") {
+        return;
+    }
+    let before = tiff_pages(&[(400, 300, 10), (400, 300, 60), (400, 300, 110)]);
+    let mut h = viewed("page-other-turn", "a.tif", &before);
+    pages(&mut h);
+    h.key(Key::PageDown);
+    assert_eq!(grey(&mut h), 60);
+    let loader = h.app.loader.as_ref().unwrap();
+    let (path, turn) = (h.app.files()[0].path.clone(), Turn::default().then(Op::Cw));
+    let seen = h.app.frames.read.get(&path).cloned();
+    let file = folder("page-other-turn", &[]).join("a.tif");
+    let write = |pages: &[usize]| std::fs::write(&file, crate::tiff_file::rewrite::keep(&before, pages).unwrap()).unwrap();
+    // The page is taken from the messages here, before the app reads the new file.
+    let prepared = |page, seen| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::loader::Loader::new(h.app.rt.handle().clone(), loader.store(), h.app.base.clone(), tx, h.ctx.clone()).prepare(path.clone(), turn, page, seen, false);
+        match rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap() {
+            crate::loader::Msg::Prepared(_, _, r) => r.map(|_| ()).map_err(|e| e.0),
+            _ => panic!("another message"),
+        }
+    };
+    assert_eq!(prepared(1, seen.clone()), Ok(()));
+    write(&[1, 2]);
+    assert_eq!(prepared(1, seen.clone()), Err("save-file-changed"), "the page after turned in its place");
+    write(&[0, 2, 1]);
+    assert_eq!(prepared(1, seen.clone()), Err("save-file-changed"));
+    // Another page changed, this one where it was.
+    let made = crate::tiff_file::rewrite::turn(&before, turn, Some(0)).unwrap();
+    std::fs::write(&file, made).unwrap();
+    assert_eq!(prepared(1, seen), Ok(()));
+}

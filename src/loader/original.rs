@@ -23,7 +23,8 @@ impl Loader {
             let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
                     let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
-                    if let Some(pages) = crate::tiff_file::count(&bytes, &path) {
+                    let pages = crate::tiff_file::count(&bytes, &path);
+                    if let Some(pages) = pages {
                         let _ = told.send(Msg::Paged(path.clone(), pages));
                     }
                     let at = if edit { at.filter(|_| crate::save_back::pages::in_pages(&bytes, &path)) } else { at };
@@ -49,6 +50,8 @@ impl Loader {
                     let mut original = crate::encode::Original::with_meta_beside(image, &file, &path, sidecar.as_deref());
                     drop(file);
                     original.notes = notes;
+                    // To know this page again in the file as it is when it is saved.
+                    original.mark = pages.and_then(|_| crate::tiff_file::mark::Mark::of(&bytes, at.unwrap_or(0)));
                     // Save in another format writes the picture alone (`Original::alone`); the
                     // editor needs the whole XMP to save a phone photo as it was.
                     let mut original = if edit { original } else { original.alone() };

@@ -226,3 +226,19 @@ fn every_page_has_its_memory_looked_at() {
         assert!(crate::view_memory::need_of(&e).is_some(), "the page was decoded: {e}");
     }
 }
+
+/// The size of the file is asked by the window's thread while a page is decoded, which holds the
+/// file: it is told at once (it waited for the page, the window still).
+#[test]
+fn the_size_does_not_wait_for_a_page() {
+    let bytes = tiff_pages(&[(4, 3, 10), (4, 3, 20)]);
+    let (size, p) = (bytes.len(), pages(bytes));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        let decoding = p.file.lock().unwrap();
+        s.spawn(|| tx.send(p.file_size()));
+        let told = rx.recv_timeout(std::time::Duration::from_secs(5));
+        drop(decoding);
+        assert_eq!(told, Ok(size));
+    });
+}

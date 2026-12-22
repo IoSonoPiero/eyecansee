@@ -2,13 +2,55 @@
 //! over the original, which have all the pages with that one edited, the others not compressed
 //! again. Save as… has the page alone, as the picture of any other file.
 
+use std::sync::Arc;
+
 use crate::App;
 use crate::edit::doc::Doc;
 use crate::edit::save::{self, Depth, Plan};
 use crate::encode::{Format, Original, TiffCompression};
 use crate::meta_strip::Keep;
 use crate::source::Error;
+use crate::tiff_file::mark::Mark;
 use crate::tiff_file::rewrite;
+
+/// The page edited is no longer in the file, or not surely: nothing is written.
+const CHANGED: &str = "edit-page-changed";
+
+pub(super) fn changed(name: &str) -> Error {
+    (CHANGED, name.to_string())
+}
+
+/// The file a save starts from and where the page edited, known by `mark`, is in it. `before`: the
+/// one the save before started from, with its place; `now`: the file `name` as it is, read when
+/// there was none, or when it is not the one last read or written. The pages others took out or
+/// changed stay so, and the page edited is found where it is: never another in its place (the
+/// first save took it by its number alone).
+/// `written`: the page as the last save over the file left it, in whose place goes the one of
+/// `before`, for the save to start from the original as always.
+pub(super) fn start(mark: Option<Mark>, (before, at): (Option<Arc<Vec<u8>>>, usize), now: Option<Arc<Vec<u8>>>, written: Option<Option<Mark>>, name: &str) -> Result<(Arc<Vec<u8>>, usize), Error> {
+    let (before, now) = match (before, now) {
+        (Some(before), None) => return Ok((before, at)),
+        (None, None) => return Err(changed(name)),
+        (before, Some(now)) => (before, now),
+    };
+    // A picture alone in its file, then and now, is saved as any other.
+    if !mark.is_some_and(|m| m.several) && !crate::save_back::pages::in_pages(&now, name) {
+        return Ok((before.unwrap_or(now), at));
+    }
+    match (before, written) {
+        (Some(before), _) if before == now => Ok((before, at)),
+        (Some(before), Some(written)) => {
+            let there = written.and_then(|m| m.find(&now)).ok_or_else(|| changed(name))?;
+            log!("edit: the file changed, its page {} is now {}", at + 1, there + 1);
+            let back = rewrite::one(&before, at).and_then(|page| rewrite::replace_page(&now, there, &page));
+            Ok((Arc::new(back.map_err(|e| e.source())?), there))
+        }
+        _ => {
+            let there = mark.and_then(|m| m.find(&now)).ok_or_else(|| changed(name))?;
+            Ok((now, there))
+        }
+    }
+}
 
 /// A page of a file of several, in a save of the editor (`save::Prepared`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

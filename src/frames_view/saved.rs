@@ -21,6 +21,18 @@ impl App {
         self.viewing.and(self.frames.shown.as_ref()).filter(|s| s.path == path).map_or(0, |s| s.at)
     }
 
+    /// The pages the viewer has of `path`, on which it shows one: what is turned is that very one.
+    pub(crate) fn pages_seen(&self, path: &str) -> Option<std::sync::Arc<crate::frames::Sequence>> {
+        self.frames.read.get(path).filter(|_| self.frames.has_pages(path)).cloned()
+    }
+
+    /// The page of `path` on screen is at `at` in the file as it is now (the editor found it there).
+    pub(crate) fn page_found_at(&mut self, path: &str, at: usize) {
+        if let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) {
+            shown.at = at;
+        }
+    }
+
     /// "Only page 2 of 5 changes…", a paragraph for the confirmation of Save on a TIFF of several
     /// pages; empty for any other picture.
     pub(crate) fn only_this_page(&self, path: &str) -> String {

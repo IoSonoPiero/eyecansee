@@ -14,6 +14,7 @@ use image::metadata::Orientation;
 
 use crate::encode::Format;
 
+pub(crate) mod mark;
 pub(crate) mod rewrite;
 
 /// Most directories followed: far beyond any document, so that a made-up file of hundreds of MB

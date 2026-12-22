@@ -43,6 +43,8 @@ pub struct Pages {
     first: u64,
     /// The file, its header pointed at the page while it is decoded: one copy for all of them.
     file: Mutex<Vec<u8>>,
+    /// Its length, asked by the window's thread: `file` is held as long as a page is decoded.
+    size: usize,
     held: Mutex<Held>,
     cap: usize,
 }
@@ -68,7 +70,7 @@ impl Pages {
         }
         let Ok(found) = crate::tiff_file::pages(&mut std::io::Cursor::new(&bytes)) else { return Err(bytes) };
         let offsets = found.list.iter().map(|p| p.at).collect();
-        Ok(Self { base: base.into(), name: name.into(), offsets, cut: found.cut, first: found.first, file: Mutex::new(bytes), held: Mutex::default(), cap: CAP })
+        Ok(Self { base: base.into(), name: name.into(), offsets, cut: found.cut, first: found.first, size: bytes.len(), file: Mutex::new(bytes), held: Mutex::default(), cap: CAP })
     }
 
     pub fn len(&self) -> usize {
@@ -77,7 +79,7 @@ impl Pages {
 
     /// The bytes of the file, held as long as this is.
     pub fn file_size(&self) -> usize {
-        self.file.lock().unwrap().len()
+        self.size
     }
 
     /// The page `n` decoded as the viewer decodes a TIFF (`decode::decode`). One too large for
@@ -108,7 +110,7 @@ impl Pages {
         made.unwrap_or_else(|payload| Err(crate::edit_page::fault_text(&*payload)))
     }
 
-    /// `f` on the file as it is.
+    /// `f` on the file as it is. Waits for the page being decoded: not on the window's thread.
     pub fn with_file<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T {
         f(&self.file.lock().unwrap())
     }

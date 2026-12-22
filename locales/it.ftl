@@ -2079,6 +2079,8 @@ edit-page-1-bit = La pagina è in **bianco e nero a 1 bit** per pixel (come un f
 edit-page-cmyk = La pagina è in **CMYK**, i colori della stampa: una volta modificata viene salvata in RGB.
 # Under the choice of the metadata, when not all of it.
 edit-pages-keep = Le altre pagine tengono tutti i loro metadati.
+# Not saved: the TIFF was written meanwhile, and the page edited is not found in it for sure.
+edit-page-changed = **{ $detail }** nel frattempo è cambiato, e la pagina aperta qui non c'è più com'era: non è stato salvato niente. Con Salva come… puoi tenerla, con le tue modifiche, in un file nuovo.
 edit-overwrite = Sovrascrivi l'originale…
 edit-overwrite-short = Sovrascrivi…
 edit-overwrite-hint = Scrive l'immagine modificata sopra l'originale, dopo aver chiesto; l'originale va nel cestino, anche quando nelle Opzioni è scelta l'eliminazione definitiva.
@@ -2353,6 +2355,8 @@ save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
     È un'immagine animata: salvandoci sopra resterebbe solo il primo fotogramma.
 # Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
 save-one-page = Cambia solo la pagina **{ $page }** di { $total }: le altre restano come sono.
+# A turn of the viewer not saved: the TIFF was written meanwhile by another program.
+save-file-changed = **{ $detail }** nel frattempo è cambiato, e le sue pagine possono non essere più le stesse: non è stato salvato niente.
 save-extra = Le modifiche non si possono salvare sopra **{ $detail }**.
     Contiene anche il video di una foto in movimento o una mappa di profondità, che andrebbero persi.
 save-temp-copy = Qui non si può **salvare sopra l'originale**: questa è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo.
