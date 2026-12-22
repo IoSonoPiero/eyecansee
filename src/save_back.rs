@@ -10,6 +10,8 @@ use image::codecs::{gif, png};
 use crate::encode::{Format, Options, Original};
 use crate::transform::Turn;
 
+pub(crate) mod pages;
+
 /// The file turned, in its own format: a JPEG without re-encoding when its size allows it,
 /// otherwise at quality 95; the others encoded again, a lossless WebP still lossless. Also says
 /// whether it was encoded again with loss (the confirmation warns about it).

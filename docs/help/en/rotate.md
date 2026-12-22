@@ -20,13 +20,15 @@ They work on photos, and the three rotations on videos too (see below); on 3D mo
 
 **Ctrl + Z** undoes the last turn or flip not saved yet, and **Ctrl + Y** (or **Ctrl + Shift + Z**) redoes it. When the photo is back as it is on disk, it is no longer marked as changed.
 
+A **TIFF with several pages** is turned one page at a time: the turn is of the page shown, and **Save** changes only that page; the other pages stay as they are in the file. Going to another page of the file with a turn not saved asks first too, in the same way.
+
 If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
 
 ## In the grid
 
 Select one or more photos and choose a turn or a flip from the **Image** menu, the toolbar or the right-click menu, or press **Ctrl + R** or **Ctrl + Shift + R**. A window says how many photos will be saved over and where the originals go; **Save** does it, **Cancel** (or **Esc**) does nothing. **Enter** does not confirm here, so you cannot overwrite many photos by mistake. The thumbnails are then made again, and a message titled with what was done (for example **Images rotated**) says how many photos were saved. When some were skipped, it names them: the first ten, then how many more; ![Copy the message](icon://copy) copies the message with every name.
 
-Images in a format Save does not write over (HEIC, RAW…) are skipped, and the window says how many. Animated images, files with several pages and photos with a depth map (the portrait photos of some phones) are skipped too, because saving over them would lose those parts; phone motion photos are turned with their video, and Ultra HDR phone photos with their HDR. A photo that is still being saved (after a turn made just before, for example) is left out too. If every chosen photo is still being saved, the window says so. When the only photo chosen cannot be saved over itself, the window says why and offers **Save as…**, already turned.
+Images in a format Save does not write over (HEIC, RAW…) are skipped, and the window says how many. Animated images and photos with a depth map (the portrait photos of some phones) are skipped too, because saving over them would lose those parts; phone motion photos are turned with their video, and Ultra HDR phone photos with their HDR. A **TIFF with several pages** is turned with **all its pages**: to turn only one, open the file and go to that page. A photo that is still being saved (after a turn made just before, for example) is left out too. If every chosen photo is still being saved, the window says so. When the only photo chosen cannot be saved over itself, the window says why and offers **Save as…**, already turned.
 
 ## Videos
 
@@ -36,6 +38,7 @@ A video is turned as a photo is, in the viewer or in the grid, and saved over th
 
 - The original goes where a deletion would send it, usually the trash, so you can get it back (on Windows with the Recycle Bin turned off, the hidden `.EyeCanSee-trash` folder next to it). See [Deleting and the trash](delete.md).
 - A JPEG is turned without losing quality when its width and height are multiples of 16 pixels; otherwise it is saved again at the quality it had. WebP, AVIF and GIF are saved again too, and may lose a little quality. The confirmation says so.
+- A TIFF with several pages keeps them all, and its pages are not compressed again: only the note that says which way up a page is changes.
 - The metadata (date, camera, place) stays in the file.
 - Phone photos with Ultra HDR keep their HDR, and motion photos keep their video, shown turned like the photo (the video is not encoded again).
 - An image that would need more than half of the computer's memory to be saved again (for example a HEIC, a 16-bit TIFF or a PNG of hundreds of megapixels, on a computer with 8 GB) is not saved at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee); the choice holds for that file until EyeCanSee is closed. In the grid such an image is left out, and the message at the end names it. EyeCanSee never asks this for a JPEG turned without losing quality: it is not decoded.

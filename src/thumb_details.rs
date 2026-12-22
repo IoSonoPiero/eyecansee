@@ -54,6 +54,9 @@ pub struct Info {
     /// Of a CAD drawing, its number and revision ("A-101 rev. C", `cad_meta::summary`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<String>,
+    /// Of a TIFF, how many pages it has (#439): one is `Some(1)`, `None` not counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<u32>,
 }
 
 impl Info {
@@ -63,7 +66,7 @@ impl Info {
     pub fn of(bytes: &[u8], name: &str, thumb: (u32, u32), decoded: Option<[u32; 2]>) -> Info {
         let pixels = crate::decode::header(bytes, name).map(|h| upright(h.size, thumb)).or(decoded);
         let taken = crate::meta::taken(bytes);
-        Info { pixels, taken, duration: None, drawing: None }
+        Info { pixels, taken, pages: pages_in(bytes, name), ..Info::default() }
     }
 
     /// From the metadata panel's reading of a video or a sound (`video_read::video_meta`): its
@@ -71,7 +74,7 @@ impl Info {
     pub fn of_video(meta: &crate::meta::Meta) -> Info {
         let field = |label: &str| meta.fields.iter().find(|(_, l, _)| *l == label).map(|(_, _, v)| v.clone());
         let px = |label: &str| field(label).and_then(|v| v.parse::<u32>().ok());
-        Info { pixels: px("meta-width").zip(px("meta-height")).map(|(w, h)| [w, h]), taken: field("meta-taken"), duration: field("meta-duration"), drawing: None }
+        Info { pixels: px("meta-width").zip(px("meta-height")).map(|(w, h)| [w, h]), taken: field("meta-taken"), duration: field("meta-duration"), ..Info::default() }
     }
 
     pub fn to_json(&self) -> String {
@@ -80,6 +83,18 @@ impl Info {
 
     pub fn from_json(s: &str) -> Option<Info> {
         serde_json::from_str(s).ok()
+    }
+}
+
+/// The pages of the TIFF `bytes` called `name`, a whole file or its start; `None` when it is not a
+/// TIFF, or goes on after `bytes`.
+pub(crate) fn pages_in(bytes: &[u8], name: &str) -> Option<u32> {
+    use crate::tiff_file::{Error, count, is_tiff, pages};
+    match is_tiff(bytes).then(|| pages(&mut std::io::Cursor::new(bytes)))? {
+        Err(Error::Cut) => None,
+        Ok(p) if p.cut => None,
+        // A RAW photo under a TIFF's name: one picture, not to be counted again.
+        _ => Some(count(bytes, name).map_or(1, |n| n as u32)),
     }
 }
 
@@ -152,21 +167,20 @@ impl crate::App {
     }
 
     /// The details of the files `files` (indices among the images, those on screen) asked once each,
-    /// when the line shows something read from the file.
+    /// when the line shows something read from the file; those of a TIFF always, for the number of
+    /// its pages (#439), but then only from the cache (`Loader::load_infos`).
     pub(crate) fn ask_infos(&mut self, files: std::ops::Range<usize>) {
         let rows = self.detail_rows();
         let d = self.settings.thumb_details;
-        if !(rows.measures && (d.pixels || d.drawing) || rows.date && (d.date || d.duration)) {
-            return;
-        }
+        let shown = rows.measures && (d.pixels || d.drawing) || rows.date && (d.date || d.duration);
         let Some(loader) = &self.loader else { return };
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return };
-        let wanted: Vec<_> = listing.files.get(files).unwrap_or_default().iter().filter(|f| !self.thumb_state.thumb_infos.contains_key(&version(f)) && !self.thumb_state.info_asked.contains(&version(f))).cloned().collect();
+        let wanted: Vec<_> = listing.files.get(files).unwrap_or_default().iter().filter(|f| shown || crate::thumb_queue::tiff_name(&f.path)).filter(|f| !self.thumb_state.thumb_infos.contains_key(&version(f)) && !self.thumb_state.info_asked.contains(&version(f))).cloned().collect();
         if wanted.is_empty() {
             return;
         }
         self.thumb_state.info_asked.extend(wanted.iter().map(version));
-        loader.load_infos(self.generation, wanted);
+        loader.load_infos(self.generation, wanted, shown);
     }
 
     /// The row of dimensions and size of `file`, and the row of its date and duration, with the tip
@@ -242,7 +256,7 @@ mod tests {
             ],
             gps: None,
         };
-        assert_eq!(Info::of_video(&meta), Info { pixels: Some([1080, 1920]), taken: Some("2026-10-09 17:48:35".into()), duration: Some("1:24".into()), drawing: None });
+        assert_eq!(Info::of_video(&meta), Info { pixels: Some([1080, 1920]), taken: Some("2026-10-09 17:48:35".into()), duration: Some("1:24".into()), ..Info::default() });
         // A sound: no pixels.
         let sound = Meta { fields: vec![(Group::Shot, "meta-duration", "3:00".into())], gps: None };
         assert_eq!(Info::of_video(&sound), Info { duration: Some("3:00".into()), ..Info::default() });
@@ -263,7 +277,7 @@ mod tests {
         let mut bytes = Vec::new();
         image::DynamicImage::new_rgb8(64, 32).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg).unwrap();
         let info = Info::of(&bytes, "a.jpg", (64, 32), None);
-        assert_eq!(info, Info { pixels: Some([64, 32]), taken: None, duration: None, drawing: None });
+        assert_eq!(info, Info { pixels: Some([64, 32]), ..Info::default() });
         assert_eq!(Info::from_json(&info.to_json()), Some(info));
         // A cache row of another version (fields more or fewer) still reads.
         assert_eq!(Info::from_json(r#"{"pixels":[3,2],"later":1}"#).unwrap().pixels, Some([3, 2]));

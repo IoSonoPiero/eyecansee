@@ -61,9 +61,12 @@ fn a_page_being_read_is_waited_for() {
     let seq = pages(&mut h);
     let Sequence::Pages(p) = &*seq else { panic!("not pages") };
     assert_eq!(grey(&mut h), 0);
-    h.until(|_| !p.start(), "the thread at rest or at work");
-    p.show(20);
-    h.until(|_| p.start(), "the pages near the first read");
+    // Each frame the viewer asks for those near the first again.
+    let near = |_: &crate::App| {
+        p.show(20);
+        p.start()
+    };
+    h.until(near, "the thread of the pages near the first at rest");
     h.app.go_to_page(&ctx, 20);
     for _ in 0..3 {
         h.frame(Vec::new());

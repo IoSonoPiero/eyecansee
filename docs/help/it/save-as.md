@@ -60,6 +60,16 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima 
 - Codifica aritmetica e JPEG senza perdita fanno file più piccoli o identici, ma molti programmi non li aprono.
 - Le HEIC le scrive FFmpeg, con il suo codificatore HEVC (x265, o kvazaar, che scrive solo a 8 bit): EyeCanSee non ne ha uno suo, per i brevetti di HEVC. Quando sul computer non c'è un FFmpeg che sappia scriverle, l'elenco mostra **HEIC (serve FFmpeg)**, in grigio: sceglierla apre **Serve FFmpeg**, dove **Scarica FFmpeg** lo scarica una volta sola (vedi [Componenti aggiuntivi](components.md)); appena c'è, HEIC viene scelta. Con **Sempre di sistema, qualunque versione sia** in **Strumenti > Opzioni… > Video**, e un FFmpeg di sistema che non sa scrivere HEVC, non si può scegliere; passandoci sopra si legge il perché. **10 bit per colore** è grigia quando quell'FFmpeg scrive solo a 8 bit.
 
+## File con più pagine
+
+Per un TIFF con più pagine qui si vede quella che stavi guardando nel visore, o la prima se apri Salva come dalla griglia. Il file nuovo può averle tutte o solo quella:
+
+- Con il formato **TIFF** c'è una casella, **Tutte le pagine**, con il loro numero, già spuntata: il file nuovo ha tutte le pagine, ognuna salvata con le opzioni e i metadati che hai scelto. La rotazione fatta nel visore vale solo per la pagina mostrata. Il peso a destra è quello della sola pagina mostrata.
+- Senza la spunta, o con un altro formato, viene salvata solo la pagina mostrata, a piena qualità, e c'è scritto quale.
+- Se una pagina non si legge, o chiede più memoria di quanta ne può usare un'immagine, non viene salvato nessun file, e c'è scritto quale pagina è: non esce mai un file con meno pagine senza dirtelo. Togli la spunta a **Tutte le pagine** per salvare la pagina mostrata.
+
+Per avere un JPEG o un PNG di ogni pagina usa [Convertire e ridimensionare](convert.md). Dopo aver salvato tutte le pagine dal visore, il visore mostra il file nuovo dalla prima pagina.
+
 ## Metadati
 
 **Metadati** dice cosa tiene il file nuovo dei metadati dell'originale, e parte da **Tutti (EXIF, XMP, IPTC, profilo colore)**: la fotocamera, la data dello scatto, il luogo (GPS), autore, copyright, descrizioni, parole chiave, il profilo colore e la risoluzione (punti per pollice). Le altre due scelte servono per una copia da condividere:
@@ -80,7 +90,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 
 - JPEG e Radiance HDR non hanno la trasparenza: le parti trasparenti diventano bianche. La pagina lo dice.
 - Un'icona (ICO) contiene al massimo 256 × 256 pixel: un'immagine più grande viene ridotta. La pagina lo dice.
-- Un'immagine animata (GIF, WebP, APNG, AVIF) o con più pagine (TIFF) viene salvata come un'immagine sola: dal visore il fotogramma o la pagina che si sta guardando, a piena qualità; dalla griglia il primo fotogramma o la prima pagina. Se il visore mostra solo il primo (vedi [Limiti noti](limits.md)), viene salvato quello. La pagina dice che il file nuovo ha una sola immagine.
+- Un'immagine animata (GIF, WebP, APNG, AVIF) viene salvata come un'immagine sola: dal visore il fotogramma che si sta guardando, a piena qualità; dalla griglia il primo. Se il visore mostra solo il primo (vedi [Limiti noti](limits.md)), viene salvato quello. La pagina lo dice.
 - Un modello glTF che mette una sua parte più volte nella gerarchia, cosa che il formato non permette, mostra quella parte una volta sola: il file nuovo la contiene una volta sola, e la pagina lo dice.
 - Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer non viene aperta subito: una finestra dice quanta memoria le serve e propone **Apri comunque** (il computer può allora rallentare molto, oppure il sistema può chiudere EyeCanSee). La scelta vale per quel file finché EyeCanSee resta aperto. **Annulla** è la scelta predefinita (anche con **Invio** ed **Esc**) e chiude la pagina.
 - EyeCanSee non sa scrivere JPEG XL, e scrive HEIC solo tramite FFmpeg: vedi [Formati supportati](formats.md).

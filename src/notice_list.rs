@@ -123,7 +123,7 @@ pub(crate) fn with_guide(i18n: &I18n, told: Notice, page: &'static str) -> Notic
 
 /// The message at the end of a turn or a flip in the grid (`title`, and `done`: what was saved),
 /// with the pictures it left out: those that cannot be saved over themselves (`skipped`:
-/// animated, with several pages…, or in a format not written, as `replace::rewritten` names
+/// animated…, or in a format not written, as `replace::rewritten` names
 /// them), those too large for the memory (`large`, #177), and those that could not be read or
 /// written (`failed`), each with its error.
 pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String], large: &[String], failed: &[(String, crate::source::Error)]) -> Notice {
@@ -191,11 +191,11 @@ mod tests {
         assert!(n.text.ends_with("\n- and 2 more") && n.text.contains("**12 images too large"), "{}", n.text);
         let copy = n.copy.unwrap();
         assert!(copy.starts_with("12 done.\n\n12 images too large for the memory of this computer, left out:\n- dir_1/a*1.jpg") && copy.ends_with("- dir_11/a*11.jpg\n- dir_12/a*12.jpg"), "{copy}");
-        let both = turned(&it, "Immagini ruotate".into(), "**2 immagini** ruotate.", &["b.gif".into(), "a.tif".into()], &["c.cr3".into()], &[]);
-        assert_eq!(plain(&both.text), "2 immagini ruotate.\n\n2 immagini saltate:\nSono animate, hanno più pagine, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.\n- a.tif\n- b.gif\n\n1 immagine troppo grande per la memoria di questo computer, esclusa:\n- c.cr3");
+        let both = turned(&it, "Immagini ruotate".into(), "**2 immagini** ruotate.", &["b.gif".into(), "a.png".into()], &["c.cr3".into()], &[]);
+        assert_eq!(plain(&both.text), "2 immagini ruotate.\n\n2 immagini saltate:\nSono animate, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.\n- a.png\n- b.gif\n\n1 immagine troppo grande per la memoria di questo computer, esclusa:\n- c.cr3");
         let one = turned(&en, String::new(), "x", &["a.gif".into()], &[], &[]);
-        assert_eq!(plain(&one.text), "x\n\n1 image skipped:\nIt is animated, has several pages, is a motion photo or carries a depth map: Save does not write it again.\n- a.gif");
-        assert_eq!(plain(&turned(&en, String::new(), "x", &["a.gif".into(), "b.gif".into()], &[], &[]).text).lines().nth(3), Some("They are animated, have several pages, are motion photos or carry a depth map: Save does not write them again."));
+        assert_eq!(plain(&one.text), "x\n\n1 image skipped:\nIt is animated, is a motion photo or carries a depth map: Save does not write it again.\n- a.gif");
+        assert_eq!(plain(&turned(&en, String::new(), "x", &["a.gif".into(), "b.gif".into()], &[], &[]).text).lines().nth(3), Some("They are animated, are motion photos or carry a depth map: Save does not write them again."));
         // Pictures in Italian: "e altre", "e un'altra" (Piero, 21/11).
         assert!(turned(&it, String::new(), "x", &names(15), &names(11), &[]).text.ends_with("\n- e un'altra"));
         assert!(turned(&it, String::new(), "x", &names(15), &[], &[]).text.ends_with("\n- e altre 5"));

@@ -14,6 +14,7 @@ use crate::encode::{Format, Options, Original};
 mod folder;
 mod format_ui;
 mod name_row;
+mod pages;
 mod panes;
 
 pub(crate) use format_ui::{format_entry, format_options, meta_choice};
@@ -65,7 +66,9 @@ pub struct Window {
     /// compare sizes with; the viewer stays on the video once it is saved.
     frame: Option<f64>,
     /// The frame or page the viewer showed of an image with more than one (#440): the one saved.
-    at: Option<usize>,
+    pub(crate) at: Option<usize>,
+    /// All the pages of a TIFF go in the new one (`pages`), not only the page shown.
+    pub(crate) all_pages: bool,
     /// The number of the picture this page asked for (`ask`): another is not its own (#200).
     pub(crate) asked: u64,
     /// The frame of a video with its subtitles on (#193): whether they are in it (the box With
@@ -138,6 +141,7 @@ impl Window {
             from_viewer: false,
             frame: None,
             at: None,
+            all_pages: true,
             asked: ask(),
             subtitles: None,
             grabbing: false,
@@ -290,7 +294,9 @@ impl crate::App {
                 let from_viewer = w.as_ref().is_some_and(|w| w.from_viewer);
                 let shown = w.as_ref().map_or_else(|| path.clone(), |w| crate::navigation::shown(w.dest_base(&self.base), &path));
                 // The page's picture of the new file: the viewer draws it until the file is read.
-                let preview = w.as_ref().and_then(|w| match &w.result {
+                // Not of all the pages: the viewer opens them on the first, not on the one it was on.
+                let whole = w.as_ref().is_some_and(|w| w.at != Some(0) && self.convert_whole(w));
+                let preview = w.as_ref().filter(|_| !whole).and_then(|w| match &w.result {
                     Some(Ok((_, preview))) => preview.clone(),
                     _ => None,
                 });
@@ -421,7 +427,7 @@ impl crate::App {
         let Some(Ok((bytes, _))) = &w.result else { return };
         // A name Windows cannot hold ("Beach 12:30" from a server) would go into a hidden stream
         // of another file: not written, said as Convert says it (DS6), the page left open.
-        let to = w.dest_store().cloned().or_else(|| self.loader.as_ref().map(crate::loader::Loader::store));
+        let to = pages::destination(w, self);
         if !crate::source::new_name_fits(to.as_ref().is_some_and(|s| crate::source::windows_folder(windows, s)), final_name) {
             log!("{}", failed_line("save as: name", &format!("{dir}{final_name}"), crate::fault::NAME_NOT_HERE, final_name));
             w.error = Some(self.i18n.error(crate::fault::NAME_NOT_HERE, final_name));
@@ -432,6 +438,7 @@ impl crate::App {
         let phone = matches!(to, Some(crate::source::Store::Mtp(_)));
         let stop = crate::save_stop::Stop::default();
         let sent = match (w.dest_store(), &self.loader) {
+            _ if let Some(to) = to.as_ref().filter(|_| self.convert_whole(w)) => self.save_all_pages(ctx, w, to.clone(), path.clone(), stop.clone()),
             (Some(store), _) => self.save_in_place(ctx, store.clone(), path.clone(), bytes, stop.clone()),
             (None, Some(loader)) if self.convert_free(w, dir, final_name).is_some() => {
                 loader.save(path.clone(), bytes, stop.clone());
@@ -542,9 +549,9 @@ impl crate::App {
         let pixels = size_text(panes::shown_size((image.width(), image.height()), w.options.turn));
         // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
         let saved = size_text(saved_size((image.width(), image.height()), &w.options));
-        // The other frames or pages are not in the new file (as Convert… says, leaving them out):
-        // its size says nothing beside that of the whole original.
-        let one_of_more = w.place.is_none() && self.animated.contains(&w.path);
+        // The other frames or pages are not in the new file shown: its size says nothing beside
+        // that of the whole original.
+        let one_of_more = w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path) != Some(1);
         let bottom = ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.vertical(|ui| {
@@ -563,9 +570,7 @@ impl crate::App {
                 if let Some(with) = &mut w.subtitles {
                     ui.checkbox(with, t("save-frame-subtitles"));
                 }
-                if one_of_more {
-                    ui.label(crate::theme::alert(t("convert-first-only")));
-                }
+                self.pages_choice(ui, w);
                 // A 3D model read otherwise than its file says (#179): the new file has it so.
                 for line in crate::model::saved_lines(i18n, crate::source::name(&w.path), &original.0.notes) {
                     ui.label(crate::theme::alert(line));

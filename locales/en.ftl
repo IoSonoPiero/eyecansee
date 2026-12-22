@@ -855,6 +855,8 @@ meta-file-name = Name
 meta-file-size = Size
 meta-file-date = File date
 meta-pixels = Pixels
+meta-pages = Pages
+meta-pages-of = { $total } (data of page { $n })
 meta-bytes = bytes
 thousands-separator = ,
 meta-camera = Camera
@@ -1665,7 +1667,11 @@ edit-place-kept =
     Choose "All but the place" to leave it out.
 convert-keep-density = Keep the metadata (resolution only)
 convert-ultra-hdr-lost = This photo is Ultra HDR: it stays HDR only if you save it as JPEG and keep the metadata.
-convert-first-only = This image is animated or has several pages: only the image shown is saved.
+convert-first-only = This image is animated: only the frame shown is saved.
+convert-one-page = This file has { $total } pages: only page { $n } is saved.
+convert-all-pages = All the pages ({ $total })
+convert-page-size = Page { $n } alone: { $size } on disk
+convert-page-failed = Page { $detail } cannot be converted, so nothing was saved. Untick All the pages to save only the page shown.
 convert-no-meta = The original has no metadata.
 convert-meta-unsupported = This format cannot keep metadata.
 convert-meta-density-only = This format keeps only the resolution (dpi), when the original has one.
@@ -2051,8 +2057,15 @@ edit-patch-front = Bring to front
 edit-patch-back = Send to back
 edit-select-hint = Select an object to change it, or choose a tool.
 edit-text-hint = Click on the image where the text goes, then type it here.
-edit-animated = **{ $name }** cannot be edited: it is animated or has several pages, and only the first image would be saved.
-edit-animated-off = This image is animated or has several pages: only the first image would be saved.
+edit-animated = **{ $name }** cannot be edited: it is animated, and only the first image would be saved.
+edit-animated-off = This image is animated: only the first image would be saved.
+# The editor on a page of a TIFF of several: in the status bar, then in the questions of its saves.
+edit-page = Page { $page } of { $total }
+edit-copy-pages = The copy has all { $total } pages: only page **{ $page }** is edited, the others stay as they are.
+edit-page-1-bit = The page is in **black and white, 1 bit** per pixel (as a fax): once edited it is saved in greys or in colour, and takes more space.
+edit-page-cmyk = The page is in **CMYK**, the colours of printing: once edited it is saved in RGB.
+# Under the choice of the metadata, when not all of it.
+edit-pages-keep = The other pages keep all their metadata.
 edit-overwrite = Overwrite the original…
 edit-overwrite-short = Overwrite…
 edit-overwrite-hint = Writes the edited image over the original, after asking; the original goes to the trash, also when deleting for good is chosen in the Options.
@@ -2325,8 +2338,8 @@ save-lossy = This image is **compressed again** and may lose a little quality.
     A JPEG is rotated without loss only when its sides are multiples of 16 pixels; lossy WebP, AVIF and GIF are always compressed again.
 save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
-save-pages = The changes cannot be saved over **{ $detail }**.
-    It has several pages: saving over it would keep only the first one.
+# Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
+save-one-page = Only page **{ $page }** of { $total } changes: the other pages stay as they are.
 save-extra = The changes cannot be saved over **{ $detail }**.
     It also carries the video of a motion photo or a depth map, which would be lost.
 save-temp-copy = You **cannot save over the original** here: this is a temporary copy that Windows made when it opened the file from a phone or another device.
@@ -2339,15 +2352,17 @@ save-no-rename = You **cannot save over the original** here.
 save-video-no-rotation = { $detail }: only MP4, MOV, MKV and WebM videos can be rotated this way. To rotate it, use Convert…
 batch-turn-videos = **Videos** lose no quality: only the note that tells players how to show them changes, in seconds.
 off-video-flip = A video can only be rotated here: to flip it, use Convert…
-batch-animated = **Animated** and **multi-page** images, **motion photos** and photos with a **depth map** (the portrait photos of some phones) are skipped: saving over them would lose those parts.
+batch-animated = **Animated** images, **motion photos** and photos with a **depth map** (the portrait photos of some phones) are skipped: saving over them would lose those parts.
     Ultra HDR photos are rotated with their HDR map, and with their video when they are motion photos too.
+# Turning or flipping from the grid, with TIFFs among the images.
+batch-pages = In a TIFF with several pages, **all the pages** change.
 batch-skipped-heading = { $n ->
     [one] 1 image skipped:
    *[other] { $n } images skipped:
 }
 batch-skipped-why = { $n ->
-    [one] It is animated, has several pages, is a motion photo or carries a depth map: Save does not write it again.
-   *[other] They are animated, have several pages, are motion photos or carry a depth map: Save does not write them again.
+    [one] It is animated, is a motion photo or carries a depth map: Save does not write it again.
+   *[other] They are animated, are motion photos or carry a depth map: Save does not write them again.
 }
 batch-skipped-format = Save does not write over files in this format (HEIC, RAW…).
 # $op is the id of the menu item of the change (tf-…).
@@ -2558,6 +2573,8 @@ batch-start-resize = Resize
 batch-title-copy-meta = Copy with the metadata
 batch-start-copy = Copy
 batch-working-copy = Copying
+# In the name of the file of each page of a TIFF: "scan (page 3).jpg".
+batch-page = page
 batch-tag-rotated = rotated
 batch-tag-flipped = flipped
 preset-small = Small
@@ -2630,6 +2647,14 @@ summary-saved = { $n ->
     [one] **1 file** saved in **{ $folder }**.
    *[other] **{ $n } files** saved in **{ $folder }**.
 }
+summary-pages = { $n ->
+    [one] **1 page** saved in a file of its own.
+   *[other] **{ $n } pages** saved, each in a file of its own.
+}
+summary-pages-left-out = { $n ->
+    [one] **1 page** left out.
+   *[other] **{ $n } pages** left out.
+}
 summary-left-out = { $n ->
     [one] **1 file** left out.
    *[other] **{ $n } files** left out.
@@ -2658,8 +2683,8 @@ summary-same-size = { $n ->
    *[other] { $n } files already of this size, or smaller and not enlarged:
 }
 summary-inside = { $n ->
-    [one] 1 animated or multi-page file, which would keep only its first image in the new file:
-   *[other] { $n } animated or multi-page files, which would keep only their first image in the new files:
+    [one] 1 animated file, which would keep only its first image in the new file:
+   *[other] { $n } animated files, which would keep only their first image in the new files:
 }
 summary-no-ffmpeg = { $n ->
     [one] 1 video or audio file, and FFmpeg is missing:
@@ -2692,6 +2717,10 @@ summary-frames-left-out = { $n ->
 summary-frames-group = { $n ->
     [one] 1 drawing saved with some images shown only as a frame:
    *[other] { $n } drawings saved with some images shown only as a frame:
+}
+summary-pages-group = { $n ->
+    [one] 1 page left out, the others of its file saved:
+   *[other] { $n } pages left out, the others of their files saved:
 }
 summary-errors = { $n ->
     [one] 1 error:
@@ -2733,7 +2762,13 @@ drawing-cad-hint = The whole drawing in the other AutoCAD format, in the version
 batch-skip-format = { $detail }: EyeCanSee cannot write its format; choose another format.
 batch-skip-same-size = { $detail }: already of this size, or smaller and not enlarged; no copy made.
 batch-skip-too-large = { $detail }: it would need more than half of the memory of this computer; left out.
-batch-skip-inside = { $detail }: animated or with several pages; the new file would have only the first one.
+batch-skip-inside = { $detail }: animated; the new file would have only the first image.
+# Pages of a TIFF; $detail: the page, "scan (page 3).tif".
+batch-page-not-made = { $detail } cannot be converted: the new TIFF was not made, because this page would be missing from it.
+# $detail: the file.
+batch-pages-cut = { $detail }: the file is incomplete or damaged and not all its pages can be read. The new TIFF was not made.
+batch-pages-cut-some = { $detail }: the file is incomplete or damaged. Only the pages that can be read were saved.
+batch-pages-not-joined = { $detail }: its pages cannot be put together in a new TIFF.
 batch-failed = { $detail }
 batch-failed-other = unexpected error
 batch-failed-unreadable = the file is damaged or cannot be read

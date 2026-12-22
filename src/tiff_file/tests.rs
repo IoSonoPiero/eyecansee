@@ -135,6 +135,33 @@ fn put(out: &mut Vec<u8>, kind: Kind, dir: &Dir) -> (u64, usize) {
     (at, out.len() - slot)
 }
 
+/// `image`, in grey of 16 bits, as a big-endian TIFF compressed with PackBits.
+pub(crate) fn big_endian_16(image: &DynamicImage) -> Vec<u8> {
+    let grey = image.to_luma16();
+    let row = |row: &[u16]| {
+        let raw: Vec<u8> = row.iter().flat_map(|v| v.to_be_bytes()).collect();
+        raw.chunks(128).flat_map(|c| [&[c.len() as u8 - 1][..], c].concat()).collect::<Vec<_>>()
+    };
+    let data = grey.as_raw().chunks(grey.width() as usize).flat_map(row).collect();
+    file(MM, &[picture((grey.width().into(), grey.height().into()), (1, 16), 32773, data)])
+}
+
+/// The II TIFF `bytes`, its directory `n` marked as a small copy (NewSubfileType, in place of
+/// the tag before the width, which is the first).
+pub(crate) fn reduced(bytes: Vec<u8>, n: usize) -> Vec<u8> {
+    let at = read(&bytes).list[n].at as usize;
+    let count = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let end = at + 2 + 12 * usize::from(count);
+    // Written again at the end of the file, one entry longer.
+    let mut out = bytes;
+    let to = out.len() as u32;
+    let table = [&(count + 1).to_le_bytes()[..], &[254, 0, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0], &out[at + 2..end + 4]].concat();
+    out.extend(table);
+    let link = if n == 0 { 4 } else { links(&out, II)[n - 1] };
+    out[link..link + 4].copy_from_slice(&to.to_le_bytes());
+    out
+}
+
 fn read(bytes: &[u8]) -> super::Pages {
     pages(&mut Cursor::new(bytes)).unwrap()
 }
@@ -147,7 +174,7 @@ fn at_page(bytes: &[u8], page: usize) -> Decoder<Cursor<Vec<u8>>> {
 }
 
 /// The strips or tiles of the page `page`, as they are in the file.
-fn blocks(bytes: &[u8], page: usize) -> Vec<Vec<u8>> {
+pub(crate) fn blocks(bytes: &[u8], page: usize) -> Vec<Vec<u8>> {
     let mut d = at_page(bytes, page);
     let tiles = d.find_tag(Tag::TileOffsets).unwrap().is_some();
     let (offsets, counts) = if tiles { (Tag::TileOffsets, Tag::TileByteCounts) } else { (Tag::StripOffsets, Tag::StripByteCounts) };
@@ -156,7 +183,7 @@ fn blocks(bytes: &[u8], page: usize) -> Vec<Vec<u8>> {
 }
 
 /// Every tag of the page `page` but the addresses, with its value: the text the crate gives.
-fn tags(bytes: &[u8], page: usize) -> Vec<(u16, String)> {
+pub(crate) fn tags(bytes: &[u8], page: usize) -> Vec<(u16, String)> {
     let mut d = at_page(bytes, page);
     let mut all: Vec<_> = d.tag_iter().map(Result::unwrap).map(|(tag, v)| (tag.to_u16(), format!("{v:?}"))).collect();
     all.retain(|t| ![273, 324, 330, 513, 34665, 34853].contains(&t.0));
@@ -164,7 +191,7 @@ fn tags(bytes: &[u8], page: usize) -> Vec<(u16, String)> {
     all
 }
 
-fn decoded(bytes: &[u8], page: usize) -> DynamicImage {
+pub(crate) fn decoded(bytes: &[u8], page: usize) -> DynamicImage {
     let mut b = bytes.to_vec();
     point_at(&mut b, read(bytes).list[page].at).unwrap();
     crate::decode::decode_full(&b, "page.tif").unwrap()
@@ -657,4 +684,33 @@ fn real_files_written_again_live() {
         }
     }
     assert!(seen > 0);
+}
+
+/// For the tests of what saves over a TIFF: a document of four pages unlike each other. 1 bit,
+/// 16 × 8; CMYK, 4 × 3; 16 bits per colour, 6 × 4, lying on its side (orientation 6); grey, 4 × 3,
+/// with its thumbnail beside. Each has an author of its own, made up.
+pub(crate) fn document(little: bool) -> Vec<u8> {
+    let by = |dir: Dir, who: &str| dir.with(text(315, who));
+    let deep = |v: u16| if little { v.to_le_bytes() } else { v.to_be_bytes() };
+    let pages = [
+        by(picture((16, 8), (1, 1), 1, [0xF0, 0x0F].repeat(8)), "Made Up One"),
+        by(picture((4, 3), (4, 8), 1, [0, 100, 200, 10].repeat(12)), "Made Up Two"),
+        by(picture((6, 4), (3, 16), 1, (0..72u16).flat_map(|v| deep(v * 900)).collect()), "Made Up Three").with(shorts(274, &[6])),
+        by(grey(90), "Made Up Four"),
+        marked(grey(91), (254, 1)),
+    ];
+    file(if little { II } else { MM }, &pages)
+}
+
+/// A page and its thumbnail beside it.
+pub(crate) fn one_with_thumbnail() -> Vec<u8> {
+    file(II, &[picture((4, 3), (1, 8), 1, (0..12).collect()), marked(grey(9), (254, 1))])
+}
+
+/// Two pages of 16 bits per colour, 6 × 4, compressed (PackBits), in the byte order of Motorola:
+/// they cannot go in the other one without being decoded.
+pub(crate) fn deep_and_compressed() -> Vec<u8> {
+    // Each row as it is, after its length less one.
+    let row = |r: u16| [35].into_iter().chain((0..18u16).flat_map(move |v| (r * 9000 + v * 500).to_be_bytes()));
+    file(MM, &[0, 1].map(|n| picture((6, 4), (3, 16), 32773, (0..4).flat_map(|r| row(r + n)).collect())))
 }

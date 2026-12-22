@@ -46,6 +46,8 @@ impl App {
         let waits = self.page_now(current) == crate::frames_view::PageNow::Waiting;
         match self.full.get(&current).filter(|_| !waits) {
             None if here => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
+            // A page after the first of a TIFF saved: the file's own picture is its first page.
+            Some(Ok(_)) if here && self.turn.is_none() && self.page_awaited(&h.path) => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
             // The very picture held (a Save not written yet): drawn as usual.
             Some(Ok(t)) if here && t.id() == h.tex.id() => return None,
             // The file not written yet (the editor's), or written beside and not listed yet: kept
@@ -61,7 +63,8 @@ impl App {
     /// A listing in which the file in the viewer, `v` in the old one, changed (written over, or
     /// changed on the disk): its picture, dropped with the listing, stays until read again.
     pub(crate) fn hold_read_again(&mut self, v: usize, path: String) {
-        if let Some(Ok(tex)) = self.full.get(&v) {
+        // Of a TIFF just saved the first page may have come before the listing: what is held stays (#439).
+        if let Some(Ok(tex)) = self.full.get(&v).filter(|_| !self.other_page(&path)) {
             self.held = Some(Held { path, tex: tex.clone(), turn: self.turn, keep_zoom: true });
         }
     }

@@ -76,7 +76,13 @@ fn saved_as_png(h: &mut Harness, dir: &str, name: &str) -> Vec<u8> {
     h.until(|a| a.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "the new file made");
     h.frame(Vec::new());
     assert!(h.app.animated.contains(&h.app.convert.as_ref().unwrap().path), "said that only this picture is saved");
-    assert!(h.visible(&format!(" {} ", h.app.i18n.t("convert-first-only"))), "said on the page");
+    // Of a TIFF which page (#439).
+    let w = h.app.convert.as_ref().unwrap();
+    let said = match h.app.page_count(&w.path) {
+        Some(total) => h.app.i18n.t_args("convert-one-page", &[("n", &(w.at.unwrap_or(0) + 1).to_string()), ("total", &total.to_string())]),
+        None => h.app.i18n.t("convert-first-only"),
+    };
+    assert!(h.visible(&format!(" {said} ")), "said on the page");
     let mut w = h.app.convert.take().unwrap();
     let (folder_of, _) = h.app.convert_dest(&w);
     h.app.convert_save(&h.ctx.clone(), &mut w, &folder_of, name);

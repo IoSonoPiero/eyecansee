@@ -122,7 +122,8 @@ fn remove_from_the_viewer() {
     h.frame(Vec::new());
     click(&mut h, &yes);
     assert!(!h.app.page_choice.open(), "yes did not close the window");
-    h.until(|a| a.saving.is_empty(), "the file written");
+    // Never "Loading" in place of the page on screen, which stays.
+    crate::frames_view::saved_tests::watch(&mut h, [300, 200], &crate::frames_view::saved_tests::read_again);
     assert_eq!(greys("pages-remove", "scan.tif"), [30, 40, 50]);
     // The page 4 is the second now.
     h.until(|a| a.page_count(&a.files()[0].path) == Some(3) && a.page_now(0) == crate::frames_view::PageNow::Drawn, "the new pages read");
@@ -224,11 +225,7 @@ fn the_entries_of_the_menus() {
     let paths: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
     let why = |h: &Harness, p: &str| h.app.pages_off(Op::Remove, Some(p.to_string()));
     assert_eq!((why(h, &paths[0]), why(h, &paths[2])), (None, Some(h.app.i18n.t("pages-off-kind"))));
-    // Not known yet to have one page: the window says so, and then the entry too.
-    h.app.open_pages(Op::Remove, Some(paths[1].clone()));
-    h.until(|a| matches!(window(a).file, File::Failed(_)), "the file with one page");
-    h.key(Key::Escape);
-    assert!(!h.app.page_choice.open());
+    h.until(|a| a.files().iter().take(2).all(|f| a.pages_known(f).is_some()), "the pages counted");
     assert_eq!(why(h, &paths[1]), Some(h.app.i18n.t("pages-off-one")));
     let offered = |h: &Harness, p: &str| {
         let items = h.app.item_menu(Some(p.to_string()), None);
@@ -261,4 +258,62 @@ fn small_pictures_of_the_pages_on_screen() {
     let last = h.app.i18n.t_args("pages-page", &[("n", "200")]);
     h.frame(Vec::new());
     assert!(h.visible(&last), "the last page not on screen");
+}
+
+/// Page 1 taken out from the grid of a TIFF closed on page 3: the number on the thumbnail, and in
+/// the panel the details of that same page, the second now. Extract changes neither.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_thumbnail_and_the_panel_after_remove() {
+    if own_folder("pages_page::tests::the_thumbnail_and_the_panel_after_remove") {
+        return;
+    }
+    let bytes = crate::batch::pages::tests::tiff(&[(400, 10), (600, 20), (800, 30), (700, 40)]);
+    let mut h = on("pages-after", &[("scan.tif", bytes)]);
+    // The page the panel is of, how many there are, and its made-up camera.
+    let panel = |a: &App| match &a.meta {
+        Some((_, Ok(Some(m)))) => m.page().zip(m.fields.iter().find(|f| f.1 == "meta-model").map(|f| f.2.clone())),
+        _ => None,
+    };
+    let mark = |h: &Harness, n: &str| h.painted.iter().any(|(t, _)| t.trim() == n);
+    h.app.activate(0);
+    h.until(|a| a.frames.has_pages(&a.files()[0].path) && a.zoom_of == Some(0), "the pages read");
+    h.frame(Vec::new());
+    h.key(Key::PageDown);
+    h.key(Key::PageDown);
+    h.key(Key::Escape);
+    h.until(|a| a.viewing.is_none() && panel(a) == Some(((2, 4), "Camera 30".into())), "the details of page 3");
+    open(&mut h, Op::Remove);
+    assert!(chosen(&h).is_empty(), "from the grid a page is chosen");
+    h.app.page_choice.window.as_mut().unwrap().choice.click(0, false);
+    h.key(Key::Enter);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let yes = h.app.i18n.t_args("pages-remove-yes", &[("n", "1")]);
+    click(&mut h, &yes);
+    h.until(|a| a.saving.is_empty(), "written");
+    h.until(|a| a.files().first().and_then(|f| a.pages_known(f)) == Some(3), "the pages counted again");
+    h.until(|a| panel(a) == Some(((1, 3), "Camera 30".into())), "the details of the same page");
+    h.until(|a| a.thumbs.contains_key(&0), "the thumbnail");
+    h.frame(Vec::new());
+    assert!(mark(&h, "3") && !mark(&h, "4"), "{:?}", h.painted);
+}
+
+/// Of two pages one is left: a picture as any other, in the viewer and for the menus.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_page_left() {
+    if own_folder("pages_page::tests::one_page_left") {
+        return;
+    }
+    let mut h = viewed("pages-one-left", 2, 1);
+    open(&mut h, Op::Remove);
+    h.key(Key::Enter);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let yes = h.app.i18n.t_args("pages-remove-yes", &[("n", "1")]);
+    click(&mut h, &yes);
+    h.until(|a| a.saving.is_empty() && a.page_count(&a.files()[0].path) == Some(1) && matches!(a.full.get(&0), Some(Ok(_))), "the page left read");
+    h.frame(Vec::new());
+    let path = h.app.files()[0].path.clone();
+    assert_eq!((h.app.page_on_screen(&path), h.app.held_now(0).is_some(), h.app.pages_off(Op::Remove, None)), (0, false, Some(h.app.i18n.t("pages-off-one"))));
+    assert!(!h.large_pictures().is_empty());
 }

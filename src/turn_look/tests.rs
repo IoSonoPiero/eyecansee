@@ -8,7 +8,8 @@ use crate::actions::Act;
 use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::inside::tests::{gif, pages, still};
 use crate::save_dialogs::plain;
-use crate::transform::Op;
+use crate::save_back::pages::tests::assert_turned;
+use crate::transform::{Op, Turn};
 
 /// The start of a HEIC, and of a Canon RAW: enough to be told.
 const HEIC: &[u8] = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
@@ -181,7 +182,8 @@ fn part(h: &Harness, why: &str, names: &[&str]) -> String {
 }
 
 /// Turns the files from the grid, up to Yes: those of `left` stay byte for byte as they were,
-/// the others are turned and stay JPEG. Gives the app with the message at the end.
+/// the others are turned and stay JPEG, or a TIFF with all its pages turned (#439). Gives the app
+/// with the message at the end.
 fn turned_but(name: &str, files: &[(&str, &[u8])], left: &[&str]) -> Harness {
     let mut h = chosen(name, files);
     asked(&mut h);
@@ -190,6 +192,8 @@ fn turned_but(name: &str, files: &[(&str, &[u8])], left: &[&str]) -> Harness {
     for (file, bytes) in files {
         if left.contains(file) {
             assert!(std::fs::read(dir.join(file)).unwrap() == *bytes, "{name}: {file} written");
+        } else if crate::tiff_file::is_paged(bytes, file) {
+            assert_turned(bytes, &std::fs::read(dir.join(file)).unwrap(), Turn::default().then(Op::Cw), None);
         } else {
             assert_eq!(size(&dir, file), (Some(ImageFormat::Jpeg), 16, 32), "{name}: {file}");
         }
@@ -209,14 +213,14 @@ fn called_jpg_and_not_written() {
     let (jpeg, pages, gif, video) = (still(ImageFormat::Jpeg), pages(), gif(), crate::mp4::tests::video(160, 90));
     const FORMAT: &str = "batch-skipped-format";
     const INSIDE: &str = "batch-skipped-why";
-    for (what, bytes, why) in [("heic", HEIC, FORMAT), ("raw", CR2, FORMAT), ("video", &video, FORMAT), ("pages", &pages, INSIDE), ("gif", &gif, INSIDE)] {
+    for (what, bytes, why) in [("heic", HEIC, FORMAT), ("raw", CR2, FORMAT), ("video", &video, FORMAT), ("gif", &gif, INSIDE)] {
         let h = turned_but(&format!("turn-jpg-{what}"), &[("a.jpg", bytes)], &["a.jpg"]);
         assert!(told(&h).ends_with(&part(&h, why, &["a.jpg"])), "{what}: {}", told(&h));
     }
     let files: [(&str, &[u8]); 7] = [("a.jpg", &jpeg), ("gif.jpg", &gif), ("heic.jpg", HEIC), ("pages.jpg", &pages), ("raw.jpg", CR2), ("video.jpg", &video), ("z.jpg", &jpeg)];
-    let h = turned_but("turn-jpg-mixed", &files, &["gif.jpg", "heic.jpg", "pages.jpg", "raw.jpg", "video.jpg"]);
+    let h = turned_but("turn-jpg-mixed", &files, &["gif.jpg", "heic.jpg", "raw.jpg", "video.jpg"]);
     let told = told(&h);
-    assert!(told.contains(&part(&h, INSIDE, &["gif.jpg", "pages.jpg"])) && told.contains(&part(&h, FORMAT, &["heic.jpg", "raw.jpg", "video.jpg"])), "{told}");
+    assert!(told.contains(&part(&h, INSIDE, &["gif.jpg"])) && told.contains(&part(&h, FORMAT, &["heic.jpg", "raw.jpg", "video.jpg"])), "{told}");
 }
 
 /// What every file is, is looked at before it is written, also when nothing was looked into
@@ -239,11 +243,13 @@ fn always_looked_at_before_writing() {
     for (file, bytes) in files {
         match bytes == jpeg {
             true => assert_eq!(size(&dir, file), (Some(ImageFormat::Jpeg), 16, 32), "{file}"),
+            // A TIFF of several pages, all of them turned (#439).
+            false if bytes == pages => assert_turned(bytes, &std::fs::read(dir.join(file)).unwrap(), Turn::default().then(Op::Cw), None),
             false => assert!(std::fs::read(dir.join(file)).unwrap() == bytes, "{file} written"),
         }
     }
     let told = told(&h);
-    assert!(told.contains(&part(&h, "batch-skipped-why", &["d.heic"])) && told.contains(&part(&h, "batch-skipped-format", &["a.jpg", "b.heic", "e.png", "f.tga", "g.webp"])), "{told}");
+    assert!(told.contains(&part(&h, "batch-skipped-format", &["a.jpg", "b.heic", "e.png", "f.tga", "g.webp"])), "{told}");
 }
 
 /// Whether FFmpeg can make and turn a video here; if not, the test is skipped.
@@ -256,8 +262,8 @@ fn no_ffmpeg() -> bool {
 }
 
 /// Pictures with the name of a video, beside a video: FFmpeg wrote a video over the photo. Turned
-/// as pictures, in their format; a HEIC and a TIFF of several pages left as they are, each with
-/// its reason. Without the ".mkv" where the FFmpeg is too old for one: its download is offered first.
+/// as pictures, in their format, a TIFF of several pages with all of them; a HEIC left as it is,
+/// with its reason. Without the ".mkv" where the FFmpeg is too old for one: its download is offered first.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn pictures_called_as_videos() {
@@ -271,11 +277,13 @@ fn pictures_called_as_videos() {
     assert!(std::process::Command::new("ffmpeg").args(args).arg(&clip).status().unwrap().success());
     let before = std::fs::read(&clip).unwrap();
     let turned: [(&str, &[u8], ImageFormat); 5] = [("photo.mkv", &jpeg, ImageFormat::Jpeg), ("photo.mov", &jpeg, ImageFormat::Jpeg), ("photo.mp4", &jpeg, ImageFormat::Jpeg), ("scan.mkv", &tiff, ImageFormat::Tiff), ("scan.mov", &tiff, ImageFormat::Tiff)];
-    let left: [(&str, &[u8]); 6] = [("heic.mkv", HEIC), ("heic.mov", HEIC), ("heic.mp4", HEIC), ("pages.mkv", &pages), ("pages.mov", &pages), ("pages.mp4", &pages)];
+    let left: [(&str, &[u8]); 3] = [("heic.mkv", HEIC), ("heic.mov", HEIC), ("heic.mp4", HEIC)];
+    let several: [(&str, &[u8]); 3] = [("pages.mkv", &pages), ("pages.mov", &pages), ("pages.mp4", &pages)];
     let here = |name: &str| crate::test_skip::ffmpeg_turns(name);
     let (turned, left) = (turned.into_iter().filter(|t| here(t.0)), left.into_iter().filter(|l| here(l.0)));
     let (turned, left): (Vec<_>, Vec<_>) = (turned.collect(), left.collect());
-    let files: Vec<(&str, &[u8])> = turned.iter().map(|(n, b, _)| (*n, *b)).chain(left.clone()).chain([("video.mp4", before.as_slice())]).collect();
+    let several: Vec<_> = several.into_iter().filter(|s| here(s.0)).collect();
+    let files: Vec<(&str, &[u8])> = turned.iter().map(|(n, b, _)| (*n, *b)).chain(left.clone()).chain(several.clone()).chain([("video.mp4", before.as_slice())]).collect();
     let mut h = chosen("turn-videos", &files);
     asked(&mut h);
     confirmed(&mut h);
@@ -285,11 +293,14 @@ fn pictures_called_as_videos() {
     for (name, bytes) in &left {
         assert!(std::fs::read(dir.join(name)).unwrap() == *bytes, "{name} written");
     }
+    for (name, before) in &several {
+        assert_turned(before, &std::fs::read(dir.join(name)).unwrap(), Turn::default().then(Op::Cw), None);
+    }
     let after = std::fs::read(&clip).unwrap();
     assert!(after != before && after[4..8] == *b"ftyp", "the video not turned");
     let told = told(&h);
-    let names = |start: &str| left.iter().map(|l| l.0).filter(|n| n.starts_with(start)).collect::<Vec<_>>();
-    assert!(told.contains(&part(&h, "batch-skipped-format", &names("heic"))) && told.contains(&part(&h, "batch-skipped-why", &names("pages"))), "{told}");
+    let names = left.iter().map(|l| l.0).collect::<Vec<_>>();
+    assert!(told.contains(&part(&h, "batch-skipped-format", &names)), "{told}");
 }
 
 /// The same from the viewer: turned, then Save.
@@ -300,7 +311,7 @@ fn pictures_called_as_videos_in_the_viewer() {
         return;
     }
     let (jpeg, tiff, pages) = (still(ImageFormat::Jpeg), still(ImageFormat::Tiff), pages());
-    let saved = [("photo.mp4", &jpeg[..], Ok(ImageFormat::Jpeg)), ("scan.mov", &tiff, Ok(ImageFormat::Tiff)), ("heic.mov", HEIC, Err("save-format")), ("pages.mov", &pages, Err("save-pages"))];
+    let saved = [("photo.mp4", &jpeg[..], Ok(ImageFormat::Jpeg)), ("scan.mov", &tiff, Ok(ImageFormat::Tiff)), ("heic.mov", HEIC, Err("save-format")), ("pages.mov", &pages, Ok(ImageFormat::Tiff))];
     for (name, bytes, saved) in saved {
         let at = format!("turn-viewer-{name}");
         let mut h = chosen(&at, &[(name, bytes)]);
@@ -319,6 +330,11 @@ fn pictures_called_as_videos_in_the_viewer() {
                 let at = h.painted.iter().find(|(t, _)| *t == yes).expect("Yes").1.center();
                 h.click(at);
                 h.until(|a| a.saving.is_empty() && a.save_ready.is_none(), "saved");
+                // Of several pages: the one shown.
+                if bytes == pages {
+                    assert_turned(bytes, &std::fs::read(file.join(name)).unwrap(), Turn::default().then(Op::Cw), Some(0));
+                    continue;
+                }
                 assert_eq!(size(&file, name), (Some(format), 16, 32), "{name}");
             }
             Err(why) => {

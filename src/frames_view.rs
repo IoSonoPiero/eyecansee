@@ -16,6 +16,10 @@ use crate::icons::Line;
 mod page_view;
 
 pub(crate) use page_view::PageNow;
+/// The page shown and the saves of a turn or of the editor.
+mod saved;
+#[cfg(test)]
+pub(crate) use saved::tests as saved_tests;
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -33,6 +37,8 @@ pub(crate) struct State {
     removing: HashMap<String, Vec<usize>>,
     /// The TIFF whose pages were asked for as it came on screen (`App::pages_missing`).
     asked: Option<String>,
+    /// The page to open a file on, once: the one the editor saved in it (`App::show_page_of`).
+    open_on: Option<(String, usize)>,
 }
 
 impl State {
@@ -73,6 +79,10 @@ impl State {
 
     /// The TIFF `path` of the place `base` has `pages` pages.
     pub(crate) fn count(&mut self, base: &str, path: &str, pages: usize) {
+        // One page left of several (Remove pages…): a picture as any other.
+        if pages < 2 {
+            self.shown.take_if(|s| s.path == path);
+        }
         self.pages.insert(format!("{base}{path}"), pages);
     }
 }
@@ -112,7 +122,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         let shown = match &mut self.frames.shown {
             Some(s) if s.path == path => s,
-            slot => slot.insert(Shown { path: path.clone(), at: 0, playing: true, next: now + delay(&seq, 0), again: false }),
+            slot => slot.insert(Shown { at: saved::open_on(&mut self.frames.open_on, &path, seq.len()), path: path.clone(), playing: true, next: now + delay(&seq, 0), again: false }),
         };
         if std::mem::take(&mut shown.again) {
             shown.at = shown.at.min(seq.len().saturating_sub(1));
@@ -284,6 +294,12 @@ impl App {
     pub(crate) fn frame_at(&self, path: &str) -> Option<usize> {
         let at = self.viewing.and(self.frames.shown.as_ref()).filter(|s| s.path == path)?.at;
         self.frames.read.get(path).filter(|seq| at < seq.len()).map(|_| at)
+    }
+
+    /// The page (from 0) the viewer shows of `path`, a TIFF of several, or showed when it was
+    /// closed on it; otherwise the first.
+    pub(crate) fn page_last_shown(&self, path: &str) -> usize {
+        self.frames.shown.as_ref().filter(|s| s.path == path).map_or(0, |s| s.at.min(self.page_count(path).unwrap_or(1).saturating_sub(1)))
     }
 
     /// The page (from 0) the viewer shows of `path`, a TIFF with more than one: File > Print…

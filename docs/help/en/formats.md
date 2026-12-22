@@ -14,7 +14,7 @@ What EyeCanSee opens, and what it can save. Everything here works the same on Li
 | WebP (animated: played in the viewer) | webp | `image` |
 | GIF (animated: played in the viewer) | gif | `image` |
 | BMP | bmp | `image` |
-| TIFF (several pages: paged through in the viewer) | tif, tiff | `image` |
+| TIFF (several pages: paged through in the viewer, all of them in a new TIFF) | tif, tiff | `image` |
 | ICO, CUR | ico, cur | `image` |
 | TGA | tga | `image` |
 | QOI | qoi | `image` |

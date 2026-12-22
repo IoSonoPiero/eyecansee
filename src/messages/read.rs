@@ -48,6 +48,9 @@ impl App {
             }
         } else {
             self.pending.remove(&index);
+            if self.page_in_place(index, &name) {
+                return;
+            }
             // A PDF's picture without the PDF (let go by `on_pdf_read`, or as the viewer moved far
             // from it): not kept, so that it is asked again, with the PDF, when it is shown.
             #[cfg(feature = "pdf")]
@@ -88,6 +91,15 @@ impl App {
         // that of a file selected before would stay in the panel under the file selected now,
         // which is not asked again. It is in the cache for when its file is selected.
         if self.meta_asked != Some((self.generation, index)) {
+            return;
+        }
+        // Nor that of a page of a TIFF asked before the one shown now (#439); a page no longer
+        // there is answered with the first.
+        if let Ok(Some(m)) = &meta
+            && let Some((at, total)) = m.page()
+            && at != self.meta_wait.page
+            && self.meta_wait.page < total
+        {
             return;
         }
         // A video or an audio file without the engine: why, in words, not libmpv's error.
@@ -376,7 +388,7 @@ mod meta_tests {
         (h.app.selected, h.app.cursor) = (1, true);
         h.app.meta_asked = Some((h.app.generation, 1));
         let gone = crate::source::File { path: h.app.files()[1].path.replace("b.png", "gone.png"), size: 10, modified: "gone".into() };
-        h.app.loader.as_ref().unwrap().load_meta(h.app.generation, 1, gone);
+        h.app.loader.as_ref().unwrap().load_meta(h.app.generation, 1, gone, 0);
         h.until(|app| matches!(app.meta, Some((1, Err(_)))), "the metadata of the file gone not read");
         let Some((_, Err(e))) = &h.app.meta else { unreachable!() };
         assert!(!e.contains("(permanent)") && !e.contains("os error"), "OpenDAL's text shown: {e}");

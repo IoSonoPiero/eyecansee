@@ -198,9 +198,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     }
     let given = original;
     let original = super::resize::at_size(given, doc.scale);
-    let mut o = Original::clone(&original).turned(doc.turn);
-    let float = is_float(&o.image);
-    let holes = edited(doc, &original.image, &mut o.image, options);
+    let (mut o, float, holes) = done(doc, &original, options);
     if same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes) && keep != Keep::Nothing {
         return crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref()).map_err(detail);
     }
@@ -208,7 +206,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     // given, where `plan` looked; resampled, it can have lost its few pixels not opaque.
     let format = target(same, float, will_be_transparent(doc, &given.image, size));
     if float {
-        o.image = if o.image.color().has_alpha() { DynamicImage::ImageRgba16(o.image.to_rgba16()) } else { DynamicImage::ImageRgb16(o.image.to_rgb16()) };
+        o.image = in_16_bits(&o.image);
     }
     let webp_lossless = format == Format::Webp && crate::save_back::lossless_webp(bytes);
     let opts = Options { format, jpeg_quality: 95, webp_lossless, meta: keep, ..Options::default() };
@@ -216,6 +214,39 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     // second time); from another format at 95.
     let opts = if same == Some(Format::Jpeg) { crate::encode::jpeg_quality::like(bytes, opts) } else { opts };
     o.alone().encode(&opts).map(|out| crate::save_back::with_samsung_tail_as(out, bytes, &opts)).map_err(detail)
+}
+
+/// `original` with `doc` done to it, whether it was in floating point, and the boxes of `paint`.
+fn done(doc: &Doc, original: &Original, options: &usvg::Options) -> (Original, bool, Vec<[f32; 4]>) {
+    let mut o = Original::clone(original).turned(doc.turn);
+    let float = is_float(&o.image);
+    let holes = edited(doc, &original.image, &mut o.image, options);
+    (o, float, holes)
+}
+
+fn in_16_bits(image: &DynamicImage) -> DynamicImage {
+    if image.color().has_alpha() { DynamicImage::ImageRgba16(image.to_rgba16()) } else { DynamicImage::ImageRgb16(image.to_rgb16()) }
+}
+
+/// The page `original` of a TIFF of several pages with `doc` done to it, a TIFF of its own for each
+/// compression asked, as `save_keeping` writes one of a single picture.
+pub(crate) fn tiff_page(doc: &Doc, original: &Original, options: &usvg::Options, keep: Keep) -> impl Fn(crate::encode::TiffCompression) -> Result<Vec<u8>, Error> + use<> {
+    let (mut o, float, _) = done(doc, &super::resize::at_size(original, doc.scale), options);
+    if float {
+        o.image = in_16_bits(&o.image);
+    }
+    let o = o.alone();
+    move |tiff| o.encode(&Options { format: Format::Tiff, tiff, meta: keep, ..Options::default() }).map_err(detail)
+}
+
+/// What `tiff_page` keeps of the depth of `original`.
+pub(crate) fn tiff_depth(original: &Original) -> Depth {
+    depth(is_float(&original.image), is_deep(&original.image), Format::Tiff)
+}
+
+/// `doc` only flips and turns `original`, by quarters.
+pub(crate) fn turned_only(doc: &Doc, original: &Original) -> bool {
+    only_turned(doc, photo_size(doc, original))
 }
 
 /// The format written back over the file `bytes` called `name`: its real one (#440).

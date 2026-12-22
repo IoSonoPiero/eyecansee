@@ -15,8 +15,8 @@ use crate::encode::Original;
 use crate::rotate::Crop;
 use crate::transform::Turn;
 
-/// The pictures found animated or with several pages (the editor is off for them, Save as… says
-/// it saves only the picture shown), and those already looked at (`probe_animated`).
+/// The pictures found animated or with several pages (the editor is off for the animated, Save
+/// as… says it saves only the picture shown), and those already looked at (`probe_animated`).
 #[derive(Default)]
 pub(crate) struct Animated {
     found: HashSet<String>,
@@ -45,7 +45,7 @@ const WHOLE_LOCAL: u64 = 64 << 20;
 
 impl App {
     /// The image Edit image… and Rotate and crop… would open: one picture (in the viewer the one
-    /// shown); `None` too for one the viewer found animated or of several pages.
+    /// shown); `None` too for one the viewer found animated.
     pub(crate) fn edit_target(&self, path: Option<String>) -> Option<String> {
         let picture = if self.viewing.is_some() {
             self.viewing_photo().then(|| self.target()).flatten()
@@ -53,7 +53,7 @@ impl App {
             let images = self.grid_images(path);
             if images.len() == 1 { images.into_iter().next() } else { None }
         };
-        picture.filter(|p| !self.animated.contains(p))
+        picture.filter(|p| !self.edit_refused(p))
     }
 
     pub(crate) fn can_edit(&self, path: Option<String>) -> bool {
@@ -73,12 +73,12 @@ impl App {
         let pictures: Vec<&String> = files.iter().filter(|p| crate::decode::is_image(p)).collect();
         // A video that turns here is told so; an AVI only that the editor is for pictures.
         let video = files.iter().any(|p| crate::decode::is_video(p) && crate::video_turn::holds_rotation(p));
-        let animated = matches!(pictures.as_slice(), [p] if self.animated.contains(p));
+        let animated = matches!(pictures.as_slice(), [p] if self.edit_refused(p));
         crate::greyed::editor_id(files.len(), pictures.len(), video, animated).map(|id| self.i18n.t(id))
     }
 
-    /// In the grid, the one picture chosen is looked at before the editor is asked for: animated or
-    /// with several pages, Edit image… is off there too, as in the viewer, which reads it whole.
+    /// In the grid, the one picture chosen is looked at before the editor is asked for: animated,
+    /// Edit image… is off there too, as in the viewer, which reads it whole.
     pub(crate) fn probe_chosen(&mut self, ctx: &egui::Context) {
         if self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() {
             return;
@@ -117,14 +117,16 @@ impl App {
         // In the grid the one picture among the files chosen (a video next to it is left out).
         let picture = if self.viewing.is_some() { None } else { self.grid_images(path.clone()).into_iter().next() };
         let Some(path) = picture.or(path).or_else(|| self.target()).filter(|p| crate::decode::is_image(p)) else { return };
-        if self.animated.contains(&path) {
+        if self.edit_refused(&path) {
             return;
         }
         let Some(loader) = &self.loader else { return };
         // From the viewer: as it is shown there.
         let turn = if self.viewing.is_some() { self.turn } else { Turn::default() };
         let mut w = Window::new(path.clone(), turn, tool);
-        loader.load_original(w.asked, path.clone(), self.listed(&path), true, None, false);
+        // The page shown there; from the grid the first.
+        w.at = if self.viewing.is_some() { self.page_on_screen(&path) } else { 0 };
+        loader.load_original(w.asked, path.clone(), self.listed(&path), true, Some(w.at), false);
         fonts_aside();
         let store = loader.store();
         w.remote = crate::kept::remote(&store).then_some(if matches!(store, crate::source::Store::Mtp(_)) { "edit-remote-phone" } else { "edit-remote-server" });

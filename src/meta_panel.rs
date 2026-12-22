@@ -59,11 +59,17 @@ impl App {
         let shown = self.shown_listing();
         let file = self.selected.checked_sub(shown.map_or(0, |l| l.dirs.len())).filter(|_| self.cursor);
         let file = file.and_then(|i| shown?.files.get(i).map(|f| (i, f.clone())));
+        // Of a TIFF of several pages, the one the viewer showed last (#439).
+        let page = file.as_ref().map_or(0, |(_, f)| self.page_last_shown(&f.path));
         if let (Some((i, f)), Some(loader)) = (&file, &self.loader)
-            && self.meta_asked != Some((self.generation, *i))
+            && (self.meta_asked != Some((self.generation, *i)) || self.meta_wait.page != page)
         {
-            loader.load_meta(self.generation, *i, f.clone());
-            self.meta_asked = Some((self.generation, *i));
+            loader.load_meta(self.generation, *i, f.clone(), page);
+            if self.meta_asked == Some((self.generation, *i)) {
+                // Those of another page of the same file.
+                self.meta = None;
+            }
+            (self.meta_asked, self.meta_wait.page) = (Some((self.generation, *i)), page);
         }
         // While the new data arrive the previous image's stay for a moment: the values that do
         // not change (make, model, lens…) stay still instead of blinking through "Reading…",
@@ -249,6 +255,10 @@ impl App {
             if let Some([w, h]) = info.pixels.filter(|_| !rows.iter().any(|(l, _)| *l == pixels)) {
                 rows.push((pixels, format!("{w} × {h}")));
             }
+            let pages = self.i18n.t("meta-pages");
+            if let Some(n) = info.pages.filter(|n| *n > 1 && !rows.iter().any(|(l, _)| *l == pages)) {
+                rows.push((pages, n.to_string()));
+            }
             if let Some(taken) = &info.taken {
                 let label = if crate::decode::is_played(&f.path) { "tip-recorded" } else { "tip-taken" };
                 let at = rows.iter().position(|(l, _)| *l == self.i18n.t("meta-file-date")).map_or(rows.len(), |i| i + 1);
@@ -362,7 +372,7 @@ impl App {
             ui.separator();
             ui.label(self.human_size(f.size));
             let taken = match &self.meta {
-                Some((i, Ok(Some(m)))) if *i == current => m.fields.iter().find(|(_, l, _)| *l == "meta-taken").map(|(_, l, v)| self.meta_value(l, v)),
+                Some((i, Ok(Some(m)))) if *i == current && m.page().is_none_or(|(at, _)| at == self.page_last_shown(&f.path)) => m.fields.iter().find(|(_, l, _)| *l == "meta-taken").map(|(_, l, v)| self.meta_value(l, v)),
                 _ => None,
             };
             if let Some(date) = taken.or_else(|| self.file_date(&f.modified)) {
@@ -531,11 +541,14 @@ fn file_rows(i18n: &I18n, f: &source::File, meta: Option<&meta::Meta>) -> Vec<(&
     let field = |label: &str| meta.and_then(|m| m.fields.iter().find(|(_, l, _)| *l == label).map(|(_, _, v)| v.clone()));
     let pixels = field("meta-width").zip(field("meta-height")).map(|(w, h)| format!("{w} × {h} {}", t("unit-px")));
     let size = format!("{} ({} {})", human::size(i18n, f.size), grouped(f.size, &t("thousands-separator")), t("meta-bytes"));
+    let pages = meta.and_then(|m| m.page()).filter(|(_, total)| *total > 1);
+    let pages = pages.map(|(at, total)| i18n.t_args("meta-pages-of", &[("total", &total.to_string()), ("n", &(at + 1).to_string())]));
     let rows = [
         ("meta-file-name", Some(source::shown(&f.path).trim_end_matches('/').to_string())),
         ("meta-file-size", Some(size)),
         ("meta-file-date", human::date(i18n, &f.modified)),
         ("meta-pixels", pixels),
+        ("meta-pages", pages),
     ];
     rows.into_iter().filter_map(|(label, value)| value.map(|v| (label, v))).collect()
 }

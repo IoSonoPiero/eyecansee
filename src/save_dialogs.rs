@@ -162,6 +162,10 @@ impl App {
         if ok.len() > videos {
             text = format!("{text}\n\n{}", self.i18n.t("batch-animated"));
         }
+        // From the grid no page is shown: all of them.
+        if ok.iter().any(|p| encode::Format::of_file(self.real_name(p)) == Some(encode::Format::Tiff)) {
+            text = format!("{text}\n\n{}", self.i18n.t("batch-pages"));
+        }
         if videos > 0 {
             text = format!("{text}\n\n{}", self.i18n.t("batch-turn-videos"));
         }
@@ -228,7 +232,7 @@ impl App {
 
     /// "Save" overwrites only what changed and what can be written back in its own format, where
     /// renaming is possible, not in a trash, and not while that image is being saved already. What is inside the
-    /// file (animated, several pages…) is looked at by `Loader::prepare`.
+    /// file (animated…) is looked at by `Loader::prepare`.
     pub(crate) fn can_save(&self) -> bool {
         let Some(current) = self.viewing else { return false };
         self.turn_changed()
@@ -275,7 +279,7 @@ impl App {
         }
         let Some(loader) = &self.loader else { return };
         log!("prepare {path:?} {:?}", self.turn);
-        loader.prepare(path.clone(), self.turn, false);
+        loader.prepare(path.clone(), self.turn, self.page_on_screen(&path), false);
         self.saving.insert(path.clone());
         self.preparing = Some(path);
     }
@@ -290,7 +294,7 @@ impl App {
         }
         let Some(loader) = &self.loader else { return };
         let how = loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep);
-        let text = self.save_confirm_text(&path, how, lossy);
+        let text = format!("{}{}", self.save_confirm_text(&path, how, lossy), self.only_this_page(&path));
         let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
         // Enter and Esc arrive as `answer` (`raw_input_hook`).
         let answer = crate::confirm::answer(ctx, &mut self.key_answer, "save");

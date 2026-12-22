@@ -110,16 +110,21 @@ impl App {
     pub(crate) fn pages_off(&self, op: Op, path: Option<String>) -> Option<String> {
         let files = self.files_chosen(path);
         let known = if let [p] = &files[..] { Some(p.as_str()) } else { None };
-        let pages = known.and_then(|p| self.page_count(p));
+        let pages = known.and_then(|p| self.pages_counted(p));
         let tiff = known.is_some_and(|p| pages.is_some() || is_tiff(self.real_name(p)));
         let no_overwrite = known.and_then(|p| self.loader.as_ref()?.no_overwrite(p));
         let id = pages_jobs::off_id(op, known.is_some(), tiff, pages, known.is_some_and(crate::trash::in_trash), no_overwrite);
         self.off(id)
     }
 
+    /// The pages of the TIFF `path`, when they were counted: opened, or for its thumbnail.
+    fn pages_counted(&self, path: &str) -> Option<usize> {
+        self.page_count(path).or_else(|| self.pages_known(self.files().iter().find(|f| f.path == path)?))
+    }
+
     /// Whether the right-click menu has the two entries: on a TIFF not known to have one page.
     pub(crate) fn pages_offered(&self, files: &[String]) -> bool {
-        matches!(files, [p] if self.page_count(p).map_or(is_tiff(self.real_name(p)), |n| n > 1))
+        matches!(files, [p] if self.pages_counted(p).map_or(is_tiff(self.real_name(p)), |n| n > 1))
     }
 
     /// "Extract pages…" and "Remove pages…". A turn not saved of the page shown is asked about

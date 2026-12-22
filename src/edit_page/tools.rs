@@ -237,6 +237,9 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label(crate::source::name(&w.path));
+            if let Some(page) = self.edit_page_of(w) {
+                ui.label(page);
+            }
             let (pw, ph) = w.doc.crop.pixels();
             ui.label(format!("{pw} × {ph}"));
             if let Some(id) = w.remote {
