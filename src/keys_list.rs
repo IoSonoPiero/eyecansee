@@ -101,9 +101,9 @@ impl App {
     }
 
     /// The grid's lists of keys (Piero, 5/12): in groups, with the keys of the box of the letters
-    /// only while it is open and those of the panel on the left only while it has the keyboard.
+    /// only while it is open; with the keyboard in the panel on the left, those that work there.
     pub(crate) fn grid_key_lists(&self) -> Vec<&'static str> {
-        grid_lists(self.focus != Focus::Grid, self.names.jump.is_some())
+        grid_lists(self.focus, self.names.jump.is_some())
     }
 
     /// The rows of the keys window for the lists `ids`, out of their groups: the keys and what
@@ -145,10 +145,9 @@ impl App {
         let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
         // Of a video's turns and frame, only the rows whose keys do something on it (#446).
         let works = |k: &str| id != "hint-video-turn" || self.video_turn_row(k);
-        // Ctrl + Shift + C only with the keyboard in the grid: in the panel on the left nothing counts
-        // as selected (`App::chosen`), and the Edit menu's entry is greyed out (TPAN).
-        let chosen = |k: &str| id != "hint-grid-files" || self.focus == Focus::Grid || k != self.i18n.t("key-take-out-chosen");
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k) && chosen(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        // → and ← only on the device in use, the one shown as a tree (`device_node`).
+        let node = |k: &str| id != "hint-grid-devices" || k != "→ ←" || matches!(self.focus, Focus::Devices(i) if self.device_node(i).is_some());
+        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k) && node(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
     }
 
     /// Whether the keys `k` of `hint-video-turn` do something on the video shown (#446): the turns
@@ -286,16 +285,24 @@ fn measure_keys(model: bool, sheets: bool) -> &'static str {
     }
 }
 
-/// The grid's lists of keys, in their groups (Piero, 5/12): `left`, the panel on the left has
-/// the keyboard (its arrows, Enter on a bookmark, a device or a network folder); `letters`, the
-/// box of the letters is open (its arrows and Backspace). Dragging is in the guide only.
-fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
-    let mut ids = vec!["hint-grid-move"];
-    ids.extend(left.then_some("hint-grid-tree"));
-    ids.push("hint-grid-select");
-    ids.extend(letters.then_some("hint-grid-letters"));
-    ids.extend(["hint-grid-files", "hint-grid-images", "hint-grid-other"]);
-    ids
+/// The grid's lists of keys, in their groups (Piero, 5/12): `focus`, the part with the keyboard;
+/// `letters`, the box of the letters is open (its arrows and Backspace; the grid's only). In the
+/// panel on the left nothing counts as selected (`App::chosen`): there only the keys of its block
+/// and those of the grid that do something (#384). Dragging is in the guide only.
+fn grid_lists(focus: Focus, letters: bool) -> Vec<&'static str> {
+    let block = match focus {
+        Focus::Grid => {
+            let mut ids = vec!["hint-grid-move", "hint-grid-tab", "hint-grid-select"];
+            ids.extend(letters.then_some("hint-grid-letters"));
+            ids.extend(["hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+            return ids;
+        }
+        Focus::Tree => "hint-grid-tree",
+        Focus::Bookmarks(_) => "hint-grid-bookmarks",
+        Focus::Devices(_) => "hint-grid-devices",
+        Focus::Network(_) => "hint-grid-network",
+    };
+    vec![block, "hint-grid-tab", "hint-grid-panel-find", "hint-grid-panel-files", "hint-grid-panel-images", "hint-grid-other"]
 }
 
 /// The Fluent id of the title of the group the list `id` starts (`keys_groups`): the grid's and
@@ -305,10 +312,10 @@ fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
 /// (`App::shown_groups`).
 fn group_title(id: &str) -> Option<&'static str> {
     Some(match id {
-        "hint-grid-move" => "keys-group-move",
-        "hint-grid-select" => "keys-group-select",
-        "hint-grid-files" => "keys-group-files",
-        "hint-grid-images" => "keys-group-images",
+        "hint-grid-move" | "hint-grid-tree" | "hint-grid-bookmarks" | "hint-grid-devices" | "hint-grid-network" => "keys-group-move",
+        "hint-grid-select" | "hint-grid-panel-find" => "keys-group-select",
+        "hint-grid-files" | "hint-grid-panel-files" => "keys-group-files",
+        "hint-grid-images" | "hint-grid-panel-images" => "keys-group-images",
         "hint-grid-other" => "keys-group-other",
         "hint-measure-cad-points" | "hint-measure-3d-points" => "keys-group-now",
         "hint-image-files" | "hint-pano-files" => "keys-group-other-images",
@@ -371,3 +378,7 @@ pub(crate) fn key_rows(text: &str) -> Vec<(&str, &str)> {
 #[cfg(test)]
 #[path = "keys_list_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "keys_panel_tests.rs"]
+mod panel_tests;

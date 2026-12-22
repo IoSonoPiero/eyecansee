@@ -117,6 +117,13 @@ impl App {
         }
     }
 
+    /// The row (`tree_rows`) of the device `i` of the Devices block, if it is a tree: the one in use.
+    pub(crate) fn device_node(&self, i: usize) -> Option<usize> {
+        let d = self.devices.iter().filter(|d| !d.internal).nth(i)?;
+        let dir = if d.path == self.base { "" } else { d.path.trim_start_matches('/') };
+        self.tree_rows.get(..self.tree_split)?.iter().position(|(_, r)| r == dir)
+    }
+
     /// In the Devices block: up and down change the highlighted device, Enter opens it.
     pub(crate) fn devices_keys(&mut self, ctx: &egui::Context, i: usize) {
         if ctx.egui_wants_keyboard_input() {
@@ -127,12 +134,7 @@ impl App {
             (p(Key::ArrowDown), p(Key::ArrowUp), p(Key::Enter), p(Key::ArrowRight), p(Key::ArrowLeft))
         });
         let external = self.external();
-        // The device in the block, if it is a tree: row and state (open or closed).
-        let node = external.get(i).and_then(|d| {
-            let dir = if d.path == self.base { String::new() } else { d.path.trim_start_matches('/').to_string() };
-            let at = self.tree_rows[..self.tree_split].iter().position(|(_, r)| *r == dir)?;
-            Some((at, CollapsingState::load(ctx, self.tree_rows[at].0)?))
-        });
+        let node = self.device_node(i).and_then(|at| Some((at, CollapsingState::load(ctx, self.tree_rows[at].0)?)));
         let open = node.as_ref().is_some_and(|(_, s)| s.is_open());
         // Right and left open and close it.
         if (right || left) && let Some((_, mut state)) = node {
