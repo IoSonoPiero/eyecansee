@@ -145,7 +145,8 @@ fn the_uninstaller_asks_to_close_the_program() {
 /// failed to close it (winvm, 21/12): the installer asks first to close it, with Inno Setup's own
 /// words, before it touches anything. It looks at eyecansee.exe in use, not at the mutex, which
 /// 0.79.0 and before do not make; only a sharing violation counts, not a file without rights. An
-/// update starts it as EyeCanSee closes: silent, it waits a moment before giving up. Suppressed or
+/// update starts it as EyeCanSee closes: silent, it waits a moment before giving up, and the message
+/// goes above every window (`MB_TOPMOST`: it came up behind EyeCanSee, winvm, 22/12). Suppressed or
 /// cancelled, it stops with exit code 7. Never closed by force: a job or a drawing would be lost.
 #[test]
 fn the_installer_asks_to_close_the_program() {
@@ -153,9 +154,10 @@ fn the_installer_asks_to_close_the_program() {
     let order = [
         "Result := '';",
         r"Exe := ExpandConstant('{app}\eyecansee.exe');",
-        "if WizardSilent then\n    Tenths := 50;",
+        "Buttons := MB_OKCANCEL;",
+        "if WizardSilent then\n  begin\n    Tenths := 50;\n    Buttons := MB_OKCANCEL or $40000;\n  end;",
         "while (Result = '') and StillInUse(Exe, Tenths) do",
-        "SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then\n      Result := SetupMessage(msgSetupAborted);",
+        "SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, Buttons, IDCANCEL) <> IDOK then\n      Result := SetupMessage(msgSetupAborted);",
     ];
     let mut rest = ask;
     for part in order {

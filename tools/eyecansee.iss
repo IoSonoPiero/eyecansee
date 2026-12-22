@@ -1104,21 +1104,27 @@ end;
 
 // Before anything is touched. Cancel, or the message suppressed (winget, Chocolatey, the updates of
 // 0.79.0 and before): not installed, exit code 7. Silent, it waits first: an update starts the
-// installer as EyeCanSee closes.
+// installer as EyeCanSee closes. Silent, the message also goes above every window ($40000,
+// MB_TOPMOST, passed on to MessageBox): Windows left it behind the EyeCanSee just opened, with only
+// a button blinking in the taskbar (winvm, 22/12).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Exe: String;
-  Tenths: Integer;
+  Tenths, Buttons: Integer;
 begin
   Result := '';
   Exe := ExpandConstant('{app}\eyecansee.exe');
   Tenths := 0;
+  Buttons := MB_OKCANCEL;
   if WizardSilent then
+  begin
     Tenths := 50;
+    Buttons := MB_OKCANCEL or $40000;
+  end;
   while (Result = '') and StillInUse(Exe, Tenths) do
   begin
     Log(Exe + ' is in use');
-    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
+    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, Buttons, IDCANCEL) <> IDOK then
       Result := SetupMessage(msgSetupAborted);
     Tenths := 50;
   end;
