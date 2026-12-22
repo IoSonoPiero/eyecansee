@@ -200,6 +200,16 @@ fn boxes(b: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize)> {
     v
 }
 
+/// The content of the box at `path` in `b[from..to]`: its start and end, as offsets in `b`.
+fn inside(b: &[u8], path: &[&[u8; 4]], from: usize, to: usize) -> Option<(usize, usize)> {
+    path.iter().try_fold((from, to), |(s, e), kind| boxes(b, s, e).into_iter().find(|b| &b.0 == *kind).map(|b| (b.1, b.2)))
+}
+
+/// The handler of the track in `b[from..to]`: "vide", "soun"…
+fn handler(b: &[u8], from: usize, to: usize) -> Option<&[u8]> {
+    inside(b, &[b"mdia", b"hdlr"], from, to).and_then(|(s, _)| b.get(s + 8..s + 12))
+}
+
 /// A video track of an MP4 or a MOV.
 struct Track {
     /// Where its display matrix is; its width and height come after it.
@@ -214,12 +224,11 @@ struct Track {
 /// The video tracks of `video`, whole or its `moov` alone. `None` for one whose header is too
 /// short for a matrix.
 fn video_tracks(video: &[u8]) -> Option<Vec<Track>> {
-    let inside = |path: &[&[u8; 4]], from, to| path.iter().try_fold((from, to), |(s, e), kind| boxes(video, s, e).into_iter().find(|b| &b.0 == *kind).map(|b| (b.1, b.2)));
-    let (ms, me) = inside(&[b"moov"], 0, video.len())?;
+    let (ms, me) = inside(video, &[b"moov"], 0, video.len())?;
     let mut tracks = Vec::new();
     for (_, ts, te) in boxes(video, ms, me).into_iter().filter(|b| &b.0 == b"trak") {
-        let Some((s, end)) = inside(&[b"tkhd"], ts, te) else { continue };
-        if inside(&[b"mdia", b"hdlr"], ts, te).and_then(|(hs, _)| video.get(hs + 8..hs + 12)) != Some(b"vide") {
+        let Some((s, end)) = inside(video, &[b"tkhd"], ts, te) else { continue };
+        if handler(video, ts, te) != Some(b"vide") {
             continue;
         }
         // After version 0's 32-bit or version 1's 64-bit times.
@@ -227,7 +236,7 @@ fn video_tracks(video: &[u8]) -> Option<Vec<Track>> {
         if matrix + 44 > end {
             return None;
         }
-        let pictures = inside(&[b"mdia", b"minf", b"stbl", b"stsz"], ts, te).and_then(|(s, _)| video.get(s + 8..s + 12));
+        let pictures = inside(video, &[b"mdia", b"minf", b"stbl", b"stsz"], ts, te).and_then(|(s, _)| video.get(s + 8..s + 12));
         tracks.push(Track { matrix, enabled: video[s + 3] & 1 == 1, still: pictures == Some(&[0, 0, 0, 1]) });
     }
     Some(tracks)
