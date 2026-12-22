@@ -134,6 +134,30 @@ fn print_every_page_of_a_tiff_as_it_is() {
     assert_eq!(got, want.map(|(g, s, d)| Some((g, s, d, PrintScaling::Shrink))));
 }
 
+/// A fax has twice the dots across: its page turned on its side by its Orientation (as a page
+/// turned here is, #439) prints with them the other way, not squashed.
+#[test]
+fn print_a_page_on_its_side_with_its_dots_turned() {
+    let fax = |orientation: u16| {
+        let mut out = Cursor::new(Vec::new());
+        let mut enc = TiffEncoder::new(&mut out).unwrap();
+        for _ in 0..2 {
+            let mut image = enc.new_image::<RGB8>(40, 30).unwrap();
+            image.resolution_unit(ResolutionUnit::Inch);
+            image.x_resolution(Rational { n: 204, d: 1 });
+            image.y_resolution(Rational { n: 98, d: 1 });
+            image.encoder().write_tag(Tag::Orientation, orientation).unwrap();
+            image.write_data(&[90; 40 * 30 * 3]).unwrap();
+        }
+        out.into_inner()
+    };
+    for (orientation, size, dots) in [(1, (40, 30), (204, 98)), (3, (40, 30), (204, 98)), (6, (30, 40), (98, 204)), (8, (30, 40), (98, 204))] {
+        let f = Folder::new("fax", &[("fax.tif", fax(orientation))]);
+        let got = f.print(&f.counted(), |p| p.map(|p| (p.pixels.dimensions(), p.density.map(|d| (d.x.0, d.y.0)))));
+        assert_eq!(got, [Some((size, Some(dots))); 2], "orientation {orientation}");
+    }
+}
+
 /// Photos and TIFFs chosen together print in the grid's order; a TIFF of one page is one sheet.
 #[test]
 fn print_photos_and_tiffs_in_the_order_of_the_grid() {

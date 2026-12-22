@@ -3,12 +3,11 @@
 //! one at a time, with its own density and orientation. So a scan too long for the viewer, which
 //! keeps its pages in memory (`frames::MAX_BYTES`), prints whole.
 //!
-//! Not `frames::page_offsets`, the viewer's: that one gives nothing when a page is broken, stops at
-//! `frames::MAX_PAGES` and takes every directory for a page. Here the others still print, and the
-//! small copies and masks some programs keep in directories of their own are left out.
+//! What a page is, is what `tiff_file` says, for the viewer too: the small copies and masks some
+//! programs keep in directories of their own are left out, and when a page is broken the others
+//! still print.
 
-use std::collections::HashSet;
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek};
 
 use futures_util::StreamExt;
 use tiff::decoder::{Decoder, ifd::Value};
@@ -28,10 +27,6 @@ const NAME: &str = "page.tif";
 
 /// Images of a phone or a server whose first bytes are asked for at the same time.
 const AT_ONCE: usize = 8;
-
-/// Most entries of a directory: more than a TIFF can have (BigTIFF writes their number in 8
-/// bytes, and a damaged one could ask for any memory).
-const MOST_ENTRIES: u64 = 65535;
 
 /// The pages of a TIFF that print.
 #[derive(Debug, PartialEq)]
@@ -89,94 +84,9 @@ fn of_file(rt: &tokio::runtime::Handle, store: &Store, path: &str, listed: Optio
 /// The pages of the TIFF `file`; `None` when it makes one sheet as any image: a single page, or
 /// nothing but small copies.
 fn pages(file: &mut (impl Read + Seek)) -> Option<Pages> {
-    let mut r = Reader::new(file).ok()?;
-    let (mut offsets, mut seen, mut cut) = (Vec::new(), HashSet::new(), false);
-    let first = r.offset().ok()?;
-    let mut at = first;
-    // A chain that comes back on itself ends there.
-    while at != 0 && seen.insert(at) {
-        let Ok((page, next)) = r.directory(at) else {
-            cut = true;
-            break;
-        };
-        if page {
-            offsets.push(at);
-        }
-        at = next;
-    }
-    let single = !cut && offsets == [first];
-    (!offsets.is_empty() && !single).then_some(Pages { offsets, cut })
-}
-
-fn array<const N: usize>(r: &mut impl Read) -> std::io::Result<[u8; N]> {
-    let mut b = [0; N];
-    r.read_exact(&mut b)?;
-    Ok(b)
-}
-
-/// A TIFF or a BigTIFF read directory by directory.
-struct Reader<'a, R> {
-    file: &'a mut R,
-    little: bool,
-    big: bool,
-}
-
-impl<'a, R: Read + Seek> Reader<'a, R> {
-    /// After the header, where the offset of the first directory is.
-    fn new(file: &'a mut R) -> std::io::Result<Self> {
-        let start = array::<4>(file)?;
-        let mut r = Reader { file, little: start[0] == b'I', big: start[if start[0] == b'I' { 2 } else { 3 }] == 43 };
-        if r.big {
-            r.number(4)?;
-        }
-        Ok(r)
-    }
-
-    /// The number in `b`, of 2, 4 or 8 bytes.
-    fn value(&self, b: &[u8]) -> u64 {
-        let next = |n, b: &u8| n << 8 | u64::from(*b);
-        if self.little { b.iter().rev().fold(0, next) } else { b.iter().fold(0, next) }
-    }
-
-    fn number(&mut self, size: usize) -> std::io::Result<u64> {
-        let mut b = [0; 8];
-        self.file.read_exact(&mut b[..size])?;
-        Ok(self.value(&b[..size]))
-    }
-
-    fn offset(&mut self) -> std::io::Result<u64> {
-        self.number(if self.big { 8 } else { 4 })
-    }
-
-    /// The directory at `at`: whether it is a page, and where the next one is (0: none).
-    fn directory(&mut self, at: u64) -> std::io::Result<(bool, u64)> {
-        self.file.seek(SeekFrom::Start(at))?;
-        let (number, entry) = if self.big { (8, 20) } else { (2, 12) };
-        let n = self.number(number)?;
-        if n == 0 || n > MOST_ENTRIES {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        let mut entries = vec![0; n as usize * entry];
-        self.file.read_exact(&mut entries)?;
-        let page = !entries.chunks_exact(entry).any(|e| self.beside(e));
-        Ok((page, self.offset()?))
-    }
-
-    /// The entry `e` says that its directory is not a page but something beside one: NewSubfileType
-    /// with the bit of a reduced copy (a thumbnail, a level of a pyramid) or of a transparency
-    /// mask, or the older SubfileType of a reduced copy.
-    fn beside(&self, e: &[u8]) -> bool {
-        const NEW_SUBFILE_TYPE: u64 = 254;
-        const SUBFILE_TYPE: u64 = 255;
-        const SHORT: u64 = 3;
-        let value = &e[if self.big { 12 } else { 8 }..];
-        let value = self.value(&value[..if self.value(&e[2..4]) == SHORT { 2 } else { 4 }]);
-        match self.value(&e[..2]) {
-            NEW_SUBFILE_TYPE => value & 0b101 != 0,
-            SUBFILE_TYPE => value == 2,
-            _ => false,
-        }
-    }
+    let found = crate::tiff_file::pages(file).ok()?;
+    let single = !found.cut && matches!(found.list.as_slice(), [page] if page.at == found.first);
+    (!single).then(|| Pages { offsets: found.list.iter().map(|page| page.at).collect(), cut: found.cut })
 }
 
 /// The file whose pages are being printed, kept from a sheet to the next: its place among the
@@ -198,9 +108,9 @@ pub(super) fn page(rt: &tokio::runtime::Handle, store: &Store, (path, listed): (
 }
 
 /// The page whose directory is at `offset` in the TIFF `bytes`, upright, with its own density: the
-/// header of `bytes` is left pointing at it (`frames::point_at`).
+/// header of `bytes` is left pointing at it (`tiff_file::point_at`).
 pub(super) fn picture(bytes: &mut [u8], offset: u64) -> Result<Picture, String> {
-    crate::frames::point_at(bytes, offset).ok_or("not a TIFF header")?;
+    crate::tiff_file::point_at(bytes, offset).ok_or("not a TIFF header")?;
     // The page alone can be larger than the first one, which `view_memory::read` looked at.
     let size = bytes.len() as u64;
     if let Some(need) = view_memory::estimate(bytes, size, NAME, Use::Whole).over_half(bytes.len(), size, NAME, crate::thumb_memory::ram()) {
@@ -210,9 +120,10 @@ pub(super) fn picture(bytes: &mut [u8], offset: u64) -> Result<Picture, String> 
     Ok(Picture { pixels, density: density(bytes), scaling: PrintScaling::Shrink })
 }
 
-/// The density of the page the header of `bytes` points at, from its own tags. Not
-/// `Original::with_meta_of`, which copies the whole file to read its EXIF: at each page, gigabytes
-/// for a long scan.
+/// The density of the page the header of `bytes` points at, from its own tags, as the page is
+/// shown: of one lying on its side (Orientation 5 to 8) the tags say it of the picture as stored,
+/// and a fax has twice the dots across. Not `Original::with_meta_of`, which copies the whole file
+/// to read its EXIF: at each page, gigabytes for a long scan.
 fn density(bytes: &[u8]) -> Option<Density> {
     let mut d = Decoder::new(Cursor::new(bytes)).ok()?;
     let mut ratio = |tag| match d.find_tag(tag) {
@@ -225,5 +136,7 @@ fn density(bytes: &[u8]) -> Option<Density> {
         Some(3) => Unit::Cm,
         _ => Unit::Aspect,
     };
-    Density::new(unit, x, y)
+    let sideways = matches!(d.find_tag_unsigned::<u16>(Tag::Orientation), Ok(Some(5..=8)));
+    let density = Density::new(unit, x, y)?;
+    Some(if sideways { density.swapped() } else { density })
 }

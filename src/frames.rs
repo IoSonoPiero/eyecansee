@@ -10,12 +10,13 @@ use eframe::egui::ColorImage;
 use image::{AnimationDecoder, ColorType, DynamicImage, ImageDecoder, RgbaImage};
 
 use crate::encode::Format;
+use crate::tiff_file::{self, point_at};
 
 /// Most memory the frames of one image may take, as decoded (4 bytes a pixel): beyond it the
 /// viewer shows only the first, with a note. Up to five images around the open one are read ahead.
 pub const MAX_BYTES: usize = 256 << 20;
-/// Most pages of a TIFF read (audit 3.12): beyond them no more directories are read, and the
-/// viewer shows the first page, as when too large. A thousand pages of 256 × 256 already reach
+/// Most pages of a TIFF read (audit 3.12): beyond them none but the first is decoded, and the
+/// viewer shows that one, as when too large. A thousand pages of 256 × 256 already reach
 /// `MAX_BYTES`; a file of many empty pages took a thread for long.
 pub const MAX_PAGES: usize = 1000;
 
@@ -118,7 +119,7 @@ pub fn picture<'a>(bytes: &'a [u8], name: &str, at: usize) -> Result<(DynamicIma
             Ok((in_colour(frame.into_buffer(), colour), Cow::Borrowed(bytes)))
         }
         Opened::Pages => {
-            let offset = *page_offsets(bytes)?.get(at).ok_or_else(missing)?;
+            let offset = found(bytes)?.list.get(at).ok_or_else(missing)?.at;
             let mut page = bytes.to_vec();
             point_at(&mut page, offset).ok_or("not a TIFF header")?;
             Ok((crate::decode::decode_full(&page, name)?, Cow::Owned(page)))
@@ -171,7 +172,12 @@ fn delay(num: u32, den: u32) -> Duration {
 /// The pages of a TIFF, each decoded as the viewer decodes a TIFF (`decode::decode`): the file
 /// with its header pointing at that page's directory.
 fn pages(bytes: &[u8], name: &str) -> Result<Sequence, String> {
-    let offsets = page_offsets(bytes)?;
+    let found = found(bytes)?;
+    // Some are missing: the first is shown, as of any file broken.
+    if found.cut {
+        return Err("the pages go on past the end of the file, or round".into());
+    }
+    let offsets: Vec<u64> = found.list.iter().map(|page| page.at).collect();
     if offsets.len() < 2 {
         return Ok(Sequence::Pages(Vec::new()));
     }
@@ -196,36 +202,9 @@ fn pages(bytes: &[u8], name: &str) -> Result<Sequence, String> {
     Ok(Sequence::Pages(out))
 }
 
-/// Where the directory of each page is, in order; one more than `MAX_PAGES` at most.
-pub(crate) fn page_offsets(bytes: &[u8]) -> Result<Vec<u64>, String> {
-    let mut d = tiff::decoder::Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let mut out: Vec<u64> = d.ifd_pointer().map(|p| p.0).into_iter().collect();
-    while d.more_images() && out.len() <= MAX_PAGES {
-        d.next_image().map_err(|e| e.to_string())?;
-        out.extend(d.ifd_pointer().map(|p| p.0));
-    }
-    Ok(out)
-}
-
-/// The TIFF `bytes` with its header pointed at the directory at `offset`: read as a single
-/// picture, it is that page.
-pub(crate) fn point_at(bytes: &mut [u8], offset: u64) -> Option<()> {
-    let little = match bytes.get(..2)? {
-        b"II" => true,
-        b"MM" => false,
-        _ => return None,
-    };
-    let magic = bytes.get(2..4)?;
-    let magic = if little { u16::from_le_bytes([magic[0], magic[1]]) } else { u16::from_be_bytes([magic[0], magic[1]]) };
-    match magic {
-        42 => {
-            let o = u32::try_from(offset).ok()?;
-            bytes.get_mut(4..8)?.copy_from_slice(&if little { o.to_le_bytes() } else { o.to_be_bytes() });
-        }
-        43 => bytes.get_mut(8..16)?.copy_from_slice(&if little { offset.to_le_bytes() } else { offset.to_be_bytes() }),
-        _ => return None,
-    }
-    Some(())
+/// The pages of the TIFF `bytes`, as the print and all that writes them count them.
+fn found(bytes: &[u8]) -> Result<tiff_file::Pages, String> {
+    tiff_file::pages(&mut Cursor::new(bytes)).map_err(|e| format!("{e:?}"))
 }
 
 #[cfg(test)]
@@ -332,13 +311,25 @@ mod tests {
         assert!(read(&tiff_pages(&[(4, 3, 10)]), "one.tiff").is_none());
     }
 
+    /// A small copy or a mask in a directory of its own is not a page, in the viewer as in the print
+    /// (#439): one picture with its small copy is no sequence.
     #[test]
-    fn big_endian_header_patched() {
-        let mut b = vec![b'M', b'M', 0, 42, 0, 0, 0, 8];
-        b.extend([0; 8]);
-        point_at(&mut b, 0x0102_0304).unwrap();
-        assert_eq!(&b[4..8], &[1, 2, 3, 4]);
-        assert!(point_at(&mut b"XX\0\0".to_vec(), 8).is_none());
+    fn small_copies_and_masks_are_not_pages() {
+        let bytes = |kinds: &[u32]| {
+            let mut out = Cursor::new(Vec::new());
+            let mut enc = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+            for (n, kind) in kinds.iter().enumerate() {
+                let mut image = enc.new_image::<tiff::encoder::colortype::Gray8>(4, 3).unwrap();
+                image.encoder().write_tag(tiff::tags::Tag::NewSubfileType, *kind).unwrap();
+                image.write_data(&[50 * n as u8; 12]).unwrap();
+            }
+            out.into_inner()
+        };
+        assert!(read(&bytes(&[0, 1, 4]), "a.tif").is_none());
+        let Some(Sequence::Pages(p)) = read(&bytes(&[0, 1, 2, 4, 0]), "a.tif") else { panic!("not pages") };
+        assert_eq!(p.iter().map(|p| p.pixels()[0].r()).collect::<Vec<_>>(), [0, 100, 200]);
+        let (second, _) = picture(&bytes(&[0, 1, 0]), "a.tif", 1).unwrap();
+        assert_eq!(second.to_luma8().as_raw(), &[100; 12], "Save as… of page 2");
     }
 
     /// Audit 3.12: the whole file was copied for each page, only to point its header at that
@@ -354,13 +345,11 @@ mod tests {
     }
 
     /// Audit 3.12: no ceiling on the pages: a small file of thousands of empty-ish pages kept a
-    /// thread reading and decoding every one of them. Past the ceiling (1000 pages) no more
-    /// directories are read, and the viewer shows the first page with its note.
+    /// thread reading and decoding every one of them. Past the ceiling (1000 pages) none is
+    /// decoded, and the viewer shows the first page with its note.
     #[test]
     fn tiff_pages_have_a_ceiling() {
         let bytes = tiff_pages(&[(1, 1, 10); 3000]);
-        let read_dirs = page_offsets(&bytes).unwrap().len();
-        assert!(read_dirs <= MAX_PAGES + 1, "{read_dirs} directories read");
         assert!(matches!(read(&bytes, "many.tif"), Some(Sequence::PagesTooLarge)));
     }
 
@@ -400,7 +389,7 @@ mod tests {
                 if !(bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") || bytes.starts_with(b"II+\0") || bytes.starts_with(b"MM\0+")) {
                     continue;
                 }
-                let Ok(offsets) = page_offsets(&bytes) else { continue };
+                let Ok(offsets) = found(&bytes).map(|p| p.list) else { continue };
                 seen += 1;
                 println!("{}: {} pages", path.display(), offsets.len());
                 if offsets.len() > most.0 {

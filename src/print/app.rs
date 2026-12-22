@@ -503,7 +503,7 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
         }
     };
     if let Some(page) = job.page {
-        let shown = crate::frames::page_offsets(&bytes).and_then(|o| o.get(page).copied().ok_or_else(|| "no such page".into()));
+        let shown = crate::tiff_file::pages(&mut std::io::Cursor::new(&bytes)).map_err(|e| format!("{e:?}")).and_then(|p| p.list.get(page).map(|p| p.at).ok_or_else(|| "no such page".into()));
         return match shown.and_then(|at| tiff_pages::picture(&mut bytes, at)) {
             Ok(picture) => Some(turned(picture, job.turn)),
             Err(e) => {
