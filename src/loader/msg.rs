@@ -75,6 +75,9 @@ pub enum Msg {
     ClipImage(Result<image::RgbaImage, String>),
     /// An image read by the viewer is animated or has several pages: the editor is off for it.
     Animated(String),
+    /// How many pages a TIFF read by the viewer, the editor or Save as… has, one too
+    /// (`tiff_file::count`, #439).
+    Paged(String, usize),
     /// What an image read by the viewer, the editor or Save as… is, its name aside
     /// (`inside::real_name`, #440).
     RealName(String, String),

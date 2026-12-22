@@ -35,6 +35,8 @@ pub(crate) enum After {
     Open(String),
     /// An address from outside: another start of EyeCanSee, the file manager (`App::open_outside`).
     Outside(String),
+    /// Another page of the same TIFF, from 0 (`App::go_to_page`).
+    Page(usize),
 }
 
 /// Answers to "save the changes?" before leaving the image.
@@ -85,6 +87,7 @@ impl App {
             After::Bookmark(i) => self.open_bookmark(ctx, i),
             After::Open(address) => self.open_source(ctx, &address),
             After::Outside(address) => self.open_outside(ctx, &address),
+            After::Page(n) => self.turn_to_page(ctx, n),
         }
     }
 

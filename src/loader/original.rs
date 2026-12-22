@@ -23,6 +23,9 @@ impl Loader {
             let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
                     let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
+                    if let Some(pages) = crate::tiff_file::count(&bytes, &path) {
+                        let _ = told.send(Msg::Paged(path.clone(), pages));
+                    }
                     if edit && crate::edit::save::animated(&bytes, &path) {
                         return Err(crate::edit_page::ANIMATED.to_string());
                     }

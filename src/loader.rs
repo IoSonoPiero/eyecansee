@@ -387,6 +387,9 @@ impl Loader {
                             }
                             if !crate::model::is_model(&path) {
                                 let _ = tx.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
+                                if let Some(pages) = crate::tiff_file::count(&bytes, &path) {
+                                    let _ = tx.send(Msg::Paged(path.clone(), pages));
+                                }
                                 if crate::edit::save::animated(&bytes, &path) {
                                     let _ = tx.send(Msg::Animated(path.clone()));
                                     frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());

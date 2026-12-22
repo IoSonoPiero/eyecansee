@@ -177,3 +177,56 @@ fn paged_and_played_under_another_name() {
     assert!(!h.app.frames.shown.as_ref().unwrap().playing);
     assert!(h.visible(&h.app.i18n.t_args("frames-frame", &[("n", &(at.unwrap() + 1).to_string()), ("total", "3")])));
 }
+
+/// #439, for what writes the pages: how many a TIFF has is known in the viewer and from the grid;
+/// another page asks about a turn not saved; the file written again, the viewer stays on its page
+/// and draws the new one.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn page_shown_stays_when_its_file_is_written_again() {
+    use crate::tiff_file::rewrite;
+    use crate::transform::{Op, Turn};
+    if own_folder("frames_view::app_tests::page_shown_stays_when_its_file_is_written_again") {
+        return;
+    }
+    let mut h = viewed("page-again", "a.tif", &scan());
+    let ctx = h.ctx.clone();
+    h.until(|a| a.frames.read.len() == 1, "the pages read");
+    h.frame(Vec::new());
+    let path = h.app.files()[0].path.clone();
+    assert_eq!((h.app.page_count(&path), h.app.has_pages(&path), h.app.frame_at(&path)), (Some(3), true, Some(0)));
+    h.app.go_to_page(&ctx, 9);
+    assert_eq!(shown(&h), Some(2), "the last one");
+    // A turn not saved: asked first, then the page asked for, without it.
+    h.app.turn = Turn::default().then(Op::Cw);
+    h.app.go_to_page(&ctx, 1);
+    assert_eq!(shown(&h), Some(2));
+    let after = h.app.after_turn.take().expect("not asked");
+    assert!(matches!(after, crate::save_dialogs::After::Page(1)));
+    h.app.run_after(&ctx, after);
+    assert!(shown(&h) == Some(1) && h.app.turn.is_none());
+    // The second page on its side: 20 × 30 becomes 30 × 20.
+    let size = |h: &Harness| h.app.frame_shown(&path).map(|i| i.resolution());
+    assert_eq!(size(&h), Some([20, 30]));
+    let made = rewrite::turn(&scan(), Turn::default().then(Op::Cw), Some(1)).unwrap();
+    std::fs::write(folder("page-again", &[]).join("a.tif"), &made).unwrap();
+    h.app.on_replaced(&ctx, path.clone(), Ok(()));
+    assert_eq!((h.app.page_count(&path), size(&h)), (None, None), "what was read of the old file is still there");
+    h.until(|a| a.frame_shown(&path).is_some(), "the pages of the new file");
+    assert_eq!((shown(&h), size(&h), h.app.page_count(&path)), (Some(1), Some([30, 20]), Some(3)));
+    h.until(|a| a.frames.shown.as_ref().is_some_and(|s| s.drawn == Some(1)), "the page drawn");
+    // One page left: a picture as any other, that the editor opens.
+    std::fs::write(folder("page-again", &[]).join("a.tif"), rewrite::one(&made, 0).unwrap()).unwrap();
+    h.app.on_replaced(&ctx, path.clone(), Ok(()));
+    h.until(|a| a.page_count(&path) == Some(1), "the page left");
+    assert!(!h.app.has_pages(&path) && !h.app.animated.contains(&path));
+
+    // From the grid, the picture chosen: never opened.
+    let dir = folder("page-count-grid", &[]);
+    std::fs::write(dir.join("a.tif"), scan()).unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 1, "the file listed");
+    h.app.select_all();
+    h.until(|a| a.has_pages(&a.files()[0].path), "the pages counted from the grid");
+    assert_eq!(h.app.page_count(&h.app.files()[0].path), Some(3));
+}

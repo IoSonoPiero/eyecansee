@@ -82,6 +82,9 @@ impl App {
                 if let Some(i) = self.files().iter().position(|f| f.path == path) {
                     self.full.remove(&i);
                 }
+                if self.page_count(&path).is_some() {
+                    self.pages_reread(&path);
+                }
                 if self.viewed(&path) {
                     self.turn = Default::default();
                     // A video saved turned: opened again, with its new rotation (#125).
