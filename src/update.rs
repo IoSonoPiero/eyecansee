@@ -15,6 +15,9 @@ use std::time::Duration;
 use crate::download_fault as dl;
 use crate::fault::said;
 
+#[cfg(windows)]
+pub(crate) mod running;
+
 const LATEST: &str = "https://api.github.com/repos/IoSonoPiero/eyecansee/releases/latest";
 
 /// minisign public keys whose signatures an update must carry (`tools/sign-release.sh` signs the

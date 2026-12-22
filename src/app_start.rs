@@ -23,6 +23,9 @@ pub(crate) fn run() -> eframe::Result {
     old_magick::at_start();
     // Each start marked, also in a log file shared with an earlier instance.
     log!("EyeCanSee {} started, process {}", crate::version(), std::process::id());
+    // For the uninstaller, which asks to close the program first.
+    #[cfg(windows)]
+    crate::update::running::hold();
     let arg = std::env::args_os().nth(1).map(|a| argument::argument(&a.to_string_lossy()));
     #[cfg(feature = "shots")]
     shots::virtual_phone();
