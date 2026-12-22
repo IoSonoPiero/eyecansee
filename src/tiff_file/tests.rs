@@ -147,7 +147,7 @@ fn at_page(bytes: &[u8], page: usize) -> Decoder<Cursor<Vec<u8>>> {
 }
 
 /// The strips or tiles of the page `page`, as they are in the file.
-fn blocks(bytes: &[u8], page: usize) -> Vec<Vec<u8>> {
+pub(crate) fn blocks(bytes: &[u8], page: usize) -> Vec<Vec<u8>> {
     let mut d = at_page(bytes, page);
     let tiles = d.find_tag(Tag::TileOffsets).unwrap().is_some();
     let (offsets, counts) = if tiles { (Tag::TileOffsets, Tag::TileByteCounts) } else { (Tag::StripOffsets, Tag::StripByteCounts) };
@@ -156,7 +156,7 @@ fn blocks(bytes: &[u8], page: usize) -> Vec<Vec<u8>> {
 }
 
 /// Every tag of the page `page` but the addresses, with its value: the text the crate gives.
-fn tags(bytes: &[u8], page: usize) -> Vec<(u16, String)> {
+pub(crate) fn tags(bytes: &[u8], page: usize) -> Vec<(u16, String)> {
     let mut d = at_page(bytes, page);
     let mut all: Vec<_> = d.tag_iter().map(Result::unwrap).map(|(tag, v)| (tag.to_u16(), format!("{v:?}"))).collect();
     all.retain(|t| ![273, 324, 330, 513, 34665, 34853].contains(&t.0));
@@ -164,7 +164,7 @@ fn tags(bytes: &[u8], page: usize) -> Vec<(u16, String)> {
     all
 }
 
-fn decoded(bytes: &[u8], page: usize) -> DynamicImage {
+pub(crate) fn decoded(bytes: &[u8], page: usize) -> DynamicImage {
     let mut b = bytes.to_vec();
     point_at(&mut b, read(bytes).list[page].at).unwrap();
     crate::decode::decode_full(&b, "page.tif").unwrap()
@@ -657,4 +657,25 @@ fn real_files_written_again_live() {
         }
     }
     assert!(seen > 0);
+}
+
+/// For the tests of what saves over a TIFF: a document of four pages unlike each other. 1 bit,
+/// 16 × 8; CMYK, 4 × 3; 16 bits per colour, 6 × 4, lying on its side (orientation 6); grey, 4 × 3,
+/// with its thumbnail beside. Each has an author of its own, made up.
+pub(crate) fn document(little: bool) -> Vec<u8> {
+    let by = |dir: Dir, who: &str| dir.with(text(315, who));
+    let deep = |v: u16| if little { v.to_le_bytes() } else { v.to_be_bytes() };
+    let pages = [
+        by(picture((16, 8), (1, 1), 1, [0xF0, 0x0F].repeat(8)), "Made Up One"),
+        by(picture((4, 3), (4, 8), 1, [0, 100, 200, 10].repeat(12)), "Made Up Two"),
+        by(picture((6, 4), (3, 16), 1, (0..72u16).flat_map(|v| deep(v * 900)).collect()), "Made Up Three").with(shorts(274, &[6])),
+        by(grey(90), "Made Up Four"),
+        marked(grey(91), (254, 1)),
+    ];
+    file(if little { II } else { MM }, &pages)
+}
+
+/// A page and its thumbnail beside it.
+pub(crate) fn one_with_thumbnail() -> Vec<u8> {
+    file(II, &[picture((4, 3), (1, 8), 1, (0..12).collect()), marked(grey(9), (254, 1))])
 }

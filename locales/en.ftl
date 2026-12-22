@@ -2275,8 +2275,8 @@ save-lossy = This image is **compressed again** and may lose a little quality.
     A JPEG is rotated without loss only when its sides are multiples of 16 pixels; lossy WebP, AVIF and GIF are always compressed again.
 save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
-save-pages = The changes cannot be saved over **{ $detail }**.
-    It has several pages: saving over it would keep only the first one.
+# Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
+save-one-page = Only page **{ $page }** of { $total } changes: the other pages stay as they are.
 save-extra = The changes cannot be saved over **{ $detail }**.
     It also carries the video of a motion photo or a depth map, which would be lost.
 save-temp-copy = You **cannot save over the original** here: this is a temporary copy that Windows made when it opened the file from a phone or another device.
@@ -2289,15 +2289,17 @@ save-no-rename = You **cannot save over the original** here.
 save-video-no-rotation = { $detail }: only MP4, MOV, MKV and WebM videos can be rotated this way. To rotate it, use Convert…
 batch-turn-videos = **Videos** lose no quality: only the note that tells players how to show them changes, in seconds.
 off-video-flip = A video can only be rotated here: to flip it, use Convert…
-batch-animated = **Animated** and **multi-page** images, **motion photos** and photos with a **depth map** (the portrait photos of some phones) are skipped: saving over them would lose those parts.
+batch-animated = **Animated** images, **motion photos** and photos with a **depth map** (the portrait photos of some phones) are skipped: saving over them would lose those parts.
     Ultra HDR photos are rotated with their HDR map, and with their video when they are motion photos too.
+# Turning or flipping from the grid, with TIFFs among the images.
+batch-pages = In a TIFF with several pages, **all the pages** change.
 batch-skipped-heading = { $n ->
     [one] 1 image skipped:
    *[other] { $n } images skipped:
 }
 batch-skipped-why = { $n ->
-    [one] It is animated, has several pages, is a motion photo or carries a depth map: Save does not write it again.
-   *[other] They are animated, have several pages, are motion photos or carry a depth map: Save does not write them again.
+    [one] It is animated, is a motion photo or carries a depth map: Save does not write it again.
+   *[other] They are animated, are motion photos or carry a depth map: Save does not write them again.
 }
 batch-skipped-format = Save does not write over files in this format (HEIC, RAW…).
 # $op is the id of the menu item of the change (tf-…).

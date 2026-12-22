@@ -201,13 +201,13 @@ pub(crate) const TOO_LARGE: &str = "save-too-large";
 
 /// The image read and turned in its own format, and whether it lost quality. Unless `anyway`, one
 /// too large for the memory once decoded is not turned (`TOO_LARGE`); a JPEG turned without
-/// re-encoding never is.
-pub(crate) async fn turned(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool) -> Result<(Vec<u8>, bool), source::Error> {
-    turned_for(op, path, turn, anyway, crate::thumb_memory::ram()).await
+/// re-encoding never is. Of a TIFF of several pages the page `only` (from 0), or all of them.
+pub(crate) async fn turned(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool) -> Result<(Vec<u8>, bool), source::Error> {
+    turned_for(op, path, (turn, only), anyway, crate::thumb_memory::ram()).await
 }
 
 /// `turned` on a computer with `ram` bytes of memory.
-async fn turned_for(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool, ram: u64) -> Result<(Vec<u8>, bool), source::Error> {
+async fn turned_for(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool, ram: u64) -> Result<(Vec<u8>, bool), source::Error> {
     // The copy kept while the picture is open (`open_copy`), else read from its source; the
     // memory minded for both (audit E.6).
     let bytes = match crate::open_copy::kept(op, path).await {
@@ -219,6 +219,16 @@ async fn turned_for(op: &Store, path: &str, turn: crate::transform::Turn, anyway
         None if anyway => op.read(path).await?,
         None => to_turn(op, path, turn, ram).await?,
     };
+    turned_bytes(bytes, path, turn, only).await
+}
+
+/// The file `bytes` (at `path`) turned, as `turned` says.
+pub(crate) async fn turned_bytes(bytes: Vec<u8>, path: &str, turn: crate::transform::Turn, only: Option<usize>) -> Result<(Vec<u8>, bool), source::Error> {
+    use crate::save_back::pages;
+    if pages::in_pages(&bytes, source::name(path)) {
+        let made = tokio::task::spawn_blocking(move || pages::turned(&bytes, turn, only)).await.map_err(|e| ("error-detail", e.to_string()))?;
+        return made.map(|out| (out, false)).map_err(|e| e.source());
+    }
     rewritten(bytes, path, move |bytes, name| crate::save_back::turned_file(bytes, name, turn)).await
 }
 
@@ -226,7 +236,12 @@ async fn turned_for(op: &Store, path: &str, turn: crate::transform::Turn, anyway
 /// needs, when more than half of `ram`; `None` for a file that is not turned at all (`SKIPPED`
 /// after, by `rewritten`).
 fn too_large_to_turn(bytes: &[u8], size: u64, name: &str, turn: crate::transform::Turn, ram: u64) -> Option<u64> {
-    let skipped = bytes.len() as u64 >= size && !crate::save_back::can_turn_in_place(bytes, name) && !crate::ultrahdr::turns_whole(bytes);
+    let whole = bytes.len() as u64 >= size;
+    // A TIFF turned by its pages is not decoded; from its start it is not known to be one.
+    if tiff_file::is_tiff(bytes) && (!whole || crate::save_back::pages::in_pages(bytes, name)) {
+        return None;
+    }
+    let skipped = whole && !crate::save_back::can_turn_in_place(bytes, name) && !crate::ultrahdr::turns_whole(bytes);
     if skipped { None } else { crate::save_back::turn_too_large(bytes, size, name, turn, ram) }
 }
 
@@ -245,7 +260,7 @@ async fn to_turn(op: &Store, path: &str, turn: crate::transform::Turn, ram: u64)
 /// write and whether it lost quality; `SKIPPED`, with its name and its real one ("name\u{1}real",
 /// `inside::real_name`), if it cannot be written back over itself. An
 /// Ultra HDR photo or a Motion Photo passes: flips and quarter turns keep its gain map and video.
-pub(crate) async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnOnce(&[u8], &str) -> Result<T, String> + Send + 'static) -> Result<T, source::Error> {
+async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnOnce(&[u8], &str) -> Result<T, String> + Send + 'static) -> Result<T, source::Error> {
     let name = source::name(path).to_string();
     tokio::task::spawn_blocking(move || {
         if !crate::save_back::can_turn_in_place(&bytes, &name) && !crate::ultrahdr::turns_whole(&bytes) {
@@ -525,7 +540,7 @@ mod tests {
         rt.block_on(crate::view_memory::read(&op, "dcim/open-copy.jpg", None, crate::view_memory::Use::View, false)).unwrap();
         crate::source::BYTES_READ.with(|n| n.set(0));
         let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
-        rt.block_on(turned(&op, "dcim/open-copy.jpg", turn, false)).unwrap();
+        rt.block_on(turned(&op, "dcim/open-copy.jpg", (turn, None), false)).unwrap();
         assert_eq!(crate::source::BYTES_READ.with(std::cell::Cell::get), 0, "read again from the phone or the server");
     }
 
@@ -547,7 +562,7 @@ mod tests {
         rt.block_on(crate::view_memory::read(&op, path, None, crate::view_memory::Use::View, false)).unwrap();
         rt.block_on(dal.write(path, jpeg(32, 16))).unwrap();
         let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
-        let (bytes, _) = rt.block_on(turned(&op, path, turn, false)).unwrap();
+        let (bytes, _) = rt.block_on(turned(&op, path, (turn, None), false)).unwrap();
         let img = image::load_from_memory(&bytes).unwrap();
         assert_eq!((img.width(), img.height()), (16, 32), "the photo of before turned in place of the new one");
     }
@@ -627,10 +642,10 @@ mod tests {
         for path in ["dcim/open-copy-large.png", "dcim/never-opened-large.png"] {
             rt.block_on(dal.write(path, png.clone())).unwrap();
         }
-        let e = rt.block_on(turned_for(&op, "dcim/never-opened-large.png", turn, false, ram)).unwrap_err();
+        let e = rt.block_on(turned_for(&op, "dcim/never-opened-large.png", (turn, None), false, ram)).unwrap_err();
         assert_eq!(e.0, TOO_LARGE, "read from its source");
         rt.block_on(crate::view_memory::read(&op, "dcim/open-copy-large.png", None, crate::view_memory::Use::View, true)).unwrap();
-        let r = rt.block_on(turned_for(&op, "dcim/open-copy-large.png", turn, false, ram));
+        let r = rt.block_on(turned_for(&op, "dcim/open-copy-large.png", (turn, None), false, ram));
         assert_eq!(r.err().map(|e| e.0), Some(TOO_LARGE), "from the copy kept on this computer");
     }
 
@@ -814,7 +829,7 @@ mod tests {
         assert!(rt.block_on(to_turn(&op, "a.png", cw, 1 << 40)).is_ok());
         assert!(rt.block_on(to_turn(&op, "a.jpg", cw, 0)).is_ok(), "without decoding");
         assert!(rt.block_on(to_turn(&op, "b.png", cw, 0)).is_ok(), "skipped after");
-        assert_eq!(rt.block_on(turned(&op, "b.png", cw, false)).unwrap_err().0, SKIPPED);
+        assert_eq!(rt.block_on(turned(&op, "b.png", (cw, None), false)).unwrap_err().0, SKIPPED);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

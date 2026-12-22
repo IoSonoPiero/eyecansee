@@ -2288,8 +2288,8 @@ save-lossy = Questa immagine viene **compressa di nuovo** e può perdere un po' 
     Un JPEG viene ruotato senza perdita solo quando i lati sono multipli di 16 pixel; i WebP con perdita, gli AVIF e i GIF vengono sempre compressi di nuovo.
 save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
     È un'immagine animata: salvandoci sopra resterebbe solo il primo fotogramma.
-save-pages = Le modifiche non si possono salvare sopra **{ $detail }**.
-    Ha più pagine: salvandoci sopra resterebbe solo la prima.
+# Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
+save-one-page = Cambia solo la pagina **{ $page }** di { $total }: le altre restano come sono.
 save-extra = Le modifiche non si possono salvare sopra **{ $detail }**.
     Contiene anche il video di una foto in movimento o una mappa di profondità, che andrebbero persi.
 save-temp-copy = Qui non si può **salvare sopra l'originale**: questa è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo.
@@ -2302,15 +2302,17 @@ save-no-rename = Qui non si può **salvare sopra l'originale**.
 save-video-no-rotation = { $detail }: così si ruotano solo i video MP4, MOV, MKV e WebM. Per ruotarlo usa Converti…
 batch-turn-videos = I **video** non perdono qualità: cambia solo l'indicazione di come mostrarli, in pochi secondi.
 off-video-flip = Un video qui si può solo ruotare: per rifletterlo usa Converti…
-batch-animated = Le immagini **animate** o **con più pagine**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltate: salvandoci sopra quelle parti andrebbero perse.
+batch-animated = Le immagini **animate**, le **foto in movimento** e le foto con una **mappa di profondità** (i ritratti di alcuni telefoni) vengono saltate: salvandoci sopra quelle parti andrebbero perse.
     Le foto Ultra HDR vengono ruotate insieme alla loro mappa HDR, e al loro video se sono anche foto in movimento.
+# Turning or flipping from the grid, with TIFFs among the images.
+batch-pages = In un TIFF con più pagine cambiano **tutte le pagine**.
 batch-skipped-heading = { $n ->
     [one] 1 immagine saltata:
    *[other] { $n } immagini saltate:
 }
 batch-skipped-why = { $n ->
-    [one] È animata, ha più pagine, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
-   *[other] Sono animate, hanno più pagine, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
+    [one] È animata, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
+   *[other] Sono animate, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
 }
 batch-skipped-format = Salva non riscrive i file in questo formato (HEIC, RAW…).
 # $op is the id of the menu item of the change (tf-…).

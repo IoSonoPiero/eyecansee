@@ -12,6 +12,9 @@ use crate::App;
 use crate::frames::Sequence;
 use crate::icons::Line;
 
+/// The page shown and the saves of a turn or of the editor.
+mod saved;
+
 #[derive(Default)]
 pub(crate) struct State {
     /// The frames or pages of the images read for the viewer (and around it), by path.
@@ -141,6 +144,7 @@ impl App {
         shown.at = n.min(seq.len().saturating_sub(1));
         // Another page may have another size: fitted again.
         self.zoom = None;
+        self.page_left_while_saved(ctx, &path);
         ctx.request_repaint();
     }
 
@@ -151,8 +155,6 @@ impl App {
     }
 
     /// Whether `path` is known to be a TIFF of several pages (`page_count`).
-    // For the parts of #439 that come after.
-    #[allow(dead_code)]
     pub(crate) fn has_pages(&self, path: &str) -> bool {
         self.page_count(path).is_some_and(|n| n > 1)
     }
