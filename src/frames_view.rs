@@ -18,6 +18,16 @@ pub(crate) struct State {
     pub(crate) read: HashMap<String, Arc<Sequence>>,
     /// The picture shown of the open image; another image starts again from the first.
     shown: Option<Shown>,
+    /// How many pages the TIFFs read have, by place and path (`Msg::Paged`): from the grid too,
+    /// whose picture chosen is looked into.
+    pages: HashMap<String, usize>,
+}
+
+impl State {
+    /// The TIFF `path` of the place `base` has `pages` pages.
+    pub(crate) fn count(&mut self, base: &str, path: &str, pages: usize) {
+        self.pages.insert(format!("{base}{path}"), pages);
+    }
 }
 
 struct Shown {
@@ -28,6 +38,8 @@ struct Shown {
     next: f64,
     /// The picture the texture holds now.
     drawn: Option<usize>,
+    /// The file was written again: the same page, once its pages are read (`App::pages_reread`).
+    again: bool,
 }
 
 /// What the bar was asked for.
@@ -48,14 +60,18 @@ impl App {
     /// something else: the frames move only while this runs.
     pub(crate) fn frames_tick(&mut self, ctx: &egui::Context, current: usize) {
         let Some((path, seq)) = self.sequence() else {
-            self.frames.shown = None;
+            let again = self.frames.shown.as_ref().is_some_and(|s| s.again && self.viewed(&s.path));
+            self.frames.shown.take_if(|_| !again);
             return;
         };
         let now = ctx.input(|i| i.time);
         let shown = match &mut self.frames.shown {
             Some(s) if s.path == path => s,
-            slot => slot.insert(Shown { path, at: 0, playing: true, next: now + delay(&seq, 0), drawn: None }),
+            slot => slot.insert(Shown { path, at: 0, playing: true, next: now + delay(&seq, 0), drawn: None, again: false }),
         };
+        if std::mem::take(&mut shown.again) {
+            shown.at = shown.at.min(seq.len().saturating_sub(1));
+        }
         if let Sequence::Animation(frames) = &*seq
             && shown.playing
         {
@@ -101,13 +117,56 @@ impl App {
                 shown.playing = !shown.playing;
                 shown.next = ctx.input(|i| i.time) + delay(&seq, shown.at);
             }
-            Click::Page(n) => {
-                shown.at = n;
-                // Another page may have another size: fitted again.
-                self.zoom = None;
-            }
+            Click::Page(n) => self.turn_to_page(ctx, n),
         }
         ctx.request_repaint();
+    }
+
+    /// The page `n` (from 0) of the TIFF open, the last when it has fewer. With a turn not saved,
+    /// first the question of what leaves an image (`save_dialogs::After`): the turn is of the page
+    /// shown.
+    // For the viewer's part of #439: today the pages are turned over with the turn kept, as none
+    // of them can be saved.
+    #[allow(dead_code)]
+    pub(crate) fn go_to_page(&mut self, ctx: &egui::Context, n: usize) {
+        if !self.hold_for_turn(crate::save_dialogs::After::Page(n)) {
+            self.turn_to_page(ctx, n);
+        }
+    }
+
+    /// `go_to_page`, nothing asked.
+    pub(crate) fn turn_to_page(&mut self, ctx: &egui::Context, n: usize) {
+        let Some((path, seq)) = self.sequence() else { return };
+        let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) else { return };
+        shown.at = n.min(seq.len().saturating_sub(1));
+        // Another page may have another size: fitted again.
+        self.zoom = None;
+        ctx.request_repaint();
+    }
+
+    /// How many pages the TIFF `path` has, one too, once it was read or looked into, from the grid
+    /// too; `None` for any other file, and for a TIFF not read yet.
+    pub(crate) fn page_count(&self, path: &str) -> Option<usize> {
+        self.frames.pages.get(&format!("{}{path}", self.base)).copied()
+    }
+
+    /// Whether `path` is known to be a TIFF of several pages (`page_count`).
+    // For the parts of #439 that come after.
+    #[allow(dead_code)]
+    pub(crate) fn has_pages(&self, path: &str) -> bool {
+        self.page_count(path).is_some_and(|n| n > 1)
+    }
+
+    /// The file `path` was written again, with other pages or with one changed: what was read of
+    /// it goes, and the viewer stays on the page it shows, drawn from the new file once read. To
+    /// call after every writing over a TIFF, before its picture is asked for again.
+    pub(crate) fn pages_reread(&mut self, path: &str) {
+        self.frames.read.remove(path);
+        self.frames.pages.remove(&format!("{}{path}", self.base));
+        self.animated.forget(&self.base, path);
+        if let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) {
+            (shown.drawn, shown.again) = (None, true);
+        }
     }
 
     /// The bar over the bottom of the open image: play/pause and the frame of an animation, the

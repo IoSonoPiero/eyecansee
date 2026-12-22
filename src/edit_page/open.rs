@@ -32,6 +32,12 @@ impl Animated {
     pub(crate) fn contains(&self, path: &str) -> bool {
         self.found.contains(path)
     }
+
+    /// The file `path` of the place `base` was written again: looked at anew.
+    pub(crate) fn forget(&mut self, base: &str, path: &str) {
+        self.found.remove(path);
+        self.probed.remove(&format!("{base}{path}"));
+    }
 }
 
 /// Read whole, to tell what its start does not, when on this computer and no larger than this.
@@ -96,7 +102,10 @@ impl App {
         let whole = !crate::kept::remote(&store) && size.is_some_and(|s| s <= WHOLE_LOCAL);
         let (tx, ctx, path) = (self.tx.clone(), ctx.clone(), path.to_string());
         self.rt.spawn(async move {
-            let found = found_animated(&store, &path, size, whole).await;
+            let (found, pages) = found_animated(&store, &path, size, whole).await;
+            if let Some(pages) = pages {
+                let _ = tx.send(crate::loader::Msg::Paged(path.clone(), pages));
+            }
             if found && tx.send(crate::loader::Msg::Animated(path)).is_ok() {
                 ctx.request_repaint();
             }
@@ -179,23 +188,34 @@ impl App {
 }
 
 /// Whether the picture `path` (`size` bytes, if known) is animated or has several pages: told by
-/// its start, or by the whole file when short, or with `whole`; `false` when not known.
-async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u64>, whole: bool) -> bool {
+/// its start, or by the whole file when short, or with `whole`; `false` when not known. With it how
+/// many pages it has, when it is a TIFF and they can be counted: read whole, or on this computer.
+async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u64>, whole: bool) -> (bool, Option<usize>) {
     let short = size.is_none_or(|s| s <= HEAD);
     let head = if short { store.read(path).await } else { store.read_range(path, 0, HEAD).await };
-    let Ok(head) = head else { return false };
+    let Ok(head) = head else { return (false, None) };
     let told = if short { None } else { anim::from_head(&head, &crate::inside::real_name(&head, path)) };
-    let found = match told {
-        Some(found) => found,
+    let (found, pages) = match told {
+        Some(true) => (true, pages_on_disk(store, path, &head).await),
+        Some(false) => (false, None),
         None if short || whole => {
             let bytes = if short { head } else { store.read(path).await.unwrap_or_default() };
             let name = path.to_string();
-            tokio::task::spawn_blocking(move || !bytes.is_empty() && crate::edit::save::animated(&bytes, &name)).await.unwrap_or(false)
+            tokio::task::spawn_blocking(move || (!bytes.is_empty() && crate::edit::save::animated(&bytes, &name), crate::tiff_file::count(&bytes, &name))).await.unwrap_or_default()
         }
-        None => false,
+        None => (false, None),
     };
     log!("animated {path:?}: {found} ({})", if told.is_some() { "from its start" } else { "read whole" });
-    found
+    (found, pages)
+}
+
+/// How many pages the file `path`, which starts with `head`, has, when it is a TIFF on this
+/// computer: only its directories are read.
+async fn pages_on_disk(store: &crate::source::Store, path: &str, head: &[u8]) -> Option<usize> {
+    let tiff = crate::encode::Format::of_file(&crate::inside::real_name(head, path)) == Some(crate::encode::Format::Tiff);
+    let local = crate::occt::local(store, path).filter(|_| tiff)?;
+    let count = move || crate::tiff_file::pages(&mut std::io::BufReader::new(std::fs::File::open(local).ok()?)).ok().map(|p| p.list.len());
+    tokio::task::spawn_blocking(count).await.ok().flatten()
 }
 
 /// The fonts of the texts and bubbles loaded in a thread as the page opens, while its picture
@@ -230,12 +250,17 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let size = |n: usize| Some(files[n].1.len() as u64);
         assert!(files[2].1.len() as u64 > HEAD && anim::from_head(&files[2].1[..HEAD as usize], "pages.tif").is_none());
-        assert!(!rt.block_on(found_animated(&store, "still.png", size(0), false)));
-        assert!(rt.block_on(found_animated(&store, "moving.png", size(1), false)));
-        assert!(rt.block_on(found_animated(&store, "moving.png", None, false)));
-        assert!(!rt.block_on(found_animated(&store, "pages.tif", size(2), false)));
-        assert!(rt.block_on(found_animated(&store, "pages.tif", size(2), true)));
-        assert!(!rt.block_on(found_animated(&store, "gone.png", None, true)));
+        let found = |name: &str, size, whole| rt.block_on(found_animated(&store, name, size, whole));
+        assert_eq!(found("still.png", size(0), false), (false, None));
+        assert_eq!(found("moving.png", size(1), false), (true, None));
+        assert_eq!(found("moving.png", None, false), (true, None));
+        assert_eq!(found("pages.tif", size(2), false), (false, None));
+        assert_eq!(found("pages.tif", size(2), true), (true, Some(2)), "with how many pages");
+        assert_eq!(found("gone.png", None, true), (false, None));
+        // The start tells that there are more, the directories on the disk how many.
+        let first = image::DynamicImage::new_rgb8(8, 8);
+        std::fs::write(dir.join("few.tif"), [crate::encode::tests::tiff_pages(&first), vec![0; HEAD as usize]].concat()).unwrap();
+        assert_eq!(found("few.tif", Some(HEAD + 1000), false), (true, Some(2)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

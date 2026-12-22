@@ -11,17 +11,19 @@ use eframe::egui::Context;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore};
 
-use crate::replace::turned;
 use crate::source::{self, File, Store};
 use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
-use crate::video_read::{slow_video, video_input_copied, video_meta, video_still, SLOW};
+use crate::video_read::{slow_video, video_input_copied, video_still, SLOW};
 
 mod delete;
+mod meta;
 mod msg;
+mod original;
 #[cfg(feature = "pdf")]
 mod pdf_load;
 mod trash_folders;
+mod turn;
 
 #[cfg(feature = "pdf")]
 pub(crate) use pdf_load::thumbnail as pdf_thumbnail;
@@ -271,100 +273,6 @@ impl Loader {
         });
     }
 
-    /// Original for "Save in another format": decoded in full, with a preview no larger than a texture.
-    /// `edit`: for the editor, which does not take animations and files of several pages
-    /// (`edit_page::ANIMATED`). A picture too large for the memory is not decoded (over 32 MB not
-    /// read past the header that tells so), unless `anyway` now or before: the page asks first.
-    /// `at`: the frame or page the viewer shows (`App::frame_at`), else the first is read.
-    pub fn load_original(&self, asked: u64, path: String, listed: Option<File>, edit: bool, at: Option<usize>, anyway: bool) {
-        let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
-        self.rt.spawn(async move {
-            let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
-            let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
-            let told = tx.clone();
-            let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
-                Ok(bytes) => tokio::task::spawn_blocking(move || {
-                    let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
-                    if edit && crate::edit::save::animated(&bytes, &path) {
-                        return Err(crate::edit_page::ANIMATED.to_string());
-                    }
-                    // Before the picture: Save as… says that it saves only this one.
-                    if crate::edit::save::animated(&bytes, &path) {
-                        let _ = told.send(Msg::Animated(path.clone()));
-                    }
-                    // The frame or page shown, its metadata from the file with that page first.
-                    let (image, file, notes) = match at {
-                        Some(at) => crate::frames::picture(&bytes, &path, at).map(|(image, file)| (image, file, Vec::new()))?,
-                        None => {
-                            let (image, notes) = crate::occt::from_file(local, || decode::decode_full_noted(&bytes, &path, &sibling))?;
-                            (image, std::borrow::Cow::Borrowed(&bytes[..]), notes)
-                        }
-                    };
-                    let mut original = crate::encode::Original::with_meta_beside(image, &file, &path, sidecar.as_deref());
-                    drop(file);
-                    original.notes = notes;
-                    // Save in another format writes the picture alone (`Original::alone`); the
-                    // editor needs the whole XMP to save a phone photo as it was.
-                    let mut original = if edit { original } else { original.alone() };
-                    let size = bytes.len() as u64;
-                    // An Ultra HDR photo saved as JPEG stays one (#66).
-                    if !edit {
-                        original.hdr = crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new()).map(|s| Arc::new(s.beside(original.sidecar.clone())));
-                    }
-                    let preview = crate::mipmap::Halved::of(decode::preview(&original.image));
-                    Ok((Arc::new(original), preview, size))
-                })
-                .await
-                .unwrap_or_else(|e| Err(e.to_string())),
-                Err(e) => Err(e.message(|(_, detail)| detail)),
-            };
-            let _ = tx.send(Msg::Original(asked, r));
-            ctx.request_repaint();
-        });
-    }
-
-    /// A layout of a CAD drawing, as the viewer shows it, for "Save in another format".
-    pub fn drawing_original(&self, asked: u64, drawing: Arc<crate::cad::Drawing>, file_size: u64) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        self.rt.spawn_blocking(move || {
-            let r = decode::cad_render(&drawing, decode::CAD_SIDE, None).map(|img| {
-                let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(img).into_rgb8());
-                let preview = crate::mipmap::Halved::of(decode::preview(&image));
-                (Arc::new(crate::encode::Original::with_meta(image, &[])), preview, file_size)
-            });
-            let _ = tx.send(Msg::Original(asked, r));
-            ctx.request_repaint();
-        });
-    }
-
-    /// The 3D model in the viewer as the camera shows it, for "Save in another format" (as `load_original`).
-    pub fn model_original(&self, asked: u64, mesh: Arc<crate::model::Mesh>, view: crate::render3d::View, size: [u32; 2], file_size: u64) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        self.rt.spawn_blocking(move || {
-            // Opaque: no note about transparency in the window.
-            let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(crate::render3d::render(&mesh, &view, size[0], size[1], 2)).into_rgb8());
-            let preview = crate::mipmap::Halved::of(decode::preview(&image));
-            let mut original = crate::encode::Original::with_meta(image, &[]);
-            original.notes = mesh.warnings.clone();
-            let _ = tx.send(Msg::Original(asked, Ok((Arc::new(original), preview, file_size))));
-            ctx.request_repaint();
-        });
-    }
-
-    /// The frame of a paused video (#16), sent by the player to `image`, as the original of
-    /// Save as…, with the video's metadata (`video_frame::original`).
-    pub fn frame_original(&self, asked: u64, path: String, at: f64, image: std::sync::mpsc::Receiver<image::RgbaImage>) {
-        let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
-            let r = crate::video_frame::original(&op, &path, at, image).await;
-            if let Err(e) = &r {
-                log!("frame of {path:?}: ERROR {e}");
-            }
-            let _ = tx.send(Msg::Original(asked, r));
-            ctx.request_repaint();
-        });
-    }
-
     /// The subtitle files beside the video `path` on a phone or a server (#193), copied to this
     /// computer for its player (`subtitle_files::copies`).
     pub fn copy_subtitles(&self, path: String, files: Vec<(String, crate::subtitle_files::Beside)>) {
@@ -439,162 +347,6 @@ impl Loader {
         });
     }
 
-    /// Can "Save" overwrite `path`? It needs renaming (not on FTP), and not under gvfs, where
-    /// renaming can lose the original, nor on a temporary copy made by Windows (`replace::replace`).
-    pub fn can_overwrite(&self, path: &str) -> bool {
-        self.no_overwrite(path).is_none()
-    }
-
-    /// Why "Save" cannot overwrite `path`: the text id, or `None` when it can.
-    pub fn no_overwrite(&self, path: &str) -> Option<&'static str> {
-        self.op.no_overwrite(path)
-    }
-
-    /// "Save" from the viewer, first half: the image turned in memory. The confirmation shows
-    /// whether it lost quality, then `replace_with` writes exactly that.
-    pub fn prepare(&self, path: String, turn: crate::transform::Turn, anyway: bool) {
-        let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
-        self.rt.spawn(async move {
-            // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
-            let r = match crate::inside::is_video(&op, &path).await {
-                Ok(true) => Ok((Vec::new(), false)),
-                Ok(false) => turned(&op, &path, turn, anyway).await,
-                Err(e) => Err(e),
-            };
-            let r = r.map(|(data, lossy)| (Arc::new(data), lossy));
-            let _ = tx.send(Msg::Prepared(path, turn, r));
-            ctx.request_repaint();
-        });
-    }
-
-    pub fn replace_with(&self, path: String, data: Arc<Vec<u8>>, how: source::Deletion) {
-        let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
-        self.rt.spawn(async move {
-            let r = crate::kept::replace(&op, &base, &path, data.to_vec(), how).await;
-            let _ = tx.send(replaced(path, r));
-            ctx.request_repaint();
-        });
-    }
-
-    /// A kept image sent again ("Try again" of its window), to the place it was going.
-    pub fn replace_kept(&self, k: crate::kept::Kept) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
-            let store = crate::kept::retry_store(&k);
-            // The phone opened here: the open folder of that phone may still hold the session that
-            // broke (#40).
-            let renewed = store.as_ref().ok().filter(|_| k.store.is_none()).cloned();
-            let r = match (store, tokio::fs::read(&k.file).await) {
-                (Ok(store), Ok(data)) => crate::kept::send(&store, &k.base, &k.path, data, k.how, k.send).await,
-                (Err(e), _) => Err((e, Some(Box::new(k.clone())))),
-                (_, Err(e)) => Err((("error-detail", e.to_string()), Some(Box::new(k.clone())))),
-            };
-            for msg in crate::kept::retried(&k.base, k.path, renewed, r) {
-                let _ = tx.send(msg);
-            }
-            ctx.request_repaint();
-        });
-    }
-
-    /// "Save" on images of the grid: each turned in its own format and written over itself, one
-    /// after the other; those that cannot be (`SKIPPED`) are left as they are.
-    pub fn replace(&self, paths: Vec<String>, turn: crate::transform::Turn, how: source::Deletion) {
-        let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
-        self.rt.spawn(async move {
-            for path in paths {
-                // A video: only its rotation changes, the streams copied, never read here whole (#125).
-                let r = match crate::inside::is_video(&op, &path).await {
-                    Ok(true) => crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None)),
-                    Ok(false) => match turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
-                        Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
-                        Err(e) => Err((e, None)),
-                    },
-                    Err(e) => Err((e, None)),
-                };
-                let _ = tx.send(replaced(path, r));
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    /// Metadata for the panel: saved in the cache with the thumbnails, otherwise read from the file
-    /// (the thumbnail may come from the cache, without having read it); on the phone it goes
-    /// through the same queue as the viewer images.
-    /// The details of `files` (the thumbnails on screen) for the lines under them, one after the
-    /// other: from the cache, or read from the file once (`thumb_queue::file_info`).
-    pub fn load_infos(&self, generation: u64, files: Vec<File>) {
-        let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
-        let current = self.generation.clone();
-        self.rt.spawn(async move {
-            // A thumbnail just made comes to the grid before the cache's writer has written it and
-            // its details, which the grid then asks: they are read once written (MIN, 16/12).
-            if !tokio::task::spawn_blocking(|| crate::thumbcache::written(WRITTEN_WITHIN)).await.unwrap_or(true) {
-                log!("thumbnail details: the cache still writing after {WRITTEN_WITHIN:?}, read as it is");
-            }
-            for file in files {
-                if current.load(Ordering::Relaxed) != generation {
-                    return;
-                }
-                let info = crate::thumb_queue::file_info(&op, &base, &file).await;
-                let _ = tx.send(Msg::Info { generation, file, info });
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    pub fn load_meta(&self, generation: u64, index: usize, file: File) {
-        let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
-        let current = self.generation.clone();
-        let permits = self.full.clone();
-        self.rt.spawn(async move {
-            // A place that is not this computer's disk: nothing of the file, not even what was read
-            // before, until it answers now (Piero, 10/12 evening).
-            if op.place(&file.path).is_some()
-                && let Err(e) = op.size(&file.path).await
-            {
-                let _ = tx.send(Msg::Meta { generation, index, meta: Err(with_id(e)) });
-                ctx.request_repaint();
-                return;
-            }
-            // From the cache first: what was read once comes at once. A video's key counts the
-            // files beside it too (`video_read::meta_key`).
-            let key = crate::video_read::meta_key(&op, &file).await;
-            let saved = {
-                let (base, key) = (base.clone(), key.clone());
-                tokio::task::spawn_blocking(move || thumbcache::load_meta(&base, &key)).await.ok().flatten()
-            };
-            if let Some(meta) = saved.as_deref().and_then(crate::meta::Meta::from_json) {
-                let _ = tx.send(Msg::Meta { generation, index, meta: Ok(Some(meta)) });
-                ctx.request_repaint();
-                return;
-            }
-            let _permit = permits.acquire_owned().await;
-            if current.load(Ordering::Relaxed) != generation {
-                return;
-            }
-            let path = file.path.clone();
-            // No EXIF in videos, and they are not read whole.
-            let meta = if decode::is_played(&path) {
-                video_meta(&op, &path).await
-            } else if decode::is_pdf(&path) {
-                // Not a photo: its details are not looked for in it (#396).
-                Ok(None)
-            } else {
-                let sidecar = crate::sidecar::read(&op, &path).await;
-                match crate::meta_read::read(&op, &path, file.size).await {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || crate::meta::read_file_with(&bytes, &path, sidecar.as_ref())).await.map_err(|e| e.to_string()),
-                    // With its Fluent id, said in the panel in the user's words (`on_meta`).
-                    Err(e) => Err(with_id(e)),
-                }
-            };
-            if let Ok(Some(m)) = &meta {
-                thumbcache::save_meta(&base, &key, m.to_json());
-            }
-            let _ = tx.send(Msg::Meta { generation, index, meta });
-            ctx.request_repaint();
-        });
-    }
-
     /// Full-resolution image for the viewer. A picture too large for the memory is not decoded
     /// (over 32 MB not read past the header that tells so), unless `wanted` opens it
     /// (`view_memory::opens`): the viewer shows a card with Open anyway. `listed`: from the listing.
@@ -635,6 +387,9 @@ impl Loader {
                             }
                             if !crate::model::is_model(&path) {
                                 let _ = tx.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
+                                if let Some(pages) = crate::tiff_file::count(&bytes, &path) {
+                                    let _ = tx.send(Msg::Paged(path.clone(), pages));
+                                }
                                 if crate::edit::save::animated(&bytes, &path) {
                                     let _ = tx.send(Msg::Animated(path.clone()));
                                     frames(bytes.clone(), path.clone(), tx.clone(), ctx.clone());
@@ -711,7 +466,7 @@ fn at(base: &str, m: Msg) -> Msg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replace::{replace, undo, write_whole};
+    use crate::replace::{replace, turned, undo, write_whole};
     use super::delete::{first_unseen, goes_on};
     use crate::source::{Deletion, TRASH_DIR};
 

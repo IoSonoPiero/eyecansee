@@ -4,6 +4,7 @@
 
 use crate::loader::SKIPPED;
 use crate::source::{self, Store};
+use crate::tiff_file;
 
 #[cfg(windows)]
 mod like;
@@ -72,9 +73,9 @@ pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Resul
 }
 
 /// The chunks of `data`, all of it in one.
-fn whole(data: Vec<u8>) -> Chunks {
+fn whole(data: impl Into<bytes::Bytes>) -> Chunks {
     let (tx, rx) = tokio::sync::mpsc::channel(1);
-    let _ = tx.try_send(Ok(bytes::Bytes::from(data)));
+    let _ = tx.try_send(Ok(data.into()));
     rx
 }
 
@@ -282,14 +283,30 @@ pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string())) };
-    swap(op, path, write, how, false).await
+    swap(op, path, write, None, how, false).await
 }
 
 async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
+    let data = bytes::Bytes::from(data);
+    // One whose pages are not all there does not even leave this computer.
+    let tiff = if tiff_file::is_tiff(&data) { Some((data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
     let size = data.len() as u64;
-    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, how, strict).await
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, tiff, how, strict).await
+}
+
+/// The TIFF just written as `new`, read again: its bytes are those of `made`, with its pages
+/// (`tiff`: the bytes and how many pages). On a phone or a server too, where it costs reading it
+/// all: what it takes the place of may be the only copy of a document (#439).
+async fn read_again(op: &Store, new: &str, (made, pages): &(bytes::Bytes, usize)) -> Result<(), source::Error> {
+    let read = op.read(new).await?;
+    if read == made[..] {
+        return Ok(());
+    }
+    let found = tiff_file::rewrite::whole(&read).unwrap_or(0);
+    log!("save: {new:?} read again: {} bytes for {}, {found} pages for {pages}", read.len(), made.len());
+    Err(tiff_file::Error::Check { expected: *pages, found }.source())
 }
 
 /// Whether `path` can be saved over here (`replace`).
@@ -312,12 +329,20 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
 }
 
 /// The new file written by `write` (given its hidden name) and put in the place of the original,
-/// which goes as `how` says.
-async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
+/// which goes as `how` says. A TIFF (`tiff`, as `read_again` takes it) is read again before the
+/// original is touched.
+async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, tiff: Option<(bytes::Bytes, usize)>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
     let own = source::name(path);
     let (new, old) = source::save_names(path);
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     write(new.clone()).await?;
+    if let Some(tiff) = &tiff
+        && let Err(e) = read_again(op, &new, tiff).await
+    {
+        let gone = op.delete(&new, source::Deletion::Permanent).await;
+        log!("save {path:?}: not whole, the original left there; the new file removed: {gone:?}");
+        return Err(e);
+    }
     let mut left = leave(op, path, &old, how, strict).await;
     // An original left by an earlier save cut short after its new version took the name: it goes
     // where that save would have sent it, then this one leaves. Looked for only when needed: the
@@ -422,6 +447,9 @@ async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Re
         _ => op.delete(old, source::Deletion::Permanent).await,
     }
 }
+
+#[cfg(test)]
+mod tiff_tests;
 
 #[cfg(test)]
 mod tests {

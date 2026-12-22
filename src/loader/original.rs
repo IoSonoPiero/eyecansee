@@ -1,0 +1,108 @@
+//! The picture of a page read whole: Save in another format and the editor, from a file, from what
+//! the viewer shows of a drawing or of a 3D model, from the frame of a video. Moved out of
+//! `loader.rs` on 2026-12-22, without changes.
+
+use std::sync::Arc;
+
+use super::{Loader, Msg, siblings};
+use crate::decode;
+use crate::source::File;
+
+impl Loader {
+    /// Original for "Save in another format": decoded in full, with a preview no larger than a texture.
+    /// `edit`: for the editor, which does not take animations and files of several pages
+    /// (`edit_page::ANIMATED`). A picture too large for the memory is not decoded (over 32 MB not
+    /// read past the header that tells so), unless `anyway` now or before: the page asks first.
+    /// `at`: the frame or page the viewer shows (`App::frame_at`), else the first is read.
+    pub fn load_original(&self, asked: u64, path: String, listed: Option<File>, edit: bool, at: Option<usize>, anyway: bool) {
+        let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
+        self.rt.spawn(async move {
+            let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
+            let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
+            let told = tx.clone();
+            let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
+                Ok(bytes) => tokio::task::spawn_blocking(move || {
+                    let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
+                    if let Some(pages) = crate::tiff_file::count(&bytes, &path) {
+                        let _ = told.send(Msg::Paged(path.clone(), pages));
+                    }
+                    if edit && crate::edit::save::animated(&bytes, &path) {
+                        return Err(crate::edit_page::ANIMATED.to_string());
+                    }
+                    // Before the picture: Save as… says that it saves only this one.
+                    if crate::edit::save::animated(&bytes, &path) {
+                        let _ = told.send(Msg::Animated(path.clone()));
+                    }
+                    // The frame or page shown, its metadata from the file with that page first.
+                    let (image, file, notes) = match at {
+                        Some(at) => crate::frames::picture(&bytes, &path, at).map(|(image, file)| (image, file, Vec::new()))?,
+                        None => {
+                            let (image, notes) = crate::occt::from_file(local, || decode::decode_full_noted(&bytes, &path, &sibling))?;
+                            (image, std::borrow::Cow::Borrowed(&bytes[..]), notes)
+                        }
+                    };
+                    let mut original = crate::encode::Original::with_meta_beside(image, &file, &path, sidecar.as_deref());
+                    drop(file);
+                    original.notes = notes;
+                    // Save in another format writes the picture alone (`Original::alone`); the
+                    // editor needs the whole XMP to save a phone photo as it was.
+                    let mut original = if edit { original } else { original.alone() };
+                    let size = bytes.len() as u64;
+                    // An Ultra HDR photo saved as JPEG stays one (#66).
+                    if !edit {
+                        original.hdr = crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new()).map(|s| Arc::new(s.beside(original.sidecar.clone())));
+                    }
+                    let preview = crate::mipmap::Halved::of(decode::preview(&original.image));
+                    Ok((Arc::new(original), preview, size))
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string())),
+                Err(e) => Err(e.message(|(_, detail)| detail)),
+            };
+            let _ = tx.send(Msg::Original(asked, r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// A layout of a CAD drawing, as the viewer shows it, for "Save in another format".
+    pub fn drawing_original(&self, asked: u64, drawing: Arc<crate::cad::Drawing>, file_size: u64) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn_blocking(move || {
+            let r = decode::cad_render(&drawing, decode::CAD_SIDE, None).map(|img| {
+                let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(img).into_rgb8());
+                let preview = crate::mipmap::Halved::of(decode::preview(&image));
+                (Arc::new(crate::encode::Original::with_meta(image, &[])), preview, file_size)
+            });
+            let _ = tx.send(Msg::Original(asked, r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The 3D model in the viewer as the camera shows it, for "Save in another format" (as `load_original`).
+    pub fn model_original(&self, asked: u64, mesh: Arc<crate::model::Mesh>, view: crate::render3d::View, size: [u32; 2], file_size: u64) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn_blocking(move || {
+            // Opaque: no note about transparency in the window.
+            let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(crate::render3d::render(&mesh, &view, size[0], size[1], 2)).into_rgb8());
+            let preview = crate::mipmap::Halved::of(decode::preview(&image));
+            let mut original = crate::encode::Original::with_meta(image, &[]);
+            original.notes = mesh.warnings.clone();
+            let _ = tx.send(Msg::Original(asked, Ok((Arc::new(original), preview, file_size))));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The frame of a paused video (#16), sent by the player to `image`, as the original of
+    /// Save as…, with the video's metadata (`video_frame::original`).
+    pub fn frame_original(&self, asked: u64, path: String, at: f64, image: std::sync::mpsc::Receiver<image::RgbaImage>) {
+        let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            let r = crate::video_frame::original(&op, &path, at, image).await;
+            if let Err(e) = &r {
+                log!("frame of {path:?}: ERROR {e}");
+            }
+            let _ = tx.send(Msg::Original(asked, r));
+            ctx.request_repaint();
+        });
+    }
+}

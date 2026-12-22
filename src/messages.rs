@@ -105,9 +105,8 @@ impl App {
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
                 Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),
-                Msg::Animated(path) => {
-                    self.animated.insert(path);
-                }
+                Msg::Animated(path) => _ = self.animated.insert(path),
+                Msg::Paged(path, pages) => self.frames.count(&self.base, &path, pages),
                 Msg::TurnLooked(number, names) => self.on_turn_looked(number, names),
                 Msg::RealName(path, real) => self.real_names.extend([(path, real)]),
                 Msg::Frames(path, seq) => self.frames.read.extend([(path, seq)]),
