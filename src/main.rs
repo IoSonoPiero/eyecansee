@@ -741,6 +741,8 @@ struct App {
     act: Option<Act>,
     /// This copy listens for later starts (`single`), from the start of `main`.
     single: single::Listening,
+    /// The window maximized at the start on X11 (#447).
+    start_maximized: window_options::StartMaximized,
 }
 
 impl eframe::App for App {

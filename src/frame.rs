@@ -107,8 +107,7 @@ impl App {
         }
         self.probe_chosen(ctx);
         self.update_title(ctx);
-        let (size, viewport) = ctx.input(|i| (i.viewport_rect().size(), i.viewport().clone()));
-        self.settings.note_window(size, &viewport);
+        self.note_window(ctx);
     }
 
     /// The keys reach the grid and the viewer: "Save in another format" and the duplicates cover the

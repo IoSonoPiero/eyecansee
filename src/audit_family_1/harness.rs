@@ -159,6 +159,8 @@ pub(crate) struct Harness {
     pub full_wanted: Option<bool>,
     /// The window is at full screen, as the window tells the app in every frame (#358).
     pub full: bool,
+    /// The window is maximized, as the window tells the app in every frame (#447).
+    pub maximized: bool,
     /// What the app asked of the window in the last frame.
     pub commands: Vec<egui::ViewportCommand>,
     /// The text put on the clipboard in the last frame, if any.
@@ -222,7 +224,7 @@ impl Harness {
         let mut settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         change(&mut settings);
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None, away: false }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None, away: false }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
@@ -231,6 +233,9 @@ impl Harness {
         let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, max_texture_side: Some(16384), time: self.clock, focused: !self.away, ..Default::default() };
         if self.full {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(true);
+        }
+        if self.maximized {
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(true);
         }
         if std::mem::take(&mut self.closing) {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);

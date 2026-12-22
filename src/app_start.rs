@@ -88,7 +88,9 @@ pub(crate) fn run() -> eframe::Result {
             if fit_window {
                 window_place::place(cc);
             }
-            Ok(Box::new(App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_single(&cc.egui_ctx, inbox)))
+            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_single(&cc.egui_ctx, inbox);
+            app.maximize_at_start();
+            Ok(Box::new(app))
         }),
     );
     if let Err(e) = &result {

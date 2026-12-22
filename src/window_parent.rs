@@ -20,6 +20,14 @@ pub(crate) fn remember(window: &impl HasWindowHandle) {
     }
 }
 
+/// Whether our window is an X11 one (`remember`); never on Windows.
+pub(crate) fn is_x11() -> bool {
+    #[cfg(target_os = "linux")]
+    return X11.get().is_some();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn x11_id(handle: RawWindowHandle) -> Option<std::ffi::c_ulong> {
     match handle {

@@ -185,6 +185,7 @@ impl App {
             relist_again: HashSet::new(),
             act: None,
             single: Default::default(),
+            start_maximized: Default::default(),
         };
         app.watcher = watch::folder_watcher(app.tx.clone(), ctx.clone());
         let wake = ctx.clone();
