@@ -650,7 +650,7 @@ pub(crate) fn rotation(axis: [f32; 3], angle: f32) -> Mat4 {
 
 
 #[cfg(test)]
-mod said_tests;
+pub(crate) mod said_tests;
 
 #[cfg(test)]
 mod tests {

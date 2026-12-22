@@ -37,8 +37,13 @@ const NO_SURFACES: &str = "error-model-no-surfaces";
 /// The error of a model with parts running to infinity (`occt::endless`), or, in any format, with
 /// points too far apart to be drawn (`Builder::finish`), sent as `id\u{1}`.
 const ENDLESS: &str = "error-model-endless";
-/// The error of a model in a version of its format left out (`model::said`), sent as `id\u{1}`.
+/// The error of a model in a version of its format left out (`model::said`, `cad::not_read`),
+/// sent as `id\u{1}`.
 const VERSION: &str = "error-model-version";
+/// The error of a drawing, DXF, DWG or HP-GL, without anything that can be drawn, sent as `id\u{1}`.
+const EMPTY_DRAWING: &str = "error-drawing-empty";
+/// The error of a DWG protected by a password (`cad::not_read`), sent as `id\u{1}`.
+const PROTECTED_DRAWING: &str = "error-drawing-protected";
 /// How the engine says its memory ran out.
 const OUT_OF_MEMORY: &str = "out of memory";
 /// The most memory the engine may take (Piero, 21/12): `RLIMIT_AS` on Linux, the memory its job
@@ -181,9 +186,19 @@ pub(crate) fn endless() -> String {
     format!("{ENDLESS}\u{1}")
 }
 
-/// The model is in a version of its format that is not read (glTF 1.0, VRML 1.0).
+/// The model or the drawing is in a version of its format that is not read (glTF 1.0, a DWG before R12).
 pub(crate) fn other_version() -> String {
     format!("{VERSION}\u{1}")
+}
+
+/// The drawing has nothing that can be drawn.
+pub(crate) fn empty_drawing() -> String {
+    format!("{EMPTY_DRAWING}\u{1}")
+}
+
+/// The drawing is protected by a password.
+pub(crate) fn protected_drawing() -> String {
+    format!("{PROTECTED_DRAWING}\u{1}")
 }
 
 /// The error for what the engine says after `error` (`tools/occt/`), always in English: that goes to
@@ -212,7 +227,8 @@ pub(crate) fn no_copy(e: &std::io::Error) -> String {
 
 /// The error of a model on which the engine ended or answered nonsense: the file is damaged or
 /// cannot be read, in words every language has. What happened goes to the log only: the user read
-/// "the CAD engine gave no answer", in English (22/12). Also of the other formats (`model::said`).
+/// "the CAD engine gave no answer", in English (22/12). Also of the other formats (`model::said`)
+/// and of the drawings (`cad::not_read`).
 pub(crate) fn unreadable() -> String {
     fault::said(fault::JOB_UNREADABLE, "")
 }
@@ -370,14 +386,14 @@ fn model(output: &mut impl BufRead, rest: &str) -> Said {
     Said::Model(Raw { pos: f32s.as_chunks::<3>().0.to_vec(), tris: u32s.as_chunks::<3>().0.to_vec(), colors: colors.map(|c| c.as_chunks::<3>().0.to_vec()) })
 }
 
-/// The sentence of `TIMEOUT`, `MEMORY`, `NO_SURFACES`, `ENDLESS` or `VERSION` with its `detail`,
-/// or its few words for the lists (`brief`); the words of `unreadable`, `not_working` and
+/// The sentence of `TIMEOUT`, `MEMORY`, `NO_SURFACES`, `ENDLESS`, `VERSION` or of a drawing with
+/// its `detail`, or its few words for the lists (`brief`); the words of `unreadable`, `not_working` and
 /// `no_copy`, the same in both; `None` for another error (`fault`).
 pub(crate) fn said(i18n: &crate::i18n::I18n, id: &str, detail: &str, brief: bool) -> Option<String> {
     let key = |id: &str| if brief { format!("{id}-brief") } else { id.to_string() };
     match id {
         TIMEOUT => Some(i18n.t_args(&key(id), &[("seconds", detail)])),
-        MEMORY | NO_SURFACES | ENDLESS | VERSION => Some(i18n.t(&key(id))),
+        MEMORY | NO_SURFACES | ENDLESS | VERSION | EMPTY_DRAWING | PROTECTED_DRAWING => Some(i18n.t(&key(id))),
         fault::JOB_UNREADABLE | fault::JOB_FAILED_OTHER | "fault-denied-brief" | "fault-read-only-brief" | "fault-no-space-brief" => Some(i18n.t(id)),
         _ => None,
     }

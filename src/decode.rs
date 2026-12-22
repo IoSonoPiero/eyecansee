@@ -554,15 +554,20 @@ pub fn cad_picture(bytes: &[u8], name: &str, side: u32) -> std::result::Result<D
 
 /// The drawing as a picture whose long side is `side` pixels, or only its part `region`
 /// (x, y, width, height in those pixels) drawn at `out` pixels: lines stay 1 pixel wide and
-/// texts as sharp as the screen, at any zoom.
+/// texts as sharp as the screen, at any zoom. Its errors as those of `cad::read`: ours.
 pub fn cad_render(d: &crate::cad::Drawing, side: u32, region: Option<([f32; 4], [u32; 2])>) -> std::result::Result<RgbaImage, String> {
+    // The words of the SVG library to the log: numbers of the file no picture can have (ERR2D).
+    let not_drawn = |e: String| {
+        log!("drawing not drawn: {e}");
+        crate::occt_engine::unreadable()
+    };
     let Some(([x, y, w, h], [ow, oh])) = region else {
-        let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| e.to_string())?;
+        let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
         return Ok(img.into_rgba8());
     };
     let (sx, sy) = (ow as f32 / w.max(f32::MIN_POSITIVE), oh as f32 / h.max(f32::MIN_POSITIVE));
-    let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| e.to_string())?;
-    let mut pixmap = tiny_skia::Pixmap::new(ow.max(1), oh.max(1)).ok_or("CAD: invalid dimensions")?;
+    let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
+    let mut pixmap = tiny_skia::Pixmap::new(ow.max(1), oh.max(1)).ok_or_else(|| not_drawn(format!("a part of {ow} x {oh} pixels")))?;
     resvg::render(&tree, tiny_skia::Transform::from_row(sx, 0.0, 0.0, sy, -x * sx, -y * sy), &mut pixmap.as_mut());
     Ok(pixmap_rgba(&pixmap))
 }

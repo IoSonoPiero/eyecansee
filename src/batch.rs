@@ -349,6 +349,8 @@ fn inside_or_missing(name: &str, e: &str) -> (&'static str, String) {
 /// them are drawn as their frame only, too many to draw (audit 15/12 M.3).
 fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::model::Sibling) -> Result<(String, Vec<u8>, bool), (&'static str, String)> {
     let failed = |e: String| crate::ffmpeg_files::failed(name, e);
+    // Said as everywhere, with why under it (ERR2D).
+    let not_opened = |e: String| crate::fault::not_opened(name, e);
     let side = match drawn {
         Drawn::Cad(_) if !crate::cad_convert::can_convert(name) => return Err((SKIP_NOT_AUTOCAD, name.to_string())),
         Drawn::Cad(to) => {
@@ -356,7 +358,7 @@ fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::mo
             return match crate::cad_convert::convert_checked(bytes, name, to) {
                 Ok(data) => Ok((ext(name, to.ext()), data, false)),
                 // A drawing that does not open is said as everywhere, not with its library's text.
-                Err(Refused::NotRead(e)) => Err(crate::fault::not_opened(name, e)),
+                Err(Refused::NotRead(e)) => Err(not_opened(e)),
                 Err(Refused::NotMade(e)) => Err(failed(e)),
                 // Said in the user's language when shown (`cad_convert::said`).
                 Err(Refused::WouldLose(lost)) => Err((SKIP_WOULD_LOSE, crate::cad_convert::would_lose(name, &lost))),
@@ -365,11 +367,11 @@ fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::mo
         Drawn::Svg => None,
         Drawn::Side(side) => Some(side),
     };
-    let d = shown(crate::cad::read_model(bytes, name, sibling).map_err(|e| crate::fault::not_opened(name, e))?, job);
+    let d = shown(crate::cad::read_model(bytes, name, sibling).map_err(not_opened)?, job);
     let Some(side) = side else {
-        return Ok((ext(name, "svg"), d.svg(crate::decode::CAD_SIDE, 1.0).map_err(failed)?.into_bytes(), d.pictures_left_out));
+        return Ok((ext(name, "svg"), d.svg(crate::decode::CAD_SIDE, 1.0).map_err(not_opened)?.into_bytes(), d.pictures_left_out));
     };
-    let image = image::DynamicImage::ImageRgba8(crate::decode::cad_render(&d, side, None).map_err(failed)?);
+    let image = image::DynamicImage::ImageRgba8(crate::decode::cad_render(&d, side, None).map_err(not_opened)?);
     let format = job.format.unwrap_or(Format::Png);
     let options = Options { format, turn: Turn::default(), ..job.options };
     Ok((with_ext(name, format), encode::Original::with_meta(image, &[]).encode(&options).map_err(failed)?, d.pictures_left_out))
@@ -1729,11 +1731,11 @@ mod tests {
         assert_eq!((name.as_str(), crate::cad::read(&data, "x.dwg").unwrap().items.len()), ("plan.dwg", 1));
         assert_eq!(convert(b"IN;PU0,0;PD100,100;", "p.plt", &job).unwrap_err().0, SKIP_NOT_AUTOCAD);
         // A drawing that does not open (a text file renamed, R13 of 2026-11-21) is said as by
-        // the other exports: its name and the library's text apart, for the summary.
+        // the other exports, with why, in the summary as in Copy; the library's text is in the log.
         let (id, detail) = convert(b"Questo non e un disegno DWG.\n", "rotto.dwg", &Job { drawing: Some(Drawn::Cad(crate::cad_convert::Target::Dxf)), ..Default::default() }).unwrap_err();
         assert!(id == crate::fault::NOT_OPENED && detail.starts_with("rotto.dwg\u{1}"), "{id} {detail}");
         let (shown, copied) = crate::batch_summary::item(&crate::i18n::I18n::new("it"), id, &detail, false);
-        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire rotto.dwg" && copied.len() > shown.len(), "{shown} / {copied}");
+        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire rotto.dwg: il file è rovinato o non si legge" && copied == shown, "{shown} / {copied}");
     }
 
     /// Audit 15/12 M.3: Export drawing and Convert and resize saved a drawing with frames in place
