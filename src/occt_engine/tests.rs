@@ -160,11 +160,11 @@ fn no_core_dump() {
     assert_eq!(limits("core", "ulimit -c; ulimit -H -c"), "0\n0\n");
 }
 
-/// The times decided by Piero on 21/12, and one lane for the thumbnails and the conversion of a
+/// The times decided by Piero on 21/12 and 22/12, and one lane for the thumbnails and the conversion of a
 /// folder: one engine at a time there.
 #[test]
 fn times_and_lanes() {
-    assert_eq!([Use::Viewer, Use::Thumbnail, Use::Batch].map(|u| u.wait().as_secs()), [60, 15, 60]);
+    assert_eq!([Use::Viewer, Use::Thumbnail, Use::Batch].map(|u| u.wait().as_secs()), [120, 15, 120]);
     assert!(std::ptr::eq(Use::Thumbnail.lane(), Use::Batch.lane()));
     assert!(!std::ptr::eq(Use::Viewer.lane(), Use::Batch.lane()));
 }

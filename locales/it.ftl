@@ -1218,7 +1218,7 @@ error-drawing-too-many-placed = Il disegno ripete i suoi blocchi più di { $max 
 error-model-needs-too-much-memory = Il file chiederebbe troppa memoria per essere aperto.
 # A model that places the same parts so many times that reading them again would take too long: no number.
 error-model-takes-too-long = Il modello ripete le sue parti così tante volte che aprirlo richiederebbe troppo tempo.
-# Un modello STEP, IGES o BREP su cui il motore CAD, un programma a parte, ha lavorato più del suo tempo: è stato fermato (#175). $seconds: 60 nel visore, 15 per una miniatura.
+# Un modello STEP, IGES o BREP su cui il motore CAD, un programma a parte, ha lavorato più del suo tempo: è stato fermato (#175). $seconds: 120 nel visore, 15 per una miniatura.
 error-model-timeout = Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo { $seconds } secondi).
 # Un modello STEP, IGES o BREP che chiedeva più memoria di quella che il motore CAD può prendere (4 GB): è stato fermato (#175).
 error-model-memory = Il modello richiede più memoria di quella che il motore CAD può usare.

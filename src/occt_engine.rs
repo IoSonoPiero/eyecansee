@@ -55,11 +55,11 @@ pub(crate) enum Use {
 }
 
 impl Use {
-    /// How long the engine may take (Piero, 21/12: 60 s, 15 s for the thumbnails).
+    /// How long the engine may take (Piero, 22/12: 120 s; 21/12: 15 s for the thumbnails).
     pub(crate) fn wait(self) -> Duration {
         match self {
             Use::Thumbnail => Duration::from_secs(15),
-            Use::Viewer | Use::Batch => Duration::from_secs(60),
+            Use::Viewer | Use::Batch => Duration::from_secs(120),
         }
     }
 

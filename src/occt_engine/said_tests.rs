@@ -8,15 +8,15 @@ use crate::i18n::I18n;
 fn said_to_the_user() {
     let (en, it) = (I18n::new("en"), I18n::new("it"));
     let late = timeout(Use::Viewer.wait());
-    assert_eq!(en.load_error(&late), "The CAD engine took too long on this model and was stopped (after 60 seconds).");
-    assert_eq!(it.load_error(&late), "Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo 60 secondi).");
+    assert_eq!(en.load_error(&late), "The CAD engine took too long on this model and was stopped (after 120 seconds).");
+    assert_eq!(it.load_error(&late), "Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo 120 secondi).");
     assert_eq!(en.brief_load(&late).as_deref(), Some("took too long to read"));
     assert_eq!(it.brief_load(&late).as_deref(), Some("lettura troppo lunga"));
     assert_eq!(en.load_error(&memory()), "The model needs more memory than the CAD engine may use.");
     assert_eq!(it.load_error(&memory()), "Il modello richiede più memoria di quella che il motore CAD può usare.");
     assert_eq!(en.brief_load(&memory()).as_deref(), Some("needs too much memory"));
     assert_eq!(it.brief_load(&memory()).as_deref(), Some("richiede troppa memoria"));
-    assert_eq!(en.cannot_load("a.step", &late), "Cannot open a.step\nThe CAD engine took too long on this model and was stopped (after 60 seconds).");
+    assert_eq!(en.cannot_load("a.step", &late), "Cannot open a.step\nThe CAD engine took too long on this model and was stopped (after 120 seconds).");
     let (id, detail) = late.split_once('\u{1}').unwrap();
     assert_eq!(en.error_md(id, detail), crate::save_dialogs::md(&en.load_error(&late)));
     for e in [late.as_str(), &memory()] {
