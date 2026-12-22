@@ -32,7 +32,7 @@ fn ext_of(file: &str) -> String {
 
 /// FFmpeg's muxer for the container of `file`, by its extension, as `ffmpeg_tracks` names those
 /// that hold subtitles; empty for the others.
-fn muxer_of(file: &str) -> &'static str {
+pub(crate) fn muxer_of(file: &str) -> &'static str {
     match ext_of(file).as_str() {
         "mp4" | "m4v" | "3gp" => "mp4",
         "mov" => "mov",

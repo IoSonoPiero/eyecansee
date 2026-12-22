@@ -106,12 +106,15 @@ fn container(head: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The arguments of ffmpeg: every stream copied with the new rotation, the metadata kept.
+/// The arguments of ffmpeg: every stream copied with the new rotation, the metadata kept, each
+/// track marked as default or not as it was (`ffmpeg_tracks::marks_kept`).
 pub fn args(input: &str, output: &str, rotation: i32) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"].map(String::from).to_vec();
     a.extend(["-display_rotation:v:0".into(), rotation.to_string()]);
     a.extend(crate::ffmpeg::input(input));
-    a.extend(["-map", "0", "-c", "copy", "-map_metadata", "0", "-movflags", "+use_metadata_tags", output].map(String::from));
+    a.extend(["-map", "0"].map(String::from));
+    a.extend(crate::ffmpeg_tracks::marks_kept(crate::audio_job::muxer_of(output)).iter().map(|s| s.to_string()));
+    a.extend(["-c", "copy", "-map_metadata", "0", "-movflags", "+use_metadata_tags", output].map(String::from));
     a
 }
 
@@ -315,7 +318,7 @@ mod tests {
     #[test]
     fn arguments() {
         let a = args("in.mkv", "out.mkv", -90).join(" ");
-        assert!(a.contains("-display_rotation:v:0 -90 -protocol_whitelist file,pipe -i in.mkv -map 0 -c copy -map_metadata 0 -movflags +use_metadata_tags out.mkv"), "{a}");
+        assert!(a.contains("-display_rotation:v:0 -90 -protocol_whitelist file,pipe -i in.mkv -map 0 -disposition +0 -default_mode passthrough -c copy -map_metadata 0 -movflags +use_metadata_tags out.mkv"), "{a}");
         use crate::transform::Op;
         assert!(turned_by("a.mp4", Op::Cw) && turned_by("a.webm", Op::Half) && !turned_by("a.mp4", Op::FlipH));
         assert!(!turned_by("a.avi", Op::Cw) && !turned_by("a.jpg", Op::Cw) && !turned_by("a.mp3", Op::Cw));
@@ -427,6 +430,61 @@ mod tests {
             assert!(written.is_err());
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// SUBDEF (#442): turned from the grid or the viewer, an MKV or a WebM with two audio or two
+    /// subtitle tracks and none marked as default came out with the first one marked, in place of
+    /// the original. Every track stays with its language, its title and its marks, also one marked
+    /// that is not the first, and the attachment; the original goes whole where it should. One FFmpeg
+    /// cannot read stays as it is.
+    #[test]
+    fn marks_kept_when_turned() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["aac", "srt", "libvpx", "libopus", "webvtt"]).or_else(|| (!crate::test_skip::ffmpeg_turns("a.mkv")).then(|| "an ffmpeg that cannot turn an MKV".into())) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        // The tracks as FFmpeg tells them: the kind, the codec, the language and the marks of each,
+        // the made-up title and the attachment.
+        let told = |file: &Path| -> Vec<String> {
+            let out = crate::ffmpeg::describe(Path::new("ffmpeg"), file).output().unwrap();
+            let text = String::from_utf8_lossy(&out.stderr).into_owned();
+            let marks = |l: &str| ["(default)", "(forced)"].into_iter().filter(|m| l.contains(m)).collect::<String>();
+            let track = |l: &str| l.trim().split([',', '/']).next().unwrap_or_default().replace("(default)", "").replace("(forced)", "").trim().to_string() + &marks(l);
+            text.lines().filter(|l| l.contains("Stream #") || l.contains("ade-up")).filter(|l| !l.starts_with("Input")).map(track).collect()
+        };
+        let Some((dir, op)) = clip("plain.mkv", &[]) else { return };
+        let ffmpeg = |args: &[&str]| assert!(std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y"]).args(args).status().unwrap().success(), "{args:?}");
+        let sounds = ["-i", "plain.mkv", "-f", "lavfi", "-i", "sine=duration=1", "-f", "lavfi", "-i", "sine=880:duration=1", "-i", "words.srt", "-i", "words.srt", "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-default_mode", "passthrough"];
+        let named = ["-metadata:s:a:0", "language=ita", "-metadata:s:a:1", "language=eng", "-metadata:s:s:0", "language=ita", "-metadata:s:s:1", "language=eng", "-metadata:s:a:1", "title=Made-up title"];
+        let attached = ["-c:v", "copy", "-c:a", "aac", "-c:s", "srt", "-attach", "made-up.ttf", "-metadata:s:t", "mimetype=application/x-truetype-font"];
+        let web = ["-c:v", "libvpx", "-c:a", "libopus", "-c:s", "webvtt"];
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut wrong = Vec::new();
+        for (name, codecs, tracks) in [("a.mkv", &attached[..], 6), ("a.webm", &web[..], 5)] {
+            for marks in [["0", "0", "0", "0"], ["0", "default", "0", "default+forced"]] {
+                let marked: Vec<String> = ["a:0", "a:1", "s:0", "s:1"].into_iter().zip(marks).flat_map(|(t, m)| [format!("-disposition:{t}"), m.to_string()]).collect();
+                ffmpeg(&[&sounds[..], &named, codecs, &marked.iter().map(String::as_str).collect::<Vec<_>>(), &[name]].concat());
+                let file = dir.join(name);
+                let (before, was) = (told(&file), std::fs::read(&file).unwrap());
+                let on = marks.iter().filter(|m| m.contains("default")).count();
+                assert_eq!((before.iter().filter(|l| l.contains("Stream #")).count(), before.iter().filter(|l| l.contains("(default)")).count()), (tracks, on), "{name}: {before:?}");
+                assert!(before.iter().any(|l| l.contains("Made-up title")), "{name}: {before:?}");
+                rt.block_on(replace(&op, name, 1, crate::source::Deletion::TrashFolder)).unwrap();
+                assert_eq!(turned(read_rotation(Path::new("ffmpeg"), &file).unwrap(), 0), -90, "{name}");
+                let trashed = dir.join(crate::trash::TRASH_DIR);
+                assert!(std::fs::read(trashed.join(name)).unwrap() == was, "{name}: the original changed");
+                std::fs::remove_dir_all(&trashed).unwrap();
+                if told(&file) != before {
+                    wrong.push(format!("{name}, {marks:?}:\n  {before:?}\n  {:?}", told(&file)));
+                }
+            }
+        }
+        std::fs::write(dir.join("b.mkv"), b"\x1A\x45\xDF\xA3 made-up, not a video").unwrap();
+        let damaged = rt.block_on(replace(&op, "b.mkv", 1, crate::source::Deletion::Permanent));
+        let left = std::fs::read(dir.join("b.mkv")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(damaged.is_err() && left == b"\x1A\x45\xDF\xA3 made-up, not a video", "{damaged:?}");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// Piero, 12/12 (#440): a video under the name of another format keeps its own container, its
