@@ -127,6 +127,7 @@ impl App {
                 Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),
                 Msg::Held(path, halved) => self.on_held(ctx, path, halved),
                 Msg::Encoded(generation, r) => self.convert_encoded(ctx, generation, r),
+                Msg::Saved(asked, r) if self.on_extracted(ctx, &asked, &r) => {}
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
                 Msg::Compared(r) => self.on_compared(r),

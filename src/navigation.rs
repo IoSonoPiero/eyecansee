@@ -181,6 +181,7 @@ impl App {
         self.rename = None;
         self.new_folder = None;
         self.model_export = None;
+        self.page_choice.close();
         (self.save_ready, self.after_save, self.after_turn, self.ffmpeg_ask) = (None, None, None, None);
         if let Some(w) = self.duplicates.take() {
             w.stop();

@@ -64,6 +64,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `restore_all_ftp_live` (src/loader/trash_folders.rs): needs a real FTP server: EYECANSEE_FTP
 - `sidecars_live` (src/sidecar_follow.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `edit_server_live` (src/kept.rs): needs a real server or the phone: EYECANSEE_SFTP, EYECANSEE_FTP or EYECANSEE_MTP
+- `pages_on_a_server_live` (src/pages_jobs/tests.rs): needs a server: EYECANSEE_SFTP or EYECANSEE_FTP
 
 ## Every release, on Windows
 

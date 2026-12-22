@@ -123,6 +123,12 @@ impl App {
         let drawing_off = self.drawings_off(drawing);
         entry(ui, act, drawing_off, item(starred(t("menu-export-drawings"), drawing != Some(false)), String::new()), Act::ExportDrawings(None));
         entry(ui, act, self.compare_off(&files), item(t("menu-compare"), String::new()), Act::Compare);
+        // In a trash, where nothing is changed, Restore has their place.
+        if self.restore_entry().is_none() {
+            for (op, label) in crate::pages_jobs::MENU {
+                entry(ui, act, self.pages_off(op, None), item(t(label), String::new()), Act::Pages(op, None));
+            }
+        }
         let printed = self.print_item(ui, act);
         partial_note(ui, [model, drawing, saved, printed].contains(&Some(false)), &self.i18n);
         ui.separator();

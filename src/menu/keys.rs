@@ -276,8 +276,10 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-export-3d"],
             &["menu-export-drawings"],
             &["menu-compare"],
+            &["menu-pages-extract"],
             &["menu-print"],
-            &["menu-restore", "menu-restore-all"],
+            // In a trash Restore, elsewhere the pages of a TIFF: never together (#439).
+            &["menu-restore", "menu-restore-all", "menu-pages-remove"],
             &["menu-rename"],
             &["menu-delete"],
             &["menu-delete-permanent"],

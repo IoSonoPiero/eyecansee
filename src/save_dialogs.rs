@@ -37,6 +37,8 @@ pub(crate) enum After {
     Outside(String),
     /// Another page of the same TIFF, from 0 (`App::go_to_page`).
     Page(usize),
+    /// Extract pages… or Remove pages… on it (`pages_page.rs`).
+    Pages(crate::pages_jobs::Op),
 }
 
 /// Answers to "save the changes?" before leaving the image.
@@ -88,6 +90,7 @@ impl App {
             After::Open(address) => self.open_source(ctx, &address),
             After::Outside(address) => self.open_outside(ctx, &address),
             After::Page(n) => self.turn_to_page(ctx, n),
+            After::Pages(op) => self.open_pages(op, None),
         }
     }
 

@@ -65,6 +65,9 @@ impl App {
         let elsewhere = self.editor.as_ref().is_some_and(|w| w.saves_elsewhere(&self.base, &path));
         self.saving.remove(&path);
         self.edit_saved(&path, r.is_ok());
+        if r.is_err() {
+            self.frames.removing(&path, None);
+        }
         // Not written: the picture shown is right as it is, with its turn still to save.
         if r.is_err() && self.held.as_ref().is_some_and(|h| h.path == path) {
             self.held = None;

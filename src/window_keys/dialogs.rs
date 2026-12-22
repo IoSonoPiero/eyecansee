@@ -214,6 +214,40 @@ fn tab_reaches_the_copy_of_the_messages() {
     tab_goes_through(&mut h, modal("batch-summary"), |a| a.batch_summary.is_some(), 3, true);
 }
 
+/// Extract pages… (#439): Tab goes through its boxes, All, None and the buttons; Space ticks a page,
+/// the keys of the grid and the viewer reach nothing under it, Esc closes.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tab_goes_through_the_pages() {
+    if own_folder("window_keys::dialogs::tab_goes_through_the_pages") {
+        return;
+    }
+    let mut h = Harness::new(&folder("keys-pages", &["a.png"]));
+    std::fs::write(crate::audit_family_1::guard().join("keys-pages/scan.tif"), crate::frames::pages::tests::tiff_pages(&[(8, 6, 10), (8, 6, 90)])).unwrap();
+    h.app.refresh();
+    h.until(|a| a.files().len() == 2, "scan.tif listed");
+    let scan = h.app.files().iter().find(|f| f.path.ends_with("scan.tif")).unwrap().path.clone();
+    h.app.open_pages(crate::pages_jobs::Op::Extract, Some(scan));
+    h.until(|a| a.page_choice.chosen() == Some(0), "the pages in the window");
+    tab_goes_through(&mut h, modal("pages"), |a| a.page_choice.open(), 5, true);
+    h.blur();
+    h.frame(Vec::new());
+    h.key(Key::Tab);
+    h.key(Key::Space);
+    h.frame(Vec::new());
+    assert_eq!(h.app.page_choice.chosen(), Some(1), "Space on the first box did not tick it alone");
+    let before = (h.app.selected, h.app.dir.clone());
+    for (key, modifiers) in [(Key::End, Modifiers::NONE), (Key::Delete, Modifiers::NONE), (Key::F2, Modifiers::NONE), (Key::E, Modifiers::COMMAND)] {
+        h.blur();
+        h.key_with(key, modifiers);
+        h.frame(Vec::new());
+        assert!(h.app.page_choice.open() && h.app.rename.is_none() && h.app.editor.is_none() && h.app.delete_restore.delete_confirm.is_none(), "{key:?} reached what is under the window");
+    }
+    assert_eq!((h.app.selected, h.app.dir.clone()), before);
+    h.key(Key::Escape);
+    assert!(!h.app.page_choice.open(), "Esc did not close Extract pages");
+}
+
 /// #311: Help > About had no control reachable from the keyboard: Tab goes through its links
 /// (and the copy of the graphics card), Enter on a link opens it and the window stays; with
 /// nothing focused Enter closes it, as before, and Esc too (Piero, 24/11).

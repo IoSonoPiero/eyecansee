@@ -29,6 +29,8 @@ pub(crate) struct State {
     /// The frame or page the texture of a file holds (`App::full`), by path: not there, the first,
     /// as the loader gives it.
     drawn: HashMap<String, usize>,
+    /// The pages (from 0) being taken out of a TIFF, by path, until it is written.
+    removing: HashMap<String, Vec<usize>>,
     /// The TIFF whose pages were asked for as it came on screen (`App::pages_missing`).
     asked: Option<String>,
 }
@@ -53,6 +55,15 @@ impl State {
         if let Some(s) = self.shown.as_mut().filter(|s| s.path == old) {
             s.path = new.to_string();
         }
+    }
+
+    /// The pages `gone` are being taken out of `path` (`pages_page.rs`); `None`: they are still
+    /// there, the file was not written.
+    pub(crate) fn removing(&mut self, path: &str, gone: Option<Vec<usize>>) {
+        match gone {
+            Some(gone) => self.removing.insert(path.to_string(), gone),
+            None => self.removing.remove(path),
+        };
     }
 
     /// The pages of `path`, a TIFF with more than one, are here.
@@ -202,8 +213,11 @@ impl App {
         self.frames.pages.remove(&format!("{}{path}", self.base));
         self.animated.forget(&self.base, path);
         self.frames.first_drawn(path);
+        let gone = self.frames.removing.remove(path).unwrap_or_default();
         if let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) {
             shown.again = true;
+            // The same page, with fewer before it; itself taken out, the one that has its place.
+            shown.at -= gone.iter().filter(|n| **n < shown.at).count();
         }
     }
 

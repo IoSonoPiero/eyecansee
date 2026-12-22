@@ -32,6 +32,13 @@ Le immagini animate GIF, WebP e PNG (APNG) si muovono nel visore, ripetendosi. *
 
 Un TIFF con più pagine (un documento scansionato, un fax) si apre sulla prima pagina. **Pag↓** e **Pag↑** sfogliano le pagine, come le frecce nella barra in fondo, che mostra la pagina (per esempio Pagina 2 / 5, anche nella barra di stato); dopo l'ultima pagina Pag↓ passa al file successivo, e prima della prima Pag↑ al precedente. Ogni pagina viene adattata alla finestra. Per quante pagine ci siano, in memoria restano solo quelle vicine alla pagina mostrata: una pagina lontana può metterci un momento ad apparire, e intanto il visore lo dice. Una pagina che non si può leggere lo dice al suo posto, e le altre si aprono; un file tagliato mostra le pagine che ha, e la barra dice che forse ne mancano. Se hai ruotato o riflesso una pagina senza salvare, passando a un'altra pagina viene chiesto prima se salvare (vedi [Ruotare e riflettere](rotate.md)).
 
+**Estrai pagine…** e **Togli pagine…**, nel menù **File** e nel menù del tasto destro di un TIFF con più pagine, nel visore e nella griglia, aprono una finestra con le pagine in piccolo, ognuna con una casella; dal visore la pagina mostrata è già spuntata. Anche un clic sulla pagina la spunta, e **Maiusc** + clic spunta tutte le pagine fino a quella.
+
+- **Estrai pagine…** copia le pagine spuntate, così come sono, in un file nuovo nella stessa cartella, con il nome dell'originale e le pagine (per esempio `scansione (pagine 2-4).tif`). L'originale non cambia, e un file che c'è già non viene mai sostituito.
+- **Togli pagine…** toglie dal file le pagine spuntate, dopo una conferma che dice quante se ne vanno e quante restano. L'originale, con tutte le sue pagine, va dove lo manda **Salva** (di solito nel cestino, vedi [Ruotare e riflettere](rotate.md)). Almeno una pagina deve restare, e da un file danneggiato non si toglie niente.
+
+Le pagine non vengono compresse di nuovo, quindi non perdono qualità. Dove un file non si può sostituire (alcuni server e cartelle condivise), Togli pagine… è spenta e dice perché: usa Estrai pagine… e spunta le pagine da tenere.
+
 ## Foto in movimento
 
 Una foto in movimento (Google Pixel, Samsung, Xiaomi e altri telefoni) contiene un breve video registrato insieme alla foto. Il visore mostra la foto con un pulsante **Riproduci il movimento** in fondo; il pulsante o **Spazio** riproducono il video una volta, con la barra di un [video](video.md), poi torna la foto. Il video ha bisogno del motore video, come tutti i video.

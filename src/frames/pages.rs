@@ -86,6 +86,12 @@ impl Pages {
         self.at_page(n, anyway, crate::decode::decode)
     }
 
+    /// The page `n` small, its long side at most `side`, for the window that chooses pages.
+    pub fn thumb(&self, n: usize, side: u32) -> Result<ColorImage, String> {
+        let small = self.at_page(n, false, |file, name| crate::decode::thumbnail(file, name, side))?;
+        Ok(crate::decode::to_color_image(small))
+    }
+
     /// What `read` makes of the file with its header at the page `n`.
     fn at_page<T>(&self, n: usize, anyway: bool, read: impl FnOnce(&[u8], &str) -> Result<T, String>) -> Result<T, String> {
         let offset = *self.offsets.get(n).ok_or_else(|| format!("no page {}", n + 1))?;
@@ -100,6 +106,11 @@ impl Pages {
         }));
         let _ = crate::tiff_file::point_at(&mut file, self.first);
         made.unwrap_or_else(|payload| Err(crate::edit_page::fault_text(&*payload)))
+    }
+
+    /// `f` on the file as it is.
+    pub fn with_file<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T {
+        f(&self.file.lock().unwrap())
     }
 
     /// The page `n`, if it is held.

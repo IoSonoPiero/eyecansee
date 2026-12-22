@@ -32,6 +32,13 @@ Animated GIF, WebP and PNG (APNG) images play in the viewer in a loop. **Space**
 
 A TIFF with several pages (a scanned document, a fax) opens on its first page. **Page Down** and **Page Up** turn the pages, as do the arrows in the bar at the bottom, which shows the page (for example Page 2 / 5, also in the status bar); past the last page Page Down goes to the next file, and before the first Page Up to the previous one. Each page is fitted to the window. However many pages there are, only those near the one shown are kept in memory: a page far away can take a moment to appear, and the viewer says so meanwhile. A page that cannot be read says so in its own place, and the others open; a file cut short shows the pages it has, and the bar says that some may be missing. If you rotated or flipped a page without saving, going to another page first asks whether to save (see [Rotating and flipping](rotate.md)).
 
+**Extract pages…** and **Remove pages…**, in the **File** menu and in the right-click menu of a TIFF with several pages, in the viewer and in the grid, open a window with the pages small, each with a check box; from the viewer the page shown is already ticked. A click on a page ticks it too, and **Shift** + click ticks all the pages up to that one.
+
+- **Extract pages…** copies the pages ticked, as they are, into a new file in the same folder, named after the original and the pages (for example `scan (pages 2-4).tif`). The original does not change, and a file already there is never replaced.
+- **Remove pages…** takes the pages ticked out of the file, after a confirmation that says how many go and how many stay. The original, with all its pages, goes where **Save** sends it (usually the trash, see [Rotating and flipping](rotate.md)). At least one page must stay, and no page is removed from a damaged file.
+
+The pages are not compressed again, so they lose no quality. Where a file cannot be replaced (some servers and shared folders), Remove pages… is off and says why: use Extract pages… and tick the pages to keep.
+
 ## Motion photos
 
 A motion photo (Google Pixel, Samsung, Xiaomi and other phones) carries a short video recorded with the photo. The viewer shows the photo with a **Play motion** button at the bottom; the button or **Space** plays the video once, with the bar of a [video](video.md), then the photo comes back. The video needs the video engine, as all videos do.
