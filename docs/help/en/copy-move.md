@@ -30,7 +30,7 @@ You can also drag the selected files and folders with the mouse and let go of th
 On Windows and on Linux you can also drag files and folders out of the EyeCanSee window into another program, for example the file manager, an image viewer or a browser.
 
 - Start the drag on a thumbnail or on its name, as above, and move out of the window while holding the button: from there the other program takes over. Let go over it.
-- The other program always gets a **copy**: the originals stay where they are, even when you let go on a folder of the file manager on the same disk.
+- EyeCanSee offers the files only as a **copy**: with most programs the originals stay where they are, even when you let go on a folder of the file manager on the same disk. On KDE it is Dolphin or the desktop that decides: when you let go they can ask what to do, and **Move here** moves the originals. Choose **Copy here**, or hold **Ctrl** when you let go. Letting go on the trash in Dolphin's side panel puts the originals in the trash, without asking.
 - Only files and folders on the computer can go out: those on its disks, and those of a network folder opened through the file manager. From a phone or a server, the label beside the pointer and the status bar tell you: copy them to the computer first, then drag them from there.
 - On Linux, if you bring the drag back over the EyeCanSee window, it becomes an EyeCanSee drag again: let go on a folder to move or copy there, as above, or leave the window again for another program. **Ctrl** and **Shift** count when you let go; on Wayland, until then the label shows what happens without keys. On Windows it stays the other programs' drag: letting go over EyeCanSee does nothing.
 - Nothing can be dragged into EyeCanSee from other programs.
