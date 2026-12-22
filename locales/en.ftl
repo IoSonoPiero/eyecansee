@@ -1488,8 +1488,8 @@ hint-edit-tools = V, M, A, L, P, R, E, H, S, T, U, N, K, Z, B, C: the tools | Ta
 hint-edit-view = Wheel, + and −: zoom | 0: whole image | Right or middle button drag: move the view (with Crop: any button, outside the crop)
 hint-edit-changes = Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo | Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + Alt + I: resize | Ctrl + C, Ctrl + V: copy the object selected or the result, paste the object or an image (with Area: see Now) | Ctrl + D: duplicate the object selected
 hint-edit-file = Ctrl + S, Ctrl + Shift + S: save, save as | F1: guide
-hint-grid-move = Arrows: move | Home, End: first, last | Enter: open | Backspace: parent folder | Tab, Shift + Tab: next, previous item, then the bookmarks, the devices, the network folders and the folders on the left
-hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Enter on a bookmark, a device or a network folder: open it
+hint-grid-move = Arrows: move | Home, End: first, last | Enter: open | Backspace: parent folder
+hint-grid-tab = Tab, Shift + Tab: next, previous item, then the bookmarks, the devices, the network folders and the folders on the left
 hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then stop copying everything
 hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: stop copying the selected | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
@@ -1497,6 +1497,14 @@ hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: ed
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
 hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
 hint-grid-other = Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
+# With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
+hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Backspace: parent folder
+hint-grid-bookmarks = ↓ ↑: next, previous bookmark | Enter: open
+hint-grid-devices = ↓ ↑: next, previous device | → ←: show, hide its folders | Enter: open
+hint-grid-network = ↓ ↑: next, previous network folder | Enter: open
+hint-grid-panel-find = Ctrl + I: filter, only the names that match | Esc: close the filter, then stop copying everything
+hint-grid-panel-files = Ctrl + V: paste | Ctrl + Z: undo the last move or copy of files | Ctrl + Shift + N: new folder
+hint-grid-panel-images = Ctrl + D: find duplicates | Ctrl + N: new image
 hint-dup-copies = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on an image: open it in the viewer (Esc comes back here, with the ticks)
 hint-dup-other = Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)
 hint-jobs = F6, then Enter: cancel a job (F6 again: the next one)

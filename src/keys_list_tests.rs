@@ -1,4 +1,7 @@
-//! The tests of the Keys button and its lists (`keys_list`).
+//! The tests of the Keys button and its lists (`keys_list`); with the keyboard in the panel on the
+//! left, `keys_panel_tests`.
+
+use crate::Focus;
 
 /// #385: with printing built in, Ctrl + P after Save and Save as in the viewer's image and
 /// panorama (their group of turning and editing, TKG), after Convert among the grid's images; the rest of each list as it is, in both
@@ -22,6 +25,12 @@ fn ctrl_p_only_with_printing() {
             assert_eq!(shown == id, !cfg!(feature = "print"), "{id}");
         }
     }
+}
+
+/// The grid's lists with the keyboard in each part of the window; the box of the letters too.
+fn every_grid_lists() -> Vec<Vec<&'static str>> {
+    let parts = [Focus::Tree, Focus::Bookmarks(0), Focus::Devices(0), Focus::Network(0)];
+    std::iter::once(super::grid_lists(Focus::Grid, true)).chain(parts.map(|f| super::grid_lists(f, false))).collect()
 }
 
 /// The viewer's screens (`App::keys_hint`), each with its lists in groups (`viewer_lists`).
@@ -74,9 +83,7 @@ fn every_keys_button_in_groups() {
     let mut shown: Vec<(String, Vec<&str>)> = crate::edit_page::every_tool_keys().into_iter().map(|ids| (format!("editor {}", ids[0]), ids)).collect();
     shown.push(("duplicates".into(), super::DUP_LISTS.to_vec()));
     shown.extend(SCREENS.iter().map(|s| (s.to_string(), super::viewer_lists(s).to_vec())));
-    for (left, letters) in [(false, false), (true, false), (false, true), (true, true)] {
-        shown.push((format!("grid {left} {letters}"), super::grid_lists(left, letters)));
-    }
+    shown.extend(every_grid_lists().into_iter().map(|ids| (format!("grid {}", ids[0]), ids)));
     for lang in ["en", "it"] {
         let i18n = crate::i18n::I18n::new(lang);
         for (what, ids) in &shown {
@@ -162,7 +169,7 @@ fn keys_of_what_is_being_done() {
                 assert!(!text.contains(key), "{lang} {id}: {key} in {text}");
             }
         }
-        for id in super::grid_lists(true, true).into_iter().chain(super::DUP_LISTS.iter().copied()).chain(crate::edit_page::every_tool_keys().concat()) {
+        for id in every_grid_lists().concat().into_iter().chain(super::DUP_LISTS.iter().copied()).chain(crate::edit_page::every_tool_keys().concat()) {
             assert!(!i18n.t(id).contains("F6"), "{lang} {id}");
         }
         for id in ["hint-cad", "hint-cad-layouts"] {
@@ -306,7 +313,7 @@ fn keys_scroll_on_a_low_screen() {
         }
         h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys"))).expect("the keys window drawn")
     };
-    let long: Vec<&str> = super::grid_lists(true, true).into_iter().chain(["hint-jobs", "hint-help-open"]).collect();
+    let long: Vec<&str> = super::grid_lists(Focus::Grid, true).into_iter().chain(["hint-jobs", "hint-help-open"]).collect();
     let low = shown(600.0, &long);
     assert!(low.top() >= 0.0 && low.left() >= 0.0 && low.bottom() <= 600.0 - 30.0 && low.height() > 450.0, "{low:?}");
     shown(1000.0, super::DUP_LISTS);
@@ -384,7 +391,7 @@ fn keys_above_the_bar_with_an_error_under_it() {
         h.frame(vec![egui::Event::PointerMoved(egui::pos2(size.0 / 2.0, size.1 / 2.0))]);
     }
     // The pointer kept on the button, Tab takes the keyboard to the panel on the left: its keys
-    // with those of moving. Letters typed in the grid: the keys of their box, in selecting.
+    // in moving, in place of the grid's (#384). Letters typed in the grid: the keys of their box, in selecting.
     h.size = egui::vec2(2560.0, 1337.0);
     h.app.error = None;
     h.frame(Vec::new());
@@ -393,11 +400,15 @@ fn keys_above_the_bar_with_an_error_under_it() {
     // From the last item, as in the list: next item, then the bookmarks, the devices, the folders.
     (h.app.cursor, h.app.selected, h.app.focus) = (true, h.app.items() - 1, crate::Focus::Grid);
     h.key(egui::Key::Tab);
+    assert_ne!(h.app.focus, Focus::Grid, "Tab from the last item");
+    // In whichever block this computer has first: then in the folders, always there.
+    h.app.focus = Focus::Tree;
     for _ in 0..3 {
         h.frame(Vec::new());
     }
     let tree = at(&h, "↓ ↑ → ← nelle cartelle a sinistra").unwrap_or_else(|| panic!("the keys of the panel on the left, focus {:?}", h.app.focus));
-    assert!((tree.x - at(&h, "Frecce").unwrap().x).abs() < 3.0 && tree.y < at(&h, "Selezionare e cercare").unwrap().y, "the keys of the panel not in Moving");
+    assert!((tree.x - at(&h, "Backspace").unwrap().x).abs() < 3.0 && at(&h, "Spostarsi").unwrap().y < tree.y && tree.y < at(&h, "Selezionare e cercare").unwrap().y, "the keys of the panel not in Moving");
+    assert!(["Frecce", "Ctrl + A", "F2", "Canc", "Ctrl + E"].iter().all(|k| at(&h, k).is_none()), "the keys of the files selected, with the keyboard in the panel");
     assert!(at(&h, "↓ ↑ con la casella \"Vai a\" aperta").is_none(), "the keys of the box of the letters, closed");
     (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
     h.frame(vec![egui::Event::Text("fo".into())]);
@@ -556,16 +567,17 @@ fn viewer_and_editor_keys_inside_the_window() {
 }
 
 /// The grid's lists (Piero, 5/12): five groups, each with its title in both languages; the
-/// keys of the box of the letters and of the panel on the left only while in use, in the
-/// groups of selecting and of moving; dragging only in the guide.
+/// keys of the box of the letters only while it is open, in the group of selecting; with the
+/// keyboard in the panel on the left its own lists; dragging only in the guide.
 #[test]
 fn grid_keys_in_groups() {
     use crate::i18n::I18n;
-    assert_eq!(super::grid_lists(false, false), ["hint-grid-move", "hint-grid-select", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
-    assert_eq!(super::grid_lists(true, true), ["hint-grid-move", "hint-grid-tree", "hint-grid-select", "hint-grid-letters", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+    assert_eq!(super::grid_lists(Focus::Grid, false), ["hint-grid-move", "hint-grid-tab", "hint-grid-select", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+    assert_eq!(super::grid_lists(Focus::Grid, true), ["hint-grid-move", "hint-grid-tab", "hint-grid-select", "hint-grid-letters", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+    assert_eq!(super::grid_lists(Focus::Tree, true), super::grid_lists(Focus::Tree, false), "the box of the letters is the grid's");
     for (lang, drag) in [("en", "Drag"), ("it", "Trascin")] {
         let i18n = I18n::new(lang);
-        for id in super::grid_lists(true, true) {
+        for id in every_grid_lists().concat() {
             let text = i18n.t(id);
             assert!(!text.contains(drag) && !text.contains("hint-"), "{lang} {id}: {text}");
             if let Some(title) = super::group_title(id) {
@@ -573,7 +585,7 @@ fn grid_keys_in_groups() {
             }
         }
     }
-    assert_eq!(super::group_title("hint-grid-tree"), None);
+    assert_eq!(super::group_title("hint-grid-tab"), None);
     assert_eq!(super::group_title("hint-image"), None);
 }
 
@@ -635,7 +647,7 @@ fn screen_keys_have_a_title_under_now() {
     screens.push(("duplicates".into(), super::DUP_LISTS.to_vec()));
     for (lang, now) in [("en", "Now"), ("it", "Adesso")] {
         h.app.i18n = crate::i18n::I18n::new(lang);
-        let grid = super::grid_lists(false, false);
+        let grid = super::grid_lists(Focus::Grid, false);
         assert_eq!(titles(&h, &open, &grid).len(), 6, "{lang}: the grid's five groups under Now");
         assert!(titles(&h, &[], &grid).iter().all(Option::is_some), "{lang}: the grid's groups");
         for (screen, ids) in &screens {
@@ -651,7 +663,7 @@ fn screen_keys_have_a_title_under_now() {
     }
     assert_eq!(super::preferred_columns(super::viewer_lists("hint-image")), 2);
     assert_eq!(super::preferred_columns(&["hint-edit-crop"]), 1);
-    assert_eq!(super::preferred_columns(&super::grid_lists(false, false)), 2);
+    assert_eq!(super::preferred_columns(&super::grid_lists(Focus::Grid, false)), 2);
 }
 
 /// AD of 6/12: a screen's list with its title under "Now" still goes on in more columns in a
@@ -693,7 +705,7 @@ fn titled_screen_keys_in_columns_in_a_low_window() {
 fn grid_tab_row_names_every_part_in_order() {
     let parts = [("en", ["bookmarks", "devices", "network folders", "the folders on the left"]), ("it", ["segnalibri", "dispositivi", "cartelle di rete", "le cartelle a sinistra"])];
     for (lang, names) in parts {
-        let text = crate::i18n::I18n::new(lang).t("hint-grid-move");
+        let text = crate::i18n::I18n::new(lang).t("hint-grid-tab");
         let rows = super::key_rows(&text);
         let (_, tab) = rows.iter().find(|(k, _)| k.starts_with("Tab")).unwrap_or_else(|| panic!("{lang}: no Tab row in {text}"));
         let at: Vec<Option<usize>> = names.iter().map(|n| tab.rfind(n)).collect();
