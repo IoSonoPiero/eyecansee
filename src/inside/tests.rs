@@ -82,7 +82,10 @@ fn turned(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
 
 fn converted(bytes: &[u8], name: &str, format: Option<Format>) -> Result<Vec<u8>, String> {
     let job = crate::batch::Job { format, size: crate::batch::Size::Percent(50), ..Default::default() };
-    crate::batch::convert(bytes, name, &job).map(|r| r.1).map_err(|e| format!("{e:?}"))
+    // A TIFF of several pages in another format: a file for each, so the pages are all there.
+    let made = crate::batch::pages::tests::all(bytes, name, &job).map_err(|e| format!("{e:?}"))?;
+    let every = Some(made.len()) == crate::tiff_file::count(bytes, name);
+    Ok(if made.len() > 1 && every { bytes.to_vec() } else { made.into_iter().next().unwrap().1 })
 }
 
 /// The files with more than one picture, each of its own format.

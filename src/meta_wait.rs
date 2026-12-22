@@ -35,6 +35,8 @@ pub struct Wait {
     kept: bool,
     /// The last frame the boxes were drawn for a file.
     frame: Option<u64>,
+    /// The page (from 0) whose data were asked, for a TIFF of several (#439).
+    pub(crate) page: usize,
 }
 
 impl Wait {

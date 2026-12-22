@@ -1382,7 +1382,7 @@ mod tests {
         let held = crate::thumbcache::Held::new();
         let size = std::fs::metadata(dir.join("a.png")).unwrap().len();
         let start = std::time::Instant::now();
-        loader.load_infos(loader.next_generation(), vec![File { path: "a.png".into(), size, modified: String::new() }]);
+        loader.load_infos(loader.next_generation(), vec![File { path: "a.png".into(), size, modified: String::new() }], true);
         let asked = start.elapsed();
         let limit = WRITTEN_WITHIN + std::time::Duration::from_secs(10);
         let answered = std::iter::from_fn(|| rx.recv_timeout(limit.saturating_sub(start.elapsed())).ok()).find(|m| matches!(m, Msg::Info { .. })).map(|_| start.elapsed());

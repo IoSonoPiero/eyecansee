@@ -873,7 +873,7 @@ pub(crate) mod tests {
         let _held = hold(&dir, how);
         let generation = h.app.generation;
         (h.app.meta, h.app.meta_asked) = (None, Some((generation, 0)));
-        h.app.loader.as_ref().unwrap().load_meta(generation, 0, file);
+        h.app.loader.as_ref().unwrap().load_meta(generation, 0, file, 0);
         let until = Instant::now() + Duration::from_secs(2);
         while Instant::now() < until {
             h.frame(Vec::new());

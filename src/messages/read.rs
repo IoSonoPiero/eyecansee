@@ -89,6 +89,15 @@ impl App {
         if self.meta_asked != Some((self.generation, index)) {
             return;
         }
+        // Nor that of a page of a TIFF asked before the one shown now (#439); a page no longer
+        // there is answered with the first.
+        if let Ok(Some(m)) = &meta
+            && let Some((at, total)) = m.page()
+            && at != self.meta_wait.page
+            && self.meta_wait.page < total
+        {
+            return;
+        }
         // A video or an audio file without the engine: why, in words, not libmpv's error.
         let played = self.files().get(index).is_some_and(|f| crate::decode::is_played(&f.path));
         let meta = match meta {
@@ -375,7 +384,7 @@ mod meta_tests {
         (h.app.selected, h.app.cursor) = (1, true);
         h.app.meta_asked = Some((h.app.generation, 1));
         let gone = crate::source::File { path: h.app.files()[1].path.replace("b.png", "gone.png"), size: 10, modified: "gone".into() };
-        h.app.loader.as_ref().unwrap().load_meta(h.app.generation, 1, gone);
+        h.app.loader.as_ref().unwrap().load_meta(h.app.generation, 1, gone, 0);
         h.until(|app| matches!(app.meta, Some((1, Err(_)))), "the metadata of the file gone not read");
         let Some((_, Err(e))) = &h.app.meta else { unreachable!() };
         assert!(!e.contains("(permanent)") && !e.contains("os error"), "OpenDAL's text shown: {e}");

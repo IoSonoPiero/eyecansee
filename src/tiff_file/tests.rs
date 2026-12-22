@@ -135,6 +135,33 @@ fn put(out: &mut Vec<u8>, kind: Kind, dir: &Dir) -> (u64, usize) {
     (at, out.len() - slot)
 }
 
+/// `image`, in grey of 16 bits, as a big-endian TIFF compressed with PackBits.
+pub(crate) fn big_endian_16(image: &DynamicImage) -> Vec<u8> {
+    let grey = image.to_luma16();
+    let row = |row: &[u16]| {
+        let raw: Vec<u8> = row.iter().flat_map(|v| v.to_be_bytes()).collect();
+        raw.chunks(128).flat_map(|c| [&[c.len() as u8 - 1][..], c].concat()).collect::<Vec<_>>()
+    };
+    let data = grey.as_raw().chunks(grey.width() as usize).flat_map(row).collect();
+    file(MM, &[picture((grey.width().into(), grey.height().into()), (1, 16), 32773, data)])
+}
+
+/// The II TIFF `bytes`, its directory `n` marked as a small copy (NewSubfileType, in place of
+/// the tag before the width, which is the first).
+pub(crate) fn reduced(bytes: Vec<u8>, n: usize) -> Vec<u8> {
+    let at = read(&bytes).list[n].at as usize;
+    let count = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let end = at + 2 + 12 * usize::from(count);
+    // Written again at the end of the file, one entry longer.
+    let mut out = bytes;
+    let to = out.len() as u32;
+    let table = [&(count + 1).to_le_bytes()[..], &[254, 0, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0], &out[at + 2..end + 4]].concat();
+    out.extend(table);
+    let link = if n == 0 { 4 } else { links(&out, II)[n - 1] };
+    out[link..link + 4].copy_from_slice(&to.to_le_bytes());
+    out
+}
+
 fn read(bytes: &[u8]) -> super::Pages {
     pages(&mut Cursor::new(bytes)).unwrap()
 }

@@ -14,7 +14,7 @@ Che cosa apre EyeCanSee, e che cosa sa salvare. Tutto funziona allo stesso modo 
 | WebP (animato: riprodotto nel visore) | webp | `image` |
 | GIF (animato: riprodotto nel visore) | gif | `image` |
 | BMP | bmp | `image` |
-| TIFF (più pagine: sfogliate nel visore) | tif, tiff | `image` |
+| TIFF (più pagine: sfogliate nel visore, tutte in un nuovo TIFF) | tif, tiff | `image` |
 | ICO, CUR | ico, cur | `image` |
 | TGA | tga | `image` |
 | QOI | qoi | `image` |

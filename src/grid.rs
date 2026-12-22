@@ -455,7 +455,7 @@ impl App {
                     Some(p) if crate::decode::is_video(p) => icons::paint(painter, Icon::Video, badge),
                     // An audio file with its cover.
                     Some(p) if crate::decode::is_audio(p) => icons::paint(painter, Icon::Audio, badge),
-                    _ => {}
+                    _ => self.page_mark(painter, image, file),
                 }
             }
             // Waiting for an engine to download (#71): the file's sign with the download badge
@@ -499,6 +499,22 @@ impl App {
                 }
             }
         }
+    }
+
+    /// How many pages the TIFF `file` has, when more than one (Piero, 12/12, #439): a number in a
+    /// small square at the bottom right of its picture `image`.
+    fn page_mark(&self, painter: &egui::Painter, image: Rect, file: usize) {
+        let Some(count) = self.files().get(file).and_then(|f| self.pages_known(f)).filter(|n| *n > 1) else { return };
+        let text = painter.layout_no_wrap(count.to_string(), FontId::proportional(13.0), Color32::WHITE);
+        let size = vec2((text.size().x + 8.0).max(20.0), 20.0);
+        let square = Rect::from_min_size(image.right_bottom() - vec2(4.0, 4.0) - size, size);
+        painter.rect(square, 3.0, Color32::from_black_alpha(190), egui::Stroke::new(1.0, Color32::from_white_alpha(120)), egui::StrokeKind::Inside);
+        painter.galley(square.center() - text.size() / 2.0, text, Color32::WHITE);
+    }
+
+    /// The pages of the TIFF `f`, when they were counted: opened, or with its thumbnail.
+    pub(crate) fn pages_known(&self, f: &crate::source::File) -> Option<usize> {
+        self.page_count(&f.path).or_else(|| self.thumb_state.thumb_infos.get(&crate::thumb_details::version(f))?.pages.map(|n| n as usize))
     }
 
     /// The thumbnail of a file too large (`too_large_sign`): its sign and, under it, the words.

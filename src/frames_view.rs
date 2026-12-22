@@ -151,8 +151,6 @@ impl App {
     }
 
     /// Whether `path` is known to be a TIFF of several pages (`page_count`).
-    // For the parts of #439 that come after.
-    #[allow(dead_code)]
     pub(crate) fn has_pages(&self, path: &str) -> bool {
         self.page_count(path).is_some_and(|n| n > 1)
     }
@@ -228,6 +226,12 @@ impl App {
     pub(crate) fn frame_at(&self, path: &str) -> Option<usize> {
         let at = self.viewing.and(self.frames.shown.as_ref()).filter(|s| s.path == path)?.at;
         self.frames.read.get(path).filter(|seq| at < seq.len()).map(|_| at)
+    }
+
+    /// The page (from 0) the viewer shows of `path`, a TIFF of several, or showed when it was
+    /// closed on it; otherwise the first.
+    pub(crate) fn page_last_shown(&self, path: &str) -> usize {
+        self.frames.shown.as_ref().filter(|s| s.path == path && self.has_pages(path)).map_or(0, |s| s.at)
     }
 
     /// The page (from 0) the viewer shows of `path`, a TIFF with more than one: File > Print…

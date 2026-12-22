@@ -309,7 +309,9 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
 /// picture whose thumbnail is already made (a cache from before #139), read from the file once and
 /// saved. `None` while its thumbnail is still to be made: `generate` saves them with it. Videos,
 /// sounds, models and drawings: nothing read, nothing to show.
-pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
+/// A TIFF whose details were kept before its pages were (#439) has them counted, if that costs
+/// little (`count_pages`). `shown` false: only that, no file read for the details not kept.
+pub(crate) async fn file_info(op: &Store, base: &str, file: &File, shown: bool) -> Option<crate::thumb_details::Info> {
     let (b, f) = (base.to_string(), file.clone());
     let (info, thumb) = tokio::task::spawn_blocking(move || match thumbcache::load_info(&b, &f) {
         Some(info) => (Some(info), None),
@@ -317,8 +319,17 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<cra
     })
     .await
     .ok()?;
-    if info.is_some() {
-        return info;
+    if let Some(mut info) = info {
+        if info.pages.is_none() && tiff_name(&file.path) {
+            info.pages = count_pages(op, file).await;
+            if info.pages.is_some() {
+                thumbcache::save_info(base, file, &info);
+            }
+        }
+        return Some(info);
+    }
+    if !shown {
+        return None;
     }
     let path = &file.path;
     // A DWG or DXF whose thumbnail was made before its number was kept with it: read once.
@@ -363,8 +374,41 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<cra
     if info.pixels.is_none() && file.size > HEAD {
         info = of(op.read(path).await.ok()?).await.ok()?;
     }
+    // Not all in what was read of it.
+    if info.pages.is_none() && tiff_name(path) && op.local_file(path).is_some() {
+        info.pages = count_pages(op, file).await;
+    }
     thumbcache::save_info(base, file, &info);
     Some(info)
+}
+
+/// Whether the name `path` is that of a TIFF.
+pub(crate) fn tiff_name(path: &str) -> bool {
+    crate::encode::Format::of_file(path) == Some(crate::encode::Format::Tiff)
+}
+
+/// The pages of the TIFF `file`, never reading it whole for that: on this computer only where its
+/// directories are, elsewhere only its start (`HEAD`). `None` when that does not say, or where
+/// there are only whole reads: counted when its thumbnail is made again, or it is opened.
+async fn count_pages(op: &Store, file: &File) -> Option<u32> {
+    if let Some(path) = op.local_file(&file.path).filter(|_| !op.gvfs(&file.path)) {
+        return tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut f = std::fs::File::open(&path).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
+            let mut head = Vec::new();
+            f.by_ref().take(HEAD).read_to_end(&mut head).ok()?;
+            let raw = !tiff_name(&crate::inside::real_name(&head, &path.to_string_lossy()));
+            // One that does not read is not looked at again.
+            Some(if raw { 1 } else { crate::tiff_file::pages(&mut f).map_or(1, |p| p.list.len() as u32) })
+        })
+        .await
+        .ok()?;
+    }
+    if crate::video_read::whole_only(op) {
+        return None;
+    }
+    let head = op.read_range(&file.path, 0, HEAD.min(file.size)).await.ok()?;
+    crate::thumb_details::pages_in(&head, &file.path)
 }
 
 /// How much of a photo is read for its details when its thumbnail is already made.

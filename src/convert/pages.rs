@@ -1,0 +1,121 @@
+//! Save as… of a TIFF of several pages (#439): the page shown, or all of them in a new TIFF, each
+//! encoded with the options chosen, one at a time in memory.
+
+use eframe::egui;
+
+use super::Window;
+use crate::App;
+use crate::encode::{Format, Options, Original};
+use crate::save_stop::{STOPPED, Stop};
+use crate::source::{Error, Store};
+use crate::tiff_file::rewrite;
+use crate::transform::Turn;
+
+/// A page could not be read or encoded, so nothing was saved; with its number.
+pub(super) const PAGE_FAILED: &str = "convert-page-failed";
+
+/// What is done to every page.
+struct Work {
+    options: Options,
+    /// The page shown (from 0), which alone has the turn of the viewer.
+    shown: usize,
+    /// The XMP beside the file (#24).
+    sidecar: Option<Vec<u8>>,
+    /// Large pages decoded all the same (`view_memory::anyway`).
+    anyway: bool,
+    stop: Stop,
+}
+
+impl App {
+    /// How many pages the TIFF of the page `w` has, when it is one of several; not the picture
+    /// of the editor, which is that page alone.
+    pub(super) fn convert_page_count(&self, w: &Window) -> Option<usize> {
+        self.page_count(&w.path).filter(|n| *n > 1 && w.place.is_none())
+    }
+
+    /// All the pages go in the new file.
+    pub(super) fn convert_whole(&self, w: &Window) -> bool {
+        w.all_pages && w.options.format == Format::Tiff && self.convert_page_count(w).is_some()
+    }
+
+    /// Under the options: which of the pictures of the file go in the new one. For a TIFF the box
+    /// of all the pages, ticked at first; when only one is saved, which.
+    pub(super) fn pages_choice(&self, ui: &mut egui::Ui, w: &mut Window) {
+        let Some(count) = self.convert_page_count(w) else {
+            // The other frames of an animation (as Convert… says, leaving it out).
+            if w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path).is_none() {
+                ui.label(crate::theme::alert(self.i18n.t("convert-first-only")));
+            }
+            return;
+        };
+        let total = count.to_string();
+        if w.options.format == Format::Tiff {
+            ui.checkbox(&mut w.all_pages, self.i18n.t_args("convert-all-pages", &[("total", &total)]));
+        }
+        if !self.convert_whole(w) {
+            let page = (w.at.unwrap_or(0) + 1).to_string();
+            ui.label(crate::theme::alert(self.i18n.t_args("convert-one-page", &[("n", &page), ("total", &total)])));
+        }
+    }
+
+    /// Save pressed with all the pages: the original read again, its pages made one after the
+    /// other and written as the new file `path` of `to`, under a name free there. `true`: started.
+    pub(super) fn save_all_pages(&self, ctx: &egui::Context, w: &Window, to: Store, path: String, stop: Stop) -> bool {
+        let Some(loader) = &self.loader else { return false };
+        let (from, original) = (loader.store(), w.path.clone());
+        let (options, shown, anyway) = (w.options, w.at.unwrap_or(0), crate::view_memory::anyway(&self.base, &w.path, false));
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        self.rt.spawn(async move {
+            let made = async {
+                let bytes = from.read(&original).await?;
+                let sidecar = crate::sidecar::read(&from, &original).await.map(|s| s.xmp);
+                let work = Work { options, shown, sidecar, anyway, stop: stop.clone() };
+                let name = original.clone();
+                tokio::task::spawn_blocking(move || all_pages(&bytes, &name, &work)).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(crate::source::name(&original), e.to_string())))
+            };
+            let r = match made.await {
+                Ok(data) => crate::save_stop::write_free(&to, &path, data, &stop).await,
+                Err(e) => Err(e),
+            };
+            let _ = tx.send(crate::loader::Msg::Saved(path, r));
+            ctx.request_repaint();
+        });
+        true
+    }
+}
+
+/// The new TIFF of every page of the TIFF `bytes` called `name`: all of them, or an error.
+fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
+    let count = rewrite::whole(bytes).map_err(|e| e.source())?;
+    let ram = crate::thumb_memory::ram();
+    let mut made = Vec::new();
+    for n in 0..count {
+        if work.stop.raised() {
+            return Err((STOPPED, String::new()));
+        }
+        made.push(page(&rewrite::alone(bytes, n), name, n, work, ram).map_err(|e| {
+            log!("save as: page {} of {name:?} not made: {e}", n + 1);
+            (PAGE_FAILED, (n + 1).to_string())
+        })?);
+    }
+    rewrite::join(&made).map_err(|e| e.source())
+}
+
+/// The page `n`, alone in the file `bytes`, as the page of Save as… encodes the one shown.
+fn page(bytes: &[u8], name: &str, n: usize, work: &Work, ram: u64) -> Result<Vec<u8>, String> {
+    let size = bytes.len() as u64;
+    if !work.anyway && let Some(need) = crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram) {
+        return Err(format!("too large for the memory: {} MiB", need >> 20));
+    }
+    let image = crate::decode::decode_full(bytes, name)?;
+    let turn = if n == work.shown { work.options.turn } else { Turn::default() };
+    Original::with_meta_beside(image, bytes, name, work.sidecar.as_deref()).alone().encode(&Options { turn, ..work.options })
+}
+
+/// Where the file of the page goes: the folder chosen, or the open place.
+pub(super) fn destination(w: &Window, app: &App) -> Option<Store> {
+    w.dest_store().cloned().or_else(|| app.loader.as_ref().map(crate::loader::Loader::store))
+}
+
+#[cfg(test)]
+mod tests;

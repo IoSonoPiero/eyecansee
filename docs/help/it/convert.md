@@ -80,8 +80,9 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Conti
 Alla fine un riepilogo, con il nome del comando come titolo, dice:
 
 - quanti file sono stati salvati e dove; quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti sono rimasti fuori; quanti non sono stati fatti, se hai fermato il lavoro (un numero zero non compare);
+- per i TIFF con più pagine, quante pagine sono state salvate ognuna in un file suo, e quali non è stato possibile salvare, con il motivo: il numero dei file è sempre quello degli originali;
 - quanto tempo ci è voluto e, se sono stati salvati dei file, il loro peso su disco prima e dopo, con la percentuale;
-- i file rimasti fuori, divisi per motivo (un altro tipo di file, un formato che EyeCanSee non sa scrivere, già di quella misura, animati o con più pagine, troppo grandi per la memoria di questo computer, FFmpeg mancante, un errore), ogni gruppo con i nomi dei suoi file, in ordine. Un gruppo di più di cinque file è chiuso: fai clic sulla sua riga per aprirlo. Se l'elenco è lungo, scorre. ![Copia il messaggio](icon://copy) a destra dei pulsanti copia il riepilogo con tutti i file rimasti fuori, anche quelli dei gruppi chiusi.
+- i file rimasti fuori, divisi per motivo (un altro tipo di file, un formato che EyeCanSee non sa scrivere, già di quella misura, animati, troppo grandi per la memoria di questo computer, FFmpeg mancante, un errore), ogni gruppo con i nomi dei suoi file, in ordine. Un gruppo di più di cinque file è chiuso: fai clic sulla sua riga per aprirlo. Se l'elenco è lungo, scorre. ![Copia il messaggio](icon://copy) a destra dei pulsanti copia il riepilogo con tutti i file rimasti fuori, anche quelli dei gruppi chiusi.
 - dopo questi, per **Copia senza audio**, le copie salvate senza l'anteprima della videocamera, che non si è potuta scrivere (vedi [Convertire i video](convert-video.md)).
 
 **Apri la cartella** mostra le miniature della cartella in cui sono andati i file, su questo computer, su un telefono o su un server; c'è solo se qualcosa è stato salvato in un'altra cartella, non in quella che stai guardando, ed è grigio mentre una pagina (l'editor, Salva come, la presentazione o i duplicati) copre le miniature. **Chiudi**, **Invio** o **Esc** chiudono il riepilogo.
@@ -90,7 +91,9 @@ Quando una copia o uno spostamento finisce mentre questo riepilogo è aperto, o 
 
 ## Da sapere
 
-- Le immagini animate e quelle con più pagine restano fuori: il file nuovo terrebbe solo la prima immagine.
+- Le immagini animate restano fuori: il file nuovo terrebbe solo la prima immagine.
+- Un **TIFF con più pagine** salvato come TIFF, o solo ridimensionato o girato, dà un file con tutte le sue pagine, ognuna con i suoi metadati; se viene solo girato, niente viene compresso di nuovo. Ridimensionando secondo un lato, le pagine che ci stanno già restano com'erano. Se una pagina non si legge il nuovo TIFF non viene creato, e il riepilogo dice quale pagina è.
+- In un altro formato ogni pagina dà un file suo, con il numero nel nome: "scan.tif" dà "scan (pagina 1).jpg", "scan (pagina 2).jpg" e così via. Una pagina che non si legge è elencata nel riepilogo, e le altre vengono salvate. Se fermi il lavoro a metà, le pagine già salvate restano.
 - Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer (per esempio un HEIC, un TIFF a 16 bit o un JPEG XL di centinaia di megapixel, su un computer da 8 GB) resta fuori, senza domande: il riepilogo la elenca. Non resta fuori un'immagine che hai scelto di aprire comunque da quando EyeCanSee è partito (nel visore, nell'editor, in Salva come o salvando una rotazione), né un JPEG solo ruotato o riflesso senza perdere qualità, che non viene decodificato. Di un file più grande di 32 MB si legge solo l'inizio, quando lì sono scritte le dimensioni dell'immagine.
 - Una foto in movimento del telefono tiene il suo video solo se viene soltanto ruotata e resta JPEG; altrimenti il file nuovo è solo la foto, e il video resta nell'originale.
 - Funziona su tutte le sorgenti: computer, dischi, telefoni e server.

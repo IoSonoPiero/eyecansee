@@ -57,6 +57,9 @@ struct Stored {
 /// (audit 4.16), 7 = the exposure's seconds without their unit too (US).
 const STORED: u32 = 7;
 
+/// The page of a TIFF and how many there are ("2/5", "1/1"), shown in the File box when more than one.
+const PAGES: &str = "meta-pages";
+
 /// Between the parts of a video's audio saved apart (codec, kHz, channels), put together with
 /// their words where they are shown (`meta_panel`).
 pub const APART: char = '\u{1}';
@@ -65,6 +68,21 @@ impl Meta {
     pub fn to_json(&self) -> String {
         let fields = self.fields.iter().map(|(g, l, v)| (g.key().to_string(), l.to_string(), v.clone())).collect();
         serde_json::to_string(&Stored { version: STORED, fields, gps: self.gps }).unwrap_or_default()
+    }
+
+    /// Of a TIFF, the page (from 0) these are the details of and how many it has (#439).
+    pub fn page(&self) -> Option<(usize, usize)> {
+        let (n, total) = self.fields.iter().find(|f| f.1 == PAGES)?.2.split_once('/')?;
+        Some((n.parse::<usize>().ok()?.checked_sub(1)?, total.parse().ok()?))
+    }
+
+    pub fn set_page(&mut self, at: usize, total: usize) {
+        self.fields.push((Group::File, PAGES, format!("{}/{total}", at + 1)));
+    }
+
+    /// Of a TIFF, read by a version that did not count its pages.
+    pub fn tiff_not_counted(&self) -> bool {
+        self.page().is_none() && self.fields.iter().any(|(_, label, value)| *label == "meta-format" && value == "TIFF")
     }
 
     /// `None` if it does not read back (saved by another version): it is read from the file again.

@@ -6,7 +6,7 @@ Sotto la griglia, il pannello dei metadati mostra quello che si sa del file sele
 
 ## I riquadri
 
-- **File**: nome, peso (anche in byte), data del file e dimensioni in pixel. C'è per ogni file, anche senza metadati. Gli stessi dettagli compaiono tenendo il mouse fermo su un file nella griglia (vedi [La griglia delle miniature](grid.md)).
+- **File**: nome, peso (anche in byte), data del file e dimensioni in pixel, e per un TIFF con più pagine quante sono. C'è per ogni file, anche senza metadati. Gli stessi dettagli compaiono tenendo il mouse fermo su un file nella griglia (vedi [La griglia delle miniature](grid.md)).
 - **Fotocamera**: marca, modello, obiettivo e software.
 - **Scatto**: data dello scatto, esposizione, diaframma, ISO, lunghezza focale e flash. La data dello scatto si legge come la didascalia (vedi Descrizione qui sotto): anche una foto senza EXIF la mostra, se c'è nel suo IPTC o XMP (solo il giorno, se non dicono l'ora).
 - **Immagine**: formato, larghezza e altezza, colore e bit per canale, spazio colore. Per una foto RAW sono quelli dell'immagine che EyeCanSee ne sviluppa (ritagliata come dice la fotocamera); un disegno SVG ha le sue dimensioni e niente colore né bit.
@@ -44,5 +44,6 @@ EyeCanSee si ricorda quali riquadri sono aperti, se il pannello è compresso e l
 ## Da sapere
 
 - Il pannello segue il file selezionato nella griglia; nel visore non c'è. La barra di stato del visore mostra la data dello scatto se i metadati sono già stati letti nella griglia (vedi [Guardare le immagini](viewer.md)).
+- Per un TIFF con più pagine i riquadri hanno i dati di una sola pagina, e il riquadro File dice quale: l'ultima mostrata dal visore, o la prima se il file non è stato aperto.
 - Per leggere i metadati EyeCanSee rilegge le parti del file in cui stanno (tutto il file quando è piccolo), quindi su un telefono o su un server ci vuole un attimo. Per un quarto di secondo il pannello mostra ancora i dati del file selezionato prima, così non lampeggia quando la risposta è veloce; poi i riquadri si svuotano e dicono "Lettura…" finché i dati non arrivano. Una volta letti restano salvati con le miniature e la volta dopo compaiono subito, finché il file non cambia.
 - Quando converti o salvi una foto, i suoi metadati, risoluzione (dpi) compresa, restano nel file nuovo, se il formato li sa contenere. Vedi [Salva come](save-as.md).

@@ -10,6 +10,7 @@ The grid shows what is in the open folder: first the ![..](icon://color-up) **..
 - **Audio files**, with their cover and the ![Audio](icon://color-audio) sign, or a musical note when they have no cover.
 - **3D models** and **CAD drawings**, with an image of the model or the drawing. See [3D models](model-3d.md) and [CAD drawings](cad.md).
 - **PDF documents**, with their first page, or a padlock when they need a password. See [PDF documents](pdf.md).
+- **TIFF files with several pages**, with their first page and the number of pages in a small square at the bottom right. For files on a phone or a server EyeCanSee does not download a whole file only to count: a thumbnail made by an earlier version may have no number until you open the file.
 
 Rest the mouse on a file to see its details, in two columns: the full name with its extension (the name under the thumbnail may be cut short), the size, the file date and, once its metadata have been read, the size in pixels. On a folder you see its name.
 
