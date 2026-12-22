@@ -1,19 +1,9 @@
 // In release on Windows, no console window next to the program's window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-/// Diagnostic log: with `EYECANSEE_LOG=1` writes to stderr what happens, with the seconds since
-/// startup; with `EYECANSEE_LOG=<file>` appends it to that file, so the instance started again
-/// after an engine is downloaded (which inherits the variable) writes on in the same log; without
-/// the variable, Options > Diagnostics writes a file for each start (`logging`, #189).
-/// Defined before the modules so they can use it too.
-macro_rules! log {
-    ($($arg:tt)*) => {
-        if $crate::logging::log_enabled() {
-            $crate::logging::log_line(&format!($($arg)*));
-        }
-    };
-}
-
+// First: the modules after it use its `log!`.
+#[macro_use]
+mod logging;
 mod actions;
 mod addons_ui;
 mod address;
@@ -137,7 +127,6 @@ mod ignored_list;
 mod listing;
 mod loader;
 mod log_options;
-mod logging;
 mod magick_addon;
 #[cfg(all(windows, feature = "magick"))]
 mod magick_win;
