@@ -126,3 +126,18 @@ fn rec_the_pdf_engine_box_goes_with_the_program() {
     assert_eq!(step.matches("RemovePdfBox").count(), 1, "{step}");
     assert!(step.find("RemoveOwnIcons").is_some_and(|i| i < post), "{step}");
 }
+
+/// Uninstalled with the program open, eyecansee.exe stayed, with exit code 0 (winvm, 21/12): the
+/// uninstaller asks first to close it, with Inno Setup's own check and words, before it removes
+/// anything. In the uninstaller only: `AppMutex` stops the installer too, and the updates from
+/// inside the program go on as before.
+#[test]
+fn the_uninstaller_asks_to_close_the_program() {
+    let name = include_str!("update/running.rs").split("const NAME: &str = \"").nth(1).and_then(|s| s.split('"').next()).expect("no NAME in running.rs");
+    let ask = code_of("procedure CloseFirst;");
+    assert!(ask.contains(&format!("while CheckForMutexes('{name}') do")), "{ask}");
+    assert!(ask.contains("SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then\n      Abort;"), "{ask}");
+    let step = code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);");
+    assert!(step.contains("if CurUninstallStep = usAppMutexCheck then\n    CloseFirst\n  else if CurUninstallStep = usUninstall then"), "{step}");
+    assert!(!section("Setup").iter().any(|l| l.starts_with("AppMutex")), "the installer would stop too");
+}

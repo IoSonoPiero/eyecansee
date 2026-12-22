@@ -1129,9 +1129,24 @@ begin
   end;
 end;
 
+// Uninstalled with EyeCanSee open, eyecansee.exe and its folder stayed, with no word on why and exit
+// code 0. What AppMutex does in Inno Setup's own uninstaller, at the same point and with its own
+// message ("... is currently running. Please close all instances of it now..."; suppressed, it
+// cancels, exit code 1). Not AppMutex itself, which stops the installer too: installing over an open
+// EyeCanSee, and the updates from inside it, stay with CloseApplications, as before. The mutex is
+// made only by the copy that the installer put here (src/update/running.rs).
+procedure CloseFirst;
+begin
+  while CheckForMutexes('EyeCanSee.Installed.Running') do
+    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
+      Abort;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usAppMutexCheck then
+    CloseFirst
+  else if CurUninstallStep = usUninstall then
   begin
     RemoveOwnIcons(ExpandConstant('{userdesktop}'));
     // The public desktop only when installed for all users: it needs the rights it had.
