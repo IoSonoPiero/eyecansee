@@ -2066,6 +2066,8 @@ edit-page-1-bit = The page is in **black and white, 1 bit** per pixel (as a fax)
 edit-page-cmyk = The page is in **CMYK**, the colours of printing: once edited it is saved in RGB.
 # Under the choice of the metadata, when not all of it.
 edit-pages-keep = The other pages keep all their metadata.
+# Not saved: the TIFF was written meanwhile, and the page edited is not found in it for sure.
+edit-page-changed = **{ $detail }** has changed in the meantime, and the page open here is no longer there as it was: nothing was saved. With Save as… you can keep it, with your changes, in a new file.
 edit-overwrite = Overwrite the original…
 edit-overwrite-short = Overwrite…
 edit-overwrite-hint = Writes the edited image over the original, after asking; the original goes to the trash, also when deleting for good is chosen in the Options.
@@ -2340,6 +2342,8 @@ save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
 # Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
 save-one-page = Only page **{ $page }** of { $total } changes: the other pages stay as they are.
+# A turn of the viewer not saved: the TIFF was written meanwhile by another program.
+save-file-changed = **{ $detail }** has changed in the meantime, and its pages may no longer be the same: nothing was saved.
 save-extra = The changes cannot be saved over **{ $detail }**.
     It also carries the video of a motion photo or a depth map, which would be lost.
 save-temp-copy = You **cannot save over the original** here: this is a temporary copy that Windows made when it opened the file from a phone or another device.

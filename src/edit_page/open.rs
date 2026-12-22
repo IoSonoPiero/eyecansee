@@ -11,7 +11,7 @@ use crate::App;
 use crate::edit::animated::{self as anim, HEAD};
 use crate::edit::doc::Doc;
 use crate::edit::history::History;
-use crate::encode::Original;
+use crate::encode::{Format, Original};
 use crate::rotate::Crop;
 use crate::transform::Turn;
 
@@ -31,6 +31,11 @@ impl Animated {
 
     pub(crate) fn contains(&self, path: &str) -> bool {
         self.found.contains(path)
+    }
+
+    /// The file `path`, read, has one picture; it is not looked at again for that (`probe_animated`).
+    pub(crate) fn one_picture(&mut self, path: &str) {
+        self.found.remove(path);
     }
 
     /// The file `path` of the place `base` was written again: looked at anew.
@@ -124,9 +129,6 @@ impl App {
         // From the viewer: as it is shown there.
         let turn = if self.viewing.is_some() { self.turn } else { Turn::default() };
         let mut w = Window::new(path.clone(), turn, tool);
-        // The page shown there; from the grid the first.
-        w.at = if self.viewing.is_some() { self.page_on_screen(&path) } else { 0 };
-        loader.load_original(w.asked, path.clone(), self.listed(&path), true, Some(w.at), false);
         fonts_aside();
         let store = loader.store();
         w.remote = crate::kept::remote(&store).then_some(if matches!(store, crate::source::Store::Mtp(_)) { "edit-remote-phone" } else { "edit-remote-server" });
@@ -134,7 +136,26 @@ impl App {
         w.place = Some(Place { store, base: self.base.clone() });
         // Fractions of the long side until the image is read (`editor_original`).
         w.styles = self.settings.edit_styles.clone();
+        w.waits = true;
+        self.editor_waits(&mut w);
         self.editor = Some(w);
+    }
+
+    /// The picture of the editor just opened asked for: at once, but of a TIFF being written once it
+    /// is, as its pages may change place (Remove pages…, #439); then with the page and the turn the
+    /// viewer has by then.
+    pub(super) fn editor_waits(&mut self, w: &mut Window) {
+        let Some(loader) = self.loader.as_ref().filter(|_| w.waits) else { return };
+        let tiff = self.page_count(&w.path).is_some() || Format::of_file(self.real_name(&w.path)) == Some(Format::Tiff);
+        if tiff && self.saving.contains(&w.path) {
+            return;
+        }
+        w.waits = false;
+        if self.viewing.is_some() {
+            // The page shown there; from the grid the first.
+            (w.at, w.start_turn) = (self.page_on_screen(&w.path), self.turn);
+        }
+        loader.load_original(w.asked, w.path.clone(), self.listed(&w.path), true, Some(w.at), false);
     }
 
     /// File > New image…: the empty image in the editor, named in the folder open; Save as…

@@ -41,6 +41,9 @@ pub(crate) struct State {
     open_on: Option<(String, usize)>,
 }
 
+/// In `State::drawn`, no page of the file as it is now: the one shown is to be drawn again.
+const NONE: usize = usize::MAX;
+
 impl State {
     /// The picture of `path` came from the loader: its first frame or page.
     pub(crate) fn first_drawn(&mut self, path: &str) {
@@ -79,9 +82,10 @@ impl State {
 
     /// The TIFF `path` of the place `base` has `pages` pages.
     pub(crate) fn count(&mut self, base: &str, path: &str, pages: usize) {
-        // One page left of several (Remove pages…): a picture as any other.
+        // One page left of several (Remove pages…, another program): a picture as any other.
         if pages < 2 {
             self.shown.take_if(|s| s.path == path);
+            self.read.remove(path);
         }
         self.pages.insert(format!("{base}{path}"), pages);
     }
@@ -120,12 +124,18 @@ impl App {
             return;
         };
         let now = ctx.input(|i| i.time);
+        // Written by another program with fewer pages: the last one, without the turn of the one that
+        // was on screen. After a save (`again`) there was none.
+        let last = seq.len().saturating_sub(1);
+        if self.frames.shown.as_ref().is_some_and(|s| s.path == path && !s.again && s.at > last) {
+            self.turn_to_page(ctx, last);
+        }
         let shown = match &mut self.frames.shown {
             Some(s) if s.path == path => s,
             slot => slot.insert(Shown { at: saved::open_on(&mut self.frames.open_on, &path, seq.len()), path: path.clone(), playing: true, next: now + delay(&seq, 0), again: false }),
         };
         if std::mem::take(&mut shown.again) {
-            shown.at = shown.at.min(seq.len().saturating_sub(1));
+            shown.at = shown.at.min(last);
         }
         if let Sequence::Animation(frames) = &*seq
             && shown.playing
@@ -204,6 +214,25 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// `Msg::Paged`: the TIFF `path` just read has `pages` pages. With one, nothing more of it is to
+    /// be said, though a read of the file before, with several, ended after it was written.
+    pub(crate) fn on_paged(&mut self, path: &str, pages: usize) {
+        self.frames.count(&self.base, path, pages);
+        if pages < 2 {
+            self.animated.one_picture(path);
+        }
+    }
+
+    /// `Msg::Frames`: the frames or pages of `path` read. Of a file read again, written by another
+    /// program: its page on screen was drawn from those of before, and stays until it is made anew.
+    pub(crate) fn on_frames(&mut self, path: String, seq: Arc<Sequence>) {
+        if self.frames.has_pages(&path) {
+            self.hold_page(&path);
+            self.frames.drawn.insert(path.clone(), NONE);
+        }
+        self.frames.read.insert(path, seq);
+    }
+
     /// How many pages the TIFF `path` has, one too, once it was read or looked into, from the grid
     /// too; `None` for any other file, and for a TIFF not read yet.
     pub(crate) fn page_count(&self, path: &str) -> Option<usize> {
@@ -220,7 +249,7 @@ impl App {
     /// call after every writing over a TIFF, before its picture is asked for again.
     pub(crate) fn pages_reread(&mut self, path: &str) {
         self.frames.read.remove(path);
-        self.frames.pages.remove(&format!("{}{path}", self.base));
+        let count = self.frames.pages.remove(&format!("{}{path}", self.base));
         self.animated.forget(&self.base, path);
         self.frames.first_drawn(path);
         let gone = self.frames.removing.remove(path).unwrap_or_default();
@@ -228,6 +257,10 @@ impl App {
             shown.again = true;
             // The same page, with fewer before it; itself taken out, the one that has its place.
             shown.at -= gone.iter().filter(|n| **n < shown.at).count();
+            // Or the last left: the editor may be waiting for it (`App::editor_waits`).
+            if let Some(left) = count.map(|n| n.saturating_sub(gone.len())).filter(|n| *n > 0) {
+                shown.at = shown.at.min(left - 1);
+            }
         }
     }
 

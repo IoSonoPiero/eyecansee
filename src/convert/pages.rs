@@ -8,6 +8,7 @@ use crate::App;
 use crate::encode::{Format, Options, Original};
 use crate::save_stop::{STOPPED, Stop};
 use crate::source::{Error, Store};
+use crate::tiff_file::mark::Mark;
 use crate::tiff_file::rewrite;
 use crate::transform::Turn;
 
@@ -19,6 +20,8 @@ struct Work {
     options: Options,
     /// The page shown (from 0), which alone has the turn of the viewer.
     shown: usize,
+    /// Which one it is, should the file have changed since.
+    mark: Option<Mark>,
     /// The XMP beside the file (#24).
     sidecar: Option<Vec<u8>>,
     /// Large pages decoded all the same (`view_memory::anyway`).
@@ -64,12 +67,12 @@ impl App {
         let Some(loader) = &self.loader else { return false };
         let (from, original) = (loader.store(), w.path.clone());
         let (options, shown, anyway) = (w.options, w.at.unwrap_or(0), crate::view_memory::anyway(&self.base, &w.path, false));
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (tx, ctx, mark) = (self.tx.clone(), ctx.clone(), w.original.as_ref().and_then(|r| r.as_ref().ok()).and_then(|(o, ..)| o.mark));
         self.rt.spawn(async move {
             let made = async {
                 let bytes = from.read(&original).await?;
                 let sidecar = crate::sidecar::read(&from, &original).await.map(|s| s.xmp);
-                let work = Work { options, shown, sidecar, anyway, stop: stop.clone() };
+                let work = Work { options, shown, mark, sidecar, anyway, stop: stop.clone() };
                 let name = original.clone();
                 tokio::task::spawn_blocking(move || all_pages(&bytes, &name, &work)).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(crate::source::name(&original), e.to_string())))
             };
@@ -87,13 +90,17 @@ impl App {
 /// The new TIFF of every page of the TIFF `bytes` called `name`: all of them, or an error.
 fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
     let count = rewrite::whole(bytes).map_err(|e| e.source())?;
+    let shown = match work.mark {
+        Some(mark) if !work.options.turn.is_none() => mark.find(bytes).ok_or_else(|| ("save-file-changed", crate::source::name(name).to_string()))?,
+        _ => work.shown,
+    };
     let ram = crate::thumb_memory::ram();
     let mut made = Vec::new();
     for n in 0..count {
         if work.stop.raised() {
             return Err((STOPPED, String::new()));
         }
-        made.push(page(&rewrite::alone(bytes, n), name, n, work, ram).map_err(|e| {
+        made.push(page(&rewrite::alone(bytes, n), name, n == shown, work, ram).map_err(|e| {
             log!("save as: page {} of {name:?} not made: {e}", n + 1);
             (PAGE_FAILED, (n + 1).to_string())
         })?);
@@ -101,14 +108,14 @@ fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
     rewrite::join(&made).map_err(|e| e.source())
 }
 
-/// The page `n`, alone in the file `bytes`, as the page of Save as… encodes the one shown.
-fn page(bytes: &[u8], name: &str, n: usize, work: &Work, ram: u64) -> Result<Vec<u8>, String> {
+/// A page (`shown`: the one shown), alone in the file `bytes`, as the page of Save as… encodes that one.
+fn page(bytes: &[u8], name: &str, shown: bool, work: &Work, ram: u64) -> Result<Vec<u8>, String> {
     let size = bytes.len() as u64;
     if !work.anyway && let Some(need) = crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram) {
         return Err(format!("too large for the memory: {} MiB", need >> 20));
     }
     let image = crate::decode::decode_full(bytes, name)?;
-    let turn = if n == work.shown { work.options.turn } else { Turn::default() };
+    let turn = if shown { work.options.turn } else { Turn::default() };
     Original::with_meta_beside(image, bytes, name, work.sidecar.as_deref()).alone().encode(&Options { turn, ..work.options })
 }
 

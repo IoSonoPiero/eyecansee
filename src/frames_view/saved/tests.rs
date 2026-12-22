@@ -252,7 +252,7 @@ fn saved_with_the_keys() {
     h.frame(Vec::new());
     h.key(Key::Enter);
     assert!(h.app.save_ready.is_none(), "Enter did not save");
-    watch(&mut h, [6, 4], &|a| std::fs::read(&file).unwrap() != before && read_again(a));
+    watch(&mut h, [6, 4], &|a| std::fs::read(&file).is_ok_and(|now| now != before) && read_again(a));
     assert_eq!((shown(&h), h.app.turn.is_none()), (2, true));
     assert_turned(&before, &std::fs::read(&file).unwrap(), cw(), Some(2));
 
@@ -266,7 +266,7 @@ fn saved_with_the_keys() {
     h.until(|a| a.save_ready.is_some(), "Save ready");
     h.frame(Vec::new());
     h.key(Key::Enter);
-    h.until(|a| std::fs::read(&file).unwrap() != once && read_again(a), "saved, and read again");
+    h.until(|a| std::fs::read(&file).is_ok_and(|now| now != once) && read_again(a), "saved, and read again");
     assert_eq!((shown(&h), h.app.turn.is_none()), (1, true));
     assert_turned(&once, &std::fs::read(&file).unwrap(), cw(), Some(2));
 }

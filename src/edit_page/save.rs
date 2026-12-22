@@ -19,6 +19,7 @@ use crate::meta_strip::Keep;
 use crate::kept::Send;
 use crate::source::{self, Deletion};
 use crate::settings::AfterSave;
+use crate::tiff_file::mark::{Mark, sha256};
 use crate::{App, confirm};
 
 /// Answers to "save the changes?" when closing.
@@ -35,11 +36,13 @@ pub(super) enum Leave {
 pub(crate) struct Written {
     pub path: String,
     pub sha: [u8; 32],
+    /// Which page of it is the one edited, of a TIFF.
+    pub page: Option<Mark>,
 }
 
 impl Written {
     pub fn of(path: String, data: &[u8]) -> Written {
-        Written { path, sha: sha256(data) }
+        Written { path, sha: sha256(data), page: None }
     }
 }
 
@@ -56,7 +59,7 @@ pub(crate) struct Marks {
 impl Marks {
     /// A save confirmed, to `path`: the file is not made yet.
     fn start(&mut self, path: String) {
-        self.sending = Some(Written { path, sha: [0; 32] });
+        self.sending = Some(Written { path, sha: [0; 32], page: None });
     }
 
     /// The file of the save under way made: what it will be once sent.
@@ -81,10 +84,6 @@ impl Marks {
     fn paths(&self) -> impl Iterator<Item = &str> {
         [&self.done, &self.sending].into_iter().flatten().map(|m| m.path.as_str())
     }
-}
-
-fn sha256(data: &[u8]) -> [u8; 32] {
-    ring::digest::digest(&ring::digest::SHA256, data).as_ref().try_into().expect("32 bytes")
 }
 
 /// A save planned in the background: what it writes and loses (`Plan`), where it goes and how,
@@ -112,6 +111,11 @@ pub struct Prepared {
     page: u64,
     /// The page of a TIFF of several that is edited: `bytes` and the file made have them all.
     part: Option<Page>,
+    /// Where that page is in `bytes`; 0 for any other file.
+    at: usize,
+    /// The TIFF of several pages it goes over, as it was when this was planned: written over only
+    /// while it is still that.
+    seen: Option<[u8; 32]>,
     /// What the page edited is no more, as a Fluent id (`pages::becomes`).
     pub(super) becomes: Option<&'static str>,
 }
@@ -123,7 +127,7 @@ impl Prepared {
         plan.name = self.plan.name.clone();
         let becomes = super::pages::becomes(&self.bytes, self.part, &plan);
         let (doc, original, word, taken, target, bytes) = (self.doc.clone(), self.original.clone(), self.word.clone(), self.taken.clone(), self.target.clone(), self.bytes.clone());
-        Ok(Prepared { plan, doc, original, word, taken, target, send: self.send, over: self.over, gone: self.gone, bytes, keep, place: self.place, page: self.page, part: self.part, becomes })
+        Ok(Prepared { plan, doc, original, word, taken, target, send: self.send, over: self.over, gone: self.gone, bytes, keep, place: self.place, page: self.page, part: self.part, at: self.at, seen: self.seen, becomes })
     }
 
     /// The choice of the metadata is offered: the original has some, and the file's format holds it.
@@ -146,25 +150,31 @@ fn planned((doc, original): (&crate::edit::doc::Doc, &Original), (bytes, part): 
 /// still that file, otherwise is a new one with the first free name; over the original, the first
 /// time the original goes to a trash, the next times what was written before is replaced (while
 /// it is still that), only the true original in the trash. `at`: the page of a TIFF of several that
-/// `original` is.
+/// `original` is, where it was in `bytes`, or in the file when it was opened (`pages::start`).
 pub(crate) async fn prepare(store: &crate::source::Store, (path, at): (&str, usize), (doc, original): (&crate::edit::doc::Doc, Arc<Original>), bytes: Option<Arc<Vec<u8>>>, (word, over, written, keep): (String, bool, Option<Written>, Keep)) -> Result<Prepared, source::Error> {
-    let bytes = match bytes {
-        Some(b) => b,
-        None => Arc::new(crate::open_copy::read(store, path).await?),
-    };
     let still = match &written {
         Some(w) => store.read(&w.path).await.is_ok_and(|b| sha256(&b) == w.sha),
         None => false,
     };
+    // The file as it is: at the first save, and to go over a TIFF others changed since the last.
+    let now = match &bytes {
+        Some(_) if !over || still || original.mark.is_none() => None,
+        _ => Some(Arc::new(crate::open_copy::read(store, path).await?)),
+    };
     let taken: Vec<String> = store.names(&source::parent(path)).await?.into_iter().collect();
-    let (d, o, b, name, (w2, t2)) = (doc.clone(), original.clone(), bytes.clone(), source::name(path).to_string(), (word.clone(), taken.clone()));
+    let (d, o, name, (w2, t2)) = (doc.clone(), original.clone(), source::name(path).to_string(), (word.clone(), taken.clone()));
+    // What the last save left there.
+    let last = written.as_ref().filter(|_| over).map(|w| (w.sha, w.page));
     let made = tokio::task::spawn_blocking(move || {
+        let seen = over.then(|| now.as_ref().map(|now| sha256(now)).or(last.map(|l| l.0))).flatten();
+        let (b, at) = super::pages::start(o.mark, (bytes, at), now, last.map(|l| l.1), &name)?;
         let part = Page::of(&b, &name, at);
+        let seen = seen.filter(|_| part.is_some() || o.mark.is_some_and(|m| m.several));
         let plan = planned((&d, &o), (&b, part), (&name, &w2, &t2), keep)?;
         let becomes = super::pages::becomes(&b, part, &plan);
-        Ok::<_, source::Error>((plan, part, becomes))
+        Ok::<_, source::Error>((plan, part, becomes, (b, at, seen)))
     });
-    let (mut plan, part, becomes) = made.await.map_err(|e| ("error-detail", e.to_string()))??;
+    let (mut plan, part, becomes, (bytes, at, seen)) = made.await.map_err(|e| ("error-detail", e.to_string()))??;
     let (target, send, gone) = match (over, written) {
         (true, _) => (path.to_string(), if still { Send::Again } else { Send::Keeping }, false),
         (false, Some(w)) if still => (w.path, Send::Again, false),
@@ -175,7 +185,7 @@ pub(crate) async fn prepare(store: &crate::source::Store, (path, at): (&str, usi
     }
     let place = doc.has_cover() && original.has_place(plan.format);
     // The page is set by the one that asks (`edit_prepare`).
-    Ok(Prepared { plan, doc: doc.clone(), original, word, taken, target, send, over, gone, bytes, keep, place, page: 0, part, becomes })
+    Ok(Prepared { plan, doc: doc.clone(), original, word, taken, target, send, over, gone, bytes, keep, place, page: 0, part, at, seen, becomes })
 }
 
 /// The file of a confirmed save: made now (the slow part), or already made by `plan`.
@@ -187,6 +197,13 @@ pub(crate) fn make(p: &Prepared, name: &str) -> Result<Vec<u8>, source::Error> {
         return page.make((&p.doc, &p.original), &p.bytes, p.keep);
     }
     crate::edit::save::save_keeping(&p.doc, &p.original, &p.bytes, name, &crate::decode::usvg_options(), p.keep)
+}
+
+/// The TIFF `path` is still the file the save was planned on (`Prepared::seen`): the question may
+/// have been open for long, and the pages may have changed place meanwhile.
+async fn still_seen(store: &crate::source::Store, path: &str, seen: [u8; 32]) -> Result<(), source::Error> {
+    let now = crate::open_copy::read(store, path).await?;
+    if sha256(&now) == seen { Ok(()) } else { Err(super::pages::changed(source::name(path))) }
 }
 
 /// How a save ended: with the image kept on this computer if it could not be sent (`kept`).
@@ -275,7 +292,11 @@ impl App {
         w.preparing = false;
         match r {
             Ok(p) => {
-                w.bytes.get_or_insert_with(|| p.bytes.clone());
+                // A later one only once confirmed (`edit_save_confirmed`): `bytes` is what the file
+                // written last was made from.
+                if w.bytes.is_none() {
+                    (w.bytes, w.at) = (Some(p.bytes.clone()), p.at);
+                }
                 w.aside.yes = None;
                 w.ready = Some(Ready(p));
             }
@@ -457,9 +478,13 @@ impl App {
         let after = self.settings.edit_after_save;
         let shown = here && self.viewing.is_some() && after != AfterSave::Thumbnails && (w.closing || after != AfterSave::Stay);
         let Some(job) = w.send_save(p.clone(), how, self.tx.clone(), shown) else { return };
+        (w.bytes, w.at) = (Some(p.bytes.clone()), p.at);
         // The viewer goes to the copy on the page edited (`frames_view`); on the original it stays there.
         if let Some(page) = p.part.filter(|_| here && !p.over && self.viewing.is_some()) {
             self.show_page_of(&target, page.at);
+        }
+        if p.seen.is_some() && here && self.viewing.is_some() {
+            self.page_found_at(&target, p.at);
         }
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.saving.insert(target.clone());
@@ -615,12 +640,23 @@ impl Window {
         let crate::edit_page::Place { store, base } = self.place.clone()?;
         let (path, name) = (self.path.clone(), source::name(&self.path).to_string());
         Some(async move {
-            let (target, send, over, part) = (p.target.clone(), p.send, p.over, p.part);
-            let made = tokio::task::spawn_blocking(move || make(&p, &name)).await.unwrap_or_else(|e| Err(("error-detail", e.to_string())));
+            let (target, send, over, part, seen) = (p.target.clone(), p.send, p.over, p.part, p.seen);
+            let (at, tiff) = (p.at, p.original.mark.is_some());
+            let made = tokio::task::spawn_blocking(move || {
+                let data = make(&p, &name)?;
+                let page = if over && tiff { Mark::of(&data, at) } else { None };
+                Ok((data, page))
+            });
+            let made = made.await.unwrap_or_else(|e| Err(("error-detail", e.to_string())));
             match made {
-                Ok(data) => {
+                Ok((data, page)) => {
+                    if let Some(seen) = seen
+                        && let Err(e) = still_seen(&store, &path, seen).await
+                    {
+                        return Err((e, None));
+                    }
                     log!("edit: made {target:?} ({} bytes)", data.len());
-                    let _ = tx.send(crate::loader::Msg::EditWritten(path, Written::of(target.clone(), &data), over));
+                    let _ = tx.send(crate::loader::Msg::EditWritten(path, Written { page, ..Written::of(target.clone(), &data) }, over));
                     let (bytes, name) = (data.clone(), target.clone());
                     let picture = shown.then(|| {
                         tokio::task::spawn_blocking(move || {

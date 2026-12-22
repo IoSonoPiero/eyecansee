@@ -28,7 +28,9 @@ fn assert_others_kept(before: &[u8], after: &[u8], edited: usize) {
 /// The page `at` of `bytes` as the editor reads it.
 fn read(bytes: &[u8], at: usize) -> Arc<Original> {
     let (image, file) = crate::frames::picture(bytes, "a.tif", at, false).unwrap();
-    Arc::new(Original::with_meta_beside(image, &file, "a.tif", None))
+    let mut original = Original::with_meta_beside(image, &file, "a.tif", None);
+    original.mark = Mark::of(bytes, at);
+    Arc::new(original)
 }
 
 /// The left half of the picture.
@@ -307,3 +309,5 @@ fn from_the_grid_the_first_page() {
     h.until(|a| a.animated.contains(&a.files()[0].path), "looked into");
     assert!(!h.app.can_edit(None) && h.app.edit_off(None).is_some());
 }
+
+mod moved;

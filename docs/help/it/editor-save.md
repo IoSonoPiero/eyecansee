@@ -61,6 +61,8 @@ L'editor lavora su una pagina del file, e i suoi salvataggi tengono le altre:
 - **Salva come…** scrive solo la pagina modificata.
 - Una pagina in bianco e nero a 1 bit per pixel (un fax, molte scansioni), una volta modificata, viene salvata in scala di grigi o a colori, e occupa più spazio; una pagina in CMYK, i colori della stampa, viene salvata in RGB. La finestra prima del salvataggio lo dice. Una pagina solo ruotata o riflessa resta com'era, a meno che tu scelga di non tenere tutti i suoi metadati.
 - La scelta dei **Metadati** vale per la pagina modificata: le altre tengono i loro, luogo compreso, e la finestra lo dice.
+- Se il file cambia mentre la pagina è aperta nell'editor (pagine tolte in un'altra finestra, un altro programma), un salvataggio cerca quella pagina nel file com'è adesso, e lascia le altre come sono adesso. Se la pagina non c'è più, è cambiata, o non si distingue da un'altra uguale, non viene salvato niente ed EyeCanSee lo dice: le modifiche restano nell'editor, e **Salva come…** le scrive in un file nuovo.
+- Se apri l'editor mentre il file si sta ancora salvando, la pagina compare quando quel salvataggio finisce.
 
 ## Chiudere con modifiche non salvate
 

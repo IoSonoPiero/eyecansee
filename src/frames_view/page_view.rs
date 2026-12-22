@@ -42,6 +42,9 @@ impl App {
         {
             self.draw_page(ctx, current, path, &page);
             self.frames.drawn.insert(path.to_string(), at);
+            // In the very picture held (`on_frames`), which is this page now.
+            let now = self.full.get(&current).and_then(|p| p.as_ref().ok()).map(|t| t.id());
+            self.held.take_if(|h| h.path == path && Some(h.tex.id()) == now);
         }
     }
 

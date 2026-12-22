@@ -20,7 +20,7 @@ They work on photos, and the three rotations on videos too (see below); on 3D mo
 
 **Ctrl + Z** undoes the last turn or flip not saved yet, and **Ctrl + Y** (or **Ctrl + Shift + Z**) redoes it. When the photo is back as it is on disk, it is no longer marked as changed.
 
-A **TIFF with several pages** is turned one page at a time: the turn is of the page shown, and **Save** changes only that page; the other pages stay as they are in the file. Going to another page of the file with a turn not saved asks first too, in the same way.
+A **TIFF with several pages** is turned one page at a time: the turn is of the page shown, and **Save** changes only that page; the other pages stay as they are in the file. Going to another page of the file with a turn not saved asks first too, in the same way. If another program has changed the pages of the file in the meantime, Save writes nothing and says so.
 
 If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
 

@@ -235,7 +235,8 @@ pub struct Window {
     typing_paused: bool,
     /// The object whose letters the text fields have their undo of (`typing::fresh_fields`).
     letters_of: Option<usize>,
-    /// The original's bytes, read at the first save: every save starts from them.
+    /// The original's bytes, read at the first save: every save starts from them. Of a TIFF changed
+    /// since, its pages as they are now, with the page edited as it was (`pages::start`).
     bytes: Option<Arc<Vec<u8>>>,
     /// The copy written last and the one being sent: the next Save updates it while it is that file.
     copy: save::Marks,
@@ -291,8 +292,11 @@ pub struct Window {
     /// What Overwrite writes, `None` where it cannot: from its name until the picture is read,
     /// then from what the file is (`App::real_name`, #440).
     pub(crate) format: Option<Format>,
-    /// The page of a TIFF of several it edits, from 0: the one the viewer showed.
+    /// The page of a TIFF of several it edits, from 0: the one the viewer showed; then where the
+    /// last save found it: its place in `bytes`.
     at: usize,
+    /// Its picture is still to be asked for (`App::editor_waits`).
+    waits: bool,
     /// The number of the picture this page asked for (`convert::ask`): another is not its own
     /// (#200).
     pub(crate) asked: u64,
@@ -306,6 +310,7 @@ impl Window {
         Window {
             format,
             at: 0,
+            waits: false,
             asked: crate::convert::ask(),
             path,
             place: None,
@@ -671,6 +676,7 @@ impl App {
         if !w.asking() && !crate::zoom_bar::typing(ui.ctx(), ZOOM_SALT) && ui.input(|i| i.key_pressed(egui::Key::Escape)) && !w.escape() {
             open = false;
         }
+        self.editor_waits(&mut w);
         self.edit_work(ui.ctx(), &mut w);
         w.follow_size(ui.ctx());
         let tex = match &w.original {

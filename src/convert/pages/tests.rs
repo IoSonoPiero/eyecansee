@@ -81,18 +81,23 @@ fn all_the_pages_or_the_one_shown() {
 fn options_on_every_page_the_turn_on_one() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     let options = Options { format: Format::Tiff, turn: Turn::default().then(Op::Cw), ..Options::default() };
-    let work = |options| Work { options, shown: 1, sidecar: None, anyway: false, stop: Stop::default() };
+    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default() };
     let size = |file: &[u8], n| crate::decode::decode_full(&rewrite::alone(file, n), "a.tif").map(|i| (i.width(), i.height())).unwrap();
     let camera = |file: &[u8], n| crate::meta::read_file(&rewrite::alone(file, n), "a.tif").unwrap().fields.iter().find(|f| f.1 == "meta-model").map(|f| f.2.clone());
     let made = all_pages(&bytes, "scan.tif", &work(options)).unwrap();
     assert_eq!([size(&made, 0), size(&made, 1), size(&made, 2)], [(40, 20), (30, 60), (80, 40)]);
     assert_eq!([camera(&made, 0), camera(&made, 1), camera(&made, 2)], ["Camera 10", "Camera 20", "Camera 30"].map(|c| Some(c.to_string())));
+    // The file changed since the page was read: the turn is of that page still, or nothing is made.
+    let marked = Work { mark: Mark::of(&bytes, 1), ..work(options) };
+    let made = all_pages(&rewrite::keep(&bytes, &[1, 2]).unwrap(), "scan.tif", &marked).unwrap();
+    assert_eq!([size(&made, 0), size(&made, 1)], [(30, 60), (80, 40)]);
+    assert_eq!(all_pages(&rewrite::keep(&bytes, &[0, 2]).unwrap(), "scan.tif", &marked), Err(("save-file-changed", "scan.tif".to_string())));
     let bare = all_pages(&bytes, "scan.tif", &work(Options { meta: crate::meta_strip::Keep::Nothing, ..options })).unwrap();
     assert_eq!([camera(&bare, 0), camera(&bare, 1), camera(&bare, 2)], [None, None, None]);
     let stopped = work(options);
     stopped.stop.raise();
     assert_eq!(all_pages(&bytes, "scan.tif", &stopped), Err((STOPPED, String::new())));
     let one = rewrite::alone(&bytes, 2);
-    assert!(page(&one, "scan.tif", 2, &work(options), 1000).unwrap_err().starts_with("too large"));
-    assert!(page(&one, "scan.tif", 2, &Work { anyway: true, ..work(options) }, 1000).is_ok());
+    assert!(page(&one, "scan.tif", false, &work(options), 1000).unwrap_err().starts_with("too large"));
+    assert!(page(&one, "scan.tif", false, &Work { anyway: true, ..work(options) }, 1000).is_ok());
 }

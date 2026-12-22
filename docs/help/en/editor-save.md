@@ -61,6 +61,8 @@ The editor works on one page of the file, and its saves keep the others:
 - **Save as…** writes only the page you edited.
 - A page in black and white at 1 bit per pixel (a fax, many scans) is saved in greys or in colour once edited, and takes more space; a page in CMYK, the colours of printing, is saved in RGB. The window before saving says so. A page only turned or flipped stays as it was, unless you choose not to keep all its metadata.
 - The choice of the **Metadata** is for the page you edited: the others keep theirs, the place included, and the window says so.
+- If the file changes while the page is open in the editor (pages taken out in another window, another program), a save looks for that page in the file as it is now, and leaves the other pages as they are now. If the page is no longer there, has changed, or cannot be told from another one just like it, nothing is saved and EyeCanSee says so: your changes stay in the editor, and **Save as…** writes them in a new file.
+- If you open the editor while the file is still being saved, the page appears once that save ends.
 
 ## Closing with changes not saved
 
