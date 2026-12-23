@@ -208,7 +208,10 @@ const DIRECTORY: [u16; 2] = [13, 18];
 
 /// Most strips or tiles of a picture, or directories under one: 4 million, a picture of a
 /// thousand megapixels in the smallest tiles.
-const MOST_NUMBERS: u64 = 1 << 22;
+pub(super) const MOST_NUMBERS: u64 = 1 << 22;
+
+/// What `Writer` reads of each picture (`Source::of`), a few numbers for a real one.
+const READ: [u16; 13] = [WIDTH, HEIGHT, BITS_PER_SAMPLE, COMPRESSION, PHOTOMETRIC, ORIENTATION, SAMPLES, ROWS_PER_STRIP, PLANAR, TILE_WIDTH, TILE_HEIGHT, SUBSAMPLING, SAMPLE_FORMAT];
 
 /// Directories one under the other: a page, a reduced copy under it, its EXIF, its
 /// interoperability. More is a file that goes round.
@@ -492,7 +495,9 @@ impl Writer {
             return Err(Error::Cut);
         }
         let (entries, next, read) = source.directory(at)?;
-        self.spend(read)?;
+        // Read for each page, also when several share them and they are written once.
+        let lists = entries.iter().filter(|e| READ.contains(&e.tag) && e.data.len() > source.kind.offset_size());
+        self.spend(lists.fold(read, |all, e| all.saturating_add(e.data.len())))?;
         if let Some(e) = entries.iter().find(|e| UNMOVABLE.contains(&e.tag)) {
             return Err(Error::Unsupported(e.tag));
         }
@@ -551,8 +556,9 @@ impl Writer {
         let swap = source.kind.little != self.kind.little;
         // IPTC is written as LONGs, but they are its bytes, in their order.
         let unit = if swap && e.tag != IPTC { sizes(e.ty).map_or(1, |(_, unit)| unit) } else { 1 };
+        // Of the tags that say it alone: a made-up orientation can be as long as the file.
         let turn = match role {
-            Role::Page { turn, .. } | Role::Beside { turn } if !turn.is_none() => Some(turned(source, entries, turn)),
+            Role::Page { turn, .. } | Role::Beside { turn } if !turn.is_none() && [ORIENTATION, XMP].contains(&e.tag) => Some(turned(source, entries, turn)),
             _ => None,
         };
         let value = match (e.tag, role) {
@@ -667,7 +673,8 @@ fn turn_xmp(data: &mut [u8], orientation: u64) {
     }
 }
 
-/// A maker note right in another place of a file (`meta::movable_maker_note`).
+/// A maker note right in another place of a file (`meta::movable_maker_note`), by how it begins.
 fn movable(e: &Entry) -> bool {
-    crate::meta::movable_maker_note(&exif::Field { tag: exif::Tag::MakerNote, ifd_num: exif::In::PRIMARY, value: exif::Value::Undefined(e.data.to_vec(), 0) })
+    let start = e.data[..e.data.len().min(64)].to_vec();
+    crate::meta::movable_maker_note(&exif::Field { tag: exif::Tag::MakerNote, ifd_num: exif::In::PRIMARY, value: exif::Value::Undefined(start, 0) })
 }

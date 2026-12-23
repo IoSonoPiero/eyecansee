@@ -30,7 +30,7 @@ impl Loader {
             let r = match crate::inside::is_video(&op, &path).await {
                 Ok(true) => Ok((Vec::new(), false)),
                 Ok(false) => match turned(&op, &path, (turn, Some(page)), anyway).await {
-                    Ok(made) => page_seen(made, seen, page, &path).await,
+                    Ok(made) => page_seen(made, seen, (turn, page), &path).await,
                     Err(e) => Err(e),
                 },
                 Err(e) => Err(e),
@@ -95,14 +95,48 @@ impl Loader {
 
 /// The file with a page of a TIFF turned (`made`), when that page, `page`, is the one of the pages
 /// `seen`: another program may have written the file since, with its pages in other places (#439).
-async fn page_seen(made: (Vec<u8>, bool), seen: Option<Arc<crate::frames::Sequence>>, page: usize, path: &str) -> Result<(Vec<u8>, bool), source::Error> {
+/// When its picture does not tell, only the same file does: `seen`, turned by `turn`, gives `made`.
+async fn page_seen(made: (Vec<u8>, bool), seen: Option<Arc<crate::frames::Sequence>>, (turn, page): (crate::transform::Turn, usize), path: &str) -> Result<(Vec<u8>, bool), source::Error> {
     let same = move || {
         let same = match seen.as_deref() {
-            Some(crate::frames::Sequence::Pages(pages)) => pages.with_file(|file| crate::tiff_file::mark::same_page(file, &made.0, page)),
+            Some(crate::frames::Sequence::Pages(pages)) => pages.with_file(|file| {
+                let again = || crate::save_back::pages::turned(file, turn, Some(page)).is_ok_and(|again| again == made.0);
+                crate::tiff_file::mark::same_page(file, &made.0, page).unwrap_or_else(again)
+            }),
             _ => true,
         };
         same.then_some(made)
     };
     let made = tokio::task::spawn_blocking(same).await.map_err(|e| ("error-detail", e.to_string()))?;
     made.ok_or_else(|| ("save-file-changed", source::name(path).to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transform::{Op, Turn};
+
+    /// Save of a turn on a file nobody touched, its last page one that the picture alone hardly tells:
+    /// it is that page. On one with the pages in other places it is not.
+    #[test]
+    fn a_page_hard_to_know_is_saved() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let turn = Turn::default().then(Op::Cw);
+        for (n, bytes) in crate::tiff_file::mark::tests::hard_to_know().into_iter().enumerate() {
+            let count = crate::tiff_file::count(&bytes, "a.tif").unwrap();
+            let seen = crate::frames::Pages::new("", "a.tif", bytes.clone()).unwrap_or_else(|_| panic!("file {n}: not pages"));
+            let seen = Arc::new(crate::frames::Sequence::Pages(Box::new(seen)));
+            let save = |now: &[u8], page: usize| {
+                let made = crate::save_back::pages::turned(now, turn, Some(page)).unwrap();
+                rt.block_on(page_seen((made.clone(), false), Some(seen.clone()), (turn, page), "a.tif")).map(|r| assert!(r.0 == made)).map_err(|e| e.0)
+            };
+            assert_eq!(save(&bytes, count - 1), Ok(()), "file {n}: said to have changed");
+            let back = crate::tiff_file::rewrite::keep(&bytes, &(0..count).rev().collect::<Vec<_>>()).unwrap();
+            assert_eq!(save(&back, count - 1), Err("save-file-changed"), "file {n}: the first page in the place of the last");
+            if n == 1 {
+                let moved = crate::tiff_file::rewrite::keep(&bytes, &[0, 2, 1]).unwrap();
+                assert_eq!(save(&moved, 1), Err("save-file-changed"), "file {n}: the page after in its place");
+            }
+        }
+    }
 }
