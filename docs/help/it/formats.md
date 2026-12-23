@@ -99,7 +99,7 @@ Mostrati con le pagine una sotto l'altra (vedi [Documenti PDF](pdf.md)).
 |---|---|---|
 | PDF (anche con password; livelli, testo da selezionare e cercare) | pdf | PDFium, con `hayro` come motore di scorta |
 
-I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una volta sola (6,9 MB su Windows, 6,8 MB su Linux): vedi [Componenti aggiuntivi](components.md).
+I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una volta sola (7,0 MB su Windows, 6,9 MB su Linux): vedi [Componenti aggiuntivi](components.md).
 
 ## Salvare le immagini
 
