@@ -75,6 +75,13 @@ fn not_copied(e: std::io::Error) -> String {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Seen(Option<(u64, std::time::SystemTime)>);
 
+impl Seen {
+    /// Its length, 0 when it could not be read.
+    pub(crate) fn len(&self) -> u64 {
+        self.0.map_or(0, |s| s.0)
+    }
+}
+
 impl OnDisk {
     /// The file on this computer (`occt::local`), read where it is.
     pub(crate) fn local(path: PathBuf) -> Self {
@@ -448,7 +455,8 @@ pub(crate) mod fake {
 
     /// `bytes` of `file` with one more mark for `writable`: `+signed` (a digital signature),
     /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
-    /// engine before 1.5).
+    /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+garbage` (what comes is no
+    /// PDF), `+slow` (it takes 0.9 s).
     pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
         bytes.extend_from_slice(format!(" {mark}").as_bytes());
         bytes
@@ -472,6 +480,15 @@ pub(crate) mod fake {
     pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, (String, String)> {
         let f = read(path)?;
         let Some(sizes) = f.sizes.as_ref().filter(|_| !before_1_5(path, &f)) else { return Ok(None) };
+        if marked(path, "+slow") {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
+        if marked(path, "+dies") {
+            return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
+        }
+        if marked(path, "+garbage") {
+            return Ok(Some(b"not a PDF".to_vec()));
+        }
         if marked(path, "+hayro") {
             return Err(("pdf-error-write".to_string(), "no pdfium".to_string()));
         }

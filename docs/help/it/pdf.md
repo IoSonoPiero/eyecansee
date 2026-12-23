@@ -65,7 +65,17 @@ Un clic su una pagina la spunta, un altro clic toglie la spunta; **Maiusc** + cl
 
 Per spostare le pagine trascinane una: la linea mostra dove va. Se è spuntata, vanno con lei anche le altre spuntate. Una pagina che ha cambiato posto dice sotto quale era nel file.
 
-**Salva** scrive le modifiche, **Salva come…** le mette in un altro file, **Estrai pagine…** copia le pagine spuntate in un file nuovo, così come le vedi. **Esc** o **Chiudi** torna indietro.
+**Salva** scrive le modifiche sopra il PDF, **Salva come…** le mette in un altro file accanto, col nome e "(modificato)", ed **Estrai pagine…** copia le pagine spuntate in un file nuovo, così come le vedi, col nome dato dai loro numeri nel PDF ("scan (pagine 2-4).pdf"). Un file nuovo non prende mai il posto di uno già presente. **Esc** o **Chiudi** torna indietro; con modifiche non salvate prima chiede, e lo stesso fa la ✕ della finestra.
+
+Cosa succede quando salvi:
+
+- **Salva** chiede prima di scrivere, e dice dove va l'originale: nel cestino, come quando lo elimini (vedi [Eliminare e cestino](delete.md)). Il PDF nuovo viene prima preparato e controllato, e solo allora prende il posto dell'originale: se qualcosa va storto, l'originale resta com'era.
+- Mentre il PDF nuovo si prepara, una finestra lo dice. Con un PDF grande possono servire fino a due minuti, e intanto gli altri PDF aspettano. **Annulla**, **Esc** o la ✕ della finestra lasciano perdere: non è stato scritto niente.
+- Se intanto un altro programma ha cambiato il PDF, non viene salvato niente, e un messaggio lo dice.
+- Nella griglia, **Ctrl + Z** subito dopo un **Salva** riporta l'originale e manda nel cestino la versione salvata. Solo sui dischi di questo computer, e solo se il file non è più stato cambiato.
+- Su un telefono o un server l'originale viene eliminato o va nella sua cartella cestino, come scelto nelle [Opzioni](options.md). Se l'invio non riesce, l'originale là è intatto e il PDF nuovo resta su questo computer: un messaggio dice dove, e permette di riprovare.
+
+**Moduli**: quando una pagina con i campi di un modulo resta fuori, ciò che c'era scritto **resta dentro il file nuovo**, anche se non si vede più: chi riceve il file potrebbe trovarlo. EyeCanSee lo dice prima di salvare. Per dare le pagine a qualcuno senza quei dati, stampale invece in un PDF nuovo.
 
 | Tasto | Cosa fa |
 |---|---|

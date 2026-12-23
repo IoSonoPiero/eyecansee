@@ -214,8 +214,13 @@ impl App {
     }
 
     /// The end of a file saved, `asked` for: `true` if it was that of Extract. In the grid the new
-    /// file is selected; the viewer stays on the original and the status bar says its name.
+    /// file is selected; the viewer stays on the original and the status bar says its name. Those of
+    /// the pages of a PDF have their own.
     pub(crate) fn on_extracted(&mut self, ctx: &egui::Context, asked: &str, r: &Result<String, Error>) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.on_pdf_saved(ctx, asked, r) {
+            return true;
+        }
         let Some(job) = self.page_choice.writing.take_if(|j| j.asked == asked) else { return false };
         self.ending.quit_jobs.saved(asked);
         match r {
