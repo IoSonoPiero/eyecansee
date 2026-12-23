@@ -1030,9 +1030,9 @@ delete-unseen-found = { $n ->
 delete-unseen-failed = Non è stato possibile controllare la cartella: potrebbe contenere file o cartelle che EyeCanSee non mostra.
 delete-name-unsure = { $space ->
     [yes] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
-        Su questo server si può scambiare con un altro nome, e si rischia di eliminare la cosa sbagliata.
+        Su questo server si può scambiare con un altro nome: c'è il rischio di eliminare qualcos'altro.
    *[no] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**.
-        Su questo server il nome si può scambiare con un altro, e si rischia di eliminare la cosa sbagliata.
+        Su questo server il nome si può scambiare con un altro: c'è il rischio di eliminare qualcos'altro.
 }
 delete-folder-or-link = Eliminazione fermata: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella.
     Se fosse un collegamento, si eliminerebbero i file di quell'altra cartella.
