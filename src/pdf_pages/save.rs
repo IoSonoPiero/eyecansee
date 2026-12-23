@@ -445,8 +445,15 @@ impl App {
                     self.close_pdf_pages();
                     self.pdf_pages.save.after = job.then.filter(|a| !matches!(a, After::Close));
                     self.select_after = here.then(|| path.clone());
-                } else if here && self.viewing.is_none() {
-                    self.select_after = Some(path.clone());
+                } else {
+                    if here && self.viewing.is_none() {
+                        self.select_after = Some(path.clone());
+                    }
+                    // The ✕ pressed meanwhile, as pressed now: the page's own changes are not in the new file.
+                    match job.then {
+                        Some(after) if self.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()) => self.pdf_pages.save.step = Step::Leaving(after),
+                        then => self.pdf_pages.save.after = then,
+                    }
                 }
                 if job.place.base == self.base {
                     self.relist(source::parent(path));

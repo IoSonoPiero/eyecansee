@@ -460,6 +460,38 @@ fn the_x_waits_for_the_file_being_written() {
     assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
 }
 
+/// The ✕ while Extract writes its new file is kept for after: EyeCanSee closes, or the page when ✕
+/// goes back to the grid; with changes not saved, which are not in the new file, it asks first.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_x_while_extract_writes() {
+    if own("the_x_while_extract_writes") {
+        return;
+    }
+    let before = fake::file(4, None);
+    for (name, changed, to_grid) in [("quit", false, false), ("grid", false, true), ("ask", true, false)] {
+        let (mut h, file) = opened(&format!("pages-x-extract-{name}"), &before);
+        h.app.settings.close_to_grid = to_grid;
+        if changed {
+            without_2(&mut h);
+        }
+        choose(&mut h, &[0]);
+        h.app.pdf_pages_ask(Ask::Extract);
+        h.until(|a| matches!(step(a), Step::Writing(..)), "the new file being written");
+        assert!(!h.close(), "{name}: closed while the file was written");
+        if changed {
+            h.until(|a| matches!(step(a), Step::Leaving(After::Quit)), "the question on the changes");
+        } else if to_grid {
+            h.until(|a| a.pdf_pages.page.is_none(), "the page closed");
+            assert!(h.app.ending.quitting.is_none(), "EyeCanSee closed too");
+        } else {
+            assert!(closes(&mut h) || h.app.ending.quitting.is_some(), "EyeCanSee stays open after the extraction");
+        }
+        let new = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+        assert_eq!((new, std::fs::read(&file).unwrap() == before), (2, true), "{name}: the new file, and the original as it was");
+    }
+}
+
 /// The page of a file of a server (`ftp::tests::fake`): refused by the server, the original there is
 /// as it was, the new PDF is kept on the computer, and the page stays with its changes; taken, the
 /// new one is there, nothing is kept, and Undo says why it cannot.

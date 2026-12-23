@@ -27,7 +27,7 @@ If EyeCanSee is already open, a photo or folder opened again with EyeCanSee appe
 
 **File > New window** opens another EyeCanSee window on the folder you are looking at. Each window has its own grid, viewer and editor: you can, for example, copy an area of a photo in the editor of one window and paste it into the editor of the other. **File > Quit** closes only the window it is in.
 
-A photo or folder opened with EyeCanSee from another program appears in the EyeCanSee window you used last. If that window has the image editor or the **Save as** page open, it goes to the window used before it, and so on: the image being edited stays where it is. Only when every window has one of them open does it open in a new window. A window that does not respond within a few seconds (because it is stuck) is passed over too.
+A photo or folder opened with EyeCanSee from another program appears in the EyeCanSee window you used last. If that window has the image editor, the **Save as** page or the **Edit pages…** page of a PDF open, it goes to the window used before it, and so on: what you are working on stays where it is. Only when every window has one of them open does it open in a new window. A window that does not respond within a few seconds (because it is stuck) is passed over too.
 
 - A change made in the Options applies to the other windows when they are opened again.
 - EyeCanSee remembers the folder and the size of the last window closed.
