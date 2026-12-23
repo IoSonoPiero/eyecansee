@@ -1,6 +1,8 @@
 //! The engine's side in EyeCanSee, with pretend engines (`tests/fake_engine.rs`) that answer,
 //! fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/` (`tests/live.rs`).
 
+use super::ahead::Ahead;
+use super::said::listen;
 use super::*;
 
 mod fake_engine;

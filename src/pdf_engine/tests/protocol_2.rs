@@ -2,6 +2,8 @@
 //! gives the engine their bytes; an engine before protocol 2 is given the paths, as before. And the
 //! start of the engine outside its box (`container`), which goes on behind its own fence.
 
+use std::process::Stdio;
+
 use super::*;
 
 /// An engine of protocol 2 is given each file before its first request, and again when it changed
