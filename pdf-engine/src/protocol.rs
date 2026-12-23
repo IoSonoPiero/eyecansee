@@ -92,6 +92,29 @@
 //!   engine before 1.4 repeats in its `error request unknown request …`, and never on the
 //!   engine's command line, which `ps` shows. The engine never writes it, nor says it.
 //!
+//! From engine 1.5, a PDF written anew with some of its pages, in another order, turned
+//! (`rewrite`); an engine before 1.5 answers both `error request unknown request …`:
+//! - `writable <len>\n<path>`: answered by `writable <pdfium> <change> <signatures> <pages>\n`:
+//!   `pdfium` 1 when PDFium opens the file, 0 when only hayro does, and `rebuild` cannot;
+//!   `change` 1 when the owner lets its pages be changed (a file not encrypted, or bit 4 or 11 of
+//!   /P in its /Encrypt, also with the owner's password), 0 when not: EyeCanSee keeps to it, the
+//!   engine does not ask; `signatures` how many digital signatures were made in it (not the
+//!   fields still to sign), which a file written anew makes no longer valid; `pages` as `pages`. With `pdfium` 0 they are 1 and 0, not known.
+//! - `rebuild <pages> <plen> <len>\n<plan><path>`: the file with the pages of the plan (`plen`
+//!   bytes of ASCII) and no others, in its order. `pages`: how many EyeCanSee knows the file to have;
+//!   `error page …` when it has others. The plan is words with one space between them, each `<a>`
+//!   or `<a>-<b>` (from `a` to `b` in order, `a` < `b`), with `r1`, `r2` or `r3` after it to turn
+//!   those pages by so many quarters clockwise more than their /Rotate: `0-9 12r1 11 13-200`. Pages
+//!   from 0, as the file has them, each at most once, at least one (`error request bad plan …`);
+//!   one it has not got is `error page …`. `len` counts plan and path together, as `find`.
+//!   Answered by `pdf <pages> <bytes> <stuck>\n` and that many bytes, at most `MAX_FILE`
+//!   (`error size …` past them): the new PDF, `pages` counted by opening it again. The fields of a
+//!   form that were only on pages left out are not in it (`forms`); `stuck` 1 when they are still
+//!   there, with what is written in them: an encrypted file, an XFA form that is the whole document,
+//!   a structure not followed, or a file that did not come out right without them. An encrypted file stays so, with
+//!   its passwords. `error write <why>` when PDFium does not open the file or refuses a step of the
+//!   work. The file given, or open, stays as it was.
+//!
 //! Protocol 2 (REC, #396): the engine is given the files, not their paths, so that it can live where
 //! it cannot read the user's files (Windows' AppContainer). EyeCanSee opens and reads each file and
 //! hands its bytes over; the requests above stay as they are, their path naming the file given.
@@ -127,11 +150,13 @@ use std::path::PathBuf;
 
 use crate::fold::{Ch, Options};
 use crate::pages::{MAX_FILE, Password};
+use crate::rewrite::Run;
 
 /// The first line the engine writes: its name and the version of this protocol.
 pub const HELLO: &str = "eyecansee-pdf-engine 1";
 
-/// The longest path accepted, in bytes; for `find`, query and path together.
+/// The longest path accepted, in bytes; for `find`, query and path together, for `rebuild` plan and
+/// path.
 pub const MAX_PATH: usize = 64 * 1024;
 /// The longest query of `find`, in bytes.
 pub const MAX_QUERY: usize = 1024;
@@ -153,6 +178,10 @@ pub enum Request {
     /// The password for the file (engine 1.4, `unlock`); `{:?}` hides it.
     Unlock { path: PathBuf, password: Password },
     Sizes(PathBuf),
+    /// Whether the file can be written anew (engine 1.5).
+    Writable(PathBuf),
+    /// The file, of `pages` pages, written anew as `plan` says (engine 1.5).
+    Rebuild { path: PathBuf, pages: u32, plan: Vec<Run> },
     Chars { path: PathBuf, page: u32 },
     /// From character `from.1` of page `from.0` up to character `to.1` of page `to.0`.
     Text { path: PathBuf, from: (u32, u32), to: (u32, u32) },
@@ -189,6 +218,8 @@ pub enum Code {
     Pdfium,
     /// A path the engine was not given, or no longer has (protocol 2): EyeCanSee gives it again.
     Absent,
+    /// The file could not be written anew (engine 1.5): only hayro opens it, or PDFium refused.
+    Write,
 }
 
 impl Code {
@@ -204,6 +235,7 @@ impl Code {
             Code::Request => "request",
             Code::Pdfium => "pdfium",
             Code::Absent => "absent",
+            Code::Write => "write",
         }
     }
 }
@@ -223,6 +255,11 @@ pub enum Answer {
     Layers(crate::layers::Layers),
     /// Whether the owner allows printing and copying (engine 1.4).
     Permissions { print: bool, copy: bool },
+    /// Whether PDFium opens the file, whether its owner lets its pages be changed, its digital
+    /// signatures and its pages (engine 1.5).
+    Writable { pdfium: bool, change: bool, signatures: u32, pages: u32 },
+    /// A new PDF, its pages, and whether it still has the fields of pages left out (engine 1.5).
+    Pdf { pages: u32, bytes: Vec<u8>, stuck: bool },
     /// The version of the protocol spoken from now on, and whether PDFium is loaded.
     Protocol(u32, bool),
     /// A file given (protocol 2), of so many bytes.
@@ -316,6 +353,15 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
             let query = String::from_utf8(raw).map_err(|_| "query not in UTF-8".to_string())?;
             Ok(Request::Find { first, count, options, query, path: path_from(rest)? })
         }
+        ["writable"] => Ok(Request::Writable(path_from(raw)?)),
+        ["rebuild", pages, plen] => {
+            let (pages, plen) = (num(pages)?, num(plen)? as usize);
+            if plen > raw.len() {
+                return Err(format!("bad plan length {plen}"));
+            }
+            let rest = raw.split_off(plen);
+            Ok(Request::Rebuild { pages, plan: crate::rewrite::plan(&raw)?, path: path_from(rest)? })
+        }
         ["protocol", n] if raw.is_empty() => Ok(Request::Protocol(num(n)?)),
         ["file", len] => match len.parse::<u64>() {
             Ok(len) if len <= MAX_FILE => Ok(Request::File { len, path: path_from(raw)? }),
@@ -365,6 +411,11 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         Answer::Found { pages, total } => out.write_all(found_text(pages, *total).as_bytes())?,
         Answer::Layers(l) => out.write_all(layers_text(l).as_bytes())?,
         Answer::Permissions { print, copy } => writeln!(out, "permissions {} {}", u8::from(*print), u8::from(*copy))?,
+        Answer::Writable { pdfium, change, signatures, pages } => writeln!(out, "writable {} {} {signatures} {pages}", u8::from(*pdfium), u8::from(*change))?,
+        Answer::Pdf { pages, bytes, stuck } => {
+            writeln!(out, "pdf {pages} {} {}", bytes.len(), u8::from(*stuck))?;
+            out.write_all(bytes)?;
+        }
         Answer::Protocol(n, pdfium) => writeln!(out, "protocol {n} {}", u8::from(*pdfium))?,
         Answer::Given(n) => writeln!(out, "given {n}")?,
         Answer::Error(code, detail) => writeln!(out, "error {} {}", code.word(), one_line(detail))?,

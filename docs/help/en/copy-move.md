@@ -87,6 +87,7 @@ Closing EyeCanSee (the window's ✕) during a copy or a move asks first (**Close
 - A file that replaced another (**Replace**) is undone too, and the file it replaced comes back from the trash to its place. If the file that replaced it is left as it is, or the file replaced is no longer in the trash, it stays where it is, and the message names it.
 - Moving back from another disk copies the files again: after a moment a box at the bottom right shows how far it is, and **Cancel** stops it. What was not put back yet can still be undone with **Ctrl + Z**. If you close EyeCanSee (the window's ✕) while it puts things back, it asks first. **Keep undoing** (highlighted, also **Esc**) lets it go on. **Close EyeCanSee** stops it as **Cancel** does, and EyeCanSee closes as soon as it has stopped: what has not been put back yet stays where it is and can no longer be undone. If a disk stops answering and the undo does not stop within 40 seconds, EyeCanSee closes all the same: the item it was copying back stays, hidden, next to its place, as ".name.eyecansee-back" (never under its own name, where it would look whole), and the diagnostic log, if it is on (see [Options](options.md)), names it.
 - In the viewer, **Ctrl + Z** undoes the turns and flips not saved (see [Rotating and flipping](rotate.md)).
+- After a **Save** of the pages of a PDF (see [PDF documents](pdf.md)), **Ctrl + Z** in the grid, or **Edit > Undo save**, undoes that: the original comes back from the trash, and the version saved goes there.
 
 ## Things to know
 

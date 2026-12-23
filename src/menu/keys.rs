@@ -289,7 +289,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
     (
         "menu-edit",
         &[
-            &["menu-undo", "menu-undo-move", "menu-undo-copy"],
+            &["menu-undo", "menu-undo-move", "menu-undo-copy", "menu-undo-save"],
             &["menu-cut"],
             // In the viewer Copy image (Copy frame on a video), then Copy file (#430).
             &["menu-copy", "menu-copy-image", "menu-copy-frame"],
@@ -303,7 +303,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
     ),
     (
         "menu-image",
-        &[&["tf-flip-h"], &["tf-flip-v"], &["tf-rotate-cw"], &["tf-rotate-ccw"], &["tf-rotate-180"], &["menu-edit-image"], &["menu-rotate-crop"]],
+        &[&["tf-flip-h"], &["tf-flip-v"], &["tf-rotate-cw"], &["tf-rotate-ccw"], &["tf-rotate-180"], &["menu-edit-image", "menu-edit-pages"], &["menu-rotate-crop"]],
     ),
     (
         "menu-view",

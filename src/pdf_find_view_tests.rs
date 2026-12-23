@@ -34,6 +34,39 @@ fn open_pdf(name: &str) -> (Harness, String, std::path::PathBuf) {
     (h, b, dir.join("b.pdf"))
 }
 
+/// A PDF opened from the results of Find duplicates: the viewer is over them and has its keys, the
+/// box Ctrl+F's. Back on the results the box is closed, and Ctrl+F opens none under them.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_f_over_the_duplicates() {
+    if own_folder_with("pdf_find_view::tests::ctrl_f_over_the_duplicates", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, ..) = open_pdf("pdf-find-duplicates");
+    h.app.open_duplicates(None);
+    h.app.duplicates.as_mut().unwrap().ended_without(&[], &[]);
+    h.frame(Vec::new());
+    assert!(!h.app.dup_page_shown() && h.app.viewing == Some(1));
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(h.app.pdf_find_open() && focused(&h), "Ctrl+F: the box");
+    h.blur();
+    assert!(h.app.pdf_find_has_keys(&h.ctx));
+    h.key(Key::Escape);
+    assert!(!h.app.pdf_find_open() && h.app.viewing == Some(1), "the first Esc is the box's");
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.app.close_viewer();
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    assert!(h.app.dup_page_shown() && !h.app.pdf.find.open, "the box stayed under the results");
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(!h.app.pdf.find.open && h.app.dup_page_shown(), "Ctrl+F under the results");
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(h.app.duplicates.is_none(), "Esc: the results closed");
+}
+
 /// #425, choices 5, 6, 7 and 8 of 7/12: Ctrl+F opens the box with the keyboard in it; what is typed
 /// there is the box's, not the viewer's keys; «CAFE» finds «café» on each page, the count grows to
 /// 5, the first result is on the page shown and painted apart; Enter and Shift+Enter go to the next

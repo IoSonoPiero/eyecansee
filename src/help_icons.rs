@@ -43,7 +43,7 @@ const LUCIDE: &[(&str, &str)] = lucide_table![
     "log-out", "mail", "map-pin", "maximize", "message-circle", "message-square", "minimize", "moon",
     "mouse-pointer-2", "move-up-right", "palette", "party-popper", "pause", "pencil", "phone",
     "pipette", "plane", "play", "presentation", "puzzle", "redo-2", "refresh-cw",
-    "rocket", "rotate-ccw-square", "rotate-cw-square", "save", "scaling", "scan-search",
+    "rocket", "rotate-ccw-clock", "rotate-ccw-square", "rotate-cw-square", "save", "scaling", "scan-search",
     "scissors", "search", "server", "settings", "shield-check", "skip-back", "skip-forward", "slash",
     "sparkles", "spotlight", "square-dashed", "square-pen", "square-split-horizontal", "square-split-vertical",
     "square", "stamp", "star", "sun", "target", "text-cursor-input",

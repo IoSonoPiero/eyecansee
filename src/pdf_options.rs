@@ -1,5 +1,6 @@
 //! Options > PDF (feature `pdf`): the PDFs opened with EyeCanSee (Linux), the wheel on a PDF, whether the rules a PDF's owner writes in
-//! it are kept (printing, PST; copying its text, choice 10: `pdf_select::Selection::copy_anyway`).
+//! it are kept (printing, PST; copying its text, choice 10: `pdf_select::Selection::copy_anyway`; changing its
+//! pages, `pdf_pages`).
 //! How its pages are scaled on paper is chosen in the print window (PS4, `print::window`).
 
 use eframe::egui;
@@ -24,6 +25,11 @@ pub(crate) fn tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) -> Option<bo
     ui.add_space(6.0);
     ui.checkbox(&mut s.pdf_print_rule, t("opt-pdf-print-rule"));
     ui.checkbox(&mut s.pdf_copy_rule, t("opt-pdf-copy-rule"));
-    ui.weak(t("opt-pdf-rules-about"));
+    if crate::pdf_pages::on() {
+        ui.checkbox(&mut s.pdf_change_rule, t("opt-pdf-change-rule"));
+        ui.weak(t("opt-pdf-rules-about-change"));
+    } else {
+        ui.weak(t("opt-pdf-rules-about"));
+    }
     chosen
 }

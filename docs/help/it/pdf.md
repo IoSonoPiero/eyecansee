@@ -53,6 +53,62 @@ Un PDF con livelli (mappe, disegni tecnici) ha nella barra di stato il pulsante 
 
 Un PDF che chiede una password per aprirsi ha nella griglia un lucchetto al posto della miniatura. Quando lo apri, EyeCanSee chiede la password, e la ricorda solo finché non chiudi EyeCanSee. Il lucchetto resta nella griglia anche dopo la password, così la prima pagina non viene mai salvata tra le miniature.
 
+## Modificare le pagine
+
+**Ctrl + E**, o **Modifica pagine…** nel menu **Immagine** e nel menu del tasto destro, mostra tutte le pagine di un PDF in piccolo, per ruotarle, spostarle e toglierle, o per copiarne alcune in un file nuovo. Il PDF cambia solo quando salvi.
+
+Un clic su una pagina la spunta, un altro clic toglie la spunta; **Maiusc** + clic spunta tutte le pagine fino a quella. Se vieni dal visore, la pagina dove eri è già spuntata. I pulsanti in alto lavorano sulle pagine spuntate:
+
+- **Ruota**: un quarto di giro a destra o a sinistra.
+- **Togli**: le pagine spariscono subito, e **Annulla** le riporta. Deve restarne almeno una.
+- **Annulla** e **Ripeti**: ogni modifica, una alla volta.
+- **Ripristina tutto**: tutte le pagine, non solo quelle spuntate, tornano com'erano quando hai aperto questa schermata, comprese quelle tolte. **Annulla** ti riporta alle tue modifiche.
+
+Per spostare le pagine trascinane una: la linea mostra dove va. Se è spuntata, vanno con lei anche le altre spuntate. Una pagina che ha cambiato posto dice sotto quale era nel file.
+
+**Salva** scrive le modifiche sopra il PDF, **Salva come…** le mette in un altro file accanto, col nome e "(modificato)", ed **Estrai pagine…** copia le pagine spuntate in un file nuovo, così come le vedi, col nome dato dai loro numeri nel PDF ("scan (pagine 2-4).pdf"). Un file nuovo non prende mai il posto di uno già presente. **Esc** o **Chiudi** torna indietro; con modifiche non salvate prima chiede, e lo stesso fa la ✕ della finestra.
+
+Cosa succede quando salvi:
+
+- **Salva** chiede prima di scrivere, e dice dove va l'originale: nel cestino, come quando lo elimini (vedi [Eliminare e cestino](delete.md)). Il PDF nuovo viene prima preparato e controllato, e solo allora prende il posto dell'originale: se qualcosa va storto, l'originale resta com'era.
+- Mentre il PDF nuovo si prepara, una finestra lo dice. Con un PDF grande possono servire fino a due minuti, e intanto gli altri PDF aspettano. **Annulla**, **Esc** o la ✕ della finestra lasciano perdere: non è stato scritto niente.
+- Se intanto un altro programma ha cambiato il PDF, non viene salvato niente, e un messaggio lo dice.
+- Nella griglia, **Ctrl + Z** subito dopo un **Salva** riporta l'originale e manda nel cestino la versione salvata. Solo sui dischi di questo computer, e solo se il file non è più stato cambiato.
+- Su un telefono o un server l'originale viene eliminato o va nella sua cartella cestino, come scelto nelle [Opzioni](options.md). Se l'invio non riesce, l'originale là è intatto e il PDF nuovo resta su questo computer: un messaggio dice dove, e permette di riprovare.
+
+**Cosa va via con una pagina lasciata fuori**: i suoi campi dei moduli e ciò che c'era scritto, i suoi commenti e collegamenti, e le descrizioni delle sue immagini per chi non può vederle. Di solito nel file nuovo non ci sono più. Un campo che sta anche su una pagina che tieni resta lì, col suo valore.
+
+**Cosa resta**, anche se non si vede più su nessuna pagina:
+
+- I titoli dei segnalibri, anche quelli delle pagine lasciate fuori: non portano più da nessuna parte.
+- Ciò che appartiene a tutto il documento: allegati, nomi dei livelli, titolo e autore, e gli script, che possono nominare un campo che non c'è più.
+- In un PDF protetto da una password o dal suo autore, in uno fatto male, e in alcuni moduli fatti col sistema XFA di Adobe, ciò che era scritto nei campi. EyeCanSee lo dice prima di salvare.
+- In un PDF protetto, le descrizioni delle immagini e i collegamenti che nominano; in uno fatto male possono restare anche loro. Di questi EyeCanSee non avvisa.
+
+Per dare le pagine a qualcuno senza niente di tutto questo, stampale invece in un PDF nuovo.
+
+| Tasto | Cosa fa |
+|---|---|
+| Frecce, Inizio, Fine, Pag↑, Pag↓ | Passa da una pagina all'altra |
+| Spazio | Mette o toglie la spunta alla pagina |
+| **Maiusc + Spazio** | Mette o toglie la spunta a tutte le pagine fino a questa |
+| **Ctrl + A** | Spunta tutte le pagine |
+| **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota a destra, a sinistra |
+| **Ctrl + ←**, **Ctrl + →** | Sposta le pagine spuntate indietro, avanti |
+| Canc | Toglie le pagine spuntate |
+| **Ctrl + Z** | Annulla |
+| **Ctrl + Y**, **Ctrl + Maiusc + Z** | Ripeti |
+| **Ctrl + S**, **Ctrl + Maiusc + S** | Salva, Salva come |
+| Esc | Chiude |
+
+Alcuni PDF non si possono modificare, e una riga in cima alle pagine dice perché:
+
+- Chi ha fatto il documento non lo permette: EyeCanSee lo rispetta.
+- Si apre solo col motore di scorta.
+- Il motore PDF che hai è vecchio: aggiornalo da **Strumenti > Opzioni… > Componenti aggiuntivi**.
+
+Un PDF con una firma digitale si può salvare solo come file nuovo, perché una modifica rende la firma non valida. Se il PDF ha una password, prima aprilo e scrivi la password.
+
 ## Stampare
 
 **Ctrl + P**, o **File > Stampa…**, stampa il documento. La finestra Stampa si apre sulla pagina che stai guardando, con tutte le pagine scelte: lì puoi sceglierne alcune, e come vanno sulla carta. Vedi [Stampare](print.md).
@@ -60,7 +116,7 @@ Un PDF che chiede una password per aprirsi ha nella griglia un lucchetto al post
 ## Da sapere
 
 - Le pagine si disegnano man mano che ci arrivi; una pagina ancora da disegnare mostra un foglio grigio con una rotellina che gira, e una che non si può disegnare dice perché.
-- I documenti PDF si possono solo guardare e stampare: per ora non si modificano, non si ruotano e non si salvano in un altro formato.
+- Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e per ora un PDF non si salva in un altro formato.
 - I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.
 - EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF.

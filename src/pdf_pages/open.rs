@@ -1,0 +1,126 @@
+//! "Edit pages…": on which PDF, why it is off, and the PDF read for the page, on a thread of its own.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use eframe::egui;
+
+use super::{Page, on};
+use crate::App;
+use crate::pdf_password::locked;
+
+/// A PDF being read for the page.
+pub(super) struct Opening {
+    pub(super) path: String,
+    /// The page shown in the viewer (from 0): chosen when the page opens.
+    pub(super) shown: Option<usize>,
+    pub(super) come: Receiver<Result<Page, String>>,
+}
+
+impl App {
+    /// Whether Ctrl + E and the menus have "Edit pages…" for `files`, in place of "Edit image…":
+    /// PDFs only.
+    pub(crate) fn pdf_pages_offered(&self, files: &[String]) -> bool {
+        on() && !files.is_empty() && files.iter().all(|p| crate::decode::is_pdf(p))
+    }
+
+    /// The files "Edit pages…" weighs, the marked list made once inside `weighing` (audit 1.1).
+    pub(crate) fn pdf_pages_chosen(&self, path: Option<String>) -> std::rc::Rc<Vec<String>> {
+        match path {
+            None => self.files_chosen_now(),
+            path => std::rc::Rc::new(self.files_chosen(path)),
+        }
+    }
+
+    /// Why "Edit pages…" is off for the file chosen (`path`: the one under the pointer).
+    pub(crate) fn pdf_pages_off(&self, path: Option<String>) -> Option<String> {
+        let files = self.pdf_pages_chosen(path);
+        let id = match &files[..] {
+            [path] if self.pdf_pages_offered(&files) => self.pdf_file_off(path),
+            _ => Some("pdfpages-choose-one"),
+        };
+        self.off(id)
+    }
+
+    /// Why the pages of the PDF `path` cannot be opened (a Fluent id).
+    fn pdf_file_off(&self, path: &str) -> Option<&'static str> {
+        let temp = || self.loader.as_ref().and_then(|l| l.no_overwrite(path)) == Some("save-temp-copy");
+        match () {
+            _ if crate::source::in_trash(path) => Some("off-trash-change"),
+            _ if !crate::pdf::engine_there() => Some("pdf-engine-missing"),
+            _ if crate::pdf_engine::known_unsafe() => Some("pdf-engine-unsafe"),
+            // A new file next to a temporary copy of Windows would be lost with it.
+            _ if temp() => Some("pages-off-temp"),
+            _ if self.pdf_password_wanted(path) => Some("pdfpages-password"),
+            _ => None,
+        }
+    }
+
+    /// The PDF `path` was seen to ask a password that has not been given: in the viewer, or by its
+    /// thumbnail in the grid.
+    fn pdf_password_wanted(&self, path: &str) -> bool {
+        if crate::pdf_password::is_given(&(self.base.clone(), path.to_string())) {
+            return false;
+        }
+        let Some(i) = self.files().iter().position(|f| f.path == path) else { return false };
+        let full = self.viewing.and_then(|_| self.full.get(&i)).and_then(|r| r.as_ref().err());
+        let thumb = self.thumbs.get(&i).and_then(|r| r.as_ref().err());
+        [full, thumb].into_iter().flatten().any(|e| locked(e))
+    }
+
+    /// "Edit pages…", from the menus and Ctrl + E.
+    pub(crate) fn open_pdf_pages(&mut self, ctx: &egui::Context, path: Option<String>) {
+        if self.pdf_pages_off(path.clone()).is_some() || self.pdf_pages_shown() {
+            return;
+        }
+        let (Some(path), Some(loader)) = (self.files_chosen(path).pop(), &self.loader) else { return };
+        let open = self.pdf.docs.get(&path).filter(|_| self.viewing.is_some());
+        let (doc, shown) = (open.map(|o| o.doc.clone()), open.map(|o| o.shown));
+        log!("pdf pages: {path:?}, page shown {shown:?}, {}", if doc.is_some() { "the viewer's" } else { "to read" });
+        let (tx, come) = std::sync::mpsc::channel();
+        let (rt, store, base, listed) = (self.rt.handle().clone(), loader.store(), self.base.clone(), self.listed(&path));
+        let (ctx, at) = (ctx.clone(), path.clone());
+        crate::logging::spawn_named("pdf-pages-open", move || {
+            let read = || {
+                let doc = match doc {
+                    Some(doc) => doc,
+                    None => {
+                        let file = crate::loader::pdf_on_disk(&rt, &store, &at, listed.as_ref())?;
+                        crate::pdf_engine::for_viewer(|| {
+                            crate::pdf_password::open(&file, &(base, at.clone()))?;
+                            file.opened().map(|(_, doc)| Arc::new(doc))
+                        })?
+                    }
+                };
+                Ok(crate::pdf_engine::for_viewer(|| Page::read(at, doc)))
+            };
+            let _ = tx.send(read());
+            ctx.request_repaint();
+        });
+        self.pdf_pages.opening = Some(Opening { path, shown, come });
+    }
+
+    /// The PDF read: the page opens on it, or its error is said over where it was asked from.
+    pub(super) fn pdf_pages_come(&mut self) {
+        let Some(opening) = &self.pdf_pages.opening else { return };
+        let read = match opening.come.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("pdf-engine-failed\u{1}".to_string()),
+            Ok(read) => read,
+        };
+        let Some(opening) = self.pdf_pages.opening.take() else { return };
+        match read {
+            Ok(mut page) => {
+                log!("pdf pages: {} pages, {:?}", page.doc.pages, page.can);
+                // Once, not at every frame: it may write in the log.
+                page.can = page.can.map_err(|e| self.i18n.load_error(&e));
+                page.start_at(opening.shown);
+                self.pdf_pages.page = Some(page);
+            }
+            Err(e) => {
+                log!("pdf pages: {:?}: ERROR {e}", opening.path);
+                self.error = Some(if locked(&e) { self.i18n.t("pdfpages-password") } else { self.i18n.load_error(&e) });
+            }
+        }
+    }
+}

@@ -1,0 +1,364 @@
+//! The page of `pdf_pages` drawn: the tools at the top, the pages small in rows, Save, Save as and
+//! Extract at the bottom. It changes nothing but its own `Look`: what is asked goes back to `App` as
+//! `Do`, done once all is drawn. Only the pages in sight are laid out and have their small picture
+//! made (`small_pages`), by a thread of its own; a page turned here is its picture drawn turned.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Stroke, StrokeKind, TextStyle, Vec2, pos2, vec2};
+
+use super::order::{Order, Sheet};
+use super::save::Ask;
+use super::{Do, Page};
+use crate::i18n::I18n;
+use crate::icons::{self, Line};
+use crate::pdf_strip::{BOX, side, thumb_size};
+use crate::small_pages::{KEPT, Pictures, Small};
+use crate::{drag, theme};
+
+/// A page with its number under it, and the room between two.
+const CELL: Vec2 = vec2(BOX[0] + 24.0, BOX[1] + 42.0);
+const GAP: f32 = 8.0;
+const STEP: Vec2 = vec2(CELL.x + GAP, CELL.y + GAP);
+
+/// How the page is looked at; nothing of it goes into the file.
+#[derive(Default)]
+pub(super) struct Look {
+    small: Arc<Small>,
+    /// By page of the file, not by place: moving a page draws nothing again.
+    pub(super) pictures: Pictures,
+    /// The pixels per point `pictures` were made for.
+    ppp: f32,
+    /// The place of the page with the keyboard.
+    pub(super) cursor: usize,
+    /// The next frame shows that page and gives it the keyboard.
+    pub(super) follow: bool,
+    /// The page being dragged, by its place.
+    pub(super) held: Option<usize>,
+    /// Pages in a row, and rows in sight, as last drawn.
+    pub(super) cols: usize,
+    pub(super) rows: usize,
+}
+
+impl Look {
+    /// The keyboard on the page at `at`, in sight.
+    pub(super) fn go(&mut self, at: usize) {
+        (self.cursor, self.follow) = (at, true);
+    }
+
+    /// The arrows are the pages': the keyboard is on one of them, or nowhere.
+    pub(super) fn has_keys(&self, ctx: &egui::Context, order: &Order) -> bool {
+        let page = order.sheets().get(self.cursor).map(|s| cell_id(s.from));
+        ctx.memory(|m| m.focused()).is_none_or(|id| Some(id) == page)
+    }
+}
+
+/// Why the buttons are off, in words.
+#[derive(Default)]
+pub(super) struct Offs {
+    /// Nothing can be changed in this PDF.
+    pub(super) barred: Option<String>,
+    /// Save, Save as, Extract.
+    pub(super) save: [Option<String>; 3],
+    /// The new file is being written.
+    pub(super) busy: bool,
+}
+
+pub(super) struct Drawn {
+    pub(super) asked: Vec<Do>,
+    /// The Keys button, and the top of its bar.
+    pub(super) keys: egui::Response,
+    pub(super) bar_top: f32,
+}
+
+/// The page `from` of the file (from 0), wherever it is moved to.
+pub(super) fn cell_id(from: u32) -> Id {
+    Id::unique(("pdf-pages-cell", from))
+}
+
+pub(super) fn page(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs) -> Drawn {
+    // Before the pages are drawn: they show those that came in this frame.
+    page.look.small.come(ui.ctx(), &mut page.look.pictures);
+    let mut asked = Vec::new();
+    egui::Panel::top("pdf-pages-head").show(ui, |ui| head(ui, page, i18n, offs, &mut asked));
+    let foot = egui::Panel::bottom("pdf-pages-foot").show(ui, |ui| foot(ui, page, i18n, offs, &mut asked));
+    let frame = egui::Frame::central_panel(ui.style()).fill(theme::canvas(ui.visuals()));
+    egui::CentralPanel::default().frame(frame).show(ui, |ui| pages(ui, page, i18n, offs, &mut asked));
+    Drawn { asked, keys: foot.inner, bar_top: foot.response.rect.top() }
+}
+
+/// The title, why the tools are off or what a change does, the tools.
+fn head(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) {
+    let name = crate::source::name(&page.path).to_string();
+    let title = i18n.t_plain("pdfpages-title", &[("name", &name)]);
+    ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(title).heading()).truncate()));
+    let signed = page.signed().then(|| i18n.t("pdfpages-signed"));
+    if let Some(said) = offs.barred.clone().or(signed) {
+        ui.add_space(2.0);
+        theme::warning_frame(ui.visuals()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.colored_label(theme::warning_text(ui.visuals()), said);
+        });
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let tools = [
+            (Line::Undo, "edit-undo", Some("key-undo"), Do::Undo),
+            (Line::Redo, "edit-redo", Some("key-redo"), Do::Redo),
+            (Line::Restore, "menu-restore-all", None, Do::Restore),
+            (Line::RotateCcw, "tf-rotate-ccw", Some("key-rotate-ccw"), Do::Turn(3)),
+            (Line::RotateCw, "tf-rotate-cw", Some("key-rotate-cw"), Do::Turn(1)),
+            (Line::Delete, "pdfpages-remove", Some("key-delete"), Do::Remove),
+        ];
+        for (icon, name, key, what) in tools {
+            if matches!(what, Do::Turn(3) | Do::Remove) {
+                ui.separator();
+            }
+            let off = offs.barred.clone().or_else(|| page.off(&what).map(|id| i18n.t(id)));
+            let name = i18n.t(name);
+            let r = ui.add_enabled(off.is_none() && !offs.busy, icons::button(ui, icon));
+            // Its name for a screen reader too, as egui takes it from the hint.
+            let r = r.on_hover_text(key.map_or_else(|| name.clone(), |key| format!("{name} ({})", i18n.t(key))));
+            let r = if let Some(why) = off { r.on_disabled_hover_text(format!("{name}: {why}")) } else { r };
+            if r.clicked() {
+                asked.push(what);
+            }
+        }
+        ui.separator();
+        for (id, on) in [("pages-all", true), ("pages-none", false)] {
+            if ui.button(i18n.t(id)).clicked() {
+                asked.push(Do::All(on));
+            }
+        }
+        let (n, total) = (page.choice.pages(true).len().to_string(), page.order.sheets().len().to_string());
+        ui.add(egui::Label::new(i18n.t_args("pages-chosen", &[("n", &n), ("total", &total)])).truncate());
+    });
+    ui.add_space(4.0);
+}
+
+/// Why the last key did nothing, and the buttons; gives back the Keys button.
+fn foot(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) -> egui::Response {
+    ui.add_space(4.0);
+    let row = |ui: &mut egui::Ui| {
+        let keys = ui.button(i18n.t("keys-button"));
+        if ui.button(i18n.t("notice-close")).on_hover_text(i18n.t("key-esc")).clicked() {
+            asked.push(Do::Close);
+        }
+        let buttons = [(2, "menu-pages-extract", None, Ask::Extract), (1, "menu-save-copy", Some("key-save-copy"), Ask::SaveAs), (0, "menu-save", Some("key-save"), Ask::Save)];
+        for (n, id, key, ask) in buttons {
+            let button = if n == 0 { theme::main_button(ui, i18n.t(id)) } else { egui::Button::new(i18n.t(id)) };
+            let off = offs.save[n].as_ref();
+            let mut r = ui.add_enabled(off.is_none() && !offs.busy, button);
+            if let Some(key) = key {
+                r = r.on_hover_text(i18n.t(key));
+            }
+            if let Some(why) = off.filter(|why| !why.is_empty()) {
+                r = r.on_disabled_hover_text(why);
+            }
+            if r.clicked() {
+                asked.push(Do::Ask(ask));
+            }
+        }
+        if let Some(note) = page.note {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(i18n.t(note)).truncate());
+            });
+        }
+        keys
+    };
+    let keys = ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), row).inner).inner;
+    ui.add_space(2.0);
+    keys
+}
+
+/// The pages in rows, as many in one as fit: those in sight only.
+fn pages(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) {
+    let height = ui.available_height();
+    let len = page.order.sheets().len();
+    let area = egui::ScrollArea::vertical().id_salt("pdf-pages-list").auto_shrink(false);
+    let on = theme::solid_bars(ui, area, |ui| {
+        let cols = (((ui.available_width() + GAP) / STEP.x) as usize).max(1);
+        let (total, seen) = (len.div_ceil(cols), (height / STEP.y) as usize);
+        (page.look.cols, page.look.rows) = (cols, seen.max(1));
+        let room = ui.available_width();
+        let (all, _) = ui.allocate_exact_size(vec2(room, total as f32 * STEP.y), Sense::hover());
+        let spare = (room + GAP - cols as f32 * STEP.x).max(0.0);
+        let grid = Rows { origin: all.min + vec2((spare / 2.0).floor(), 0.0), cols, len };
+        let clip = ui.clip_rect();
+        let first = ((clip.top() - all.top()) / STEP.y).max(0.0) as usize;
+        let last = (((clip.bottom() - all.top()) / STEP.y).ceil().max(0.0) as usize).min(total);
+        let on = (first * cols).min(len)..(last * cols).min(len);
+        // The page with the keyboard also out of sight: egui takes the focus from what is not there.
+        let cursor = Some(page.look.cursor).filter(|c| !on.contains(c) && *c < len);
+        for at in on.clone().chain(cursor) {
+            cell(ui, page, i18n, offs, at, grid.cell(at), asked);
+        }
+        dragged(ui, page, i18n, &grid, asked);
+        on
+    });
+    want(ui, page, on);
+}
+
+/// Where the pages are.
+struct Rows {
+    origin: Pos2,
+    cols: usize,
+    len: usize,
+}
+
+impl Rows {
+    fn cell(&self, at: usize) -> Rect {
+        let (row, col) = (at / self.cols, at % self.cols);
+        Rect::from_min_size(self.origin + vec2(col as f32 * STEP.x, row as f32 * STEP.y), CELL)
+    }
+
+    /// The place a page let go at `at` goes before, and the line that shows it.
+    fn gap(&self, at: Pos2) -> (usize, [Pos2; 2]) {
+        let to = (at - self.origin) / STEP;
+        let row = (to.y.max(0.0) as usize).min((self.len - 1) / self.cols);
+        let col = (to.x.round().max(0.0) as usize).min(self.cols).min(self.len - row * self.cols);
+        let top = self.origin + vec2(col as f32 * STEP.x - GAP / 2.0, row as f32 * STEP.y);
+        (row * self.cols + col, [top, top + vec2(0.0, CELL.y)])
+    }
+}
+
+/// The page at the place `at`, in `rect`: a click ticks it, a drag moves it.
+fn cell(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs, at: usize, rect: Rect, asked: &mut Vec<Do>) {
+    let sheet = page.order.sheets()[at];
+    let (id, on, cursor) = (cell_id(sheet.from), page.choice.has(at), at == page.look.cursor);
+    // One stop of Tab for all the pages, on the one with the keyboard: the arrows go to the others.
+    let sense = Sense::CLICK | Sense::DRAG | if cursor { Sense::FOCUSABLE } else { Sense::empty() };
+    let r = ui.interact(rect, id, sense);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name(i18n, at, sheet)));
+    if cursor {
+        let arrows = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
+        if std::mem::take(&mut page.look.follow) {
+            r.request_focus();
+            ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+        }
+    }
+    if r.clicked() {
+        asked.push(Do::Tick { at, shift: ui.input(|i| i.modifiers.shift) });
+    }
+    if r.drag_started_by(egui::PointerButton::Primary) && offs.barred.is_none() && !offs.busy {
+        page.look.held = Some(at);
+    }
+    if ui.is_rect_visible(rect) {
+        paint(ui, page, i18n, at, rect, &r);
+    }
+}
+
+/// What a screen reader says of the page: its number, where it was, how it is turned.
+fn name(i18n: &I18n, at: usize, sheet: Sheet) -> String {
+    let mut said = vec![i18n.t_args("pages-page", &[("n", &(at + 1).to_string())])];
+    if sheet.from as usize != at {
+        said.push(i18n.t_args("pdfpages-was", &[("n", &(sheet.from + 1).to_string())]));
+    }
+    if sheet.turn != 0 {
+        said.push(i18n.t_args("pdfpages-turned", &[("degrees", &(u32::from(sheet.turn) * 90).to_string())]));
+    }
+    said.join(", ")
+}
+
+fn paint(ui: &egui::Ui, page: &Page, i18n: &I18n, at: usize, rect: Rect, r: &egui::Response) {
+    let (painter, v) = (ui.painter(), ui.visuals());
+    let (sheet, on) = (page.order.sheets()[at], page.choice.has(at));
+    let (tile, edge) = theme::tile(v);
+    let line = if on { Stroke::new(2.0, theme::accent(v)) } else { Stroke::new(1.0, if r.hovered() { theme::accent(v) } else { edge }) };
+    painter.rect(rect, 4.0, if on { theme::tile_selected(v) } else { tile }, line, StrokeKind::Inside);
+    if r.has_focus() {
+        painter.rect_stroke(rect.expand(2.0), 5.0, Stroke::new(2.0, v.strong_text_color()), StrokeKind::Inside);
+    }
+    let room = Rect::from_center_size(pos2(rect.center().x, rect.top() + 8.0 + BOX[1] / 2.0), BOX.into());
+    let [w, h] = page.doc.sizes.get(sheet.from as usize).copied().unwrap_or(BOX);
+    let turned = sheet.turn % 2 == 1;
+    let sheet_rect = Rect::from_center_size(room.center(), thumb_size(if turned { [h, w] } else { [w, h] }).into());
+    let ink = v.weak_text_color();
+    match page.look.pictures.get(&(sheet.from as usize)) {
+        Some(Ok(tex)) => _ = painter.add(turned_picture(tex.id(), sheet_rect, sheet.turn)),
+        Some(Err(())) => _ = painter.text(room.center(), Align2::CENTER_CENTER, i18n.t("pages-unreadable"), TextStyle::Small.resolve(ui.style()), ink),
+        None => {
+            painter.rect_filled(sheet_rect, 0.0, v.faint_bg_color);
+            egui::Spinner::new().paint_at(ui, Rect::from_center_size(room.center(), Vec2::splat(20.0)));
+        }
+    }
+    painter.rect_stroke(sheet_rect, 0.0, Stroke::new(1.0, edge), StrokeKind::Outside);
+    let n = (at + 1).to_string();
+    let number = if sheet.from as usize == at { n } else { i18n.t_args("pdfpages-number-was", &[("n", &n), ("was", &(sheet.from + 1).to_string())]) };
+    painter.text(pos2(rect.center().x, rect.bottom() - 6.0), Align2::CENTER_BOTTOM, number, TextStyle::Body.resolve(ui.style()), v.text_color());
+    tick(ui, rect.min + vec2(6.0, 6.0), on);
+}
+
+/// The box with the tick, as large as a check box, over the picture's corner.
+fn tick(ui: &egui::Ui, at: Pos2, on: bool) {
+    let (painter, v) = (ui.painter(), ui.visuals());
+    let square = Rect::from_min_size(at, Vec2::splat(18.0));
+    let fill = if on { theme::solid(v) } else { v.extreme_bg_color };
+    painter.rect(square, 3.0, fill, Stroke::new(1.0, if on { fill } else { v.weak_text_color() }), StrokeKind::Inside);
+    if on {
+        let p = |x: f32, y: f32| square.min + vec2(x, y);
+        painter.line(vec![p(4.5, 9.5), p(7.5, 12.5), p(13.5, 5.5)], Stroke::new(2.0, egui::Color32::WHITE));
+    }
+}
+
+/// The picture `tex` in `rect`, turned by `turn` quarters clockwise.
+fn turned_picture(tex: egui::TextureId, rect: Rect, turn: u8) -> egui::Mesh {
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    let uv = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
+    let mut mesh = egui::Mesh::with_texture(tex);
+    for (n, pos) in corners.into_iter().enumerate() {
+        // Clockwise: at the top left what was at the bottom left.
+        let uv = uv[(n + 4 - usize::from(turn % 4)) % 4];
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: egui::Color32::WHITE });
+    }
+    mesh.indices = vec![0, 1, 2, 0, 2, 3];
+    mesh
+}
+
+/// A page being dragged: a line where it would go, how many pages go; let go there, or not (Esc,
+/// or outside the pages).
+fn dragged(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, grid: &Rows, asked: &mut Vec<Do>) {
+    let Some(held) = page.look.held else { return };
+    let (at, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+    let over = at.filter(|at| ui.clip_rect().contains(*at));
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) || !down {
+        page.look.held = None;
+        if let Some(at) = over.filter(|_| !down) {
+            asked.push(Do::Drop { held, before: grid.gap(at).0 });
+        }
+        return;
+    }
+    let Some(at) = at else { return };
+    drag::edge_scroll(ui, at);
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    if over.is_none() {
+        return;
+    }
+    let (v, painter) = (ui.visuals(), ui.painter());
+    painter.line_segment(grid.gap(at).1, Stroke::new(4.0, theme::accent(v)));
+    let n = if page.choice.has(held) { page.choice.pages(true).len() } else { 1 };
+    let text = i18n.t_args("pdfpages-moving", &[("n", &n.to_string())]);
+    let text = painter.layout_no_wrap(text, TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE);
+    let label = Rect::from_min_size(at + vec2(14.0, 14.0), text.size() + vec2(12.0, 6.0));
+    painter.rect_filled(label, 4.0, theme::solid(v));
+    painter.galley(label.min + vec2(6.0, 3.0), text, egui::Color32::WHITE);
+}
+
+/// The small pictures of the pages at the places `on`, in sight.
+fn want(ui: &egui::Ui, page: &mut Page, on: std::ops::Range<usize>) {
+    let ctx = ui.ctx();
+    let ppp = ctx.pixels_per_point();
+    let look = &mut page.look;
+    // The window on another screen: made again, as sharp as it shows them.
+    if std::mem::replace(&mut look.ppp, ppp) != ppp {
+        look.pictures.clear();
+    }
+    let sheets = page.order.sheets();
+    let from = |s: &Sheet| s.from as usize;
+    let near: HashSet<usize> = sheets[on.start.saturating_sub(KEPT)..(on.end + KEPT).min(sheets.len())].iter().map(from).collect();
+    let (doc, side) = (page.doc.clone(), side(BOX, ppp));
+    let draw = move |n: usize| crate::pdf_engine::for_viewer(|| doc.file.page(n as u32, side)).map(crate::pdf::picture);
+    look.small.want(ctx, &mut look.pictures, sheets[on].iter().map(from), |n| near.contains(&n), draw);
+}

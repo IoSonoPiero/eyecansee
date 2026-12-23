@@ -772,6 +772,8 @@ opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
 opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
 opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
 opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
+opt-pdf-change-rule = Rispetta il divieto di modifica, quando il PDF lo chiede
+opt-pdf-rules-about-change = Alcuni PDF chiedono di non essere stampati, di non essere modificati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
 opt-pdf-rules-about = Alcuni PDF chiedono di non essere stampati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
 # The scaling of a picture on its sheet, in the print window (`print::window`).
 opt-pdf-print-scaling-none = Nessuna
@@ -2224,6 +2226,82 @@ pages-off-kind = Solo per un TIFF con più pagine.
 pages-off-one = Questo file ha una pagina sola.
 pages-off-temp = Questa è una copia temporanea fatta da Windows: prima copia il file in una cartella del computer.
 pages-off-here = Qui un file non si può sostituire senza rischi. Usa Estrai pagine… e spunta le pagine da tenere.
+## Pagine di un PDF: la schermata con tutte (src/pdf_pages.rs)
+menu-edit-pages = Modifica pagine…
+pdfpages-title = Pagine di { $name }
+pdfpages-remove = Togli le pagine spuntate
+pdfpages-was = era la pagina { $n }
+pdfpages-turned = ruotata di { $degrees }° in senso orario
+pdfpages-number-was = { $n } (era { $was })
+pdfpages-moving = { $n ->
+    [one] Sposta { $n } pagina
+   *[other] Sposta { $n } pagine
+}
+pdfpages-signed = Questo PDF ha una firma digitale, che una modifica renderebbe non valida. Con Salva come… ed Estrai pagine… le modifiche vanno in un file nuovo.
+pdfpages-denied = Chi ha fatto questo documento non permette di modificarlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+pdfpages-backup-engine = Questo PDF si apre solo col motore di scorta: le sue pagine si possono guardare e stampare, non modificare.
+pdfpages-old-engine = Il motore PDF che hai non sa modificare le pagine: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
+pdfpages-choose-one = Seleziona un solo PDF.
+pdfpages-password = Questo PDF ha una password: prima aprilo e scrivi la password.
+hint-pages-choose = Frecce, Inizio, Fine, Pag↑, Pag↓: spostarsi | Spazio: mette o toglie la spunta | Maiusc + Spazio: mette o toglie la spunta fino a questa | Ctrl + A: le spunta tutte
+hint-pages-edit = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + ←, Ctrl + →: sposta le pagine spuntate indietro, avanti | Canc: le toglie | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripete
+hint-pages-file = Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della schermata | F1: guida | Esc: chiude
+keys-edit-pages = modifica pagine
+# F1 lì apre la guida alla sezione con questo titolo: com'è scritto in docs/help/it/pdf.md.
+pdfpages-help-section = Modificare le pagine
+
+## Pagine di un PDF: Salva, Salva come, Estrai (src/pdf_pages/save.rs)
+# Mentre il motore PDF fa il file nuovo; sotto, dopo qualche secondo.
+pdfpages-making = Preparo il PDF nuovo…
+pdfpages-making-about = Con un PDF grande possono servire fino a due minuti, e intanto gli altri PDF aspettano. **{ $name }** non è stato toccato.
+# Nella domanda di Salva, poi pages-remove-left: { $n } pagine tolte.
+pdfpages-save-removed = { $n ->
+    [one] Viene tolta **1 pagina**.
+   *[other] Vengono tolte **{ $n } pagine**.
+}
+# Nella domanda di Salva, Salva come ed Estrai, quando il PDF ha un modulo e qualche pagina resta fuori.
+pdfpages-form = Questo PDF contiene un modulo che EyeCanSee non riesce a ripulire. Ciò che è scritto nei campi delle pagine lasciate fuori **resta dentro il file nuovo**, anche se non si vede più.
+# Nel nome del file nuovo di Salva come: "scan (modificato).pdf".
+pdfpages-copy-word = modificato
+# Nella barra di stato.
+pdfpages-saved = { $name } salvato.
+pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z lo annulla.
+# Perché Salva e Salva come sono spenti.
+pdfpages-nothing = Non è cambiato niente.
+pdfpages-too-many = Troppe modifiche in una volta sola per il motore PDF. Annulla le ultime finché Salva non funziona, salva, poi fai le altre.
+# Al posto di kept-title, kept-failed-phone e kept-failed-server, per un PDF.
+pdfpages-kept-title = PDF non salvato
+pdfpages-kept-phone = **{ $name }** non è stato salvato sul telefono.
+
+    { $error }
+
+    L'originale sul telefono è intatto.
+
+    Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul telefono:
+
+    { $folder }
+pdfpages-kept-server = **{ $name }** non è stato salvato sul server.
+
+    { $error }
+
+    L'originale sul server è intatto.
+
+    Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul server:
+
+    { $folder }
+# Annulla di un salvataggio (src/file_undo/saved.rs).
+menu-undo-save = Annulla il salvataggio
+undo-saving-title = Annullo il salvataggio
+off-undo-save-remote = Non si può annullare: l'ultimo salvataggio era su un telefono o un server.
+off-undo-save-gone = Non si può annullare: l'originale dell'ultimo salvataggio è stato eliminato definitivamente.
+undo-save-done = **{ $name }** è tornato com'era prima del salvataggio. La versione salvata è nel cestino.
+undo-save-changed = **{ $name }** è rimasto com'è: è stato cambiato, rinominato o tolto dopo il salvataggio.
+undo-save-gone = **{ $name }** è rimasto com'è: l'originale non è più nel cestino.
+undo-save-failed = Il salvataggio di **{ $name }** non è stato annullato: il file è come l'hai salvato.
+
+## Pagine di un PDF: errori del motore (src/pdf_engine/write.rs)
+pdf-error-write = Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.
+
 ## Pagine di un TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = Il file non è un TIFF.
 tiff-error-cut = Il file è incompleto o danneggiato: non si riescono a leggere tutte le pagine.
@@ -2992,7 +3070,6 @@ off-save-drawing = Un disegno CAD non si salva sopra il suo file. Usa Salva come
 off-save-played = Niente da salvare: prima ruota il video; i file audio non si modificano nel visore.
 off-save-as-played = Salva come… è per le immagini e per i fotogrammi dei video: i file audio si convertono con Converti… nella griglia.
 off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto nel visore.
-off-undo-nothing = Nessuno spostamento o copia di file da annullare.
 off-undo-remote = Non si può annullare: l'ultima copia o l'ultimo spostamento riguardava un telefono o un server.
 off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
 off-clip-empty = Niente da togliere: prima Copia o Taglia.
@@ -3235,6 +3312,7 @@ letter-menu-quit = E
 letter-menu-undo = A
 letter-menu-undo-move = A
 letter-menu-undo-copy = A
+letter-menu-undo-save = A
 letter-menu-cut = T
 letter-menu-copy = C
 letter-menu-copy-image = C
@@ -3250,6 +3328,7 @@ letter-tf-rotate-cw = R
 letter-tf-rotate-ccw = A
 letter-tf-rotate-180 = U
 letter-menu-edit-image = M
+letter-menu-edit-pages = M
 letter-menu-rotate-crop = T
 letter-menu-open-selected = A
 letter-menu-back-to-grid = G

@@ -1,6 +1,6 @@
 # Scorciatoie da tastiera
 
-Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo. In cima, sotto **Adesso**, ci sono i tasti di ciò che è aperto in quel momento, finché è aperto: una finestra sopra la pagina o il riquadro di un lavoro in corso, la barra degli indirizzi mentre ci scrivi, la casella di ricerca di un PDF o il suo testo selezionato, una stampa in preparazione, la Misura quando è accesa e, nell'editor, lo strumento in uso; gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**. Questa pagina li ha tutti.
+Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor, in Trova duplicati e in Modifica pagine di un PDF il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo. In cima, sotto **Adesso**, ci sono i tasti di ciò che è aperto in quel momento, finché è aperto: una finestra sopra la pagina o il riquadro di un lavoro in corso, la barra degli indirizzi mentre ci scrivi, la casella di ricerca di un PDF o il suo testo selezionato, una stampa in preparazione, la Misura quando è accesa e, nell'editor, lo strumento in uso; gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**. Questa pagina li ha tutti.
 
 ## Ovunque
 
@@ -34,7 +34,7 @@ Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altr
 | F11 | Schermo intero e ritorno; nel visore si vede solo l'immagine, senza menu né barre |
 | Esc (mentre si prepara una stampa, su Linux) | Annulla la stampa; alla stampante non arriva niente (vedi [Stampare](print.md)) |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota la foto di 90° in senso orario, antiorario: nel visore la vedi prima di salvarla, nella griglia le foto selezionate vengono salvate dopo la conferma (vedi [Ruotare e riflettere](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file |
+| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF |
 | **Ctrl + Maiusc + D** | Segnalibri: si apre l'elenco; ↓ ci entra, Invio apre il segnalibro scelto (vedi [Segnalibri](bookmarks.md)) |
 | Tab (nella barra degli indirizzi, con il nome di una cartella in grigio) | Scrive la cartella proposta, con il separatore dopo; subito è proposta la prima cartella al suo interno, così un altro **Tab** scende di un'altra cartella (vedi [Barra degli indirizzi e Apri indirizzo](address.md)) |
 | Esc (nella barra degli indirizzi, con il nome di una cartella in grigio) | Toglie la proposta; ciò che hai scritto resta. Un secondo **Esc** esce dalla barra |
@@ -70,13 +70,13 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
 | **Ctrl + Maiusc + C** | Non copiare o non tagliare più i file selezionati (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | Esc | Chiude la casella delle lettere, poi il filtro, poi non copia più niente (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
-| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file (vedi [Copiare e spostare](copy-move.md)) |
+| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF (vedi [Copiare e spostare](copy-move.md)) |
 | F2 | Rinomina (vedi [Rinominare e nuove cartelle](rename.md)) |
 | **Ctrl + Maiusc + N** | Nuova cartella |
 | Canc | Elimina (vedi [Eliminare e cestino](delete.md)) |
 | **Maiusc + Canc** | Elimina definitivamente |
 | **Ctrl + N** | Nuova immagine (vedi [Nuova immagine](new-image.md)) |
-| **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)) |
+| **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)); su un PDF, modifica le pagine (vedi [Documenti PDF](pdf.md)) |
 | **Ctrl + B** | Converti… (vedi [Convertire e ridimensionare le immagini](convert.md)) |
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
 | **Ctrl + P** | Stampa le immagini e i documenti PDF selezionati (vedi [Stampare](print.md)) |
@@ -92,7 +92,7 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | → | Apre la cartella; se è già aperta, va alla prima sottocartella |
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
-| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, come nella griglia (vedi [Copiare e spostare](copy-move.md)) |
+| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF, come nella griglia (vedi [Copiare e spostare](copy-move.md)) |
 | Esc | Chiude il filtro, poi non copia più niente, come nella griglia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
 | **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza nessuno di questi, all'ultimo elemento della griglia) |
@@ -216,6 +216,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Ctrl + P** | Stampa (vedi [Stampare](print.md)) |
 | F9 | Mostra o nasconde le miniature delle pagine (PDF di più pagine) |
 | **Ctrl + L** | Riquadro dei livelli (PDF con livelli) |
+| **Ctrl + E** | Modifica le pagine |
 | Doppio clic fuori dal testo | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 | Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia |
@@ -270,3 +271,4 @@ Vedi [Modificare un'immagine](editor.md).
 
 - **Salva come**: **Tab** e **Maiusc + Tab** passano tra i suoi controlli, le frecce passano dall'uno all'altro, **Invio** o **Spazio** premono quello evidenziato; **Esc** chiude la pagina senza salvare.
 - **Trova duplicati**: **↑** e **↓** passano tra le copie, **Spazio** mette o toglie la spunta, **Esc** chiude. Invio non elimina. **Tab** va ai controlli della pagina; lì le frecce passano dall'uno all'altro.
+- **Modifica pagine** di un PDF: le frecce passano tra le pagine, **Spazio** mette la spunta, **Ctrl + ←** e **Ctrl + →** spostano le pagine spuntate, **Canc** le toglie, **Esc** chiude. Tutti i suoi tasti sono in [Documenti PDF](pdf.md).

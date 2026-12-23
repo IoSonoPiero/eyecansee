@@ -193,10 +193,10 @@ impl App {
             }
         }
         ui.separator();
-        let off = self.editor_off();
-        for (label, keys, a) in [("menu-edit-image", t("key-edit"), Act::Edit(None)), ("menu-rotate-crop", String::new(), Act::RotateCrop(None))] {
-            entry(ui, act, off.clone(), item(star(t(label)), keys), a);
-        }
+        let (label, edit, off) = self.edit_entry(None);
+        let text = if label == "menu-edit-image" { star(t(label)) } else { t(label) };
+        entry(ui, act, off, item(text, t("key-edit")), edit);
+        entry(ui, act, self.editor_off(), item(star(t("menu-rotate-crop")), String::new()), Act::RotateCrop(None));
         partial_note(ui, fit == Some(false), &self.i18n);
     }
 

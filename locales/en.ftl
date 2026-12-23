@@ -774,6 +774,8 @@ opt-wheel-hint = Holding Ctrl, the wheel always zooms.
 opt-wheel-pdf = On a PDF the wheel always scrolls the pages; Ctrl + wheel zooms.
 opt-pdf-print-rule = Respect the PDF's restriction on printing
 opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
+opt-pdf-change-rule = Respect the PDF's restriction on changing it
+opt-pdf-rules-about-change = Some PDFs ask not to be printed, changed, or have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
 opt-pdf-rules-about = Some PDFs ask not to be printed or not to have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
 # The scaling of a picture on its sheet, in the print window (`print::window`).
 opt-pdf-print-scaling-none = None
@@ -2211,6 +2213,82 @@ pages-off-kind = Only for a TIFF with several pages.
 pages-off-one = This file has only one page.
 pages-off-temp = This is a temporary copy made by Windows: first copy the file to a folder of the computer.
 pages-off-here = Here a file cannot be replaced safely. Use Extract pages… and tick the pages to keep.
+## Pages of a PDF: the page with all of them (src/pdf_pages.rs)
+menu-edit-pages = Edit pages…
+pdfpages-title = Pages of { $name }
+pdfpages-remove = Remove the ticked pages
+pdfpages-was = was page { $n }
+pdfpages-turned = turned { $degrees }° clockwise
+pdfpages-number-was = { $n } (was { $was })
+pdfpages-moving = { $n ->
+    [one] Move { $n } page
+   *[other] Move { $n } pages
+}
+pdfpages-signed = This PDF has a digital signature, and a change would break it. Save as… and Extract pages… put your changes in a new file.
+pdfpages-denied = The author of this document does not allow changing it. To change this: Tools > Options… > PDF.
+pdfpages-backup-engine = This PDF opens only with the backup engine: its pages can be viewed and printed, not changed.
+pdfpages-old-engine = The PDF engine you have cannot change pages: update it from Tools > Options… > Add-ons.
+pdfpages-choose-one = Select a single PDF.
+pdfpages-password = This PDF has a password: open it first and type the password.
+hint-pages-choose = Arrows, Home, End, Page Up, Page Down: move | Space: tick or untick the page | Shift + Space: tick or untick up to this one | Ctrl + A: tick all
+hint-pages-edit = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + ←, Ctrl + →: move the ticked pages back, forward | Del: remove | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo
+hint-pages-file = Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of this screen | F1: guide | Esc: close
+keys-edit-pages = edit pages
+# F1 there opens the guide at the section with this title: as written in docs/help/en/pdf.md.
+pdfpages-help-section = Editing the pages
+
+## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
+# While the PDF engine makes the new file; under it, after some seconds.
+pdfpages-making = Making the new PDF…
+pdfpages-making-about = A large PDF can take up to two minutes, and other PDFs wait in the meantime. **{ $name }** has not been touched.
+# In the question of Save, then pages-remove-left: { $n } pages taken out.
+pdfpages-save-removed = { $n ->
+    [one] **1 page** is taken out.
+   *[other] **{ $n } pages** are taken out.
+}
+# In the question of Save, Save as and Extract, when the PDF has a form and pages are left out.
+pdfpages-form = This PDF has a form that EyeCanSee cannot clean. What is written in the fields of the pages left out **stays inside the new file**, even though it can no longer be seen.
+# In the name of the new file of Save as: "scan (edited).pdf".
+pdfpages-copy-word = edited
+# In the status bar.
+pdfpages-saved = { $name } saved.
+pdfpages-saved-undo = { $name } saved. In the grid, Ctrl + Z undoes it.
+# Why Save and Save as are off.
+pdfpages-nothing = Nothing has been changed.
+pdfpages-too-many = Too many changes at once for the PDF engine. Undo the last ones until Save works, save, then make the others.
+# In place of kept-title, kept-failed-phone and kept-failed-server, for a PDF.
+pdfpages-kept-title = PDF not saved
+pdfpages-kept-phone = **{ $name }** was not saved on the phone.
+
+    { $error }
+
+    The original on the phone is unchanged.
+
+    The new PDF is kept on this computer, in this folder, until it is saved on the phone:
+
+    { $folder }
+pdfpages-kept-server = **{ $name }** was not saved on the server.
+
+    { $error }
+
+    The original on the server is unchanged.
+
+    The new PDF is kept on this computer, in this folder, until it is saved on the server:
+
+    { $folder }
+# Undo of a save (src/file_undo/saved.rs).
+menu-undo-save = Undo save
+undo-saving-title = Undoing the save
+off-undo-save-remote = Cannot undo: the last save was on a phone or a server.
+off-undo-save-gone = Cannot undo: the original of the last save was deleted for good.
+undo-save-done = **{ $name }** is as it was before the save. The version saved is in the trash.
+undo-save-changed = **{ $name }** was left as it is: it was changed, renamed or removed after the save.
+undo-save-gone = **{ $name }** was left as it is: the original is no longer in the trash.
+undo-save-failed = The save of **{ $name }** was not undone: the file is as it was saved.
+
+## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
+pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
+
 ## Pages of a TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = The file is not a TIFF.
 tiff-error-cut = The file is incomplete or damaged: not all its pages can be read.
@@ -2979,7 +3057,6 @@ off-save-drawing = A CAD drawing cannot be saved over its file. Use Save as… f
 off-save-played = Nothing to save: rotate the video first; audio files are not changed in the viewer.
 off-save-as-played = Save as… is for images and for the frames of videos: audio files are converted with Convert… in the grid.
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
-off-undo-nothing = No move or copy of files to undo.
 off-undo-remote = Cannot undo: the last copy or move involved a phone or a server.
 off-undo-busy = Wait for the copy, move or undo in progress to finish.
 off-clip-empty = Nothing to take out: Copy or Cut first.
@@ -3222,6 +3299,7 @@ letter-menu-quit = Q
 letter-menu-undo = U
 letter-menu-undo-move = U
 letter-menu-undo-copy = U
+letter-menu-undo-save = U
 letter-menu-cut = T
 letter-menu-copy = C
 letter-menu-copy-image = C
@@ -3237,6 +3315,7 @@ letter-tf-rotate-cw = C
 letter-tf-rotate-ccw = A
 letter-tf-rotate-180 = R
 letter-menu-edit-image = E
+letter-menu-edit-pages = E
 letter-menu-rotate-crop = P
 letter-menu-open-selected = O
 letter-menu-back-to-grid = G

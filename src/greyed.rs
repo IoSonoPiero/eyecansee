@@ -2,7 +2,7 @@
 //! both places, shown on hover over the greyed-out entry (as in the right-click menus).
 //! The choices are plain functions on what is in front (testable); `App` gives them its state.
 
-use crate::App;
+use crate::{Act, App};
 use crate::selection::{Kind, SAVED_AS, kind};
 
 /// Why an entry that needs one item chosen is off (Fluent id): nothing chosen.
@@ -287,6 +287,17 @@ impl App {
     /// Edit image… and Rotate and crop…: one picture, not animated, not in a trash.
     pub(crate) fn editor_off(&self) -> Option<String> {
         self.trash_off().or_else(|| self.edit_off(None))
+    }
+
+    /// Ctrl + E and its entry of the menus on the files chosen (`path`: the one under the pointer):
+    /// "Edit image…", or "Edit pages…" on a PDF. The label, what it does, and why it is off.
+    pub(crate) fn edit_entry(&self, path: Option<String>) -> (&'static str, Act, Option<String>) {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_offered(&self.pdf_pages_chosen(path.clone())) {
+            return ("menu-edit-pages", Act::PdfPages(path.clone()), self.pdf_pages_off(path));
+        }
+        let off = if path.is_none() { self.editor_off() } else { self.edit_off(path.clone()) };
+        ("menu-edit-image", Act::Edit(path), off)
     }
 }
 

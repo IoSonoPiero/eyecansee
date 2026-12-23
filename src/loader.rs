@@ -27,7 +27,7 @@ mod turn;
 
 #[cfg(feature = "pdf")]
 pub(crate) use pdf_load::thumbnail as pdf_thumbnail;
-#[cfg(all(feature = "pdf", feature = "print"))]
+#[cfg(feature = "pdf")]
 pub(crate) use pdf_load::on_disk as pdf_on_disk;
 
 pub(crate) use msg::replaced;

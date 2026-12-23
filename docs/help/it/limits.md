@@ -55,7 +55,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 
 ## Documenti PDF
 
-- I documenti PDF si possono solo guardare e stampare: per ora non si modificano, non si ruotano e non si salvano in un altro formato.
+- Di un PDF si modificano solo le pagine: si ruotano, si spostano, si tolgono, si copiano in un file nuovo (**Modifica pagine…**, vedi [Documenti PDF](pdf.md)). Il testo e le immagini dentro non si modificano, e per ora un PDF non si salva in un altro formato.
 - I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Nei PDF fatti solo di scansioni non c'è testo da selezionare o cercare.
 - I file PDF più grandi di 1 GB non si aprono.

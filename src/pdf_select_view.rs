@@ -169,9 +169,9 @@ impl App {
 
     /// A short note in the status bar of the viewer (and of the grid), gone after a while
     /// (`watch::NOTE_SECS`), as the other notes of the bar: "Text copied" and the like, for
-    /// selecting and for finding in a PDF. Not seen at full screen, where the bar is not shown.
+    /// selecting and for finding in a PDF, and why Ctrl + E opens no pages. Not seen at full screen, where the bar is not shown.
     /// It stays `secs` ("Text copied" less, `COPIED_SECS`); `notice_gone` takes it away.
-    fn pdf_note(&mut self, ctx: &egui::Context, note: String, secs: f64) {
+    pub(crate) fn pdf_note(&mut self, ctx: &egui::Context, note: String, secs: f64) {
         self.status.status_note = Some(note);
         self.status.note_until = Some(ctx.input(|i| i.time) + secs);
         ctx.request_repaint();
@@ -196,7 +196,7 @@ impl App {
     /// viewer: the guide, the Options or a window that asks (`asking`), Measure's results (the same
     /// as `input_hook` asks before it copies the files).
     pub(crate) fn pdf_select_has_keys(&self, ctx: &egui::Context) -> bool {
-        let over = self.convert.is_some() || self.dup_page_shown() || self.show.is_some() || self.editor.is_some() || self.rename.is_some() || self.new_folder.is_some();
+        let over = self.convert.is_some() || self.page_over() || self.show.is_some() || self.editor.is_some() || self.rename.is_some() || self.new_folder.is_some();
         let windows = self.help.open || self.asking() || self.measure_copies();
         let egui = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
         let label = ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();

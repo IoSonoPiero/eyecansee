@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are doing. At the top, under **Now**, come the keys of what is open at that moment, while it is open: a window over the page or the box of a job under way, the address bar while you type in it, the search box of a PDF or its text selected, a print being prepared, Measure with Measure on and, in the editor, the tool in use; the others come under their own titles, such as **Other files** or **Tools**. This page has them all.
+All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor, in Find duplicates and in Edit pages of a PDF the **Keys** button at the bottom right lists the keys of what you are doing. At the top, under **Now**, come the keys of what is open at that moment, while it is open: a window over the page or the box of a job under way, the address bar while you type in it, the search box of a PDF or its text selected, a print being prepared, Measure with Measure on and, in the editor, the tool in use; the others come under their own titles, such as **Other files** or **Tools**. This page has them all.
 
 ## Everywhere
 
@@ -34,7 +34,7 @@ While the menu bar has the keyboard, its keys reach nothing else: Esc does not c
 | F11 | Full screen and back; in the viewer only the image is shown, without menus or bars |
 | Esc (while a print is being prepared, on Linux) | Cancel the print; nothing reaches the printer (see [Printing](print.md)) |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the photo 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected photos are saved after asking (see [Rotating and flipping](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files |
+| **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files, or the last **Save** of the pages of a PDF |
 | **Ctrl + Shift + D** | Bookmarks: the list opens; ↓ enters it, Enter opens the bookmark chosen (see [Bookmarks](bookmarks.md)) |
 | Tab (in the address bar, with a folder name in grey) | Write the folder proposed, with the separator after it; the first folder inside it is proposed at once, so **Tab** again goes one folder deeper (see [Address bar and Open address](address.md)) |
 | Esc (in the address bar, with a folder name in grey) | Take the proposal away; what you typed stays. A second **Esc** leaves the bar |
@@ -70,13 +70,13 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
 | **Ctrl + Shift + C** | Stop copying or cutting the selected files (see [Copying and moving](copy-move.md), "Correcting the copy") |
 | Esc | Closes the box of the letters, then the filter, then stops copying everything (see [Copying and moving](copy-move.md), "Correcting the copy") |
-| **Ctrl + Z** | Undo the last move or copy of files (see [Copying and moving](copy-move.md)) |
+| **Ctrl + Z** | Undo the last move or copy of files, or the last **Save** of the pages of a PDF (see [Copying and moving](copy-move.md)) |
 | F2 | Rename (see [Renaming and new folders](rename.md)) |
 | **Ctrl + Shift + N** | New folder |
 | Del | Delete (see [Deleting and the trash](delete.md)) |
 | **Shift + Del** | Delete for good |
 | **Ctrl + N** | New image (see [New image](new-image.md)) |
-| **Ctrl + E** | Edit image (see [Editing an image](editor.md)) |
+| **Ctrl + E** | Edit image (see [Editing an image](editor.md)); on a PDF, edit its pages (see [PDF documents](pdf.md)) |
 | **Ctrl + B** | Convert… (see [Converting and resizing images](convert.md)) |
 | **Ctrl + D** | Find duplicates (see [Finding duplicates](duplicates.md)) |
 | **Ctrl + P** | Print the selected images and PDF documents (see [Printing](print.md)) |
@@ -92,7 +92,7 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | → | Expand the folder; if already expanded, go to its first subfolder |
 | ← | Collapse the folder; if already collapsed, go to its parent |
 | Backspace | Parent folder |
-| **Ctrl + Z** | Undo the last move or copy of files, as in the grid (see [Copying and moving](copy-move.md)) |
+| **Ctrl + Z** | Undo the last move or copy of files, or the last **Save** of the pages of a PDF, as in the grid (see [Copying and moving](copy-move.md)) |
 | Esc | Closes the filter, then stops copying everything, as in the grid (see [Copying and moving](copy-move.md), "Correcting the copy") |
 | Tab | Leave the tree, whatever folder is selected: to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the tree), otherwise to the grid |
 | **Shift + Tab** | Leave the tree, whatever folder is selected: to the last network folder, or without network folders to the last device, or without devices to the last bookmark (without any of them, to the last item of the grid) |
@@ -216,6 +216,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Ctrl + P** | Print (see [Printing](print.md)) |
 | F9 | Show or hide the page thumbnails (PDF of more than one page) |
 | **Ctrl + L** | Layers panel (PDF with layers) |
+| **Ctrl + E** | Edit the pages |
 | Double click outside the text | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid |
@@ -270,3 +271,4 @@ See [Editing an image](editor.md).
 
 - **Save as**: **Tab** and **Shift + Tab** go through its controls, the arrows move between them, **Enter** or **Space** presses the highlighted one; **Esc** closes the page without saving.
 - **Find duplicates**: **↑** and **↓** move between the copies, **Space** ticks or unticks, **Esc** closes. Enter does not delete. **Tab** goes to the controls of the page; there the arrows move between them.
+- **Edit pages** of a PDF: the arrows move between the pages, **Space** ticks, **Ctrl + ←** and **Ctrl + →** move the ticked pages, **Del** removes them, **Esc** closes. All its keys are in [PDF documents](pdf.md).

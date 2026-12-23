@@ -22,6 +22,9 @@ pub(crate) enum Op {
 /// The two entries of the menus, in their order.
 pub(crate) const MENU: [(Op, &str); 2] = [(Op::Extract, "menu-pages-extract"), (Op::Remove, "menu-pages-remove")];
 
+/// The extensions of a TIFF (`new_name`).
+pub(crate) const TIFF: [&str; 2] = ["tif", "tiff"];
+
 /// The file is not the one the window showed any more: nothing written.
 const CHANGED: &str = "pages-file-changed";
 /// The file has one page only, or is no TIFF.
@@ -85,14 +88,15 @@ pub(crate) fn ranges(pages: &[usize]) -> String {
 
 /// The name of the new file with `pages` of `name`: "scan (pages 2-4).tif", with the user's
 /// words (`said`: how many, which ones or none when they are too many to list, given back
-/// "pages 2-4" or "12 pages"). A name that ends with another format's becomes a ".tif".
-pub(crate) fn new_name(name: &str, pages: &[usize], said: impl Fn(usize, Option<&str>) -> String) -> String {
+/// "pages 2-4" or "12 pages"). A name that ends with none of `exts`, those of the format, gets the
+/// first of them: another format's becomes a ".tif".
+pub(crate) fn new_name(name: &str, pages: &[usize], exts: &[&str], said: impl Fn(usize, Option<&str>) -> String) -> String {
     let list = ranges(pages);
     let what = said(pages.len(), Some(&*list).filter(|l| l.len() <= LONGEST));
     let (stem, ext) = match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && (ext.eq_ignore_ascii_case("tif") || ext.eq_ignore_ascii_case("tiff")) => (stem, ext),
-        Some((stem, _)) if !stem.is_empty() => (stem, "tif"),
-        _ => (name, "tif"),
+        Some((stem, ext)) if !stem.is_empty() && exts.iter().any(|e| ext.eq_ignore_ascii_case(e)) => (stem, ext),
+        Some((stem, _)) if !stem.is_empty() => (stem, exts[0]),
+        _ => (name, exts[0]),
     };
     let mut end = stem.len().min(NAME_BYTES.saturating_sub(what.len() + ext.len() + 4));
     while !stem.is_char_boundary(end) {

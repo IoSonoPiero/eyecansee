@@ -294,7 +294,7 @@ impl App {
     /// A page covers the thumbnails (editor, Save as, slideshow, duplicates): Open the folder
     /// would open it under them, so it is greyed out (`summary-open-covered`).
     pub(crate) fn folder_covered(&self) -> bool {
-        self.show.is_some() || self.convert.is_some() || self.editor.is_some() || self.dup_page_shown()
+        self.show.is_some() || self.convert.is_some() || self.editor.is_some() || self.page_over()
     }
 
     /// The thumbnails of the destination, after asking about turns not saved in the viewer.

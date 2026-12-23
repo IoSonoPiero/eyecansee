@@ -38,6 +38,9 @@ pub struct Settings {
     pub pdf_print_rule: bool,
     /// The text of a PDF whose owner forbids copying it is not copied (Options > PDF): on at first.
     pub pdf_copy_rule: bool,
+    /// The pages of a PDF whose owner forbids changing it are not changed (Options > PDF, `pdf_pages`):
+    /// on at first.
+    pub pdf_change_rule: bool,
     /// How a PDF's pages are scaled on the sheet when printed (the print window, as Papers; in
     /// Options > PDF up to 0.79.0): at their true size at first. Images have theirs, `print_scaling`.
     pub pdf_print_scaling: PrintScaling,
@@ -358,6 +361,7 @@ impl Default for Settings {
             pdf_strip: true,
             pdf_print_rule: true,
             pdf_copy_rule: true,
+            pdf_change_rule: true,
             pdf_print_scaling: PrintScaling::None,
             print_scaling: PrintScaling::Shrink,
             print_position: Default::default(),
@@ -806,7 +810,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
@@ -820,10 +824,10 @@ mod tests {
     #[test]
     fn the_pdf_rules_kept_at_first() {
         let old: Settings = serde_json::from_str(r#"{"pdf_strip": false}"#).unwrap();
-        assert!(old.pdf_print_rule && old.pdf_copy_rule);
-        let off = Settings { pdf_print_rule: false, pdf_copy_rule: false, ..Settings::default() };
+        assert!(old.pdf_print_rule && old.pdf_copy_rule && old.pdf_change_rule);
+        let off = Settings { pdf_print_rule: false, pdf_copy_rule: false, pdf_change_rule: false, ..Settings::default() };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
-        assert!(!back.pdf_print_rule && !back.pdf_copy_rule);
+        assert!(!back.pdf_print_rule && !back.pdf_copy_rule && !back.pdf_change_rule);
     }
 
     /// The print scaling of PDFs: true size at first, also in a settings.json

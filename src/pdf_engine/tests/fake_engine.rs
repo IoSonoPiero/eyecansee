@@ -97,7 +97,7 @@ fn engine(plan: &str) {
         if input.read_exact(&mut payload).is_err() {
             return;
         }
-        let asked = Asked { request, first: words.get(1).copied().unwrap_or(""), payload: &payload };
+        let asked = Asked { request, first: words.get(1).copied().unwrap_or(""), second: words.get(2).copied().unwrap_or(""), payload: &payload };
         let answer = match given(mode, &asked, &mut input, &mut files) {
             Some(a) => a,
             None => answer(mode, &asked, &mut open),
@@ -146,10 +146,11 @@ fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) ->
     }
 }
 
-/// One request: its name, its first word after the name, and its bytes.
+/// One request: its name, its first two words after the name, and its bytes.
 struct Asked<'a> {
     request: &'a str,
     first: &'a str,
+    second: &'a str,
     payload: &'a [u8],
 }
 
@@ -195,12 +196,33 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
             if typed == Some(PASSWORD.as_bytes()) { line("pages 2") } else { line("error password ") }
         }
         ("locked", "pages") => line(if *open { "pages 2" } else { "error password " }),
+        ("locked", "rebuild") if !*open => line("error password "),
+        ("locked", "rebuild") if asked.payload.starts_with(b"0r3 ") => {
+            std::thread::sleep(Duration::from_secs(60));
+            std::process::exit(0)
+        }
+        ("locked", "rebuild") => new_pdf("1", asked),
         ("old" | "locked", _) => unknown(),
         ("good" | "crash" | "hang" | "nonsense", _) => Vec::new(),
+        // Engine 1.5: a new PDF of n pages, `write <n>`; `write-late <ms> <n>`: any answer after ms.
+        (write, _) if write.starts_with("write-late ") => {
+            let (ms, n) = write["write-late ".len()..].split_once(' ').expect("two numbers");
+            std::thread::sleep(Duration::from_millis(ms.parse().expect("a number")));
+            answer(&format!("write {n}"), asked, open)
+        }
+        (write, "writable") if write.starts_with("write ") => line("writable 1 1 0 201"),
+        (write, "rebuild") if write.starts_with("write ") => new_pdf(&write["write ".len()..], asked),
         // Says these words to any request, a "\n" in them a new line.
         (said, _) if said.starts_with("say ") => said["say ".len()..].replace("\\n", "\n").into_bytes(),
         (other, _) => panic!("no such mode: {other}"),
     }
+}
+
+/// The answer to `rebuild`: a "PDF" said to have `pages` pages, whose bytes are what was asked, with
+/// fields that stay when the plan begins with page 0 alone.
+fn new_pdf(pages: &str, asked: &Asked) -> Vec<u8> {
+    let bytes = [format!("[{} {} ", asked.first, asked.second).as_bytes(), asked.payload, b"]"].concat();
+    [format!("pdf {pages} {} {}\n", bytes.len(), u8::from(asked.payload.starts_with(b"0 "))).as_bytes(), &bytes].concat()
 }
 
 /// Whether this engine can start a program: itself, which ends at once (`PROBED`); on Windows

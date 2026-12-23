@@ -9,6 +9,7 @@ use crate::tiff_file;
 #[cfg(windows)]
 mod like;
 mod local;
+mod went;
 
 /// Elsewhere than on Windows `local::keep` already gave the new file what is not content of the
 /// one it replaces, before that one goes to the trash.
@@ -309,7 +310,24 @@ pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string())) };
-    swap(op, path, write, None, how, false).await
+    swap(op, path, write, None, how, false).await.map(|_| ())
+}
+
+/// Whether the original is still the file the new one was made from, asked right before it is
+/// touched: with nothing for a file of this computer, looked at by its size and time; with its
+/// bytes just read for one of a phone or a server.
+pub(crate) type Still = std::sync::Arc<dyn Fn(Option<&[u8]>) -> bool + Send + Sync>;
+
+/// As `replace_keeping`, for a PDF made anew with some of its pages (`pdf_pages`): the new file is
+/// read again before the original is touched, as a TIFF's, and the original only while it is
+/// `still` the file the new one was made from. Gives where the original went, for Undo; `None`: it
+/// was deleted for good, or it is on a phone or a server.
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+pub(crate) async fn replace_pdf(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion, still: Still) -> Result<Option<crate::replaced::Away>, source::Error> {
+    can_replace(op, path)?;
+    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
+    let (size, reread) = (data.len() as u64, Reread::pdf(data.clone(), still));
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true).await
 }
 
 async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
@@ -317,22 +335,58 @@ async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let data = bytes::Bytes::from(data);
     // One whose pages are not all there does not even leave this computer.
-    let tiff = if tiff_file::is_tiff(&data) { Some((data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
+    let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
     let size = data.len() as u64;
-    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, tiff, how, strict).await
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, reread, how, strict).await.map(|_| ())
 }
 
-/// The TIFF just written as `new`, read again: its bytes are those of `made`, with its pages
-/// (`tiff`: the bytes and how many pages). On a phone or a server too, where it costs reading it
-/// all: what it takes the place of may be the only copy of a document (#439).
-async fn read_again(op: &Store, new: &str, (made, pages): &(bytes::Bytes, usize)) -> Result<(), source::Error> {
+/// What a file just written must be when it is read again, before the original is touched: a
+/// document of several pages, a TIFF (#439).
+struct Reread {
+    /// The bytes written, and how many pages they have.
+    made: bytes::Bytes,
+    pages: usize,
+    /// How many pages there are in the bytes read, for the error (0: not a file of its kind).
+    count: fn(&[u8]) -> usize,
+    /// The error of a file not whole: the pages it should have, and those found.
+    error: fn(usize, usize) -> source::Error,
+    /// Asked last, before the original is touched (`replace_pdf`).
+    still: Option<Still>,
+}
+
+impl Reread {
+    fn tiff(made: bytes::Bytes, pages: usize) -> Self {
+        let count = |read: &[u8]| tiff_file::rewrite::whole(read).unwrap_or(0);
+        Reread { made, pages, count, error: |expected, found| tiff_file::Error::Check { expected, found }.source(), still: None }
+    }
+
+    /// A PDF: its pages were counted by the engine that made it, here its bytes tell.
+    fn pdf(made: bytes::Bytes, still: Still) -> Self {
+        Reread { made, pages: 0, count: |_| 0, error: |_, _| ("tiff-error-check", String::new()), still: Some(still) }
+    }
+}
+
+/// The file just written as `new`, read again: its bytes are those of `made`, with its pages. On a
+/// phone or a server too, where it costs reading it all: what it takes the place of may be the only
+/// copy of a document (#439).
+async fn read_again(op: &Store, new: &str, Reread { made, pages, count, error, .. }: &Reread) -> Result<(), source::Error> {
     let read = op.read(new).await?;
     if read == made[..] {
         return Ok(());
     }
-    let found = tiff_file::rewrite::whole(&read).unwrap_or(0);
+    let found = count(&read);
     log!("save: {new:?} read again: {} bytes for {}, {found} pages for {pages}", read.len(), made.len());
-    Err(tiff_file::Error::Check { expected: *pages, found }.source())
+    Err(error(*pages, found))
+}
+
+/// The original at `path` is `still` the one the new file was made from; an error otherwise, also
+/// when it is no longer there or cannot be read.
+async fn untouched(op: &Store, path: &str, still: &Still) -> Result<(), source::Error> {
+    let same = match op.local_file(path) {
+        Some(_) => still(None),
+        None => still(Some(&op.read(path).await?)),
+    };
+    if same { Ok(()) } else { Err(("save-file-changed", source::name(path).to_string())) }
 }
 
 /// Whether `path` can be saved over here (`replace`).
@@ -355,20 +409,29 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
 }
 
 /// The new file written by `write` (given its hidden name) and put in the place of the original,
-/// which goes as `how` says. A TIFF (`tiff`, as `read_again` takes it) is read again before the
-/// original is touched.
-async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, tiff: Option<(bytes::Bytes, usize)>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
+/// which goes as `how` says. With `reread` (`read_again`) the new file is read again before the
+/// original is touched, and with its `still` the answer is where the original went.
+async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool) -> Result<Option<crate::replaced::Away>, source::Error> {
     let own = source::name(path);
     let (new, old) = source::save_names(path);
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     write(new.clone()).await?;
-    if let Some(tiff) = &tiff
-        && let Err(e) = read_again(op, &new, tiff).await
+    if let Some(reread) = &reread
+        && let Err(e) = read_again(op, &new, reread).await
     {
         let gone = op.delete(&new, source::Deletion::Permanent).await;
         log!("save {path:?}: not whole, the original left there; the new file removed: {gone:?}");
         return Err(e);
     }
+    let still = reread.as_ref().and_then(|r| r.still.as_ref());
+    if let Some(still) = still
+        && let Err(e) = untouched(op, path, still).await
+    {
+        let gone = op.delete(&new, source::Deletion::Permanent).await;
+        log!("save {path:?}: {e:?}: nothing written; the new file removed: {gone:?}");
+        return Err(e);
+    }
+    let watch = still.and_then(|_| went::Watch::new(op, path, how));
     let mut left = leave(op, path, &old, how, strict).await;
     // An original left by an earlier save cut short after its new version took the name: it goes
     // where that save would have sent it, then this one leaves. Looked for only when needed: the
@@ -387,6 +450,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
         undo(op, path, &new, &old).await;
         return Err(e);
     }
+    let held = watch.as_ref().map(went::Watch::held);
     // The new image is in place: if the original cannot go, it stays hidden until the next save,
     // or (`strict`) everything goes back as it was.
     if let Err(e) = put_away(op, &old, own, how).await {
@@ -396,7 +460,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
             return Err(trash_failed(e));
         }
     }
-    Ok(())
+    Ok(watch.zip(held).and_then(|(watch, held)| watch.went(&held)))
 }
 
 /// The original leaves its name and waits as `old`. To the system trash it goes now with its own
@@ -474,6 +538,8 @@ async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Re
     }
 }
 
+#[cfg(test)]
+mod pdf_tests;
 #[cfg(test)]
 mod tiff_tests;
 

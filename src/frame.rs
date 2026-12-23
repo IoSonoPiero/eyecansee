@@ -39,7 +39,8 @@ impl App {
         // The ✕ (`window_close`): over the editor the page takes it (`edit_page`); in the viewer
         // back to the grid, as Esc, when chosen in the Options (on at first), or EyeCanSee; a
         // turned image not saved is asked about first, as when leaving it.
-        if !others && !jobs && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+        // Over the pages of a PDF it is theirs first (`pdf_pages::save`).
+        if !others && !jobs && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) && !self.close_over_pdf_pages(ctx) {
             let close = self.on_close(self.turn_unsaved() && !self.ending.quit_dropped_turn);
             match close.step {
                 Step::Viewer => {
@@ -116,7 +117,16 @@ impl App {
     /// window, and the keys must not reach the grid under them. Nor those of a window that asks:
     /// typed in its field, F5 and F11 went past it (#311).
     pub(crate) fn keys_free(&self) -> bool {
-        self.convert.is_none() && self.editor.is_none() && self.show.is_none() && !self.dup_page_shown() && !self.asking()
+        self.convert.is_none() && self.editor.is_none() && self.show.is_none() && !self.page_over() && !self.asking()
+    }
+
+    /// A page of its own over the grid or the viewer: the duplicates, or the pages of a PDF.
+    pub(crate) fn page_over(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return true;
+        }
+        self.dup_page_shown()
     }
 
     /// The panels of the window: the "Save in another format" page, or the bars with the viewer
@@ -126,6 +136,12 @@ impl App {
         crate::viewer::full_step(ctx);
         // First, so that it is at the very bottom on every page, under their own bars (issue #85).
         self.error_bar(ui);
+        // Its bars are panels of its own.
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            self.pdf_pages_page(ui);
+            return;
+        }
         if self.show.is_some() {
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| crate::viewer::ahead(ui, |ui| self.show_page(ui)));
         } else if self.convert.is_some() {
@@ -270,6 +286,10 @@ impl App {
 
     /// The page in front, as a key: the pages that cover the window, the viewer, or the folder.
     fn page_key(&self) -> String {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return "pdf-pages".into();
+        }
         // Save in another format first: it can be open over the editor.
         if self.convert.is_some() {
             "convert".into()
@@ -334,6 +354,8 @@ impl App {
         self.new_image_window(ctx);
         self.model_export_window(ctx);
         self.pages_window(ctx);
+        #[cfg(feature = "pdf")]
+        self.pdf_pages_windows(ctx);
         self.restore_window(ctx);
         self.next_restore();
         self.pdf_default_waiting();

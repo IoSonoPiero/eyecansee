@@ -75,6 +75,7 @@ fn apart() {
     match part.as_str() {
         "whole" => whole(&folder),
         "drawing" => drawing(&folder),
+        "rebuild" => crate::rewrite::tests::the_same_once(|| fence::raise().unwrap()),
         "seccomp" => seccomp_alone(&folder),
         "i386" => _ = std::thread::spawn(i386_getpid).join().unwrap(),
         "i386 refused" => {
@@ -418,6 +419,12 @@ fn without_landlock_nothing_is_written_either() {
 #[test]
 fn the_pages_are_drawn_the_same() {
     passes("drawing").untouched();
+}
+
+/// With PDFium when its folder is given, as the pages drawn.
+#[test]
+fn a_pdf_is_written_anew_behind_the_fence() {
+    passes("rebuild").untouched();
 }
 
 /// Every version up to this kernel's, as the older kernels have it: 1 is Linux 5.13.
