@@ -34,6 +34,6 @@ In **Strumenti > Opzioni… > Carosello**:
 
 ## Da sapere
 
-La foto successiva viene letta in anticipo. Se non è ancora pronta (un file grande, un telefono, un server), quella in corso resta finché non lo è.
+La foto successiva viene letta in anticipo. Se non è ancora pronta (un file grande, un telefono, un server), quella mostrata resta finché l'altra non è pronta.
 
-Una foto o un video che non si apre (un file rovinato) viene saltato: per qualche secondo un piccolo avviso con il triangolo di attenzione nell'angolo in alto a sinistra lo nomina, senza coprire le foto che seguono. Un video su un telefono o un server da cui per 20 secondi non arrivano dati viene saltato allo stesso modo, e il carosello va avanti. Se nessuno dei file si apre, il carosello si ferma e un messaggio in fondo alla finestra lo dice; quando la griglia li mostra già tutti con il triangolo, non parte nemmeno, e arriva solo il messaggio.
+Una foto o un video che non si apre (un file rovinato) viene saltato: per qualche secondo un piccolo avviso con il triangolo di avviso nell'angolo in alto a sinistra lo nomina, senza coprire le foto che seguono. Un video su un telefono o un server da cui per 20 secondi non arrivano dati viene saltato allo stesso modo, e il carosello va avanti. Se nessuno dei file si apre, il carosello si ferma e un messaggio in fondo alla finestra lo dice; quando la griglia li mostra già tutti con il triangolo, non parte nemmeno, e arriva solo il messaggio.
