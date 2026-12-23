@@ -3050,7 +3050,6 @@ off-save-drawing = Un disegno CAD non si salva sopra il suo file. Usa Salva come
 off-save-played = Niente da salvare: prima ruota il video; i file audio non si modificano nel visore.
 off-save-as-played = Salva come… è per le immagini e per i fotogrammi dei video: i file audio si convertono con Converti… nella griglia.
 off-save-frame-wait = Il fotogramma si può salvare quando il video si è aperto nel visore.
-off-undo-nothing = Nessuno spostamento o copia di file da annullare.
 off-undo-remote = Non si può annullare: l'ultima copia o l'ultimo spostamento riguardava un telefono o un server.
 off-undo-busy = Aspetta la fine della copia, dello spostamento o dell'annullamento in corso.
 off-clip-empty = Niente da togliere: prima Copia o Taglia.

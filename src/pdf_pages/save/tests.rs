@@ -130,6 +130,9 @@ fn save_then_undo() {
     assert_eq!(trashed(), [saved]);
     assert_eq!(h.app.status.status_note.as_deref(), Some("doc.pdf is as it was before the save. The version saved is in the trash."));
     assert!(matches!(h.app.files_undo.last, Last::Nothing));
+    // Again: nothing to undo, and nothing said of moves or copies, never made here.
+    h.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(h.app.status.status_note.as_deref(), Some("Nothing to undo."));
 }
 
 /// A save whose file was changed after it is not undone: it is said, and both files stay.
