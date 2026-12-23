@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2};
 
 use super::view::{Offs, cell_id};
-use super::{KEYS, Page, keys, pretend_on, view};
+use super::{KEYS, Page, keys, view};
 use crate::App;
 use crate::audit_family_1::{Harness, folder, guard, own_folder, own_folder_with};
 use crate::i18n::I18n;
@@ -83,9 +83,8 @@ fn drag(h: &mut Harness, from: Pos2, to: Pos2, end: impl FnOnce(&mut Harness)) {
     h.frame(Vec::new());
 }
 
-/// Ctrl + E on a PDF opens its pages and "Edit pages…" is in place of "Edit image…"; without the
-/// switch nothing changes: the key does nothing, the entry is the editor's, greyed out. On a PDF
-/// and a picture together it is the editor's, as before. Esc goes back to the grid.
+/// Ctrl + E on a PDF opens its pages and "Edit pages…" is in place of "Edit image…".
+/// On a PDF and a picture together it is the editor's. Esc goes back to the grid.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn ctrl_e_on_a_pdf() {
@@ -93,16 +92,6 @@ fn ctrl_e_on_a_pdf() {
         return;
     }
     let mut h = on_pdf("pages-open", &fake::file(5, None));
-    if !super::on() {
-        h.key_with(Key::E, CTRL);
-        h.frame(Vec::new());
-        let (label, _, off) = h.app.edit_entry(None);
-        assert!(!h.app.pdf_pages_shown() && h.app.editor.is_none());
-        assert_eq!((label, off.is_some()), ("menu-edit-image", true));
-        let rows = h.app.keys_rows(&["hint-grid-images"]);
-        assert!(rows.contains(&("Ctrl + E".into(), "edit image".into())), "{rows:?}");
-    }
-    let _on = pretend_on();
     assert_eq!(h.app.edit_entry(None).0, "menu-edit-pages");
     assert_eq!(h.app.edit_entry(None).2, None);
     let rows = h.app.keys_rows(&["hint-grid-images"]);
@@ -134,7 +123,6 @@ fn from_the_viewer_the_page_shown_is_ticked() {
     if own("from_the_viewer_the_page_shown_is_ticked") {
         return;
     }
-    let _on = pretend_on();
     let mut h = on_pdf("pages-viewer", &fake::file(5, None));
     h.app.activate(1);
     let doc = h.app.files()[1].path.clone();
@@ -159,7 +147,6 @@ fn the_keys_of_the_page() {
     if own("the_keys_of_the_page") {
         return;
     }
-    let _on = pretend_on();
     let mut h = opened("pages-keys", &fake::file(30, None));
     let cols = page(&h).look.cols;
     assert!(cols > 3 && cols < 15, "{cols}");
@@ -230,7 +217,6 @@ fn undo_and_redo_go_to_the_pages_ticked() {
     if own("undo_and_redo_go_to_the_pages_ticked") {
         return;
     }
-    let _on = pretend_on();
     let mut h = opened("pages-undo", &fake::file(5, None));
     let none = Modifiers::NONE;
     let steps: Vec<(Key, Modifiers, &str, Vec<usize>, usize)> = vec![
@@ -263,7 +249,6 @@ fn f1_opens_their_section() {
     if own("f1_opens_their_section") {
         return;
     }
-    let _on = pretend_on();
     for lang in ["en", "it"] {
         let mut h = on_pdf(&format!("pages-help-{lang}"), &fake::file(3, None));
         h.app.i18n = I18n::new(lang);
@@ -295,7 +280,6 @@ fn one_page_stays() {
     if own("one_page_stays") {
         return;
     }
-    let _on = pretend_on();
     let mut h = opened("pages-last", &fake::file(3, None));
     for (key, modifiers) in [(Key::Delete, Modifiers::NONE), (Key::R, CTRL), (Key::ArrowRight, CTRL)] {
         h.key_with(key, modifiers);
@@ -324,7 +308,6 @@ fn only_the_pages_in_sight_are_drawn() {
     if own("only_the_pages_in_sight_are_drawn") {
         return;
     }
-    let _on = pretend_on();
     let mut h = opened("pages-many", &fake::file(1000, None));
     let seen = |h: &Harness| (page(h).look.rows + 2) * page(h).look.cols;
     let all = seen(&h);
@@ -368,7 +351,6 @@ fn clicked_and_dragged() {
     if own("clicked_and_dragged") {
         return;
     }
-    let _on = pretend_on();
     let mut h = opened("pages-drag", &fake::file(5, None));
     let spot = at(&mut h, 1);
     h.click(spot);
@@ -412,7 +394,6 @@ fn a_pdf_that_cannot_be_changed() {
     if own("a_pdf_that_cannot_be_changed") {
         return;
     }
-    let _on = pretend_on();
     let titles = |h: &Harness| h.app.keys_groups(KEYS).into_iter().filter_map(|g| g.title).collect::<Vec<_>>();
     for (mark, id) in [("+nochange", "pdfpages-denied"), ("+hayro", "pdfpages-backup-engine"), ("+old", "pdfpages-old-engine")] {
         let mut h = opened(&format!("pages-{}", &mark[1..]), &fake::with_mark(fake::file(4, None), mark));
@@ -447,7 +428,6 @@ fn changes_not_lost() {
     if own("changes_not_lost") {
         return;
     }
-    let _on = pretend_on();
     let mut h = opened("pages-changed", &fake::file(4, None));
     h.key(Key::Space);
     h.key_with(Key::R, CTRL);
@@ -479,7 +459,6 @@ fn a_pdf_with_a_password() {
     if own("a_pdf_with_a_password") {
         return;
     }
-    let _on = pretend_on();
     // A password made up for this test.
     let mut h = on_pdf("pages-password", &fake::locked(fake::file(3, None), "made-up", false));
     h.until(|a| a.thumbs.contains_key(&1), "the thumbnail");
@@ -509,7 +488,7 @@ fn not_opened(h: &mut Harness) -> Option<String> {
 
 /// Ctrl + E on PDFs whose pages it cannot open says why in the status bar, as the menu's entry:
 /// several of them, one in a trash (in the grid and in the viewer). Nothing is said with nothing
-/// chosen, without the switch, nor with a picture among the PDFs: it opens in the editor, as before.
+/// chosen, nor with a picture among the PDFs: it opens in the editor, as before.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn ctrl_e_says_why_not() {
@@ -524,8 +503,6 @@ fn ctrl_e_says_why_not() {
     select(&mut h, 1);
     let two = h.app.files()[2].path.clone();
     h.app.marked = [pdf.clone(), two].into_iter().collect();
-    assert_eq!(not_opened(&mut h), None, "without the switch");
-    let _on = pretend_on();
     assert_eq!(not_opened(&mut h), Some(h.app.i18n.t("pdfpages-choose-one")));
     h.app.marked.clear();
     h.app.cursor = false;
@@ -542,17 +519,19 @@ fn ctrl_e_says_why_not() {
     assert_eq!(not_opened(&mut h), Some(said), "in the viewer");
 }
 
-/// Without the PDF engine Ctrl + E says that it is missing.
+/// Without the PDF engine Ctrl + E says that it is missing; with an older one downloaded (0.79.0's),
+/// which this EyeCanSee does not use, that it is to be updated.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn ctrl_e_without_the_engine() {
     if own_folder("pdf_pages::app_tests::ctrl_e_without_the_engine") {
         return;
     }
-    let _on = pretend_on();
     let mut h = on_pdf("pages-no-engine", &fake::file(3, None));
     assert!(!crate::pdf::engine_there(), "a PDF engine in the test");
     assert_eq!(not_opened(&mut h), Some(h.app.i18n.t("pdf-engine-missing")));
+    std::fs::create_dir_all(crate::component::dir().unwrap().join("pdf-engine-8206-1")).unwrap();
+    assert_eq!(not_opened(&mut h), Some(h.app.i18n.t("pdfpages-old-engine")));
 }
 
 /// The errors of the engine (`id\u{1}detail`) are said in the user's language, never as they come: the
@@ -563,7 +542,6 @@ fn the_errors_of_the_engine_in_words() {
     if own("the_errors_of_the_engine_in_words") {
         return;
     }
-    let _on = pretend_on();
     let mut h = on_pdf("pages-errors", &fake::file(3, None));
     let error = "pdf-engine-failed\u{1}made up".to_string();
     for (lang, said) in [("en", "The PDF engine stopped working."), ("it", "Il motore PDF ha smesso di funzionare.")] {

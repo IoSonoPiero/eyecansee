@@ -25,11 +25,7 @@ pub(crate) fn tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) -> Option<bo
     ui.add_space(6.0);
     ui.checkbox(&mut s.pdf_print_rule, t("opt-pdf-print-rule"));
     ui.checkbox(&mut s.pdf_copy_rule, t("opt-pdf-copy-rule"));
-    if crate::pdf_pages::on() {
-        ui.checkbox(&mut s.pdf_change_rule, t("opt-pdf-change-rule"));
-        ui.weak(t("opt-pdf-rules-about-change"));
-    } else {
-        ui.weak(t("opt-pdf-rules-about"));
-    }
+    ui.checkbox(&mut s.pdf_change_rule, t("opt-pdf-change-rule"));
+    ui.weak(t("opt-pdf-rules-about"));
     chosen
 }

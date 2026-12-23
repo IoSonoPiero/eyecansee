@@ -10,7 +10,7 @@ use super::*;
 use crate::audit_family_1::{Harness, folder, guard, own_folder_with};
 use crate::i18n::I18n;
 use crate::pdf::fake;
-use crate::pdf_pages::{order::Order, pretend_on};
+use crate::pdf_pages::order::Order;
 
 fn own(name: &str) -> bool {
     own_folder_with(&format!("pdf_pages::save::tests::{name}"), &[(fake::VAR, OsStr::new("1"))])
@@ -96,7 +96,6 @@ fn save_then_undo() {
     if own("save_then_undo") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::file(4, None);
     let (mut h, file) = opened("pages-save", &before);
     assert_eq!(h.app.pdf_pages_save_off(&Ask::Save), Some(h.app.i18n.t("pdfpages-nothing")));
@@ -142,7 +141,6 @@ fn a_file_changed_after_the_save_is_not_undone() {
     if own("a_file_changed_after_the_save_is_not_undone") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::file(3, None);
     let (mut h, file) = opened("pages-undo-changed", &before);
     without_2(&mut h);
@@ -166,7 +164,6 @@ fn a_file_changed_meanwhile_is_not_written_over() {
     if own("a_file_changed_meanwhile_is_not_written_over") {
         return;
     }
-    let _on = pretend_on();
     let (mut h, file) = opened("pages-changed", &fake::file(4, None));
     for asked in [false, true] {
         if asked {
@@ -203,7 +200,6 @@ fn a_save_that_fails_keeps_the_page() {
     if own("a_save_that_fails_keeps_the_page") {
         return;
     }
-    let _on = pretend_on();
     for mark in ["+dies", "+garbage"] {
         let before = fake::with_mark(fake::file(4, None), mark);
         let (mut h, file) = opened(&format!("pages-fail-{}", &mark[1..]), &before);
@@ -243,7 +239,6 @@ fn a_signed_pdf_only_into_a_new_file() {
     if own("a_signed_pdf_only_into_a_new_file") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::with_mark(fake::file(3, None), "+signed");
     let (mut h, file) = opened("pages-signed", &before);
     let dir = file.parent().unwrap();
@@ -270,7 +265,6 @@ fn the_ban_of_the_owner() {
     if own("the_ban_of_the_owner") {
         return;
     }
-    let _on = pretend_on();
     let (mut h, file) = opened("pages-ban", &fake::with_mark(fake::file(3, None), "+nochange"));
     without_2(&mut h);
     choose(&mut h, &[0]);
@@ -295,7 +289,6 @@ fn extract_makes_a_new_file() {
     if own("extract_makes_a_new_file") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::file(5, None);
     let (mut h, file) = opened("pages-extract", &before);
     let dir = file.parent().unwrap();
@@ -328,7 +321,6 @@ fn fields_that_stay_are_said() {
     if own("fields_that_stay_are_said") {
         return;
     }
-    let _on = pretend_on();
     let (mut h, file) = opened("pages-form", &fake::with_mark(fake::file(3, None), "+stuck"));
     const LINE: &str = "stays inside the new file";
     change(&mut h, |o| o.turn(&[0], 1));
@@ -354,7 +346,6 @@ fn the_wait_can_be_given_up() {
     if own("the_wait_can_be_given_up") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::with_mark(fake::file(4, None), "+slow");
     let (mut h, file) = opened("pages-slow", &before);
     without_2(&mut h);
@@ -393,7 +384,6 @@ fn leaving_with_changes_asks() {
     if own("leaving_with_changes_asks") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::file(4, None);
     let (mut h, file) = opened("pages-leave", &before);
     // Nothing changed: the ✕ closes the page only.
@@ -457,7 +447,6 @@ fn the_x_waits_for_the_file_being_written() {
     if own("the_x_waits_for_the_file_being_written") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::file(4, None);
     let (mut h, file) = opened("pages-x-writing", &before);
     h.app.settings.close_to_grid = false;
@@ -480,7 +469,6 @@ fn a_file_of_a_server() {
     if own("a_file_of_a_server") {
         return;
     }
-    let _on = pretend_on();
     let before = fake::file(4, None);
     for (dir, taken) in [("in-refused", false), ("loop", true)] {
         let (target, server) = crate::ftp::tests::fake::start();
@@ -525,7 +513,6 @@ fn the_viewer_reads_the_file_saved() {
     if own("the_viewer_reads_the_file_saved") {
         return;
     }
-    let _on = pretend_on();
     let (mut h, _) = opened("pages-viewer", &fake::file(4, None));
     h.app.close_pdf_pages();
     let at = h.app.files().iter().position(|f| f.path.ends_with("doc.pdf")).unwrap();
@@ -552,7 +539,6 @@ fn what_cannot_be_saved_says_why() {
     if own("what_cannot_be_saved_says_why") {
         return;
     }
-    let _on = pretend_on();
     for mark in ["+old", "+hayro"] {
         let (h, _) = opened(&format!("pages-off{mark}"), &fake::with_mark(fake::file(3, None), mark));
         assert!(h.app.pdf_pages_save_off(&Ask::SaveAs).is_some(), "{mark}");
