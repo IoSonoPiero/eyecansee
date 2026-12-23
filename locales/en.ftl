@@ -2212,6 +2212,24 @@ hint-pages-file = Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: 
 keys-edit-pages = edit pages
 
 ## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
+# While the PDF engine makes the new file; under it, after some seconds.
+pdfpages-making = Making the new PDF…
+pdfpages-making-about = A large PDF can take up to two minutes, and other PDFs wait in the meantime. **{ $name }** has not been touched.
+# In the question of Save, then pages-remove-left: { $n } pages taken out.
+pdfpages-save-removed = { $n ->
+    [one] **1 page** is taken out.
+   *[other] **{ $n } pages** are taken out.
+}
+# In the question of Save, Save as and Extract, when the PDF has a form and pages are left out.
+pdfpages-form = This PDF has a form. What is written in the fields of the pages left out **stays inside the new file**, even though it can no longer be seen.
+# In the name of the new file of Save as: "scan (edited).pdf".
+pdfpages-copy-word = edited
+# In the status bar.
+pdfpages-saved = { $name } saved.
+pdfpages-saved-undo = { $name } saved. In the grid, Ctrl + Z undoes it.
+# Why Save and Save as are off.
+pdfpages-nothing = Nothing has been changed.
+pdfpages-too-many = Too many changes at once for the PDF engine. Undo the last ones until Save works, save, then make the others.
 # In place of kept-title, kept-failed-phone and kept-failed-server, for a PDF.
 pdfpages-kept-title = PDF not saved
 pdfpages-kept-phone = **{ $name }** was not saved on the phone.

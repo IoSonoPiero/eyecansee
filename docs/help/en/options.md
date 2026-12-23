@@ -63,6 +63,7 @@ The tab also shows which ones are in use now, with their versions. A change appl
 - On a [PDF document](pdf.md) the mouse wheel always scrolls the pages; **Ctrl** + wheel zooms.
 - **Respect the PDF's restriction on printing** (on): a PDF whose author does not allow printing it is not printed. In the viewer **File > Print…** is grey and says why; in the grid the PDF is left out of the print and the status bar says so, and with only such PDFs chosen the print window does not open. Off: it prints anyway.
 - **Respect the PDF's restriction on copying its text** (on): the text of a PDF whose author does not allow copying it can be selected and searched, but **Ctrl + C** copies nothing and the status bar says why. Off: it is copied anyway.
+- **Respect the PDF's restriction on changing it** (on): the pages of a PDF whose author does not allow changing it can be looked at in **Edit pages…**, but not rotated, moved, removed or extracted, and a line at the top says why. Off: they are changed anyway. See [PDF documents](pdf.md).
 - The password to open a PDF is not a restriction of these: it is always needed.
 
 **Print scaling**: **None** prints PDF pages at their true size. **Shrink to printable area** makes smaller only the pages that go past the printer's margins; **Fit to printable area** brings every page to the size of the printable area. Images do not change. See [Printing](print.md).

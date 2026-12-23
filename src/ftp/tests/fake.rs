@@ -747,6 +747,12 @@ impl Seen {
     fn rename(&self, from: &str, to: &str) -> bool {
         let sent = self.stored.lock().unwrap().remove(from);
         if let Some(data) = sent {
+            // One of `ITEMS` it was sent over goes with it.
+            if let Some((dir, name)) = self.split(from)
+                && let Some((_, original)) = self.found(&dir, name)
+            {
+                self.removed.lock().unwrap().insert(original);
+            }
             self.stored.lock().unwrap().insert(to.to_string(), data);
             return true;
         }

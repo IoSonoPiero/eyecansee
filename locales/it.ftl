@@ -2225,6 +2225,24 @@ hint-pages-file = Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc +
 keys-edit-pages = modifica pagine
 
 ## Pagine di un PDF: Salva, Salva come, Estrai (src/pdf_pages/save.rs)
+# Mentre il motore PDF fa il file nuovo; sotto, dopo qualche secondo.
+pdfpages-making = Preparo il PDF nuovo…
+pdfpages-making-about = Con un PDF grande possono servire fino a due minuti, e intanto gli altri PDF aspettano. **{ $name }** non è stato toccato.
+# Nella domanda di Salva, poi pages-remove-left: { $n } pagine tolte.
+pdfpages-save-removed = { $n ->
+    [one] Viene tolta **1 pagina**.
+   *[other] Vengono tolte **{ $n } pagine**.
+}
+# Nella domanda di Salva, Salva come ed Estrai, quando il PDF ha un modulo e qualche pagina resta fuori.
+pdfpages-form = Questo PDF contiene un modulo. Ciò che è scritto nei campi delle pagine lasciate fuori **resta dentro il file nuovo**, anche se non si vede più.
+# Nel nome del file nuovo di Salva come: "scan (modificato).pdf".
+pdfpages-copy-word = modificato
+# Nella barra di stato.
+pdfpages-saved = { $name } salvato.
+pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z lo annulla.
+# Perché Salva e Salva come sono spenti.
+pdfpages-nothing = Non è cambiato niente.
+pdfpages-too-many = Troppe modifiche in una volta sola per il motore PDF. Annulla le ultime finché Salva non funziona, salva, poi fai le altre.
 # Al posto di kept-title, kept-failed-phone e kept-failed-server, per un PDF.
 pdfpages-kept-title = PDF non salvato
 pdfpages-kept-phone = **{ $name }** non è stato salvato sul telefono.

@@ -63,6 +63,8 @@ impl App {
         // path here is another one.
         let elsewhere = self.editor.as_ref().is_some_and(|w| w.saves_elsewhere(&self.base, &path));
         self.saving.remove(&path);
+        #[cfg(feature = "pdf")]
+        self.on_pdf_replaced(ctx, &path, &r);
         self.edit_saved(&path, r.is_ok());
         if r.is_err() {
             self.frames.removing(&path, None);
