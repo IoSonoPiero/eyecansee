@@ -290,17 +290,22 @@ impl crate::App {
                 // From the editor, on a place the grid no longer shows, or into a folder of another
                 // device: nothing there to select or list again.
                 let here = self.convert.as_ref().is_none_or(|w| w.dest_base(&self.base) == self.base);
+                // A file the grid never lists (a PDF, in a build without the feature `pdf`) is nothing
+                // to select, or the viewer can go to: it says where the file is.
+                let listed = here && crate::decode::is_media(&path);
                 let w = self.convert.take();
                 let from_viewer = w.as_ref().is_some_and(|w| w.from_viewer);
                 let shown = w.as_ref().map_or_else(|| path.clone(), |w| crate::navigation::shown(w.dest_base(&self.base), &path));
                 // The page's picture of the new file: the viewer draws it until the file is read.
                 // Not of all the pages: the viewer opens them on the first, not on the one it was on.
                 let whole = w.as_ref().is_some_and(|w| w.at != Some(0) && self.convert_whole(w));
-                let preview = w.as_ref().filter(|_| !whole).and_then(|w| match &w.result {
+                // Nor of a PDF, which the viewer shows as a page, with its margins.
+                let preview = w.as_ref().filter(|w| !whole && w.options.format != Format::Pdf).and_then(|w| match &w.result {
                     Some(Ok((_, preview))) => preview.clone(),
                     _ => None,
                 });
-                self.save_as_format = w.map(|w| w.options.format).or(self.save_as_format);
+                // Not PDF: the next photo is proposed in the format used before it (Piero, 23/12).
+                self.save_as_format = w.map(|w| w.options.format).filter(|f| *f != Format::Pdf).or(self.save_as_format);
                 // Opened from the editor: the page under it closes now that the file is written,
                 // before the viewer under it changes and says where the file went.
                 if self.editor.as_mut().is_some_and(|w| w.save_as_ended(true)) {
@@ -310,9 +315,9 @@ impl crate::App {
                     // only in the open folder, the only one listed for it.
                     // Saved elsewhere, a copy saved before it is not selected either (issue #98):
                     // the viewer stays on the image edited.
-                    self.select_after = (here && crate::source::parent(&path) == self.dir).then(|| path.clone());
+                    self.select_after = (listed && crate::source::parent(&path) == self.dir).then(|| path.clone());
                 }
-                if let Some(after) = viewer_after(from_viewer, Some(&path), here, &self.dir) {
+                if let Some(after) = viewer_after(from_viewer, Some(&path), listed, &self.dir) {
                     self.viewer_saved_as(after, &path, &shown, preview);
                 }
                 if here {
@@ -506,9 +511,10 @@ impl crate::App {
             let (original, options, generation, tx, ctx2, stop) = (original.clone(), w.options, w.generation, self.tx.clone(), ctx.clone(), w.preview_stop.flag());
             crate::logging::spawn_named("convert-preview", move || {
                 let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
+                let unwanted = stopped.clone();
                 let r = crate::heic_write::stopping_when(stopped, || encoded(&original, &options)).map(|bytes| {
                     // Its halves made here too, not on the window's thread (audit 3.10).
-                    let preview = crate::decode::decode(&bytes, &format!("x.{}", options.format.ext())).ok().map(Halved::of);
+                    let preview = if unwanted() { None } else { decoded_back(&original, &options, &bytes).map(Halved::of) };
                     (Arc::new(bytes), preview)
                 });
                 if tx.send(crate::loader::Msg::Encoded(generation, r)).is_ok() {
@@ -659,6 +665,21 @@ fn encoded(original: &Original, o: &Options) -> Result<Vec<u8>, String> {
     }
 }
 
+/// The file Save writes (`encoded`), as the page shows it: decoded back. Of a PDF the picture on
+/// its page (Piero, 23/12: not the sheet with its margins), so that the PDF engine is not needed:
+/// its JPEG, or without loss the very pixels, not compressed a second time only to be seen.
+fn decoded_back(original: &Original, o: &Options, file: &[u8]) -> Option<egui::ColorImage> {
+    match o.format {
+        Format::Pdf if o.pdf_lossless => {
+            let turned = o.turn.turned(&original.image);
+            Some(crate::decode::preview(turned.as_ref().unwrap_or(&original.image)))
+        }
+        // A JPEG, or a PNG in black and white: `decode` knows which from its bytes.
+        Format::Pdf => crate::decode::decode(&original.pdf_picture(o).ok()?, "x.png").ok(),
+        f => crate::decode::decode(file, &format!("x.{}", f.ext())).ok(),
+    }
+}
+
 /// Width and height of the file Save writes, from the original's: a quarter turn made in the
 /// viewer swaps them, an ICO is reduced into 256 × 256 as `encode` does (with
 /// `image::DynamicImage::resize`). Nothing else in Save as… changes them: the editor hands over
@@ -696,6 +717,9 @@ fn failed_line(what: &str, path: &str, id: &str, detail: &str) -> String {
         _ => format!("{what} {path:?} failed: {id} {detail}"),
     }
 }
+
+#[cfg(test)]
+mod pdf_tests;
 
 #[cfg(test)]
 mod tests {

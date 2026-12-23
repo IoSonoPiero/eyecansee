@@ -1,11 +1,11 @@
-//! Save as… of a TIFF of several pages (#439): the page shown, or all of them in a new TIFF, each
-//! encoded with the options chosen, one at a time in memory.
+//! Save as… of a TIFF of several pages (#439): the page shown, or all of them in a new TIFF or in a
+//! PDF (#22), each encoded with the options chosen, one at a time in memory.
 
 use eframe::egui;
 
 use super::Window;
 use crate::App;
-use crate::encode::{Format, Options, Original};
+use crate::encode::{Format, Options, Original, pdf};
 use crate::save_stop::{STOPPED, Stop};
 use crate::source::{Error, Store};
 use crate::tiff_file::mark::Mark;
@@ -14,6 +14,11 @@ use crate::transform::Turn;
 
 /// A page could not be read or encoded, so nothing was saved; with its number.
 pub(super) const PAGE_FAILED: &str = "convert-page-failed";
+
+/// The formats whose files hold several pages.
+fn many(f: Format) -> bool {
+    matches!(f, Format::Tiff | Format::Pdf)
+}
 
 /// What is done to every page.
 struct Work {
@@ -38,11 +43,11 @@ impl App {
 
     /// All the pages go in the new file.
     pub(super) fn convert_whole(&self, w: &Window) -> bool {
-        w.all_pages && w.options.format == Format::Tiff && self.convert_page_count(w).is_some()
+        w.all_pages && many(w.options.format) && self.convert_page_count(w).is_some()
     }
 
-    /// Under the options: which of the pictures of the file go in the new one. For a TIFF the box
-    /// of all the pages, ticked at first; when only one is saved, which.
+    /// Under the options: which of the pictures of the file go in the new one. For a TIFF or a PDF
+    /// the box of all the pages, ticked at first; when only one is saved, which.
     pub(super) fn pages_choice(&self, ui: &mut egui::Ui, w: &mut Window) {
         let Some(count) = self.convert_page_count(w) else {
             // The other frames of an animation (as Convert… says, leaving it out).
@@ -52,7 +57,7 @@ impl App {
             return;
         };
         let total = count.to_string();
-        if w.options.format == Format::Tiff {
+        if many(w.options.format) {
             ui.checkbox(&mut w.all_pages, self.i18n.t_args("convert-all-pages", &[("total", &total)]));
         }
         if !self.convert_whole(w) {
@@ -87,7 +92,7 @@ impl App {
     }
 }
 
-/// The new TIFF of every page of the TIFF `bytes` called `name`: all of them, or an error.
+/// The new file of every page of the TIFF `bytes` called `name`: all of them, or an error.
 fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
     let count = rewrite::whole(bytes).map_err(|e| e.source())?;
     let shown = match work.mark {
@@ -95,28 +100,37 @@ fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
         _ => work.shown,
     };
     let ram = crate::thumb_memory::ram();
-    let mut made = Vec::new();
+    let (mut made, mut document) = (Vec::new(), pdf::Document::new());
     for n in 0..count {
         if work.stop.raised() {
             return Err((STOPPED, String::new()));
         }
-        made.push(page(&rewrite::alone(bytes, n), name, n == shown, work, ram).map_err(|e| {
+        let page = page(&rewrite::alone(bytes, n), name, n == shown, work, ram).and_then(|(original, o)| match o.format {
+            Format::Pdf => document.add(original.pdf_page(&o)?),
+            _ => original.encode(&o).map(|file| made.push(file)),
+        });
+        page.map_err(|e| {
             log!("save as: page {} of {name:?} not made: {e}", n + 1);
             (PAGE_FAILED, (n + 1).to_string())
-        })?);
+        })?;
     }
-    rewrite::join(&made).map_err(|e| e.source())
+    match work.options.format {
+        // Refused only without pages, or with more than a PDF counts.
+        Format::Pdf => document.finish().map_err(|e| ("convert-error-other", e)),
+        _ => rewrite::join(&made).map_err(|e| e.source()),
+    }
 }
 
-/// A page (`shown`: the one shown), alone in the file `bytes`, as the page of Save as… encodes that one.
-fn page(bytes: &[u8], name: &str, shown: bool, work: &Work, ram: u64) -> Result<Vec<u8>, String> {
+/// A page (`shown`: the one shown), alone in the file `bytes`, and the options it is encoded with,
+/// as the page of Save as… encodes that one.
+fn page(bytes: &[u8], name: &str, shown: bool, work: &Work, ram: u64) -> Result<(Original, Options), String> {
     let size = bytes.len() as u64;
     if !work.anyway && let Some(need) = crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram) {
         return Err(format!("too large for the memory: {} MiB", need >> 20));
     }
     let image = crate::decode::decode_full(bytes, name)?;
     let turn = if shown { work.options.turn } else { Turn::default() };
-    Original::with_meta_beside(image, bytes, name, work.sidecar.as_deref()).alone().encode(&Options { turn, ..work.options })
+    Ok((Original::with_meta_beside(image, bytes, name, work.sidecar.as_deref()).alone(), Options { turn, ..work.options }))
 }
 
 /// Where the file of the page goes: the folder chosen, or the open place.

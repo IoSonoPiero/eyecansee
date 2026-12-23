@@ -236,7 +236,6 @@ impl Original {
 
     /// What goes on the page, already turned, as a file to look at: a JPEG, or a PNG for a page
     /// without loss. For the preview, without the PDF engine.
-    #[cfg_attr(not(test), allow(dead_code))] // For Save as… (#22).
     pub(crate) fn pdf_picture(&self, o: &Options) -> Result<Vec<u8>, String> {
         let turned = o.turn.turned(&self.image);
         let image = turned.as_ref().unwrap_or(&self.image);
