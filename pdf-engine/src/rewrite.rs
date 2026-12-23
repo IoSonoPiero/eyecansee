@@ -11,7 +11,7 @@ use std::path::Path;
 
 use pdfium_render::prelude::*;
 
-use crate::inherit;
+use crate::{forms, inherit};
 use crate::pages::{Bytes, MAX_FILE, Pages, Password};
 use crate::protocol::{Answer, Code};
 
@@ -110,7 +110,7 @@ impl Pages {
             Err(e) => return e,
         };
         let (Some(lib), Some(_)) = (lib, &doc.pdfium) else { return failed("not opened by PDFium") };
-        rebuilt(lib, &doc.data, doc.key.password.as_ref(), pages, &sheets).map_or_else(|e| e, |bytes| Answer::Pdf { pages: sheets.len() as u32, bytes })
+        rebuilt(lib, &doc.data, doc.key.password.as_ref(), pages, &sheets).map_or_else(|e| e, |(bytes, stuck)| Answer::Pdf { pages: sheets.len() as u32, bytes, stuck })
     }
 }
 
@@ -118,9 +118,39 @@ fn failed(why: &str) -> Answer {
     Answer::Error(Code::Write, why.into())
 }
 
+/// `data`, a PDF of `pages` pages that `password` opens, with `sheets` alone, and without what its
+/// document kept of the others (`forms`); whether fields of theirs are still in it. A file without
+/// them that does not come out right is not given: it is made again with them.
+fn rebuilt(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)]) -> Result<(Vec<u8>, bool), Answer> {
+    if sheets.len() == pages as usize {
+        return Ok((made(lib, data, password, pages, sheets)?, false));
+    }
+    let mut kept = vec![false; pages as usize];
+    for &(page, _) in sheets {
+        kept[page as usize] = true;
+    }
+    let taken = forms::without(data, password, &kept);
+    if let Some(clean) = taken.bytes
+        && let Ok(new) = made(lib, &Bytes::new(clean), password, pages, sheets)
+        && let Some(new) = as_meant(new, &taken.fields)
+    {
+        return Ok((new, taken.stuck));
+    }
+    Ok((made(lib, data, password, pages, sheets)?, taken.stuck || taken.went))
+}
+
+/// `new` when its form has the fields meant, with their values, and no others.
+fn as_meant(new: Vec<u8>, fields: &[forms::Field]) -> Option<Vec<u8>> {
+    let new = Bytes::new(new);
+    if forms::fields(&new)? != fields {
+        return None;
+    }
+    Bytes::into_inner(new)
+}
+
 /// `data`, a PDF of `pages` pages that `password` opens, with `sheets` alone; its pages counted
 /// again in the bytes made.
-fn rebuilt(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)]) -> Result<Vec<u8>, Answer> {
+fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)]) -> Result<Vec<u8>, Answer> {
     let moved = !sheets.is_sorted_by_key(|s| s.0);
     let own = if moved { inherit::own(data, password).map_err(failed)? } else { None };
     let raw = Raw::open(lib, own.as_deref().unwrap_or(data), password).ok_or_else(|| failed("not opened again"))?;

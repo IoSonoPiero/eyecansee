@@ -73,7 +73,7 @@ fn a_new_file_comes_back() {
     input.flush().unwrap();
     assert_eq!([line(), line(), line()], ["protocol 2 1\n".to_string(), format!("given {}\n", pdf.len()), "writable 1 1 0 2\n".to_string()]);
     let said = line();
-    let len = said.trim().strip_prefix("pdf 2 ").unwrap_or_else(|| panic!("{said}")).parse().unwrap();
+    let len = said.trim().strip_prefix("pdf 2 ").and_then(|s| s.strip_suffix(" 0")).unwrap_or_else(|| panic!("{said}")).parse().unwrap();
     let mut new = vec![0; len];
     std::io::Read::read_exact(&mut out, &mut new).unwrap();
     assert!(new.starts_with(b"%PDF-"));

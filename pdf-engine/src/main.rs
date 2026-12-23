@@ -37,12 +37,14 @@ mod fonts;
 mod fonts_linux;
 #[cfg(windows)]
 mod fonts_windows;
+mod forms;
 mod inherit;
 mod layers;
 mod lex;
 mod pages;
 mod protocol;
 mod rewrite;
+mod tags;
 mod text;
 
 use std::io::{BufReader, Write};

@@ -107,8 +107,11 @@
 //!   those pages by so many quarters clockwise more than their /Rotate: `0-9 12r1 11 13-200`. Pages
 //!   from 0, as the file has them, each at most once, at least one (`error request bad plan …`);
 //!   one it has not got is `error page …`. `len` counts plan and path together, as `find`.
-//!   Answered by `pdf <pages> <bytes>\n` and that many bytes, at most `MAX_FILE` (`error size …`
-//!   past them): the new PDF, `pages` counted by opening it again. An encrypted file stays so, with
+//!   Answered by `pdf <pages> <bytes> <stuck>\n` and that many bytes, at most `MAX_FILE`
+//!   (`error size …` past them): the new PDF, `pages` counted by opening it again. The fields of a
+//!   form that were only on pages left out are not in it (`forms`); `stuck` 1 when they are still
+//!   there, with what is written in them: an encrypted file, an XFA form that is the whole document,
+//!   a structure not followed, or a file that did not come out right without them. An encrypted file stays so, with
 //!   its passwords. `error write <why>` when PDFium does not open the file or refuses a step of the
 //!   work. The file given, or open, stays as it was.
 //!
@@ -255,8 +258,8 @@ pub enum Answer {
     /// Whether PDFium opens the file, whether its owner lets its pages be changed, its digital
     /// signatures and its pages (engine 1.5).
     Writable { pdfium: bool, change: bool, signatures: u32, pages: u32 },
-    /// A new PDF and its pages (engine 1.5).
-    Pdf { pages: u32, bytes: Vec<u8> },
+    /// A new PDF, its pages, and whether it still has the fields of pages left out (engine 1.5).
+    Pdf { pages: u32, bytes: Vec<u8>, stuck: bool },
     /// The version of the protocol spoken from now on, and whether PDFium is loaded.
     Protocol(u32, bool),
     /// A file given (protocol 2), of so many bytes.
@@ -409,8 +412,8 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         Answer::Layers(l) => out.write_all(layers_text(l).as_bytes())?,
         Answer::Permissions { print, copy } => writeln!(out, "permissions {} {}", u8::from(*print), u8::from(*copy))?,
         Answer::Writable { pdfium, change, signatures, pages } => writeln!(out, "writable {} {} {signatures} {pages}", u8::from(*pdfium), u8::from(*change))?,
-        Answer::Pdf { pages, bytes } => {
-            writeln!(out, "pdf {pages} {}", bytes.len())?;
+        Answer::Pdf { pages, bytes, stuck } => {
+            writeln!(out, "pdf {pages} {} {}", bytes.len(), u8::from(*stuck))?;
             out.write_all(bytes)?;
         }
         Answer::Protocol(n, pdfium) => writeln!(out, "protocol {n} {}", u8::from(*pdfium))?,
