@@ -222,6 +222,39 @@ fn the_keys_of_the_page() {
     assert!(h.app.clip.is_none() && h.app.act.is_none(), "Ctrl + C copied the files under the page");
 }
 
+/// After Undo and Redo the keyboard is on the first page ticked, wherever it was; with none ticked
+/// it stays on its page.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn undo_and_redo_go_to_the_pages_ticked() {
+    if own("undo_and_redo_go_to_the_pages_ticked") {
+        return;
+    }
+    let _on = pretend_on();
+    let mut h = opened("pages-undo", &fake::file(5, None));
+    let none = Modifiers::NONE;
+    let steps: Vec<(Key, Modifiers, &str, Vec<usize>, usize)> = vec![
+        (Key::ArrowRight, none, "0-4", vec![], 1),
+        (Key::Space, none, "0-4", vec![1], 1),
+        (Key::R, CTRL, "0 1r1 2-4", vec![1], 1),
+        (Key::End, none, "0 1r1 2-4", vec![1], 4),
+        (Key::Z, CTRL, "0-4", vec![1], 1),
+        (Key::End, none, "0-4", vec![1], 4),
+        (Key::Y, CTRL, "0 1r1 2-4", vec![1], 1),
+        (Key::Space, none, "0 1r1 2-4", vec![], 1),
+        (Key::End, none, "0 1r1 2-4", vec![], 4),
+        (Key::Z, CTRL, "0-4", vec![], 4),
+        (Key::Y, CTRL, "0 1r1 2-4", vec![], 4),
+    ];
+    for (n, (key, modifiers, plan, ticked, cursor)) in steps.into_iter().enumerate() {
+        h.key_with(key, modifiers);
+        h.frame(Vec::new());
+        assert_eq!(state(&h), (plan.to_string(), ticked, cursor), "step {n}: {key:?} {modifiers:?}");
+        let focused = h.ctx.memory(|m| m.focused());
+        assert_eq!(focused, Some(cell_id(page(&h).order.sheets()[cursor].from)), "step {n}: the keyboard");
+    }
+}
+
 /// The last page cannot go: with all of them ticked Del does nothing and the page says why, the
 /// button says it too; with none ticked the same for turning and moving.
 #[test]
