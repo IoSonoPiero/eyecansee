@@ -106,6 +106,7 @@ fn apart() {
         "fonts open" => fonts(&folder, false),
         "fonts fenced" => fonts(&folder, true),
         "places" => places(),
+        "rebuild" => crate::rewrite::tests::the_same_once(|| fence::raise().unwrap()),
         p => panic!("{p}"),
     }
 }
@@ -309,6 +310,13 @@ fn fonts_not_in_the_pdf_are_drawn_the_same_behind_the_fence() {
         assert_ne!(open[name], open[NOBODYS], "{name} is not drawn with the system's font: the test says nothing");
     }
     eprintln!("drawn the same behind the fence: {}", open.into_keys().collect::<Vec<_>>().join(", "));
+}
+
+/// Without PDFium too: said the same behind the fence.
+#[test]
+fn a_pdf_is_written_anew_behind_the_fence() {
+    let said = in_its_own_process("rebuild", &Folder::new("rebuild"));
+    assert!(std::env::var_os("EYECANSEE_PDFIUM_DIR").is_none() || said.contains("written anew behind the fence"), "{said}");
 }
 
 /// Whether a file can be made, and deleted, in each of the folders of `EYECANSEE_FENCE_PLACES`.

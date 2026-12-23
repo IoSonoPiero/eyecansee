@@ -1,0 +1,287 @@
+//! A PDF written anew with some of its pages, in another order, turned (engine 1.5, `writable` and
+//! `rebuild`; `protocol` says how they are asked and answered). PDFium does it, on a second opening
+//! of the bytes the engine holds: the document the viewer draws from is not touched. It changes the
+//! tree of the pages and their /Rotate, and writes the whole file (`FPDF_SaveAsCopy` without flags,
+//! never what changed added at its end, which would leave a page taken out in the file): the
+//! bookmarks, the forms, the layers and all that hangs from the catalog stay. The new file goes
+//! back to EyeCanSee as bytes: the engine writes no file.
+
+use std::ffi::{c_int, c_ulong, c_void};
+use std::path::Path;
+
+use pdfium_render::prelude::*;
+
+use crate::inherit;
+use crate::pages::{Bytes, MAX_FILE, Pages, Password};
+use crate::protocol::{Answer, Code};
+
+/// Pages `first` to `last` of the file in their order, each turned `turn` quarters clockwise more
+/// than it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Run {
+    pub first: u32,
+    pub last: u32,
+    pub turn: u8,
+}
+
+/// The plan of `rebuild` as written (`protocol`): `0-9 12r1 11`. What is wrong only for the file at
+/// hand (a page twice, one it has not got) is seen by `sheets`.
+pub fn plan(text: &[u8]) -> Result<Vec<Run>, String> {
+    let bad = |what: &str| format!("bad plan: {:?}", what.chars().take(40).collect::<String>());
+    // Digits alone: `parse` takes a sign too.
+    let page = |s: &str| if s.bytes().all(|b| b.is_ascii_digit()) { s.parse::<u32>().ok() } else { None };
+    let run = |word: &str| {
+        let (pages, turn) = match word.split_once('r') {
+            None => (word, 0),
+            Some((pages, turn)) => (pages, ["1", "2", "3"].iter().position(|t| *t == turn)? as u8 + 1),
+        };
+        let (first, last) = match pages.split_once('-') {
+            None => (page(pages)?, page(pages)?),
+            Some((a, b)) => (page(a)?, page(b)?),
+        };
+        (first < last || !pages.contains('-')).then_some(Run { first, last, turn })
+    };
+    let text = std::str::from_utf8(text).map_err(|_| "bad plan: not in ASCII".to_string())?;
+    text.split(' ').map(|word| run(word).ok_or_else(|| bad(word))).collect()
+}
+
+/// The pages of `plan` one by one, with their turns, for a file of `pages`: each of the file, and
+/// once at most.
+fn sheets(plan: &[Run], pages: u32) -> Result<Vec<(u32, u8)>, Answer> {
+    let mut named = vec![false; pages as usize];
+    let mut all = Vec::new();
+    for run in plan {
+        if run.last >= pages {
+            return Err(Answer::Error(Code::Page, format!("{} of {pages}", run.last)));
+        }
+        for page in run.first..=run.last {
+            if std::mem::replace(&mut named[page as usize], true) {
+                return Err(Answer::Error(Code::Request, format!("bad plan: page {page} twice")));
+            }
+            all.push((page, run.turn));
+        }
+    }
+    if all.is_empty() {
+        return Err(Answer::Error(Code::Request, "bad plan: no pages".into()));
+    }
+    Ok(all)
+}
+
+impl Pages {
+    /// Whether the file at `path` can be written anew, and what there is to know before
+    /// (`protocol`, `writable`).
+    pub fn writable(&mut self, path: &Path) -> Answer {
+        let pages = match self.count(path) {
+            Answer::Pages(n) => n,
+            e => return e,
+        };
+        let lib = self.pdfium;
+        let doc = match self.doc(path) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let raw = match (lib, &doc.pdfium) {
+            (Some(lib), Some(_)) => Raw::open(lib, &doc.data, doc.key.password.as_ref()),
+            _ => None,
+        };
+        match raw {
+            Some(raw) => Answer::Writable { pdfium: true, change: raw.change_allowed(), signatures: raw.signatures(), pages },
+            // hayro alone: what the owner allows and the signatures are not known.
+            None => Answer::Writable { pdfium: false, change: true, signatures: 0, pages },
+        }
+    }
+
+    /// The file at `path`, of `pages` pages, written anew as `plan` says (`protocol`, `rebuild`).
+    pub fn rebuild(&mut self, path: &Path, pages: u32, plan: &[Run]) -> Answer {
+        let there = match self.count(path) {
+            Answer::Pages(n) => n,
+            e => return e,
+        };
+        if there != pages {
+            return Answer::Error(Code::Page, format!("{there} pages, not {pages}"));
+        }
+        let sheets = match sheets(plan, pages) {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let lib = self.pdfium;
+        let doc = match self.doc(path) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let (Some(lib), Some(_)) = (lib, &doc.pdfium) else { return failed("not opened by PDFium") };
+        rebuilt(lib, &doc.data, doc.key.password.as_ref(), pages, &sheets).map_or_else(|e| e, |bytes| Answer::Pdf { pages: sheets.len() as u32, bytes })
+    }
+}
+
+fn failed(why: &str) -> Answer {
+    Answer::Error(Code::Write, why.into())
+}
+
+/// `data`, a PDF of `pages` pages that `password` opens, with `sheets` alone; its pages counted
+/// again in the bytes made.
+fn rebuilt(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)]) -> Result<Vec<u8>, Answer> {
+    let moved = !sheets.is_sorted_by_key(|s| s.0);
+    let own = if moved { inherit::own(data, password).map_err(failed)? } else { None };
+    let raw = Raw::open(lib, own.as_deref().unwrap_or(data), password).ok_or_else(|| failed("not opened again"))?;
+    if raw.pages() != pages {
+        return Err(failed("other pages when opened again"));
+    }
+    for &(page, turn) in sheets.iter().filter(|(_, turn)| *turn != 0) {
+        raw.turn(page, turn)?;
+    }
+    raw.keep(pages, sheets)?;
+    let bytes = raw.save(MAX_FILE)?;
+    drop(raw);
+    let again = Raw::open(lib, &bytes, password).ok_or_else(|| failed("the new file does not open"))?;
+    let n = again.pages();
+    drop(again);
+    if n as usize != sheets.len() {
+        return Err(failed(&format!("{n} pages in the new file, not {}", sheets.len())));
+    }
+    Ok(bytes)
+}
+
+/// A PDF opened by PDFium's own functions, closed at the end: pdfium-render keeps the handle of its
+/// documents to itself, and has nothing for signatures, moving pages or saving behind a limit.
+struct Raw<'a> {
+    b: &'static dyn PdfiumLibraryBindings,
+    /// PDFium's `FPDF_DOCUMENT`, a type pdfium-render does not name outside; never null.
+    handle: *mut c_void,
+    /// What PDFium reads until the document is closed.
+    _data: std::marker::PhantomData<&'a [u8]>,
+}
+
+impl Drop for Raw<'_> {
+    fn drop(&mut self) {
+        // SAFETY: opened by `open`, closed only here.
+        unsafe { self.b.FPDF_CloseDocument(self.handle.cast()) };
+    }
+}
+
+impl<'a> Raw<'a> {
+    fn open(lib: &'static Pdfium, data: &'a [u8], password: Option<&Password>) -> Option<Self> {
+        let b = lib.bindings();
+        // SAFETY: PDFium reads `data` until the document is closed, which `'a` outlives.
+        let handle = unsafe { b.FPDF_LoadMemDocument64(data, password.map(Password::as_str)) };
+        (!handle.is_null()).then(|| Raw { b, handle: handle.cast(), _data: std::marker::PhantomData })
+    }
+
+    fn pages(&self) -> u32 {
+        // SAFETY: the document is open.
+        u32::try_from(unsafe { self.b.FPDF_GetPageCount(self.handle.cast()) }).unwrap_or(0)
+    }
+
+    /// The signatures made: PDFium counts every field for one, also those nobody has signed yet,
+    /// which have no contents.
+    fn signatures(&self) -> u32 {
+        // SAFETY: the document is open, each signature is one it has (null, not used), and without
+        // a buffer PDFium says only how long its contents are.
+        unsafe {
+            let fields = self.b.FPDF_GetSignatureCount(self.handle.cast());
+            let made = |i: &c_int| {
+                let s = self.b.FPDF_GetSignatureObject(self.handle.cast(), *i);
+                !s.is_null() && self.b.FPDFSignatureObj_GetContents(s, std::ptr::null_mut(), 0) > 0
+            };
+            (0..fields).filter(made).count() as u32
+        }
+    }
+
+    /// Whether the owner lets the pages be changed (`may_change`), as the file says it also with the
+    /// owner's password, as `text::permission_bits`.
+    fn change_allowed(&self) -> bool {
+        // SAFETY: the document is open.
+        unsafe { may_change(self.b.FPDF_GetSecurityHandlerRevision(self.handle.cast()), self.b.FPDF_GetDocUserPermissions(self.handle.cast())) }
+    }
+
+    /// Page `page` turned `turn` quarters clockwise more than it is.
+    fn turn(&self, page: u32, turn: u8) -> Result<(), Answer> {
+        // SAFETY: the document is open; a page not opened (null) is not used, and the page is closed
+        // before the document.
+        let done = unsafe {
+            let p = self.b.FPDF_LoadPage(self.handle.cast(), page as c_int);
+            if p.is_null() {
+                return Err(failed(&format!("page {page} not opened")));
+            }
+            let to = (self.b.FPDFPage_GetRotation(p) + c_int::from(turn)) % 4;
+            self.b.FPDFPage_SetRotation(p, to);
+            let done = self.b.FPDFPage_GetRotation(p) == to;
+            self.b.FPDF_ClosePage(p);
+            done
+        };
+        if done { Ok(()) } else { Err(failed(&format!("page {page} not turned"))) }
+    }
+
+    /// Of the `pages` pages only `sheets`, in their order: the others taken out from the last to the
+    /// first, so that the numbers of those before stay, then those left moved once, all together.
+    fn keep(&self, pages: u32, sheets: &[(u32, u8)]) -> Result<(), Answer> {
+        // Where each page is once the others are out.
+        let mut left: Vec<u32> = sheets.iter().map(|s| s.0).collect();
+        left.sort_unstable();
+        for page in (0..pages).rev().filter(|p| left.binary_search(p).is_err()) {
+            // SAFETY: the document is open, the page is one it has.
+            unsafe { self.b.FPDFPage_Delete(self.handle.cast(), page as c_int) };
+        }
+        if self.pages() as usize != left.len() {
+            return Err(failed("pages not taken out"));
+        }
+        let order: Vec<c_int> = sheets.iter().map(|s| left.partition_point(|p| *p < s.0) as c_int).collect();
+        if order.is_sorted() {
+            return Ok(());
+        }
+        // SAFETY: the document is open, `order` lives until the call returns, with its length.
+        let moved = unsafe { self.b.FPDF_MovePages(self.handle.cast(), order.as_ptr(), order.len() as c_ulong, 0) };
+        if moved == 0 { Err(failed("pages not moved")) } else { Ok(()) }
+    }
+
+    /// The whole file as it is now, at most `most` bytes.
+    fn save(&self, most: u64) -> Result<Vec<u8>, Answer> {
+        let mut out = Out { version: 1, write: write_block, bytes: Vec::new(), most, full: false };
+        // SAFETY: the document is open; `out` begins as PDFium's `FPDF_FILEWRITE` and lives until
+        // the call returns, which alone uses it.
+        let saved = unsafe { self.b.FPDF_SaveAsCopy(self.handle.cast(), (&raw mut out).cast(), 0) };
+        if out.full {
+            return Err(Answer::Error(Code::Size, format!("the new file is over {most} bytes, or over the memory there is")));
+        }
+        if saved == 0 { Err(failed("not saved")) } else { Ok(out.bytes) }
+    }
+}
+
+/// Whether /P lets the pages be changed, in a file whose encryption is of `revision` (below 0: not
+/// encrypted): bit 4 (modify), or bit 11 (assemble: "insert, rotate, or delete pages", also with bit
+/// 4 off; ISO 32000, table 22), which revision 2 has not got: it is on there, whatever the owner
+/// said.
+fn may_change(revision: c_int, p: c_ulong) -> bool {
+    revision < 0 || p & (1 << 3) != 0 || (revision >= 3 && p & (1 << 10) != 0)
+}
+
+/// Where PDFium writes the new file: its `FPDF_FILEWRITE` (the first two fields), then ours.
+#[repr(C)]
+struct Out {
+    version: c_int,
+    write: unsafe extern "C" fn(*mut Out, *const c_void, c_ulong) -> c_int,
+    bytes: Vec<u8>,
+    most: u64,
+    /// It did not fit: over `most`, or no memory.
+    full: bool,
+}
+
+/// Adds `size` bytes at `data` to `out`: 1, or 0 when they do not fit, and PDFium stops.
+unsafe extern "C" fn write_block(out: *mut Out, data: *const c_void, size: c_ulong) -> c_int {
+    // SAFETY: PDFium gives back the `Out` it was given, which nothing else uses meanwhile.
+    let out = unsafe { &mut *out };
+    let size = size as usize;
+    if out.full || (out.bytes.len() as u64).saturating_add(size as u64) > out.most || out.bytes.try_reserve(size).is_err() {
+        out.full = true;
+        return 0;
+    }
+    if size > 0 {
+        // SAFETY: PDFium gives `size` bytes at `data`.
+        out.bytes.extend_from_slice(unsafe { std::slice::from_raw_parts(data.cast(), size) });
+    }
+    1
+}
+
+#[cfg(test)]
+#[path = "rewrite_tests.rs"]
+pub(crate) mod tests;
