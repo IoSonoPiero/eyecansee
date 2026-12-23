@@ -122,8 +122,10 @@ I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una v
 | OpenEXR | – (virgola mobile a 32 bit) | ✓ | – | `image` |
 | Radiance HDR | – | – | – | `image` |
 | Farbfeld | – (16 bit per canale) | ✓ | – | `image` |
+| PDF (l'immagine su una pagina) | pagina: A4, A3, Letter o grande come l'immagine; con perdita (qualità 1–100, dettaglio del colore come in un JPEG) o senza perdita (8 o 16 bit per canale) | modalità senza perdita | ✓ | `pdf-writer` |
 
 - JPEG e Radiance HDR non hanno la trasparenza: le parti trasparenti vengono appoggiate sul bianco. La codifica aritmetica dà file più piccoli e il JPEG senza perdita copie identiche, ma molti programmi non sanno aprire né gli uni né le altre.
+- In un PDF la pagina è girata come l'immagine, che sta al centro con margini di 1 cm (nessuno sulla pagina grande come l'immagine) e non viene mai ingrandita oltre la sua misura naturale: la sua risoluzione, tra 96 e 300 dpi, o 96 dpi se non ne ha una. Un PDF con perdita contiene un JPEG, con le parti trasparenti sul bianco; uno senza perdita mantiene la trasparenza. Un'immagine con solo nero puro e bianco puro viene sempre salvata senza perdita, un bit per pixel. Per salvare un PDF non serve il [motore PDF](components.md); per vederlo sì.
 - Dopo una rotazione, **Salva** riscrive sopra l'originale solo JPEG (anche con estensione `.jfif` o `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF e QOI, e i file PSD (vedi [Ruotare e riflettere](rotate.md)): un ICO contiene più dimensioni, OpenEXR e HDR più di quello che si vede.
 - Le HEIC le scrive FFmpeg, quello del sistema o quello che EyeCanSee scarica una volta sola: il programma non ha un suo codificatore HEVC, per i brevetti (vedi [Salva come](save-as.md)).
 - Una foto salvata da una HEIC a 10 bit o HDR (come le foto HDR dell'iPhone) diventa una foto a 8 bit senza HDR e perde le immagini ausiliarie, come la mappa di guadagno HDR e la mappa di profondità ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
@@ -131,7 +133,7 @@ I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una v
 
 ## Metadati nelle immagini salvate
 
-I metadati (EXIF, XMP, IPTC, profilo colore) si possono mantenere in JPEG, PNG, WebP, AVIF, HEIC e TIFF; BMP mantiene solo la risoluzione.
+I metadati (EXIF, XMP, IPTC, profilo colore) si possono mantenere in JPEG, PNG, WebP, AVIF, HEIC, TIFF e PDF; BMP mantiene solo la risoluzione.
 
 - L'**EXIF** passa da JPEG, PNG, WebP, TIFF, HEIC, AVIF, JPEG XL, PSD e dai RAW di ogni marca (provato su 49 fotocamere; i Kodak KDC danno solo una parte del loro). Dai RAW passano i campi di fotocamera, obiettivo, scatto, GPS, autore e copyright, non la nota del produttore (i dati propri della marca), i cui riferimenti puntano dentro il file originale. Da JPEG, PNG e WebP la nota passa nelle copie JPEG, PNG, WebP e AVIF; da HEIC, AVIF e JPEG XL, e nelle copie TIFF, passa quando non dipende dalla sua posizione nel file (Apple, Google, Fujifilm, Nikon, Olympus, OM System) e resta fuori per le altre marche (Samsung, Xiaomi, Canon, Sony…). I tag che descrivono i dati RAW stessi (sensore, strisce, anteprime, calibrazione DNG) restano fuori.
 - In un JPEG l'EXIF e l'IPTC devono stare ciascuno in 64 KB. Un EXIF troppo grande perde prima la miniatura dell'originale, poi se serve la nota del produttore, così la fotocamera, la data e il luogo restano; un XMP troppo grande si divide (vedi sotto). Ciò che non ci sta nemmeno così resta fuori, e Salva come, il riepilogo di Converti e la finestra di salvataggio dell'editor dicono quale parte.

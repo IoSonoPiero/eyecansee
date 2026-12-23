@@ -117,6 +117,9 @@ hayro-jpeg2000 = "0.6.0"
 # The colour profile of a JPEG 2000 applied to its pixels (decode/jp2.rs); already built for image and
 # hayro-jpeg2000, same version.
 moxcms = "0.8.2"
+# Saving pictures as PDF (#22, src/encode/pdf.rs), on Linux and Windows; already built for krilla (the
+# printing on Linux). MIT OR Apache-2.0.
+pdf-writer = "0.15.0"
 # Updates from the GitHub releases: download over HTTPS (on rustls, already built for FTPS) and SHA-256 check;
 # 3.5 for the time limit between two pieces of a download (`timeout_per_read`). Held at 3.5.x: 3.6 brings
 # aws-lc-rs, a C library built with cmake and nasm (review of 21/12/2026).

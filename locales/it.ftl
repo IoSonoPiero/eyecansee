@@ -1734,6 +1734,10 @@ convert-gif-quality = Qualità della riduzione dei colori
 convert-tga-rle = Compresso (RLE; qualche vecchio programma non lo apre)
 convert-ico-reduced = Un'icona contiene al massimo 256 × 256 pixel: l'immagine viene ridotta.
 convert-on-white = Questo formato non ha la trasparenza: le parti trasparenti diventano bianche.
+# A picture saved as PDF (#22): the page it goes on; A4, A3 and Letter are written so.
+convert-pdf-page = Pagina
+convert-pdf-paper-image = Grande come l'immagine
+pdf-save-too-large = Questa immagine è troppo grande per un PDF con queste opzioni.
 menu-image = Immagine
 menu-transform = Trasforma
 tf-flip-h = Rifletti orizzontalmente

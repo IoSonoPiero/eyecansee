@@ -627,11 +627,11 @@ fn proposed(last: Option<Format>, default: Format, side: u32) -> Format {
 }
 
 /// The longest side the format's encoder writes: libwebp 16383, libjpeg-turbo 65500, GIF and TGA
-/// 65535 (sizes in 16 bits); the others have no limit an image reaches (ICO is reduced).
+/// 65535 (sizes in 16 bits), a PDF as the JPEG it starts with; the others have no limit an image reaches (ICO is reduced).
 fn max_side(f: Format) -> Option<u32> {
     match f {
         Format::Webp => Some(16_383),
-        Format::Jpeg => Some(65_500),
+        Format::Jpeg | Format::Pdf => Some(crate::encode::pdf::JPEG_SIDE),
         Format::Gif | Format::Tga => Some(65_535),
         _ => None,
     }
@@ -960,13 +960,13 @@ mod tests {
     }
 
     /// The limits of `max_side` are those of the encoders: one pixel more fails, the limit itself
-    /// is written.
+    /// is written. The pixels are not black: a PDF has no such limit without a JPEG.
     #[test]
     fn max_side_is_the_encoders() {
         for f in Format::ALL {
             let Some(max) = max_side(f) else { continue };
             let o = Options { format: f, ..Options::default() };
-            let at = |w| Original::with_meta(image::DynamicImage::new_rgb8(w, 1), &[]).alone().encode(&o);
+            let at = |w| Original::with_meta(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, 1, image::Rgb([200, 120, 40]))), &[]).alone().encode(&o);
             assert!(at(max).is_ok(), "{f:?} at {max}");
             assert!(at(max + 1).is_err(), "{f:?} at {}", max + 1);
         }

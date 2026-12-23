@@ -122,8 +122,10 @@ PDF documents need the PDF engine, an add-on downloaded once (6.9 MB on Windows,
 | OpenEXR | – (32-bit float) | ✓ | – | `image` |
 | Radiance HDR | – | – | – | `image` |
 | Farbfeld | – (16 bits per channel) | ✓ | – | `image` |
+| PDF (the image on a page) | page: A4, A3, Letter or as large as the image; lossy (quality 1–100, colour detail as in a JPEG) or lossless (8 or 16 bits per channel) | lossless mode | ✓ | `pdf-writer` |
 
 - JPEG and Radiance HDR have no transparency: transparent parts are laid on white. Arithmetic coding makes smaller files and lossless JPEG makes exact copies, but many programs cannot open either of them.
+- In a PDF the page is turned like the image, which is centred within margins of 1 cm (none on a page as large as the image) and never enlarged past its natural size: its resolution, between 96 and 300 dpi, or 96 dpi without one. A lossy PDF holds a JPEG, with transparent parts on white; a lossless one keeps the transparency. An image with only pure black and pure white is always saved without loss, one bit per pixel. Saving a PDF does not need the [PDF engine](components.md); viewing it does.
 - After a turn, **Save** writes back over the original only JPEG (also named `.jfif` or `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF and QOI, and PSD files (see [Rotating and flipping](rotate.md)): an ICO holds several sizes, OpenEXR and HDR more than what is shown.
 - HEIC is written by FFmpeg, the system's or the one EyeCanSee downloads once: the program has no HEVC encoder of its own, because of the patents (see [Save as](save-as.md)).
 - A photo saved from a 10-bit or HDR HEIC (such as an iPhone HDR photo) becomes an 8-bit photo without HDR and loses the auxiliary images, such as the HDR gain map and the depth map ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
@@ -131,7 +133,7 @@ PDF documents need the PDF engine, an add-on downloaded once (6.9 MB on Windows,
 
 ## Metadata in saved images
 
-The metadata (EXIF, XMP, IPTC, colour profile) can be kept in JPEG, PNG, WebP, AVIF, HEIC and TIFF; BMP keeps only the resolution.
+The metadata (EXIF, XMP, IPTC, colour profile) can be kept in JPEG, PNG, WebP, AVIF, HEIC, TIFF and PDF; BMP keeps only the resolution.
 
 - **EXIF** is carried over from JPEG, PNG, WebP, TIFF, HEIC, AVIF, JPEG XL, PSD and the RAW files of every maker (tested on 49 cameras; Kodak KDC files give only part of theirs). From RAW files the camera, lens, shot, GPS, author and copyright fields go in, not the maker note (the camera maker's own data), whose offsets point into the original file. From JPEG, PNG and WebP files the maker note goes into JPEG, PNG, WebP and AVIF copies; from HEIC, AVIF and JPEG XL files, and in TIFF copies, it goes in when it does not depend on its place in the file (Apple, Google, Fujifilm, Nikon, Olympus, OM System) and is left out for the other makers (Samsung, Xiaomi, Canon, Sony…). The tags that describe the RAW data itself (sensor, strips, previews, DNG calibration) are left out.
 - In a JPEG the EXIF and the IPTC must each fit in 64 KB. An EXIF too large loses first the thumbnail of the original, then if needed the maker note, so that the camera, the date and the place stay; an XMP too large is split (see below). What does not fit even so is left out, and Save as, the summary of Convert and the editor's save window say which part.

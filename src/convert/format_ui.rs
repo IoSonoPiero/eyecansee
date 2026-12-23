@@ -5,6 +5,7 @@ use eframe::egui;
 
 use super::{Window, keeps_hdr};
 use crate::batch::with_ext;
+use crate::encode::pdf::Paper;
 use crate::encode::{Chroma, Format, Options, Original, PngFilter, TiffCompression};
 use crate::i18n::I18n;
 use crate::meta_strip::Keep;
@@ -75,7 +76,7 @@ fn quality(ui: &mut egui::Ui, v: &mut u8, label: String) {
 /// than an icon (`big`); with several images, as if they all were.
 pub(crate) fn format_options(ui: &mut egui::Ui, o: &mut Options, alpha: bool, big: bool, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    if alpha && matches!(o.format, Format::Jpeg | Format::Hdr) {
+    if alpha && (matches!(o.format, Format::Jpeg | Format::Hdr) || o.format == Format::Pdf && !o.pdf_lossless) {
         ui.weak(t("convert-on-white"));
     }
     match o.format {
@@ -96,6 +97,7 @@ pub(crate) fn format_options(ui: &mut egui::Ui, o: &mut Options, alpha: bool, bi
             ui.add_enabled(crate::heic_write::ready().is_some_and(|r| r.ten_bit), egui::Checkbox::new(&mut o.heic_ten_bit, t("convert-ten-bit")));
         }
         Format::Tiff => tiff_options(ui, o, i18n),
+        Format::Pdf => pdf_options(ui, o, i18n),
         Format::Gif => {
             whole(ui, &mut o.gif_quality, 1..=30, t("convert-gif-quality"));
         }
@@ -109,28 +111,55 @@ pub(crate) fn format_options(ui: &mut egui::Ui, o: &mut Options, alpha: bool, bi
     }
 }
 
+/// The quality of a JPEG file, or of the pictures of a PDF.
+fn jpeg_quality(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
+    let t = |id| i18n.t(id);
+    quality(ui, &mut o.jpeg_quality, t("convert-quality"));
+    egui::ComboBox::from_label(t("convert-chroma"))
+        .selected_text(t(match o.chroma {
+            Chroma::Full => "convert-chroma-full",
+            Chroma::Half => "convert-chroma-half",
+            Chroma::Quarter => "convert-chroma-quarter",
+            Chroma::Grey => "convert-chroma-grey",
+        }))
+        .show_list(ui, |ui| {
+            crate::confirm::choice(ui, &mut o.chroma, Chroma::Full, t("convert-chroma-full"));
+            crate::confirm::choice(ui, &mut o.chroma, Chroma::Half, t("convert-chroma-half"));
+            crate::confirm::choice(ui, &mut o.chroma, Chroma::Quarter, t("convert-chroma-quarter"));
+            crate::confirm::choice(ui, &mut o.chroma, Chroma::Grey, t("convert-chroma-grey"));
+        });
+}
+
 fn jpeg_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    ui.add_enabled_ui(!o.jpeg_lossless, |ui| {
-        quality(ui, &mut o.jpeg_quality, t("convert-quality"));
-        egui::ComboBox::from_label(t("convert-chroma"))
-            .selected_text(t(match o.chroma {
-                Chroma::Full => "convert-chroma-full",
-                Chroma::Half => "convert-chroma-half",
-                Chroma::Quarter => "convert-chroma-quarter",
-                Chroma::Grey => "convert-chroma-grey",
-            }))
-            .show_list(ui, |ui| {
-                crate::confirm::choice(ui, &mut o.chroma, Chroma::Full, t("convert-chroma-full"));
-                crate::confirm::choice(ui, &mut o.chroma, Chroma::Half, t("convert-chroma-half"));
-                crate::confirm::choice(ui, &mut o.chroma, Chroma::Quarter, t("convert-chroma-quarter"));
-                crate::confirm::choice(ui, &mut o.chroma, Chroma::Grey, t("convert-chroma-grey"));
-            });
-    });
+    ui.add_enabled_ui(!o.jpeg_lossless, |ui| jpeg_quality(ui, o, i18n));
     ui.checkbox(&mut o.progressive, t("convert-progressive"));
     ui.checkbox(&mut o.optimize, t("convert-optimize"));
     ui.checkbox(&mut o.arithmetic, t("convert-arithmetic"));
     ui.checkbox(&mut o.jpeg_lossless, t("convert-jpeg-lossless"));
+}
+
+/// The page, then as WebP: lossy, as a JPEG, or lossless.
+fn pdf_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
+    let t = |id| i18n.t(id);
+    let label = |p: Paper| match p {
+        Paper::A4 => "A4".to_string(),
+        Paper::A3 => "A3".to_string(),
+        Paper::Letter => "Letter".to_string(),
+        Paper::Image => t("convert-pdf-paper-image"),
+    };
+    egui::ComboBox::from_label(t("convert-pdf-page")).selected_text(label(o.pdf_paper)).show_list(ui, |ui| {
+        for p in Paper::ALL {
+            crate::confirm::choice(ui, &mut o.pdf_paper, p, label(p));
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut o.pdf_lossless, false, t("convert-lossy"));
+        ui.radio_value(&mut o.pdf_lossless, true, t("convert-lossless-mode"));
+    });
+    if !o.pdf_lossless {
+        jpeg_quality(ui, o, i18n);
+    }
 }
 
 fn png_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
@@ -223,6 +252,7 @@ pub(super) fn meta_options(ui: &mut egui::Ui, o: &mut Options, (original, covere
         Format::Ico => original.image.width().max(original.image.height()) <= crate::encode::ICO_SIDE,
         Format::Webp => o.webp_lossless && o.near_lossless == 100,
         Format::Jpeg => o.jpeg_lossless,
+        Format::Pdf => o.pdf_lossless,
         _ => false,
     };
     if lossless {
