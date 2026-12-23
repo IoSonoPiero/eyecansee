@@ -50,8 +50,6 @@ pub(crate) struct Outcome<'a> {
     pub(crate) one_pdf: Option<&'a Result<String, crate::source::Error>>,
     pub(crate) in_pdf: usize,
     pub(crate) pdf_pages: usize,
-    /// The work was to make one PDF, also when it was stopped and `one_pdf` is `None`.
-    pub(crate) joined: bool,
     /// Resize with a preset: its own words for a format not written (it has no format to choose).
     pub(crate) preset: bool,
     /// The destination, as the address bar shows it.
@@ -168,6 +166,8 @@ pub(crate) fn item(i18n: &I18n, id: &str, detail: &str, names: bool) -> (String,
 pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Summary {
     let n = |n: usize| n.to_string();
     // What was done, then (`left`) what was not: the time and the sizes go between them (FINOP).
+    // The files left out are counted by their groups alone, below: "1 file left out" over
+    // "1 error" read as two (PDF3N, CONVE).
     let mut lines: Vec<String> = o.one_pdf.map(|r| one_pdf(i18n, r, o)).into_iter().collect();
     let mut left: Vec<String> = Vec::new();
     let pdf = matches!(o.one_pdf, Some(Ok(_)));
@@ -185,10 +185,6 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     }
     if !o.frames_only.is_empty() {
         left.push(i18n.t_args("summary-frames-left-out", &[("n", &n(o.frames_only.len()))]));
-    }
-    // With one PDF the groups below count them: "1 file left out" over "1 error" read as two.
-    if !o.failed.is_empty() && !o.joined {
-        left.push(i18n.t_args("summary-left-out", &[("n", &n(o.failed.len()))]));
     }
     if o.done < o.total {
         left.push(i18n.t_args("summary-not-done", &[("n", &n(o.total - o.done))]));
@@ -335,7 +331,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, joined: false, preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// The one PDF of the pictures (#22): how many are in it, its name and where, before the other
@@ -345,12 +341,12 @@ mod tests {
         let (en, it) = (I18n::new("en"), I18n::new("it"));
         let made = Ok("Fiori (2).pdf".to_string());
         let left = [(NOT_OPENED, "a.png\u{1}made up".to_string())];
-        let o = Outcome { one_pdf: Some(&made), in_pdf: 12, pdf_pages: 12, joined: true, ..outcome(&left, 0, 13, 13) };
+        let o = Outcome { one_pdf: Some(&made), in_pdf: 12, pdf_pages: 12, ..outcome(&left, 0, 13, 13) };
         let s = summary(&en, "batch-title", &o, "/p/converted".into());
         assert!(s.text.starts_with("**12 images** in the PDF **Fiori \\(2\\)\\.pdf**, saved in **\\/p\\/converted**.\n\nIt took"), "{}", s.text);
         assert!(s.open.is_some() && s.text.contains("File size:") && s.copy.contains("a.png"), "{}", s.copy);
         // A video beside it.
-        let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 1, joined: true, ..outcome(&[], 1, 2, 2) }, String::new());
+        let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 1, ..outcome(&[], 1, 2, 2) }, String::new());
         assert!(s.text.starts_with("**1 immagine** nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **\\/p\\/converted**.\n\n**1 file** salvato in **\\/p\\/converted**.\n\nCi sono voluti") && !s.warning, "{}", s.text);
         // Not made: why, in both languages, never an id nor the library's text.
         #[cfg(unix)]
@@ -386,16 +382,19 @@ mod tests {
         for (lang, three, alone, error, left_out) in texts {
             let i18n = I18n::new(lang);
             let said = |o: &Outcome| summary(&i18n, "batch-title", o, "/p/converted".into());
-            let s = said(&Outcome { one_pdf: Some(&made), in_pdf: 3, pdf_pages: 5, joined: true, ..outcome(&left, 0, 5, 5) });
+            let s = said(&Outcome { one_pdf: Some(&made), in_pdf: 3, pdf_pages: 5, ..outcome(&left, 0, 5, 5) });
             assert!(s.copy.starts_with(three) && !s.copy.contains(left_out), "{}", s.copy);
             assert_eq!((s.copy.matches(error).count(), s.copy.matches("a.png").count(), s.groups.len()), (1, 1, 2), "{}", s.copy);
-            let s = said(&Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 3, joined: true, ..outcome(&[], 0, 1, 1) });
+            let s = said(&Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 3, ..outcome(&[], 0, 1, 1) });
             assert!(s.copy.starts_with(alone), "{}", s.copy);
-            // Stopped: no PDF, the two files looked at and left out still counted once.
-            let s = said(&Outcome { joined: true, ..outcome(&left, 0, 2, 5) });
+            // Not in one PDF (CONVE): the same, with files saved, with none, and stopped.
+            let s = said(&outcome(&left, 3, 5, 5));
+            assert_eq!((s.copy.contains(left_out), s.copy.matches(error).count(), s.groups.len(), s.warning), (false, 1, 2, true), "{}", s.copy);
+            let s = said(&outcome(&left, 0, 2, 2));
+            assert!(s.text.starts_with(&i18n.t("summary-nothing")) && !s.copy.contains(left_out) && s.groups.len() == 2 && s.open.is_none(), "{}", s.copy);
+            // Stopped: one PDF or not, the two files looked at and left out counted once.
+            let s = said(&outcome(&left, 0, 2, 5));
             assert!(s.copy.starts_with("3 file") && !s.copy.contains(left_out) && s.groups.len() == 2, "{}", s.copy);
-            // Not in one PDF: as before.
-            assert!(said(&outcome(&left, 3, 5, 5)).copy.contains(left_out));
         }
     }
 
@@ -411,13 +410,13 @@ mod tests {
         assert_eq!(s.open.as_deref(), Some("/p/converted"));
         let failed = [("skip-not-picture", "a.txt".to_string())];
         let s = summary(&i18n, "batch-title", &outcome(&failed, 1, 5, 9), String::new());
-        assert_eq!(s.text, "**1 file** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).\n\n**1 file** left out.\n**4 files** not done: the work was stopped.");
+        assert_eq!(s.text, "**1 file** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).\n\n**4 files** not done: the work was stopped.");
         assert!(s.warning);
         let stopped = summary(&i18n, "batch-title", &outcome(&[], 1, 5, 9), String::new());
         assert!(!stopped.warning && stopped.text.ends_with("\n\n**4 files** not done: the work was stopped."), "{}", stopped.text);
         // Nothing saved: no folder to open, no sizes.
         let s = summary(&i18n, "batch-title-resize", &outcome(&failed, 0, 1, 1), String::new());
-        assert_eq!((s.open, s.text.as_str()), (None, "**1 file** left out.\n\nIt took 1 min 15 s."));
+        assert_eq!((s.open, s.text.as_str()), (None, "No file was saved.\n\nIt took 1 min 15 s."));
         let s = summary(&i18n, "batch-title", &outcome(&[], 0, 0, 0), String::new());
         assert!(s.warning && s.text.starts_with("No file was saved.\n\n"), "{}", s.text);
         // Nothing left out: Copy takes the text as it reads.
@@ -512,7 +511,7 @@ mod tests {
         assert!(s.groups[0].items.len() > FOLD);
         let files: Vec<String> = (1..=15).map(|i| format!("- foto_{i}.heic")).collect();
         let want = format!("\n\n15 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:\n{}\n\n1 file di un tipo su cui questa voce non lavora:\n- nota.txt", files.join("\n"));
-        assert!(s.copy.starts_with("2 file salvati in /p/converted.\n\nCi sono voluti 1 min 15 s.") && s.copy.contains("\n\n16 file esclusi.\n\n15 file in un formato"), "{}", s.copy);
+        assert!(s.copy.starts_with("2 file salvati in /p/converted.\n\nCi sono voluti 1 min 15 s.") && !s.copy.contains("16 file"), "{}", s.copy);
         assert!(s.copy.ends_with(&want), "{}", s.copy);
     }
 
@@ -623,7 +622,7 @@ mod tests {
         let thin = [(META_TOO_LARGE, "b.png (EXIF)".to_string()), (META_TOO_LARGE, format!("a.tif (EXIF {} XMP)", crate::encoders::AND))];
         let failed = [("skip-not-picture", "c.txt".to_string())];
         let s = summary(&i18n, "batch-title", &Outcome { left_out_meta: &thin, ..outcome(&failed, 2, 3, 3) }, String::new());
-        assert!(s.text.starts_with("**2 files** saved in **\\/p\\/converted**.\n\nIt took") && s.text.ends_with("\n\n**2 files** saved without part of their metadata, because it is too large for a JPEG file.\n**1 file** left out."), "{}", s.text);
+        assert!(s.text.starts_with("**2 files** saved in **\\/p\\/converted**.\n\nIt took") && s.text.ends_with("\n\n**2 files** saved without part of their metadata, because it is too large for a JPEG file."), "{}", s.text);
         assert_eq!(s.groups[0].heading, "2 files saved without the metadata named in brackets, too large for a JPEG file:");
         assert_eq!(s.groups[0].items, ["a\\.tif \\(EXIF and XMP\\)", "b\\.png \\(EXIF\\)"]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { left_out_meta: &thin[..1], ..outcome(&[], 1, 1, 1) }, String::new());
@@ -639,7 +638,7 @@ mod tests {
         let thin = [(META_TOO_LARGE, "c.png (EXIF)".to_string())];
         let failed = [("skip-not-picture", "d.txt".to_string())];
         let s = summary(&I18n::new("en"), "batch-title", &Outcome { frames_only: &frames, left_out_meta: &thin, ..outcome(&failed, 3, 4, 4) }, String::new());
-        assert!(s.text.contains("**1 file** saved without part of its metadata, because it is too large for a JPEG file.\n**2 drawings** saved with some images shown only as a frame: too many to draw.\n**1 file** left out."), "{}", s.text);
+        assert!(s.text.contains("**1 file** saved without part of its metadata, because it is too large for a JPEG file.\n**2 drawings** saved with some images shown only as a frame: too many to draw."), "{}", s.text);
         assert_eq!(s.groups[1].heading, "2 drawings saved with some images shown only as a frame:");
         assert_eq!(s.groups[1].items, ["a\\.dwg", "b\\.dxf"]);
         assert!(s.groups[2].heading.starts_with("1 "), "{}", s.groups[2].heading);

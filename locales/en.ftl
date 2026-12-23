@@ -2807,10 +2807,6 @@ summary-pages-left-out = { $n ->
     [one] **1 page** left out.
    *[other] **{ $n } pages** left out.
 }
-summary-left-out = { $n ->
-    [one] **1 file** left out.
-   *[other] **{ $n } files** left out.
-}
 summary-not-done = { $n ->
     [one] **1 file** not done: the work was stopped.
    *[other] **{ $n } files** not done: the work was stopped.

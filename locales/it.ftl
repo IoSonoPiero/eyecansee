@@ -2820,10 +2820,6 @@ summary-pages-left-out = { $n ->
     [one] **1 pagina** esclusa.
    *[other] **{ $n } pagine** escluse.
 }
-summary-left-out = { $n ->
-    [one] **1 file** escluso.
-   *[other] **{ $n } file** esclusi.
-}
 summary-not-done = { $n ->
     [one] **1 file** non fatto: il lavoro è stato fermato.
    *[other] **{ $n } file** non fatti: il lavoro è stato fermato.
