@@ -234,6 +234,11 @@ fn select_and_copy_with_the_engine_live() {
 
     for (i, allowed) in [(1, true), (2, false)] {
         let p = open_pdf(&mut h, i);
+        // Past the time of a double click since the last click: the same document as the PDF before,
+        // so the same point, and opened in less than 0.3 s its double click was egui's third.
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
         let text = h.app.pdf.docs[&p].text.pages[&0].clone();
         let all = text.text(0..text.chars.len());
         let start = all.find("internazionale").expect("the word broken at the end of a line");
