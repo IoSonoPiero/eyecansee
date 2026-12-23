@@ -112,7 +112,7 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
         return tokio::join!(local::write_over(op, path, file, chunks, away), relay).0;
     }
-    source::SAVING.lock().unwrap().insert(path.to_string());
+    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let (new, old) = (source::save_names(path).0, source::aside_name(path));
     let r = match op.write_chunks_as(&new, size, chunks, false, modified).await {
         Ok(()) => put_in_place(op, &new, path, &old).await,
@@ -121,7 +121,6 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
     // The file there may be another one now: the copy kept of the one opened is no longer it
     // (#357; audit 6/12 T.4). After the change, so that no read meanwhile keeps the old one again.
     crate::open_copy::forget(op, path);
-    source::SAVING.lock().unwrap().remove(path);
     r.map(|()| None)
 }
 

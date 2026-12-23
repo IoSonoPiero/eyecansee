@@ -179,7 +179,13 @@ fn owner(dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
 /// Is the hidden file `file` of `dir` that of an image this process is saving (`SAVING`)?
 /// `Store::recover` leaves it alone, so a listing need not even look (audit 2.24).
 pub(crate) fn being_saved(dir: &str, file: &File) -> bool {
-    owner(dir, name(&file.path), &HashSet::new()).is_some_and(|image| SAVING.lock().unwrap().contains(&format!("{dir}{image}")))
+    image_of(dir, file).is_some_and(|image| SAVING.lock().unwrap().contains(&image))
+}
+
+/// The path of the image of `dir` whose save made the hidden file `file`; `None` for a cut name
+/// that no save of this process tells (`owner`).
+pub(crate) fn image_of(dir: &str, file: &File) -> Option<String> {
+    owner(dir, name(&file.path), &HashSet::new()).map(|image| format!("{dir}{image}"))
 }
 
 /// What to do when an item put back from the trash finds its name taken (`Store::restore`).

@@ -340,6 +340,13 @@ mod tests {
         let mine = || take_gone().into_iter().filter(|p| p == gone).count();
         assert_eq!(mine(), 3);
         assert_eq!(mine(), 0, "taken once");
+        // Not one being saved over: away for a moment (SALVGR).
+        let save = crate::save_lock::saving(&op, vec![gone.to_string()]);
+        assert!(rt.block_on(op.read(gone)).is_err() && rt.block_on(op.read_range(gone, 0, 1)).is_err() && rt.block_on(op.size(gone)).is_err());
+        assert_eq!(mine(), 0, "taken for a file deleted");
+        drop(save);
+        assert!(rt.block_on(op.read(gone)).is_err());
+        assert_eq!(mine(), 1, "really gone");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
