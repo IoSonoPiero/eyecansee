@@ -273,5 +273,7 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `a_signature_on_a_page_taken_out_goes` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_words_of_the_tags_go` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `what_cannot_be_taken_out_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_form_only_pdfium_reads_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_form_in_a_broken_file_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_doubtful_file_is_made_again` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_collection_without_a_page` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium and the private collection, or another folder of PDFs, each made without a page: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES; EYECANSEE_FORMS_OUT=<folder> keeps the new files that lost a field, for other programs to open

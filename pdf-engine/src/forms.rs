@@ -72,18 +72,24 @@ fn has_form(root: &Dict) -> bool {
 }
 
 /// `data`, a PDF that `password` opens, without what its document keeps of the pages not `kept`
-/// (one for each of its pages).
-pub fn without(data: &Bytes, password: Option<&Password>, kept: &[bool]) -> Taken {
+/// (one for each of its pages). `form`: whether PDFium, which writes the new file, sees a form in
+/// it; asked when hayro cannot be relied on for that.
+pub fn without(data: &Bytes, password: Option<&Password>, kept: &[bool], form: impl Fn() -> bool) -> Taken {
     let nothing = |stuck| Taken { stuck, ..Taken::default() };
-    // Not read by hayro: whether it has a form is seen in its bytes alone.
-    let Some(pdf) = open(data, password) else { return nothing(data.windows(9).any(|w| w == b"/AcroForm")) };
+    let Some(pdf) = open(data, password) else { return nothing(form()) };
     let Some(root) = catalog(&pdf) else { return nothing(true) };
     let mut walk = Walk::new(&pdf);
-    let Some(dynamic) = walk.all(&root, kept) else { return nothing(has_form(&root)) };
+    let all = walk.all(&root, kept);
+    // A file whose end is broken: hayro and PDFium each look for its objects by themselves, and may
+    // not find the same ones. What hayro saw go, or not, says nothing of the new file.
+    let Some(trailer) = layers::last_trailer(data) else { return nothing(form()) };
+    let Some(dynamic) = all else { return nothing(has_form(&root)) };
     if walk.changed.is_empty() {
         return nothing(dynamic);
     }
-    let Some(trailer) = layers::trailer(data) else { return nothing(dynamic || walk.went) };
+    if trailer.encrypted {
+        return nothing(dynamic || walk.went);
+    }
     let bytes = layers::update(data, &trailer, walk.changed.into_iter().collect());
     Taken { bytes: Some(bytes), fields: walk.fields, went: walk.went, stuck: dynamic }
 }

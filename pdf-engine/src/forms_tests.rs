@@ -81,7 +81,8 @@ impl Maker {
     }
 }
 
-/// `objects` as programs write them today: all but the streams together in one, listed by a stream.
+/// `objects` as programs write them today: all but the streams together in one, which does not say
+/// them in its bytes, listed by a stream.
 fn packed(objects: &[String]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.5\n".to_vec();
     let holder = objects.len() + 1;
@@ -100,7 +101,8 @@ fn packed(objects: &[String]) -> Vec<u8> {
         }
     }
     rows.push(row(1, pdf.len(), 0));
-    pdf.extend_from_slice(format!("{holder} 0 obj\n{}\nendobj\n", stream(&format!("/Type /ObjStm /N {inside} /First {}", heads.len()), &format!("{heads}{bodies}"))).as_bytes());
+    let hex: String = heads.bytes().chain(bodies.bytes()).map(|b| format!("{b:02X}")).collect();
+    pdf.extend_from_slice(format!("{holder} 0 obj\n{}\nendobj\n", stream(&format!("/Type /ObjStm /N {inside} /First {} /Filter /ASCIIHexDecode", heads.len()), &(hex + ">"))).as_bytes());
     let xref = pdf.len();
     rows.push(row(1, xref, 0));
     let hex: String = rows.iter().flatten().map(|b| format!("{b:02X}")).collect();
@@ -213,10 +215,10 @@ fn keep_for_poppler(name: &str, pdf: &[u8]) {
     }
 }
 
-/// `without` on a file of `Maker`, its page `out` taken out.
+/// `without` on a file of `Maker`, its page `out` taken out: hayro reads it, PDFium is not asked.
 fn cleaned(pdf: &[u8], out: usize) -> Taken {
     let kept = [0, 1, 2].map(|p| p != out);
-    without(&Bytes::new(pdf.to_vec()), None, &kept)
+    without(&Bytes::new(pdf.to_vec()), None, &kept, || unreachable!())
 }
 
 /// The object `n` of `pdf`, as written.
@@ -420,6 +422,61 @@ fn what_cannot_be_taken_out_is_said() {
     }
 }
 
+/// Three pages, the catalog among the packed objects, with a field on the second or with none, and
+/// a link there.
+fn packed_form(field: bool, catalog: impl Fn(&str) -> String) -> (Vec<u8>, usize) {
+    let mut m = Maker::new();
+    let at = m.next() + 1;
+    if field {
+        let field = m.text(1, "GoneField", "GoneValue", "");
+        assert_eq!(field, at);
+        m.fields = vec![field];
+    }
+    let link = m.add("<< /Type /Annot /Subtype /Link /Rect [0 0 50 20] /A << /S /URI /URI (https://gone.example/) >> >>".into());
+    m.notes[1].push(link);
+    let mut objects = m.all();
+    objects[0] = catalog(&objects[0]);
+    (packed(&objects), at)
+}
+
+/// A file hayro does not open and PDFium does (here the group of the pages written in the catalog
+/// itself): its form, packed with the catalog, is asked of PDFium.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_form_only_pdfium_reads_is_said() {
+    let mut pages = engine();
+    let inside = |c: &str| c.replace("/Pages 2 0 R", "/Pages << /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>");
+    for field in [true, false] {
+        let (pdf, _) = packed_form(field, inside);
+        assert!(open(&Bytes::new(pdf.clone()), None).is_none(), "hayro opens it");
+        assert!(!pdf.windows(8).any(|w| w == b"AcroForm"), "seen in its bytes");
+        give(&mut pages, "a.pdf", &pdf);
+        let Answer::Pdf { pages: 2, bytes, stuck } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
+        // Nor does hayro open the new one: PDFium writes its texts as they are.
+        assert_eq!((stuck, bytes.windows(9).any(|w| w == b"GoneValue")), (field, field));
+    }
+}
+
+/// A file whose end is broken, and hayro finds in it an old object where PDFium finds the field: it
+/// sees nothing go, and the field stays in the new file. Whether there is a form is asked of PDFium.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_form_in_a_broken_file_is_said() {
+    let mut pages = engine();
+    for field in [true, false] {
+        let (pdf, at) = packed_form(field, str::to_string);
+        // The field as it was before, still in the file; the place of the table is wrong.
+        let text = std::string::String::from_utf8(pdf).unwrap().replacen("%PDF-1.5\n", &format!("%PDF-1.5\n{at} 0 obj\nnull\nendobj\n"), 1);
+        let (body, _) = text.rsplit_once("startxref").unwrap();
+        let pdf = format!("{body}startxref\n5\n%%EOF\n").into_bytes();
+        let taken = without(&Bytes::new(pdf.clone()), None, &[true, false, true], || field);
+        assert!(!taken.went, "hayro finds the field");
+        give(&mut pages, "a.pdf", &pdf);
+        let Answer::Pdf { pages: 2, bytes, stuck } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
+        assert_eq!((stuck, Everything::of(&bytes).has("GoneValue")), (field, field));
+    }
+}
+
 /// The lists of the form name no field taken out.
 #[test]
 fn the_calculations_forget_a_field_taken_out() {
@@ -520,7 +577,7 @@ fn the_collection_without_a_page() {
             give(&mut pages, "new.pdf", &bytes);
             let same = (0..3.min(n - 1)).all(|p| pages.render(a, p + first, 300, None) == pages.render(b, p, 300, None));
             let kept: Vec<bool> = (0..n).map(|p| p >= first && p < n - 1 + first).collect();
-            let taken = without(&Bytes::new(data.clone()), None, &kept);
+            let taken = without(&Bytes::new(data.clone()), None, &kept, || true);
             let before = fields(&Bytes::new(data.clone())).unwrap_or_default();
             let after = fields(&Bytes::new(bytes.clone())).unwrap_or_default();
             let went: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
