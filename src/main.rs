@@ -525,9 +525,9 @@ struct App {
     files_undo: file_undo_app::Files,
     /// What EyeCanSee did with the copies left to a phone, in a box in the corner (C1V, B).
     phone_left_box: Option<phone_left::LeftBox>,
-    /// "Save" asked and prepared: the image, its turn, the file to write and whether it lost
-    /// quality, for the confirmation of the overwrite.
-    save_ready: Option<(String, transform::Turn, Arc<Vec<u8>>, bool)>,
+    /// "Save" asked and prepared: the image, its turn and the file to write, for the confirmation
+    /// of the overwrite.
+    save_ready: Option<(String, transform::Turn, loader::Made)>,
     /// "Save" asked on a picture too large for the memory once decoded: the image, its turn and
     /// the memory it needs, for the question (`view_memory::save_big_window`).
     save_big: Option<(String, transform::Turn, u64)>,

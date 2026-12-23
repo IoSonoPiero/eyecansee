@@ -112,7 +112,7 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
         return tokio::join!(local::write_over(op, path, file, chunks, away), relay).0;
     }
-    source::SAVING.lock().unwrap().insert(path.to_string());
+    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let (new, old) = (source::save_names(path).0, source::aside_name(path));
     let r = match op.write_chunks_as(&new, size, chunks, false, modified).await {
         Ok(()) => put_in_place(op, &new, path, &old).await,
@@ -121,7 +121,6 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
     // The file there may be another one now: the copy kept of the one opened is no longer it
     // (#357; audit 6/12 T.4). After the change, so that no read meanwhile keeps the old one again.
     crate::open_copy::forget(op, path);
-    source::SAVING.lock().unwrap().remove(path);
     r.map(|()| None)
 }
 
@@ -208,9 +207,19 @@ pub(crate) async fn turned(op: &Store, path: &str, (turn, only): (crate::transfo
 
 /// `turned` on a computer with `ram` bytes of memory.
 async fn turned_for(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool, ram: u64) -> Result<(Vec<u8>, bool), source::Error> {
-    // The copy kept while the picture is open (`open_copy`), else read from its source; the
-    // memory minded for both (audit E.6).
-    let bytes = match crate::open_copy::kept(op, path).await {
+    let bytes = read_for(op, path, turn, anyway, ram).await?;
+    turned_bytes(bytes, path, turn, only).await
+}
+
+/// The bytes of `path` for `turned_bytes`, as `turned` reads them.
+pub(crate) async fn read_to_turn(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool) -> Result<Vec<u8>, source::Error> {
+    read_for(op, path, turn, anyway, crate::thumb_memory::ram()).await
+}
+
+/// The copy kept while the picture is open (`open_copy`), else read from its source; the
+/// memory minded for both (audit E.6).
+async fn read_for(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool, ram: u64) -> Result<Vec<u8>, source::Error> {
+    Ok(match crate::open_copy::kept(op, path).await {
         Some(bytes) if anyway => bytes,
         Some(bytes) => match too_large_to_turn(&bytes, bytes.len() as u64, source::name(path), turn, ram) {
             Some(need) => return Err((TOO_LARGE, need.to_string())),
@@ -218,8 +227,7 @@ async fn turned_for(op: &Store, path: &str, (turn, only): (crate::transform::Tur
         },
         None if anyway => op.read(path).await?,
         None => to_turn(op, path, turn, ram).await?,
-    };
-    turned_bytes(bytes, path, turn, only).await
+    })
 }
 
 /// The file `bytes` (at `path`) turned, as `turned` says.

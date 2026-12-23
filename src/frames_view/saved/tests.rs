@@ -210,6 +210,39 @@ fn from_the_grid_all_the_pages() {
     }
 }
 
+/// Another program changes the file while the question is open: Yes writes nothing over it, and
+/// says so with the message of a file changed before; the turn stays to be saved. The file as it
+/// was again, the same question's Yes saves it (`only_the_page_shown_is_saved` too).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_file_changed_under_the_question_is_not_written() {
+    if own_folder("frames_view::saved::tests::a_file_changed_under_the_question_is_not_written") {
+        return;
+    }
+    let before = document(true);
+    let (file, mut h) = on_page("turn-page-changed", "scan.tif", &before, 2);
+    // The change is not seen by its events: with fewer pages the question would close.
+    h.app.watcher = None;
+    h.app.turn = cw();
+    save(&mut h);
+    // As many pages, two of them in each other's place.
+    let other = crate::tiff_file::rewrite::keep(&before, &[0, 2, 1, 3]).unwrap();
+    std::fs::write(&file, &other).unwrap();
+    click(&mut h, "save-yes");
+    h.until(|a| a.saving.is_empty(), "the save ended");
+    assert!(std::fs::read(&file).unwrap() == other, "the file of the other program written over");
+    assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1, "something left beside it");
+    let says = h.app.i18n.save_failed(&("save-file-changed", "scan.tif".into()));
+    assert_eq!(h.app.error.take(), Some(says));
+    assert!(h.app.save_ready.is_none() && shown(&h) == 2 && h.app.turn == cw());
+    std::fs::write(&file, &before).unwrap();
+    save(&mut h);
+    click(&mut h, "save-yes");
+    h.until(|a| a.saving.is_empty(), "the save ended");
+    assert_eq!(h.app.error, None);
+    assert_turned(&before, &std::fs::read(&file).unwrap(), cw(), Some(2));
+}
+
 /// The folder closed to writing between the question and Yes: the error is said, the file and the
 /// turn on screen stay.
 #[cfg(unix)]

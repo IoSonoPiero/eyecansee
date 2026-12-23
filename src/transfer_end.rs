@@ -30,10 +30,12 @@ impl App {
                 self.job_ended(Part::of_notice(&n), None, crate::jobs_report::Waiting::Notice(n));
             }
             // A long one (a big file the phone moved, minutes) ends with a message, not in silence
-            // (Piero, 25/11); a short one quietly, as before.
+            // (Piero, 25/11), and so does a move that left originals where they were, however short
+            // (FTPAVV); any other short one quietly, as before.
             None => {
                 let part = quiet_copy(&self.i18n, cut, &named, r, p);
-                if said_alone(r, p.begun.get().is_some_and(|t| t.elapsed() >= LONG_JOB)) {
+                let long = p.begun.get().is_some_and(|t| t.elapsed() >= LONG_JOB);
+                if said_alone(r, long || Done::of(p, cut).kept > 0) {
                     let n = Notice { job: true, open: open.clone(), ..Notice::new(part.title.clone(), part.text.clone()) };
                     self.job_ended(Part { folder: open, ..part }, None, crate::jobs_report::Waiting::Notice(n));
                 } else {
@@ -44,13 +46,14 @@ impl App {
     }
 }
 
-/// Whether a copy with no list to give still ends with its own message: a long one that worked
-/// (Piero, 25/11), and one stopped by an error. The error bar said that one, but what cleared it
+/// Whether a copy with no list to give still ends with its own message: one that worked and has
+/// something to say (`telling`: a long one, Piero, 25/11; a move that left originals where they
+/// were, FTPAVV), and one stopped by an error. The error bar said that one, but what cleared it
 /// (an unplugged phone takes the window to the home folder, P7 of 26/11) left the copy stopped
 /// without a word. Cancelled or short: the copy box just goes.
-fn said_alone(r: &Result<(), source::Error>, long: bool) -> bool {
+fn said_alone(r: &Result<(), source::Error>, telling: bool) -> bool {
     match r {
-        Ok(()) => long,
+        Ok(()) => telling,
         Err((id, _)) => *id != "error-cancelled",
     }
 }
@@ -389,6 +392,56 @@ mod tests {
         assert_eq!(h.app.help_spot(&h.ctx), "help:copy-move");
         h.key(eframe::egui::Key::Enter);
         assert!(h.app.notice.is_none(), "Enter does not close the message");
+    }
+
+    /// FTPAVV: a move that left originals where they were (`Progress::kept`) says so however short,
+    /// with the words a long one has, once; a short one whole, a copy and a cancelled move open no
+    /// window. While a Convert runs it opens at once, as an end with a list, and Convert's end
+    /// joins it. Made-up counts, no real file.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_short_move_that_left_originals_says_so() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("transfer_end::tests::a_short_move_that_left_originals_says_so") {
+            return;
+        }
+        let mut h = Harness::new(&folder("move-kept", &["a.png"]));
+        let end = |h: &mut Harness, cut: bool, kept: usize, secs: u64, r: Result<(), Error>| {
+            let p = std::sync::Arc::new(crate::transfer::Progress::default());
+            p.files.store(3, Ordering::Relaxed);
+            p.kept.store(kept, Ordering::Relaxed);
+            let _ = p.begun.set(std::time::Instant::now().checked_sub(std::time::Duration::from_secs(secs)).unwrap());
+            h.app.transfer = Some((p, cut, h.app.base.clone(), h.app.dir.clone()));
+            h.frame(Vec::new());
+            h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), r)).unwrap();
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+        };
+        let cancelled = || Err(("error-cancelled", String::new()));
+        for (cut, kept, r) in [(true, 0, Ok(())), (false, 0, Ok(())), (false, 2, Ok(())), (true, 2, cancelled())] {
+            end(&mut h, cut, kept, 0, r.clone());
+            assert!(h.app.notice.is_none() && h.app.waiting.is_empty(), "cut {cut}, kept {kept}, {r:?}: a window");
+        }
+        let to = md(&crate::navigation::shown(&h.app.base, &h.app.dir));
+        let line = |h: &Harness, id: &str, n: &str| h.app.i18n.t_args(id, &[("n", n), ("dir", &to)]);
+        for secs in [0, 11] {
+            end(&mut h, true, 2, secs, Ok(()));
+            let n = h.app.notice.clone().unwrap_or_else(|| panic!("{secs} s: no message for the originals that stayed"));
+            assert_eq!(n.title, h.app.i18n.t("transfer-moved"), "{secs} s");
+            let said = format!("{}\n{}", line(&h, "transfer-files-moved", "1"), line(&h, "transfer-files-kept", "2"));
+            assert!(n.text.starts_with(&said), "{secs} s: {}", n.text);
+            assert!(h.app.waiting.is_empty() && h.app.jobs_report.is_none(), "{secs} s: said twice");
+            h.key(eframe::egui::Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.notice.is_none() && h.app.waiting.is_empty() && h.app.jobs_quiet.is_empty(), "{secs} s: said again after Enter");
+        }
+        let convert = crate::jobs_report::tests::convert_runs(&mut h);
+        end(&mut h, true, 2, 0, Ok(()));
+        assert!(h.app.notice.is_some() && h.app.jobs_quiet.is_empty(), "beside a Convert: not said at once, or kept for later too");
+        crate::jobs_report::tests::convert_ends(&mut h, &convert);
+        let r = h.app.jobs_report.clone().expect("no report of the two jobs");
+        assert_eq!(r.parts.iter().filter(|p| p.title == h.app.i18n.t("transfer-moved")).count(), 1, "the move not once in the report");
+        assert!(h.app.notice.is_none() && h.app.waiting.is_empty(), "a window besides the report");
     }
 
     /// Piero, 28/11: the bold of "To **folder**" is the message's at the end; the box of the copy

@@ -4,6 +4,8 @@
 //! single picture, the first.
 
 use crate::encode::Format;
+use crate::source::{self, Store};
+use crate::tiff_file::mark::sha256;
 use crate::tiff_file::{self, Error, rewrite};
 use crate::transform::Turn;
 
@@ -17,6 +19,12 @@ pub(crate) fn in_pages(bytes: &[u8], name: &str) -> bool {
 /// The file with the page `only` (from 0) turned, or with all of them.
 pub(crate) fn turned(bytes: &[u8], turn: Turn, only: Option<usize>) -> Result<Vec<u8>, Error> {
     rewrite::turn(bytes, turn, only)
+}
+
+/// Whether the file `path` is still the one whose SHA-256 is `seen`: asked after the question of a
+/// save, before writing.
+pub(crate) async fn still(op: &Store, path: &str, seen: [u8; 32]) -> Result<bool, source::Error> {
+    Ok(sha256(&crate::open_copy::read(op, path).await?) == seen)
 }
 
 #[cfg(test)]

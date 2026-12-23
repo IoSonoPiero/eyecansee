@@ -4,8 +4,21 @@
 use std::sync::Arc;
 
 use super::{Loader, Msg, replaced};
-use crate::replace::turned;
+use crate::replace::{turned, turned_bytes};
+use crate::save_back::pages;
 use crate::source;
+
+/// What "Save" from the viewer is to write once confirmed (`Loader::prepare`).
+#[derive(Clone)]
+pub struct Made {
+    /// Empty for a video, turned as it is saved.
+    pub data: Arc<Vec<u8>>,
+    /// Whether it lost quality.
+    pub lossy: bool,
+    /// Of a TIFF turned by its pages, the SHA-256 of the file it was made from: the one it may
+    /// go over (`Loader::replace_with`).
+    pub seen: Option<[u8; 32]>,
+}
 
 impl Loader {
     /// Can "Save" overwrite `path`? It needs renaming (not on FTP), and not under gvfs, where
@@ -28,23 +41,30 @@ impl Loader {
         self.rt.spawn(async move {
             // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
             let r = match crate::inside::is_video(&op, &path).await {
-                Ok(true) => Ok((Vec::new(), false)),
-                Ok(false) => match turned(&op, &path, (turn, Some(page)), anyway).await {
-                    Ok(made) => page_seen(made, seen, (turn, page), &path).await,
-                    Err(e) => Err(e),
-                },
+                Ok(true) => Ok(Made { data: Arc::default(), lossy: false, seen: None }),
+                Ok(false) => made(&op, &path, (turn, page), seen, anyway).await,
                 Err(e) => Err(e),
             };
-            let r = r.map(|(data, lossy)| (Arc::new(data), lossy));
             let _ = tx.send(Msg::Prepared(path, (turn, page), r));
             ctx.request_repaint();
         });
     }
 
-    pub fn replace_with(&self, path: String, data: Arc<Vec<u8>>, how: source::Deletion) {
+    /// "Save" from the viewer, confirmed: `made` over `path`. Not over a TIFF that is no longer the
+    /// file it was made from: the question may have been open for long, and the pages may have
+    /// changed meanwhile. As the editor does (`edit_page::save`).
+    pub fn replace_with(&self, path: String, made: Made, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         self.rt.spawn(async move {
-            let r = crate::kept::replace(&op, &base, &path, data.to_vec(), how).await;
+            let still = match made.seen {
+                Some(seen) => pages::still(&op, &path, seen).await,
+                None => Ok(true),
+            };
+            let r = match still {
+                Ok(true) => crate::kept::replace(&op, &base, &path, made.data.to_vec(), how).await,
+                Ok(false) => Err((changed(&path), None)),
+                Err(e) => Err((e, None)),
+            };
             let _ = tx.send(replaced(path, r));
             ctx.request_repaint();
         });
@@ -93,6 +113,23 @@ impl Loader {
     }
 }
 
+fn changed(path: &str) -> source::Error {
+    ("save-file-changed", source::name(path).to_string())
+}
+
+/// The file `path` turned for `Loader::prepare`.
+async fn made(op: &source::Store, path: &str, (turn, page): (crate::transform::Turn, usize), pages_seen: Option<Arc<crate::frames::Sequence>>, anyway: bool) -> Result<Made, source::Error> {
+    let bytes = crate::replace::read_to_turn(op, path, turn, anyway).await?;
+    let name = source::name(path).to_string();
+    let look = move || {
+        let seen = pages::in_pages(&bytes, &name).then(|| crate::tiff_file::mark::sha256(&bytes));
+        (bytes, seen)
+    };
+    let (bytes, seen) = tokio::task::spawn_blocking(look).await.map_err(|e| ("error-detail", e.to_string()))?;
+    let (data, lossy) = page_seen(turned_bytes(bytes, path, turn, Some(page)).await?, pages_seen, (turn, page), path).await?;
+    Ok(Made { data: Arc::new(data), lossy, seen })
+}
+
 /// The file with a page of a TIFF turned (`made`), when that page, `page`, is the one of the pages
 /// `seen`: another program may have written the file since, with its pages in other places (#439).
 /// When its picture does not tell, only the same file does: `seen`, turned by `turn`, gives `made`.
@@ -108,7 +145,7 @@ async fn page_seen(made: (Vec<u8>, bool), seen: Option<Arc<crate::frames::Sequen
         same.then_some(made)
     };
     let made = tokio::task::spawn_blocking(same).await.map_err(|e| ("error-detail", e.to_string()))?;
-    made.ok_or_else(|| ("save-file-changed", source::name(path).to_string()))
+    made.ok_or_else(|| changed(path))
 }
 
 #[cfg(test)]

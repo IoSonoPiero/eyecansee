@@ -22,11 +22,11 @@ impl Store {
     }
 
     /// A read's result, with a file gone noticed (`GONE`) and a local name that cannot be read
-    /// (`bad_name`) said as such.
-    fn noticed<T>(&self, r: Result<T, Error>, path: &str) -> Result<T, Error> {
+    /// (`bad_name`) said as such. Not one being saved over while it was read (`saves`).
+    fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
         match r {
             Err((NOT_FOUND, _)) if matches!(self, Store::Dal(op) if bad_name(op, path)) => Err((BAD_NAME, name(path).to_string())),
-            Err(e) if is_gone(&e) => {
+            Err(e) if is_gone(&e) && !saves.saw(self, path) => {
                 mark_gone(path.to_string());
                 Err(e)
             }
@@ -104,8 +104,24 @@ impl Store {
         }
     }
 
-    /// Images and folders of `dir`, after tidying up what an interrupted "Save" left there.
+    /// Images and folders of `dir`, after tidying up what an interrupted "Save" left there. One
+    /// read while a file of it was being saved over, and was not there for a moment, is read again
+    /// once that save has ended (SALVGR).
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
+        // Each time for another save: a few, never for ever.
+        for _ in 0..5 {
+            let saves = crate::save_lock::watch();
+            // On the heap: held in the futures of all that lists, it is too much for a thread's stack.
+            let listing = Box::pin(self.list_tidied(dir)).await?;
+            // Out of `watched`: waiting for a save is no silence of the place.
+            if !Box::pin(saves.read_too_soon(self, dir, &listing)).await {
+                return Ok(listing);
+            }
+        }
+        Box::pin(self.list_tidied(dir)).await
+    }
+
+    async fn list_tidied(&self, dir: &str) -> Result<Listing, Error> {
         crate::place_watch::watched(self.place(dir), async {
             if is_trash(dir) {
                 // Android's trashed files of the folder show up in its trash, with the trash folder's
@@ -213,6 +229,7 @@ impl Store {
     }
 
     pub async fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
                 Store::Dal(op) => {
@@ -228,13 +245,14 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path)
+            self.noticed(r, path, &saves)
         })
         .await
     }
 
     /// `len` bytes from `offset`: videos are read a piece at a time (`mpv::Reader`).
     pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             #[cfg(test)]
             if tests::NEVER_READ.lock().unwrap().iter().any(|p| p == path) {
@@ -254,7 +272,7 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path)
+            self.noticed(r, path, &saves)
         })
         .await
     }
@@ -445,6 +463,7 @@ impl Store {
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
                 Store::Dal(op) => match a_file(op, path).await {
@@ -455,7 +474,7 @@ impl Store {
                 Store::Sftp(server) => server.size(path).await,
                 Store::Ftp(server) => server.size(path).await,
             };
-            self.noticed(r, path)
+            self.noticed(r, path, &saves)
         })
         .await
     }
@@ -570,10 +589,11 @@ impl Store {
     /// `error-cancelled` when `cancel` is set. An error also goes into `out`, so the writer
     /// knows the file is incomplete.
     pub async fn send_chunks(&self, path: &str, size: u64, out: Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched_counting(self.place(path), done, async {
             crate::open_copy::forget(self, path);
             // Also what a phone on Windows answers after a stale handle (the whole copy of a video).
-            let r = self.noticed(self.send(path, size, &out, done, cancel).await, path);
+            let r = self.noticed(self.send(path, size, &out, done, cancel).await, path, &saves);
             if let Err((_, detail)) = &r {
                 let _ = out.send(Err(std::io::Error::other(detail.clone()))).await;
             }
