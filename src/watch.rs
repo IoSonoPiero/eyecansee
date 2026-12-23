@@ -1347,4 +1347,61 @@ mod tests {
         h.app.phone_stall_on(stalled(false));
         assert!(h.app.stall_notice.is_some() && h.app.notice.is_some(), "a move inside a storage stalled: no message");
     }
+
+    /// TD12B: a folder whose path is longer than the 260 characters of Windows' old limit, open in
+    /// the grid: a picture another program puts there comes in by itself, one it deletes goes.
+    /// First, printed only, the watcher alone on the path in the form the app gives it
+    /// (`watch_path`) and in the one that has no limit (`\\?\`), to tell which part fails.
+    #[test]
+    #[ignore = "for Windows, whose paths had a limit of 260 characters (TD12B)"]
+    fn a_folder_past_260_characters_updates_live() {
+        use crate::audit_family_1::{Harness, folder, own_folder_phases};
+        use notify::Watcher;
+        // In phases: their output is shown also when they pass.
+        if own_folder_phases("watch::tests::a_folder_past_260_characters_updates_live", &[("EYECANSEE_LOG", std::ffi::OsStr::new("1"))], &["alone", "grid"]) {
+            return;
+        }
+        // Names made up for the test.
+        let top = folder(&format!("long-{}", crate::audit_family_1::phase()), &["a.png"]);
+        let dir = (0..6).fold(top.clone(), |d, i| d.join(format!("{i}-a-folder-with-a-long-name-to-pass-the-old-limit")));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(top.join("a.png"), dir.join("a.png")).unwrap();
+        let long = dir.as_os_str().len();
+        assert!(long > 260, "{long} characters");
+
+        if crate::audit_family_1::phase() == "alone" {
+            for (form, path) in [("as the app gives it", dir.clone()), ("canonical", dir.canonicalize().unwrap())] {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let mut watcher = super::folder_watcher(tx, eframe::egui::Context::default()).unwrap();
+                let watching = watcher.watch(&path, notify::RecursiveMode::NonRecursive);
+                std::fs::copy(top.join("a.png"), dir.join("c.png")).unwrap();
+                let told = matches!(rx.recv_timeout(Duration::from_secs(3)), Ok(crate::loader::Msg::Changed));
+                std::fs::remove_file(dir.join("c.png")).unwrap();
+                println!("TD12B: {long} characters, the path {form}: watch {watching:?}, a new file told: {told}");
+            }
+            return;
+        }
+
+        let mut h = Harness::new(&dir);
+        let watched = h.app.watched.as_ref().map(|w| w.path.clone());
+        assert!(watched.as_ref().is_some_and(|w| w.as_os_str().len() > 260), "the folder open is another one: {watched:?}");
+        // At rest: nothing on its way that would read the folder again without the watcher.
+        let rest = |h: &mut Harness, n: usize| {
+            h.until(|a| a.files().len() == n && (0..n).all(|i| a.thumbs.contains_key(&i)) && a.listing_pending.is_empty() && a.changed_at.is_none(), "the grid at rest");
+            // Past the 0.3 s of `changed_at`, for an event told late.
+            for _ in 0..30 {
+                h.frame(Vec::new());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(h.app.listing_pending.is_empty() && h.app.changed_at.is_none(), "the folder read again with nothing changed");
+        };
+        rest(&mut h, 1);
+        std::fs::copy(top.join("a.png"), dir.join("b.png")).unwrap();
+        h.until(|a| a.files().len() == 2, "the new file in the grid by itself");
+        println!("TD12B: {long} characters, the new file came by itself");
+        rest(&mut h, 2);
+        std::fs::remove_file(dir.join("b.png")).unwrap();
+        h.until(|a| a.files().len() == 1, "the deleted file gone from the grid by itself");
+        println!("TD12B: {long} characters, the deleted file went by itself");
+    }
 }
