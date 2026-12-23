@@ -44,7 +44,7 @@ fn ctrl_f_over_the_duplicates() {
     }
     let (mut h, ..) = open_pdf("pdf-find-duplicates");
     h.app.open_duplicates(None);
-    h.app.duplicates.as_mut().unwrap().ended_without(&[]);
+    h.app.duplicates.as_mut().unwrap().ended_without(&[], &[]);
     h.frame(Vec::new());
     assert!(!h.app.dup_page_shown() && h.app.viewing == Some(1));
     h.key_with(Key::F, Modifiers::COMMAND);
