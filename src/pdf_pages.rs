@@ -220,6 +220,7 @@ impl App {
         self.pdf_pages_come();
         let keys = self.pdf_pages_keys(&ctx);
         let offs = self.pdf_pages_offs();
+        let said = self.pdf_pages_said(&ctx);
         let Some(page) = &mut self.pdf_pages.page else {
             egui::CentralPanel::default().show(ui, |ui| crate::theme::loading(ui, self.i18n.t("loading-file"), None));
             if keys.iter().any(|k| matches!(k, Do::Close)) {
@@ -227,7 +228,7 @@ impl App {
             }
             return;
         };
-        let drawn = view::page(ui, page, &self.i18n, &offs);
+        let drawn = view::page(ui, page, &self.i18n, &offs, said.as_ref());
         if drawn.keys.clicked() {
             self.keys_open = !self.keys_open;
         }

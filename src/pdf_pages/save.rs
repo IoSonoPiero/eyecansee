@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 use bytes::Bytes;
 use eframe::egui;
 
-use super::Page;
+use super::{Page, view};
 use crate::App;
 use crate::file_undo::Last;
 use crate::pdf::{Doc, NewPdf, OnDisk, Seen};
@@ -285,7 +285,6 @@ impl App {
             Step::Asking(job, made) => self.pdf_pages_save_window(ctx, job, made),
             writing => self.pdf_pages.save.step = writing,
         }
-        self.pdf_pages_said(ctx);
     }
 
     /// The place of the page just opened.
@@ -483,6 +482,19 @@ impl App {
             }
         }
         true
+    }
+
+    /// What the bar at the bottom of the page says: that the file is being written, then its name for
+    /// some seconds.
+    pub(super) fn pdf_pages_said(&mut self, ctx: &egui::Context) -> Option<view::Said> {
+        let now = ctx.input(|i| i.time);
+        self.pdf_pages.save.said.take_if(|(_, until)| *until <= now);
+        if matches!(self.pdf_pages.save.step, Step::Writing(..)) {
+            return Some(view::Said::Writing);
+        }
+        let (said, until) = self.pdf_pages.save.said.as_ref()?;
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+        Some(view::Said::Done(said.clone()))
     }
 
     /// `name` written: said in the status bar, and at the bottom of the page while it stays open.

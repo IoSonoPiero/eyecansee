@@ -2237,7 +2237,6 @@ pages-off-temp = Questa è una copia temporanea fatta da Windows: prima copia il
 pages-off-here = Qui un file non si può sostituire senza rischi. Usa Estrai pagine… e spunta le pagine da tenere.
 ## Pagine di un PDF: la schermata con tutte (src/pdf_pages.rs)
 menu-edit-pages = Modifica pagine…
-pdfpages-title = Pagine di { $name }
 pdfpages-remove = Togli le pagine spuntate
 pdfpages-was = era la pagina { $n }
 pdfpages-turned = ruotata di { $degrees }° in senso orario

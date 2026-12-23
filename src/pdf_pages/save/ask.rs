@@ -1,5 +1,5 @@
-//! The windows of a save of `pdf_pages` but the name of Save as (`name`): the questions before the file is written, the wait while
-//! the engine makes it, and the line at the bottom of the page.
+//! The windows of a save of `pdf_pages` but that of the name of Save as (`name`): the questions
+//! before the file is written, and the wait while the engine makes it.
 
 use eframe::egui;
 
@@ -103,25 +103,5 @@ impl App {
             text = format!("{text}\n\n{}", self.i18n.t("pdfpages-form"));
         }
         text
-    }
-
-    /// At the bottom of the page: that the file is being written, then its name for some seconds.
-    pub(super) fn pdf_pages_said(&mut self, ctx: &egui::Context) {
-        let writing = matches!(self.pdf_pages.save.step, Step::Writing(..));
-        let now = ctx.input(|i| i.time);
-        self.pdf_pages.save.said.take_if(|(_, until)| *until <= now);
-        let said = if writing { Some(self.i18n.t("status-saving")) } else { self.pdf_pages.save.said.as_ref().map(|s| s.0.clone()) };
-        let Some(said) = said.filter(|_| self.pdf_pages_shown()) else { return };
-        ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        egui::Area::new(egui::Id::unique("pdf-pages-said")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -56.0]).interactable(false).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(12.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if writing {
-                        ui.add(egui::Spinner::new());
-                    }
-                    ui.label(said);
-                });
-            });
-        });
     }
 }

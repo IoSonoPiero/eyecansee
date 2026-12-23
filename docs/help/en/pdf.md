@@ -64,9 +64,9 @@ A click on a page ticks it, another click unticks it; **Shift** + click ticks al
 - **Undo** and **Redo**: every change, one at a time.
 - **Restore all**: all the pages, not only the ticked ones, go back to how they were when you opened them here, including those removed. **Undo** brings your changes back.
 
-To move pages, drag one: the line shows where it goes. If it is ticked, the other ticked pages go with it. A page that has changed place says under it which one it was in the file.
+To move pages, drag one: the line shows where it goes. If it is ticked, the other ticked pages go with it. A page that has changed place says under it which one it was in the file. The bar at the bottom shows the name of the PDF, how many pages are ticked and how a save went.
 
-**Save** writes the changes over the PDF. **Save as…** puts them in another file, whose name and folder you choose, also on another disk, a phone or a server: it proposes the name of the PDF with "(edited)", in the same folder. **Extract pages…** copies the ticked pages into a new file next to the PDF, as you see them, named after their numbers in the PDF ("scan (pages 2-4).pdf"). A new file never takes the place of one already there: if the name is taken, " (2)" is added. **Esc** or **Close** goes back; with changes not saved it asks first, and so does the window's ✕.
+**Save**, at the top right, writes the changes over the PDF. **Save as…**, in the menu of the arrow ![More ways to save](icon://chevron-down) next to Save, puts them in another file, whose name and folder you choose, also on another disk, a phone or a server: it proposes the name of the PDF with "(edited)", in the same folder. **Extract pages…**, at the top next to the trash can, copies the ticked pages into a new file next to the PDF, as you see them, named after their numbers in the PDF ("scan (pages 2-4).pdf"). A new file never takes the place of one already there: if the name is taken, " (2)" is added. **Esc** or ![Close](icon://x) goes back; with changes not saved it asks first, and so does the window's ✕.
 
 What happens when you save:
 
