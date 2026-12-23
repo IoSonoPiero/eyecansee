@@ -7,7 +7,15 @@ use eframe::{egui, wgpu};
 use crate::settings::{Graphics, Settings, WindowStart};
 use crate::{decode, frame, render_gpu};
 
-/// The window's id (its .desktop file is matched by it), sizes and icon.
+#[cfg(target_os = "linux")]
+pub(crate) mod x11_class;
+
+/// The id the desktop finds the window's .desktop file by: in Flatpak (`FLATPAK_ID`) the app's.
+pub(crate) fn app_id(flatpak_id: Option<String>) -> String {
+    flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into())
+}
+
+/// The window's id (`app_id`), sizes and icon.
 pub(crate) fn viewport(app_id: String) -> egui::ViewportBuilder {
     let mut viewport = egui::ViewportBuilder::default().with_inner_size([1200.0, 800.0]).with_min_inner_size(frame::LEAST_WINDOW).with_app_id(app_id);
     // Title bar and task bar (without it, eframe puts its own). On Windows the icon of the
