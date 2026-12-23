@@ -304,6 +304,7 @@ mod shots;
 mod sftp;
 mod single;
 mod slideshow;
+mod small_pages;
 mod source;
 mod subtitle_files;
 mod theme;
