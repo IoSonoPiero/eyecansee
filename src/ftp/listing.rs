@@ -24,7 +24,7 @@ use suppaftp::list::{File, ListParser};
 
 /// A file of MLSD up to this size may be a link (the length of a path, at most `PATH_MAX` on
 /// Linux): then the folder is listed again with LIST (`may_hide_links`).
-const LINK_SIZE: u64 = 4096;
+pub(super) const LINK_SIZE: u64 = 4096;
 
 /// An item of a folder, "." and ".." left out.
 #[derive(Clone, Debug, PartialEq)]
@@ -233,11 +233,14 @@ pub(super) fn may_hide_links(items: &[Item], folders: bool) -> bool {
 /// 6/12 T.2: the deletion went down it and deleted what is in the folder it leads to). Only
 /// then: a LIST without "-a" may leave out the hidden folders, real ones. The others LIST shows
 /// as MLSD does are `listed`, where LIST shows them once and for sure. An item whose name LIST
-/// shows twice, or not for sure, is not `sure`: which line is its own cannot be told.
+/// shows twice, or not for sure, is not `sure`: which line is its own cannot be told. A small file
+/// to which LIST gives another size is a link too: MLSD describes the link, LIST the file it leads
+/// to (ProFTPD with `ShowSymlinks off`: 23/12, FTPLF).
 pub(super) fn mark_links(items: &mut [Item], list: &str, folders: bool) {
     let (listed, unread, _) = read(list, false);
     let unsure = |f: &Item| folders && unread && f.dir && !listed.iter().any(|l| l.name == f.name);
-    let link = |f: &Item| listed.iter().any(|l| l.link && l.name == f.name) || unsure(f);
+    let resized = |f: &Item| !f.dir && f.sized && f.size <= LINK_SIZE && listed.iter().any(|l| l.name == f.name && l.sure && !l.dir && l.size != f.size);
+    let link = |f: &Item| listed.iter().any(|l| l.link && l.name == f.name) || unsure(f) || resized(f);
     for f in items.iter_mut() {
         let mut unsure = listed.iter().filter(|l| l.name == f.name && !l.sure).peekable();
         if unsure.peek().is_some() {
@@ -385,6 +388,18 @@ mod tests {
         let all = all_items(&format!("{dots}{hidden}")).unwrap();
         assert!(matches!(&all[..], [f] if f.name == ".EyeCanSee-trash" && f.dir && f.sure));
         assert_eq!(all_items(hidden), None);
+    }
+
+    /// 23/12, FTPLF: a small file of MLSD with another size in LIST is a link (ProFTPD with
+    /// `ShowSymlinks off`); not one with the same size, one too big for a link, or one to which
+    /// MLSD gives no size.
+    #[test]
+    fn a_link_told_by_its_two_sizes() {
+        let mlsd = "type=file;size=18; l.jpg\r\ntype=file;size=10; a.jpg\r\ntype=file;size=9000; big.jpg\r\ntype=file; none.jpg\r\n";
+        let line = |size: u64, name: &str| format!("-rw-r--r--    1 me       users {size:>11} Oct 30 09:10 {name}\r\n");
+        let mut found = items(mlsd, true);
+        mark_links(&mut found, &[line(48, "l.jpg"), line(10, "a.jpg"), line(9001, "big.jpg"), line(5, "none.jpg")].concat(), false);
+        assert_eq!(found.iter().map(|f| f.link).collect::<Vec<_>>(), [true, false, false, false]);
     }
 
     /// 16/12, FTL: the `unique` of MLST as ProFTPD gives it; a name with those words is not read.

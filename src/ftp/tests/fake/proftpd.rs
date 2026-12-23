@@ -17,10 +17,11 @@
 use super::{Kind, Seen};
 
 /// The folders listed as ProFTPD with `ShowSymlinks off` lists them: those of `OFF`, those their
-/// links lead to, and `/pf/`, `/f1-from/` and `/f1-to/` with everything below them.
+/// links lead to, and `/pf/`, `/f1-from/` and `/f1-to/` with everything below them; so too `/rb/`,
+/// its links told as links, `/rb-off/` (`super::broken`) and `/lf/`.
 pub(super) fn faithful(dir: &str) -> bool {
     let tree = |top: &str| dir == top || dir.strip_prefix(top).is_some_and(|d| d.starts_with('/'));
-    super::OFF.contains(&dir) || matches!(dir, "target" | "dup-off/real") || ["pf", "f1-from", "f1-to"].into_iter().any(tree)
+    super::OFF.contains(&dir) || matches!(dir, "target" | "dup-off/real") || ["pf", "f1-from", "f1-to", "rb", "rb-off", "lf"].into_iter().any(tree)
 }
 
 /// The `unique` of a folder (`kind` 'd') or of a file ('f') at its real path, as `Seen::mlst`
@@ -51,9 +52,14 @@ impl Seen {
         let mut lines = format!("modify=20261219100000;perm=flcdmpe;type=cdir;unique={}; .\r\n", unique('d', dir));
         lines += &format!("modify=20261219100000;perm=flcdmpe;type=pdir;unique={}; ..\r\n", unique('d', parent));
         for (name, kind) in self.children(dir) {
+            // A link that leads nowhere is left out (`super::broken`).
+            if (super::broken::on(dir) || super::broken::off(dir)) && self.dangling(kind) {
+                continue;
+            }
             let real = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
             lines += &match kind {
                 Kind::Dir => format!("modify=20261219100000;perm=flcdmpe;type=dir;unique={}; {name}\r\n", unique('d', &real)),
+                Kind::Link(_) if super::broken::on(dir) => format!("modify=20261219100000;perm=adfrw;type=OS.unix=symlink;unique={}; {name}\r\n", unique('l', &real)),
                 Kind::Link(to) => match self.folder(to) {
                     Some(there) => format!("modify=20261219100000;perm=flcdmpe;size={};type=dir;unique={}; {name}\r\n", to.len(), unique('d', &there)),
                     // A link whose folder is gone (`sib/deep` once `sub/` is deleted): as the link
@@ -63,7 +69,8 @@ impl Seen {
                 Kind::File(c) => format!("modify=20261219100000;perm=adfrw;size={};type=file;unique={}; {name}\r\n", c.len(), unique('f', &real)),
                 // Only with `Seen::tells`: as a file of its size.
                 Kind::Broken(size) => format!("modify=20261219100000;perm=adfrw;size={size};type=file;unique={}; {name}\r\n", unique('f', &real)),
-                Kind::FileLink(..) => unreachable!("not in the folders ProFTPD lists"),
+                // The size of the link itself, the length of the path it holds (23/12, FTPLF).
+                Kind::FileLink(to, file) => format!("modify=20261219100000;perm=adfrw;size={};type=file;unique={}; {name}\r\n", format!("../{to}/{file}").len(), unique('f', &format!("{to}/{file}"))),
             };
         }
         lines

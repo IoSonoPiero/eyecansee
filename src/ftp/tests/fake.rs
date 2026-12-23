@@ -89,6 +89,15 @@
 //!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead,
 //!   and every folder once a test sets `Seen::tells` (B2C, 19/12: where the listings tell no link
 //!   from a folder, nothing is deleted, and a test of something else needs a server that tells);
+//! - for a link to a file that MLSD shows as a file with the length of the path the link holds
+//!   (FTPLF, 23/12, seen on ProFTPD 1.3.8 with `ShowSymlinks off`, whose LIST and SIZE give the
+//!   file's): `/lf/` (`a.jpg`, `long.jpg`, `short.jpg` and the hidden `.dot.jpg`, links to files
+//!   of `/lf-real/` longer and shorter than their paths; LIST leaves the hidden one out), and
+//!   `/nosize/lk/l.jpg`, a link LIST shows as one where there is no SIZE;
+//! - `/ve/`, with the empty folder `empty/` and `more/` (the empty folder `deep/`), listed with LIST
+//!   only (FTPVUO, 23/12);
+//! - for the links that lead nowhere, in a trash and out of it (FTPRB, 23/12): `/rb/` and
+//!   `/rb-off/` (`fake/broken.rs`);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -106,6 +115,7 @@
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
+mod broken;
 mod followed;
 mod glob;
 mod odd;
@@ -176,7 +186,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -392,6 +402,45 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("pf", "locked", Kind::Dir),
     ("pf/locked", "a.jpg", Kind::File(PHOTO)),
     ("pf/locked", "link", Kind::Link("pf/keep")),
+    ("", "lf", Kind::Dir),
+    ("lf", "a.jpg", Kind::File(PHOTO)),
+    ("lf", "long.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("lf", "short.jpg", Kind::FileLink("lf-real", "short.jpg")),
+    ("lf", ".dot.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("", "lf-real", Kind::Dir),
+    ("lf-real", "long.jpg", Kind::File(UNO)),
+    ("lf-real", "short.jpg", Kind::File(PHOTO)),
+    ("nosize", "lk", Kind::Dir),
+    ("nosize/lk", "l.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("", "ve", Kind::Dir),
+    ("ve", "empty", Kind::Dir),
+    ("ve", "more", Kind::Dir),
+    ("ve/more", "deep", Kind::Dir),
+    ("", "rb", Kind::Dir),
+    ("rb", "keep", Kind::Dir),
+    ("rb/keep", "k.jpg", Kind::File(PHOTO)),
+    ("rb", "out", Kind::Dir),
+    ("rb/out", "gone", Kind::Link("nowhere")),
+    ("rb/out", "o.jpg", Kind::File(PHOTO)),
+    ("rb", ".EyeCanSee-trash", Kind::Dir),
+    ("rb/.EyeCanSee-trash", "tr", Kind::Dir),
+    ("rb/.EyeCanSee-trash/tr", "t.jpg", Kind::File(PHOTO)),
+    ("rb/.EyeCanSee-trash/tr", "gone", Kind::Link("nowhere")),
+    ("rb/.EyeCanSee-trash/tr", "live", Kind::Link("rb/keep")),
+    ("rb/.EyeCanSee-trash", "dead.jpg", Kind::FileLink("nowhere", "x.jpg")),
+    ("rb/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
+    ("", "rb-off", Kind::Dir),
+    ("rb-off", "keep", Kind::Dir),
+    ("rb-off/keep", "k.jpg", Kind::File(PHOTO)),
+    ("rb-off", "out", Kind::Dir),
+    ("rb-off/out", "gone", Kind::Link("nowhere")),
+    ("rb-off/out", "o.jpg", Kind::File(PHOTO)),
+    ("rb-off", ".EyeCanSee-trash", Kind::Dir),
+    ("rb-off/.EyeCanSee-trash", "tr", Kind::Dir),
+    ("rb-off/.EyeCanSee-trash/tr", "t.jpg", Kind::File(PHOTO)),
+    ("rb-off/.EyeCanSee-trash/tr", "gone", Kind::Link("nowhere")),
+    ("rb-off/.EyeCanSee-trash/tr", "live", Kind::Link("rb-off/keep")),
+    ("rb-off/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
     ("", "vs-trash", Kind::Dir),
@@ -603,7 +652,7 @@ impl Seen {
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
         let dotless = DOTLESS.contains(&dir.as_str());
-        let lines = self.children(&dir).into_iter().filter(|(name, _)| !(dotless && name.starts_with('.'))).map(|(name, kind)| line(&dir, &name, kind));
+        let lines = self.children(&dir).into_iter().filter(|(name, kind)| !(dotless && name.starts_with('.') || broken::off(&dir) && self.dangling(kind))).map(|(name, kind)| line(&dir, &name, kind));
         Some(lines.collect())
     }
 
@@ -729,7 +778,7 @@ impl Seen {
             return true;
         }
         let Some((dir, name)) = self.split(path) else { return false };
-        let empty = || self.listing(path).is_some_and(|l| l.is_empty());
+        let empty = || self.folder(path).is_some_and(|real| self.children(&real).is_empty());
         let Some((kind, original)) = self.found(&dir, name) else { return false };
         let deletable = match kind {
             Kind::Dir => folder && empty(),
@@ -821,7 +870,7 @@ fn line(dir: &str, name: &str, kind: &Kind) -> String {
     if let Some(line) = followed::line(dir, name, kind) {
         return line;
     }
-    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || proftpd::faithful(dir));
+    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || (proftpd::faithful(dir) && !broken::on(dir)));
     match kind {
         Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
         Kind::Link(_) if off => format!("drwxr-xr-x    1 me       users          16 Oct 30 09:10 {name}\r\n"),
@@ -830,6 +879,13 @@ fn line(dir: &str, name: &str, kind: &Kind) -> String {
         Kind::Link(_) | Kind::FileLink(..) if go => format!("Lrwxrwxrwx 1 ftp ftp {:>12} Nov 21 08:25 {name}\r\n", link_size(kind)),
         Kind::Link(to) if unread => format!("lrwxrwxrwx    1 me       users           1 2026-10-30 09:10 {name} -> /{to}\r\n"),
         Kind::Link(to) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{to}\r\n"),
+        Kind::FileLink(d, n) if off => {
+            let size = ITEMS.iter().find_map(|(dir, name, k)| match k {
+                Kind::File(c) if dir == d && name == n => Some(c.len()),
+                _ => None,
+            });
+            format!("-rw-r--r--    1 me       users {:>11} Oct 30 09:10 {name}\r\n", size.unwrap_or_default())
+        }
         Kind::FileLink(d, n) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{d}/{n}\r\n"),
     }
 }

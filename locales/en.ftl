@@ -165,6 +165,9 @@ sftp-rsa-key = **{ $host }** opened with an RSA key.
 error-trash-failed = The original could not be moved to the trash: it is unchanged.
 # Emptying the trash stopped by an error (why, on the line under it) or by a phone unplugged.
 trash-emptying-stopped = Emptying the trash has stopped: the files that were not deleted are still in the trash.
+# Empty the trash on FTP: a folder the server does not let go, or only the trash itself.
+error-trash-folder-stays = **{ $detail }** stayed in the trash: it holds something the server does not show, perhaps a broken link.
+error-trash-stays = The trash still holds something the server does not show, perhaps a broken link.
 error-replaced-trash = **"{ $name }"** was already there and could not be moved to the trash: it was not replaced and is unchanged.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.
@@ -355,6 +358,14 @@ transfer-kept-name = { $space ->
         On this server the name could be mistaken for another, so EyeCanSee deletes nothing there.
 }
 transfer-kept-folder = Reason: the server does not say whether **{ $name }** is a folder or a link to another folder, so EyeCanSee does not delete it.
+transfer-empty-heading = { $n ->
+    [one] 1 empty folder not moved:
+   *[other] { $n } empty folders not moved:
+}
+transfer-empty-why = { $n ->
+    [one] It was copied, but the original stayed where it was.
+   *[other] They were copied, but the originals stayed where they were.
+}
 transfer-folders-moved = { $n ->
     [one] **1 folder** moved to **{ $dir }**.
    *[other] **{ $n } folders** moved to **{ $dir }**.

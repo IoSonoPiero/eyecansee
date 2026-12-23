@@ -128,7 +128,8 @@ fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &
 /// sentence, and the names in their order. The links to folders left out (#183, only when the
 /// copy worked: the log has them otherwise), with the guide's page for F1 (`Notice::help`);
 /// the items left out for their name (`transfer::allowed`: #203, #205); what a move left in its
-/// folders, arrived while it ran (#194); the files that could not be read (L17 of 2026-11-21),
+/// folders, arrived while it ran (#194); the empty folders it could not remove (FTPVUO), and why
+/// unless `ended_lines` says it; the files that could not be read (L17 of 2026-11-21),
 /// each with why in a few words when it is known, the whole sentence in Copy. It was a long error
 /// in the bar (Piero, 20/11: "non si capisce niente"), then a window for each. `None` with
 /// nothing to say, or when it was cancelled: the copy box just goes.
@@ -141,23 +142,28 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: &str, r: 
     let (names, left, failed) = (p.refused.lock().unwrap(), p.left.lock().unwrap(), p.failed.lock().unwrap());
     // A No in Windows' own question (a file too big for the Recycle Bin, #432): only cancelled.
     let kept: Vec<_> = p.not_replaced.lock().unwrap().iter().filter(|(_, _, (_, detail))| !crate::fault::cancelled(detail)).cloned().collect();
-    if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() && kept.is_empty() {
+    let empty = p.kept_empty.lock().unwrap();
+    let empty: &[String] = if cut { &empty } else { &[] };
+    if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() && kept.is_empty() && empty.is_empty() {
         return None;
     }
     // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
     let kept = kept.iter().map(|(_, dest, (id, detail))| Entry { name: dest.clone(), why: detail.split_once('\u{1}').map_or(detail.as_str(), |(_, raw)| raw).to_string(), whole: Some(format!("{dest}: {}", i18n.error(id, detail).replace('\n', " "))) });
     let failed = failed.iter().map(|(path, (id, detail))| Entry { name: path.clone(), why: i18n.brief(id, detail).unwrap_or_default(), whole: Some(format!("{path}: {}", i18n.error(id, detail).replace('\n', " "))) });
+    let done = Done::of(p, cut);
+    let why = done.why.filter(|_| r.is_err() || done.kept == 0).and_then(|e| crate::ftp::stopped::kept(i18n, e));
     let parts = vec![
         Part::named(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, &links),
         Part::named(i18n, "name-refused-heading", "name-refused-why", &names),
         Part::named(i18n, "move-left-heading", "move-left-why", &left),
+        Part::named(i18n, "transfer-empty-heading", "transfer-empty-why", empty).because(why),
         Part::of(i18n, "copy-failed-heading", "copy-failed-why", failed.collect()),
         Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).
     let dir = md(&crate::address::without_password(to));
     let to = match r {
-        Ok(()) => ended_lines(i18n, &Done::of(p, cut), &dir),
+        Ok(()) => ended_lines(i18n, &done, &dir),
         Err(e) => stopped_lines(i18n, cut, &dir, e, p),
     };
     let told = told(i18n, i18n.t(end_title(r, cut, true, nothing_arrived(p))), &to, parts);
@@ -381,6 +387,32 @@ mod tests {
         assert!(plain(&n.text).ends_with("\n- album/b.jpg"), "{}", plain(&n.text));
         let copy = n.copy.unwrap();
         assert!(copy.ends_with("\n- album/b.jpg: Il server nas.lan non risponde: controlla che sia acceso e raggiungibile, poi riprova."), "{copy}");
+    }
+
+    /// FTPVUO (23/12): an empty folder a move copied but left on the server, not told from a link,
+    /// named, with why; in the plural too. With files that stayed as well, why is said once, under
+    /// them. A copy says nothing of it.
+    #[test]
+    fn empty_folders_that_stayed_told() {
+        let told = |lang: &str, cut: bool, names: &[&str], kept: usize| {
+            let p = crate::transfer::Progress::default();
+            *p.kept_empty.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
+            p.files.store(kept, Ordering::Relaxed);
+            p.kept.store(kept, Ordering::Relaxed);
+            p.kept_why.set((crate::ftp::stopped::FOLDER, "empty".into())).unwrap();
+            super::transfer_notice(&crate::i18n::I18n::new(lang), cut, "/in/", &Ok(()), &p)
+        };
+        let why = "Motivo: il server non dice se empty è una cartella o un collegamento a un'altra cartella, quindi EyeCanSee non la elimina.";
+        let one = told("it", true, &["empty"], 0).unwrap();
+        assert_eq!((one.title.as_str(), one.warning), ("Spostato in parte", true));
+        assert_eq!(plain(&one.text), format!("In /in/\n\n1 cartella vuota non spostata:\nÈ stata copiata, ma l'originale è rimasto dov'era.\n{why}\n- empty"));
+        assert_eq!(one.copy.as_deref(), Some(plain(&one.text).as_str()));
+        let two = plain(&told("en", true, &["b/empty", "a/empty"], 0).unwrap().text);
+        assert!(two.starts_with("To /in/\n\n2 empty folders not moved:\nThey were copied, but the originals stayed where they were.\nReason: ") && two.ends_with("\n- a/empty\n- b/empty"), "{two}");
+        let both = plain(&told("it", true, &["empty"], 3).unwrap().text);
+        assert_eq!(both.matches("Motivo:").count(), 1, "{both}");
+        assert!(both.contains("3 file non spostati:") && both.ends_with("dov'era.\n- empty"), "{both}");
+        assert!(told("it", false, &["empty"], 0).is_none());
     }
 
     /// #377 (Piero, 30/11): the files a paste did not replace because the trash refused the file

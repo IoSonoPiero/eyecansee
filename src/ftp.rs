@@ -762,6 +762,8 @@ impl Server {
 pub(crate) mod tests {
     pub(crate) mod fake;
     mod aborts;
+    mod broken_links;
+    mod file_links;
     mod files_told;
     mod links_listed;
     mod links_off;

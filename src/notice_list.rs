@@ -85,6 +85,14 @@ impl Part {
         Part::of(i18n, heading, why, names.iter().map(|n| Entry { name: n.clone(), why: String::new(), whole: None }).collect())
     }
 
+    /// `self` with `line` (Markdown), if any, after the sentence under the heading.
+    pub(crate) fn because(mut self, line: Option<String>) -> Part {
+        if let Some(line) = line {
+            self.why = format!("{}\n{line}", self.why);
+        }
+        self
+    }
+
     /// The heading and the sentence under it, each on its line: `bold` as the window shows them
     /// (Markdown), otherwise as Copy takes them.
     fn head(&self, bold: bool) -> String {

@@ -71,6 +71,9 @@ pub struct Progress {
     /// Why, on FTP: the first folder of the move that could not be told from a link
     /// (`originals::Links::on_ftp`, `ftp::stopped`); said under their count (NOMSP).
     pub kept_why: OnceLock<Error>,
+    /// Empty folders a move copied and could not remove (`originals::remove_link`: on FTP one not
+    /// told from a link): no file of theirs is in `kept`, so they are named (FTPVUO, 23/12).
+    pub kept_empty: Mutex<Vec<String>>,
     /// A big file of a phone on its way to the same phone through this computer, which half
     /// (`through_pc`): the copy box says it.
     pub staging: Mutex<Option<Staging>>,
