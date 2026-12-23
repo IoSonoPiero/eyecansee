@@ -5,7 +5,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::batch_summary::{Group, Summary, group_ui};
-use crate::save_dialogs::{Head, Notice, copy_button, md, notice_text, plain};
+use crate::save_dialogs::{Head, Notice, copy_button, ended_text, md, notice_text, plain};
 
 /// What a job said at its end, as a part of the report: its title in bold, its text and its
 /// lists, what Copy takes, and the guide's page it names.
@@ -197,7 +197,7 @@ impl App {
                     }
                     notice_text(ui, &format!("**{}**", md(&p.title)));
                     ui.add_space(2.0);
-                    notice_text(ui, &p.text);
+                    ended_text(ui, &p.text);
                     p.groups.iter().for_each(|g| group_ui(ui, g, None));
                 }
             });
@@ -521,7 +521,7 @@ pub(crate) mod tests {
         let mut h = Harness::new(&folder("jobs-tell", &["a.png"]));
         h.app.notice = Some(message("First message"));
         h.app.tx.send(Msg::KeptSaved(Ok("/kept/a.jpg".into()))).unwrap();
-        h.app.tx.send(Msg::Prepared("a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
+        h.app.tx.send(Msg::Prepared(h.app.base.clone(), "a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());
         assert_eq!(shown(&h).as_deref(), Some("First message"), "a message from the background took the place of the one open");

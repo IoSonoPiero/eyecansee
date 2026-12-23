@@ -121,13 +121,17 @@ fn told_in(items: &[Item], dots: &Dots, name: &str, lists: bool) -> Option<Told>
     }
 }
 
-/// What the answer to `LIST -a` of a folder (`list`) tells of its item `name`: a folder or a link,
-/// on its only line, read for sure; otherwise only the name that keeps it from being told; nothing
-/// where the answer has no "." (the option not understood, `listing::all_items`).
-fn told_hidden(list: &str, name: &str) -> Found {
-    let items = listing::all_items(list).unwrap_or_default();
+/// The name that keeps the item `name` of a listing (`items`) from being told (`stopped::odd_name`):
+/// its own, or one that differs in the spaces in front alone.
+fn odd_beside(items: &[Item], name: &str) -> Option<String> {
+    stopped::odd_name(items.iter().filter(|f| f.name.trim_start() == name.trim_start()))
+}
+
+/// What the answer to `LIST -a` of a folder (`items`) tells of its item `name`: a folder or a link,
+/// on its only line, read for sure; otherwise only the name that keeps it from being told.
+fn told_hidden(items: &[Item], name: &str) -> Found {
     let mut named = items.iter().filter(|f| f.name == name);
-    let odd = stopped::odd_name(named.clone());
+    let odd = odd_beside(items, name);
     let told = match (named.next(), named.next()) {
         (Some(f), None) if f.sure && f.link => Some(Told::Link),
         (Some(f), None) if f.sure && f.dir => Some(Told::Real),
@@ -219,10 +223,10 @@ impl Server {
         let (up, name, lists) = (parent(dir), name(dir), self.lists_links());
         let told = told_in(items, dots, name, lists);
         if told.is_some() || !lists || !name.starts_with('.') || items.iter().any(|f| f.name == name) {
-            return Found { told, odd: stopped::odd_name(items.iter().filter(|f| f.name == name)) };
+            return Found { told, odd: odd_beside(items, name) };
         }
         match self.list_all(&up).await {
-            Ok(list) => told_hidden(&list, name),
+            Ok(items) => told_hidden(&items.unwrap_or_default(), name),
             Err(e) => {
                 log!("ftp: LIST -a of {up:?} failed: {e:?}");
                 Found::default()
@@ -230,9 +234,20 @@ impl Server {
         }
     }
 
-    /// The text of `LIST -a` of `dir`.
-    async fn list_all(&self, dir: &str) -> Result<String, Error> {
-        with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST -a", dir).await)
+    /// The items of `LIST -a` of `dir`, hidden ones too; `None` where the option is not understood
+    /// (`listing::dotted`).
+    async fn list_all(&self, dir: &str) -> Result<Option<Vec<Item>>, Error> {
+        let list = with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST -a", dir).await)?;
+        if !listing::dotted(&list) {
+            return Ok(None);
+        }
+        self.read_list(dir, &list).await.map(Some)
+    }
+
+    /// The items of LIST of `dir`, links shown as LIST shows them (`listing`).
+    async fn list_only(&self, dir: &str) -> Result<Vec<Item>, Error> {
+        let list = with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await)?;
+        self.read_list(dir, &list).await
     }
 
     /// Whether this server lists every link as one (`lists_links`), known from its greeting once
@@ -313,10 +328,9 @@ impl Server {
     /// nowhere: the server finds neither a folder there (CWD) nor a file (SIZE). Only those whose
     /// name is read for sure.
     async fn links_to_nothing(&self, dir: &str) -> Result<Vec<String>, Error> {
-        let all = self.list_all(dir).await.ok().and_then(|list| listing::all_items(&list));
-        let items = match all {
+        let items = match self.list_all(dir).await.ok().flatten() {
             Some(items) => items,
-            None => listing::items(&with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await)?, false),
+            None => self.list_only(dir).await?,
         };
         let mut links = Vec::new();
         for f in items.iter().filter(|f| f.link && f.sure) {
@@ -496,8 +510,7 @@ impl Server {
     /// What LIST tells of each file and link of `dir`, by name, for Duplicates (FTPFC, 23/12). A
     /// name shown twice is not here: which line is whose cannot be told.
     pub(crate) async fn files_told(&self, dir: &str) -> Result<HashMap<String, FileTold>, Error> {
-        let list = with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await)?;
-        let items = listing::items(&list, false);
+        let items = self.list_only(dir).await?;
         let mut count: HashMap<&str, usize> = HashMap::new();
         for f in &items {
             *count.entry(&f.name).or_default() += 1;

@@ -1,6 +1,6 @@
 //! The question of the count (#443): once, off, yes only with the box ticked and Done. The whole
 //! app without a screen, each test in folders made for it (`own_folder`); nothing here reads the
-//! network.
+//! network, only a made-up server on this computer (`copy_count::tests::from_here`).
 
 use std::path::PathBuf;
 
@@ -524,4 +524,109 @@ fn the_options_and_another_window() {
     assert_eq!(h.app.settings.count_copy, Some(true), "opened: what the other window answered");
     change(&mut h, &|s| s.count_copy = Some(false));
     assert_eq!(on_disk()["count_copy"], false, "turned off here, at once");
+}
+
+/// The count of another start, a process of its own, with the settings on the disk. Not through
+/// `Settings::load_from`: loaded again in this process, they would be what the saves of the window
+/// open here compare with (`settings_merge`), and it would write its own old day over the file's.
+fn next_start() {
+    crate::copy_count::read_now(&serde_json::from_value(on_disk()).unwrap());
+}
+
+/// The yes of the first-start window counts this copy at once (#443, Piero, 20/12), not from the
+/// next start, by whichever way the window closes; once on the day: neither the next start nor the
+/// box of the Options turned off and on again reads a second time. A no reads nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn counted_as_soon_as_the_answer_is_yes() {
+    use crate::copy_count::tests::{TODAY, from_here, reads};
+    if own_folder("first_start_count::tests::counted_as_soon_as_the_answer_is_yes") {
+        return;
+    }
+    let (seen, dir) = (from_here(true), folder("count-at-once", &["a.png"]));
+    let asked = || std::mem::take(&mut *seen.lock().unwrap()).len();
+    let alone = nothing_new(FROM_0_78);
+    // Done without the tick, and Esc with it: no.
+    let mut h = start(Some(&alone), &dir, None);
+    click(&mut h, "Done");
+    let mut h = start(Some(&alone), &dir, None);
+    click(&mut h, "Yes, count this copy");
+    assert_eq!((reads(), asked()), (vec![], 0), "ticked only");
+    h.key(egui::Key::Escape);
+    settle(&mut h);
+    assert_eq!((reads(), asked()), (vec![], 0), "no");
+    // Yes.
+    let mut h = start(Some(&alone), &dir, None);
+    click(&mut h, "Yes, count this copy");
+    click(&mut h, "Done");
+    assert_eq!((reads(), asked()), (vec![true], 1), "at once");
+    assert_eq!((on_disk()["count_copy"].clone(), on_disk()["count_day"].clone()), (true.into(), TODAY.into()));
+    // The next start on the same day, and the box off and on again.
+    next_start();
+    let ctx = h.ctx.clone();
+    for answer in [false, true] {
+        let before = h.app.settings.clone();
+        h.app.settings.count_copy = Some(answer);
+        h.app.options_changed(&ctx, &before);
+    }
+    assert_eq!((reads(), asked()), (vec![false, false], 0), "already read today");
+    // With the question on an add-on left behind before the window closes.
+    let Some(addon) = crate::component::addons().first().copied() else { return };
+    let mut h = start(Some(r#"{"check_updates": false, "tips": false}"#), &dir, None);
+    h.app.first_start.as_mut().unwrap().tick_for_test(addon.component.kind);
+    to_the_question(&mut h);
+    click(&mut h, "Yes, count this copy");
+    click(&mut h, "Done");
+    assert_eq!((reads(), asked()), (vec![], 0), "not answered yet");
+    click(&mut h, "Close without downloading");
+    assert_eq!((reads(), asked()), (vec![true], 1), "Close without downloading");
+}
+
+/// The box of the Options: ticked, this copy is counted at once; another option changed, or the
+/// box turned off, reads nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn counted_as_soon_as_the_box_is_ticked() {
+    use crate::copy_count::tests::{TODAY, from_here, reads};
+    if own_folder("first_start_count::tests::counted_as_soon_as_the_box_is_ticked") {
+        return;
+    }
+    let (seen, dir) = (from_here(true), folder("count-box", &["a.png"]));
+    let mut no = read(&nothing_new(FROM_0_78));
+    no.count_copy = Some(false);
+    let mut h = start(Some(&serde_json::to_string(&no).unwrap()), &dir, None);
+    let ctx = h.ctx.clone();
+    let mut change = |with: &dyn Fn(&mut Settings)| {
+        let before = h.app.settings.clone();
+        with(&mut h.app.settings);
+        h.app.options_changed(&ctx, &before);
+        (reads(), seen.lock().unwrap().len())
+    };
+    assert_eq!(change(&|s| s.wrap_around = !s.wrap_around), (vec![], 0), "another option, the box off");
+    assert_eq!(change(&|s| s.count_copy = Some(true)), (vec![true], 1), "ticked");
+    assert_eq!(on_disk()["count_day"], TODAY);
+    assert_eq!(change(&|s| s.wrap_around = !s.wrap_around), (vec![], 1), "another option, the box on");
+    assert_eq!(change(&|s| s.count_copy = Some(false)), (vec![], 1), "turned off");
+}
+
+/// No connection when the answer is yes: no message and no day saved, so the next start tries
+/// again, as with a start without a connection.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn yes_without_a_connection() {
+    use crate::copy_count::tests::{from_here, reads};
+    if own_folder("first_start_count::tests::yes_without_a_connection") {
+        return;
+    }
+    from_here(false);
+    let dir = folder("count-offline", &["a.png"]);
+    let mut h = start(Some(&nothing_new(FROM_0_78)), &dir, None);
+    click(&mut h, "Yes, count this copy");
+    click(&mut h, "Done");
+    assert_eq!(reads(), [false], "tried once");
+    settle(&mut h);
+    assert!(h.app.first_start.is_none() && h.app.notice.is_none() && h.app.update_note.is_none(), "nothing said");
+    assert_eq!((on_disk()["count_copy"].clone(), on_disk()["count_day"].clone()), (true.into(), serde_json::Value::Null));
+    next_start();
+    assert_eq!(reads(), [false], "the next start tries again");
 }

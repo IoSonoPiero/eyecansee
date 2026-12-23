@@ -254,6 +254,7 @@ pub fn links_to_say(r: &Result<(), Error>, p: &Progress) -> Option<Vec<String>> 
 pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &HashMap<String, Choice>, p: &Progress) -> (Vec<String>, Result<(), Error>) {
     let mut gone = Vec::new();
     let mut clip = clip.clone();
+    let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
     clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p));
     let r = paste(&clip, to, to_base, to_dir, choices, p, &mut gone).await;
     (gone, r)

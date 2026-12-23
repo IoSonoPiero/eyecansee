@@ -74,6 +74,9 @@ pub struct Progress {
     /// Empty folders a move copied and could not remove (`originals::remove_link`: on FTP one not
     /// told from a link): no file of theirs is in `kept`, so they are named (FTPVUO, 23/12).
     pub kept_empty: Mutex<Vec<String>>,
+    /// The deepest folder that holds every item pasted, and the folder of arrival: the message at
+    /// the end names the files from there on (`notice_list::common_folder`). Unset: whole.
+    pub tops: OnceLock<[String; 2]>,
     /// A big file of a phone on its way to the same phone through this computer, which half
     /// (`through_pc`): the copy box says it.
     pub staging: Mutex<Option<Staging>>,

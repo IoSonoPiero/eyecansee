@@ -488,7 +488,7 @@ pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usi
         None if !said.failed.is_empty() => "model-export-partly-title",
         None => "model-export-done-title",
     });
-    (*said != Said::default()).then(|| crate::notice_list::told(i18n, title, stopped.unwrap_or_default(), parts))
+    (*said != Said::default()).then(|| crate::notice_list::told(i18n, title, [stopped.unwrap_or_default(); 2], parts))
 }
 
 /// The axes of the file in the top right corner, as CAD programs show them: X red, Y green, Z
@@ -648,21 +648,21 @@ mod tests {
         let said = s.done(None, None).expect("nothing said of the losses");
         assert_eq!((said.pictures.clone(), said.surfaces.clone()), (vec!["avocado.glb".to_string()], vec!["avocado.glb".to_string(), "helmet.glb".to_string()]));
         let text = crate::save_dialogs::plain(&export_notice(&en, &said, 1, None).unwrap().text);
-        assert!(text.starts_with("1 model exported without its images:\nIts new format cannot hold images"), "{text}");
-        assert!(text.contains("\n\n2 models exported without all of their materials:\n") && !text.contains("plain.stl"), "{text}");
+        assert!(text.starts_with("1 model exported without its images\n- avocado.glb\n\nIts new format cannot hold images"), "{text}");
+        assert!(text.contains("\n\n2 models exported without all of their materials\n- avocado.glb\n- helmet.glb\n\n") && !text.contains("plain.stl"), "{text}");
         // The materials said as Fable proposed and Piero chose (24/11, #340), in both languages.
         for (lang, line) in [("en", "Their new format cannot hold everything about their materials (how smooth or metallic they are, bumps, shadows in the creases, their own light). glTF (GLB) keeps it all."), ("it", "Il loro nuovo formato non sa contenere tutti i dettagli dei loro materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.")] {
             let text = crate::save_dialogs::plain(&export_notice(&I18n::new(lang), &said, 1, None).unwrap().text);
-            assert!(text.contains(&format!(":\n{line}\n")), "{lang}: {text}");
+            assert!(text.ends_with(&format!("\n\n{line}")), "{lang}: {text}");
         }
         // Pictures read smaller (#340), in both languages.
         let mut s = ExportSaid::default();
         s.start(1);
         s.lost("d/big.glb", &[crate::model_export::LOST_SMALLER]);
         let said = s.done(None, None).unwrap();
-        for (lang, line) in [("en", "1 model exported with smaller images:\nEyeCanSee reduces larger images to 2048 pixels"), ("it", "1 modello esportato con immagini più piccole:\nEyeCanSee riduce a 2048 pixel le immagini più grandi")] {
+        for (lang, line) in [("en", "1 model exported with smaller images\n- big.glb\n\nEyeCanSee reduces larger images to 2048 pixels"), ("it", "1 modello esportato con immagini più piccole\n- big.glb\n\nEyeCanSee riduce a 2048 pixel le immagini più grandi")] {
             let text = crate::save_dialogs::plain(&export_notice(&I18n::new(lang), &said, 1, None).unwrap().text);
-            assert!(text.starts_with(line) && text.ends_with("- big.glb"), "{lang}: {text}");
+            assert!(text.starts_with(line), "{lang}: {text}");
         }
     }
 
@@ -705,18 +705,18 @@ mod tests {
         assert!(one.warning);
         assert_eq!(one.title, "Esportazione finita");
         let why = "Ripeteva una sua parte in un modo che glTF non permette: nel file nuovo c'è una volta sola.";
-        assert_eq!(one.text, format!("**1 modello esportato con una modifica{}**\n{why}\n- {}", md(":"), crate::notice_list::item("nodo_doppio.gltf")));
-        assert_eq!(one.copy.as_deref(), Some(format!("1 modello esportato con una modifica:\n{why}\n- nodo_doppio.gltf").as_str()));
+        assert_eq!(one.text, format!("**1 modello esportato con una modifica**\n- {}\n\n{why}", crate::notice_list::item("nodo_doppio.gltf")));
+        assert_eq!(one.copy.as_deref(), Some(format!("1 modello esportato con una modifica\n- nodo_doppio.gltf\n\n{why}").as_str()));
         assert_eq!(export_notice(&en, &again(&["a.gltf".to_string()]), 1, None).unwrap().title, "Export finished");
         let names: Vec<String> = (1..=12).rev().map(|i| format!("m{i}.gltf")).collect();
-        for (i18n, heading, more) in [(&en, "12 models exported with a change:", "and 2 more"), (&it, "12 modelli esportati con una modifica:", "e altri 2")] {
+        for (i18n, heading, more) in [(&en, "12 models exported with a change", "and 2 more"), (&it, "12 modelli esportati con una modifica", "e altri 2")] {
             let many = export_notice(i18n, &again(&names), 1, None).unwrap();
             assert!(many.text.starts_with(&format!("**{}**\n", md(heading))), "{}", many.text);
-            assert!(many.text.ends_with(&format!("\n- {}\n- {}\n- {more}", md("m9.gltf"), md("m10.gltf"))) && !many.text.contains("m11"), "{}", many.text);
+            assert!(many.text.contains(&format!("\n- {}\n- {}\n- {more}\n\n", md("m9.gltf"), md("m10.gltf"))) && !many.text.contains("m11"), "{}", many.text);
             let copy = many.copy.unwrap();
-            assert!(copy.starts_with(heading) && copy.ends_with("- m10.gltf\n- m11.gltf\n- m12.gltf") && !copy.contains(more), "{copy}");
+            assert!(copy.starts_with(heading) && copy.contains("- m10.gltf\n- m11.gltf\n- m12.gltf\n\n") && !copy.contains(more), "{copy}");
         }
-        assert!(export_notice(&en, &again(&names), 1, None).unwrap().text.contains("\nThey repeated one of their parts in a way glTF does not allow: the new files have it only once.\n"));
+        assert!(export_notice(&en, &again(&names), 1, None).unwrap().text.ends_with("\n\nThey repeated one of their parts in a way glTF does not allow: the new files have it only once."));
         assert_eq!(export_notice(&en, &Said::default(), 1, None).map(|n| n.title), None);
     }
 
@@ -739,9 +739,9 @@ mod tests {
         assert!(s.told.is_empty());
         let n = export_notice(&en, &said, 1, None).unwrap();
         assert!(n.warning);
-        assert_eq!(plain(&n.text), "2 models exported to files that EyeCanSee will not be able to open:\nThey have more triangles than EyeCanSee can open in that format.\n- big.ply: more than 10 million triangles\n- huge.ply: more than 20 million triangles");
+        assert_eq!(plain(&n.text), "2 models exported to files that EyeCanSee will not be able to open\n- big.ply: more than 10 million triangles\n- huge.ply: more than 20 million triangles\n\nThey have more triangles than EyeCanSee can open in that format.");
         let one = Said { beyond: vec![("big.ply".into(), crate::model_limit::OBJ.error())], ..Default::default() };
-        assert_eq!(plain(&export_notice(&it, &one, 1, None).unwrap().text), "1 modello esportato in un file che EyeCanSee non potrà aprire:\nHa più triangoli di quanti EyeCanSee ne possa aprire in quel formato.\n- big.ply: più di 10 milioni di triangoli");
+        assert_eq!(plain(&export_notice(&it, &one, 1, None).unwrap().text), "1 modello esportato in un file che EyeCanSee non potrà aprire\n- big.ply: più di 10 milioni di triangoli\n\nHa più triangoli di quanti EyeCanSee ne possa aprire in quel formato.");
     }
 
     /// The models not exported, as Piero had them (21/11): a glTF without its data file, one with
@@ -764,25 +764,25 @@ mod tests {
         assert_eq!(n.title, "Nessun modello esportato");
         assert_eq!(export_notice(&en, &said(&four), 0, None).unwrap().title, "No model exported");
         assert_eq!(export_notice(&it, &said(&four), 1, None).unwrap().title, "Esportato in parte");
-        assert_eq!(plain(&n.text), "4 modelli non esportati:\n- dati-rovinati.gltf: i dati scritti dentro il file sono rovinati\n- fuori.gltf: i dati sono fuori dalla cartella del modello (../dati.bin)\n- incompleto.glb: manca il blocco con i dati\n- senza-bin.gltf: manca il file senza-bin.bin");
-        assert!(n.text.starts_with("**4 modelli non esportati\\:**\n- dati\\-rovinati"), "{}", n.text);
-        assert_eq!(n.copy.as_deref(), Some("4 modelli non esportati:\n- Impossibile aprire dati-rovinati.gltf: I dati del modello scritti dentro il file sono rovinati\n- Impossibile aprire fuori.gltf: Il file con i dati del modello non viene letto: EyeCanSee non legge file fuori dalla cartella del modello né da internet. ../dati.bin\n- Impossibile aprire incompleto.glb: Il file è incompleto: manca il blocco con i dati del modello\n- Impossibile aprire senza-bin.gltf: Manca il file con i dati del modello: senza-bin.bin"));
+        assert_eq!(plain(&n.text), "4 modelli non esportati\n- dati-rovinati.gltf: i dati scritti dentro il file sono rovinati\n- fuori.gltf: i dati sono fuori dalla cartella del modello (../dati.bin)\n- incompleto.glb: manca il blocco con i dati\n- senza-bin.gltf: manca il file senza-bin.bin");
+        assert!(n.text.starts_with("**4 modelli non esportati**\n- dati\\-rovinati"), "{}", n.text);
+        assert_eq!(n.copy.as_deref(), Some("4 modelli non esportati\n- Impossibile aprire dati-rovinati.gltf: I dati del modello scritti dentro il file sono rovinati\n- Impossibile aprire fuori.gltf: Il file con i dati del modello non viene letto: EyeCanSee non legge file fuori dalla cartella del modello né da internet. ../dati.bin\n- Impossibile aprire incompleto.glb: Il file è incompleto: manca il blocco con i dati del modello\n- Impossibile aprire senza-bin.gltf: Manca il file con i dati del modello: senza-bin.bin"));
         let en_four = export_notice(&en, &said(&four), 1, None).unwrap();
-        assert_eq!(plain(&en_four.text), "4 models not exported:\n- dati-rovinati.gltf: the data written inside the file is damaged\n- fuori.gltf: the data is outside the model's folder (../dati.bin)\n- incompleto.glb: the block with the data is missing\n- senza-bin.gltf: the file senza-bin.bin is missing");
+        assert_eq!(plain(&en_four.text), "4 models not exported\n- dati-rovinati.gltf: the data written inside the file is damaged\n- fuori.gltf: the data is outside the model's folder (../dati.bin)\n- incompleto.glb: the block with the data is missing\n- senza-bin.gltf: the file senza-bin.bin is missing");
         let one = export_notice(&it, &said(&[("a*.gltf", format!("{MISSING_BIN}\u{1}dati.bin"))]), 1, None).unwrap();
-        assert_eq!(plain(&one.text), "1 modello non esportato:\n- a*.gltf: manca il file dati.bin");
+        assert_eq!(plain(&one.text), "1 modello non esportato\n- a*.gltf: manca il file dati.bin");
         assert!(one.text.contains("a\\*"), "{}", one.text);
         let denied = "PermissionDenied (permanent) at write, context: { service_operation: OpenForWrite, service: fs, path: m/c.stl, size: 84, written: 0 } => permission denied, source: Permission denied (os error 13)".to_string();
         let other = export_notice(&en, &said(&[("d.step", crate::occt::MISSING.into()), ("b.glb", "unexpected end of file".into()), ("c.step", denied)]), 1, None).unwrap();
-        assert_eq!(plain(&other.text), "3 models not exported:\n- b.glb\n- c.step: access denied\n- d.step: the CAD engine is missing");
+        assert_eq!(plain(&other.text), "3 models not exported\n- b.glb\n- c.step: access denied\n- d.step: the CAD engine is missing");
         let copy = other.copy.unwrap();
         assert!(copy.contains("\n- Cannot open b.glb (unexpected end of file)\n") && copy.contains("c.stl") && !copy.contains("PermissionDenied") && copy.ends_with(&format!("\n- Cannot open d.step: {}", en.t("cad-engine-missing"))), "{copy}");
         let many: Vec<(String, String)> = (1..=12).map(|i| (format!("m{i}.glb"), "cut".to_string())).collect();
         let both = export_notice(&en, &Said { failed: many, again: vec!["a.gltf".into()], ..Default::default() }, 1, None).unwrap();
         assert_eq!(both.title, "Partly exported");
         assert_eq!(export_notice(&en, &said(&four), 0, Some("x")).unwrap().title, "Export cancelled");
-        assert!(plain(&both.text).contains("\n- m10.glb\n- and 2 more\n\n1 model exported with a change:\nIt repeated one of its parts") && !both.text.contains("m11"), "{}", both.text);
+        assert!(plain(&both.text).contains("\n- m10.glb\n- and 2 more\n\n1 model exported with a change\n- a.gltf\n\nIt repeated one of its parts") && !both.text.contains("m11"), "{}", both.text);
         let copy = both.copy.unwrap();
-        assert!(copy.contains("\n- Cannot open m12.glb (cut)\n\n1 model exported with a change:\n") && copy.ends_with("\n- a.gltf"), "{copy}");
+        assert!(copy.contains("\n- Cannot open m12.glb (cut)\n\n1 model exported with a change\n- a.gltf\n\nIt repeated"), "{copy}");
     }
 }

@@ -99,7 +99,7 @@ Shown with their pages one under the other (see [PDF documents](pdf.md)).
 |---|---|---|
 | PDF (also with a password; layers, text to select and search) | pdf | PDFium, with `hayro` as the backup engine |
 
-PDF documents need the PDF engine, an add-on downloaded once (6.9 MB on Windows, 6.8 MB on Linux): see [Add-ons](components.md).
+PDF documents need the PDF engine, an add-on downloaded once (7.0 MB on Windows, 6.9 MB on Linux): see [Add-ons](components.md).
 
 ## Saving images
 

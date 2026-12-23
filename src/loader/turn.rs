@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{Loader, Msg, replaced};
 use crate::replace::{turned, turned_bytes};
 use crate::save_back::pages;
-use crate::source;
+use crate::{source, tiff_file};
 
 /// What "Save" from the viewer is to write once confirmed (`Loader::prepare`).
 #[derive(Clone)]
@@ -15,8 +15,7 @@ pub struct Made {
     pub data: Arc<Vec<u8>>,
     /// Whether it lost quality.
     pub lossy: bool,
-    /// Of a TIFF turned by its pages, the SHA-256 of the file it was made from: the one it may
-    /// go over (`Loader::replace_with`).
+    /// The SHA-256 of the file it was made from: the one it may go over (`Loader::replace_with`).
     pub seen: Option<[u8; 32]>,
 }
 
@@ -37,7 +36,7 @@ impl Loader {
     /// only `page` (from 0), the one shown; `seen`: the pages the viewer has of the file, of which it
     /// must still be that one.
     pub fn prepare(&self, path: String, turn: crate::transform::Turn, page: usize, seen: Option<Arc<crate::frames::Sequence>>, anyway: bool) {
-        let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
+        let (op, tx, ctx, base, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
             let r = match crate::inside::is_video(&op, &path).await {
@@ -45,14 +44,42 @@ impl Loader {
                 Ok(false) => made(&op, &path, (turn, page), seen, anyway).await,
                 Err(e) => Err(e),
             };
-            let _ = tx.send(Msg::Prepared(path, (turn, page), r));
+            let _ = tx.send(Msg::Prepared(base, path, (turn, page), r));
             ctx.request_repaint();
         });
     }
 
-    /// "Save" from the viewer, confirmed: `made` over `path`. Not over a TIFF that is no longer the
-    /// file it was made from: the question may have been open for long, and the pages may have
-    /// changed meanwhile. As the editor does (`edit_page::save`).
+    /// The same source, for the end of a save whose picture was left (`save_dialogs::left`): it goes
+    /// on also once another place is open. It makes no thumbnails.
+    pub fn for_saves(&self) -> Self {
+        Self {
+            rt: self.rt.clone(),
+            op: self.op.clone(),
+            base: self.base.clone(),
+            tx: self.tx.clone(),
+            ctx: self.ctx.clone(),
+            generation: self.generation.clone(),
+            full: self.full.clone(),
+            queue: Arc::default(),
+            wake: Arc::default(),
+            restoring: Arc::default(),
+        }
+    }
+
+    /// What `prepare` made, over `path`: a video, for which nothing is made, turned as it is
+    /// written (#125).
+    pub fn write_prepared(&self, path: String, turn: crate::transform::Turn, made: Made, how: source::Deletion) {
+        if made.data.is_empty() {
+            self.replace(vec![path], turn, how);
+        } else {
+            self.replace_with(path, made, how);
+        }
+    }
+
+    /// "Save" from the viewer, confirmed: `made` over `path`. Not over a file that is no longer the
+    /// one it was made from: the question may have been open for long, or the picture left, and
+    /// meanwhile the file may have changed, or another one taken its name. As the editor does
+    /// (`edit_page::save`).
     pub fn replace_with(&self, path: String, made: Made, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         self.rt.spawn(async move {
@@ -62,7 +89,7 @@ impl Loader {
             };
             let r = match still {
                 Ok(true) => crate::kept::replace(&op, &base, &path, made.data.to_vec(), how).await,
-                Ok(false) => Err((changed(&path), None)),
+                Ok(false) => Err((changed(&path, tiff_file::is_paged(&made.data, source::name(&path))), None)),
                 Err(e) => Err((e, None)),
             };
             let _ = tx.send(replaced(path, r));
@@ -113,8 +140,9 @@ impl Loader {
     }
 }
 
-fn changed(path: &str) -> source::Error {
-    ("save-file-changed", source::name(path).to_string())
+/// The file `path`, of `several` pages, is no longer the one the save was made from.
+fn changed(path: &str, several: bool) -> source::Error {
+    (pages::changed(several), source::name(path).to_string())
 }
 
 /// The file `path` turned for `Loader::prepare`.
@@ -123,14 +151,15 @@ async fn made(op: &source::Store, path: &str, (turn, page): (crate::transform::T
     let name = source::name(path).to_string();
     let look = move || {
         if !page_seen(&bytes, pages_seen.as_deref(), page) {
-            return Err(changed(&name));
+            // `pages_seen` are always two or more (`frames::Pages::new`).
+            return Err(changed(&name, true));
         }
-        let seen = pages::in_pages(&bytes, &name).then(|| crate::tiff_file::mark::sha256(&bytes));
+        let seen = crate::tiff_file::mark::sha256(&bytes);
         Ok((bytes, seen))
     };
     let (bytes, seen) = tokio::task::spawn_blocking(look).await.map_err(|e| ("error-detail", e.to_string()))??;
     let (data, lossy) = turned_bytes(bytes, path, turn, Some(page)).await?;
-    Ok(Made { data: Arc::new(data), lossy, seen })
+    Ok(Made { data: Arc::new(data), lossy, seen: Some(seen) })
 }
 
 /// Whether the page `page` of the TIFF `now`, the file about to be turned, is the one of the pages
@@ -162,5 +191,33 @@ mod tests {
                 assert!(!same(&moved, 1), "file {n}: the page after in its place");
             }
         }
+    }
+
+    /// A file changed since the save was made from it, nothing written over it: its pages are named
+    /// only when it has several, whatever its name says.
+    #[test]
+    fn pages_only_of_a_file_with_several() {
+        use crate::tiff_file::tests::{document, one_with_thumbnail};
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let alone = crate::tiff_file::rewrite::keep(&document(true), &[1]).unwrap();
+        let (one, pages) = ("save-changed-meanwhile", "save-file-changed");
+        let files = [("a.png", png.into_inner(), one), ("a.tif", alone, one), ("small.tif", one_with_thumbnail(), one), ("scan.tif", document(true), pages), ("scan.jpg", document(false), pages)];
+        let dir = std::env::temp_dir().join(format!("eyecansee-turn-changed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let op = source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), op, "/".into(), tx, eframe::egui::Context::default());
+        for (name, data, id) in files {
+            std::fs::write(dir.join(name), b"another file").unwrap();
+            let made = Made { data: Arc::new(data), lossy: false, seen: Some([0; 32]) };
+            loader.replace_with(name.into(), made, source::Deletion::Permanent);
+            let Msg::Replaced(path, Err(e)) = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap() else { panic!("{name}: another message") };
+            assert_eq!((path.as_str(), e), (name, (id, name.to_string())));
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"another file", "{name}: written over");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

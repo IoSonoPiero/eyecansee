@@ -354,7 +354,7 @@ impl App {
 
     pub(crate) fn tree_blocks(&mut self, ui: &mut Ui) {
         let local = self.base == "/";
-        // On Windows the internal drives go under "This computer", in drive letter order.
+        // The internal drives go under "This computer", in the order of their letters or folders.
         let (mut internal, external): (Vec<_>, Vec<_>) = self.devices.iter().cloned().partition(|d| d.internal);
         internal.sort_by(|a, b| a.path.cmp(&b.path));
         self.bookmark_block(ui);
@@ -399,9 +399,8 @@ impl App {
         // The current folder is shown open in one block only: if it is inside a device,
         // the main tree does not open all the way to /run/user/…, nor into a share of the
         // Network block, whose row shows it open (ALBT).
-        let in_device = local
-            && (self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')))
-                || crate::network::mount_holding(&self.shares.network, &self.dir).is_some());
+        let in_share = local && crate::network::mount_holding(&self.shares.network, &self.dir).is_some();
+        let in_device = in_share || local && self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')));
         let base = self.base.clone();
         if !base.contains("://") {
             block_title(ui, &self.i18n.t("this-computer"));
@@ -418,7 +417,11 @@ impl App {
                 self.tree_node(ui, "tree", String::new(), icon, &base, !in_device);
             }
             for d in internal.iter().filter(|_| !remote) {
-                if d.path == base {
+                if local {
+                    // Linux: a disk is a folder of the same source, with its own row besides "/".
+                    let dir = d.path.trim_start_matches('/').to_string();
+                    self.tree_node(ui, INTERNAL, dir, Icon::InternalDisk, &d.name, !in_share);
+                } else if d.path == base {
                     self.tree_node(ui, "tree", String::new(), Icon::InternalDisk, &d.name, !in_device);
                 } else if leaf(ui, Icon::InternalDisk, d.name.as_str()).clicked() {
                     let ctx = ui.ctx().clone();
@@ -537,7 +540,7 @@ impl App {
         }
         let mut clicked = false;
         let mut rect = Rect::NOTHING;
-        if salt == "tree" {
+        if in_computer(salt) {
             self.tree_scroll.tops.push(ui.cursor().top());
         }
         let header = state.show_header(ui, |ui| {
@@ -554,7 +557,7 @@ impl App {
             DRAWN.with(|d| d.borrow_mut().push((dir.clone(), rect, response.id)));
             if reveal && selected {
                 // "This computer" on whole rows (`tree_scroll_to_open`); the other blocks as egui does.
-                if salt == "tree" {
+                if in_computer(salt) {
                     self.tree_scroll.reveal = Some(rect);
                 } else {
                     // Across, as "This computer": the start of the row (ALBT).
@@ -605,7 +608,7 @@ impl App {
                         && closed
                         && !near_view(ui, pitch)
                     {
-                        if salt == "tree" {
+                        if in_computer(salt) {
                             self.tree_scroll.tops.push(ui.cursor().top());
                         }
                         self.row_out_of_view(ui, id, child, pitch, beside + name_width(ui, &label));
@@ -635,6 +638,14 @@ impl App {
             }
         }
     }
+}
+
+/// The `salt` (`App::tree_node`) of the internal disks of Linux, under the tree of "/".
+const INTERNAL: &str = "internal-disk";
+
+/// Whether a row of `salt` is in the scrolling tree of "This computer".
+fn in_computer(salt: &str) -> bool {
+    salt == "tree" || salt == INTERNAL
 }
 
 /// The room a closed row of the tree takes, measured on one drawn (R2): down the panel, with the
@@ -959,6 +970,59 @@ mod tests {
         assert_eq!(h.app.shares.network.len(), 1, "the shares of this computer in place of the test one");
         let opened: Vec<String> = h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&gvfs)).collect();
         assert_eq!(opened, [gvfs], "the tree opened by itself into the share");
+    }
+
+    /// LDI: a disk inside mounted by Linux has its row under "This computer": a click opens it
+    /// there, "/" not opened by itself down to it; unmounted, its row goes and the home folder
+    /// opens.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_internal_disk_under_this_computer() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::an_internal_disk_under_this_computer") {
+            return;
+        }
+        let root = folder("tree-internal", &["a.png"]);
+        std::fs::create_dir_all(root.join("mnt/disk/2024/sea")).unwrap();
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        // The devices and the shares of this computer, sent at the start, taken in first.
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let path = format!("{here}mnt/disk/");
+        h.app.devices = vec![Device { name: "Fake disk".into(), ..disk(&format!("/{path}"), true) }];
+        h.until(|app| !app.reveal, "the folder open shown in the tree");
+        settle(&mut h);
+        let below = |h: &Harness| h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&path)).collect::<Vec<_>>();
+        assert_eq!(below(&h), [path.as_str()], "its row, closed");
+        // Its row comes after the whole tree of "/", open here down to the test's folder: as many
+        // rows above it as this computer has folders on the way, and the tree scrolled across to
+        // the folder open, its first rows cut on the left (the middle of the disk's name was out of
+        // the panel: a click there opened nothing). "/" closed by hand, as with its arrow: the two
+        // rows alone, in sight whatever this computer holds.
+        let (slash, _) = h.app.tree_rows.iter().find(|(_, d)| d.is_empty()).expect("no row for \"/\"");
+        let mut state = egui::collapsing_header::CollapsingState::load(&h.ctx, *slash).unwrap();
+        state.set_open(false);
+        state.store(&h.ctx);
+        settle(&mut h);
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(s, r)| s == text && r.left() < 400.0).map(|(_, r)| r.center());
+        assert!(at(&h, &h.app.i18n.t("devices").to_uppercase()).is_none(), "among the devices to unplug");
+        let row = at(&h, "Fake disk").expect("no row for the disk inside");
+        assert!(h.visible("Fake disk"), "the row of the disk inside not in sight");
+        h.click(row);
+        assert_eq!(h.app.dir, path);
+        h.app.set_dir(format!("{path}2024/sea/"));
+        settle(&mut h);
+        let sub = |s: &str| format!("{path}{s}");
+        assert_eq!(below(&h), [path.clone(), sub("2024/"), sub("2024/sea/")], "open once, under its own row");
+        h.app.tx.send(crate::loader::Msg::Devices(Vec::new())).unwrap();
+        h.frame(Vec::new());
+        settle(&mut h);
+        assert!(!h.app.dir.starts_with(&path), "still in the disk unmounted");
+        assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "Fake disk")])));
+        assert!(at(&h, "Fake disk").is_none(), "the row of a disk unmounted");
     }
 
     /// ALBT (Piero, 9/12): a folder of this computer with a very long name open, the tree does not

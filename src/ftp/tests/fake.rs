@@ -98,8 +98,12 @@
 //!   only (FTPVUO, 23/12);
 //! - for the links that lead nowhere, in a trash and out of it (FTPRB, 23/12): `/rb/` and
 //!   `/rb-off/` (`fake/broken.rs`);
+//! - for the names that start with a space, with LIST only (SPX, 23/12; `fake/spaces.rs`): `/fsp/`
+//!   (`x.jpg` and ` x.jpg`, another photo), `/fsp-trash/` (the same, with a trash), `/fsp-alone/` (` x.jpg` alone), `/nosize/two/`
+//!   (` x.jpg` and `  x.jpg`); on a server that puts spaces of its own before the names, `/pad/`
+//!   (`x.jpg`, `sub/`), `/pad-two/` (`x.jpg` and ` x.jpg`) and `/pad-years/` (`x.jpg`, `y.jpg`);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
-//!   implemented"; it lists `b.jpg`;
+//!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
 //!   `/mute.jpg` closes it without an answer; the SIZE of `/meet.jpg` is answered only once the
@@ -121,6 +125,7 @@ mod glob;
 mod odd;
 mod proftpd;
 mod session;
+mod spaces;
 
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
@@ -133,7 +138,7 @@ use crate::ftp::Target;
 const LINKS: usize = 40;
 const PHOTO: &[u8] = b"not a jpeg";
 const HOSTILE: &[u8] = b"written by the server";
-const UNO: &[u8] = b"the first photo, longer than the path of a link";
+pub(super) const UNO: &[u8] = b"the first photo, longer than the path of a link";
 /// Another file with the name of one moved (MNT, #424).
 pub const ELSE: &[u8] = b"another file, already there";
 
@@ -492,6 +497,27 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("lsp", "a.jpg", Kind::File(PHOTO)),
     ("lsp", " x", Kind::Dir),
     ("lsp/ x", "in.jpg", Kind::File(PHOTO)),
+    ("", "fsp", Kind::Dir),
+    ("fsp", "x.jpg", Kind::File(PHOTO)),
+    ("fsp", " x.jpg", Kind::File(UNO)),
+    ("", "fsp-trash", Kind::Dir),
+    ("fsp-trash", "x.jpg", Kind::File(PHOTO)),
+    ("fsp-trash", " x.jpg", Kind::File(UNO)),
+    ("fsp-trash", ".EyeCanSee-trash", Kind::Dir),
+    ("", "fsp-alone", Kind::Dir),
+    ("fsp-alone", " x.jpg", Kind::File(UNO)),
+    ("", "pad", Kind::Dir),
+    ("pad", "x.jpg", Kind::File(PHOTO)),
+    ("pad", "sub", Kind::Dir),
+    ("", "pad-two", Kind::Dir),
+    ("pad-two", "x.jpg", Kind::File(PHOTO)),
+    ("pad-two", " x.jpg", Kind::File(UNO)),
+    ("", "pad-years", Kind::Dir),
+    ("pad-years", "x.jpg", Kind::File(PHOTO)),
+    ("pad-years", "y.jpg", Kind::File(PHOTO)),
+    ("nosize", "two", Kind::Dir),
+    ("nosize/two", " x.jpg", Kind::File(PHOTO)),
+    ("nosize/two", "  x.jpg", Kind::File(UNO)),
 ];
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
@@ -867,7 +893,7 @@ impl Seen {
 
 /// A line of LIST for the item `name` of the real folder `dir` (`Seen::listing`).
 fn line(dir: &str, name: &str, kind: &Kind) -> String {
-    if let Some(line) = followed::line(dir, name, kind) {
+    if let Some(line) = followed::line(dir, name, kind).or_else(|| spaces::line(dir, name, kind)) {
         return line;
     }
     let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || (proftpd::faithful(dir) && !broken::on(dir)));

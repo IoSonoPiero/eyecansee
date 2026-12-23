@@ -266,10 +266,13 @@ impl App {
     fn first_start_closed(&mut self, how: crate::first_start::How) {
         let Some(open) = self.first_start.take() else { return };
         self.first_start_after.downloads = open.under_way(&self.downloads);
-        self.settings.count_answered(&open.plan, open.count_chosen());
+        let count = self.settings.count_answered(&open.plan, open.count_chosen());
         let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
+        if count {
+            crate::copy_count::read_now(&self.settings);
+        }
         if open.pdf_chosen() {
             self.pdf_default_chosen();
         }
@@ -301,8 +304,11 @@ impl App {
             After::Stay => {}
             After::Closed => {
                 let pdf = open.pdf_chosen();
-                self.settings.count_answered(&open.plan, open.count_chosen());
+                let count = self.settings.count_answered(&open.plan, open.count_chosen());
                 self.settings.save();
+                if count {
+                    crate::copy_count::read_now(&self.settings);
+                }
                 self.first_start_after.downloads = open.under_way(&self.downloads);
                 self.first_start = None;
                 // The engine here already, another add-on left behind.

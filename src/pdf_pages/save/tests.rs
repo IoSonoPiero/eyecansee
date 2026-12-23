@@ -99,6 +99,35 @@ fn trashed() -> Vec<Vec<u8>> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| std::fs::read(e.path()).unwrap()).collect()
 }
 
+/// The same with a PDF of one page, turned: its pages are not named, it has not several.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_file_of_one_page_changed_meanwhile() {
+    if own("a_file_of_one_page_changed_meanwhile") {
+        return;
+    }
+    for (name, pages, id) in [("one-changed", 1, "save-changed-meanwhile"), ("two-changed", 2, "save-file-changed")] {
+        for asked in [false, true] {
+            let (mut h, file) = opened(&format!("pages-{name}-{asked}"), &fake::file(pages, None));
+            change(&mut h, |o| o.turn(&[0], 1));
+            let other = fake::file(3, None);
+            if asked {
+                ask(&mut h, Ask::Save);
+                std::fs::write(&file, &other).unwrap();
+                h.key(Key::Enter);
+            } else {
+                std::fs::write(&file, &other).unwrap();
+                h.app.pdf_pages_ask(Ask::Save);
+            }
+            h.until(|a| a.error.is_some(), "said");
+            ended(&mut h);
+            assert_eq!(h.app.error.take(), Some(h.app.i18n.save_failed(&(id, "doc.pdf".into()))), "{asked}");
+            assert!(!h.app.pdf_pages_shown(), "{name}, {asked}: the page of the old file stays");
+            assert_eq!(std::fs::read(&file).unwrap(), other, "{name}, {asked}");
+        }
+    }
+}
+
 fn names(dir: &Path) -> Vec<String> {
     let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     all.sort();

@@ -229,7 +229,7 @@ fn ftpvuo_empty_folders_that_stay_are_named() {
         std::fs::remove_dir(dir.join("empty")).unwrap();
         let (p, clip) = (Progress::default(), Clip { paths: ["ve/empty/"].map(String::from).into(), ..clip });
         run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await.1.unwrap();
-        let told = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), true, "/in/", &Ok(()), &p).unwrap();
+        let told = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), true, ["/in/"; 2], &Ok(()), &p).unwrap();
         assert_eq!(told.title, "Partly moved");
     });
     let _ = std::fs::remove_dir_all(&dir);

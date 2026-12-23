@@ -43,6 +43,7 @@ mod cad_measure;
 mod cad_shape;
 mod cad_shx;
 mod clip_edit;
+mod clip_keys;
 mod clip_open;
 mod cad_svg;
 mod cad_text;
@@ -558,6 +559,8 @@ struct App {
     after_turn: Option<save_dialogs::After>,
     /// The same, after Save was chosen: done once the file is written.
     after_save: Option<save_dialogs::Leaving>,
+    /// The saves whose picture was left while they were prepared (`save_dialogs::left`).
+    left_saves: Vec<save_dialogs::left::Left>,
     /// A message in a window (a "Save" refused, how a grid save went), with its title.
     notice: Option<save_dialogs::Notice>,
     /// KDE holds the phone: asking whether to terminate kiod (`kiod_window`).

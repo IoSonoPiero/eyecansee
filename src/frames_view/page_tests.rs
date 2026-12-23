@@ -325,7 +325,7 @@ fn a_turn_is_never_of_another_page() {
         let (tx, rx) = std::sync::mpsc::channel();
         crate::loader::Loader::new(h.app.rt.handle().clone(), loader.store(), h.app.base.clone(), tx, h.ctx.clone()).prepare(path.clone(), turn, page, seen, false);
         match rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap() {
-            crate::loader::Msg::Prepared(_, _, r) => r.map(|_| ()).map_err(|e| e.0),
+            crate::loader::Msg::Prepared(_, _, _, r) => r.map(|_| ()).map_err(|e| e.0),
             _ => panic!("another message"),
         }
     };

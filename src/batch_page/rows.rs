@@ -22,10 +22,11 @@ pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads
         area = area.vertical_scroll_offset(0.0);
     }
     // A bar seen without the pointer over it, as in Options: what is under the edge was not known.
-    crate::theme::solid_bars(ui, area, |ui| {
+    let shown = crate::theme::solid_bars_shown(ui, area, |ui| {
         choices(ui, f, dl, i18n, scroll);
         crate::confirm::follow_focus(ui);
     });
+    window_log::area(ui.ctx(), shown.inner_rect, shown.content_size);
     ui.add_space(14.0);
     let why_not = f.why_not(names);
     if let Some(id) = why_not {

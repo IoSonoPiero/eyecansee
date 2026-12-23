@@ -80,6 +80,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `mtp_wpd_copy_inside_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Windows only: Linux leaves the copy by closing, c1b_close_eyecansee_live)
 - `magick_component_live` (src/component.rs): downloads the real component
+- `a_folder_past_260_characters_updates_live` (src/watch.rs): a folder past the 260 characters of Windows' old limit, open in the grid, updates by itself (TD12B); it says how the watcher alone fares: --nocapture
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 
 ## Every release, with the PDF engine of the published add-on

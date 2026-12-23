@@ -156,6 +156,10 @@ impl App {
         }
         if self.settings != *before {
             self.settings.save();
+            if self.settings.count_copy != before.count_copy {
+                // Only a yes reads, and once a day.
+                crate::copy_count::read_now(&self.settings);
+            }
             self.maintain();
         }
     }

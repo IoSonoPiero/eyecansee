@@ -325,7 +325,7 @@ transfer-removed = { $n } di { $total } originali tolti
 transfer-summary = { $size } in { $time }, in media { $speed }/s.
 transfer-copied = Copia finita
 transfer-moved = Spostamento finito
-# Titoli di una copia o di uno spostamento che non ha fatto tutto: qualcosa è rimasto fuori, o gli originali sono rimasti dove erano.
+# Titoli di una copia o di uno spostamento che non ha fatto tutto: qualcosa è rimasto fuori, o gli originali sono rimasti dov'erano.
 transfer-copied-partly = Copiato in parte
 transfer-moved-partly = Spostato in parte
 # Gli stessi quando non è arrivato proprio niente.
@@ -335,20 +335,20 @@ jobs-report-title = Lavori finiti
 transfer-copy-cancelled = Copia annullata
 transfer-move-cancelled = Spostamento annullato
 transfer-files-copied = { $n ->
-    [one] **1 file** copiato in **{ $dir }**.
-   *[other] **{ $n } file** copiati in **{ $dir }**.
+    [one] 1 file copiato in **{ $dir }**.
+   *[other] { $n } file copiati in **{ $dir }**.
 }
 transfer-files-moved = { $n ->
-    [one] **1 file** spostato in **{ $dir }**.
-   *[other] **{ $n } file** spostati in **{ $dir }**.
+    [one] 1 file spostato in **{ $dir }**.
+   *[other] { $n } file spostati in **{ $dir }**.
 }
 transfer-kept-heading = { $n ->
-    [one] 1 file non spostato:
-   *[other] { $n } file non spostati:
+    [one] 1 file non spostato
+   *[other] { $n } file non spostati
 }
 transfer-kept-why = { $n ->
-    [one] È stato copiato, ma l'originale è rimasto dove era.
-   *[other] Sono stati copiati, ma gli originali sono rimasti dove erano.
+    [one] È stato copiato, ma l'originale è rimasto dov'era.
+   *[other] Sono stati copiati, ma gli originali sono rimasti dov'erano.
 }
 transfer-kept-name = { $space ->
     [yes] Motivo: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
@@ -358,54 +358,54 @@ transfer-kept-name = { $space ->
 }
 transfer-kept-folder = Motivo: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella, quindi EyeCanSee non la elimina.
 transfer-empty-heading = { $n ->
-    [one] 1 cartella vuota non spostata:
-   *[other] { $n } cartelle vuote non spostate:
+    [one] 1 cartella vuota non spostata
+   *[other] { $n } cartelle vuote non spostate
 }
 transfer-empty-why = { $n ->
     [one] È stata copiata, ma l'originale è rimasto dov'era.
    *[other] Sono state copiate, ma gli originali sono rimasti dov'erano.
 }
 transfer-folders-moved = { $n ->
-    [one] **1 cartella** spostata in **{ $dir }**.
-   *[other] **{ $n } cartelle** spostate in **{ $dir }**.
+    [one] 1 cartella spostata in **{ $dir }**.
+   *[other] { $n } cartelle spostate in **{ $dir }**.
 }
 transfer-files-folders-moved = { $files ->
-    [one] **1 file**
-   *[other] **{ $files } file**
+    [one] 1 file
+   *[other] { $files } file
 } e { $folders ->
-    [one] **1 cartella**
-   *[other] **{ $folders } cartelle**
+    [one] 1 cartella
+   *[other] { $folders } cartelle
 } spostati in **{ $dir }**.
 transfer-skipped = { $n ->
-    [one] **1 elemento** saltato: il nome c'era già.
-   *[other] **{ $n } elementi** saltati: i nomi c'erano già.
+    [one] 1 elemento saltato: il nome c'era già.
+   *[other] { $n } elementi saltati: i nomi c'erano già.
 }
 transfer-trash-skipped = { $n ->
-    [one] **1 cartella .EyeCanSee-trash** saltata: una copia lascia fuori il cestino di EyeCanSee.
-   *[other] **{ $n } cartelle .EyeCanSee-trash** saltate: una copia lascia fuori il cestino di EyeCanSee.
+    [one] 1 cartella .EyeCanSee-trash saltata: una copia lascia fuori il cestino di EyeCanSee.
+   *[other] { $n } cartelle .EyeCanSee-trash saltate: una copia lascia fuori il cestino di EyeCanSee.
 }
-transfer-done-before-cancel = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'annullamento.
-transfer-moved-before-cancel = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'annullamento.
-transfer-done-before-error = **{ $n } file su { $total }** copiati in **{ $dir }** prima dell'interruzione.
-transfer-moved-before-error = **{ $n } file su { $total }** spostati in **{ $dir }** prima dell'interruzione.
+transfer-done-before-cancel = { $n } file su { $total } copiati in **{ $dir }** prima dell'annullamento.
+transfer-moved-before-cancel = { $n } file su { $total } spostati in **{ $dir }** prima dell'annullamento.
+transfer-done-before-error = { $n } file su { $total } copiati in **{ $dir }** prima dell'interruzione.
+transfer-moved-before-error = { $n } file su { $total } spostati in **{ $dir }** prima dell'interruzione.
 # Annulla dell'ultimo spostamento o copia di file (#377): il suo riquadro, la sua fine.
 undo-moving-title = Annullo lo spostamento
 undo-copying-title = Annullo la copia
 undo-counts = { $n } di { $total } elementi
 undo-moved = { $n ->
-    [one] **1 elemento** rimesso in **{ $dir }**.
-   *[other] **{ $n } elementi** rimessi in **{ $dir }**.
+    [one] 1 elemento rimesso in **{ $dir }**.
+   *[other] { $n } elementi rimessi in **{ $dir }**.
 }
 undo-trashed = { $n ->
-    [one] **1 copia** spostata nel cestino.
-   *[other] **{ $n } copie** spostate nel cestino.
+    [one] 1 copia spostata nel cestino.
+   *[other] { $n } copie spostate nel cestino.
 }
 undo-partly-title = Annullato in parte
 undo-stopped-title = Annullamento fermato
 undo-stopped-rest = Il resto si può ancora annullare con **Ctrl + Z**.
 undo-changed-heading = { $n ->
-    [one] 1 elemento lasciato com'è:
-   *[other] { $n } elementi lasciati come sono:
+    [one] 1 elemento lasciato com'è
+   *[other] { $n } elementi lasciati come sono
 }
 undo-changed-why-move = { $n ->
     [one] È stato cambiato, rinominato o tolto dopo lo spostamento.
@@ -416,77 +416,82 @@ undo-changed-why-copy = { $n ->
    *[other] Sono stati cambiati, rinominati o tolti dopo la copia.
 }
 undo-taken-heading = { $n ->
-    [one] 1 elemento non rimesso al suo posto:
-   *[other] { $n } elementi non rimessi al loro posto:
+    [one] 1 elemento non rimesso al suo posto
+   *[other] { $n } elementi non rimessi al loro posto
 }
 undo-taken-why = { $n ->
     [one] Nella sua cartella c'è già un elemento con quel nome.
    *[other] Nelle loro cartelle ci sono già elementi con quei nomi.
 }
 undo-failed-heading = { $n ->
-    [one] 1 elemento non annullato per un errore:
-   *[other] { $n } elementi non annullati per un errore:
+    [one] 1 elemento non annullato per un errore
+   *[other] { $n } elementi non annullati per un errore
 }
 undo-in-trash-heading = { $n ->
-    [one] 1 file sostituito lasciato nel cestino:
-   *[other] { $n } file sostituiti lasciati nel cestino:
+    [one] 1 file sostituito lasciato nel cestino
+   *[other] { $n } file sostituiti lasciati nel cestino
 }
 undo-in-trash-why = { $n ->
     [one] L'elemento che l'ha sostituito è rimasto com'è.
    *[other] Gli elementi che li hanno sostituiti sono rimasti come sono.
 }
 undo-gone-heading = { $n ->
-    [one] 1 file sostituito non trovato nel cestino:
-   *[other] { $n } file sostituiti non trovati nel cestino:
+    [one] 1 file sostituito non trovato nel cestino
+   *[other] { $n } file sostituiti non trovati nel cestino
 }
 undo-gone-why = { $n ->
     [one] È stato tolto dal cestino, o ripristinato, dopo che hai incollato.
    *[other] Sono stati tolti dal cestino, o ripristinati, dopo che hai incollato.
 }
 not-replaced-heading = { $n ->
-    [one] 1 file non sostituito:
-   *[other] { $n } file non sostituiti:
+    [one] 1 file non sostituito
+   *[other] { $n } file non sostituiti
 }
 not-replaced-why = { $n ->
     [one] Il file già presente non si è potuto spostare nel cestino: è intatto.
-        Il file da incollare è rimasto dove era.
+        Il file da incollare è rimasto dov'era.
    *[other] I file già presenti non si sono potuti spostare nel cestino: sono intatti.
-        I file da incollare sono rimasti dove erano.
+        I file da incollare sono rimasti dov'erano.
 }
 transfer-copy-stopped = Copia interrotta
 transfer-move-stopped = Spostamento interrotto
 transfer-links-heading = { $n ->
-    [one] 1 collegamento a una cartella saltato:
-   *[other] { $n } collegamenti a cartelle saltati:
+    [one] 1 collegamento a una cartella saltato
+   *[other] { $n } collegamenti a cartelle saltati
 }
 transfer-links-why = I collegamenti a cartelle non vengono copiati in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai copiando.
-transfer-links-why-moved = I collegamenti a cartelle restano dove erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.
+transfer-links-why-moved = I collegamenti a cartelle restano dov'erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
     Accorcialo e riprova; non è stato copiato niente.
 name-refused-heading = { $n ->
-    [one] 1 file non copiato per il nome:
-   *[other] { $n } file non copiati per il nome:
+    [one] 1 file non copiato per il nome
+   *[other] { $n } file non copiati per il nome
 }
 name-refused-why = { $n ->
-    [one] Il suo nome non si può usare nella destinazione: è rimasto dove era.
-   *[other] I loro nomi non si possono usare nella destinazione: sono rimasti dove erano.
+    [one] Il suo nome non si può usare nella destinazione: è rimasto dov'era.
+   *[other] I loro nomi non si possono usare nella destinazione: sono rimasti dov'erano.
 }
 move-left-heading = { $n ->
-    [one] 1 elemento non spostato:
-   *[other] { $n } elementi non spostati:
+    [one] 1 elemento non spostato
+   *[other] { $n } elementi non spostati
 }
 move-left-why = { $n ->
-    [one] È arrivato durante lo spostamento, o qui non si vede: è rimasto dove era, con la sua cartella.
-   *[other] Sono arrivati durante lo spostamento, o qui non si vedono: sono rimasti dove erano, con le loro cartelle.
+    [one] È arrivato durante lo spostamento, o qui non si vede: è rimasto dov'era, con la sua cartella.
+   *[other] Sono arrivati durante lo spostamento, o qui non si vedono: sono rimasti dov'erano, con le loro cartelle.
 }
 copy-failed-heading = { $n ->
-    [one] 1 file non letto:
-   *[other] { $n } file non letti:
+    [one] 1 file non copiato
+   *[other] { $n } file non copiati
+}
+# Lo stesso in uno spostamento.
+move-failed-heading = { $n ->
+    [one] 1 file non spostato
+   *[other] { $n } file non spostati
 }
 copy-failed-why = { $n ->
-    [one] Non è stato copiato: è rimasto dove era.
-   *[other] Non sono stati copiati: sono rimasti dove erano.
+    [one] L'originale è rimasto dov'era.
+   *[other] Gli originali sono rimasti dov'erano.
 }
 list-more = { $n ->
     [one] e un altro
@@ -509,7 +514,7 @@ error-phone-full = Il telefono non ha accettato il file: la memoria è piena, op
 error-phone-space = Non c'è abbastanza spazio libero sul telefono per **{ $detail }**.
 error-move-same-item = Spostamento fermato: nella destinazione c'è già **{ $detail }**, ed è lo stesso elemento, raggiunto da un altro indirizzo o da un collegamento.
     È rimasto com'era.
-error-move-not-told = Spostamento fermato prima di copiare **{ $detail }**: è rimasto dove era.
+error-move-not-told = Spostamento fermato prima di copiare **{ $detail }**: è rimasto dov'era.
     EyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.
 error-paste-inside = Una cartella non può andare dentro se stessa: **{ $detail }**
 error-cancelled = Annullato.
@@ -1457,40 +1462,40 @@ model-export-partly-title = Esportato in parte
 model-export-none-title = Nessun modello esportato
 model-export-cancelled = Esportazione annullata
 model-export-pictures-heading = { $n ->
-    [one] 1 modello esportato senza le sue immagini:
-   *[other] { $n } modelli esportati senza le loro immagini:
+    [one] 1 modello esportato senza le sue immagini
+   *[other] { $n } modelli esportati senza le loro immagini
 }
 model-export-pictures-why = { $n ->
     [one] Il suo nuovo formato non sa contenere immagini: i loro colori sono stati messi sul modello. glTF (GLB) e OBJ le tengono.
    *[other] Il loro nuovo formato non sa contenere immagini: i loro colori sono stati messi sui modelli. glTF (GLB) e OBJ le tengono.
 }
 model-export-surfaces-heading = { $n ->
-    [one] 1 modello esportato senza tutti i suoi materiali:
-   *[other] { $n } modelli esportati senza tutti i loro materiali:
+    [one] 1 modello esportato senza tutti i suoi materiali
+   *[other] { $n } modelli esportati senza tutti i loro materiali
 }
 model-export-surfaces-why = { $n ->
     [one] Il suo nuovo formato non sa contenere tutti i dettagli dei suoi materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.
    *[other] Il loro nuovo formato non sa contenere tutti i dettagli dei loro materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.
 }
 model-export-smaller-heading = { $n ->
-    [one] 1 modello esportato con immagini più piccole:
-   *[other] { $n } modelli esportati con immagini più piccole:
+    [one] 1 modello esportato con immagini più piccole
+   *[other] { $n } modelli esportati con immagini più piccole
 }
 model-export-smaller-why = { $n ->
     [one] EyeCanSee riduce a 2048 pixel le immagini più grandi e le salva così.
    *[other] EyeCanSee riduce a 2048 pixel le immagini più grandi e le salva così.
 }
 model-export-left-out-heading = { $n ->
-    [one] 1 modello esportato senza alcune delle sue immagini:
-   *[other] { $n } modelli esportati senza alcune delle loro immagini:
+    [one] 1 modello esportato senza alcune delle sue immagini
+   *[other] { $n } modelli esportati senza alcune delle loro immagini
 }
 model-export-left-out-why = { $n ->
     [one] Ha più di 64 immagini: EyeCanSee legge le prime 64 e salva quelle.
    *[other] Hanno più di 64 immagini: EyeCanSee legge le prime 64 e salva quelle.
 }
 model-export-solids-heading = { $n ->
-    [one] 1 modello esportato con punti e linee trasformati in triangoli:
-   *[other] { $n } modelli esportati con punti e linee trasformati in triangoli:
+    [one] 1 modello esportato con punti e linee trasformati in triangoli
+   *[other] { $n } modelli esportati con punti e linee trasformati in triangoli
 }
 model-export-solids-why = { $n ->
     [one] Nel file nuovo, al posto di ogni punto e di ogni linea c'è una piccola forma fatta di triangoli.
@@ -1501,20 +1506,20 @@ model-export-solids-why = { $n ->
 model-export-running = Esportazione dei modelli 3D
 model-export-counts = Modello { $n } di { $total }
 model-export-files = { $n ->
-    [one] **1 modello** esportato.
-   *[other] **{ $n } modelli** esportati.
+    [one] 1 modello esportato.
+   *[other] { $n } modelli esportati.
 }
 model-export-before-cancel = { $n ->
-    [one] **1 modello su { $total }** esportato prima dell'annullamento.
-   *[other] **{ $n } modelli su { $total }** esportati prima dell'annullamento.
+    [one] 1 modello su { $total } esportato prima dell'annullamento.
+   *[other] { $n } modelli su { $total } esportati prima dell'annullamento.
 }
 model-export-failed-heading = { $n ->
-    [one] 1 modello non esportato:
-   *[other] { $n } modelli non esportati:
+    [one] 1 modello non esportato
+   *[other] { $n } modelli non esportati
 }
 model-export-again-heading = { $n ->
-    [one] 1 modello esportato con una modifica:
-   *[other] { $n } modelli esportati con una modifica:
+    [one] 1 modello esportato con una modifica
+   *[other] { $n } modelli esportati con una modifica
 }
 model-export-again-why = { $n ->
     [one] Ripeteva una sua parte in un modo che glTF non permette: nel file nuovo c'è una volta sola.
@@ -1532,8 +1537,8 @@ model-export-beyond = { $n ->
    *[other] i nuovi file { $format }. Puoi esportarli lo stesso.
 }
 model-export-beyond-heading = { $n ->
-    [one] 1 modello esportato in un file che EyeCanSee non potrà aprire:
-   *[other] { $n } modelli esportati in file che EyeCanSee non potrà aprire:
+    [one] 1 modello esportato in un file che EyeCanSee non potrà aprire
+   *[other] { $n } modelli esportati in file che EyeCanSee non potrà aprire
 }
 model-export-beyond-why = { $n ->
     [one] Ha più triangoli di quanti EyeCanSee ne possa aprire in quel formato.
@@ -1673,7 +1678,7 @@ count-copy-text = EyeCanSee è gratuito e open source: nessuna versione a pagame
 count-copy-yes = Sì, conta questa copia
 count-copy-privacy = Informativa sulla privacy (in inglese)
 opt-count-copy = Conta questa copia tra quelle in uso
-opt-count-copy-hint = All'avvio, al massimo una volta al giorno, EyeCanSee legge un piccolo file su GitHub (ce n'è uno per ogni versione e tipo di copia: Microsoft Store, AppImage, Flatpak…). Noi vediamo solo quante volte ogni file è stato letto in tutto; GitHub vede il tuo indirizzo IP, come per ogni download. Non cambia il controllo degli aggiornamenti.
+opt-count-copy-hint = Quando metti la spunta e poi all'avvio, al massimo una volta al giorno, EyeCanSee legge un piccolo file su GitHub (ce n'è uno per ogni versione e tipo di copia: Microsoft Store, AppImage, Flatpak…). Noi vediamo solo quante volte ogni file è stato letto in tutto; GitHub vede il tuo indirizzo IP, come per ogni download. Non cambia il controllo degli aggiornamenti.
 
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Crea icona sul desktop
@@ -2503,8 +2508,10 @@ save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
     È un'immagine animata: salvandoci sopra resterebbe solo il primo fotogramma.
 # Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
 save-one-page = Cambierà solo la pagina **{ $page }** di { $total }: le altre resteranno come sono.
-# A turn of the viewer not saved: the TIFF was written meanwhile by another program.
+# Not saved: the file of several pages (a TIFF, a PDF) was written meanwhile by another program.
 save-file-changed = **{ $detail }** nel frattempo è cambiato, e forse le sue pagine non sono più le stesse: non è stato salvato niente.
+# The same for a file without pages: any photo, a TIFF or a PDF of one page.
+save-changed-meanwhile = **{ $detail }** nel frattempo è cambiato: non è stato salvato niente.
 save-extra = Le modifiche non si possono salvare sopra **{ $detail }**.
     Contiene anche il video di una foto in movimento o una mappa di profondità, che andrebbero persi.
 save-temp-copy = Qui non si può **salvare sopra l'originale**: questa è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo.
@@ -2522,8 +2529,8 @@ batch-animated = Le immagini **animate**, le **foto in movimento** e le foto con
 # Turning or flipping from the grid, with TIFFs among the images.
 batch-pages = In un TIFF con più pagine cambiano **tutte le pagine**.
 batch-skipped-heading = { $n ->
-    [one] 1 immagine saltata:
-   *[other] { $n } immagini saltate:
+    [one] 1 immagine saltata
+   *[other] { $n } immagini saltate
 }
 batch-skipped-why = { $n ->
     [one] È animata, è una foto in movimento o ha una mappa di profondità: Salva non la riscrive.
@@ -2557,32 +2564,32 @@ batch-done-title = { $what ->
 }
 batch-done = { $what ->
     [videos] { $n ->
-        [one] **1 video** è stato { $op ->
+        [one] 1 video è stato { $op ->
             [tf-rotate-cw] ruotato di 90° in senso orario
             [tf-rotate-ccw] ruotato di 90° in senso antiorario
            *[other] ruotato di 180°
         } e salvato sopra l'originale.
-       *[other] **{ $n } video** sono stati { $op ->
+       *[other] { $n } video sono stati { $op ->
             [tf-rotate-cw] ruotati di 90° in senso orario
             [tf-rotate-ccw] ruotati di 90° in senso antiorario
            *[other] ruotati di 180°
         } e salvati sopra gli originali.
     }
-    [mixed] **{ $n } file** (immagini e video) sono stati { $op ->
+    [mixed] { $n } file (immagini e video) sono stati { $op ->
         [tf-rotate-cw] ruotati di 90° in senso orario
         [tf-rotate-ccw] ruotati di 90° in senso antiorario
        *[other] ruotati di 180°
     } e salvati sopra gli originali.
    *[other] { $n ->
         [0] Nessuna immagine è stata salvata.
-        [one] **1 immagine** è stata { $op ->
+        [one] 1 immagine è stata { $op ->
             [tf-flip-h] riflessa orizzontalmente
             [tf-flip-v] riflessa verticalmente
             [tf-rotate-cw] ruotata di 90° in senso orario
             [tf-rotate-ccw] ruotata di 90° in senso antiorario
            *[other] ruotata di 180°
         } e salvata sopra l'originale.
-       *[other] **{ $n } immagini** sono state { $op ->
+       *[other] { $n } immagini sono state { $op ->
             [tf-flip-h] riflesse orizzontalmente
             [tf-flip-v] riflesse verticalmente
             [tf-rotate-cw] ruotate di 90° in senso orario
@@ -2825,117 +2832,117 @@ batch-left-out-kind = { $n ->
    *[other] { $n } file selezionati sono esclusi: questa voce non lavora su quei tipi di file.
 }
 summary-saved = { $n ->
-    [one] **1 file** salvato in **{ $folder }**.
-   *[other] **{ $n } file** salvati in **{ $folder }**.
+    [one] 1 file salvato in **{ $folder }**.
+   *[other] { $n } file salvati in **{ $folder }**.
 }
 # Tutte le immagini in un solo PDF (#22).
 summary-pdf = { $n ->
-    [one] **1 immagine** nel PDF **{ $name }**, salvato in **{ $folder }**.
-   *[other] **{ $n } immagini** nel PDF **{ $name }**, salvato in **{ $folder }**.
+    [one] 1 immagine nel PDF **{ $name }**, salvato in **{ $folder }**.
+   *[other] { $n } immagini nel PDF **{ $name }**, salvato in **{ $folder }**.
 }
 # Lo stesso con più pagine che immagini: un TIFF a più pagine le mette tutte.
 summary-pdf-pages = { $n ->
-    [one] **1 immagine** nel PDF **{ $name }** (**{ $pages } pagine**), salvato in **{ $folder }**.
-   *[other] **{ $n } immagini** nel PDF **{ $name }** (**{ $pages } pagine**), salvato in **{ $folder }**.
+    [one] 1 immagine nel PDF **{ $name }** ({ $pages } pagine), salvato in **{ $folder }**.
+   *[other] { $n } immagini nel PDF **{ $name }** ({ $pages } pagine), salvato in **{ $folder }**.
 }
 summary-pages = { $n ->
-    [one] **1 pagina** salvata in un file suo.
-   *[other] **{ $n } pagine** salvate, ognuna in un file suo.
+    [one] 1 pagina salvata in un file suo.
+   *[other] { $n } pagine salvate, ognuna in un file suo.
 }
 summary-pages-left-out = { $n ->
-    [one] **1 pagina** esclusa.
-   *[other] **{ $n } pagine** escluse.
+    [one] 1 pagina esclusa.
+   *[other] { $n } pagine escluse.
 }
 summary-not-done = { $n ->
-    [one] **1 file** non fatto: il lavoro è stato fermato.
-   *[other] **{ $n } file** non fatti: il lavoro è stato fermato.
+    [one] 1 file non fatto: il lavoro è stato fermato.
+   *[other] { $n } file non fatti: il lavoro è stato fermato.
 }
 summary-nothing = Nessun file è stato salvato.
 summary-took = Ci sono voluti { $time }.
 summary-sizes = Peso dei file: { $before } prima, { $after } dopo ({ $percent }%).
 summary-kind = { $n ->
-    [one] 1 file di un tipo su cui questa voce non lavora:
-   *[other] { $n } file di un tipo su cui questa voce non lavora:
+    [one] 1 file di un tipo su cui questa voce non lavora
+   *[other] { $n } file di un tipo su cui questa voce non lavora
 }
 summary-format = { $n ->
-    [one] 1 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:
-   *[other] { $n } file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:
+    [one] 1 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato
+   *[other] { $n } file in un formato che EyeCanSee non sa scrivere; scegli un altro formato
 }
 summary-format-preset = { $n ->
-    [one] 1 file in un formato che EyeCanSee non sa scrivere; Ridimensiona > Personalizzata… può salvarlo in un altro:
-   *[other] { $n } file in un formato che EyeCanSee non sa scrivere; Ridimensiona > Personalizzata… può salvarli in un altro:
+    [one] 1 file in un formato che EyeCanSee non sa scrivere; Ridimensiona > Personalizzata… può salvarlo in un altro
+   *[other] { $n } file in un formato che EyeCanSee non sa scrivere; Ridimensiona > Personalizzata… può salvarli in un altro
 }
 summary-same-size = { $n ->
-    [one] 1 file già di questa misura, o più piccolo e non ingrandito:
-   *[other] { $n } file già di questa misura, o più piccoli e non ingranditi:
+    [one] 1 file già di questa misura, o più piccolo e non ingrandito
+   *[other] { $n } file già di questa misura, o più piccoli e non ingranditi
 }
 summary-inside = { $n ->
-    [one] 1 file animato, che nel file nuovo avrebbe solo la prima immagine:
-   *[other] { $n } file animati, che nei file nuovi avrebbero solo la prima immagine:
+    [one] 1 file animato, che nel file nuovo avrebbe solo la prima immagine
+   *[other] { $n } file animati, che nei file nuovi avrebbero solo la prima immagine
 }
 summary-no-ffmpeg = { $n ->
-    [one] 1 video o file audio, e manca FFmpeg:
-   *[other] { $n } video o file audio, e manca FFmpeg:
+    [one] 1 video o file audio, e manca FFmpeg
+   *[other] { $n } video o file audio, e manca FFmpeg
 }
 summary-not-autocad = { $n ->
-    [one] 1 disegno che non è un disegno AutoCAD (DWG o DXF):
-   *[other] { $n } disegni che non sono disegni AutoCAD (DWG o DXF):
+    [one] 1 disegno che non è un disegno AutoCAD (DWG o DXF)
+   *[other] { $n } disegni che non sono disegni AutoCAD (DWG o DXF)
 }
 summary-would-lose = { $n ->
-    [one] 1 disegno che nell'altro formato perderebbe una parte:
-   *[other] { $n } disegni che nell'altro formato perderebbero una parte:
+    [one] 1 disegno che nell'altro formato perderebbe una parte
+   *[other] { $n } disegni che nell'altro formato perderebbero una parte
 }
 summary-too-large = { $n ->
-    [one] 1 immagine troppo grande per la memoria di questo computer, esclusa:
-   *[other] { $n } immagini troppo grandi per la memoria di questo computer, escluse:
+    [one] 1 immagine troppo grande per la memoria di questo computer, esclusa
+   *[other] { $n } immagini troppo grandi per la memoria di questo computer, escluse
 }
 summary-meta-left-out = { $n ->
-    [one] **1 file** salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG.
-   *[other] **{ $n } file** salvati senza una parte dei loro metadati, perché sono troppo grandi per un file JPEG.
+    [one] 1 file salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG.
+   *[other] { $n } file salvati senza una parte dei loro metadati, perché sono troppo grandi per un file JPEG.
 }
 summary-meta-group = { $n ->
-    [one] 1 file salvato senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
-   *[other] { $n } file salvati senza i metadati indicati tra parentesi, troppo grandi per un file JPEG:
+    [one] 1 file salvato senza i metadati indicati tra parentesi, troppo grandi per un file JPEG
+   *[other] { $n } file salvati senza i metadati indicati tra parentesi, troppo grandi per un file JPEG
 }
 summary-frames-left-out = { $n ->
-    [one] **1 disegno** salvato con alcune immagini solo come cornice: troppe da disegnare.
-   *[other] **{ $n } disegni** salvati con alcune immagini solo come cornice: troppe da disegnare.
+    [one] 1 disegno salvato con alcune immagini solo come cornice: troppe da disegnare.
+   *[other] { $n } disegni salvati con alcune immagini solo come cornice: troppe da disegnare.
 }
 summary-frames-group = { $n ->
-    [one] 1 disegno salvato con alcune immagini solo come cornice:
-   *[other] { $n } disegni salvati con alcune immagini solo come cornice:
+    [one] 1 disegno salvato con alcune immagini solo come cornice
+   *[other] { $n } disegni salvati con alcune immagini solo come cornice
 }
 summary-pages-group = { $n ->
-    [one] 1 pagina esclusa, le altre del suo file salvate:
-   *[other] { $n } pagine escluse, le altre dei loro file salvate:
+    [one] 1 pagina esclusa, le altre del suo file salvate
+   *[other] { $n } pagine escluse, le altre dei loro file salvate
 }
 summary-errors = { $n ->
-    [one] 1 errore:
-   *[other] { $n } errori:
+    [one] 1 errore
+   *[other] { $n } errori
 }
 summary-no-preview = { $n ->
-    [one] 1 copia salvata senza l'anteprima fatta dalla fotocamera (la sua miniatura sarà un fotogramma del video):
-   *[other] { $n } copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video):
+    [one] 1 copia salvata senza l'anteprima fatta dalla fotocamera (la sua miniatura sarà un fotogramma del video)
+   *[other] { $n } copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video)
 }
 summary-no-audio-tracks = { $n ->
-    [one] 1 video salvato senza le tracce audio che FFmpeg non sa leggere:
-   *[other] { $n } video salvati senza le tracce audio che FFmpeg non sa leggere:
+    [one] 1 video salvato senza le tracce audio che FFmpeg non sa leggere
+   *[other] { $n } video salvati senza le tracce audio che FFmpeg non sa leggere
 }
 summary-no-subtitles = { $n ->
-    [one] 1 video salvato senza i sottotitoli che il formato scelto non può contenere (in MKV passano):
-   *[other] { $n } video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano):
+    [one] 1 video salvato senza i sottotitoli che il formato scelto non può contenere (in MKV passano)
+   *[other] { $n } video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano)
 }
 summary-no-subtitles-not-mkv = { $n ->
-    [one] 1 video salvato senza i sottotitoli che il formato scelto non può contenere:
-   *[other] { $n } video salvati senza i sottotitoli che il formato scelto non può contenere:
+    [one] 1 video salvato senza i sottotitoli che il formato scelto non può contenere
+   *[other] { $n } video salvati senza i sottotitoli che il formato scelto non può contenere
 }
 summary-no-data-tracks = { $n ->
-    [one] 1 video salvato senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano):
-   *[other] { $n } video salvati senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano):
+    [one] 1 video salvato senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano)
+   *[other] { $n } video salvati senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano)
 }
 summary-data-tracks-not-written = { $n ->
-    [one] 1 video salvato senza le tracce di dati della fotocamera, che non si sono potute scrivere:
-   *[other] { $n } video salvati senza le tracce di dati della fotocamera, che non si sono potute scrivere:
+    [one] 1 video salvato senza le tracce di dati della fotocamera, che non si sono potute scrivere
+   *[other] { $n } video salvati senza le tracce di dati della fotocamera, che non si sono potute scrivere
 }
 summary-open-folder = Apri la cartella
 summary-open-covered = Chiudi prima la pagina aperta sopra le miniature.

@@ -122,6 +122,10 @@ impl App {
             return;
         }
         let Some(path) = self.files_chosen(path).pop() else { return };
+        // Its save may still have to ask something, under this window.
+        if self.left_unwritten(&path) && self.told_being_saved(&path) {
+            return;
+        }
         let shown = self.viewed(&path).then(|| self.frame_at(&path)).flatten();
         log!("pages: {op:?} of {path:?}, page shown {shown:?}");
         self.page_choice.window = Some(Window { op, path, shown, file: File::Wait, choice: Choice::default(), small: Arc::default(), pictures: Pictures::new(), was_off: true, asking: false, error: None });

@@ -178,7 +178,7 @@ fn told(h: &Harness) -> String {
 fn part(h: &Harness, why: &str, names: &[&str]) -> String {
     let n = names.len().to_string();
     let say = |id| plain(&h.app.i18n.t_args(id, &[("n", &n)]));
-    format!("{}\n{}\n- {}", say("batch-skipped-heading"), say(why), names.join("\n- "))
+    format!("{}\n- {}\n\n{}", say("batch-skipped-heading"), names.join("\n- "), say(why))
 }
 
 /// Turns the files from the grid, up to Yes: those of `left` stay byte for byte as they were,

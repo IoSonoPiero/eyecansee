@@ -315,8 +315,9 @@ pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::
 
 /// Whether the original is still the file the new one was made from, asked right before it is
 /// touched: with nothing for a file of this computer, looked at by its size and time; with its
-/// bytes just read for one of a phone or a server.
-pub(crate) type Still = std::sync::Arc<dyn Fn(Option<&[u8]>) -> bool + Send + Sync>;
+/// bytes just read for one of a phone or a server. When it is not, the text id of what is said
+/// (`save_back::pages::changed`).
+pub(crate) type Still = std::sync::Arc<dyn Fn(Option<&[u8]>) -> Result<(), &'static str> + Send + Sync>;
 
 /// As `replace_keeping`, for a PDF made anew with some of its pages (`pdf_pages`): the new file is
 /// read again before the original is touched, as a TIFF's, and the original only while it is
@@ -386,7 +387,7 @@ async fn untouched(op: &Store, path: &str, still: &Still) -> Result<(), source::
         Some(_) => still(None),
         None => still(Some(&op.read(path).await?)),
     };
-    if same { Ok(()) } else { Err(("save-file-changed", source::name(path).to_string())) }
+    same.map_err(|id| (id, source::name(path).to_string()))
 }
 
 /// Whether `path` can be saved over here (`replace`).
