@@ -764,8 +764,14 @@ phone-stalled-upload =
     { "**" }{ $name }** will need copying again.
 phone-stalled-why = Why does this happen?
 phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md
-status-copied = { $n } copied: Ctrl + V to paste
-status-cut = { $n } cut: Ctrl + V to move
+status-copied = { $n ->
+    [one] 1 item copied: Ctrl + V to paste
+   *[other] { $n } items copied: Ctrl + V to paste
+}
+status-cut = { $n ->
+    [one] 1 item cut: Ctrl + V to move
+   *[other] { $n } items cut: Ctrl + V to move
+}
 status-taken-out = { $cut ->
     [yes] No longer cut: { $n }
    *[no] No longer copied: { $n }

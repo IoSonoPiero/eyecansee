@@ -306,7 +306,7 @@ impl App {
         }
     }
 
-    /// In the status bar: "N copied: Ctrl + V to paste", with where the copy comes from on hover,
+    /// In the status bar: "N items copied: Ctrl + V to paste", with where the copy comes from on hover,
     /// and the ✕ that takes everything out (`Act::TakeOutAll`), light as the Keys button.
     pub(crate) fn clip_status(&self, ui: &mut egui::Ui) -> Option<crate::actions::Act> {
         use crate::icons;
@@ -323,7 +323,7 @@ impl App {
         clicked.then_some(crate::actions::Act::TakeOutAll)
     }
 
-    /// The tooltip of "N copied" in the status bar: where the copy comes from, and how to correct it.
+    /// The tooltip of "N items copied" in the status bar: where the copy comes from, and how to correct it.
     pub(crate) fn clip_from(&self) -> Option<String> {
         let clip = self.clip.as_ref()?;
         let dir = crate::source::parent(clip.paths.first()?);

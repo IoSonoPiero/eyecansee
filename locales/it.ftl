@@ -762,8 +762,14 @@ phone-stalled-upload =
     { "**" }{ $name }** andrà ricopiato.
 phone-stalled-why = Perché succede?
 phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.it.md
-status-copied = { $n } copiati: Ctrl + V per incollare
-status-cut = { $n } tagliati: Ctrl + V per spostare
+status-copied = { $n ->
+    [one] 1 elemento copiato: Ctrl + V per incollare
+   *[other] { $n } elementi copiati: Ctrl + V per incollare
+}
+status-cut = { $n ->
+    [one] 1 elemento tagliato: Ctrl + V per spostare
+   *[other] { $n } elementi tagliati: Ctrl + V per spostare
+}
 status-taken-out = { $cut ->
     [yes] Non più tagliati: { $n }
    *[no] Non più copiati: { $n }
