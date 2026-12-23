@@ -93,6 +93,28 @@
   </provides>
 
   <releases>
+    <!-- 0.80.0: replace YYYY-MM-DD with the release date before the tag (notes/RELEASE.md, step 2). -->
+    <release version="0.80.0" date="YYYY-MM-DD">
+      <description>
+        <ul>
+          <li>PDF documents: rotate, move, remove and extract pages (Ctrl+E), then save</li>
+          <li>TIFF files with several pages: extract or remove pages, turn and edit them, convert them keeping every page</li>
+          <li>Save images as PDF, also many in one file</li>
+          <li>A Print window shows each sheet before printing: scaling, position, margin and which sheets</li>
+          <li>Details view (Ctrl+2): name, type, size, resolution and date, sorted with a click on name, type, size or date</li>
+          <li>Converting a video keeps every audio track, the subtitles where the format can hold them, and the camera's data tracks in MP4 and MOV</li>
+          <li>Clearer messages at the end of copies and other jobs: they say when not all was done</li>
+          <li>Leaving a rotated photo, Save saves at once, usually without a second question</li>
+          <li>Closing during a long job asks first</li>
+          <li>The PDF and CAD engines are new: EyeCanSee offers to download them again</li>
+          <li>FTP servers: fixes where moving or deleting could lose files</li>
+          <li>Linux: with X11 too, files can be dragged out of the window into other applications</li>
+          <li>Linux: with X11, the window opens maximized when it should</li>
+          <li>Linux: copying to a USB stick, the percentage, the time left and Cancel follow what is really written</li>
+          <li>Security: huge or crafted SVG, CAD and PDF files can no longer fill the memory or keep EyeCanSee busy for long, and many other problems are fixed</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.79.0" date="2026-12-20">
       <description>
         <ul>
