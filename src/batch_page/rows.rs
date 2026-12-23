@@ -98,9 +98,7 @@ fn format_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     let label = |format: Option<Format>| format.map_or_else(|| t("batch-same-format"), |f| f.label().to_string());
     egui::ComboBox::from_id_salt("batch-format").selected_text(label(f.format)).show_list(ui, |ui| {
         crate::confirm::choice(ui, &mut f.format, None, t("batch-same-format"));
-        for format in Format::ALL {
-            crate::convert::format_entry(ui, &mut f.format, Some(format), format, i18n);
-        }
+        crate::convert::format_entries(ui, Format::listed(), |ui, format| _ = crate::convert::format_entry(ui, &mut f.format, Some(format), format, i18n));
     });
     match f.format {
         None => {
@@ -154,20 +152,19 @@ fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     let t = |id| i18n.t(id);
     // "Same as the original" and PDF stay chosen for Convert and resize: PNG here (`Form::format`).
     let format = f.format().unwrap_or(Format::Png);
-    let others = [(Drawn::Svg, "SVG"), (Drawn::Cad(Target::Dwg), "DWG"), (Drawn::Cad(Target::Dxf), "DXF")];
-    let label = others.iter().find(|(d, _)| f.kept == Some(*d)).map_or(format.label(), |(_, l)| l);
+    let label = KEPT.iter().find(|(d, _)| f.kept == Some(*d)).map_or(format.label(), |(_, l)| l);
     egui::ComboBox::from_id_salt("drawing-format").selected_text(label).show_list(ui, |ui| {
-        for k in drawn_formats() {
-            // The list's own choice is the format with nothing kept: `f.format` stays when SVG,
-            // DWG or DXF is chosen, so it is not what tells which entry is on.
-            let mut chosen = (f.kept.is_none() && k == format).then_some(k);
-            if crate::convert::format_entry(ui, &mut chosen, Some(k), k, i18n).clicked() && chosen == Some(k) {
-                (f.kept, f.format) = (None, Some(k));
+        crate::convert::format_entries(ui, drawing_entries(), |ui, entry| match entry {
+            Entry::Picture(k) => {
+                // The list's own choice is the format with nothing kept: `f.format` stays when SVG,
+                // DWG or DXF is chosen, so it is not what tells which entry is on.
+                let mut chosen = (f.kept.is_none() && k == format).then_some(k);
+                if crate::convert::format_entry(ui, &mut chosen, Some(k), k, i18n).clicked() && chosen == Some(k) {
+                    (f.kept, f.format) = (None, Some(k));
+                }
             }
-        }
-        for (d, label) in others {
-            crate::confirm::choice(ui, &mut f.kept, Some(d), label);
-        }
+            Entry::Kept(d, label) => _ = crate::confirm::choice(ui, &mut f.kept, Some(d), label),
+        });
     });
     if let Some(kept) = f.kept {
         ui.weak(t(if kept == Drawn::Svg { "drawing-svg-hint" } else { "drawing-cad-hint" }));
@@ -182,10 +179,34 @@ fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     format_options(ui, f, format, i18n);
 }
 
-/// The picture formats of "Export drawing": not PDF, whose drawing would be pixels and not lines
-/// (Piero, 23/12; #140).
-fn drawn_formats() -> impl Iterator<Item = Format> {
-    Format::ALL.into_iter().filter(|k| *k != Format::Pdf)
+/// What "Export drawing" writes besides pictures: SVG and the AutoCAD formats, with their names.
+const KEPT: [(Drawn, &str); 3] = [(Drawn::Svg, "SVG"), (Drawn::Cad(Target::Dwg), "DWG"), (Drawn::Cad(Target::Dxf), "DXF")];
+
+/// An entry of the list of "Export drawing".
+#[derive(Clone, Copy)]
+enum Entry {
+    Picture(Format),
+    Kept(Drawn, &'static str),
+}
+
+impl Entry {
+    fn label(self) -> &'static str {
+        match self {
+            Entry::Picture(f) => f.label(),
+            Entry::Kept(_, label) => label,
+        }
+    }
+}
+
+/// The list of "Export drawing": the pictures in the order of the other lists, with SVG, DWG and
+/// DXF by name among the others. Not PDF, whose drawing would be pixels and not lines (Piero,
+/// 23/12; #140).
+fn drawing_entries() -> (Vec<Entry>, Vec<Entry>) {
+    let (usual, others) = Format::listed();
+    let pictures = |formats: Vec<Format>| formats.into_iter().filter(|f| *f != Format::Pdf).map(Entry::Picture);
+    let mut others: Vec<_> = pictures(others).chain(KEPT.map(|(d, label)| Entry::Kept(d, label))).collect();
+    others.sort_by_key(|e| e.label().to_lowercase());
+    (pictures(usual).collect(), others)
 }
 
 /// The long side of an exported drawing: 16384² pixels in RGBA are 1 GB.
@@ -319,10 +340,13 @@ mod tests {
         }
     }
 
-    /// A drawing is exported in every format but PDF.
+    /// The list of "Export drawing": every picture format but PDF, with SVG, DWG and DXF by name
+    /// among the others.
     #[test]
-    fn no_pdf_of_a_drawing() {
-        let formats: Vec<_> = drawn_formats().collect();
-        assert!(!formats.contains(&Format::Pdf) && formats.len() == Format::ALL.len() - 1);
+    fn the_list_of_a_drawing() {
+        let (usual, others) = drawing_entries();
+        let names = |entries: Vec<Entry>| entries.into_iter().map(Entry::label).collect::<Vec<_>>();
+        assert_eq!(names(usual), ["JPEG", "PNG", "WebP", "AVIF", "HEIC", "TIFF"]);
+        assert_eq!(names(others), ["BMP", "DWG", "DXF", "Farbfeld", "GIF", "ICO", "OpenEXR", "PNM", "QOI", "Radiance HDR", "SVG", "TGA"]);
     }
 }

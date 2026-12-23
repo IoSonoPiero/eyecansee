@@ -17,7 +17,7 @@ mod name_row;
 mod pages;
 mod panes;
 
-pub(crate) use format_ui::{format_entry, format_options, meta_choice};
+pub(crate) use format_ui::{format_entries, format_entry, format_options, meta_choice};
 use format_ui::{format_choice, meta_options};
 use name_row::{Press, name_row};
 use panes::convert_images;
