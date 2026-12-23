@@ -5,7 +5,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::batch_summary::{Group, Summary, group_ui};
-use crate::save_dialogs::{Head, Notice, copy_button, md, notice_text, plain};
+use crate::save_dialogs::{Head, Notice, copy_button, ended_text, md, notice_text, plain};
 
 /// What a job said at its end, as a part of the report: its title in bold, its text and its
 /// lists, what Copy takes, and the guide's page it names.
@@ -197,7 +197,7 @@ impl App {
                     }
                     notice_text(ui, &format!("**{}**", md(&p.title)));
                     ui.add_space(2.0);
-                    notice_text(ui, &p.text);
+                    ended_text(ui, &p.text);
                     p.groups.iter().for_each(|g| group_ui(ui, g, None));
                 }
             });

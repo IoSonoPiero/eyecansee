@@ -545,6 +545,36 @@ impl App {
         }
         at
     }
+
+    /// The folder at `address` in a few words, for the message at the end of a work (Piero, 23/12):
+    /// its own name, or at the top of a place (a disk, a phone, a server, a share) the name the left
+    /// panel gives it; without one, the address without its password.
+    pub(crate) fn folder_called(&self, address: &str) -> String {
+        let at = address.trim_end_matches(['/', '\\']);
+        let top = |path: &str| !path.is_empty() && path.trim_end_matches(['/', '\\']) == at;
+        if let Some(s) = self.shares.network.iter().find(|s| top(&s.path)) {
+            return s.name.clone();
+        }
+        let phone = |d: &crate::devices::Device| d.serial.as_deref().is_some_and(|s| at.strip_prefix("mtp://") == Some(s));
+        if let Some(d) = self.devices.iter().find(|d| top(&d.path) || phone(d)) {
+            return d.name.clone();
+        }
+        if let Some(name) = own_name(address) {
+            return name.to_string();
+        }
+        crate::servers::find(address).map_or_else(|| crate::address::without_password(address), |s| s.name)
+    }
+}
+
+/// The name of the folder at `address`; `None` at the top of a disk or of a server.
+fn own_name(address: &str) -> Option<&str> {
+    let path = match address.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => address,
+    };
+    // Only a path of Windows has no "/": elsewhere a name can hold a "\".
+    let sep = if address.contains('/') { '/' } else { '\\' };
+    path.trim_end_matches(sep).rsplit(sep).next().filter(|n| !n.is_empty() && !(sep == '\\' && n.ends_with(':')))
 }
 
 #[cfg(test)]
@@ -596,6 +626,38 @@ pub(crate) mod tests {
         let got = std::sync::Arc::new(AtomicU64::new(0));
         let r = GOT.scope(got.clone(), f).await;
         (r, got.load(Ordering::Relaxed))
+    }
+
+    /// A folder by its own name, at the top of a disk, a phone, a share or a server by theirs, never
+    /// a password (Piero, 23/12). Made-up places.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_called_by_its_name() {
+        if crate::audit_family_1::own_folder("place_watch::tests::a_folder_called_by_its_name") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("called", &["a.png"]));
+        let device = |name: &str, path: &str, serial: Option<&str>| crate::devices::Device { name: name.into(), path: path.into(), phone: serial.is_some(), serial: serial.map(String::from), block: None, internal: false };
+        h.app.devices = vec![device("USB STICK", "/run/media/demo/USB STICK/", None), device("Made-up phone", "/gvfs/mtp:host=x/", Some("MADEUP1")), device("Dischi (E:)", r"E:\", None)];
+        h.app.shares.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path: "/gvfs/smb-share:server=nas-prova,share=foto/".into(), unc: None }];
+        for (address, name) in [
+            ("/home/demo/Vacanze 2025/", "Vacanze 2025"),
+            ("/home/demo/Vacanze 2025", "Vacanze 2025"),
+            ("/run/media/demo/USB STICK/", "USB STICK"),
+            ("/run/media/demo/USB STICK/Foto/", "Foto"),
+            ("mtp://MADEUP1/", "Made-up phone"),
+            ("mtp://MADEUP1/Internal storage/DCIM/", "DCIM"),
+            ("/gvfs/smb-share:server=nas-prova,share=foto/", "foto (nas-prova)"),
+            ("/gvfs/smb-share:server=nas-prova,share=foto/2025/", "2025"),
+            ("sftp://demo:madeup@nas.example.com/Foto/", "Foto"),
+            ("sftp://demo:madeup@nas.example.com/", "sftp://demo:***@nas.example.com/"),
+            (r"C:\Foto\In\", "In"),
+            (r"E:\", "Dischi (E:)"),
+            (r"D:\", r"D:\"),
+            ("/", "/"),
+        ] {
+            assert_eq!(h.app.folder_called(address), name, "{address}");
+        }
     }
 
     #[test]

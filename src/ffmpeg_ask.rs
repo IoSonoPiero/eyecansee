@@ -212,7 +212,7 @@ impl App {
         let (mut done, mut start) = (false, false);
         // It offers FFmpeg: the question mark (FD), its buttons at the right, Close the last.
         let title = i18n.t("ffmpeg-ask-title");
-        message_signed(ctx, modal, (Some(Sign::Question), &title), &message(i18n, id, component), None, &i18n.t("notice-copy"), |ui| {
+        message_signed(ctx, modal, (Some(Sign::Question), &title, false), &message(i18n, id, component), None, &i18n.t("notice-copy"), |ui| {
             let rows = crate::ask_look::right(ui, |ui| {
                 let close = ui.add(crate::ask_look::plain_button(i18n.t("notice-close")));
                 let mut rows = Vec::new();

@@ -73,7 +73,7 @@ fn a_move_says_why_originals_stayed() {
         let (dir, r, _, kept, _, _) = moved_with(greeting, &[path], tag, &p);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((r, kept), (Ok(()), 1), "{path}");
-        for (lang, why, count) in [("it", it, "ma l'originale è rimasto dove era."), ("en", en, "but the original stayed where it was.")] {
+        for (lang, why, count) in [("it", it, "ma l'originale è rimasto dov'era."), ("en", en, "but the original stayed where it was.")] {
             assert!(end(lang, &p, true).contains(&format!("{count}\n{why}")), "{path}: {}", end(lang, &p, true));
             assert!(!end(lang, &p, false).contains(why), "{path}: said of a copy");
         }

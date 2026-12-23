@@ -1,10 +1,13 @@
 //! The message windows that tell how a work ended (a copy, an export, a turn in the grid), built
 //! by one function so that they all read the same (Piero, 21/11): the title says the whole
-//! (`told`), each thing to say is a part (`Part`) with a heading in bold that counts its names, a
-//! short sentence under it when it helps, and the names as a list, in the order of the grid
-//! (`source::natural`), each with why in a few words when it is known. At most `LISTED` names
+//! (`told`), what was done is plain text, and each thing not done is a part (`Part`) with a heading
+//! in bold that counts its names, the names as a list, in the order of the grid
+//! (`source::natural`), each with why in a few words when it is known, and a short sentence after
+//! them when it helps (Piero, 23/12: the problem is what stands out). At most `LISTED` names
 //! shown, then "and N more" as the last item, and Copy with every name and the whole reasons
-//! (Piero, 20/11: the window grew past the screen, and Copy took only the names shown).
+//! (Piero, 20/11: the window grew past the screen, and Copy took only the names shown). The window
+//! names a folder by its name and a file from the folder pasted on (`common_folder`); Copy has the
+//! whole paths.
 
 use crate::i18n::I18n;
 use crate::save_dialogs::{Notice, md, plain};
@@ -40,6 +43,24 @@ pub(crate) fn copied(intro: &str, lists: &[(&str, &[String])]) -> String {
     blocks.join("\n\n")
 }
 
+/// The deepest folder that holds all of `paths` (their own parents, not themselves), ending with
+/// its separator; empty when there is none. The names of a list are said from there on: short, and
+/// never two alike, as the same start is taken from each.
+pub(crate) fn common_folder<'a>(paths: impl IntoIterator<Item = &'a str>) -> &'a str {
+    let parent = |p: &'a str| {
+        let sep = if p.contains('/') { '/' } else { '\\' };
+        p.trim_end_matches(sep).rfind(sep).map_or("", |i| &p[..=i])
+    };
+    let mut paths = paths.into_iter();
+    let mut top = paths.next().map_or("", parent);
+    for p in paths {
+        while !parent(p).starts_with(top) {
+            top = parent(top);
+        }
+    }
+    top
+}
+
 /// A line of a list: a file, a folder, a model.
 pub(crate) struct Entry {
     /// Its name, as it is: the list is in the order of the names.
@@ -52,6 +73,12 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    /// The item at `path`, named from the folder `top` on; Copy has the whole path.
+    pub(crate) fn below(top: &str, path: &str) -> Entry {
+        let name = path.strip_prefix(top).filter(|n| !n.is_empty()).unwrap_or(path);
+        Entry { name: name.to_string(), why: String::new(), whole: Some(path.to_string()) }
+    }
+
     /// The line as the list shows it (Markdown).
     fn shown(&self) -> String {
         if self.why.is_empty() { item(&self.name) } else { format!("{}: {}", item(&self.name), md(&self.why)) }
@@ -60,9 +87,9 @@ impl Entry {
 
 /// One of the things a message has to say, about some names.
 pub(crate) struct Part {
-    /// Said in bold over the names, with how many they are ("4 models not exported:").
+    /// Said in bold over the names, with how many they are ("4 models not exported").
     heading: String,
-    /// A short sentence under the heading (Markdown); empty: none.
+    /// A short sentence after the names (Markdown); empty: none.
     why: String,
     /// In the order of the names.
     entries: Vec<Entry>,
@@ -72,7 +99,7 @@ pub(crate) struct Part {
 
 impl Part {
     /// The part about `entries`, its words by how many they are (`$n`): the Fluent ids of the
-    /// heading and of the sentence under it (`""`: none).
+    /// heading and of the sentence after them (`""`: none).
     pub(crate) fn of(i18n: &I18n, heading: &str, why: &str, mut entries: Vec<Entry>) -> Part {
         let n = entries.len().to_string();
         let say = |id: &str| if id.is_empty() { String::new() } else { i18n.t_args(id, &[("n", n.as_str())]) };
@@ -85,7 +112,7 @@ impl Part {
         Part::of(i18n, heading, why, names.iter().map(|n| Entry { name: n.clone(), why: String::new(), whole: None }).collect())
     }
 
-    /// `self` with `line` (Markdown), if any, after the sentence under the heading.
+    /// `self` with `line` (Markdown), if any, after the sentence of the part.
     pub(crate) fn because(mut self, line: Option<String>) -> Part {
         if let Some(line) = line {
             self.why = format!("{}\n{line}", self.why);
@@ -93,32 +120,34 @@ impl Part {
         self
     }
 
-    /// The heading and the sentence under it, each on its line: `bold` as the window shows them
-    /// (Markdown), otherwise as Copy takes them.
-    fn head(&self, bold: bool) -> String {
-        let heading = if bold { format!("**{}**", md(&self.heading)) } else { self.heading.clone() };
-        let why = if bold { self.why.clone() } else { plain(&self.why) };
-        if why.is_empty() { heading } else { format!("{heading}\n{why}") }
+    /// As the window shows it (Markdown).
+    fn shown(&self, i18n: &I18n) -> String {
+        let lines: Vec<String> = self.entries.iter().map(Entry::shown).collect();
+        self.with_why(format!("**{}**\n{}", md(&self.heading), shortened(i18n, &lines, self.more)), &self.why)
+    }
+
+    /// As Copy takes it: every name, the whole reasons.
+    fn copied(&self) -> String {
+        // `copied` takes its lines as Markdown: that of a name is put back for it.
+        let lines: Vec<String> = self.entries.iter().map(|e| e.whole.as_deref().map_or_else(|| e.shown(), md)).collect();
+        self.with_why(copied("", &[(&self.heading, &lines)]), &plain(&self.why))
+    }
+
+    fn with_why(&self, list: String, why: &str) -> String {
+        if why.is_empty() { list } else { format!("{list}\n\n{why}") }
     }
 }
 
 /// The message at the end of a work: `title` says the whole ("Copy finished"), `intro`
-/// (Markdown, may be empty) what was done, then the parts that have names, each under its
-/// heading; with the warning triangle when there is one. Copy takes every name.
-pub(crate) fn told(i18n: &I18n, title: String, intro: &str, parts: Vec<Part>) -> Notice {
+/// (Markdown, may be empty) what was done, as the window shows it and as Copy takes it (the
+/// folder by its name, and whole), then the parts that have names, each under its heading; with the
+/// warning triangle when there is one. Copy takes every name.
+pub(crate) fn told(i18n: &I18n, title: String, [intro, whole]: [&str; 2], parts: Vec<Part>) -> Notice {
     let parts: Vec<Part> = parts.into_iter().filter(|p| !p.entries.is_empty()).collect();
-    if parts.is_empty() {
-        return Notice::new(title, intro.to_string());
-    }
-    let shown = parts.iter().map(|p| {
-        let lines: Vec<String> = p.entries.iter().map(Entry::shown).collect();
-        format!("{}\n{}", p.head(true), shortened(i18n, &lines, p.more))
-    });
-    let text = Some(intro.to_string()).filter(|i| !i.is_empty()).into_iter().chain(shown).collect::<Vec<_>>().join("\n\n");
-    // Copy takes its lines as plain text: the Markdown of a name is put back for `copied`.
-    let whole: Vec<(String, Vec<String>)> = parts.iter().map(|p| (p.head(false), p.entries.iter().map(|e| e.whole.as_deref().map_or_else(|| e.shown(), md)).collect())).collect();
-    let lists: Vec<(&str, &[String])> = whole.iter().map(|(h, lines)| (h.as_str(), lines.as_slice())).collect();
-    Notice { copy: Some(copied(intro, &lists)), warning: true, ..Notice::new(title, text) }
+    let join = |intro: String, parts: Vec<String>| Some(intro).filter(|i| !i.is_empty()).into_iter().chain(parts).collect::<Vec<_>>().join("\n\n");
+    let text = join(intro.to_string(), parts.iter().map(|p| p.shown(i18n)).collect());
+    let copy = (!parts.is_empty() || whole != intro).then(|| join(plain(whole), parts.iter().map(Part::copied).collect()));
+    Notice { copy, warning: !parts.is_empty(), ended: true, ..Notice::new(title, text) }
 }
 
 /// `told`, with a last line that says the guide has more ("More in the guide (F1)."), also in
@@ -145,7 +174,7 @@ pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String],
         Entry { name: name.clone(), why: i18n.brief(id, detail).unwrap_or_else(|| said.clone()), whole: Some(format!("{name}: {said}")) }
     };
     let errors = Part::of(i18n, "summary-errors", "", failed.iter().map(error).collect());
-    told(i18n, title, done, vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large), errors])
+    told(i18n, title, [done, done], vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large), errors])
 }
 
 #[cfg(test)]
@@ -186,6 +215,34 @@ mod tests {
         assert_eq!(copied("", &[("Kind:", &a)]), "Kind:\n- x.txt");
     }
 
+    /// The names of a list start from the deepest folder that holds everything pasted (Piero, 23/12:
+    /// `viaggio/Moth.jpg`, not its whole path), whole in Copy; made-up paths.
+    #[test]
+    fn named_from_the_folder_pasted_on() {
+        for (paths, top) in [
+            (&["/home/demo/viaggio/"][..], "/home/demo/"),
+            (&["/home/demo/viaggio/", "/home/demo/a.jpg"], "/home/demo/"),
+            (&["/home/demo/viaggio/a.jpg", "/home/demo/b/c/d.jpg"], "/home/demo/"),
+            // Not the start of a name: "ab" and "ac" are in "x".
+            (&["x/ab/1.jpg", "x/ac/1.jpg"], "x/"),
+            (&["a.jpg"], ""),
+            (&["a/1.jpg", "b/1.jpg"], ""),
+            (&["/a", "/b/c"], "/"),
+            (&[r"C:\Foto\In\x.jpg", r"C:\Foto\y.jpg"], r"C:\Foto\"),
+            (&[r"C:\x.jpg", r"E:\y.jpg"], ""),
+            (&[], ""),
+        ] {
+            assert_eq!(common_folder(paths.iter().copied()), top, "{paths:?}");
+        }
+        let it = I18n::new("it");
+        let entries = ["/home/demo/viaggio/Moth.jpg", "/altrove/b.jpg"].map(|path| Entry::below("/home/demo/", path)).into_iter().collect();
+        let n = told(&it, String::new(), ["In B.", "In /A/B/."], vec![Part::of(&it, "copy-failed-heading", "copy-failed-why", entries)]);
+        assert_eq!(plain(&n.text), "In B.\n\n2 file non copiati\n- /altrove/b.jpg\n- viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
+        assert_eq!(n.copy.unwrap(), "In /A/B/.\n\n2 file non copiati\n- /altrove/b.jpg\n- /home/demo/viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
+        // Nothing left out: Copy still has the whole folder.
+        assert_eq!(told(&it, String::new(), ["In B.", "In /A/**B**/."], Vec::new()).copy.as_deref(), Some("In /A/B/."));
+    }
+
     /// The pictures left out of a turn in the grid: a part under each heading with its count, an
     /// empty one left out, ten names each at most, in their order; Copy has them all. With
     /// nothing left out, the message of what was done, without the triangle.
@@ -195,25 +252,25 @@ mod tests {
         let large: Vec<String> = names(12).into_iter().rev().collect();
         let n = turned(&en, "Rotated".into(), "**12** done.", &[], &large, &[]);
         assert!(n.warning && n.title == "Rotated");
-        assert!(plain(&n.text).starts_with("12 done.\n\n12 images too large for the memory of this computer, left out:\n- dir_1/a*1.jpg\n- dir_2/a*2.jpg\n") && !n.text.contains("animated"), "{}", n.text);
+        assert!(plain(&n.text).starts_with("12 done.\n\n12 images too large for the memory of this computer, left out\n- dir_1/a*1.jpg\n- dir_2/a*2.jpg\n") && !n.text.contains("animated"), "{}", n.text);
         assert!(n.text.ends_with("\n- and 2 more") && n.text.contains("**12 images too large"), "{}", n.text);
         let copy = n.copy.unwrap();
-        assert!(copy.starts_with("12 done.\n\n12 images too large for the memory of this computer, left out:\n- dir_1/a*1.jpg") && copy.ends_with("- dir_11/a*11.jpg\n- dir_12/a*12.jpg"), "{copy}");
+        assert!(copy.starts_with("12 done.\n\n12 images too large for the memory of this computer, left out\n- dir_1/a*1.jpg") && copy.ends_with("- dir_11/a*11.jpg\n- dir_12/a*12.jpg"), "{copy}");
         let both = turned(&it, "Immagini ruotate".into(), "**2 immagini** ruotate.", &["b.gif".into(), "a.png".into()], &["c.cr3".into()], &[]);
-        assert_eq!(plain(&both.text), "2 immagini ruotate.\n\n2 immagini saltate:\nSono animate, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.\n- a.png\n- b.gif\n\n1 immagine troppo grande per la memoria di questo computer, esclusa:\n- c.cr3");
+        assert_eq!(plain(&both.text), "2 immagini ruotate.\n\n2 immagini saltate\n- a.png\n- b.gif\n\nSono animate, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.\n\n1 immagine troppo grande per la memoria di questo computer, esclusa\n- c.cr3");
         let one = turned(&en, String::new(), "x", &["a.gif".into()], &[], &[]);
-        assert_eq!(plain(&one.text), "x\n\n1 image skipped:\nIt is animated, is a motion photo or carries a depth map: Save does not write it again.\n- a.gif");
-        assert_eq!(plain(&turned(&en, String::new(), "x", &["a.gif".into(), "b.gif".into()], &[], &[]).text).lines().nth(3), Some("They are animated, are motion photos or carry a depth map: Save does not write them again."));
+        assert_eq!(plain(&one.text), "x\n\n1 image skipped\n- a.gif\n\nIt is animated, is a motion photo or carries a depth map: Save does not write it again.");
+        assert_eq!(plain(&turned(&en, String::new(), "x", &["a.gif".into(), "b.gif".into()], &[], &[]).text).lines().last(), Some("They are animated, are motion photos or carry a depth map: Save does not write them again."));
         // Pictures in Italian: "e altre", "e un'altra" (Piero, 21/11).
-        assert!(turned(&it, String::new(), "x", &names(15), &names(11), &[]).text.ends_with("\n- e un'altra"));
-        assert!(turned(&it, String::new(), "x", &names(15), &[], &[]).text.ends_with("\n- e altre 5"));
+        assert!(turned(&it, String::new(), "x", &names(15), &names(11), &[]).text.contains("\n- e un'altra\n\n"));
+        assert!(turned(&it, String::new(), "x", &names(15), &[], &[]).text.contains("\n- e altre 5\n\n"));
         let none = turned(&en, "Rotated".into(), "**3** done.", &[], &[], &[]);
         assert!(!none.warning && none.copy.is_none() && none.text == "**3** done.");
     }
 
     /// A message with parts (`told`), as the end of an export has it: the heading of each part in
-    /// bold with its count, the sentence under it, the names in their natural order whatever
-    /// order they came in, why after a name, "and N more" as the last item; an empty part left
+    /// bold with its count, the names in their natural order whatever order they came in, why after
+    /// a name, "and N more" as the last item, the sentence after them; an empty part left
     /// out; the triangle. Copy with every name and the whole reasons, without Markdown.
     #[test]
     fn parts_under_their_headings() {
@@ -224,23 +281,24 @@ mod tests {
         ];
         let again: Vec<String> = ["nodo-doppio-10.gltf", "nodo-doppio-02.gltf", "nodo-doppio.gltf"].into_iter().map(String::from).chain((3..=9).rev().map(|i| format!("nodo-doppio-0{i}.gltf"))).chain(["nodo-doppio-12.gltf".to_string(), "nodo-doppio-11.gltf".to_string()]).collect();
         let parts = vec![Part::of(&it, "model-export-failed-heading", "", failed), Part::named(&it, "model-export-failed-heading", "", &[]), Part::named(&it, "model-export-again-heading", "model-export-again-why", &again)];
-        let n = told(&it, "Esportazione finita".into(), "", parts);
+        let n = told(&it, "Esportazione finita".into(), [""; 2], parts);
         assert!(n.warning && n.title == "Esportazione finita");
         let blocks: Vec<&str> = n.text.split("\n\n").collect();
-        assert_eq!(blocks.len(), 2, "{}", n.text);
-        assert_eq!(blocks[0], format!("**2 modelli non esportati{}**\n- {}\n- {}: manca il file senza\\-bin\\.bin", md(":"), md("Dati_rovinati.gltf"), md("senza-bin.gltf")));
+        assert_eq!(blocks.len(), 3, "{}", n.text);
+        assert_eq!(blocks[0], format!("**2 modelli non esportati**\n- {}\n- {}: manca il file senza\\-bin\\.bin", md("Dati_rovinati.gltf"), md("senza-bin.gltf")));
         let shown: Vec<String> = [String::new()].into_iter().chain((2..=10).map(|i| format!("-{i:02}"))).map(|i| format!("- {}", md(&format!("nodo-doppio{i}.gltf")))).collect();
         let why = "Ripetevano una loro parte in un modo che glTF non permette: nei file nuovi c'è una volta sola.";
-        assert_eq!(blocks[1], format!("**12 modelli esportati con una modifica{}**\n{why}\n{}\n- e altri 2", md(":"), shown.join("\n")));
+        assert_eq!(blocks[1], format!("**12 modelli esportati con una modifica**\n{}\n- e altri 2", shown.join("\n")));
+        assert_eq!(blocks[2], why);
         let copy = n.copy.unwrap();
         let all: Vec<String> = [String::new()].into_iter().chain((2..=12).map(|i| format!("-{i:02}"))).map(|i| format!("- nodo-doppio{i}.gltf")).collect();
-        assert_eq!(copy, format!("2 modelli non esportati:\n- Impossibile aprire Dati_rovinati.gltf (bad *base64*)\n- Impossibile aprire senza-bin.gltf: Manca il file con i dati del modello: senza-bin.bin\n\n12 modelli esportati con una modifica:\n{why}\n{}", all.join("\n")));
+        assert_eq!(copy, format!("2 modelli non esportati\n- Impossibile aprire Dati_rovinati.gltf (bad *base64*)\n- Impossibile aprire senza-bin.gltf: Manca il file con i dati del modello: senza-bin.bin\n\n12 modelli esportati con una modifica\n{}\n\n{why}", all.join("\n")));
         // One name: the singular; what was done first, as it was written.
-        let one = told(&I18n::new("en"), "Export finished".into(), "**3** done.", vec![Part::named(&I18n::new("en"), "model-export-again-heading", "", &["a\nb.gltf".to_string()])]);
-        assert_eq!(one.text, format!("**3** done.\n\n**1 model exported with a change{}**\n- a\u{FFFD}b{}", md(":"), md(".gltf")));
-        assert_eq!(one.copy.as_deref(), Some("3 done.\n\n1 model exported with a change:\n- a\u{FFFD}b.gltf"));
+        let one = told(&I18n::new("en"), "Export finished".into(), ["**3** done."; 2], vec![Part::named(&I18n::new("en"), "model-export-again-heading", "", &["a\nb.gltf".to_string()])]);
+        assert_eq!(one.text, format!("**3** done.\n\n**1 model exported with a change**\n- a\u{FFFD}b{}", md(".gltf")));
+        assert_eq!(one.copy.as_deref(), Some("3 done.\n\n1 model exported with a change\n- a\u{FFFD}b.gltf"));
         // Nothing to list: the message of what was done, without the triangle.
-        let none = told(&it, "Titolo".into(), "Fatto.", vec![Part::named(&it, "model-export-again-heading", "", &[])]);
+        let none = told(&it, "Titolo".into(), ["Fatto."; 2], vec![Part::named(&it, "model-export-again-heading", "", &[])]);
         assert!(!none.warning && none.copy.is_none() && none.text == "Fatto.");
     }
 }

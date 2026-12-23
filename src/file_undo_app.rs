@@ -276,9 +276,10 @@ impl App {
             return;
         }
         let dir = crate::navigation::shown(&rec.from_base, &rec.entries.first().map(|e| crate::source::parent(&e.from_path)).unwrap_or_default());
-        let intro = undone_text(&self.i18n, rec.cut, report.done, &dir);
+        let called = self.folder_called(&dir);
+        let intro = [called.as_str(), dir.as_str()].map(|dir| undone_text(&self.i18n, rec.cut, report.done, dir));
         if report.left.is_empty() && report.rest.is_empty() {
-            self.status.status_note = Some(crate::save_dialogs::plain(&intro));
+            self.status.status_note = Some(crate::save_dialogs::plain(&intro[1]));
             self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
             return;
         }
@@ -348,14 +349,19 @@ fn forced_close(u: &Undoing) -> String {
     format!("undo: not stopped {CLOSE_AT_MOST} s after the ✕, closing all the same; {half}")
 }
 
-/// The message of an undo that left items as they were, or that Cancel stopped.
-fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &str, report: &Report) -> Notice {
+/// The message of an undo that left items as they were, or that Cancel stopped. `intro`: what it
+/// did (`undone_text`), with the folder's name and with its address, for Copy.
+fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &[String; 2], report: &Report) -> Notice {
+    let shown = |path: &std::path::Path| crate::source::shown_path(&path.to_string_lossy()).trim_end_matches(['/', '\\']).to_string();
+    let left: Vec<(String, &Why)> = report.left.iter().map(|(path, why)| (shown(path), why)).collect();
+    let top = crate::notice_list::common_folder(left.iter().map(|(path, _)| path.as_str()));
     let entries = |f: fn(&Why) -> bool| -> Vec<Entry> {
-        report
-            .left
-            .iter()
-            .filter(|(_, why)| f(why))
-            .map(|(path, why)| Entry { name: crate::source::shown_path(&path.to_string_lossy()).trim_end_matches(['/', '\\']).to_string(), why: if let Why::Failed(e) = why { e.clone() } else { String::new() }, whole: None })
+        let named = left.iter().filter(|(_, why)| f(why));
+        named
+            .map(|(path, why)| match why {
+                Why::Failed(e) if !e.is_empty() => Entry { why: e.clone(), whole: Some(format!("{path}: {e}")), ..Entry::below(top, path) },
+                _ => Entry::below(top, path),
+            })
             .collect()
     };
     let parts = vec![
@@ -366,9 +372,9 @@ fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &str, report: &Repo
         Part::of(i18n, "undo-failed-heading", "", entries(|w| matches!(w, Why::Failed(_)))),
     ];
     let stopped = !report.rest.is_empty();
-    let intro = if stopped { format!("{intro}\n{}", i18n.t("undo-stopped-rest")) } else { intro.to_string() };
+    let intro = intro.each_ref().map(|intro| if stopped { format!("{intro}\n{}", i18n.t("undo-stopped-rest")) } else { intro.clone() });
     let title = i18n.t(if stopped { "undo-stopped-title" } else { "undo-partly-title" });
-    told(i18n, title, &intro, parts)
+    told(i18n, title, [&intro[0], &intro[1]], parts)
 }
 
 #[cfg(test)]
@@ -769,8 +775,8 @@ mod tests {
         assert!(half.contains("\"/made-up/a/sub\"") && half.contains(&format!("{CLOSE_AT_MOST}")), "{half}");
     }
 
-    /// What was left as it was, under a heading for each reason, the folder in bold; in both
-    /// languages.
+    /// What was left as it was, under a heading for each reason, named from the folder that holds
+    /// them all, the whole paths in Copy; in both languages.
     #[test]
     fn what_was_left_is_listed() {
         for lang in ["en", "it"] {
@@ -780,18 +786,19 @@ mod tests {
                 left: vec![(PathBuf::from("/d/b/x.jpg"), Why::Changed), (PathBuf::from("/d/a/v.jpg"), Why::Taken), (PathBuf::from("/d/b/sub/"), Why::Changed), (PathBuf::from("/d/b/w.jpg"), Why::InTrash), (PathBuf::from("/d/b/u.jpg"), Why::Gone)],
                 rest: Vec::new(),
             };
-            let intro = undone_text(&i18n, true, 2, "/d/a");
-            assert!(intro.contains(&format!("**{}**", md("/d/a"))) && plain(&intro).contains("/d/a"), "{intro}");
+            let intro = ["a", "/d/a"].map(|dir| undone_text(&i18n, true, 2, dir));
             let n = undone_notice(&i18n, true, &intro, &report);
             let text = plain(&n.text);
-            assert!(n.warning && text.contains("- /d/b/sub\n- /d/b/x.jpg") && text.contains("- /d/a/v.jpg"), "{text}");
+            assert!(n.warning && text.contains("- b/sub\n- b/x.jpg") && text.contains("- a/v.jpg") && !text.contains("/d/"), "{text}");
+            let copy = n.copy.unwrap();
+            assert!(copy.contains("/d/a") && copy.contains("- /d/b/sub\n- /d/b/x.jpg") && copy.contains("- /d/a/v.jpg"), "{copy}");
             // #377: the files replaced, under headings of their own.
-            for (path, heading, why) in [("/d/b/w.jpg", "undo-in-trash-heading", "undo-in-trash-why"), ("/d/b/u.jpg", "undo-gone-heading", "undo-gone-why")] {
+            for (path, heading, why) in [("b/w.jpg", "undo-in-trash-heading", "undo-in-trash-why"), ("b/u.jpg", "undo-gone-heading", "undo-gone-why")] {
                 let one = |id: &str| plain(&i18n.t_args(id, &[("n", "1")]));
-                assert!(text.contains(&format!("{}\n{}\n- {path}", one(heading), one(why))), "{lang}: {text}");
+                assert!(text.contains(&format!("{}\n- {path}\n\n{}", one(heading), one(why))), "{lang}: {text}");
             }
             assert_eq!(n.title, i18n.t("undo-partly-title"));
-            let stopped = undone_notice(&i18n, false, &undone_text(&i18n, false, 1, ""), &Report { done: 1, left: Vec::new(), rest: vec![] });
+            let stopped = undone_notice(&i18n, false, &["", ""].map(|dir| undone_text(&i18n, false, 1, dir)), &Report { done: 1, left: Vec::new(), rest: vec![] });
             assert!(!stopped.warning, "nothing left: no list");
         }
     }
@@ -802,7 +809,7 @@ mod tests {
     fn left_listed_without_the_prefix_of_windows() {
         let i18n = I18n::new("en");
         let left = vec![(PathBuf::from(r"\\?\C:\Photos\In\x.jpg"), Why::Changed), (PathBuf::from(r"\\?\C:\Photos\In\w.jpg"), Why::InTrash), (PathBuf::from(r"\\?\E:\Old\sub\"), Why::Taken)];
-        let text = plain(&undone_notice(&i18n, true, "", &Report { done: 0, left, rest: Vec::new() }).text);
+        let text = plain(&undone_notice(&i18n, true, &Default::default(), &Report { done: 0, left, rest: Vec::new() }).text);
         assert!(!text.contains(r"\\?\"), "{text}");
         for path in [r"- C:\Photos\In\x.jpg", r"- C:\Photos\In\w.jpg", r"- E:\Old\sub"] {
             assert!(text.contains(path), "{path} in {text}");

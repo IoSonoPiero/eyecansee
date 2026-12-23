@@ -354,7 +354,7 @@ impl crate::App {
             ViewerAfter::Stay => {
                 self.turn = Default::default();
                 let shown = crate::address::without_password(shown);
-                self.tell("convert-saved-elsewhere-title", self.i18n.t_args("convert-saved-elsewhere", &[("path", &crate::save_dialogs::md(&shown))]));
+                self.tell_saved_as("convert-saved-elsewhere-title", "convert-saved-elsewhere", &shown);
             }
         }
     }
