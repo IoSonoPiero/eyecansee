@@ -770,8 +770,10 @@ opt-wheel = Mouse wheel in the viewer:
 opt-wheel-zoom = Zooms in and out
 opt-wheel-next = Shows the next or previous image
 opt-wheel-hint = Holding Ctrl, the wheel always zooms.
-# Under the two choices, with the PDF pages only (PDF35, choice 9).
+# Options > PDF: a card for each subject, with its title (the first is default-app-title).
+opt-pdf-wheel-title = Mouse wheel
 opt-wheel-pdf = On a PDF the wheel always scrolls the pages; Ctrl + wheel zooms.
+opt-pdf-rules-title = Document restrictions
 opt-pdf-print-rule = Respect the PDF's restriction on printing
 opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
 opt-pdf-change-rule = Respect the PDF's restriction on changing it

@@ -224,7 +224,7 @@ fn the_box_of_the_options() {
         let top = |h: &Harness, id| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t(id)).unwrap_or_else(|| panic!("{lang}: {id} not painted")).1.top();
         assert!(top(&h, "default-app-pdf") < top(&h, "opt-pdf-print-rule"), "{lang}: the box is not at the top");
         assert!(window(&h).height() <= general.height() + 0.5, "{lang}: the window grew from {general:?} to {:?}", window(&h));
-        let last = h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("opt-pdf-rules-about")).expect("the last line").1;
+        let last = h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("opt-wheel-pdf")).expect("the last line").1;
         assert!(last.bottom() <= window(&h).bottom(), "{lang}: the last line at {last:?}, out of {:?}", window(&h));
     }
     // A click on it.

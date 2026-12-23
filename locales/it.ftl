@@ -768,8 +768,10 @@ opt-wheel = Rotellina del mouse nel visore:
 opt-wheel-zoom = Ingrandisce e rimpicciolisce
 opt-wheel-next = Mostra l'immagine successiva o precedente
 opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
-# Sotto le due scelte, solo con le pagine dei PDF (PDF35, scelta 9).
+# Options > PDF: a card for each subject, with its title (the first is default-app-title).
+opt-pdf-wheel-title = Rotellina del mouse
 opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
+opt-pdf-rules-title = Divieti del documento
 opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
 opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
 opt-pdf-change-rule = Rispetta il divieto di modifica, quando il PDF lo chiede
