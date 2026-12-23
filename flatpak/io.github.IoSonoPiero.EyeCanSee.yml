@@ -73,6 +73,8 @@ modules:
       - cargo build --offline --profile dist --locked --no-default-features --features heif,magick,pdf,print,count,libheif-rs/embedded-libheif
       - install -Dm755 target/dist/eyecansee /app/bin/eyecansee
       - install -Dm644 assets/eyecansee.desktop /app/share/applications/eyecansee.desktop
+      # The window has the id of the app here; rename-desktop-file leaves this line as it is.
+      - sed -i 's/^StartupWMClass=.*/StartupWMClass=io.github.IoSonoPiero.EyeCanSee/' /app/share/applications/eyecansee.desktop
       - install -Dm644 assets/eyecansee.svg /app/share/icons/hicolor/scalable/apps/eyecansee.svg
       - install -Dm644 assets/io.github.IoSonoPiero.EyeCanSee.metainfo.xml -t /app/share/metainfo
       - install -d /app/share/licenses/io.github.IoSonoPiero.EyeCanSee  # not made yet by older flatpak-builder (1.4.2 on Ubuntu 24.04)
