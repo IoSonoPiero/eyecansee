@@ -1016,5 +1016,16 @@ mod tests {
         let n = h.app.notice.clone().expect("no message for the copy stopped");
         assert!(n.warning && n.title == h.app.i18n.t("transfer-copy-stopped") && n.text.contains(&h.app.i18n.error_md("error-phone-disconnected", "x")), "{}", n.text);
         assert_eq!(h.app.error, None, "said in the bar too");
+        // "Close EyeCanSee" answered during the copy: at its end EyeCanSee closes, no window left.
+        h.key(eframe::egui::Key::Enter);
+        h.frame(Vec::new());
+        assert!(h.app.notice.is_none() && !h.commands.contains(&eframe::egui::ViewportCommand::Close), "Enter did not close the message alone");
+        h.app.ending.quit_after_transfer = true;
+        let p = std::sync::Arc::new(crate::transfer::Progress::default());
+        h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+        h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-phone-disconnected", "x".into())))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.commands.contains(&eframe::egui::ViewportCommand::Close), "EyeCanSee did not close at the end of the copy");
+        assert!(h.app.notice.is_none() && h.app.waiting.is_empty() && h.app.jobs_report.is_none(), "a window while EyeCanSee closes");
     }
 }
