@@ -489,6 +489,10 @@ fn named_and_in_the_window() {
             let b = n.bounds().unwrap();
             assert!(b.x0 >= 0.0 && b.x1 <= f64::from(size.x) + 0.5, "{lang}: {:?} out of the window: {b:?}", n.label());
         }
-        assert!(clicks.iter().any(|n| n.label() == Some(second)), "{lang}: {:?}", clicks.iter().map(|n| n.label()).collect::<Vec<_>>());
+        let named: Vec<&str> = clicks.iter().filter_map(|n| n.label()).collect();
+        for name in ["edit-undo", "edit-redo", "tf-rotate-ccw", "tf-rotate-cw", "pdfpages-remove", "menu-save", "keys-button"] {
+            assert!(named.iter().any(|n| n.starts_with(&i18n.t(name))), "{lang}: {name} not in {named:?}");
+        }
+        assert!(named.contains(&second), "{lang}: {named:?}");
     }
 }

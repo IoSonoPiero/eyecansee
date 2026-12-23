@@ -117,7 +117,7 @@ fn head(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Ve
             let off = offs.barred.clone().or_else(|| page.off(&what).map(|id| i18n.t(id)));
             let name = i18n.t(name);
             let r = ui.add_enabled(off.is_none() && !offs.busy, icons::button(ui, icon));
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.enabled(), &name));
+            // Its name for a screen reader too, as egui takes it from the hint.
             let r = r.on_hover_text(format!("{name} ({})", i18n.t(key)));
             let r = if let Some(why) = off { r.on_disabled_hover_text(format!("{name}: {why}")) } else { r };
             if r.clicked() {
