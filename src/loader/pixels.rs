@@ -103,10 +103,15 @@ mod tests {
             // Longer than its picture: only its start is read.
             png.resize(3_000_000, 0);
             let made_up = vec![7; 3_000_000];
+            // Its directory after the picture: its start does not say how large it is.
+            let mut tiff = Vec::new();
+            image::DynamicImage::new_rgb8(1000, 1000).write_to(&mut std::io::Cursor::new(&mut tiff), image::ImageFormat::Tiff).unwrap();
             let head = Some(HEAD);
             for (name, bytes, wanted, read) in [
                 ("large.png", Some(&png), Some(Some(800)), head),
                 ("no-size.jpg", Some(&made_up), Some(None), head),
+                ("directory-last.tif", Some(&tiff), Some(None), head),
+                ("no-size.dng", Some(&made_up), Some(None), head),
                 ("sound.mp3", Some(&made_up), Some(None), Some(0)),
                 #[cfg(feature = "pdf")]
                 ("pages.pdf", Some(&made_up), Some(None), Some(0)),

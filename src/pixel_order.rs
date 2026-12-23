@@ -26,7 +26,7 @@ pub(crate) struct ByPixels {
     asked: Arc<()>,
     /// The rows are still to be put in order for the last click.
     waiting: bool,
-    /// F5: asked again when the folder comes.
+    /// F5, or a folder that did not answer: asked again when it comes.
     again: bool,
 }
 
@@ -62,14 +62,19 @@ impl App {
     pub(crate) fn on_pixels(&mut self, of: &Weak<()>, found: Vec<(Version, Option<u64>)>, sort: bool) {
         let Some(order) = self.grid_shown.by_pixels.as_mut().filter(|o| Weak::ptr_eq(of, &Arc::downgrade(&o.asked))) else { return };
         order.known.extend(found);
-        if !sort || !std::mem::take(&mut order.waiting) {
+        if !sort || !order.waiting {
             return;
         }
         let known = std::mem::take(&mut order.known);
-        let measures = self.whole_listing().into_iter().flat_map(|l| &l.files).filter_map(|f| Some((f.path.clone(), (*known.get(&version(f))?)?))).collect();
-        if let Some(order) = &mut self.grid_shown.by_pixels {
-            (order.known, order.order) = (known, Some(measures));
+        let measures = self.whole_listing().map(|l| l.files.iter().filter_map(|f| Some((f.path.clone(), (*known.get(&version(f))?)?))).collect());
+        let Some(order) = &mut self.grid_shown.by_pixels else { return };
+        order.known = known;
+        // No listing (F5 on its way, a phone locked, a server away): made when the folder comes.
+        if measures.is_none() {
+            order.again = true;
+            return;
         }
+        (order.order, order.waiting) = (measures, false);
         self.filter_sorted();
         let dir = self.dir.clone();
         let Some(Ok(old)) = self.listings.get(&dir) else { return };

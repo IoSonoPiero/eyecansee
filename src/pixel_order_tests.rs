@@ -257,3 +257,73 @@ fn a_file_that_does_not_answer() {
     let at = |name: &str| files.iter().position(|n| *n == name).unwrap();
     assert!(at("c.png") < at("d.png") && at("b.png") < at("d.png"), "{files:?}");
 }
+
+/// A file that comes while the order is being made (one that never answers holds it): last, by
+/// name, the others in order; it goes to its place at the next click.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_file_that_comes_meanwhile() {
+    if own_folder("pixel_order::tests::a_file_that_comes_meanwhile") {
+        return;
+    }
+    let dir = mixed("pixels-meanwhile");
+    let still = format!("{}/z-no-size.jpg", dir.display()).trim_start_matches('/').to_string();
+    crate::source::store_tests::NEVER_READ.lock().unwrap().push(still);
+    let mut h = details(&dir);
+    h.app.act = Some(Act::SortPixels);
+    h.frame(Vec::new());
+    assert!(!made(&h.app), "nothing held the order");
+    picture(&dir, "a-new.png", 2, 2);
+    h.app.relist(h.app.dir.clone());
+    h.until(|a| a.files().len() == 7 && made(a), "the new file and the order");
+    assert_eq!(names(&h.app)[2..], ["e.png", "c.png", "d.png", "b.png", "a-new.png", "a-no-size.mp3", "z-no-size.jpg"]);
+    click(&mut h);
+    assert_eq!(names(&h.app)[2..], ["b.png", "c.png", "d.png", "e.png", "a-new.png", "a-no-size.mp3", "z-no-size.jpg"], "the other way");
+}
+
+/// F5 while the folder does not answer (a phone locked, a server away): the order is made once it
+/// does, not left by name under the arrow of the resolution.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_does_not_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    if own_folder("pixel_order::tests::a_folder_that_does_not_answer") {
+        return;
+    }
+    // Not as root, who reads any folder (the CI's container).
+    // SAFETY: geteuid has no failure and no side effects.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let dir = mixed("pixels-no-answer");
+    let mut h = details(&dir);
+    click(&mut h);
+    let rights = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    rights(0o000);
+    h.key(Key::F5);
+    h.until(|a| a.listing_pending.is_empty(), "read again");
+    let failed = h.app.listings.get(&h.app.dir).is_some_and(|l| l.is_err());
+    rights(0o755);
+    assert!(failed, "the folder answered");
+    h.app.relist(h.app.dir.clone());
+    h.until(|a| a.files().len() == 6 && made(a), "the folder back");
+    assert_eq!(names(&h.app), UP);
+}
+
+/// A TIFF whose start does not say its size: with those without one at the end, never read whole
+/// for it; in its place at the click after its thumbnail, which tells it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_tiff_after_its_thumbnail() {
+    if own_folder("pixel_order::tests::a_tiff_after_its_thumbnail") {
+        return;
+    }
+    let dir = mixed("pixels-tiff");
+    picture(&dir, "a-large.tif", 1000, 1000);
+    let mut h = details(&dir);
+    click(&mut h);
+    // Every row is in sight: their thumbnails come, and with them what they say.
+    h.until(|a| a.files().iter().any(|f| f.path.ends_with("a-large.tif") && a.thumb_state.thumb_infos.get(&version(f)).is_some_and(|i| i.pixels.is_some())), "the TIFF's thumbnail");
+    click(&mut h);
+    assert_eq!(names(&h.app)[2..4], ["a-large.tif", "b.png"], "descending, after its thumbnail");
+}
