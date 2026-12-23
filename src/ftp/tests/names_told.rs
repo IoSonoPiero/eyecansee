@@ -258,3 +258,18 @@ fn space_before_a_name_alone() {
         });
     }
 }
+
+/// FTPAVV: the same folder moved to this computer. Both files arrive, `a.jpg` goes from the
+/// server, ` x` stays with its file, which is counted as copied but not moved and in no list: the
+/// end of the move says it from that count alone (`transfer_end`).
+#[test]
+fn space_before_a_name_alone_moved() {
+    for (greeting, tag) in [(PYFTPDLIB, "alone-py"), (SFTPGO, "alone-go")] {
+        let (dir, r, left, kept, refused, seen) = moved(greeting, &["lsp/"], tag);
+        let arrived = dir.join("lsp/a.jpg").exists() && dir.join("lsp/ x/in.jpg").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(r.is_ok() && arrived && refused.is_empty(), "{greeting}: {r:?}, arrived {arrived}, {refused:?}");
+        assert!(seen.deleted("lsp", "a.jpg") && !seen.deleted("lsp/ x", "in.jpg"), "{greeting}: a.jpg stayed, or in.jpg went");
+        assert_eq!((left, kept), (0, 1), "{greeting}");
+    }
+}
