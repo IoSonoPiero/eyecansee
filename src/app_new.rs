@@ -171,6 +171,8 @@ impl App {
             new_image: None,
             model_export: None,
             page_choice: Default::default(),
+            #[cfg(feature = "pdf")]
+            pdf_pages: Default::default(),
             model_export_kind: crate::model_export::Kind::Stl,
             select_after: None,
             watcher: None,

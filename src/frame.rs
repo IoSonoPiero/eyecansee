@@ -116,6 +116,10 @@ impl App {
     /// window, and the keys must not reach the grid under them. Nor those of a window that asks:
     /// typed in its field, F5 and F11 went past it (#311).
     pub(crate) fn keys_free(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return false;
+        }
         self.convert.is_none() && self.editor.is_none() && self.show.is_none() && !self.dup_page_shown() && !self.asking()
     }
 
@@ -126,6 +130,12 @@ impl App {
         crate::viewer::full_step(ctx);
         // First, so that it is at the very bottom on every page, under their own bars (issue #85).
         self.error_bar(ui);
+        // Its bars are panels of its own.
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            self.pdf_pages_page(ui);
+            return;
+        }
         if self.show.is_some() {
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| crate::viewer::ahead(ui, |ui| self.show_page(ui)));
         } else if self.convert.is_some() {
@@ -270,6 +280,10 @@ impl App {
 
     /// The page in front, as a key: the pages that cover the window, the viewer, or the folder.
     fn page_key(&self) -> String {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return "pdf-pages".into();
+        }
         // Save in another format first: it can be open over the editor.
         if self.convert.is_some() {
             "convert".into()
@@ -334,6 +348,8 @@ impl App {
         self.new_image_window(ctx);
         self.model_export_window(ctx);
         self.pages_window(ctx);
+        #[cfg(feature = "pdf")]
+        self.pdf_pages_windows(ctx);
         self.restore_window(ctx);
         self.next_restore();
         self.pdf_default_waiting();

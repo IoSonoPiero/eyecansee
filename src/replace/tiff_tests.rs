@@ -45,7 +45,7 @@ fn tiff_not_written_whole_leaves_the_original() {
     for (what, written) in [("cut", made[..made.len() - 30].to_vec()), ("a page less", tiff(3)), ("empty", Vec::new()), ("one byte", other)] {
         let (r, left) = on_disk("cut", &before, async |op: &Store| {
             let write = |new: String| async move { op.write_chunks(&new, written.len() as u64, whole(written)).await };
-            swap(op, "scan.tif", write, Some((made.clone().into(), 4)), Deletion::Permanent, false).await
+            swap(op, "scan.tif", write, Some(Reread::tiff(made.clone().into(), 4)), Deletion::Permanent, false).await
         });
         assert_eq!(r, Err("tiff-error-check"), "{what}");
         assert_eq!(left, [("scan.tif".to_string(), before.clone())], "{what}");
@@ -84,7 +84,7 @@ fn tiff_read_again_on_a_phone() {
     let rt = rt();
     let path = "Internal storage/Pictures/scan.tif";
     let short = tiff(2);
-    let cut = rt.block_on(swap(&phone, path, |new| async { let new = new; phone.write_chunks(&new, short.len() as u64, whole(short)).await }, Some((tiff(4).into(), 4)), Deletion::Permanent, false));
+    let cut = rt.block_on(swap(&phone, path, |new| async { let new = new; phone.write_chunks(&new, short.len() as u64, whole(short)).await }, Some(Reread::tiff(tiff(4).into(), 4)), Deletion::Permanent, false));
     let there = std::fs::read(&file);
     let saved = rt.block_on(replace(&phone, path, tiff(4), Deletion::Permanent));
     drop((phone, rt));

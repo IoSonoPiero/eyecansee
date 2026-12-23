@@ -3,12 +3,10 @@
 //! new file beside; Remove asks first, saying how many pages go and where the original does. What
 //! is written, and which pages, is in `pages_jobs.rs`.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use eframe::egui;
 
 use crate::App;
 use crate::ask_look;
@@ -20,6 +18,7 @@ use crate::loader::Msg;
 use crate::pages_jobs::{self, Choice, Op};
 use crate::save_dialogs::{After, md};
 use crate::save_stop::Stop;
+use crate::small_pages::{KEPT, Pictures, SIDE, Small};
 use crate::source::{self, Deletion, Error};
 
 const ID: &str = "pages";
@@ -28,10 +27,6 @@ const WIDTH: f32 = 640.0;
 /// The place of a page: its check box over its picture.
 const CELL: egui::Vec2 = egui::vec2(148.0, 166.0);
 const COLUMNS: usize = 4;
-/// The long side of the small pictures, in pixels: twice their size on screen, for a sharp one.
-const SIDE: u32 = 256;
-/// The small pictures kept around those on screen: beyond them they are made again.
-const KEPT: usize = 60;
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -73,8 +68,7 @@ struct Window {
     file: File,
     choice: Choice,
     small: Arc<Small>,
-    /// The small pictures made; `Err`: the page cannot be read.
-    pictures: HashMap<usize, Result<TextureHandle, ()>>,
+    pictures: Pictures,
     /// The main button was off in the frame before.
     was_off: bool,
     /// Remove was pressed: the question is open.
@@ -88,15 +82,6 @@ enum File {
     Reading(Receiver<Result<Arc<Sequence>, Error>>),
     Here(Arc<Sequence>),
     Failed(String),
-}
-
-/// The small pictures being made, on a thread of its own.
-#[derive(Default)]
-struct Small {
-    /// Those on screen and not made yet.
-    wanted: Mutex<Vec<usize>>,
-    made: Mutex<Vec<(usize, Result<ColorImage, String>)>>,
-    busy: AtomicBool,
 }
 
 enum Press {
@@ -139,13 +124,13 @@ impl App {
         let Some(path) = self.files_chosen(path).pop() else { return };
         let shown = self.viewed(&path).then(|| self.frame_at(&path)).flatten();
         log!("pages: {op:?} of {path:?}, page shown {shown:?}");
-        self.page_choice.window = Some(Window { op, path, shown, file: File::Wait, choice: Choice::default(), small: Arc::default(), pictures: HashMap::new(), was_off: true, asking: false, error: None });
+        self.page_choice.window = Some(Window { op, path, shown, file: File::Wait, choice: Choice::default(), small: Arc::default(), pictures: Pictures::new(), was_off: true, asking: false, error: None });
     }
 
     pub(crate) fn pages_window(&mut self, ctx: &egui::Context) {
         let Some(mut w) = self.page_choice.window.take() else { return };
         self.read_for_pages(ctx, &mut w);
-        w.pictures_come(ctx);
+        w.small.come(ctx, &mut w.pictures);
         let writing = self.page_choice.writing.is_some();
         let key = confirm::answer(ctx, &mut self.key_answer, ID);
         let press = ask_look::modal_at(ctx, ID, WIDTH, |ui| window(ui, &mut w, &self.i18n, writing));
@@ -297,7 +282,7 @@ fn is_tiff(name: &str) -> bool {
 }
 
 fn new_name(i18n: &I18n, path: &str, pages: &[usize]) -> String {
-    pages_jobs::new_name(source::name(path), pages, |n, list| {
+    pages_jobs::new_name(source::name(path), pages, &pages_jobs::TIFF, |n, list| {
         let known = if list.is_some() { "yes" } else { "no" };
         i18n.t_plain("pages-new-name", &[("n", &n.to_string()), ("known", known), ("pages", list.unwrap_or_default())])
     })
@@ -342,41 +327,14 @@ impl Window {
         !writing && self.off().is_none()
     }
 
-    /// The small pictures made since the last frame, on the graphics card.
-    fn pictures_come(&mut self, ctx: &egui::Context) {
-        for (n, made) in std::mem::take(&mut *self.small.made.lock().unwrap()) {
-            let tex = made.map(|image| ctx.load_texture(format!("page {}", n + 1), image, TextureOptions::LINEAR));
-            self.pictures.insert(n, tex.map_err(|e| log!("pages: page {} small: ERROR {e}", n + 1)));
-        }
-    }
-
-    /// The pages `on` are on screen: their small pictures are made, those far from them let go.
+    /// The pages `on` are on screen (`Small::want`).
     fn want(&mut self, ctx: &egui::Context, on: std::ops::Range<usize>) {
-        self.pictures.retain(|n, _| *n + KEPT >= on.start && *n < on.end + KEPT);
         let File::Here(seq) = &self.file else { return };
-        let missing: Vec<usize> = on.filter(|n| !self.pictures.contains_key(n)).collect();
-        let none = missing.is_empty();
-        *self.small.wanted.lock().unwrap() = missing;
-        if none || self.small.busy.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let (small, seq, ctx) = (self.small.clone(), seq.clone(), ctx.clone());
-        crate::logging::spawn_named("small-pages", move || {
-            let Sequence::Pages(pages) = &*seq else { return };
-            // Until none is wanted, or the window is closed.
-            while Arc::strong_count(&small) > 1 {
-                let next = {
-                    let mut wanted = small.wanted.lock().unwrap();
-                    if wanted.is_empty() {
-                        small.busy.store(false, Ordering::Release);
-                        return;
-                    }
-                    wanted.remove(0)
-                };
-                let made = pages.thumb(next, SIDE);
-                small.made.lock().unwrap().push((next, made));
-                ctx.request_repaint();
-            }
+        let seq = seq.clone();
+        let near = |n: usize| n + KEPT >= on.start && n < on.end + KEPT;
+        self.small.want(ctx, &mut self.pictures, on.clone(), near, move |n| match &*seq {
+            Sequence::Pages(pages) => pages.thumb(n, SIDE),
+            _ => Err("not pages".to_string()),
         });
     }
 }

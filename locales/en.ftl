@@ -2187,6 +2187,12 @@ pages-off-kind = Only for a TIFF with several pages.
 pages-off-one = This file has only one page.
 pages-off-temp = This is a temporary copy made by Windows: first copy the file to a folder of the computer.
 pages-off-here = Here a file cannot be replaced safely. Use Extract pages… and tick the pages to keep.
+## Pages of a PDF: the page with all of them (src/pdf_pages.rs)
+
+## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
+
+## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
+
 ## Pages of a TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = The file is not a TIFF.
 tiff-error-cut = The file is incomplete or damaged: not all its pages can be read.
