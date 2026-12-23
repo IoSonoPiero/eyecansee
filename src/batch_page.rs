@@ -764,7 +764,9 @@ impl App {
         let part = crate::jobs_report::Part::of_summary(&s);
         self.job_ended(part, s.open.clone(), crate::jobs_report::Waiting::Summary(s));
         self.relist(w.dir.clone());
-        if let Some(dest) = w.dest.1.clone().filter(|d| *d != w.dir) {
+        // Not a subfolder gone again with nothing saved in it (`batch::run`), unless on screen.
+        let any = !p.saved.lock().unwrap().is_empty();
+        if let Some(dest) = w.dest.1.clone().filter(|d| *d != w.dir && (any || self.listings.contains_key(d))) {
             self.relist(dest);
         }
     }

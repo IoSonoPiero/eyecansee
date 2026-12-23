@@ -82,7 +82,7 @@ Quando non cambierebbe niente (stesso formato, stesse dimensioni, nessuna rotazi
 ## Dove
 
 - **Accanto agli originali**.
-- **Nella sottocartella**, col nome che scrivi ("convertite" come nome predefinito). Se non c'è, viene creata.
+- **Nella sottocartella**, col nome che scrivi ("convertite" come nome predefinito). Se non c'è viene creata, e viene tolta di nuovo se non ci è stato salvato niente (lavoro annullato subito, o nessun file che si potesse convertire).
 - **In un'altra cartella, anche su un altro dispositivo**: scrivi una cartella o un indirizzo come nella barra degli indirizzi (`mtp://…` per un telefono, `sftp://…` per un server), oppure premi **Sfoglia…**. La finestra di scelta mostra a sinistra la cartella home, i dischi, i telefoni collegati e i server salvati: fai clic su una cartella per entrarci, poi **Usa questa cartella**. Un server salvato si apre nella cartella da cui parte, come nella griglia. ![Nuova cartella](icon://folder-plus) accanto all'indirizzo crea lì una cartella nuova: una piccola finestra ne chiede il nome, come **Nuova cartella** nella griglia ("Nuova cartella" già scritto e selezionato); scrivi quello che vuoi, poi **Invio** o **Crea**. La finestra di scelta entra poi nella cartella nuova.
 
 Un nome già presente prende " (2)": nessun file viene mai sovrascritto. Così puoi, per esempio, convertire le foto del telefono direttamente in una cartella del computer.
