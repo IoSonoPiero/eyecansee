@@ -59,12 +59,20 @@ The tab also shows which ones are in use now, with their versions. A change appl
 
 ## PDF
 
+**Default app**
+
 - **Open PDF documents with EyeCanSee** (on Linux, with the PDF engine downloaded): a double click on a PDF opens EyeCanSee. The box shows what the system does now, also when you chose another program elsewhere. Unticked, PDFs go back to the program of before. It is there in the Fedora package, in the copy installed by `install-linux.sh` and in the Flatpak; in the AppImage only if you added it to the applications menu.
-- On a [PDF document](pdf.md) the mouse wheel always scrolls the pages; **Ctrl** + wheel zooms.
+
+**Document restrictions**
+
 - **Respect the PDF's restriction on printing** (on): a PDF whose author does not allow printing it is not printed. In the viewer **File > Print…** is grey and says why; in the grid the PDF is left out of the print and the status bar says so, and with only such PDFs chosen the print window does not open. Off: it prints anyway.
 - **Respect the PDF's restriction on copying its text** (on): the text of a PDF whose author does not allow copying it can be selected and searched, but **Ctrl + C** copies nothing and the status bar says why. Off: it is copied anyway.
 - **Respect the PDF's restriction on changing it** (on): the pages of a PDF whose author does not allow changing it can be looked at in **Edit pages…**, but not rotated, moved, removed or extracted, and a line at the top says why. Off: they are changed anyway. See [PDF documents](pdf.md).
 - The password to open a PDF is not a restriction of these: it is always needed.
+
+**Mouse wheel**
+
+- On a [PDF document](pdf.md) the mouse wheel always scrolls the pages; **Ctrl** + wheel zooms.
 
 How the pages go on the paper is chosen in the Print window: see [Printing](print.md).
 

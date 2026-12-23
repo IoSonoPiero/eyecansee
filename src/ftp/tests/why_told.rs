@@ -29,7 +29,7 @@ fn a_space_in_front_is_named() {
     let cases = [(VSFTPD, "sp/", "sp", " x"), (VSFTPD, "sp/x/", "sp", " x"), (VSFTPD, "lsp/", "lsp", " x"), (VSFTPD, "hsp/.x/", "hsp", " .x"), (PYFTPDLIB, "lsp/", "lsp", " x"), (PYFTPDLIB, "lsp/ x/", "lsp", " x"), (SFTPGO, "lsp/", "lsp", " x")];
     for (greeting, path, folder, name) in cases {
         let e = stopped(greeting, path);
-        assert_eq!(bar("it", &e), format!("Eliminazione fermata: in {folder} c'è «{name}», un nome che comincia con uno spazio.\nSu questo server si può scambiare con un altro nome: c'è il rischio di eliminare qualcos'altro."), "{greeting}: {path}");
+        assert_eq!(bar("it", &e), format!("Eliminazione fermata: in {folder} c'è «{name}», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome: c'è il rischio di eliminare qualcos'altro."), "{greeting}: {path}");
         assert_eq!(bar("en", &e), format!("Deletion stopped: {folder} contains “{name}”, a name that begins with a space.\nOn this server it could be mistaken for another name, and the wrong item could be deleted."), "{greeting}: {path}");
         // At the end of a line of the bar a space goes, a no-break one stays.
         assert!(I18n::new("it").error(e.0, &e.1).contains(&format!("«\u{a0}{}»", name.trim_start())), "{greeting}: {path}");
@@ -42,7 +42,7 @@ fn a_space_in_front_is_named() {
 fn an_arrow_is_named() {
     for (greeting, path, folder) in [(VSFTPD, "arr/", "arr"), (VSFTPD, "arr/a/", "arr"), (SFTPGO, "go-odd/", "go-odd"), (SFTPGO, "go-odd/a/", "go-odd")] {
         let e = stopped(greeting, path);
-        assert_eq!(bar("it", &e), format!("Eliminazione fermata: in {folder} c'è «a -> b».\nSu questo server il nome si può scambiare con un altro: c'è il rischio di eliminare qualcos'altro."), "{greeting}: {path}");
+        assert_eq!(bar("it", &e), format!("Eliminazione fermata: in {folder} c'è «a -> b».\nSu questo server il nome si può confondere con un altro: c'è il rischio di eliminare qualcos'altro."), "{greeting}: {path}");
         assert_eq!(bar("en", &e), format!("Deletion stopped: {folder} contains “a -> b”.\nOn this server the name could be mistaken for another, and the wrong item could be deleted."), "{greeting}: {path}");
     }
 }
@@ -66,7 +66,7 @@ fn a_move_says_why_originals_stayed() {
         crate::transfer_end::ended_lines(&i18n, &crate::transfer_end::Done::of(p, cut), "/to/").replace(crate::human::NBSP, " ")
     };
     for (greeting, path, tag, it, en) in [
-        (PYFTPDLIB, "lsp/", "why-space", "Motivo: in **lsp** c'è **« x»**, un nome che comincia con uno spazio.\nSu questo server si può scambiare con un altro nome, quindi lì EyeCanSee non elimina niente.", "Reason: **lsp** contains **“ x”**, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there."),
+        (PYFTPDLIB, "lsp/", "why-space", "Motivo: in **lsp** c'è **« x»**, un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente.", "Reason: **lsp** contains **“ x”**, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there."),
         ("made-up server", "pure-ftpd-b/", "why-link", "Motivo: il server non dice se **pure\\-ftpd\\-b** è una cartella o un collegamento a un'altra cartella, quindi EyeCanSee non la elimina.", "Reason: the server does not say whether **pure\\-ftpd\\-b** is a folder or a link to another folder, so EyeCanSee does not delete it."),
     ] {
         let p = Progress::default();

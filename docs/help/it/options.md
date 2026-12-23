@@ -59,12 +59,20 @@ La scheda mostra anche quali sono in uso adesso, con le loro versioni. Le modifi
 
 ## PDF
 
+**App predefinita**
+
 - **Apri i documenti PDF con EyeCanSee** (su Linux, con il motore PDF scaricato): il doppio clic su un PDF apre EyeCanSee. La casella mostra quello che fa adesso il sistema, anche quando hai scelto un altro programma da un'altra parte. Se la togli, i PDF tornano al programma di prima. C'è nel pacchetto Fedora, nella copia installata con `install-linux.sh` e nel Flatpak; nell'AppImage solo se l'hai aggiunta al menu delle applicazioni.
-- Su un [documento PDF](pdf.md) la rotellina scorre sempre le pagine; **Ctrl** + rotellina ingrandisce.
+
+**Divieti del documento**
+
 - **Rispetta il divieto di stampa, quando il PDF lo chiede** (acceso): un PDF il cui autore non permette di stamparlo non si stampa. Nel visore **File > Stampa…** è grigia e dice perché; nella griglia il PDF resta fuori dalla stampa e la barra di stato lo dice, e se sono scelti solo PDF così la finestra di stampa non si apre. Spenta: si stampa lo stesso.
 - **Rispetta il divieto di copiare il testo, quando il PDF lo chiede** (acceso): il testo di un PDF il cui autore non permette di copiarlo si seleziona e si cerca, ma **Ctrl + C** non copia nulla e la barra di stato dice perché. Spenta: si copia lo stesso.
 - **Rispetta il divieto di modifica, quando il PDF lo chiede** (acceso): le pagine di un PDF il cui autore non permette di modificarlo si guardano in **Modifica pagine…**, ma non si ruotano, non si spostano, non si tolgono e non si estraggono, e una riga in cima dice perché. Spenta: si modificano lo stesso. Vedi [Documenti PDF](pdf.md).
 - La password per aprire un PDF non è uno di questi divieti: serve sempre.
+
+**Rotellina del mouse**
+
+- Su un [documento PDF](pdf.md) la rotellina scorre sempre le pagine; **Ctrl** + rotellina ingrandisce.
 
 Come vanno le pagine sulla carta si sceglie nella finestra Stampa: vedi [Stampare](print.md).
 

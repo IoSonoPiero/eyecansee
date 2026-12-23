@@ -124,6 +124,20 @@ pub fn card(v: &Visuals) -> egui::Frame {
     egui::Frame::new().fill(v.panel_fill).stroke(v.widgets.noninteractive.bg_stroke).corner_radius(v.window_corner_radius).inner_margin(12)
 }
 
+/// A `card` as wide as `width`, edges included, with its name in bold and what `body` shows under it.
+pub fn titled_card<R>(ui: &mut egui::Ui, width: f32, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let frame = card(ui.visuals());
+    let shown = frame.show(ui, |ui| {
+        ui.set_width(width - frame.total_margin().sum().x);
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
+            ui.add_space(8.0 - ui.spacing().item_spacing.y);
+            body(ui)
+        })
+    });
+    shown.inner.inner
+}
+
 /// A card that is chosen (an add-on ticked): the fill of the selected tile, the accent at its edge.
 pub fn card_chosen(v: &Visuals) -> egui::Frame {
     card(v).fill(tile_selected(v)).stroke(Stroke::new(1.0, accent(v)))
