@@ -6,11 +6,11 @@
 use eframe::egui;
 
 use super::Window;
-use super::tools::bar_button;
 use crate::edit::doc::Shape;
 use crate::edit::patch;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
+use crate::page_bar::bar_button;
 
 /// How far above the box its turn handle is, in points of the screen.
 pub(super) const REACH: f32 = 24.0;
