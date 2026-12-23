@@ -172,9 +172,10 @@ impl App {
     }
 
     /// `path`, left, is still being saved: told, as from the grid, and `true`. A turn made
-    /// meanwhile would go when the file is written.
+    /// meanwhile would go when the file is written. The same path of another place too: `App::saving`
+    /// does not tell the two apart, and that turn would go without a question.
     pub(crate) fn told_being_saved(&mut self, path: &str) -> bool {
-        let busy = self.left_saves.iter().any(|l| l.at(&self.base, path) && !matches!(l.state, State::Dropped));
+        let busy = self.left_saving(path);
         if busy {
             let text = self.i18n.t_args("batch-busy", &[("n", "1"), ("name", &md(source::name(path)))]);
             self.tell_notice(Notice::new(self.i18n.t("save-title"), text));

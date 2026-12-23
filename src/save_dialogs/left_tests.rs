@@ -374,12 +374,12 @@ fn another_place_under_it() {
     }
 }
 
-/// Another place open by the time the file is written, on a file of the same path, turned: that
-/// turn stays, and that file is not taken for the one written.
+/// Another place open before the file is written, on a file of the same path: not turned until that
+/// save is over, and told, or the turn would go without a question (`App::saving` has the path only).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn a_turn_of_the_same_path_elsewhere_stays() {
-    if own_folder("save_dialogs::left_tests::a_turn_of_the_same_path_elsewhere_stays") {
+fn the_same_path_elsewhere_not_turned_until_it_is_saved() {
+    if own_folder("save_dialogs::left_tests::the_same_path_elsewhere_not_turned_until_it_is_saved") {
         return;
     }
     let (dir, mut h, answers) = left_reading("left-same-path");
@@ -390,11 +390,18 @@ fn a_turn_of_the_same_path_elsewhere_stays() {
     answered_until(&mut h, &answers, "the file there shown", |a| a.zoom_of == Some(0));
     h.app.act = Some(Act::Transform(Op::Half, None));
     h.frame(Vec::new());
-    let turn = h.app.turn;
-    assert!(viewed(&h).as_deref() == Some("a.png") && !turn.is_none(), "not turned");
+    h.frame(Vec::new());
+    let text = h.app.i18n.t_args("batch-busy", &[("n", "1"), ("name", "a\\.png")]);
+    assert!(viewed(&h).as_deref() == Some("a.png") && h.app.turn.is_none(), "turned");
+    assert!(h.app.notice.as_ref().is_some_and(|n| n.text == text), "not told");
+    h.key(Key::Escape);
     h.app.tx.send(ready).unwrap();
     saved_at_last(&mut h, &answers);
-    assert!(h.app.turn == turn && size(&dir.join("a.png")) == (6, 8), "{:?}", h.app.turn);
+    assert!(size(&dir.join("a.png")) == (6, 8), "not saved");
+    // Free again once that save is over.
+    h.app.act = Some(Act::Transform(Op::Half, None));
+    h.frame(Vec::new());
+    assert!(h.app.turn_unsaved(), "not turned once saved");
 }
 
 /// Gone back to while it is saved: a turn there would go with the file written, so it is told that
