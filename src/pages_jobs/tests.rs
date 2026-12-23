@@ -45,16 +45,19 @@ fn pages_said_as_a_person_does() {
 #[test]
 fn the_name_of_the_new_file() {
     let said = |n: usize, list: Option<&str>| list.map_or(format!("{n} pages"), |l| format!("pages {l}"));
-    assert_eq!(new_name("scan.tif", &[1, 2, 3], said), "scan (pages 2-4).tif");
-    assert_eq!(new_name("Scan.v2.TIFF", &[0], said), "Scan.v2 (pages 1).TIFF");
+    assert_eq!(new_name("scan.tif", &[1, 2, 3], &TIFF, said), "scan (pages 2-4).tif");
+    assert_eq!(new_name("Scan.v2.TIFF", &[0], &TIFF, said), "Scan.v2 (pages 1).TIFF");
     // A TIFF under another name is a TIFF in its own.
-    assert_eq!(new_name("scan.jpg", &[0], said), "scan (pages 1).tif");
-    assert_eq!(new_name("scan", &[0], said), "scan (pages 1).tif");
-    assert_eq!(new_name(".tif", &[0], said), ".tif (pages 1).tif");
+    assert_eq!(new_name("scan.jpg", &[0], &TIFF, said), "scan (pages 1).tif");
+    assert_eq!(new_name("scan", &[0], &TIFF, said), "scan (pages 1).tif");
+    assert_eq!(new_name(".tif", &[0], &TIFF, said), ".tif (pages 1).tif");
+    // Of another format: its own extensions.
+    assert_eq!(new_name("Papers.PDF", &[1, 2, 3], &["pdf"], said), "Papers (pages 2-4).PDF");
+    assert_eq!(new_name("papers", &[0], &["pdf"], said), "papers (pages 1).pdf");
     // Too many to list, and a name as long as a file system takes: cut between two letters.
     let odd: Vec<usize> = (0..60).step_by(2).collect();
-    assert_eq!(new_name("scan.tif", &odd, said), "scan (30 pages).tif");
-    let long = new_name(&format!("{}.tif", "è".repeat(125)), &odd, said);
+    assert_eq!(new_name("scan.tif", &odd, &TIFF, said), "scan (30 pages).tif");
+    let long = new_name(&format!("{}.tif", "è".repeat(125)), &odd, &TIFF, said);
     assert!(long.len() <= NAME_BYTES && long.ends_with("è (30 pages).tif"), "{} {long}", long.len());
 }
 

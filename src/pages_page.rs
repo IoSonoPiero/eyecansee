@@ -282,7 +282,7 @@ fn is_tiff(name: &str) -> bool {
 }
 
 fn new_name(i18n: &I18n, path: &str, pages: &[usize]) -> String {
-    pages_jobs::new_name(source::name(path), pages, |n, list| {
+    pages_jobs::new_name(source::name(path), pages, &pages_jobs::TIFF, |n, list| {
         let known = if list.is_some() { "yes" } else { "no" };
         i18n.t_plain("pages-new-name", &[("n", &n.to_string()), ("known", known), ("pages", list.unwrap_or_default())])
     })
