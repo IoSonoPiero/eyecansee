@@ -111,6 +111,7 @@
           <li>Linux: with X11 too, files can be dragged out of the window into other applications</li>
           <li>Linux: with X11, the window opens maximized when it should</li>
           <li>Linux: copying to a USB stick, the percentage, the time left and Cancel follow what is really written</li>
+          <li>Linux: the other internal disks that are mounted have their own row under This computer</li>
           <li>Security: huge or crafted SVG, CAD and PDF files can no longer fill the memory or keep EyeCanSee busy for long, and many other problems are fixed</li>
         </ul>
       </description>
