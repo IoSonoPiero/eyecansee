@@ -151,6 +151,30 @@ pub(crate) fn watch_path(base: &str, dir: &str) -> std::path::PathBuf {
     std::iter::once(base).chain(dir.split('/').filter(|s| !s.is_empty())).collect()
 }
 
+/// The folder `path` in the form the watcher opens: on Windows, past its old limit, the one without
+/// a limit (`past_limit`): `notify` hands the path to Windows as it is, and got "not found" (TD12B).
+/// For the watcher alone: `devices::on_network_now` and the like know a disk by its plain root.
+fn for_watcher(path: std::path::PathBuf) -> std::path::PathBuf {
+    let long = cfg!(windows).then(|| past_limit(&path.to_string_lossy())).flatten();
+    long.map_or(path, Into::into)
+}
+
+/// A path of Windows of 260 characters or more in the form that has no limit, `\\?\C:\…`, a share's
+/// `\\?\UNC\server\share\…`, with backslashes only, as Windows changes nothing in it. `None` for a
+/// shorter one, one already so (`\\?\`, `\\.\`) and one that does not start from a disk or a share.
+fn past_limit(path: &str) -> Option<String> {
+    // The limit, 260, counts the zero at the end: 259 characters still open.
+    if path.encode_utf16().count() < 260 {
+        return None;
+    }
+    let path = path.replace('/', "\\");
+    match path.strip_prefix(r"\\") {
+        Some(rest) if rest.starts_with(r"?\") || rest.starts_with(r".\") => None,
+        Some(share) => Some(format!(r"\\?\UNC\{share}")),
+        None => matches!(path.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic()).then(|| format!(r"\\?\{path}")),
+    }
+}
+
 /// Least time between two readings of the open folder of a network share (`NetworkReread`).
 const NETWORK_EVERY: Duration = Duration::from_secs(5);
 
@@ -341,7 +365,7 @@ impl App {
         self.network_reread = network.then(|| NetworkReread::new(reading, Instant::now()));
         let here = self.on_this_computer(&self.dir);
         // A share: watched away from the window, which waited for a share not answering.
-        let share = (network && here).then(|| watch_path(&self.base, &self.dir));
+        let share = (network && here).then(|| for_watcher(watch_path(&self.base, &self.dir)));
         self.share_watch.only(share);
         let Some(watcher) = &mut self.watcher else { return };
         let old = self.watched.take();
@@ -352,10 +376,12 @@ impl App {
         if !here || network {
             return;
         }
-        let path = watch_path(&self.base, &self.dir);
+        let plain = watch_path(&self.base, &self.dir);
+        let mount_now = crate::devices::mount_of(&plain.to_string_lossy());
+        let path = for_watcher(plain);
         // The same folder read again (F5) keeps the disk it was on, perhaps unmounted meanwhile.
         let before = old.filter(|o| o.path == path).and_then(|o| o.mount);
-        let mount = [before, crate::devices::mount_of(&path.to_string_lossy())].into_iter().flatten().max_by_key(String::len);
+        let mount = [before, mount_now].into_iter().flatten().max_by_key(String::len);
         if let Err(e) = watcher.watch(&path, notify::RecursiveMode::NonRecursive) {
             log!("watch {path:?}: ERROR {e}");
         }
@@ -717,6 +743,32 @@ mod tests {
         assert!(watched.to_string_lossy().starts_with(r"Z:\") && !watched.to_string_lossy().contains("UNC"), "{watched:?}");
         #[cfg(windows)]
         assert_eq!(watched, std::path::Path::new(r"Z:\foto\2026"));
+    }
+
+    /// TD12B: past the 260 characters of Windows' old limit the watcher gets the form of the path
+    /// that has none; up to it, and off Windows, the path as it was. Names made up for the test.
+    #[test]
+    fn a_path_past_260_characters_for_the_watcher() {
+        let long = "a-folder-with-a-long-name\\".repeat(12);
+        let past = super::past_limit;
+        assert_eq!(past(&format!(r"C:\{long}")), Some(format!(r"\\?\C:\{long}")));
+        assert_eq!(past(&format!(r"\\nas-prova\foto\{long}")), Some(format!(r"\\?\UNC\nas-prova\foto\{long}")), "a share");
+        // Slashes: Windows does not turn them into backslashes in this form.
+        let slashes = long.replace('\\', "/");
+        assert_eq!(past(&format!("C:/{slashes}")), Some(format!(r"\\?\C:\{long}")));
+        assert_eq!(past(&format!("//nas-prova/foto/{slashes}")), Some(format!(r"\\?\UNC\nas-prova\foto\{long}")));
+        for same in [format!(r"\\?\C:\{long}"), format!(r"\\?\UNC\nas-prova\foto\{long}"), format!(r"\\.\X:\{long}"), long.clone(), format!("/{slashes}")] {
+            assert_eq!(past(&same), None, "{same}");
+        }
+        // The limit itself, in the units Windows counts: "è" is one, "😀" two.
+        let of = |n: usize| format!(r"C:\{}", "è".repeat(n - 3));
+        assert_eq!((past(&of(259)), past(&of(260)).is_some()), (None, true));
+        assert!(past(&format!(r"C:\{}", "😀".repeat(129))).is_some(), "261 units");
+        // What the watcher gets: short, the path as it was; long, changed on Windows only.
+        let short = super::watch_path(r"C:\", "foto/2026/");
+        assert_eq!(super::for_watcher(short.clone()), short);
+        let whole = super::watch_path(r"C:\", &slashes);
+        assert_eq!(super::for_watcher(whole.clone()) == whole, cfg!(not(windows)));
     }
 
     /// The open folder of a network share read again by itself: at least every 5 s, and ten
