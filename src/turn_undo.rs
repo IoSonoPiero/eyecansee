@@ -77,6 +77,27 @@ impl App {
         }
     }
 
+    /// Every frame, and before a turn: the turn not saved and the question about it are of one file.
+    /// Once the viewer shows another, however it got there (a folder read again without the file,
+    /// a picture left while it is written), both go: Save wrote the turn of a file gone over the
+    /// one beside it. The grid or the slideshow in front, or a folder being read, is no other file.
+    pub(crate) fn turn_keeps_to_its_file(&mut self) {
+        let Some(now) = self.viewing.and_then(|i| self.files().get(i)).map(|f| &f.path).filter(|p| self.turn_of.as_ref() != Some(p)).cloned() else { return };
+        // The first file shown since the start: nothing is of another.
+        let Some(was) = self.turn_of.replace(now) else { return };
+        if !self.turn.is_none() {
+            log!("viewer: the turn of {was:?} dropped, another file shown");
+            self.turn = Turn::default();
+        }
+        self.after_turn = None;
+        self.after_save.take_if(|l| !l.writing);
+    }
+
+    /// The turn is of the file in the viewer now (`turn_keeps_to_its_file`).
+    pub(crate) fn turn_of_viewed(&self) -> bool {
+        self.turn_of.as_ref().is_none_or(|p| self.viewed(p))
+    }
+
     /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z on the picture shown.
     pub(crate) fn turn_undo_keys(&mut self, ctx: &egui::Context, current: usize) {
         if ctx.egui_wants_keyboard_input() {

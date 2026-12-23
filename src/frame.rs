@@ -100,6 +100,7 @@ impl App {
         if self.editor.is_some() && !self.asking() && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
             self.ask_print(ctx);
         }
+        self.turn_keeps_to_its_file();
         if let Some(current) = self.viewing {
             self.prefetch_full(current);
         }

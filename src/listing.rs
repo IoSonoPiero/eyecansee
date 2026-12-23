@@ -213,6 +213,9 @@ impl App {
             self.thumb_state.thumb_queue_key = None;
         }
         self.turn_steps.renamed(old, new);
+        if self.turn_of.as_deref() == Some(old) {
+            self.turn_of = Some(new.to_string());
+        }
         self.frames.renamed(&self.base, old, new);
         // Its own size follows it too: the zoom's percentages count it (D11 of 16/12).
         if let Some(size) = self.own_sizes.remove(old) {

@@ -284,6 +284,8 @@ impl App {
             self.scroll_to_selected = true;
         }
         self.let_viewed_go();
+        // Saved, dropped or being written: not for the file opened next, nor for this one again.
+        self.turn = Default::default();
         self.zoom_of = None;
         self.held = None;
     }

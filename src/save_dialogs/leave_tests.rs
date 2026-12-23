@@ -266,6 +266,124 @@ fn an_error_leaves_on_the_image() {
     }
 }
 
+/// The answers of the loader from now on, held here until `pass` gives them to the app.
+fn held_answers(h: &mut Harness) -> std::sync::mpsc::Receiver<crate::loader::Msg> {
+    let (tx, answers) = std::sync::mpsc::channel();
+    let store = h.app.loader.as_ref().unwrap().store();
+    h.app.loader = Some(crate::loader::Loader::new(h.app.rt.handle().clone(), store, h.app.base.clone(), tx, h.ctx.clone()));
+    answers
+}
+
+/// The answers held so far that `which` lets through, given to the app; the others are lost.
+fn pass(h: &Harness, answers: &std::sync::mpsc::Receiver<crate::loader::Msg>, which: impl Fn(&crate::loader::Msg) -> bool) {
+    answers.try_iter().filter(which).for_each(|m| h.app.tx.send(m).unwrap());
+}
+
+/// a.png turned, its file taken away by another program, the next file asked for and Save pressed:
+/// it cannot be saved, and the viewer goes to the file beside, `beside`, `drawn` or not yet. If a
+/// question is still open there, Save is pressed in it too, and waited for.
+fn gone_then_saved(name: &str, beside: &str, drawn: bool) {
+    let dir = folder(name, &["a.png"]);
+    if beside.ends_with(".mp4") {
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join(beside)).unwrap();
+    } else {
+        std::fs::copy(dir.join("a.png"), dir.join(beside)).unwrap();
+    }
+    let before = std::fs::read(dir.join(beside)).unwrap();
+    let mut h = turned_in(&dir);
+    (h.app.settings.video_mute, h.app.watcher) = (true, None);
+    if drawn {
+        h.until(|a| a.full.contains_key(&1), "the picture beside read ahead");
+    }
+    let answers = held_answers(&mut h);
+    if !drawn {
+        h.app.full.retain(|i, _| *i == 0);
+        h.app.pending.clear();
+    }
+    let read = |m: &crate::loader::Msg| drawn || !matches!(m, crate::loader::Msg::Loaded { .. });
+    let frames_until = |h: &mut Harness, done: &dyn Fn(&crate::App) -> bool, what: &str| {
+        let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+        while !done(&h.app) {
+            wait.check(|| format!("{what}: files {:?}, error {:?}", h.app.files().len(), h.app.error));
+            pass(h, &answers, read);
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    std::fs::remove_file(dir.join("a.png")).unwrap();
+    next(&mut h);
+    press_save(&mut h);
+    frames_until(&mut h, &|a| a.files().len() == 1 && a.listing_pending.is_empty(), "the folder read again");
+    assert_eq!(viewed(&h).as_deref(), Some(beside));
+    assert!(h.app.error.as_ref().is_some_and(|e| e.starts_with(h.app.i18n.t_args("save-failed", &[("detail", "")]).trim())), "not said: {:?}", h.app.error);
+    // "File removed", over the question: read and closed.
+    h.app.notice = None;
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let asked = h.app.after_turn.is_some();
+    if asked && h.app.can_save() {
+        press_save(&mut h);
+        frames_until(&mut h, &|a| a.saving.is_empty() && a.save_ready.is_none() && a.ffmpeg_ask.is_none(), "saved");
+    }
+    assert!(std::fs::read(dir.join(beside)).unwrap() == before, "{beside}: the turn of a.png written over it");
+    assert!(!asked && h.app.turn.is_none() && h.app.after_save.is_none(), "{beside}: asked about a file never touched");
+}
+
+/// The turn and its question are of the file they were made for: that file gone, the picture beside
+/// is not asked about, nor written, drawn already or not.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_turn_never_goes_to_the_picture_beside() {
+    if own_folder("save_dialogs::leave_tests::a_turn_never_goes_to_the_picture_beside") {
+        return;
+    }
+    gone_then_saved("leave-beside-waiting", "b.png", false);
+    gone_then_saved("leave-beside-drawn", "b.png", true);
+}
+
+/// The same with a video beside, which has no first drawing to drop the turn.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_turn_never_goes_to_the_video_beside() {
+    if !crate::mpv::available() {
+        crate::test_skip::skip("no libmpv");
+        return;
+    }
+    if let Some(why) = crate::test_skip::ffmpeg_lacks(&[]) {
+        crate::test_skip::skip(&why);
+        return;
+    }
+    if own_folder("save_dialogs::leave_tests::a_turn_never_goes_to_the_video_beside") {
+        return;
+    }
+    gone_then_saved("leave-beside-video", "b.mp4", false);
+}
+
+/// A picture left while its turn is written: the video after it is not turned, nor the picture
+/// itself opened again.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_turn_being_written_stays_with_its_file() {
+    if own_folder("save_dialogs::leave_tests::a_turn_being_written_stays_with_its_file") {
+        return;
+    }
+    for close in [false, true] {
+        let mut h = turned_in(&folder(if close { "leave-written-grid" } else { "leave-written-video" }, &["a.png", "b.mp4"]));
+        let path = h.app.files()[0].path.clone();
+        h.app.saving.insert(path);
+        if close {
+            h.app.close_viewer();
+            h.app.saving.clear();
+            h.app.viewing = Some(1);
+        } else {
+            h.app.go(Go::Next);
+        }
+        h.frame(Vec::new());
+        assert!(viewed(&h).as_deref() == Some("b.mp4") && h.app.turn.is_none(), "close {close}: b.mp4 shown turned");
+    }
+}
+
 /// Something else asked for while the file is prepared: that is done once it is saved, the ✕ too;
 /// left at once, nothing was saved. While it is written, left at once.
 #[test]

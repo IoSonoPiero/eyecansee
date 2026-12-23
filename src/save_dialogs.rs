@@ -49,7 +49,7 @@ pub(crate) struct Leaving {
     /// Where the question said that the original goes: there without asking again (SAL2).
     told: source::Deletion,
     /// The file is being written, no more prepared.
-    writing: bool,
+    pub(crate) writing: bool,
 }
 
 /// Answers to "save the changes?" before leaving the image.
@@ -65,7 +65,7 @@ impl App {
     /// says is changed and Save writes. Not those already in the new file of a Save as… shown
     /// until the viewer goes to it (`turn_saved_as`).
     pub(crate) fn turn_changed(&self) -> bool {
-        !self.turn.is_none() && !self.turn_saved_as.as_ref().is_some_and(|s| s.turn == self.turn && self.viewed(&s.original))
+        !self.turn.is_none() && self.turn_of_viewed() && !self.turn_saved_as.as_ref().is_some_and(|s| s.turn == self.turn && self.viewed(&s.original))
     }
 
     /// The image in the viewer has flips or turns not saved, and not being saved.
@@ -359,7 +359,7 @@ impl App {
         }
         let Some(how) = self.original_goes(&path) else { return };
         // Looked at again: the trash may have gone, or the Options changed, since the question.
-        let told = how != source::Deletion::Permanent && !made.lossy && self.after_save.as_ref().is_some_and(|l| l.told == how);
+        let told = how != source::Deletion::Permanent && !made.lossy && self.after_save.as_ref().is_some_and(|l| l.path == path && l.told == how);
         let answer = if told { Some(true) } else { self.save_question(ctx, &path, how, made.lossy) };
         let Some(loader) = &self.loader else { return };
         match answer {
@@ -373,10 +373,10 @@ impl App {
                     // Drawn as it is now until the file written is read (RF).
                     self.held = crate::held::shown(&self.full, self.viewing, &path, turn);
                 }
+                // Saved on the way out of the image: what was asked once it is written.
+                self.after_save.iter_mut().filter(|l| l.path == path).for_each(|l| l.writing = true);
                 self.saving.insert(path);
                 self.save_ready = None;
-                // Saved on the way out of the image: what was asked once it is written.
-                self.after_save.iter_mut().for_each(|l| l.writing = true);
             }
             Some(false) => (self.save_ready, self.after_save) = (None, None),
             None => {}

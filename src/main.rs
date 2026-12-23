@@ -524,6 +524,9 @@ struct App {
     /// Flips and quarter turns of the open image, not saved yet (Image > Transform); they go
     /// with the zoom when another image opens.
     turn: transform::Turn,
+    /// The file `turn` and the question about it are of: the last one the viewer showed
+    /// (`App::turn_keeps_to_its_file`).
+    turn_of: Option<String>,
     /// Save as… wrote the original in the viewer into a new file of its folder: the original
     /// still drawn turned, not a change, until the viewer shows the new file (`held`).
     turn_saved_as: Option<held::SavedAs>,

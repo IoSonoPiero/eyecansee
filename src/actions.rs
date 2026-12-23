@@ -351,6 +351,7 @@ impl App {
         if self.viewing.is_some() {
             // Also from the keys: only pictures turn, not in a trash (`turns_fit`).
             if self.turn_fits(op).is_some() {
+                self.turn_keeps_to_its_file();
                 let before = self.turn;
                 self.turn = self.turn.then(op);
                 if let Some(path) = self.target() {
