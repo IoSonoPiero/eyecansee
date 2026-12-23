@@ -115,7 +115,7 @@ impl Part {
     /// `self` with `line` (Markdown), if any, after the sentence of the part.
     pub(crate) fn because(mut self, line: Option<String>) -> Part {
         if let Some(line) = line {
-            self.why = format!("{}\n{line}", self.why);
+            self.why = if self.why.is_empty() { line } else { format!("{}\n{line}", self.why) };
         }
         self
     }
@@ -241,6 +241,19 @@ mod tests {
         assert_eq!(n.copy.unwrap(), "In /A/B/.\n\n2 file non copiati\n- /altrove/b.jpg\n- /home/demo/viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
         // Nothing left out: Copy still has the whole folder.
         assert_eq!(told(&it, String::new(), ["In B.", "In /A/**B**/."], Vec::new()).copy.as_deref(), Some("In /A/B/."));
+    }
+
+    /// A line added to a part comes under its sentence, or alone after the names when the part has
+    /// none: one blank line before it, in Copy too.
+    #[test]
+    fn a_line_added_to_a_part_without_a_sentence() {
+        let en = I18n::new("en");
+        for (why, sentence) in [("", ""), ("copy-failed-why", "The original stayed where it was.\n")] {
+            let part = Part::named(&en, "copy-failed-heading", why, &["a.jpg".to_string()]).because(Some("Made up.".into()));
+            let n = told(&en, String::new(), ["x", "x"], vec![part]);
+            let want = format!("x\n\n1 file not copied\n- a.jpg\n\n{sentence}Made up.");
+            assert_eq!((plain(&n.text), n.copy.unwrap()), (want.clone(), want));
+        }
     }
 
     /// The pictures left out of a turn in the grid: a part under each heading with its count, an
