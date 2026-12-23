@@ -412,20 +412,11 @@ use loader::{Loader, Msg};
 use settings::Settings;
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
+pub(crate) use app_start::version;
 pub(crate) use file_dialogs::PasteAsk;
 pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
 pub(crate) use tree::Focus;
-
-/// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
-fn version() -> &'static str {
-    include_str!("../VERSION").trim()
-}
-
-/// Images kept in memory around the one open in the viewer, on each side.
-const AROUND: usize = 2;
-/// Seconds between attempts on a phone that shows no storage (like the device check).
-const RETRY_SECS: f64 = 2.0;
 
 struct App {
     i18n: I18n,
@@ -803,12 +794,4 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     app_start::run()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_matches_cargo() {
-        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"), "VERSION and Cargo.toml must match");
-    }
 }

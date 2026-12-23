@@ -8,13 +8,16 @@ use std::sync::atomic::Ordering;
 use eframe::egui;
 
 use crate::address::{AddressForm, without_password};
-use crate::{App, RETRY_SECS, devices, source, update, version};
+use crate::{App, devices, source, update, version};
 use crate::loader::Msg;
 use crate::source::Listing;
 use crate::listing::Arrival;
 
 mod read;
 mod save;
+
+/// Seconds between attempts on a phone that shows no storage (like the device check).
+const RETRY_SECS: f64 = 2.0;
 
 /// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
 /// once they are all told (`relist`, `App::relist_deleted`). On a share of the network, the
