@@ -382,6 +382,52 @@ fn save_as_into_another_folder() {
     assert_eq!(h.app.status.status_note, Some(format!("Pages saved in {}", made.display())));
 }
 
+/// A key in the second frame of the folder chooser is the chooser's, not of the window of the name
+/// under it (egui takes a modal opened over another one as the one on top only from its third
+/// frame): Esc in the frame after the click on Browse… closes the chooser only; Enter in the frame
+/// after the chooser is first drawn, its folder read already, chooses the folder and saves nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_key_in_the_second_frame_of_the_chooser_is_its_own() {
+    use crate::folder_pick::Picker;
+    use eframe::egui::{Event, PointerButton};
+    if own("a_key_in_the_second_frame_of_the_chooser_is_its_own") {
+        return;
+    }
+    let (mut h, file) = opened("pages-chooser-key", &fake::file(3, None));
+    let other = folder("pages-chooser-key-other", &[]);
+    let there = other.to_string_lossy().into_owned();
+    without_2(&mut h);
+    save_as(&mut h);
+    let picking = |a: &App| matches!(step(a), Step::Naming(n) if n.picker.is_some());
+    let browse = h.painted.iter().find(|p| p.0 == "Browse…").expect("no Browse…").1.center();
+    let button = |pressed| Event::PointerButton { pos: browse, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for events in [vec![Event::PointerMoved(browse)], vec![button(true)], vec![button(false)]] {
+        h.frame(events);
+    }
+    assert!(picking(&h.app), "Browse… opened no chooser");
+    h.key(Key::Escape);
+    assert!(matches!(step(&h.app), Step::Naming(_)) && !picking(&h.app), "Esc not taken by the chooser");
+    // The keyboard goes back to the name.
+    naming(&mut h);
+    let (rt, ctx) = (h.app.rt.handle().clone(), h.ctx.clone());
+    let Step::Naming(n) = &mut h.app.pdf_pages.save.step else { unreachable!() };
+    n.picker = Some(Picker::open(&there, &rt, &ctx));
+    // No frame while the folder is read.
+    let wait = crate::test_wait::Wait::new();
+    while !matches!(step(&h.app), Step::Naming(n) if n.picker.as_ref().is_some_and(Picker::dirs_listed)) {
+        wait.check(|| "the folder read".into());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.frame(Vec::new());
+    h.blur();
+    h.key(Key::Enter);
+    assert!(matches!(step(&h.app), Step::Naming(_)) && !picking(&h.app), "Enter not taken by the chooser");
+    naming(&mut h);
+    assert!(drawn(&h).contains(&there), "{}", drawn(&h));
+    assert_eq!((names(file.parent().unwrap()), names(&other).len()), (vec!["a.png".to_string(), "doc.pdf".into()], 0));
+}
+
 /// Save as of a file of a server (`ftp::tests::fake`): the new file goes there, or into the folder
 /// of this computer chosen, and the original stays.
 #[test]

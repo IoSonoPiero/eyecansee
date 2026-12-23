@@ -74,7 +74,10 @@ impl App {
     /// The window drawn; Save starts the engine on the new file.
     pub(super) fn pdf_pages_name_window(&mut self, ctx: &egui::Context, mut n: Box<Naming>) {
         let Some(from) = self.pdf_pages.save.place.clone() else { return };
-        let keys = crate::confirm::answer(ctx, &mut self.key_answer, WINDOW);
+        // Not under the folder chooser, whose keys they are: egui takes a modal opened over another
+        // one as the one on top only from its third frame, and in its second Enter saved here, Esc
+        // closed this window.
+        let keys = if n.picker.is_none() { crate::confirm::answer(ctx, &mut self.key_answer, WINDOW) } else { None };
         let dir = n.folder.as_ref().map_or_else(|| source::parent(&from.path), |f| f.dir.clone());
         let mut to = match &n.folder {
             Some(f) => Place { path: String::new(), base: f.base.clone(), store: f.store.clone() },
