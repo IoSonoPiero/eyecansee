@@ -169,9 +169,9 @@ impl App {
 
     /// A short note in the status bar of the viewer (and of the grid), gone after a while
     /// (`watch::NOTE_SECS`), as the other notes of the bar: "Text copied" and the like, for
-    /// selecting and for finding in a PDF. Not seen at full screen, where the bar is not shown.
+    /// selecting and for finding in a PDF, and why Ctrl + E opens no pages. Not seen at full screen, where the bar is not shown.
     /// It stays `secs` ("Text copied" less, `COPIED_SECS`); `notice_gone` takes it away.
-    fn pdf_note(&mut self, ctx: &egui::Context, note: String, secs: f64) {
+    pub(crate) fn pdf_note(&mut self, ctx: &egui::Context, note: String, secs: f64) {
         self.status.status_note = Some(note);
         self.status.note_until = Some(ctx.input(|i| i.time) + secs);
         ctx.request_repaint();
