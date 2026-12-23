@@ -1,5 +1,5 @@
-//! The windows of a save of `pdf_pages`: the questions before the file is written, the wait while
-//! the engine makes it, and the line at the bottom of the page.
+//! The windows of a save of `pdf_pages` but that of the name of Save as (`name`): the questions
+//! before the file is written, and the wait while the engine makes it.
 
 use eframe::egui;
 
@@ -37,8 +37,8 @@ impl App {
         let keys = confirm::answer(ctx, &mut self.key_answer, id).filter(|yes| !yes).map(|_| None);
         let question = Question::warning(self.i18n.t("leave-title"), text);
         match confirm::choose_hint(ctx, id, question, (choices, &offs), self.i18n.t("delete-no"), keys, 0) {
-            Some(Some(Leave::Save)) => self.pdf_pages_make(ctx, What::Save, Some(after)),
-            Some(Some(Leave::SaveAs)) => self.pdf_pages_make(ctx, What::SaveAs, Some(after)),
+            Some(Some(Leave::Save)) => self.pdf_pages_start(ctx, What::Save, Some(after)),
+            Some(Some(Leave::SaveAs)) => self.pdf_pages_start(ctx, What::SaveAs, Some(after)),
             Some(Some(Leave::Discard)) => self.pdf_pages_leave(ctx, after),
             Some(None) => {}
             None => self.pdf_pages.save.step = Step::Leaving(after),
@@ -64,7 +64,7 @@ impl App {
             });
         }
         match cancel {
-            true => log!("pdf pages: {:?} given up while it was made", making.job.to),
+            true => log!("pdf pages: {:?} given up while it was made", making.job.to.path),
             false => self.pdf_pages.save.step = Step::Making(making),
         }
     }
@@ -85,7 +85,7 @@ impl App {
         let question = Question::signed(safe, self.i18n.t(title), text);
         match confirm::yes_no(ctx, id, question, self.i18n.t(yes), true, self.i18n.t("delete-no"), key, safe) {
             Some(true) => self.pdf_pages_write(ctx, job, made),
-            Some(false) => log!("pdf pages: {:?} not saved", job.to),
+            Some(false) => log!("pdf pages: {:?} not saved", job.to.path),
             None => self.pdf_pages.save.step = Step::Asking(job, made),
         }
     }
@@ -93,7 +93,7 @@ impl App {
     fn pdf_pages_save_text(&self, job: &Job, stuck: bool, how: Deletion) -> String {
         let mut text = match job.what {
             What::Save => self.save_confirm_text(job.path(), how, false),
-            _ => self.i18n.t_args("pages-new-file", &[("name", &md(source::name(&job.to)))]),
+            _ => self.i18n.t_args("pages-new-file", &[("name", &md(source::name(&job.to.path)))]),
         };
         if job.what == What::Save && job.out > 0 {
             let out = self.i18n.t_args("pdfpages-save-removed", &[("n", &job.out.to_string())]);
@@ -103,25 +103,5 @@ impl App {
             text = format!("{text}\n\n{}", self.i18n.t("pdfpages-form"));
         }
         text
-    }
-
-    /// At the bottom of the page: that the file is being written, then its name for some seconds.
-    pub(super) fn pdf_pages_said(&mut self, ctx: &egui::Context) {
-        let writing = matches!(self.pdf_pages.save.step, Step::Writing(..));
-        let now = ctx.input(|i| i.time);
-        self.pdf_pages.save.said.take_if(|(_, until)| *until <= now);
-        let said = if writing { Some(self.i18n.t("status-saving")) } else { self.pdf_pages.save.said.as_ref().map(|s| s.0.clone()) };
-        let Some(said) = said.filter(|_| self.pdf_pages_shown()) else { return };
-        ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        egui::Area::new(egui::Id::unique("pdf-pages-said")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -56.0]).interactable(false).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(12.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if writing {
-                        ui.add(egui::Spinner::new());
-                    }
-                    ui.label(said);
-                });
-            });
-        });
     }
 }

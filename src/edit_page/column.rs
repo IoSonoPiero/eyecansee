@@ -9,11 +9,12 @@
 
 use eframe::egui::{self, Id, Order, Pos2, Rect, Sense, Vec2, vec2};
 
-use super::tools::{TOOLS, bar_button, filters_menu, tip};
+use super::tools::{TOOLS, filters_menu};
 use super::{Tool, Window};
 use crate::App;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
+use crate::page_bar::{bar_button, tip};
 use crate::settings::ToolsPlace;
 use crate::transform::Op;
 

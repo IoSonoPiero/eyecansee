@@ -22,7 +22,7 @@ use crate::rotate::{self, Crop};
 use crate::transform::Turn;
 use crate::{App, source};
 
-mod bar_fit;
+pub(crate) mod bar_fit;
 mod cancel;
 mod canvas;
 mod clip;

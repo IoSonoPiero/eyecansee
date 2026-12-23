@@ -6,7 +6,6 @@ use std::ops::RangeInclusive;
 
 use eframe::egui::{self, Color32};
 
-use super::tools::{bar_button, tip};
 use super::{Tool, Window};
 use crate::edit::doc::{Dash, Head, Pt, Shape, Style};
 use crate::edit::geom::Kind;
@@ -14,6 +13,7 @@ use crate::edit::layers;
 use crate::edit::turn;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
+use crate::page_bar::{bar_button, tip};
 use crate::confirm::FollowList;
 
 /// Ready-made colours: red, orange, yellow, green, blue, purple, black, white.

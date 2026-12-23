@@ -211,6 +211,7 @@ mod network_panel;
 mod drive_moved;
 mod greyed;
 mod held;
+mod page_bar;
 mod pages_jobs;
 mod pages_page;
 mod paint;

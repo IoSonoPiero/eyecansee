@@ -11,9 +11,9 @@ use crate::mipmap::{Halved, Picture};
 use crate::batch::with_ext;
 use crate::encode::{Format, Options, Original};
 
-mod folder;
+pub(crate) mod folder;
 mod format_ui;
-mod name_row;
+pub(crate) mod name_row;
 mod pages;
 mod panes;
 
@@ -471,10 +471,15 @@ impl crate::App {
         if let Some(f) = &w.folder {
             return Some(f.free(name));
         }
-        let here = w.dest_base(&self.base) == self.base;
+        self.listed_free(w.dest_base(&self.base), dir, name)
+    }
+
+    /// `name` if free in `dir` of the place `base`, otherwise the first free one beside it, from the
+    /// names the grid has; `None`: it has no good listing of that folder.
+    pub(crate) fn listed_free(&self, base: &str, dir: &str, name: &str) -> Option<String> {
         // What the grid does not show is taken too: a hidden "e (2).jpg" was overwritten, and a
         // file hidden by the filter of Ctrl+I (audit 6/12 F.1).
-        let l = self.names_of(dir).filter(|_| here)?;
+        let l = self.names_of(dir).filter(|_| base == self.base)?;
         let names = || l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| crate::source::name(p).trim_end_matches('/')).chain(l.unseen.iter().map(String::as_str));
         Some(crate::source::free_name_by(|n| names().any(|t| crate::source::same_name(t, n)), name))
     }
@@ -588,7 +593,7 @@ impl crate::App {
                 }
                 // The folder and the name belong to the new image, so they sit on its side.
                 ui.add_space(6.0);
-                folder::folder_row(ui, w, i18n, folder);
+                w.browse |= folder::folder_row(ui, i18n, folder, !w.saving);
                 save = name_row(ui, w, i18n, half, |w| self.convert_dest(w).1);
             });
         })

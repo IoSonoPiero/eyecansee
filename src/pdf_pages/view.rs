@@ -1,5 +1,5 @@
-//! The page of `pdf_pages` drawn: the tools at the top, the pages small in rows, Save, Save as and
-//! Extract at the bottom. It changes nothing but its own `Look`: what is asked goes back to `App` as
+//! The page of `pdf_pages` drawn as the picture editor's (`page_bar`): the tools at the top with the
+//! ✕ and Save at their right, the pages small in rows, the blue bar at the bottom. It changes nothing but its own `Look`: what is asked goes back to `App` as
 //! `Do`, done once all is drawn. Only the pages in sight are laid out and have their small picture
 //! made (`small_pages`), by a thread of its own; a page turned here is its picture drawn turned.
 
@@ -11,8 +11,10 @@ use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Text
 use super::order::{Order, Sheet};
 use super::save::Ask;
 use super::{Do, Page};
+use crate::edit_page::bar_fit::{self, BarParts, SEPARATOR};
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
+use crate::page_bar::{close_button, keys_button, save_split, status, tip};
 use crate::pdf_strip::{BOX, side, thumb_size};
 use crate::small_pages::{KEPT, Pictures, Small};
 use crate::{drag, theme};
@@ -65,6 +67,12 @@ pub(super) struct Offs {
     pub(super) busy: bool,
 }
 
+/// What the bar at the bottom says of a file: being written, or written.
+pub(super) enum Said {
+    Writing,
+    Done(String),
+}
+
 pub(super) struct Drawn {
     pub(super) asked: Vec<Do>,
     /// The Keys button, and the top of its bar.
@@ -77,22 +85,22 @@ pub(super) fn cell_id(from: u32) -> Id {
     Id::unique(("pdf-pages-cell", from))
 }
 
-pub(super) fn page(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs) -> Drawn {
+pub(super) fn page(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs, said: Option<&Said>) -> Drawn {
     // Before the pages are drawn: they show those that came in this frame.
     page.look.small.come(ui.ctx(), &mut page.look.pictures);
     let mut asked = Vec::new();
     egui::Panel::top("pdf-pages-head").show(ui, |ui| head(ui, page, i18n, offs, &mut asked));
-    let foot = egui::Panel::bottom("pdf-pages-foot").show(ui, |ui| foot(ui, page, i18n, offs, &mut asked));
+    let foot = status(ui, "pdf-pages-foot", |ui| foot(ui, page, i18n, said));
     let frame = egui::Frame::central_panel(ui.style()).fill(theme::canvas(ui.visuals()));
     egui::CentralPanel::default().frame(frame).show(ui, |ui| pages(ui, page, i18n, offs, &mut asked));
     Drawn { asked, keys: foot.inner, bar_top: foot.response.rect.top() }
 }
 
-/// The title, why the tools are off or what a change does, the tools.
+/// The tools, wrapped onto more rows in a narrow window, with the ✕ and Save at the right end of the
+/// first; under them why they are off, or what a change does.
 fn head(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) {
-    let name = crate::source::name(&page.path).to_string();
-    let title = i18n.t_plain("pdfpages-title", &[("name", &name)]);
-    ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(title).heading()).truncate()));
+    let width = bar_fit::save_width(BarParts::measure(ui, i18n.t("menu-save"), false));
+    bar_fit::split(ui, width, asked, |ui, asked| tools(ui, page, i18n, offs, asked), |ui, asked| saves(ui, i18n, offs, asked));
     let signed = page.signed().then(|| i18n.t("pdfpages-signed"));
     if let Some(said) = offs.barred.clone().or(signed) {
         ui.add_space(2.0);
@@ -100,76 +108,114 @@ fn head(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Ve
             ui.set_width(ui.available_width());
             ui.colored_label(theme::warning_text(ui.visuals()), said);
         });
+        ui.add_space(2.0);
     }
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let tools = [
-            (Line::Undo, "edit-undo", Some("key-undo"), Do::Undo),
-            (Line::Redo, "edit-redo", Some("key-redo"), Do::Redo),
-            (Line::Restore, "menu-restore-all", None, Do::Restore),
-            (Line::RotateCcw, "tf-rotate-ccw", Some("key-rotate-ccw"), Do::Turn(3)),
-            (Line::RotateCw, "tf-rotate-cw", Some("key-rotate-cw"), Do::Turn(1)),
-            (Line::Delete, "pdfpages-remove", Some("key-delete"), Do::Remove),
-        ];
-        for (icon, name, key, what) in tools {
-            if matches!(what, Do::Turn(3) | Do::Remove) {
-                ui.separator();
-            }
-            let off = offs.barred.clone().or_else(|| page.off(&what).map(|id| i18n.t(id)));
-            let name = i18n.t(name);
-            let r = ui.add_enabled(off.is_none() && !offs.busy, icons::button(ui, icon));
-            // Its name for a screen reader too, as egui takes it from the hint.
-            let r = r.on_hover_text(key.map_or_else(|| name.clone(), |key| format!("{name} ({})", i18n.t(key))));
-            let r = if let Some(why) = off { r.on_disabled_hover_text(format!("{name}: {why}")) } else { r };
-            if r.clicked() {
-                asked.push(what);
-            }
-        }
-        ui.separator();
-        for (id, on) in [("pages-all", true), ("pages-none", false)] {
-            if ui.button(i18n.t(id)).clicked() {
-                asked.push(Do::All(on));
-            }
-        }
-        let (n, total) = (page.choice.pages(true).len().to_string(), page.order.sheets().len().to_string());
-        ui.add(egui::Label::new(i18n.t_args("pages-chosen", &[("n", &n), ("total", &total)])).truncate());
-    });
-    ui.add_space(4.0);
 }
 
-/// Why the last key did nothing, and the buttons; gives back the Keys button.
-fn foot(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) -> egui::Response {
-    ui.add_space(4.0);
+fn tools(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) {
+    let tools = [
+        (Line::Undo, "edit-undo", Some("key-undo"), Do::Undo),
+        (Line::Redo, "edit-redo", Some("key-redo"), Do::Redo),
+        (Line::Restore, "menu-restore-all", None, Do::Restore),
+        (Line::RotateCcw, "tf-rotate-ccw", Some("key-rotate-ccw"), Do::Turn(3)),
+        (Line::RotateCw, "tf-rotate-cw", Some("key-rotate-cw"), Do::Turn(1)),
+        (Line::Delete, "pdfpages-remove", Some("key-delete"), Do::Remove),
+    ];
+    let line = |ui: &mut egui::Ui| _ = ui.add(egui::Separator::default().spacing(SEPARATOR));
+    for (icon, name, key, what) in tools {
+        if matches!(what, Do::Turn(3) | Do::Remove) {
+            line(ui);
+        }
+        let off = offs.barred.clone().or_else(|| page.off(&what).map(|id| i18n.t(id)));
+        let name = i18n.t(name);
+        let r = ui.add_enabled(off.is_none() && !offs.busy, icons::button(ui, icon));
+        // Its name for a screen reader too, as egui takes it from the hint.
+        let r = r.on_hover_text(key.map_or_else(|| name.clone(), |key| format!("{name} ({})", i18n.t(key))));
+        let r = if let Some(why) = off { r.on_disabled_hover_text(format!("{name}: {why}")) } else { r };
+        if r.clicked() {
+            asked.push(what);
+        }
+    }
+    // As tall as the buttons with an icon.
+    let button = |id| egui::Button::new(i18n.t(id)).min_size(vec2(0.0, icons::BUTTON.y));
+    let off = offs.save[2].as_ref();
+    let mut extract = ui.add_enabled(off.is_none() && !offs.busy, button("menu-pages-extract"));
+    if let Some(why) = off {
+        extract = extract.on_disabled_hover_text(why);
+    }
+    if extract.clicked() {
+        asked.push(Do::Ask(Ask::Extract));
+    }
+    line(ui);
+    for (id, on) in [("pages-all", true), ("pages-none", false)] {
+        if ui.add(button(id)).clicked() {
+            asked.push(Do::All(on));
+        }
+    }
+}
+
+/// Save with its arrow, whose menu has Save as…, and the ✕: drawn right to left.
+fn saves(ui: &mut egui::Ui, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) {
+    let [save, save_as, _] = offs.save.clone().map(|off| off.or_else(|| offs.busy.then(|| i18n.t("status-saving"))));
+    let clicked = save_split(ui, i18n, (i18n.t("menu-save"), tip(i18n, "menu-save", &i18n.t("key-save")), save), |ui| {
+        let item = egui::Button::image_and_text(icons::line(ui, Line::SaveAs, 16.0), i18n.t("menu-save-copy")).shortcut_text(i18n.t("key-save-copy"));
+        let mut r = ui.add_enabled(save_as.is_none(), item);
+        if let Some(why) = save_as {
+            r = r.on_disabled_hover_text(why);
+        }
+        if r.clicked() {
+            asked.push(Do::Ask(Ask::SaveAs));
+        }
+    });
+    if clicked {
+        asked.push(Do::Ask(Ask::Save));
+    }
+    if close_button(ui, i18n) {
+        asked.push(Do::Close);
+    }
+}
+
+/// The least a long name of the file is cut to.
+const NAME_LEAST: f32 = 90.0;
+
+/// The name of the file, how many pages are ticked, why the last key did nothing or what is said of
+/// a file written; at the right the Keys button, given back.
+fn foot(ui: &mut egui::Ui, page: &Page, i18n: &I18n, said: Option<&Said>) -> egui::Response {
     let row = |ui: &mut egui::Ui| {
-        let keys = ui.button(i18n.t("keys-button"));
-        if ui.button(i18n.t("notice-close")).on_hover_text(i18n.t("key-esc")).clicked() {
-            asked.push(Do::Close);
-        }
-        let buttons = [(2, "menu-pages-extract", None, Ask::Extract), (1, "menu-save-copy", Some("key-save-copy"), Ask::SaveAs), (0, "menu-save", Some("key-save"), Ask::Save)];
-        for (n, id, key, ask) in buttons {
-            let button = if n == 0 { theme::main_button(ui, i18n.t(id)) } else { egui::Button::new(i18n.t(id)) };
-            let off = offs.save[n].as_ref();
-            let mut r = ui.add_enabled(off.is_none() && !offs.busy, button);
-            if let Some(key) = key {
-                r = r.on_hover_text(i18n.t(key));
+        let keys = keys_button(ui, i18n);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let (n, total) = (page.choice.pages(true).len().to_string(), page.order.sheets().len().to_string());
+            let count = i18n.t_args("pages-chosen", &[("n", &n), ("total", &total)]);
+            let note = match (page.note, said) {
+                (_, Some(Said::Writing)) => Some(i18n.t("status-saving")),
+                (Some(id), _) => Some(i18n.t(id)),
+                (None, Some(Said::Done(said))) => Some(said.clone()),
+                (None, None) => None,
+            };
+            // A long name leaves the others whole, as far as it can.
+            let wide = |ui: &egui::Ui, text: egui::WidgetText| text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Body).size().x + ui.spacing().item_spacing.x;
+            let mut others = wide(ui, count.clone().into());
+            if let Some(note) = &note {
+                others += wide(ui, theme::alert(note.clone()).into());
             }
-            if let Some(why) = off.filter(|why| !why.is_empty()) {
-                r = r.on_disabled_hover_text(why);
+            if matches!(said, Some(Said::Writing)) {
+                others += ui.spacing().interact_size.y + ui.spacing().item_spacing.x;
             }
-            if r.clicked() {
-                asked.push(Do::Ask(ask));
-            }
-        }
-        if let Some(note) = page.note {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(i18n.t(note)).truncate());
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - others).max(NAME_LEAST));
+                ui.add(egui::Label::new(crate::source::name(&page.path)).truncate());
             });
-        }
+            ui.label(count);
+            if matches!(said, Some(Said::Writing)) {
+                ui.add(egui::Spinner::new().color(egui::Color32::WHITE));
+            }
+            if let Some(note) = note {
+                ui.add(egui::Label::new(theme::alert(note)).truncate());
+            }
+        });
         keys
     };
-    let keys = ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), row).inner).inner;
-    ui.add_space(2.0);
-    keys
+    ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), row).inner).inner
 }
 
 /// The pages in rows, as many in one as fit: those in sight only.

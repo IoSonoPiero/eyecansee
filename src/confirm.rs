@@ -68,6 +68,16 @@ pub(crate) enum Nav {
     Press,
 }
 
+/// What is in front in a window that asks a name and a folder: itself, with its field, the folder
+/// chooser over it, or the name of a new folder over that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
+pub(crate) enum Front {
+    Window,
+    Chooser,
+    NewFolder,
+}
+
 /// Where the `Nav` of this frame waits for the row of buttons of the window on top.
 fn nav_id() -> egui::Id {
     egui::Id::unique("confirm-nav")
@@ -283,10 +293,10 @@ impl App {
         ctx.data_mut(|d| d.remove::<Nav>(nav_id()));
         // The folder chooser of Save as and Convert, a modal: its folders and buttons take Tab,
         // the arrows and Enter as egui gives them (Piero, 24/11, W3.4).
-        let picking = self.convert.as_ref().is_some_and(crate::convert::Window::picking) || (self.batch.is_some() && self.batch_form.as_ref().is_some_and(crate::batch_page::Form::picking));
+        let picking = self.convert.as_ref().is_some_and(crate::convert::Window::picking) || (self.batch.is_some() && self.batch_form.as_ref().is_some_and(crate::batch_page::Form::picking)) || self.pdf_pages_name() == Some(Front::Chooser);
         // Modals with fields and no row of buttons (`keys`): Tab with nothing focused goes to their
         // controls too, as in Server manager (Piero, 24/11).
-        let own_ring = picking || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.pdf_password_open() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::resizing);
+        let own_ring = picking || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.pdf_password_open() || self.pdf_pages_name() == Some(Front::Window) || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::resizing);
         let fields = own_ring || self.forms();
         // A question inside a form has the keys of a question, unless a text field has them (#311);
         // a message over a form too: Esc only took the keyboard from its Close.
@@ -395,6 +405,14 @@ impl App {
         false
     }
 
+    /// Save as… of the pages of a PDF, asking the folder and the name; never without the PDFs.
+    fn pdf_pages_name(&self) -> Option<Front> {
+        #[cfg(feature = "pdf")]
+        return self.pdf_pages_front();
+        #[cfg(not(feature = "pdf"))]
+        None
+    }
+
     /// EyeCanSee's print window (#385, PS4), with its fields; never without printing.
     #[cfg(not(feature = "print"))]
     pub(crate) fn print_asking(&self) -> bool {
@@ -409,7 +427,7 @@ impl App {
 
     /// The windows of `forms` but the Options.
     fn other_forms(&self) -> bool {
-        self.rename.is_some() || self.new_folder.is_some() || self.new_image.is_some() || self.print_asking() || self.convert.as_ref().is_some_and(crate::convert::Window::naming)
+        self.rename.is_some() || self.new_folder.is_some() || self.new_image.is_some() || self.print_asking() || self.convert.as_ref().is_some_and(crate::convert::Window::naming) || self.pdf_pages_name() == Some(Front::NewFolder)
     }
 
     /// A question inside a form, in place of its buttons: deleting a server, removing the master

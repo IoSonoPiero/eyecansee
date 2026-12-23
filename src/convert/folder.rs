@@ -36,6 +36,14 @@ impl Folder {
         Folder { store: s.op, base: s.base, dir: s.dir, names }
     }
 
+    /// The folder at `address`, as the chooser gives it; `None` when it is the original's (`base`,
+    /// `dir`), which needs nothing more.
+    pub(crate) fn chosen(address: &str, base: &str, dir: &str, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Result<Option<Folder>, source::Error> {
+        let folder = other_folder(address, base, dir)?;
+        log!("save as: folder {:?}", crate::address::without_password(address));
+        Ok(folder.map(|s| Folder::new(s, rt, ctx)))
+    }
+
     /// `name` if free there, otherwise the first free one beside it (`free_name`), from the names
     /// read without copying them (audit 3.10: at every frame); `name` while they are being read.
     pub(crate) fn free(&self, name: &str) -> String {
@@ -91,7 +99,18 @@ impl App {
             let shown = crate::navigation::shown(w.dest_base(&self.base), &w.dest_dir());
             w.picker = Some(Picker::open(&shown, &rt, ctx));
         }
-        let Some(p) = &mut w.picker else { return };
+        let Some(address) = self.pick_folder(ctx, &mut w.picker) else { return };
+        match Folder::chosen(&address, w.original_base(&self.base), &source::parent(&w.path), &rt, ctx) {
+            Ok(folder) => (w.folder, w.error) = (folder, None),
+            Err((id, detail)) => w.error = Some(self.i18n.error(id, &detail)),
+        }
+    }
+
+    /// The folder chooser of a Save as… (`picker`), drawn while it is open; the address chosen.
+    /// Chosen or cancelled, it is closed.
+    pub(crate) fn pick_folder(&mut self, ctx: &egui::Context, picker: &mut Option<Picker>) -> Option<String> {
+        let p = picker.as_mut()?;
+        let rt = self.rt.handle().clone();
         let id = "save-as-pick";
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
         let places = self.pick_places();
@@ -100,17 +119,9 @@ impl App {
             ui.set_width(680.0);
             picked = pick_ui(ui, p, &places, &self.i18n, &rt, keys, &mut self.key_answer);
         });
-        let Some(choice) = picked else { return };
-        w.picker = None;
-        let Some(address) = choice else { return };
-        match other_folder(&address, w.original_base(&self.base), &source::parent(&w.path)) {
-            Ok(s) => {
-                log!("save as: folder {:?}", crate::address::without_password(&address));
-                w.folder = s.map(|s| Folder::new(s, &rt, ctx));
-                w.error = None;
-            }
-            Err((id, detail)) => w.error = Some(self.i18n.error(id, &detail)),
-        }
+        let choice = picked?;
+        *picker = None;
+        choice
     }
 }
 
@@ -124,8 +135,9 @@ fn other_folder(address: &str, base: &str, dir: &str) -> Result<Option<source::S
     Ok((s.base != base || s.dir != dir).then_some(s))
 }
 
-/// The folder the file goes into, and Browse… to choose another (the chooser opens after drawing).
-pub(super) fn folder_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, shown: &str) {
+/// The folder the file goes into, and Browse… (off while saving, `on`) to choose another: `true` when
+/// it is pressed (the chooser opens after drawing).
+pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &I18n, shown: &str, on: bool) -> bool {
     // A long address is cut, whole when pointed at.
     let address = |ui: &mut egui::Ui, room: f32| {
         ui.scope(|ui| {
@@ -133,7 +145,7 @@ pub(super) fn folder_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, shown: 
             ui.add(egui::Label::new(egui::RichText::new(shown).strong()).truncate()).on_hover_text(shown);
         });
     };
-    let mut under = false;
+    let (mut under, mut browse) = (false, false);
     ui.horizontal(|ui| {
         ui.label(i18n.t("convert-folder"));
         // What the row leaves after the button; with less than 80 points the address goes on the
@@ -143,13 +155,12 @@ pub(super) fn folder_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, shown: 
         if !under {
             address(ui, room);
         }
-        if ui.add_enabled(!w.saving, egui::Button::new(i18n.t("batch-browse"))).clicked() {
-            w.browse = true;
-        }
+        browse = ui.add_enabled(on, egui::Button::new(i18n.t("batch-browse"))).clicked();
     });
     if under {
         address(ui, ui.available_width());
     }
+    browse
 }
 
 #[cfg(test)]

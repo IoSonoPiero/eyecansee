@@ -102,25 +102,33 @@ pub(super) fn name_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, half: f32
     let final_name = final_name(w);
     let typed = crate::batch::typed_name(&w.name, w.options.format);
     let taken = final_name != typed && !w.name.trim().is_empty();
-    // Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap, inside the
-    // column: the row above can be wider in a narrow window, and the line went with it. With the
-    // name free its room stays, empty, as tall as the line would be were it taken: the images
-    // above changed size as it came and went (#445).
-    ui.scope(|ui| {
-        ui.set_max_width(half);
-        let line = |name: &str| crate::theme::alert(i18n.t_plain("convert-exists", &[("name", name)]));
-        if taken {
-            ui.add(egui::Label::new(line(&final_name)).wrap());
-        } else {
-            let other = crate::source::free_name_by(|n| n == typed, &typed);
-            let room = egui::WidgetText::from(line(&other)).into_galley(ui, Some(egui::TextWrapMode::Wrap), half, egui::TextStyle::Body).size();
-            ui.allocate_space(room);
-        }
-    });
+    _ = taken_line(ui, i18n, half, &typed, taken.then_some(final_name.as_str()));
     if let Some(e) = &w.error {
         crate::error_bar::inline(ui, e.as_str());
     }
     press
+}
+
+/// Under the field of the name, at most `width` wide: with the name `typed` taken, that the new file
+/// will be called `got`.
+/// Yellow, to be seen: grey it was hardly read (Piero, 28/11); long names wrap, inside the
+/// column: the row above can be wider in a narrow window, and the line went with it. With the
+/// name free its room stays, empty, as tall as the line would be were it taken: the images
+/// above changed size as it came and went (#445). Gives back where the line is, or its room.
+pub(crate) fn taken_line(ui: &mut egui::Ui, i18n: &I18n, width: f32, typed: &str, got: Option<&str>) -> egui::Rect {
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        let line = |name: &str| crate::theme::alert(i18n.t_plain("convert-exists", &[("name", name)]));
+        if let Some(got) = got {
+            ui.add(egui::Label::new(line(got)).wrap());
+        } else {
+            let other = crate::source::free_name_by(|n| n == typed, typed);
+            let room = egui::WidgetText::from(line(&other)).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body).size();
+            ui.allocate_space(room);
+        }
+    })
+    .response
+    .rect
 }
 
 #[cfg(test)]

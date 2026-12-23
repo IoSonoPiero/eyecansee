@@ -2235,7 +2235,6 @@ pages-off-temp = This is a temporary copy made by Windows: first copy the file t
 pages-off-here = Here a file cannot be replaced safely. Use Extract pages… and tick the pages to keep.
 ## Pages of a PDF: the page with all of them (src/pdf_pages.rs)
 menu-edit-pages = Edit pages…
-pdfpages-title = Pages of { $name }
 pdfpages-remove = Remove the ticked pages
 pdfpages-was = was page { $n }
 pdfpages-turned = turned { $degrees }° clockwise

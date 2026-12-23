@@ -11,17 +11,17 @@ use eframe::egui::{self, Color32};
 use crate::icons;
 
 /// Side of the icon of the arrow next to Save copy, with Save as… and Overwrite in its menu.
-pub(super) const ARROW_ICON: f32 = 16.0;
+pub(crate) const ARROW_ICON: f32 = 16.0;
 /// Least width of that arrow.
-pub(super) const ARROW_MIN: f32 = 24.0;
+pub(crate) const ARROW_MIN: f32 = 24.0;
 /// Room between the arrow, Save copy and Close: they stay together.
-pub(super) const SAVE_GAP: f32 = 1.0;
+pub(crate) const SAVE_GAP: f32 = 1.0;
 /// Width of a separator of the bar.
-pub(super) const SEPARATOR: f32 = 6.0;
+pub(crate) const SEPARATOR: f32 = 6.0;
 
 /// The widths the top bar is made of, in points.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct BarParts {
+pub(crate) struct BarParts {
     /// A square icon button: a tool, a turn, Undo, Close, Copy.
     button: f32,
     /// The arrow of Save copy's menu.
@@ -38,7 +38,7 @@ impl BarParts {
     /// From the style (button padding, item spacing, height of a control), the width of the main
     /// save button's label and whether the spinner of Copy is shown. A button is as wide as its
     /// icon or label with the padding on both sides, and at least its least width.
-    pub(super) fn new(padding: f32, spacing: f32, control: f32, label: f32, copying: bool) -> Self {
+    pub(crate) fn new(padding: f32, spacing: f32, control: f32, label: f32, copying: bool) -> Self {
         Self {
             button: icons::BUTTON.x.max(icons::ICON + 2.0 * padding),
             arrow: ARROW_MIN.max(ARROW_ICON + 2.0 * padding),
@@ -49,7 +49,7 @@ impl BarParts {
     }
 
     /// Measured in `ui`: its style, and `label` laid out in the font of the buttons.
-    pub(super) fn measure(ui: &egui::Ui, label: String, copying: bool) -> Self {
+    pub(crate) fn measure(ui: &egui::Ui, label: String, copying: bool) -> Self {
         let s = ui.spacing();
         let font = egui::TextStyle::Body.resolve(ui.style());
         let label = ui.painter().layout_no_wrap(label, font, Color32::WHITE).size().x;
@@ -59,20 +59,25 @@ impl BarParts {
 
 /// The width of the right part, drawn right to left: the arrow and Save copy, Close, the spinner
 /// while copying, Copy (`App::right_row`).
-pub(super) fn group_width(p: BarParts) -> f32 {
-    p.arrow + SAVE_GAP + p.save + SAVE_GAP + p.button + p.spacing + p.spinner + p.button
+pub(crate) fn group_width(p: BarParts) -> f32 {
+    save_width(p) + p.spacing + p.spinner + p.button
+}
+
+/// The width of its end alone: Close, Save copy and the arrow.
+pub(crate) fn save_width(p: BarParts) -> f32 {
+    p.arrow + SAVE_GAP + p.save + SAVE_GAP + p.button
 }
 
 /// Room kept between the left part and the right one.
 const GAP: f32 = 16.0;
 
 /// The bar in `ui`: `left` (Undo, Redo, the options of the tool) laid out left to right in what the
-/// right part leaves, wrapped onto more rows when it does not fit; `right` (`group_width` wide)
+/// right part leaves, wrapped onto more rows when it does not fit; `right` (`width` wide, as `group_width`)
 /// drawn right to left at the right end of the first row, whatever the rows of the left part. Both
 /// get `state`; what `right` gives is given back.
-pub(super) fn split<S, R>(ui: &mut egui::Ui, p: BarParts, state: &mut S, left: impl FnOnce(&mut egui::Ui, &mut S), right: impl FnOnce(&mut egui::Ui, &mut S) -> R) -> R {
+pub(crate) fn split<S, R>(ui: &mut egui::Ui, width: f32, state: &mut S, left: impl FnOnce(&mut egui::Ui, &mut S), right: impl FnOnce(&mut egui::Ui, &mut S) -> R) -> R {
     ui.horizontal_top(|ui| {
-        let room = (ui.available_width() - group_width(p) - GAP).max(0.0);
+        let room = (ui.available_width() - width - GAP).max(0.0);
         let wrapped = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
         ui.allocate_ui_with_layout(egui::vec2(room, icons::BUTTON.y), wrapped, |ui| left(ui, state));
         let rest = egui::vec2(ui.available_width(), icons::BUTTON.y);
@@ -142,7 +147,7 @@ mod tests {
                                         }
                                         rects.push(ui.min_rect());
                                     };
-                                    group = split(ui, p, &mut rects, |ui, rects| drawn(ui, rects), |ui, _| ui.allocate_exact_size(egui::vec2(group_width(p), icons::BUTTON.y), egui::Sense::hover()).0);
+                                    group = split(ui, group_width(p), &mut rects, |ui, rects| drawn(ui, rects), |ui, _| ui.allocate_exact_size(egui::vec2(group_width(p), icons::BUTTON.y), egui::Sense::hover()).0);
                                     left = rects;
                                     bar = ui.min_rect();
                                 });

@@ -98,7 +98,7 @@ fn ctrl_e_on_a_pdf() {
     assert!(rows.contains(&("Ctrl + E".into(), "edit pages".into())), "{rows:?}");
     open(&mut h);
     assert_eq!(state(&h), ("0-4".into(), vec![], 0));
-    assert!(h.visible("Pages of doc.pdf") && !h.app.keys_free());
+    assert!(h.visible("doc.pdf") && h.visible("Pages ticked: 0 of 5") && !h.app.keys_free());
     h.key(Key::Escape);
     h.frame(Vec::new());
     assert!(!h.app.pdf_pages_shown() && h.app.viewing.is_none() && h.app.selected == 1, "Esc: not back in the grid");
@@ -293,7 +293,7 @@ fn one_page_stays() {
     h.key(Key::Delete);
     h.frame(Vec::new());
     assert_eq!(state(&h).0, "0-2", "every page taken out");
-    assert!(h.visible("At least one page must stay in the file."), "{:?}", h.painted);
+    assert!(h.visible(" At least one page must stay in the file. "), "{:?}", h.painted);
     h.key(Key::Space);
     h.key(Key::Delete);
     h.frame(Vec::new());
@@ -382,7 +382,7 @@ fn clicked_and_dragged() {
     drag(&mut h, from, to, |h| h.key(Key::Escape));
     assert_eq!(state(&h).0, "1-4 0", "moved after Esc");
     drag(&mut h, from, egui::pos2(600.0, 5.0), |_| {});
-    assert_eq!(state(&h).0, "1-4 0", "moved when let go on the title");
+    assert_eq!(state(&h).0, "1-4 0", "moved when let go on the bar at the top");
 }
 
 /// A PDF that cannot be changed opens all the same: a line at the top says why, the keys, the drag
@@ -619,7 +619,7 @@ fn drawn(ctx: &egui::Context, size: egui::Vec2, events: Vec<Event>, page: &mut P
     let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)), time, events, ..Default::default() };
     let _engine = crate::pdf::pretend_engine();
     let mut asked = Vec::new();
-    let mut out = ctx.run_ui(raw, |ui| asked.extend(view::page(ui, page, i18n, offs).asked));
+    let mut out = ctx.run_ui(raw, |ui| asked.extend(view::page(ui, page, i18n, offs, None).asked));
     out.textures_delta.clear();
     let mut texts = Vec::new();
     out.shapes.iter().for_each(|c| texts_of(&c.shape, &mut texts));
@@ -691,22 +691,86 @@ fn restore_all() {
     }
 }
 
-/// In the narrowest window, 675x550, the row of the tools is whole, how many pages are ticked too,
-/// with 1,000 pages all ticked.
+/// As the picture editor (Piero, 23/12): Save and the ✕ at the right end of the first row, the
+/// tools on its left, on more rows when they do not fit; at the bottom the name, how many pages are
+/// ticked and what is said, whole, with Keys at the right end; a long name is the one cut. In a wide
+/// window all is on one row. With 1,000 pages all ticked, also narrower than the window can be.
 #[test]
-fn the_tools_fit_the_window() {
+fn the_bars_fit_the_window() {
+    let long = format!("{}.pdf", "a made-up name of a file ".repeat(12));
     for lang in ["en", "it"] {
         let i18n = I18n::new(lang);
-        let mut page = made(1000);
-        page.make(&super::Do::All(true));
-        let ctx = context();
-        let once = (0..3).map(|_| drawn(&ctx, egui::vec2(675.0, 550.0), Vec::new(), &mut page, &i18n, &Offs::default())).last().unwrap();
         let count = i18n.t_args("pages-chosen", &[("n", "1000"), ("total", "1000")]);
-        assert!(once.texts.contains(&(count.clone(), false)), "{lang}: {count:?} cut short or missing: {:?}", once.texts);
-        let right = once.nodes.iter().filter(|(_, n)| n.label() == Some(&count) || n.value() == Some(&count)).filter_map(|(_, n)| n.bounds()).map(|b| b.x1).fold(0.0, f64::max);
-        eprintln!("{lang}: the tools end at {right:.0} of 675");
-        assert!(right > 0.0 && right <= 675.0, "{lang}: {right}");
+        for (width, name) in [(640.0, "doc.pdf"), (640.0, &long), (675.0, &long), (1200.0, &long)] {
+            let mut page = made(1000);
+            page.path = name.into();
+            page.make(&super::Do::All(true));
+            page.note = Some("tiff-error-no-pages");
+            let note = format!(" {} ", i18n.t("tiff-error-no-pages"));
+            let ctx = context();
+            let once = (0..3).map(|_| drawn(&ctx, egui::vec2(width, 300.0), Vec::new(), &mut page, &i18n, &Offs::default())).last().unwrap();
+            let what = format!("{lang} {width} {:.10}", name);
+            for whole in [&count, &note] {
+                assert!(once.texts.contains(&(whole.clone(), false)), "{what}: {whole:?} cut short or missing: {:?}", once.texts);
+            }
+            assert_eq!(once.texts.iter().any(|(_, cut)| *cut), name != "doc.pdf", "{what}: {:?}", once.texts);
+            let rect = |starts: &str| {
+                let mut all = once.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with(starts)));
+                let b = all.next().unwrap_or_else(|| panic!("{what}: no {starts:?}")).1.bounds().unwrap();
+                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
+            };
+            let [arrow, save, close, keys, undo, extract, none] = ["edit-save-more", "menu-save", "rc-close", "keys-button", "edit-undo", "menu-pages-extract", "pages-none"].map(|id| rect(&i18n.t(id)));
+            assert!(close.right() <= save.left() && save.right() <= arrow.left() && arrow.right() > width - 20.0 && arrow.right() <= width, "{what}: {close:?} {save:?} {arrow:?}");
+            assert!((save.center().y - undo.center().y).abs() < 1.0 && (close.center().y - undo.center().y).abs() < 1.0, "{what}: not on the first row");
+            assert!(keys.right() > width - 20.0 && keys.right() <= width && keys.bottom() <= 300.0 && keys.top() > 250.0, "{what}: {keys:?}");
+            assert!([undo, extract, none].iter().all(|b| b.right() <= if b.center().y < undo.bottom() { close.left() } else { width }), "{what}: {extract:?} {none:?}");
+            assert!(none.bottom() < 80.0 && (width < 1200.0 || none.center().y < undo.bottom()), "{what}: {none:?}");
+        }
     }
+}
+
+/// The arrow of Save opens the menu with Save as…, which asks it; Esc there closes the menu only.
+/// The ✕ closes as Esc does; the buttons off say why, Save as… also while Save is off for a
+/// signature.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn save_and_its_menu() {
+    if own("save_and_its_menu") {
+        return;
+    }
+    let mut h = opened("pages-menu", &fake::with_mark(fake::file(3, None), "+signed"));
+    let save = |h: &Harness| h.painted.iter().find(|p| p.0 == "Save").expect("no Save").1;
+    h.key(Key::Space);
+    h.key_with(Key::R, CTRL);
+    h.frame(Vec::new());
+    let arrow = egui::pos2(save(&h).right() + 24.0, save(&h).center().y);
+    let menu = |h: &Harness| h.visible("Save as…");
+    assert!(!menu(&h), "{:?}", h.painted);
+    h.click(arrow);
+    h.frame(Vec::new());
+    assert!(menu(&h) && h.visible("Ctrl + Shift + S"), "{:?}", h.painted);
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    assert!(!menu(&h) && h.app.pdf_pages_shown() && !h.app.asking(), "Esc on the menu");
+    // Off for the signature: nothing asked.
+    let at = save(&h).center();
+    h.click(at);
+    assert!(!h.app.pdf_pages_busy());
+    h.click(arrow);
+    h.frame(Vec::new());
+    let item = h.painted.iter().find(|p| p.0 == "Save as…").expect("no menu").1.center();
+    h.click(item);
+    h.frame(Vec::new());
+    assert!(h.app.pdf_pages_busy() && h.app.asking() && h.visible("doc (edited).pdf"), "{:?}", h.painted);
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    // The ✕ of the page asks about the changes, as Esc.
+    let close = egui::pos2(save(&h).left() - 8.0 - 17.0, save(&h).center().y);
+    h.click(close);
+    h.frame(Vec::new());
+    assert!(h.visible("Changes not saved"), "{:?}", h.painted);
+    h.app.close_pdf_pages();
 }
 
 /// A screen reader has a name for every page (its number, where it was, how it is turned) and for
