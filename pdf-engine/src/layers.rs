@@ -254,7 +254,7 @@ fn replace(raw: &[u8], path: &[&[u8]], new: &[u8]) -> Option<Vec<u8>> {
 /// The last section of a file's cross-reference: where it starts, whether it is a stream, and
 /// what of its trailer the update carries on.
 #[derive(Debug, PartialEq)]
-struct Trailer {
+pub(crate) struct Trailer {
     prev: usize,
     stream: bool,
     size: u64,
@@ -267,7 +267,7 @@ fn position(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// The trailer of the file's last section; `None` for an encrypted file, or one this cannot read.
-fn trailer(data: &[u8]) -> Option<Trailer> {
+pub(crate) fn trailer(data: &[u8]) -> Option<Trailer> {
     let tail = data.len().saturating_sub(4096);
     let at = tail + data[tail..].windows(9).rposition(|w| w == b"startxref")?;
     let n = lex::skip_white(data, at + 9);
@@ -294,7 +294,7 @@ fn trailer(data: &[u8]) -> Option<Trailer> {
 }
 
 /// `data` with `objects` written again after it, in a section of the same kind as its last.
-fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>)>) -> Vec<u8> {
+pub(crate) fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>)>) -> Vec<u8> {
     objects.sort_by_key(|(r, _)| r.obj_number);
     let mut out = Vec::with_capacity(data.len() + 4096);
     out.extend_from_slice(data);

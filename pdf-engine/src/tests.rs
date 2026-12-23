@@ -384,10 +384,10 @@ fn a_panic_is_an_answer() {
 
 #[test]
 fn a_page_too_long_ends_the_engine() {
-    let busy = Mutex::new(Some(Instant::now()));
+    let busy = Mutex::new(Some((Instant::now(), Duration::from_millis(200))));
     let out = Mutex::new(Vec::new());
     let ended = std::sync::atomic::AtomicBool::new(false);
-    watchdog(&busy, &out, Duration::from_millis(200), || ended.store(true, std::sync::atomic::Ordering::SeqCst));
+    watchdog(&busy, &out, || ended.store(true, std::sync::atomic::Ordering::SeqCst));
     assert!(ended.load(std::sync::atomic::Ordering::SeqCst));
     assert_eq!(out.into_inner().unwrap(), b"error timeout 0 s\n");
 }
