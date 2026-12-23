@@ -38,7 +38,7 @@ With a size and a rotation, the name says only the size. An image left at its si
 ## Format
 
 - **Same as the original**: each image keeps its own format (a JPEG stays a JPEG, at the quality it had). Images in a format Save cannot write (HEIC, RAW…) are left out.
-- One of the formats of [Save as](save-as.md), HEIC included when FFmpeg can write it. Its options are under **JPEG options** (with the name of the format you chose): click the title to open them. **Metadata** is there too: all, all but the place, or none but the colour profile, as in [Save as](save-as.md).
+- One of the formats of [Save as](save-as.md), in the same order, HEIC included when FFmpeg can write it. Its options are under **JPEG options** (with the name of the format you chose): click the title to open them. **Metadata** is there too: all, all but the place, or none but the colour profile, as in [Save as](save-as.md).
 - **PDF** makes one PDF for each image, or a single one for all of them (see "A single PDF" below).
 - **Ultra HDR** phone photos stay HDR only in JPEG. When JPEG photos are among the files and you choose another format, the window warns you.
 

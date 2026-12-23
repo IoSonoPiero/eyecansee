@@ -16,12 +16,22 @@ pub(super) fn format_choice(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     let o = &mut w.options;
     let before = o.format;
     egui::ComboBox::from_label(i18n.t("convert-format")).selected_text(o.format.label()).show_list(ui, |ui| {
-        for f in Format::ALL {
-            format_entry(ui, &mut o.format, f, f, i18n);
-        }
+        format_entries(ui, Format::listed(), |ui, f| _ = format_entry(ui, &mut o.format, f, f, i18n));
     });
     if o.format != before {
         w.name = with_ext(&w.name, o.format);
+    }
+}
+
+/// The entries of a list of output formats (`Format::listed`): the most used, a line, the others.
+/// The line takes neither the keyboard nor a click.
+pub(crate) fn format_entries<T>(ui: &mut egui::Ui, (usual, others): (Vec<T>, Vec<T>), mut entry: impl FnMut(&mut egui::Ui, T)) {
+    for e in usual {
+        entry(ui, e);
+    }
+    ui.separator();
+    for e in others {
+        entry(ui, e);
     }
 }
 
@@ -285,5 +295,133 @@ pub(super) fn meta_options(ui: &mut egui::Ui, o: &mut Options, (original, covere
     }
     if original.hdr.is_some() && !keeps_hdr(o) {
         ui.label(crate::theme::alert(t("convert-ultra-hdr-lost")));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use eframe::egui;
+
+    use crate::audit_family_1::{Harness, folder, own_folder_with_ffmpeg};
+    use crate::encode::Format;
+    use crate::heic_write::State;
+
+    /// The control that has the keyboard: its text, seen whole on screen. With a list open only
+    /// the list's texts count (painted last, all with its clip), not those of the window behind it.
+    fn focused(h: &Harness) -> Option<String> {
+        let r = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id))?.rect;
+        let list = h.painted_clip.last().filter(|_| egui::Popup::is_any_open(&h.ctx));
+        let shown = h.painted.iter().zip(&h.painted_clip).rev().find(|((_, t), clip)| r.contains(t.center()) && clip.expand(0.5).contains_rect(*t) && list.is_none_or(|l| l == *clip));
+        shown.map(|((text, _), _)| text.clone())
+    }
+
+    /// `key`, then some frames: the focus moves, the list scrolls to it (animated).
+    fn press(h: &mut Harness, key: egui::Key) {
+        h.key(key);
+        for i in 0..40 {
+            h.frame(Vec::new());
+            if i > 1 && focused(h).is_some() {
+                break;
+            }
+        }
+    }
+
+    /// The list that shows `chosen` opened with the keyboard: Tab to it, then Space.
+    fn open(h: &mut Harness, chosen: &str) {
+        for _ in 0..60 {
+            press(h, egui::Key::Tab);
+            // The box, not its name nor a line of text that says the same.
+            if focused(h).as_deref() == Some(chosen) {
+                press(h, egui::Key::Space);
+                if egui::Popup::is_any_open(&h.ctx) {
+                    return;
+                }
+            }
+        }
+        panic!("no list that shows {chosen}: {:?}", h.painted);
+    }
+
+    /// The list open on `chosen`, its first entry, walked with ↓ to the end and back with ↑: it has
+    /// `names`, each seen when the keyboard is on it, and a line above `after`, on which the
+    /// keyboard never stops. Esc leaves the choice as it was. `heic`: whether HEIC can be chosen;
+    /// when it cannot the keyboard goes over it, and it stays in its place.
+    fn walk(h: &mut Harness, chosen: &str, names: &[&str], after: &str, heic: bool) {
+        open(h, chosen);
+        let at = |h: &Harness, name: &str| h.painted.iter().rev().find(|(t, _)| t.starts_with(name)).map(|(_, r)| r.center().y).unwrap_or_else(|| panic!("{name} not drawn"));
+        let (avif, heic_at, tiff) = (at(h, "AVIF"), at(h, "HEIC"), at(h, "TIFF"));
+        assert!(avif < heic_at && heic_at < tiff, "HEIC in its place: {avif} {heic_at} {tiff}");
+        let mut names: Vec<&str> = names.iter().copied().filter(|n| heic || !n.starts_with("HEIC")).collect();
+        let short = |t: String| if t.starts_with("HEIC") { "HEIC".to_string() } else { t };
+        for back in [false, true] {
+            let key = if back { egui::Key::ArrowUp } else { egui::Key::ArrowDown };
+            for (i, name) in names.iter().enumerate() {
+                if i > 0 {
+                    press(h, key);
+                }
+                assert_eq!(focused(h).map(short).as_deref(), Some(*name), "{key:?}, entry {i} of {names:?}");
+                if !back && *name == after {
+                    // The line, across the list, between this entry and the one above.
+                    let above = at(h, names[i - 1]);
+                    let line = h.shapes.iter().filter(|s| matches!(s, egui::Shape::LineSegment { points: [a, b], .. } if a.y == b.y && a.y > above && a.y < at(h, after) && b.x - a.x > 50.0)).count();
+                    assert_eq!(line, 1, "the line above {after}");
+                }
+            }
+            names.reverse();
+        }
+        // Home and End, not keys of egui's lists, leave the keyboard on an entry.
+        for key in [egui::Key::End, egui::Key::Home] {
+            press(h, key);
+            assert!(focused(h).is_some_and(|t| names.contains(&short(t).as_str())), "{key:?}");
+        }
+        press(h, egui::Key::Escape);
+        assert!(!egui::Popup::is_any_open(&h.ctx));
+    }
+
+    /// Save as, Convert and Export drawing in a small window, with HEIC offered (FFmpeg to download)
+    /// and off (the system's only, which cannot): the three lists have the same order, walked
+    /// with the arrows, and the formats chosen before stay.
+    #[test]
+    fn the_lists_with_the_keyboard() {
+        // An FFmpeg that writes nothing.
+        if own_folder_with_ffmpeg("convert::format_ui::tests::the_lists_with_the_keyboard", "exit 1") {
+            return;
+        }
+        let usual = ["JPEG", "PNG", "WebP", "AVIF", "HEIC", "TIFF", "PDF"];
+        let others = ["BMP", "Farbfeld", "GIF", "ICO", "OpenEXR", "PNM", "QOI", "Radiance HDR", "TGA"];
+        let all = [&usual[..], &others].concat();
+        let mut h = Harness::new(&folder("format-lists", &["a.png", "b.png", "flat.dxf"]));
+        h.keep_painted = true;
+        h.size = egui::vec2(675.0, 550.0);
+        let path = |h: &Harness, name: &str| h.app.files().iter().find(|f| f.path.ends_with(name)).unwrap().path.clone();
+        crate::heic_write::start_probe(|| {});
+        h.until(|_| crate::heic_write::state() != State::Checking, "FFmpeg tried");
+        for engine in [crate::settings::EngineChoice::SystemIfRecent, crate::settings::EngineChoice::System] {
+            crate::engine::set_choice(engine);
+            crate::heic_write::start_probe(|| {});
+            h.until(|_| crate::heic_write::state() != State::Checking, "FFmpeg tried");
+            let heic = crate::heic_write::state() == State::Download;
+            let a = path(&h, "a.png");
+            h.app.open_convert(Some(a));
+            h.app.convert.as_mut().unwrap().choose(Format::Jpeg);
+            h.until(|app| app.convert.as_ref().is_some_and(super::Window::result_ready), "the picture encoded");
+            walk(&mut h, "JPEG", &all, "BMP", heic);
+            assert_eq!(h.app.convert.take().unwrap().options.format, Format::Jpeg);
+
+            h.app.select_all();
+            let (a, dxf) = (path(&h, "a.png"), path(&h, "flat.dxf"));
+            h.app.open_batch(Some(a));
+            h.app.batch_form.as_mut().unwrap().format = None;
+            let same = h.app.i18n.t("batch-same-format");
+            walk(&mut h, &same, &[&[same.as_str()][..], &all].concat(), "BMP", heic);
+            assert_eq!(h.app.batch_form.as_ref().unwrap().format, None);
+            press(&mut h, egui::Key::Escape);
+
+            h.app.open_drawings(Some(dxf));
+            h.app.batch_form.as_mut().unwrap().format = Some(Format::Jpeg);
+            let drawing = [&usual[..6], &["BMP", "DWG", "DXF", "Farbfeld", "GIF", "ICO", "OpenEXR", "PNM", "QOI", "Radiance HDR", "SVG", "TGA"]].concat();
+            walk(&mut h, "JPEG", &drawing, "BMP", heic);
+            assert_eq!(h.app.batch_form.as_ref().unwrap().format, Some(Format::Jpeg));
+            press(&mut h, egui::Key::Escape);
+        }
     }
 }

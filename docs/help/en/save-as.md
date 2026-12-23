@@ -28,7 +28,7 @@ Tick **100%** to see the real pixels. Then drag either image to move both, so yo
 
 ## Saving
 
-1. Choose the **Format**. The page opens with the format of the last image saved from it while EyeCanSee is open; the first time, with JPEG. PDF is not remembered: after a PDF, the page opens with the format you used before it. A new image from the editor always opens with PNG. An image too large for that format (WebP holds at most 16383 pixels on a side, JPEG 65500, GIF and TGA 65535) opens with JPEG or PNG, as the first time. The options of the format start as described below.
+1. Choose the **Format**: the most used are at the top of the list, the others under the line, in alphabetical order. The page opens with the format of the last image saved from it while EyeCanSee is open; the first time, with JPEG. PDF is not remembered: after a PDF, the page opens with the format you used before it. A new image from the editor always opens with PNG. An image too large for that format (WebP holds at most 16383 pixels on a side, JPEG 65500, GIF and TGA 65535) opens with JPEG or PNG, as the first time. The options of the format start as described below.
 2. Change its options if you want (see below).
 3. Check the folder in **Folder**: at first it is the original's. To save somewhere else click **Browse…** and choose another folder, also on another device: a phone, a disk or a saved server, as in [Converting and resizing images](convert.md). **Enter** or **Use this folder** chooses it, **Esc** or **Cancel** keeps the folder you had.
 4. Check the name in **File name**, then click **Save**.
@@ -51,10 +51,10 @@ If you close EyeCanSee (the window's ✕) while the file is being written, it as
 | AVIF | Quality, Transparency quality (for images with transparency), Speed, 10 bits per colour, RGB inside the file |
 | HEIC | Quality, 10 bits per colour |
 | TIFF | Compression (None, LZW, Deflate fast, normal or maximum, PackBits), Horizontal predictor |
+| PDF | Page (A4, A3, Letter, As large as the image); Lossy (Quality, Colour detail) or Lossless |
 | GIF | Colour reduction quality (at most 256 colours) |
 | TGA | Compressed (RLE) |
-| PDF | Page (A4, A3, Letter, As large as the image); Lossy (Quality, Colour detail) or Lossless |
-| BMP, QOI, ICO, PNM, OpenEXR, Radiance HDR, Farbfeld | none |
+| BMP, Farbfeld, ICO, OpenEXR, PNM, QOI, Radiance HDR | none |
 
 - For a JPEG original, its own quality and colour detail are proposed, read from the file; otherwise quality 90 and colour detail Quarter (4:2:0).
 - A **PDF** has the image on a page turned like the image, centred within margins of 1 cm and never enlarged; the page **As large as the image** has no margins. See [Supported formats](formats.md) for how large the image is on the page.

@@ -63,6 +63,17 @@ impl Format {
         Format::Farbfeld,
         Format::Pdf,
     ];
+    /// The most used, first in every list of output formats, in this order (Piero, 23/12).
+    const USUAL: [Format; 7] = [Format::Jpeg, Format::Png, Format::Webp, Format::Avif, Format::Heic, Format::Tiff, Format::Pdf];
+
+    /// The order of every list of output formats (Save as, Convert, Export drawing): the most used,
+    /// then all the others by name, under a line (`convert::format_entries`).
+    pub fn listed() -> (Vec<Format>, Vec<Format>) {
+        let mut others: Vec<_> = Format::ALL.into_iter().filter(|f| !Format::USUAL.contains(f)).collect();
+        others.sort_by_key(|f| f.label().to_lowercase());
+        (Format::USUAL.to_vec(), others)
+    }
+
     /// The formats "Save" writes back over an original. The others only as "Save as…": an ICO
     /// holds several sizes, OpenEXR and HDR more than what is shown.
     const BACK: [Format; 8] = [Format::Jpeg, Format::Png, Format::Webp, Format::Avif, Format::Tiff, Format::Bmp, Format::Gif, Format::Qoi];
@@ -648,6 +659,23 @@ pub(crate) mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    /// The order of every list of output formats: the most used, then the others by name; each once.
+    /// A format added to the program and not to `ALL` (so to no list) is found here.
+    #[test]
+    fn the_order_of_the_lists() {
+        let (usual, others) = Format::listed();
+        let names = |l: &[Format]| l.iter().map(|f| f.label()).collect::<Vec<_>>();
+        assert_eq!(names(&usual), ["JPEG", "PNG", "WebP", "AVIF", "HEIC", "TIFF", "PDF"]);
+        assert_eq!(names(&others), ["BMP", "Farbfeld", "GIF", "ICO", "OpenEXR", "PNM", "QOI", "Radiance HDR", "TGA"]);
+        let mut listed: Vec<String> = usual.iter().chain(&others).map(|f| format!("{f:?}")).collect();
+        let (_, body) = include_str!("encode.rs").split_once("pub enum Format {").unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        let mut known: Vec<String> = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).map(|l| l.trim_end_matches(',').to_string()).collect();
+        listed.sort();
+        known.sort();
+        assert_eq!(listed, known);
+    }
 
     /// A PNG made animated (APNG): an acTL chunk after IHDR.
     pub(crate) fn apng(png: &[u8]) -> Vec<u8> {

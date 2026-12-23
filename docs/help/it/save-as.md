@@ -28,7 +28,7 @@ Spunta **100%** per vedere i pixel veri. Poi trascina una delle due immagini per
 
 ## Salvare
 
-1. Scegli il **Formato**. La pagina si apre sul formato dell'ultima immagine salvata da qui finché EyeCanSee resta aperto; la prima volta su JPEG. Il PDF non viene ricordato: dopo un PDF la pagina si apre sul formato che avevi usato prima. Un'immagine nuova dell'editor si apre sempre su PNG. Un'immagine troppo grande per quel formato (WebP tiene al massimo 16383 pixel per lato, JPEG 65500, GIF e TGA 65535) si apre su JPEG o PNG come la prima volta. Le opzioni del formato partono come descritto qui sotto.
+1. Scegli il **Formato**: i più usati sono in cima all'elenco, gli altri sotto la riga, in ordine alfabetico. La pagina si apre sul formato dell'ultima immagine salvata da qui finché EyeCanSee resta aperto; la prima volta su JPEG. Il PDF non viene ricordato: dopo un PDF la pagina si apre sul formato che avevi usato prima. Un'immagine nuova dell'editor si apre sempre su PNG. Un'immagine troppo grande per quel formato (WebP tiene al massimo 16383 pixel per lato, JPEG 65500, GIF e TGA 65535) si apre su JPEG o PNG come la prima volta. Le opzioni del formato partono come descritto qui sotto.
 2. Se vuoi, cambia le sue opzioni (vedi sotto).
 3. Controlla la cartella in **Cartella**: all'inizio è quella dell'originale. Per salvare altrove fai clic su **Sfoglia…** e scegli un'altra cartella, anche su un altro dispositivo: un telefono, un disco o un server salvato, come in [Convertire e ridimensionare le immagini](convert.md). **Invio** o **Usa questa cartella** la sceglie, **Esc** o **Annulla** tiene la cartella che avevi.
 4. Controlla il nome in **Nome del file** e fai clic su **Salva**.
@@ -51,10 +51,10 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima 
 | AVIF | Qualità, Qualità della trasparenza (per le immagini con trasparenza), Velocità, 10 bit per colore, RGB dentro il file |
 | HEIC | Qualità, 10 bit per colore |
 | TIFF | Compressione (Nessuna, LZW, Deflate veloce, normale o massima, PackBits), Predittore orizzontale |
+| PDF | Pagina (A4, A3, Letter, Grande come l'immagine); Con perdita (Qualità, Dettaglio del colore) o Senza perdita |
 | GIF | Qualità della riduzione dei colori (al massimo 256 colori) |
 | TGA | Compresso (RLE) |
-| PDF | Pagina (A4, A3, Letter, Grande come l'immagine); Con perdita (Qualità, Dettaglio del colore) o Senza perdita |
-| BMP, QOI, ICO, PNM, OpenEXR, Radiance HDR, Farbfeld | nessuna |
+| BMP, Farbfeld, ICO, OpenEXR, PNM, QOI, Radiance HDR | nessuna |
 
 - Per un originale JPEG vengono proposti la sua qualità e il suo dettaglio del colore, letti dal file; altrimenti qualità 90 e dettaglio Un quarto (4:2:0).
 - Un **PDF** ha l'immagine su una pagina girata come l'immagine, al centro, con margini di 1 cm e mai ingrandita; la pagina **Grande come l'immagine** non ha margini. Quanto è grande l'immagine sulla pagina è scritto in [Formati supportati](formats.md).

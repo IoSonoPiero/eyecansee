@@ -38,7 +38,7 @@ Con una misura e una rotazione, il nome dice solo la misura. Un'immagine lasciat
 ## Formato
 
 - **Uguale all'originale**: ogni immagine resta nel suo formato (un JPEG resta JPEG, con la qualità che aveva). Le immagini in un formato che Salva non sa scrivere (HEIC, RAW…) restano fuori.
-- Uno dei formati di [Salva come](save-as.md), anche HEIC quando FFmpeg sa scriverla. Le sue opzioni sono sotto **Opzioni JPEG** (con il nome del formato scelto): fai clic sul titolo per aprirle. Lì c'è anche **Metadati**: tutti, tutti tranne il luogo, o nessuno tranne il profilo colore, come in [Salva come](save-as.md).
+- Uno dei formati di [Salva come](save-as.md), nello stesso ordine, anche HEIC quando FFmpeg sa scriverla. Le sue opzioni sono sotto **Opzioni JPEG** (con il nome del formato scelto): fai clic sul titolo per aprirle. Lì c'è anche **Metadati**: tutti, tutti tranne il luogo, o nessuno tranne il profilo colore, come in [Salva come](save-as.md).
 - **PDF** crea un PDF per ogni immagine, o uno solo per tutte (vedi "Un solo PDF" più sotto).
 - Le foto **Ultra HDR** dei telefoni restano HDR solo in JPEG. Se tra i file ci sono dei JPEG e scegli un altro formato, la finestra ti avvisa.
 
