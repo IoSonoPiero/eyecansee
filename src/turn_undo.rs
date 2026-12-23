@@ -71,7 +71,7 @@ impl App {
         self.turn = Turn::default();
         self.save_ready = None;
         self.ffmpeg_not_for_save();
-        let after = (self.after_turn.take(), self.after_save.take());
+        let after = (self.after_turn.take(), self.after_save.take().map(|l| l.after));
         if let Some(after) = after.0.or(after.1) {
             self.run_after(ctx, after);
         }

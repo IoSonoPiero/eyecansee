@@ -1796,6 +1796,17 @@ rc-leave = The changes to **{ $name }** are not saved.
     { "**" }Save** writes them over the original.
     { "**" }Save as…** makes a new file.
     { "**" }Don't save** loses them.
+# As rc-leave, when the original goes to a trash: Save asks nothing more.
+rc-leave-trash = The changes to **{ $name }** are not saved.
+
+    { "**" }Save** writes them over the original, which goes to the trash.
+    { "**" }Save as…** makes a new file.
+    { "**" }Don't save** loses them.
+rc-leave-folder = The changes to **{ $name }** are not saved.
+
+    { "**" }Save** writes them over the original, which goes to this folder's Trash.
+    { "**" }Save as…** makes a new file.
+    { "**" }Don't save** loses them.
 menu-edit-image = Edit image…
 key-edit = Ctrl + E
 edit-tool-select = Select

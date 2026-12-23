@@ -22,7 +22,7 @@ They work on photos, and the three rotations on videos too (see below); on 3D mo
 
 A **TIFF with several pages** is turned one page at a time: the turn is of the page shown, and **Save** changes only that page; the other pages stay as they are in the file. Going to another page of the file with a turn not saved asks first too, in the same way. If another program has changed the pages of the file in the meantime, Save writes nothing and says so.
 
-If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
+If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. The window says where the original goes, usually to the trash, and **Save** saves at once, then does what you asked for. It asks once more only when the original would be deleted for good, when the photo loses a little quality, or when a PSD would be flattened. If saving fails, you stay on the photo with your changes. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
 
 ## In the grid
 

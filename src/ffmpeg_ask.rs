@@ -134,7 +134,7 @@ impl App {
     /// What was asked goes on, FFmpeg there.
     fn ffmpeg_then(&mut self, ctx: &egui::Context, then: Then) {
         match then {
-            Then::Save => self.ask_save(),
+            Then::Save => self.prepare_save(),
             Then::Turn(paths, op) => self.ask_batch_turn(ctx, paths, op),
             Then::Heic => self.choose_heic(),
         }

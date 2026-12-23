@@ -166,12 +166,17 @@ fn save_on_the_way_to_another_page() {
     let ctx = h.ctx.clone();
     h.app.go_to_page(&ctx, 0);
     assert!(h.app.after_turn.is_some() && shown(&h) == 2);
+    // To the trash of the test: Save there asks nothing more (SAL2), its question says it all.
+    h.app.settings.local_permanent = false;
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let says = plain(&h.app.i18n.t_args("save-one-page", &[("page", "3"), ("total", "4")]));
+    assert!(h.visible(&says), "{says}: {:?}", h.painted);
     click(&mut h, "rc-save");
-    h.until(|a| a.save_ready.is_some(), "Save ready");
-    click(&mut h, "save-yes");
-    assert!(shown(&h) == 0 && h.app.turn.is_none(), "on page {}, {:?}", shown(&h), h.app.turn);
-    assert_eq!(drawn(&mut h), Some([16, 8]), "page 1, not turned, while the other is written");
-    h.until(|a| a.saving.is_empty() && a.frames.read.len() == 1 && a.held.is_none(), "saved, and read again");
+    h.until(|a| a.page_on_screen(&a.files()[0].path) == 0, "page 1, the other saved");
+    assert!(h.app.turn.is_none() && h.app.saving.is_empty(), "{:?}", h.app.turn);
+    h.until(|a| a.frames.read.len() == 1 && a.held.is_none(), "read again");
     h.frame(Vec::new());
     assert_eq!((shown(&h), drawn(&mut h)), (0, Some([16, 8])));
     assert_turned(&before, &std::fs::read(&file).unwrap(), cw(), Some(2));
@@ -321,9 +326,6 @@ fn saved_with_the_keys() {
     h.key(Key::PageUp);
     assert!(h.app.after_turn.is_some() && shown(&h) == 2, "Page Up did not ask");
     h.frame(Vec::new());
-    h.frame(Vec::new());
-    h.key(Key::Enter);
-    h.until(|a| a.save_ready.is_some(), "Save ready");
     h.frame(Vec::new());
     h.key(Key::Enter);
     h.until(|a| std::fs::read(&file).is_ok_and(|now| now != once) && read_again(a), "saved, and read again");

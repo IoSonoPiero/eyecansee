@@ -481,7 +481,7 @@ impl App {
     pub(crate) fn save_big_window(&mut self, ctx: &egui::Context) {
         let Some((path, turn, need)) = self.save_big.clone() else { return };
         if !self.viewed(&path) || turn != self.turn {
-            self.save_big = None;
+            (self.save_big, self.after_save) = (None, None);
             return;
         }
         match self.big_picture_ask(ctx, need) {
