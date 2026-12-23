@@ -33,6 +33,9 @@ mod events;
 mod left;
 mod paced;
 #[cfg(test)]
+mod paced_tests;
+mod part;
+#[cfg(test)]
 mod probe;
 mod refused;
 mod remove;
@@ -95,6 +98,8 @@ pub struct Phone {
     /// When its copies left after Cancel are looked at next (`left`): at its first listing, and
     /// again while one is kept; `None`, not in this session.
     tidy_at: Mutex<Option<std::time::Instant>>,
+    /// How the files written to it go, in windows or in one piece (`paced`).
+    ways: paced::Ways,
 }
 
 /// A read from this far into a file that takes longer than `RANGE_SLOW` means no partial reads.
@@ -220,6 +225,7 @@ impl Phone {
             trash_turn: tokio::sync::Mutex::const_new(()),
             ranges_slow: Default::default(),
             tidy_at: Mutex::new(Some(std::time::Instant::now())),
+            ways: Default::default(),
         }
     }
 
@@ -329,12 +335,15 @@ impl Phone {
         let what = objects.as_ref().map_or_else(|e| format!("ERROR {e}"), |o| format!("{} items", o.len()));
         log!("phone {}: list {dir}: {what} in {took:.2} s (folder found in {located:.2} s, answer in {:.2} s)", self.serial, took - located);
         let objects = objects.map_err(error)?;
-        let mut found = Vec::new();
+        let (mut found, mut parts) = (Vec::new(), Vec::new());
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
             // Hidden items too: `locate` finds them here (the files of an interrupted "Save").
             found.push((path.clone(), o.handle));
             let modified = o.modified.map(phone_modified).unwrap_or_default();
+            if !o.is_folder() && part::is_part(&o.filename) {
+                parts.push(source::File { path: path.clone(), size: o.size, modified: modified.clone() });
+            }
             listing.add(path, &o.filename, o.is_folder(), o.size, modified, true);
         }
         let stale = aside::left_behind(dir, found.iter().map(|(p, _)| source::name(p.trim_end_matches('/'))));
@@ -344,6 +353,7 @@ impl Phone {
             let r = self.delete(&tmp).await;
             log!("phone {}: {tmp:?} left by a copy broken off, deleted: {r:?}", self.serial);
         }
+        self.tidy_parts(parts).await;
         if self.put_right(dir, &set_aside).await {
             return Box::pin(self.list(dir)).await;
         }
@@ -733,15 +743,9 @@ impl Phone {
         let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
         let mut info = NewObjectInfo::file(source::name(path), size);
         info.modified = modified.and_then(wire_date);
-        // The date first, in windows when that keeps it; the phone's turn held only while a
-        // transfer is in flight (`paced`).
-        match self.send_paced(&storage, parent, info, path, data, paced::PACING).await {
-            Ok(h) => {
-                self.handles.lock().unwrap().insert(path.to_string(), h);
-                Ok(())
-            }
-            Err((cause, partial)) => Err(self.not_uploaded(&storage, path, cause, partial).await),
-        }
+        // The date first, in windows when that keeps it, then under a hidden name until whole;
+        // the phone's turn held only while a transfer is in flight (`paced`).
+        self.send_whole((&storage, parent), info, path, data).await
     }
 
     /// Does the folder exist? (for cache maintenance).

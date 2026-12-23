@@ -57,7 +57,7 @@ static LEFT_ASIDE: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeM
 /// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
 /// since, is remembered from `now`. Its date is never compared with this computer's clock: it is
 /// the server's, which may be off, and LIST gives it in the server's time zone, to the minute.
-fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: &str, file: &File, now: Instant) -> bool {
+pub(crate) fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: &str, file: &File, now: Instant) -> bool {
     let quiet = match seen.get(key) {
         Some((size, modified, since)) if *size == file.size && *modified == file.modified => now.saturating_duration_since(*since) >= QUIET,
         _ => {

@@ -163,7 +163,11 @@ where
     let (storage, parent) = phone.locate(&source::parent(path)).await?;
     let mut info = NewObjectInfo::file(source::name(path), size);
     info.modified = wire_date(std::time::UNIX_EPOCH + Duration::from_secs(SENT));
-    match phone.send_paced(&storage, parent, info, path, data, mtp_rs::mtp::UploadPacing::MaxWindowTime(super::paced::WINDOW)).await {
+    let sent = match phone.start_paced(&storage, parent, info, path, mtp_rs::mtp::UploadPacing::MaxWindowTime(super::paced::WINDOW)).await {
+        Ok(upload) => phone.feed(upload, path, data).await,
+        Err(e) => Err(e),
+    };
+    match sent {
         Ok(h) => {
             phone.handles.lock().unwrap().insert(path.to_string(), h);
             Ok(())
