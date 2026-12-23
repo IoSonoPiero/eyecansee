@@ -11,10 +11,10 @@ use crate::pdf_password::locked;
 
 /// A PDF being read for the page.
 pub(super) struct Opening {
-    path: String,
+    pub(super) path: String,
     /// The page shown in the viewer (from 0): chosen when the page opens.
-    shown: Option<usize>,
-    come: Receiver<Result<Page, String>>,
+    pub(super) shown: Option<usize>,
+    pub(super) come: Receiver<Result<Page, String>>,
 }
 
 impl App {
@@ -104,12 +104,14 @@ impl App {
         match read {
             Ok(mut page) => {
                 log!("pdf pages: {} pages, {:?}", page.doc.pages, page.can);
+                // Once, not at every frame: it may write in the log.
+                page.can = page.can.map_err(|e| self.i18n.load_error(&e));
                 page.start_at(opening.shown);
                 self.pdf_pages.page = Some(page);
             }
             Err(e) => {
                 log!("pdf pages: {:?}: ERROR {e}", opening.path);
-                self.error = Some(if locked(&e) { self.i18n.t("pdfpages-password") } else { self.i18n.told(&e) });
+                self.error = Some(if locked(&e) { self.i18n.t("pdfpages-password") } else { self.i18n.load_error(&e) });
             }
         }
     }

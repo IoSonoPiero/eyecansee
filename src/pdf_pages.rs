@@ -48,6 +48,7 @@ pub(crate) struct Page {
     #[allow(dead_code, reason = "read by Save (`Page::still`)")]
     seen: Seen,
     /// What can be done with it, as the engine says; `None` inside: an engine before 1.5, to update.
+    /// `Err`: as the engine sent it from `read`, in words once the page is open (`pdf_pages_come`).
     can: Result<Option<Writable>, String>,
     order: Order,
     /// The pages chosen, by their place in `order`.
@@ -99,7 +100,7 @@ impl Page {
     /// owner's ban on changing it is respected (`App::pdf_change_rule`).
     fn barred(&self, i18n: &I18n, rule: bool) -> Option<String> {
         let id = match &self.can {
-            Err(e) => return Some(i18n.told(e)),
+            Err(said) => return Some(said.clone()),
             Ok(None) => "pdfpages-old-engine",
             Ok(Some(can)) if !can.pdfium => "pdfpages-backup-engine",
             Ok(Some(can)) if !can.change && rule => "pdfpages-denied",
