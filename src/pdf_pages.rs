@@ -210,6 +210,11 @@ impl App {
         self.pdf_pages.page.as_ref().is_some_and(|p| p.barred(&self.i18n, self.pdf_change_rule()).is_some())
     }
 
+    /// What the keys of Save as… go to, while it asks the folder and the name.
+    pub(crate) fn pdf_pages_front(&self) -> Option<crate::confirm::Front> {
+        self.pdf_pages.save.front()
+    }
+
     pub(crate) fn pdf_pages_page(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.pdf_pages_come();

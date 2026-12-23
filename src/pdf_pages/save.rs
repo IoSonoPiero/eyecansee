@@ -1,11 +1,13 @@
 //! Save, Save as and Extract of `pdf_pages`. The PDF engine makes the new file first, in the memory,
-//! from the plan of the page (`make`): nothing is written while it does, and it can be given up.
+//! from the plan of the page (`make`): nothing is written while it does, and it can be given up. Save
+//! as asks the folder and the name of the new file before it (`name`).
 //! Then what is to be asked is asked (`ask`), and the file is written as Save does: over the
 //! original only once it is whole under another name, read again, and the original still the file it
-//! was made from (`kept::replace_pdf`); beside it under a free name for the others
-//! (`save_stop::write_free`).
+//! was made from (`kept::replace_pdf`); under a free name beside it, or in
+//! the folder chosen, for the others (`save_stop::write_free`).
 
 mod ask;
+mod name;
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
@@ -60,8 +62,8 @@ pub(super) struct State {
     pub(super) said: Option<(String, f64)>,
 }
 
-/// The place of the file of the page, taken when the page opens: a phone unplugged meanwhile takes
-/// the window elsewhere, and a save must not follow it there.
+/// The place of a file. That of the page is taken when the page opens: a phone unplugged meanwhile
+/// takes the window elsewhere, and a save must not follow it there.
 #[derive(Clone)]
 struct Place {
     path: String,
@@ -78,6 +80,8 @@ pub(super) enum Step {
     Start(What, Option<After>),
     /// The question of leaving with changes not saved.
     Leaving(After),
+    /// The folder and the name of Save as.
+    Naming(Box<name::Naming>),
     Making(Making),
     /// The new file made, and the question before writing it.
     Asking(Box<Job>, Made),
@@ -109,8 +113,8 @@ pub(super) struct Job {
     doc: Arc<Doc>,
     seen: Seen,
     plan: String,
-    /// The path to write.
-    pub(super) to: String,
+    /// The file to write.
+    to: Place,
     /// How many pages of the file the new one leaves out, and how many it has.
     pub(super) out: usize,
     pub(super) left: usize,
@@ -215,7 +219,7 @@ impl App {
 
     /// A window of this asks, or can be given up (`confirm::answering`).
     pub(crate) fn pdf_pages_asking(&self) -> bool {
-        matches!(self.pdf_pages.save.step, Step::Leaving(_) | Step::Making(_) | Step::Asking(..))
+        matches!(self.pdf_pages.save.step, Step::Leaving(_) | Step::Naming(_) | Step::Making(_) | Step::Asking(..))
     }
 
     /// The close of EyeCanSee waits for an answer or for a save (`quit_held_back`).
@@ -227,6 +231,7 @@ impl App {
                 Step::Idle => false,
                 Step::Leaving(after) => matches!(after, After::Quit),
                 Step::Start(_, then) => quits(then),
+                Step::Naming(n) => quits(&n.then),
                 Step::Making(m) => quits(&m.job.then),
                 Step::Asking(job, _) | Step::Writing(job, _) => quits(&job.then),
             }
@@ -246,7 +251,7 @@ impl App {
             if job.then.is_some() && !step_back {
                 return false;
             }
-            log!("pdf pages: close while {:?} is written: after it", job.to);
+            log!("pdf pages: close while {:?} is written: after it", job.to.path);
             job.then = Some(after);
         } else if self.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()) {
             log!("pdf pages: close with changes not saved: asking first");
@@ -273,8 +278,9 @@ impl App {
         }
         match std::mem::take(&mut self.pdf_pages.save.step) {
             Step::Idle => {}
-            Step::Start(what, then) => self.pdf_pages_make(ctx, what, then),
+            Step::Start(what, then) => self.pdf_pages_start(ctx, what, then),
             Step::Leaving(after) => self.pdf_pages_leave_window(ctx, after),
+            Step::Naming(naming) => self.pdf_pages_name_window(ctx, naming),
             Step::Making(making) => self.pdf_pages_making(ctx, making),
             Step::Asking(job, made) => self.pdf_pages_save_window(ctx, job, made),
             writing => self.pdf_pages.save.step = writing,
@@ -306,17 +312,25 @@ impl App {
         }
     }
 
-    /// The new file asked to the engine.
-    pub(super) fn pdf_pages_make(&mut self, ctx: &egui::Context, what: What, then: Option<After>) {
+    /// What was asked begins: Save as with its window, the others with the engine.
+    pub(super) fn pdf_pages_start(&mut self, ctx: &egui::Context, what: What, then: Option<After>) {
+        let (Some(page), Some(place)) = (&self.pdf_pages.page, &self.pdf_pages.save.place) else { return };
+        let mut to = place.clone();
+        match what {
+            What::SaveAs => return self.pdf_pages_ask_name(then),
+            What::Extract => to.path = format!("{}{}", source::parent(&place.path), self.pdf_pages_new_name(page, what, &page.choice.pages(true))),
+            What::Save => {}
+        }
+        self.pdf_pages_make(ctx, what, to, then);
+    }
+
+    /// The new file asked to the engine, to be written in `to`.
+    fn pdf_pages_make(&mut self, ctx: &egui::Context, what: What, to: Place, then: Option<After>) {
         let (Some(page), Some(place)) = (&self.pdf_pages.page, self.pdf_pages.save.place.clone()) else { return };
         let chosen = page.choice.pages(true);
         let (plan, left) = match what {
             What::Extract => (page.order.plan_of(&chosen), chosen.len()),
             _ => (page.order.plan(), page.order.sheets().len()),
-        };
-        let to = match what {
-            What::Save => place.path.clone(),
-            _ => format!("{}{}", source::parent(&place.path), self.pdf_pages_new_name(page, what, &chosen)),
         };
         let job = Box::new(Job { what, doc: page.doc.clone(), seen: page.seen, plan, to, out: (page.doc.pages as usize).saturating_sub(left), left, then, place });
         log!("pdf pages: {what:?} of {:?}: {left} pages, {} left out, plan of {} bytes", job.path(), job.out, job.plan.len());
@@ -329,7 +343,7 @@ impl App {
         self.pdf_pages.save.step = Step::Making(Making { job, come, since: ctx.input(|i| i.time) });
     }
 
-    /// The name of a new file beside the original: "scan (pages 2-4).pdf", by the numbers its pages
+    /// The name proposed for a new file, that of the original: "scan (pages 2-4).pdf", by the numbers its pages
     /// have in the original, or "scan (edited).pdf".
     fn pdf_pages_new_name(&self, page: &Page, what: What, chosen: &[usize]) -> String {
         let mut from: Vec<usize> = chosen.iter().filter_map(|&n| page.order.sheets().get(n)).map(|s| s.from as usize).collect();
@@ -355,7 +369,7 @@ impl App {
             Ok(made) if job.what == What::Save || made.stuck => self.pdf_pages.save.step = Step::Asking(job, made),
             Ok(made) => self.pdf_pages_write(ctx, job, made),
             Err(e) => {
-                log!("pdf pages: {:?} not made: ERROR {e}", job.to);
+                log!("pdf pages: {:?} not made: ERROR {e}", job.to.path);
                 match e.split_once('\u{1}') {
                     Some((CHANGED, name)) => {
                         self.error = Some(self.i18n.save_failed(&(CHANGED, name.to_string())));
@@ -384,7 +398,7 @@ impl App {
     /// `Msg::NotReplaced`), or of a Save as (`Msg::Saved`).
     pub(super) fn pdf_pages_write(&mut self, ctx: &egui::Context, job: Box<Job>, made: Made) {
         let (tx, ctx, undo, work) = (self.tx.clone(), ctx.clone(), Arc::new(OnceLock::new()), job.clone());
-        let Place { path, base, store } = job.place.clone();
+        let Place { path, base, store } = job.to.clone();
         if job.what == What::Save {
             let (how, slot) = (job.how(&self.settings), undo.clone());
             log!("pdf pages: save {path:?}, {how:?}");
@@ -397,12 +411,12 @@ impl App {
                 ctx.request_repaint();
             });
         } else {
-            let (stop, to) = (Stop::default(), job.to.clone());
-            log!("pdf pages: {:?} into {to:?}", job.what);
-            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: to.clone(), phone: matches!(store, Store::Mtp(_)), stop: stop.clone() });
+            let stop = Stop::default();
+            log!("pdf pages: {:?} into {path:?}", job.what);
+            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: path.clone(), phone: matches!(store, Store::Mtp(_)), stop: stop.clone() });
             self.rt.spawn(async move {
-                let r = crate::save_stop::write_free(&store, &to, made.bytes.into(), &stop).await;
-                let _ = tx.send(crate::loader::Msg::Saved(to, r));
+                let r = crate::save_stop::write_free(&store, &path, made.bytes.into(), &stop).await;
+                let _ = tx.send(crate::loader::Msg::Saved(path, r));
                 ctx.request_repaint();
             });
         }
@@ -420,7 +434,7 @@ impl App {
             self.files_undo.last = undo.get().cloned().unwrap_or(Last::Nothing);
             self.pdf_pages.save.after = job.then;
             let undo = matches!(self.files_undo.last, Last::Local(_));
-            self.pdf_pages_done(ctx, if undo { "pdfpages-saved-undo" } else { "pdfpages-saved" }, path);
+            self.pdf_pages_done(ctx, if undo { "pdfpages-saved-undo" } else { "pdfpages-saved" }, source::name(path));
         }
         let shown = self.pdf_pages.page.as_ref().is_some_and(|p| p.path == path);
         if (ours || shown) && (r.is_ok() || matches!(r, Err((CHANGED, _)))) {
@@ -431,7 +445,7 @@ impl App {
     /// The end of a new file, `asked` for: `true` when it was one of these. After Save as the page
     /// closes, and the new file is selected, or shown by the viewer; after Extract it stays.
     pub(crate) fn on_pdf_saved(&mut self, ctx: &egui::Context, asked: &str, r: &Result<String, Error>) -> bool {
-        if !matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what != What::Save && job.to == asked) {
+        if !matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what != What::Save && job.to.path == asked) {
             return false;
         }
         let Step::Writing(job, _) = std::mem::take(&mut self.pdf_pages.save.step) else { return false };
@@ -439,8 +453,11 @@ impl App {
         match r {
             Ok(path) => {
                 log!("pdf pages: saved {path:?}");
-                self.pdf_pages_done(ctx, "pages-extracted", path);
-                let here = job.place.base == self.base && source::parent(path) == self.dir;
+                // In another folder than the original's: where, too.
+                let beside = job.to.base == job.place.base && source::parent(path) == source::parent(job.path());
+                let shown = if beside { source::name(path).to_string() } else { crate::address::without_password(&crate::navigation::shown(&job.to.base, path)) };
+                self.pdf_pages_done(ctx, "pages-extracted", &shown);
+                let here = job.to.base == self.base && source::parent(path) == self.dir;
                 if job.what == What::SaveAs {
                     self.close_pdf_pages();
                     self.pdf_pages.save.after = job.then.filter(|a| !matches!(a, After::Close));
@@ -455,7 +472,7 @@ impl App {
                         then => self.pdf_pages.save.after = then,
                     }
                 }
-                if job.place.base == self.base {
+                if job.to.base == self.base {
                     self.relist(source::parent(path));
                 }
             }
@@ -468,9 +485,9 @@ impl App {
         true
     }
 
-    /// `path` written: said in the status bar, and at the bottom of the page while it stays open.
-    fn pdf_pages_done(&mut self, ctx: &egui::Context, id: &str, path: &str) {
-        let (text, until) = (self.i18n.t_plain(id, &[("name", source::name(path))]), ctx.input(|i| i.time) + SAID);
+    /// `name` written: said in the status bar, and at the bottom of the page while it stays open.
+    fn pdf_pages_done(&mut self, ctx: &egui::Context, id: &str, name: &str) {
+        let (text, until) = (self.i18n.t_plain(id, &[("name", name)]), ctx.input(|i| i.time) + SAID);
         self.status.status_note = Some(text.clone());
         self.status.note_until = Some(until);
         self.pdf_pages.save.said = Some((text, until));

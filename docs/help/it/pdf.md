@@ -66,7 +66,7 @@ Un clic su una pagina la spunta, un altro clic toglie la spunta; **Maiusc** + cl
 
 Per spostare le pagine trascinane una: la linea mostra dove va. Se è spuntata, vanno con lei anche le altre spuntate. Sotto una pagina che ha cambiato posto è scritto quale era nel file.
 
-**Salva** scrive le modifiche sopra il PDF, **Salva come…** le mette in un altro file accanto, col nome e "(modificato)", ed **Estrai pagine…** copia le pagine spuntate in un file nuovo, così come le vedi, col nome dato dai loro numeri nel PDF ("scan (pagine 2-4).pdf"). Un file nuovo non prende mai il posto di uno già presente. **Esc** o **Chiudi** torna indietro; con modifiche non salvate prima chiede, e lo stesso fa la ✕ della finestra.
+**Salva** scrive le modifiche sopra il PDF. **Salva come…** le mette in un altro file, di cui scegli il nome e la cartella, anche su un altro disco, un telefono o un server: propone il nome del PDF con "(modificato)", nella sua stessa cartella. **Estrai pagine…** copia le pagine spuntate in un file nuovo accanto al PDF, così come le vedi, col nome dato dai loro numeri nel PDF ("scan (pagine 2-4).pdf"). Un file nuovo non prende mai il posto di uno già presente: se il nome è già preso, viene aggiunto " (2)". **Esc** o **Chiudi** torna indietro; con modifiche non salvate prima chiede, e lo stesso fa la ✕ della finestra.
 
 Cosa succede quando salvi:
 

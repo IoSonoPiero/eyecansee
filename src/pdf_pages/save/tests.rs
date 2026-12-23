@@ -63,6 +63,26 @@ fn ask(h: &mut Harness, what: Ask) {
     (0..3).for_each(|_| h.frame(Vec::new()));
 }
 
+/// Save as asked, until its window has the keyboard in the name.
+fn save_as(h: &mut Harness) {
+    h.app.pdf_pages_ask(Ask::SaveAs);
+    naming(h);
+}
+
+fn naming(h: &mut Harness) {
+    h.until(|a| matches!(step(a), Step::Naming(_)), "the window of the name");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.ctx.text_edit_focused(), "the name without the keyboard");
+}
+
+/// The name typed over the one selected.
+fn type_name(h: &mut Harness, name: &str) {
+    h.key_with(Key::A, Modifiers::COMMAND);
+    h.key(Key::Backspace);
+    h.frame(vec![eframe::egui::Event::Text(name.into())]);
+    h.frame(Vec::new());
+}
+
 fn ended(h: &mut Harness) {
     h.until(|a| matches!(step(a), Step::Idle) && a.saving.is_empty() && a.ending.quit_jobs.saves.is_empty(), "the save ended");
 }
@@ -205,7 +225,12 @@ fn a_save_that_fails_keeps_the_page() {
         let (mut h, file) = opened(&format!("pages-fail-{}", &mark[1..]), &before);
         without_2(&mut h);
         for what in [Ask::Save, Ask::SaveAs] {
-            h.app.pdf_pages_ask(what);
+            if matches!(what, Ask::SaveAs) {
+                save_as(&mut h);
+                h.key(Key::Enter);
+            } else {
+                h.app.pdf_pages_ask(what);
+            }
             h.until(|a| a.error.is_some(), "said");
             ended(&mut h);
             let said = h.app.error.take().unwrap();
@@ -248,13 +273,180 @@ fn a_signed_pdf_only_into_a_new_file() {
     assert!(off.contains("digital signature"), "{off}");
     h.app.pdf_pages_ask(Ask::Save);
     assert!(matches!(step(&h.app), Step::Idle));
-    h.app.pdf_pages_ask(Ask::SaveAs);
+    save_as(&mut h);
+    h.key(Key::Enter);
     h.until(|a| !a.pdf_pages_shown(), "the page closed");
     ended(&mut h);
     assert_eq!(std::fs::read(&file).unwrap(), before);
     assert_eq!(std::fs::read(dir.join("doc (edited).pdf")).unwrap(), b"of the user");
     assert_eq!(plan(&dir.join("doc (edited) (2).pdf")).as_deref(), Some("0 2"));
     h.until(|a| a.files().get(a.selected).is_some_and(|f| f.path.ends_with("doc (edited) (2).pdf")), "the new file selected");
+}
+
+/// Save as asks the name, "(edited)" proposed with only it selected: Esc leaves the page with its
+/// changes; a name already taken, the original's too, is not written over, and the window says under
+/// which one it goes; a name that is not one cannot be saved. The page then closes, the new file
+/// selected.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn save_as_asks_the_name() {
+    if own("save_as_asks_the_name") {
+        return;
+    }
+    let before = fake::file(4, None);
+    let (mut h, file) = opened("pages-name", &before);
+    let dir = file.parent().unwrap().to_path_buf();
+    without_2(&mut h);
+    save_as(&mut h);
+    assert!(h.visible("Save as") && h.visible("doc (edited).pdf") && !drawn(&h).contains("already exists"), "{}", drawn(&h));
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(matches!(step(&h.app), Step::Idle) && h.app.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()));
+    save_as(&mut h);
+    // Over the selected name, the extension left.
+    h.frame(vec![eframe::egui::Event::Text("doc".into())]);
+    h.frame(Vec::new());
+    assert!(h.visible("doc.pdf") && drawn(&h).contains("saved as doc (2).pdf"), "{}", drawn(&h));
+    for bad in ["", "in/side"] {
+        type_name(&mut h, bad);
+        assert_eq!(drawn(&h).contains("Not a valid name"), !bad.is_empty(), "{bad:?}");
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(matches!(step(&h.app), Step::Naming(_)) && h.ctx.text_edit_focused(), "{bad:?}: taken");
+    }
+    // With the keyboard on nothing Esc and Enter are the window's too.
+    h.blur();
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(matches!(step(&h.app), Step::Idle) && h.app.pdf_pages_shown());
+    assert_eq!(names(&dir), ["a.png", "doc.pdf"]);
+    save_as(&mut h);
+    type_name(&mut h, "doc.PDF");
+    h.key(Key::Enter);
+    h.until(|a| !a.pdf_pages_shown(), "the page closed");
+    ended(&mut h);
+    assert_eq!((std::fs::read(&file).unwrap(), names(&dir)), (before, vec!["a.png".to_string(), "doc (2).pdf".into(), "doc.pdf".into()]));
+    assert_eq!(plan(&dir.join("doc (2).pdf")).as_deref(), Some("0 2-3"));
+    assert_eq!(h.app.status.status_note.as_deref(), Some("Pages saved in doc (2).pdf"));
+    h.until(|a| a.files().get(a.selected).is_some_and(|f| f.path.ends_with("doc (2).pdf")), "the new file selected");
+}
+
+/// Browse… chooses another folder: the file goes there, under a name free there, and the bar says
+/// where. Esc on the chooser goes back to the name.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn save_as_into_another_folder() {
+    if own("save_as_into_another_folder") {
+        return;
+    }
+    let before = fake::file(3, None);
+    let (mut h, file) = opened("pages-folder", &before);
+    let other = folder("pages-folder-other", &[]);
+    std::fs::write(other.join("doc (edited).pdf"), b"of the user").unwrap();
+    without_2(&mut h);
+    save_as(&mut h);
+    let browse = h.painted.iter().find(|p| p.0 == "Browse…").expect("no Browse…").1.center();
+    let picking = |a: &App| matches!(step(a), Step::Naming(n) if n.picker.as_ref().is_some_and(crate::folder_pick::Picker::dirs_listed));
+    h.click(browse);
+    h.until(picking, "the folder chooser");
+    h.blur();
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(matches!(step(&h.app), Step::Naming(n) if n.picker.is_none()), "Esc on the chooser");
+    let there = other.to_string_lossy().into_owned();
+    let (rt, ctx) = (h.app.rt.handle().clone(), h.ctx.clone());
+    let Step::Naming(n) = &mut h.app.pdf_pages.save.step else { unreachable!() };
+    n.picker = Some(crate::folder_pick::Picker::open(&there, &rt, &ctx));
+    h.until(picking, "the other folder read");
+    h.frame(Vec::new());
+    h.blur();
+    h.key(Key::Enter);
+    for _ in 0..200 {
+        h.frame(Vec::new());
+        if drawn(&h).contains("saved as doc (edited) (2).pdf") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(drawn(&h).contains(&there) && drawn(&h).contains("saved as doc (edited) (2).pdf"), "{}", drawn(&h));
+    h.blur();
+    h.key(Key::Enter);
+    h.until(|a| !a.pdf_pages_shown(), "the page closed");
+    ended(&mut h);
+    let made = other.join("doc (edited) (2).pdf");
+    assert_eq!((plan(&made).as_deref(), names(&other).len(), names(file.parent().unwrap())), (Some("0 2"), 2, vec!["a.png".to_string(), "doc.pdf".into()]));
+    assert_eq!(h.app.status.status_note, Some(format!("Pages saved in {}", made.display())));
+}
+
+/// Save as of a file of a server (`ftp::tests::fake`): the new file goes there, or into the folder
+/// of this computer chosen, and the original stays.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn save_as_of_a_file_of_a_server() {
+    if own("save_as_of_a_file_of_a_server") {
+        return;
+    }
+    let before = fake::file(3, None);
+    for here in [false, true] {
+        let (target, server) = crate::ftp::tests::fake::start();
+        let store = Store::Ftp(crate::ftp::Server::shared(target));
+        server.stored.lock().unwrap().insert("/loop/a.jpg".into(), before.clone());
+        let (mut h, _) = opened(&format!("pages-as-server-{here}"), &before);
+        without_2(&mut h);
+        let page = h.app.pdf_pages.page.as_mut().unwrap();
+        let doc = OnDisk::copy(&before).unwrap().opened().unwrap().1;
+        (page.path, page.seen, page.doc) = ("loop/a.jpg".into(), doc.file.seen(), Arc::new(doc));
+        h.app.pdf_pages.save.place = Some(Place { path: "loop/a.jpg".into(), base: "ftp://made-up/".into(), store });
+        save_as(&mut h);
+        let dir = folder(&format!("pages-as-server-here-{here}"), &[]);
+        if here {
+            let (rt, ctx) = (h.app.rt.handle().clone(), h.ctx.clone());
+            let Step::Naming(n) = &mut h.app.pdf_pages.save.step else { unreachable!() };
+            n.picker = Some(crate::folder_pick::Picker::open(&dir.to_string_lossy(), &rt, &ctx));
+            h.until(|a| matches!(step(a), Step::Naming(n) if n.picker.as_ref().is_some_and(crate::folder_pick::Picker::dirs_listed)), "the folder read");
+            h.frame(Vec::new());
+            h.blur();
+            h.key(Key::Enter);
+            // The keyboard goes back to the name.
+            naming(&mut h);
+        }
+        type_name(&mut h, "made up");
+        h.key(Key::Enter);
+        h.until(|a| !a.pdf_pages_shown() || a.error.is_some(), "the page closed");
+        ended(&mut h);
+        let there = server.stored.lock().unwrap().clone();
+        let new = if here { std::fs::read(dir.join("made up.pdf")).ok() } else { there.get("/loop/made up.pdf").cloned() };
+        assert_eq!(new.as_deref().and_then(fake::plan_in).as_deref(), Some("0 2"), "{here}: {:?} {:?}", h.app.error, there.keys());
+        assert_eq!((there.len(), &there["/loop/a.jpg"]), (if here { 1 } else { 2 }, &before), "{here}");
+    }
+}
+
+/// The ✕ over the window of the name asks about the changes, not yet in any file; Cancel there goes
+/// back to the page, the changes still on it and no new file.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_x_over_save_as() {
+    if own("the_x_over_save_as") {
+        return;
+    }
+    let before = fake::file(4, None);
+    let (mut h, file) = opened("pages-x-as", &before);
+    h.app.settings.close_to_grid = false;
+    without_2(&mut h);
+    // Asked by the ✕ first: Save as… of the question on the changes.
+    assert!(!h.close());
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    h.key(Key::ArrowRight);
+    h.key(Key::Enter);
+    naming(&mut h);
+    assert!(h.app.pdf_pages_quit_waits() && h.app.asking());
+    assert!(!h.close(), "closed over the name");
+    assert!(matches!(step(&h.app), Step::Leaving(After::Quit)));
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(h.app.pdf_pages_shown() && !h.app.pdf_pages_quit_waits() && h.app.pdf_pages.page.as_ref().unwrap().order.changed());
+    assert_eq!((names(file.parent().unwrap()), std::fs::read(&file).unwrap() == before), (vec!["a.png".to_string(), "doc.pdf".into()], true));
 }
 
 /// The owner's ban on changing it: with the box of the Options on nothing is written, with it off

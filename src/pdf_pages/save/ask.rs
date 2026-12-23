@@ -1,4 +1,4 @@
-//! The windows of a save of `pdf_pages`: the questions before the file is written, the wait while
+//! The windows of a save of `pdf_pages` but the name of Save as (`name`): the questions before the file is written, the wait while
 //! the engine makes it, and the line at the bottom of the page.
 
 use eframe::egui;
@@ -37,8 +37,8 @@ impl App {
         let keys = confirm::answer(ctx, &mut self.key_answer, id).filter(|yes| !yes).map(|_| None);
         let question = Question::warning(self.i18n.t("leave-title"), text);
         match confirm::choose_hint(ctx, id, question, (choices, &offs), self.i18n.t("delete-no"), keys, 0) {
-            Some(Some(Leave::Save)) => self.pdf_pages_make(ctx, What::Save, Some(after)),
-            Some(Some(Leave::SaveAs)) => self.pdf_pages_make(ctx, What::SaveAs, Some(after)),
+            Some(Some(Leave::Save)) => self.pdf_pages_start(ctx, What::Save, Some(after)),
+            Some(Some(Leave::SaveAs)) => self.pdf_pages_start(ctx, What::SaveAs, Some(after)),
             Some(Some(Leave::Discard)) => self.pdf_pages_leave(ctx, after),
             Some(None) => {}
             None => self.pdf_pages.save.step = Step::Leaving(after),
@@ -64,7 +64,7 @@ impl App {
             });
         }
         match cancel {
-            true => log!("pdf pages: {:?} given up while it was made", making.job.to),
+            true => log!("pdf pages: {:?} given up while it was made", making.job.to.path),
             false => self.pdf_pages.save.step = Step::Making(making),
         }
     }
@@ -85,7 +85,7 @@ impl App {
         let question = Question::signed(safe, self.i18n.t(title), text);
         match confirm::yes_no(ctx, id, question, self.i18n.t(yes), true, self.i18n.t("delete-no"), key, safe) {
             Some(true) => self.pdf_pages_write(ctx, job, made),
-            Some(false) => log!("pdf pages: {:?} not saved", job.to),
+            Some(false) => log!("pdf pages: {:?} not saved", job.to.path),
             None => self.pdf_pages.save.step = Step::Asking(job, made),
         }
     }
@@ -93,7 +93,7 @@ impl App {
     fn pdf_pages_save_text(&self, job: &Job, stuck: bool, how: Deletion) -> String {
         let mut text = match job.what {
             What::Save => self.save_confirm_text(job.path(), how, false),
-            _ => self.i18n.t_args("pages-new-file", &[("name", &md(source::name(&job.to)))]),
+            _ => self.i18n.t_args("pages-new-file", &[("name", &md(source::name(&job.to.path)))]),
         };
         if job.what == What::Save && job.out > 0 {
             let out = self.i18n.t_args("pdfpages-save-removed", &[("n", &job.out.to_string())]);

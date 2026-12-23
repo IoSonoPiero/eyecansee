@@ -66,7 +66,7 @@ A click on a page ticks it, another click unticks it; **Shift** + click ticks al
 
 To move pages, drag one: the line shows where it goes. If it is ticked, the other ticked pages go with it. A page that has changed place says under it which one it was in the file.
 
-**Save** writes the changes over the PDF, **Save as…** puts them in another file next to it, named "(edited)", and **Extract pages…** copies the ticked pages into a new file, as you see them, named after their numbers in the PDF ("scan (pages 2-4).pdf"). A new file never takes the place of one already there. **Esc** or **Close** goes back; with changes not saved it asks first, and so does the window's ✕.
+**Save** writes the changes over the PDF. **Save as…** puts them in another file, whose name and folder you choose, also on another disk, a phone or a server: it proposes the name of the PDF with "(edited)", in the same folder. **Extract pages…** copies the ticked pages into a new file next to the PDF, as you see them, named after their numbers in the PDF ("scan (pages 2-4).pdf"). A new file never takes the place of one already there: if the name is taken, " (2)" is added. **Esc** or **Close** goes back; with changes not saved it asks first, and so does the window's ✕.
 
 What happens when you save:
 
