@@ -240,8 +240,10 @@ fn a_save_that_fails_keeps_the_page() {
             assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before.clone(), 2), "{mark}");
         }
     }
+    // Not as root, who writes anyway (the CI's container).
+    // SAFETY: geteuid has no failure and no side effects.
     #[cfg(unix)]
-    {
+    if unsafe { libc::geteuid() } != 0 {
         use std::os::unix::fs::PermissionsExt;
         let before = fake::file(4, None);
         let (mut h, file) = opened("pages-fail-folder", &before);
