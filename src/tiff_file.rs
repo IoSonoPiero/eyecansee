@@ -173,12 +173,13 @@ pub(crate) fn point_at(bytes: &mut [u8], at: u64) -> Option<()> {
     Some(())
 }
 
-/// The TIFF `bytes`, when the picture its header points at is a Group 3 fax with an Orientation,
-/// without it, and that Orientation: ImageMagick (7.1.2, by libtiff) turns such a page in part as
-/// it reads it, then by the whole tag, and it came upside down.
+/// The TIFF `bytes`, when the picture its header points at is a Group 3 fax or in YCbCr (TPYCC)
+/// with an Orientation, without it, and that Orientation: ImageMagick (7.1.2, by libtiff) turns
+/// such a page, all or in part, as it reads it, then by the whole tag, and it came the wrong way up.
 #[cfg(feature = "magick")]
-pub(crate) fn fax_without_orientation(bytes: &[u8]) -> Option<(Vec<u8>, Orientation)> {
+pub(crate) fn without_orientation(bytes: &[u8]) -> Option<(Vec<u8>, Orientation)> {
     const GROUP_3: u64 = 3;
+    const YCBCR: u64 = 6;
     let kind = Kind::of(bytes)?;
     let at = usize::try_from(kind.number(bytes.get(kind.first())?)).ok()?;
     let table = at.checked_add(kind.count_size())?;
@@ -191,7 +192,10 @@ pub(crate) fn fax_without_orientation(bytes: &[u8]) -> Option<(Vec<u8>, Orientat
     };
     let (place, own) = value(rewrite::ORIENTATION)?;
     let own = Orientation::from_exif(own as u8).filter(|o| *o != Orientation::NoTransforms)?;
-    value(rewrite::COMPRESSION).filter(|c| c.1 == GROUP_3)?;
+    let is = |tag, of| value(tag).is_some_and(|v| v.1 == of);
+    if !is(rewrite::COMPRESSION, GROUP_3) && !is(rewrite::PHOTOMETRIC, YCBCR) {
+        return None;
+    }
     let mut flat = bytes.to_vec();
     flat[place..place + 2].copy_from_slice(&kind.bytes(1, 2)?);
     Some((flat, own))
