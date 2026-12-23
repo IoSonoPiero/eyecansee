@@ -489,9 +489,11 @@ pub struct Progress {
     pub page_files: AtomicUsize,
     pub paged: AtomicUsize,
     /// The one PDF of the pictures (`Job::one_pdf`), once done with: its name, or why it was not
-    /// made; and how many pictures are in it. It is one of `saved`.
+    /// made; how many pictures are in it, and how many pages (a TIFF may have several). It is one
+    /// of `saved`.
     pub one_pdf: Mutex<Option<Result<String, source::Error>>>,
     pub in_pdf: AtomicUsize,
+    pub pdf_pages: AtomicUsize,
     pub finished: AtomicBool,
     /// Bytes of the originals of the files saved, and of the new files (the summary at the end).
     pub bytes_before: AtomicU64,

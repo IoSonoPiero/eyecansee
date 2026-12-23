@@ -137,6 +137,7 @@ impl One {
         }
         *p.current.lock().unwrap() = name.clone();
         p.part.store(0, Ordering::Relaxed);
+        let pages = doc.pages();
         let data = match doc.finish() {
             Ok(data) => data,
             Err(e) => return end(p, Err(refused(&name, &name, e))),
@@ -146,6 +147,7 @@ impl One {
             Ok(path) => {
                 p.sized(Some(before), Some(after));
                 p.in_pdf.store(images, Ordering::Relaxed);
+                p.pdf_pages.store(pages, Ordering::Relaxed);
                 p.left_out_meta.lock().unwrap().extend(left_out_meta);
                 end(p, Ok(source::name(&path).to_string()));
                 p.saved.lock().unwrap().push(path);

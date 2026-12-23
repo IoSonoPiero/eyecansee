@@ -97,7 +97,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Conti
 
 Alla fine un riepilogo, con il nome del comando come titolo, dice:
 
-- con **Tutte in un solo PDF**, quante immagini ci sono dentro, come si chiama e dov'è, o perché non è stato creato;
+- con **Tutte in un solo PDF**, quante immagini ci sono dentro, quante pagine ha quando sono di più (un TIFF con più pagine), come si chiama e dov'è, o perché non è stato creato; i file rimasti fuori sono contati solo nei loro gruppi;
 - quanti file sono stati salvati e dove; quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti sono rimasti fuori; quanti non sono stati fatti, se hai fermato il lavoro (un numero zero non compare);
 - per i TIFF con più pagine, quante pagine sono state salvate ognuna in un file suo, e quali non è stato possibile salvare, con il motivo: il numero dei file è sempre quello degli originali;
 - quanto tempo ci è voluto e, se sono stati salvati dei file, il loro peso su disco prima e dopo, con la percentuale;

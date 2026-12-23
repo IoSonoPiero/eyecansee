@@ -703,7 +703,7 @@ impl App {
         // The originals, not the file of each page of a TIFF (#439).
         let pages = p.page_files.load(Ordering::Relaxed);
         // The one PDF apart, with the pictures in it (#22).
-        let (one_pdf, in_pdf) = (p.one_pdf.lock().unwrap().take(), p.in_pdf.load(Ordering::Relaxed));
+        let (one_pdf, in_pdf, pdf_pages) = (p.one_pdf.lock().unwrap().take(), p.in_pdf.load(Ordering::Relaxed), p.pdf_pages.load(Ordering::Relaxed));
         let saved = p.saved.lock().unwrap().len() - pages + p.paged.load(Ordering::Relaxed) - usize::from(matches!(one_pdf, Some(Ok(_))));
         // The files of another kind first, then those the work left out.
         let other_kind = w.left_out.iter().map(|path| (left_out_id(w.kinds, path), source::name(path).to_string()));
@@ -715,7 +715,7 @@ impl App {
             log!("batch: left out: {id} {detail}");
         }
         if let Some(r) = &one_pdf {
-            log!("batch: one PDF of {in_pdf} pictures: {r:?}");
+            log!("batch: one PDF of {in_pdf} pictures, {pdf_pages} pages: {r:?}");
         }
         let no_preview = std::mem::take(&mut *p.no_preview.lock().unwrap());
         for name in &no_preview {
@@ -754,7 +754,7 @@ impl App {
         if self.ending.quitting.is_some() {
             return;
         }
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, one_pdf: one_pdf.as_ref(), in_pdf, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, one_pdf: one_pdf.as_ref(), in_pdf, pdf_pages, joined: w.one_pdf, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {

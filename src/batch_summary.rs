@@ -47,9 +47,12 @@ pub(crate) struct Outcome<'a> {
     pub(crate) pages: usize,
     pub(crate) pages_left_out: &'a [(&'static str, String)],
     /// The one PDF of the pictures (#22), that `saved` does not count: its name, or why it was not
-    /// made; and how many pictures are in it.
+    /// made; how many pictures are in it, and how many pages (a TIFF may have several).
     pub(crate) one_pdf: Option<&'a Result<String, crate::source::Error>>,
     pub(crate) in_pdf: usize,
+    pub(crate) pdf_pages: usize,
+    /// The work was to make one PDF, also when it was stopped and `one_pdf` is `None`.
+    pub(crate) joined: bool,
     /// Resize with a preset: its own words for a format not written (it has no format to choose).
     pub(crate) preset: bool,
     /// The destination, as the address bar shows it.
@@ -179,7 +182,8 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     if !o.frames_only.is_empty() {
         lines.push(i18n.t_args("summary-frames-left-out", &[("n", &n(o.frames_only.len()))]));
     }
-    if !o.failed.is_empty() {
+    // With one PDF the groups below count them: "1 file left out" over "1 error" read as two.
+    if !o.failed.is_empty() && !o.joined {
         lines.push(i18n.t_args("summary-left-out", &[("n", &n(o.failed.len()))]));
     }
     if o.done < o.total {
@@ -211,11 +215,15 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     Summary { title: i18n.t(title), text, groups: all, open: (o.saved + o.pages > 0 || pdf).then_some(open), copy }
 }
 
-/// The line of the one PDF of the pictures: how many it has and where it is, or why there is none.
+/// The line of the one PDF of the pictures: how many it has, its pages when they are more, and
+/// where it is; or why there is none.
 fn one_pdf(i18n: &I18n, made: &Result<String, crate::source::Error>, o: &Outcome) -> String {
     use crate::batch::pdf::{NOT_MADE, NOTHING, TOO_LARGE};
     match made {
-        Ok(name) => i18n.t_args("summary-pdf", &[("n", &o.in_pdf.to_string()), ("name", &md(name)), ("folder", &md(o.folder))]),
+        Ok(name) => {
+            let id = if o.pdf_pages > o.in_pdf { "summary-pdf-pages" } else { "summary-pdf" };
+            i18n.t_args(id, &[("n", &o.in_pdf.to_string()), ("pages", &o.pdf_pages.to_string()), ("name", &md(name)), ("folder", &md(o.folder))])
+        }
         Err((id @ (TOO_LARGE | NOTHING), name)) => i18n.error_md(id, name),
         Err((id, detail)) => i18n.t_args(NOT_MADE, &[("detail", &i18n.error_md(id, detail))]),
     }
@@ -320,7 +328,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, joined: false, preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// The one PDF of the pictures (#22): how many are in it, its name and where, before the other
@@ -330,12 +338,12 @@ mod tests {
         let (en, it) = (I18n::new("en"), I18n::new("it"));
         let made = Ok("Fiori (2).pdf".to_string());
         let left = [(NOT_OPENED, "a.png\u{1}made up".to_string())];
-        let o = Outcome { one_pdf: Some(&made), in_pdf: 12, ..outcome(&left, 0, 13, 13) };
+        let o = Outcome { one_pdf: Some(&made), in_pdf: 12, pdf_pages: 12, joined: true, ..outcome(&left, 0, 13, 13) };
         let s = summary(&en, "batch-title", &o, "/p/converted".into());
-        assert!(s.text.starts_with("**12 images** in the PDF **Fiori \\(2\\)\\.pdf**, saved in **\\/p\\/converted**.\n**1 file** left out.\n\nIt took"), "{}", s.text);
+        assert!(s.text.starts_with("**12 images** in the PDF **Fiori \\(2\\)\\.pdf**, saved in **\\/p\\/converted**.\n\nIt took"), "{}", s.text);
         assert!(s.open.is_some() && s.text.contains("File size:") && s.copy.contains("a.png"), "{}", s.copy);
         // A video beside it.
-        let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, ..outcome(&[], 1, 2, 2) }, String::new());
+        let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 1, joined: true, ..outcome(&[], 1, 2, 2) }, String::new());
         assert!(s.text.starts_with("**1 immagine** nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **\\/p\\/converted**.\n**1 file** salvato in"), "{}", s.text);
         // Not made: why, in both languages, never an id nor the library's text.
         #[cfg(unix)]
@@ -355,6 +363,32 @@ mod tests {
                 assert!(s.open.is_none());
                 println!("{}", s.copy.lines().next().unwrap());
             }
+        }
+    }
+
+    /// The pages of a TIFF count each (Piero's album, 23/12: "3 images" in a PDF of 5 pages); a
+    /// file left out is counted once, by the group of its reason, also when the work was stopped.
+    #[test]
+    fn the_one_pdf_counts_true() {
+        let made = Ok("Album.pdf".to_string());
+        let left = [(NOT_OPENED, "a.png\u{1}made up".to_string()), (SKIP_INSIDE, "b.gif".to_string())];
+        let texts = [
+            ("en", "3 images in the PDF Album.pdf (5 pages), saved in /p/converted.\n\n", "1 image in the PDF Album.pdf (3 pages), saved", "1 error:", "left out"),
+            ("it", "3 immagini nel PDF Album.pdf (5 pagine), salvato in /p/converted.\n\n", "1 immagine nel PDF Album.pdf (3 pagine), salvato", "1 errore:", "esclus"),
+        ];
+        for (lang, three, alone, error, left_out) in texts {
+            let i18n = I18n::new(lang);
+            let said = |o: &Outcome| summary(&i18n, "batch-title", o, "/p/converted".into());
+            let s = said(&Outcome { one_pdf: Some(&made), in_pdf: 3, pdf_pages: 5, joined: true, ..outcome(&left, 0, 5, 5) });
+            assert!(s.copy.starts_with(three) && !s.copy.contains(left_out), "{}", s.copy);
+            assert_eq!((s.copy.matches(error).count(), s.copy.matches("a.png").count(), s.groups.len()), (1, 1, 2), "{}", s.copy);
+            let s = said(&Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 3, joined: true, ..outcome(&[], 0, 1, 1) });
+            assert!(s.copy.starts_with(alone), "{}", s.copy);
+            // Stopped: no PDF, the two files looked at and left out still counted once.
+            let s = said(&Outcome { joined: true, ..outcome(&left, 0, 2, 5) });
+            assert!(s.copy.starts_with("3 file") && !s.copy.contains(left_out) && s.groups.len() == 2, "{}", s.copy);
+            // Not in one PDF: as before.
+            assert!(said(&outcome(&left, 3, 5, 5)).copy.contains(left_out));
         }
     }
 

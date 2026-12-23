@@ -2691,6 +2691,11 @@ summary-pdf = { $n ->
     [one] **1 immagine** nel PDF **{ $name }**, salvato in **{ $folder }**.
    *[other] **{ $n } immagini** nel PDF **{ $name }**, salvato in **{ $folder }**.
 }
+# Lo stesso con più pagine che immagini: un TIFF a più pagine le mette tutte.
+summary-pdf-pages = { $n ->
+    [one] **1 immagine** nel PDF **{ $name }** (**{ $pages } pagine**), salvato in **{ $folder }**.
+   *[other] **{ $n } immagini** nel PDF **{ $name }** (**{ $pages } pagine**), salvato in **{ $folder }**.
+}
 summary-pages = { $n ->
     [one] **1 pagina** salvata in un file suo.
    *[other] **{ $n } pagine** salvate, ognuna in un file suo.
