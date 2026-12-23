@@ -131,7 +131,7 @@ impl App {
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
                 Msg::Compared(r) => self.on_compared(r),
-                Msg::Prepared(path, of, r) => self.on_prepared(path, of, r),
+                Msg::Prepared(base, path, of, r) => self.on_prepared(&base, path, of, r),
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
                 Msg::Renewed(base, store) => self.on_renewed(base, store),

@@ -461,7 +461,7 @@ impl App {
     /// `Some(true)` Open anyway, `Some(false)` Cancel, the default (also Enter and Esc), which
     /// closes the page; `None` while it is open. The user asked for something on that picture:
     /// a window, unlike the viewer's card (Piero, 20/11/2026).
-    fn big_picture_ask(&mut self, ctx: &egui::Context, need: u64) -> Option<bool> {
+    pub(crate) fn big_picture_ask(&mut self, ctx: &egui::Context, need: u64) -> Option<bool> {
         let text = self.i18n.t_args("view-too-large-ask", &[("need", &gigabytes(&self.i18n, need)), ("ram", &gigabytes(&self.i18n, thumb_memory::ram()))]);
         let (title, yes, no) = (self.i18n.t("view-too-large-title"), self.i18n.t("view-open-anyway"), self.i18n.t("delete-no"));
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "big-picture").map(|_| false);
@@ -482,6 +482,10 @@ impl App {
         let Some((path, turn, need)) = self.save_big.clone() else { return };
         if !self.viewed(&path) || turn != self.turn {
             (self.save_big, self.after_save) = (None, None);
+            return;
+        }
+        // The same question about a picture left comes first.
+        if self.left_asking() {
             return;
         }
         match self.big_picture_ask(ctx, need) {

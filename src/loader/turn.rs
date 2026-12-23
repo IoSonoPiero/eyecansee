@@ -15,8 +15,7 @@ pub struct Made {
     pub data: Arc<Vec<u8>>,
     /// Whether it lost quality.
     pub lossy: bool,
-    /// Of a TIFF turned by its pages, the SHA-256 of the file it was made from: the one it may
-    /// go over (`Loader::replace_with`).
+    /// The SHA-256 of the file it was made from: the one it may go over (`Loader::replace_with`).
     pub seen: Option<[u8; 32]>,
 }
 
@@ -37,7 +36,7 @@ impl Loader {
     /// only `page` (from 0), the one shown; `seen`: the pages the viewer has of the file, of which it
     /// must still be that one.
     pub fn prepare(&self, path: String, turn: crate::transform::Turn, page: usize, seen: Option<Arc<crate::frames::Sequence>>, anyway: bool) {
-        let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
+        let (op, tx, ctx, base, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone(), crate::view_memory::anyway(&self.base, &path, anyway));
         self.rt.spawn(async move {
             // A video is turned when it is saved (`replace`), by its rotation only: nothing to make before.
             let r = match crate::inside::is_video(&op, &path).await {
@@ -45,14 +44,42 @@ impl Loader {
                 Ok(false) => made(&op, &path, (turn, page), seen, anyway).await,
                 Err(e) => Err(e),
             };
-            let _ = tx.send(Msg::Prepared(path, (turn, page), r));
+            let _ = tx.send(Msg::Prepared(base, path, (turn, page), r));
             ctx.request_repaint();
         });
     }
 
-    /// "Save" from the viewer, confirmed: `made` over `path`. Not over a TIFF that is no longer the
-    /// file it was made from: the question may have been open for long, and the pages may have
-    /// changed meanwhile. As the editor does (`edit_page::save`).
+    /// The same source, for the end of a save whose picture was left (`save_dialogs::left`): it goes
+    /// on also once another place is open. It makes no thumbnails.
+    pub fn for_saves(&self) -> Self {
+        Self {
+            rt: self.rt.clone(),
+            op: self.op.clone(),
+            base: self.base.clone(),
+            tx: self.tx.clone(),
+            ctx: self.ctx.clone(),
+            generation: self.generation.clone(),
+            full: self.full.clone(),
+            queue: Arc::default(),
+            wake: Arc::default(),
+            restoring: Arc::default(),
+        }
+    }
+
+    /// What `prepare` made, over `path`: a video, for which nothing is made, turned as it is
+    /// written (#125).
+    pub fn write_prepared(&self, path: String, turn: crate::transform::Turn, made: Made, how: source::Deletion) {
+        if made.data.is_empty() {
+            self.replace(vec![path], turn, how);
+        } else {
+            self.replace_with(path, made, how);
+        }
+    }
+
+    /// "Save" from the viewer, confirmed: `made` over `path`. Not over a file that is no longer the
+    /// one it was made from: the question may have been open for long, or the picture left, and
+    /// meanwhile the file may have changed, or another one taken its name. As the editor does
+    /// (`edit_page::save`).
     pub fn replace_with(&self, path: String, made: Made, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         self.rt.spawn(async move {
@@ -125,12 +152,12 @@ async fn made(op: &source::Store, path: &str, (turn, page): (crate::transform::T
         if !page_seen(&bytes, pages_seen.as_deref(), page) {
             return Err(changed(&name));
         }
-        let seen = pages::in_pages(&bytes, &name).then(|| crate::tiff_file::mark::sha256(&bytes));
+        let seen = crate::tiff_file::mark::sha256(&bytes);
         Ok((bytes, seen))
     };
     let (bytes, seen) = tokio::task::spawn_blocking(look).await.map_err(|e| ("error-detail", e.to_string()))??;
     let (data, lossy) = turned_bytes(bytes, path, turn, Some(page)).await?;
-    Ok(Made { data: Arc::new(data), lossy, seen })
+    Ok(Made { data: Arc::new(data), lossy, seen: Some(seen) })
 }
 
 /// Whether the page `page` of the TIFF `now`, the file about to be turned, is the one of the pages

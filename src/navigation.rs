@@ -185,6 +185,8 @@ impl App {
         self.new_folder = None;
         self.model_export = None;
         self.page_choice.close();
+        // Save chosen on leaving an image of the place left: it goes on there.
+        self.leave_the_save();
         (self.save_ready, self.after_save, self.after_turn, self.ffmpeg_ask) = (None, None, None, None);
         if let Some(w) = self.duplicates.take() {
             w.stop();

@@ -57,7 +57,7 @@ impl App {
             // A notice that names a page of the guide (the end of a copy) gives it; the others
             // have no page: F1 gives the one of what is under them.
             self.notice.as_ref().and_then(|n| n.help),
-            (self.batch_turn.is_some() || self.save_ready.is_some() || self.after_turn.is_some()).then_some("help:rotate"),
+            (self.batch_turn.is_some() || self.save_ready.is_some() || self.after_turn.is_some() || self.left_asking()).then_some("help:rotate"),
             self.page_choice.open().then_some("help:viewer"),
             self.delete_restore.delete_confirm.is_some().then_some("help:delete"),
             self.batch_summary.is_some().then_some("help:convert"),
