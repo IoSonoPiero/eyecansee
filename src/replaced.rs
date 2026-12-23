@@ -62,13 +62,13 @@ impl Away {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// `file` as the trash writes its place: the links of its folder resolved, without the "\\?\" of
 /// Windows (the Recycle Bin gives "C:\…").
-fn as_kept(file: &Path) -> PathBuf {
+pub(crate) fn as_kept(file: &Path) -> PathBuf {
     let (Some(dir), Some(own)) = (file.parent(), file.file_name()) else { return file.to_path_buf() };
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     PathBuf::from(&*crate::source::shown_path(&dir.to_string_lossy())).join(own)
@@ -124,6 +124,14 @@ impl Trash {
         // A size the trash cannot tell does not count against it.
         let same_size = |i: &::trash::TrashItem| !matches!(::trash::os_limited::metadata(i).map(|m| m.size), Ok(::trash::TrashItemSize::Bytes(s)) if s != *size);
         self.0.iter().filter(|i| same_place(i) && (from - 1..=to + 1).contains(&i.time_deleted) && same_size(i)).max_by_key(|i| i.time_deleted).cloned()
+    }
+}
+
+/// Whether the file `away` is still in the trash as it went there.
+pub(crate) fn there(away: &Away, trash: &Trash) -> bool {
+    match away {
+        Away::Folder { held, size, modified, .. } => held.symlink_metadata().is_ok_and(|m| m.len() == *size && m.modified().ok() == *modified),
+        Away::System { .. } => trash.find(away).is_some(),
     }
 }
 

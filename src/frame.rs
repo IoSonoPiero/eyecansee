@@ -39,7 +39,8 @@ impl App {
         // The ✕ (`window_close`): over the editor the page takes it (`edit_page`); in the viewer
         // back to the grid, as Esc, when chosen in the Options (on at first), or EyeCanSee; a
         // turned image not saved is asked about first, as when leaving it.
-        if !others && !jobs && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+        // Over the pages of a PDF it is theirs first (`pdf_pages::save`).
+        if !others && !jobs && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) && !self.close_over_pdf_pages(ctx) {
             let close = self.on_close(self.turn_unsaved() && !self.ending.quit_dropped_turn);
             match close.step {
                 Step::Viewer => {

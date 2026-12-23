@@ -55,7 +55,7 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 
 ## PDF documents
 
-- PDF documents are only shown and printed: they cannot be edited, rotated or saved in another format yet.
+- Of a PDF only the pages can be changed: rotated, moved, removed, copied into a new file (**Edit pages…**, see [PDF documents](pdf.md)). The text and the pictures in it cannot be edited, and a PDF cannot be saved in another format yet.
 - The links in a PDF cannot be clicked. Forms are shown with what they already hold, but cannot be filled in.
 - PDF documents made only of scans have no text to select or search.
 - PDF files larger than 1 GB do not open.

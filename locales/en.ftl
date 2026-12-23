@@ -763,6 +763,8 @@ opt-wheel-hint = Holding Ctrl, the wheel always zooms.
 opt-wheel-pdf = On a PDF the wheel always scrolls the pages; Ctrl + wheel zooms.
 opt-pdf-print-rule = Respect the PDF's restriction on printing
 opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
+opt-pdf-change-rule = Respect the PDF's restriction on changing it
+opt-pdf-rules-about-change = Some PDFs ask not to be printed, changed, or have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
 opt-pdf-rules-about = Some PDFs ask not to be printed or not to have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
 opt-pdf-print-scaling = Print scaling
 opt-pdf-print-scaling-none = None
@@ -2210,6 +2212,53 @@ hint-pages-file = Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: 
 keys-edit-pages = edit pages
 
 ## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
+# While the PDF engine makes the new file; under it, after some seconds.
+pdfpages-making = Making the new PDF…
+pdfpages-making-about = A large PDF can take up to two minutes, and other PDFs wait in the meantime. **{ $name }** has not been touched.
+# In the question of Save, then pages-remove-left: { $n } pages taken out.
+pdfpages-save-removed = { $n ->
+    [one] **1 page** is taken out.
+   *[other] **{ $n } pages** are taken out.
+}
+# In the question of Save, Save as and Extract, when the PDF has a form and pages are left out.
+pdfpages-form = This PDF has a form. What is written in the fields of the pages left out **stays inside the new file**, even though it can no longer be seen.
+# In the name of the new file of Save as: "scan (edited).pdf".
+pdfpages-copy-word = edited
+# In the status bar.
+pdfpages-saved = { $name } saved.
+pdfpages-saved-undo = { $name } saved. In the grid, Ctrl + Z undoes it.
+# Why Save and Save as are off.
+pdfpages-nothing = Nothing has been changed.
+pdfpages-too-many = Too many changes at once for the PDF engine. Undo the last ones until Save works, save, then make the others.
+# In place of kept-title, kept-failed-phone and kept-failed-server, for a PDF.
+pdfpages-kept-title = PDF not saved
+pdfpages-kept-phone = **{ $name }** was not saved on the phone.
+
+    { $error }
+
+    The original on the phone is unchanged.
+
+    The new PDF is kept on this computer, in this folder, until it is saved on the phone:
+
+    { $folder }
+pdfpages-kept-server = **{ $name }** was not saved on the server.
+
+    { $error }
+
+    The original on the server is unchanged.
+
+    The new PDF is kept on this computer, in this folder, until it is saved on the server:
+
+    { $folder }
+# Undo of a save (src/file_undo/saved.rs).
+menu-undo-save = Undo save
+undo-saving-title = Undoing the save
+off-undo-save-remote = Cannot undo: the last save was on a phone or a server.
+off-undo-save-gone = Cannot undo: the original of the last save was deleted for good.
+undo-save-done = **{ $name }** is as it was before the save. The version saved is in the trash.
+undo-save-changed = **{ $name }** was left as it is: it was changed, renamed or removed after the save.
+undo-save-gone = **{ $name }** was left as it is: the original is no longer in the trash.
+undo-save-failed = The save of **{ $name }** was not undone: the file is as it was saved.
 
 ## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
 pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
@@ -3195,6 +3244,7 @@ letter-menu-quit = Q
 letter-menu-undo = U
 letter-menu-undo-move = U
 letter-menu-undo-copy = U
+letter-menu-undo-save = U
 letter-menu-cut = T
 letter-menu-copy = C
 letter-menu-copy-image = C

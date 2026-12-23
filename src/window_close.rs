@@ -160,7 +160,7 @@ impl App {
     /// the close waits for a question, a save or the editor. The pages over the window read it
     /// (`theme::page_title`).
     pub(crate) fn quit_held_back(&mut self, ctx: &egui::Context, asked: bool) {
-        let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.ending.quit_after_editor.is_some();
+        let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.pdf_pages_wait();
         let later = self.ending.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
         if later && !asked && !waiting {
             log!("close: held back, EyeCanSee stays open");
@@ -171,6 +171,22 @@ impl App {
             self.files_undo.stay_open();
         }
         crate::theme::set_quitting(ctx, self.ending.quitting.is_some());
+    }
+
+    /// The ✕ over the pages of a PDF, held there; never without the PDFs.
+    pub(crate) fn close_over_pdf_pages(&mut self, _ctx: &egui::Context) -> bool {
+        #[cfg(feature = "pdf")]
+        return self.pdf_pages_on_x(_ctx);
+        #[cfg(not(feature = "pdf"))]
+        false
+    }
+
+    /// The close waits for the pages of a PDF: a question, or a save.
+    fn pdf_pages_wait(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        return self.pdf_pages_quit_waits();
+        #[cfg(not(feature = "pdf"))]
+        false
     }
 
     /// The ✕ clicked over the editor with the option off (`quit_after_editor`): EyeCanSee closes

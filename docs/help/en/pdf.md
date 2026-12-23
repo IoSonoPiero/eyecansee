@@ -65,7 +65,17 @@ A click on a page ticks it, another click unticks it; **Shift** + click ticks al
 
 To move pages, drag one: the line shows where it goes. If it is ticked, the other ticked pages go with it. A page that has changed place says under it which one it was in the file.
 
-**Save** writes the changes, **Save as…** puts them in another file, **Extract pages…** copies the ticked pages into a new file, as you see them. **Esc** or **Close** goes back.
+**Save** writes the changes over the PDF, **Save as…** puts them in another file next to it, named "(edited)", and **Extract pages…** copies the ticked pages into a new file, as you see them, named after their numbers in the PDF ("scan (pages 2-4).pdf"). A new file never takes the place of one already there. **Esc** or **Close** goes back; with changes not saved it asks first, and so does the window's ✕.
+
+What happens when you save:
+
+- **Save** asks before writing, and says where the original goes: to the trash, as when you delete it (see [Deleting and the trash](delete.md)). The new PDF is made and checked first, and only then takes the place of the original: if something goes wrong, the original stays as it was.
+- While the new PDF is made a window says so. A large PDF can take up to two minutes, and other PDFs wait in the meantime. **Cancel**, **Esc** or the window's ✕ give it up: nothing has been written.
+- If another program has changed the PDF in the meantime, nothing is saved, and a message says so.
+- In the grid, **Ctrl + Z** right after a **Save** brings the original back and sends the version saved to the trash. Only on this computer's disks, and only if the file has not been changed since.
+- On a phone or a server the original is deleted or goes to its trash folder, as chosen in the [Options](options.md). If the sending fails, the original there is unchanged and the new PDF is kept on this computer: a message says where, and lets you try again.
+
+**Forms**: when a page with form fields is left out, what was written in them **stays inside the new file**, even though it can no longer be seen: whoever gets the file could still find it. EyeCanSee says so before saving. To give the pages to someone without those data, print them to a new PDF instead.
 
 | Key | What it does |
 |---|---|

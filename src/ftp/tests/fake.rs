@@ -656,8 +656,11 @@ impl Seen {
     }
 
     /// The file an item is, a link to a file followed; `None`: not a file.
-    /// The bytes of a file: one of `ITEMS` (`content`) or one of `disk`.
+    /// The bytes of a file: one sent (`stored`), one of `ITEMS` (`content`) or one of `disk`.
     fn bytes(&self, path: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
+        if let Some(sent) = self.stored.lock().unwrap().get(path) {
+            return Some(sent.clone().into());
+        }
         if let Some(c) = self.content(path) {
             return Some(c.into());
         }
@@ -744,6 +747,12 @@ impl Seen {
     fn rename(&self, from: &str, to: &str) -> bool {
         let sent = self.stored.lock().unwrap().remove(from);
         if let Some(data) = sent {
+            // One of `ITEMS` it was sent over goes with it.
+            if let Some((dir, name)) = self.split(from)
+                && let Some((_, original)) = self.found(&dir, name)
+            {
+                self.removed.lock().unwrap().insert(original);
+            }
             self.stored.lock().unwrap().insert(to.to_string(), data);
             return true;
         }

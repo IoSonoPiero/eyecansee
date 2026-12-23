@@ -16,6 +16,9 @@ use std::time::SystemTime;
 use crate::source::{Deletion, Store, parent};
 use crate::transfer::{Clip, Progress};
 
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+pub(crate) mod saved;
+
 /// One thing a paste did, by the paths of its two places.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Did {
@@ -81,6 +84,8 @@ pub struct Entry {
 #[derive(Clone)]
 pub struct Record {
     pub cut: bool,
+    /// A save, not a paste (`saved`): the new version goes to the trash, the original comes back.
+    pub saved: bool,
     /// The destination's store (the trash of a copy is chosen by it) and its `base`.
     pub to: Store,
     pub to_base: String,
@@ -118,6 +123,8 @@ pub enum Last {
     /// The last one had a phone or a server on one side (or a folder through gvfs): Undo is off,
     /// and its tip says why.
     Remote,
+    /// The last thing done is a save that cannot be undone: why (a Fluent id).
+    Saved(&'static str),
     Local(Record),
 }
 
@@ -137,7 +144,7 @@ pub async fn seal(clip: &Clip, to: &Store, to_base: &str, p: &Progress) {
     #[cfg(test)]
     held(&did).await;
     let (from_op, to_op, to_base, from_base, cut) = (clip.op.clone(), to.clone(), to_base.to_string(), clip.base.clone(), clip.cut);
-    let made = tokio::task::spawn_blocking(move || record(&from_op, &to_op, &did).map(|entries| Record { cut, to: to_op.clone(), to_base, from_base, entries }));
+    let made = tokio::task::spawn_blocking(move || record(&from_op, &to_op, &did).map(|entries| Record { cut, saved: false, to: to_op.clone(), to_base, from_base, entries }));
     let last = match made.await {
         Ok(Some(r)) => Last::Local(r),
         Ok(None) => Last::Remote,
@@ -245,6 +252,13 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
             return report;
         }
         *u.current.lock().unwrap() = e.to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if rec.saved {
+            match saved::undo(&rec.to, &e, &trash, how).await {
+                Ok(()) => report.done += 1,
+                Err(why) => report.left.push((e.to.clone(), why)),
+            }
+            continue;
+        }
         let r = if rec.cut { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
         match r {
             Ok(()) => {

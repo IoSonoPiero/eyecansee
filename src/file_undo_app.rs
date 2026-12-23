@@ -53,6 +53,7 @@ pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static
         _ if busy => Some("off-undo-busy"),
         Last::Nothing => Some("off-undo-nothing"),
         Last::Remote => Some("off-undo-remote"),
+        Last::Saved(why) => Some(why),
         Last::Local(_) => None,
     }
 }
@@ -60,6 +61,7 @@ pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static
 /// The menu's label for what can be undone: the move or the copy, by name.
 pub(crate) fn undo_label(last: &Last) -> &'static str {
     match last {
+        Last::Local(r) if r.saved => "menu-undo-save",
         Last::Local(r) if r.cut => "menu-undo-move",
         Last::Local(_) => "menu-undo-copy",
         _ => "menu-undo",
@@ -142,7 +144,7 @@ impl App {
             return;
         }
         let Last::Local(rec) = std::mem::take(&mut self.files_undo.last) else { return };
-        log!("undo of the last {}: {} items", if rec.cut { "move" } else { "copy" }, rec.entries.len());
+        log!("undo of the last {}: {} items", if rec.saved { "save" } else if rec.cut { "move" } else { "copy" }, rec.entries.len());
         let u = Arc::new(Undoing { total: rec.items(), ..Default::default() });
         let (task_rec, task_u, task_ctx) = (rec.clone(), u.clone(), ctx.clone());
         self.rt.spawn(async move {
@@ -222,14 +224,14 @@ impl App {
         if ctx.input(|i| i.time) - run.since < BOX_AFTER {
             return;
         }
-        let (u, cut) = (run.u.clone(), run.rec.cut);
+        let (u, title) = (run.u.clone(), if run.rec.saved { "undo-saving-title" } else if run.rec.cut { "undo-moving-title" } else { "undo-copying-title" });
         let (done, total) = (u.items.load(Ordering::Relaxed), u.total);
         let (bytes, size) = (u.bytes.load(Ordering::Relaxed), u.size.load(Ordering::Relaxed));
         let fraction = if size > 0 { bytes as f32 / size as f32 } else { done as f32 / total.max(1) as f32 };
         let counts = self.i18n.t_args("undo-counts", &[("n", &done.to_string()), ("total", &total.to_string())]);
         let current = u.current.lock().unwrap().clone();
         let cancelling = u.cancel.load(Ordering::Relaxed);
-        let shown = egui::Window::new(self.i18n.t(if cut { "undo-moving-title" } else { "undo-copying-title" }))
+        let shown = egui::Window::new(self.i18n.t(title))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::RIGHT_BOTTOM, crate::box_keys::offset(ctx, "undo"))
@@ -269,6 +271,10 @@ impl App {
             self.files_undo.last = Last::Local(Record { entries: report.rest.clone(), ..rec.clone() });
         }
         self.reread_undone(&rec);
+        if rec.saved {
+            self.undone_save(ctx, rec, report);
+            return;
+        }
         let dir = crate::navigation::shown(&rec.from_base, &rec.entries.first().map(|e| crate::source::parent(&e.from_path)).unwrap_or_default());
         let intro = undone_text(&self.i18n, rec.cut, report.done, &dir);
         if report.left.is_empty() && report.rest.is_empty() {
@@ -277,6 +283,34 @@ impl App {
             return;
         }
         let n = Notice { job: true, ..undone_notice(&self.i18n, rec.cut, &intro, report) };
+        self.job_ended(JobPart::of_notice(&n), None, Waiting::Notice(n));
+    }
+
+    /// The end of the undo of a save: said in the status bar, or in a message why it was not done.
+    fn undone_save(&mut self, ctx: &egui::Context, rec: Record, report: &Report) {
+        let name = rec.entries.first().map(|e| md(crate::source::name(&e.to_path))).unwrap_or_default();
+        let Some((_, why)) = report.left.first() else {
+            if report.done > 0 {
+                self.status.status_note = Some(crate::save_dialogs::plain(&self.i18n.t_args("undo-save-done", &[("name", &name)])));
+                self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
+            }
+            return;
+        };
+        let id = match why {
+            Why::Cancelled => return,
+            Why::Changed => "undo-save-changed",
+            Why::Gone | Why::InTrash => "undo-save-gone",
+            Why::Taken | Why::Failed(_) => "undo-save-failed",
+        };
+        let mut text = self.i18n.t_args(id, &[("name", &name)]);
+        if let Why::Failed(e) = why {
+            if !e.is_empty() {
+                text = format!("{text}\n\n({})", self.i18n.told_known(e).unwrap_or_else(|| md(e)));
+            }
+            // Everything is as it was: it can be tried again.
+            self.files_undo.last = Last::Local(rec);
+        }
+        let n = Notice { job: true, ..Notice::new(self.i18n.t("menu-undo-save"), text) };
         self.job_ended(JobPart::of_notice(&n), None, Waiting::Notice(n));
     }
 
@@ -357,7 +391,7 @@ mod tests {
 
     fn record(cut: bool) -> Last {
         let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
-        Last::Local(Record { cut, to: op, to_base: "/".into(), from_base: "/".into(), entries: Vec::new() })
+        Last::Local(Record { cut, saved: false, to: op, to_base: "/".into(), from_base: "/".into(), entries: Vec::new() })
     }
 
     /// Off in the viewer (Ctrl+Z is the turns' there), with nothing to undo, after a phone or a
@@ -370,6 +404,10 @@ mod tests {
         assert_eq!(undo_id(false, true, &record(true)), Some("off-undo-busy"));
         assert_eq!(undo_id(false, true, &Last::Nothing), Some("off-undo-busy"), "the undo under way, not nothing to undo");
         assert_eq!(undo_id(false, false, &record(false)), None);
+        assert_eq!(undo_id(false, false, &Last::Saved("off-undo-save-gone")), Some("off-undo-save-gone"));
+        let Last::Local(mut save) = record(false) else { unreachable!() };
+        save.saved = true;
+        assert_eq!(undo_label(&Last::Local(save)), "menu-undo-save");
         assert_eq!((undo_label(&record(true)), undo_label(&record(false)), undo_label(&Last::Remote)), ("menu-undo-move", "menu-undo-copy", "menu-undo"));
     }
 

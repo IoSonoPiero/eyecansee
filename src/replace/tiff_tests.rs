@@ -45,7 +45,7 @@ fn tiff_not_written_whole_leaves_the_original() {
     for (what, written) in [("cut", made[..made.len() - 30].to_vec()), ("a page less", tiff(3)), ("empty", Vec::new()), ("one byte", other)] {
         let (r, left) = on_disk("cut", &before, async |op: &Store| {
             let write = |new: String| async move { op.write_chunks(&new, written.len() as u64, whole(written)).await };
-            swap(op, "scan.tif", write, Some(Reread::tiff(made.clone().into(), 4)), Deletion::Permanent, false).await
+            swap(op, "scan.tif", write, Some(Reread::tiff(made.clone().into(), 4)), Deletion::Permanent, false).await.map(|_| ())
         });
         assert_eq!(r, Err("tiff-error-check"), "{what}");
         assert_eq!(left, [("scan.tif".to_string(), before.clone())], "{what}");
@@ -92,7 +92,7 @@ fn tiff_read_again_on_a_phone() {
     let after = std::fs::read(&file);
     let names = std::fs::read_dir(root.join("Pictures")).unwrap().count();
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(cut.map_err(|e| e.0), Err("tiff-error-check"));
+    assert_eq!(cut.map(|_| ()).map_err(|e| e.0), Err("tiff-error-check"));
     assert_eq!(there.unwrap(), tiff(3), "the original changed");
     assert_eq!((saved, after.unwrap(), names), (Ok(()), tiff(4), 1));
 }

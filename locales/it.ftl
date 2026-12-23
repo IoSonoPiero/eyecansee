@@ -761,6 +761,8 @@ opt-wheel-hint = Tenendo premuto Ctrl, la rotellina ingrandisce sempre.
 opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina ingrandisce.
 opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
 opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
+opt-pdf-change-rule = Rispetta il divieto di modifica, quando il PDF lo chiede
+opt-pdf-rules-about-change = Alcuni PDF chiedono di non essere stampati, di non essere modificati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
 opt-pdf-rules-about = Alcuni PDF chiedono di non essere stampati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
 opt-pdf-print-scaling = Scala di stampa
 opt-pdf-print-scaling-none = Nessuna
@@ -2223,6 +2225,53 @@ hint-pages-file = Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc +
 keys-edit-pages = modifica pagine
 
 ## Pagine di un PDF: Salva, Salva come, Estrai (src/pdf_pages/save.rs)
+# Mentre il motore PDF fa il file nuovo; sotto, dopo qualche secondo.
+pdfpages-making = Preparo il PDF nuovo…
+pdfpages-making-about = Con un PDF grande possono servire fino a due minuti, e intanto gli altri PDF aspettano. **{ $name }** non è stato toccato.
+# Nella domanda di Salva, poi pages-remove-left: { $n } pagine tolte.
+pdfpages-save-removed = { $n ->
+    [one] Viene tolta **1 pagina**.
+   *[other] Vengono tolte **{ $n } pagine**.
+}
+# Nella domanda di Salva, Salva come ed Estrai, quando il PDF ha un modulo e qualche pagina resta fuori.
+pdfpages-form = Questo PDF contiene un modulo. Ciò che è scritto nei campi delle pagine lasciate fuori **resta dentro il file nuovo**, anche se non si vede più.
+# Nel nome del file nuovo di Salva come: "scan (modificato).pdf".
+pdfpages-copy-word = modificato
+# Nella barra di stato.
+pdfpages-saved = { $name } salvato.
+pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z lo annulla.
+# Perché Salva e Salva come sono spenti.
+pdfpages-nothing = Non è cambiato niente.
+pdfpages-too-many = Troppe modifiche in una volta sola per il motore PDF. Annulla le ultime finché Salva non funziona, salva, poi fai le altre.
+# Al posto di kept-title, kept-failed-phone e kept-failed-server, per un PDF.
+pdfpages-kept-title = PDF non salvato
+pdfpages-kept-phone = **{ $name }** non è stato salvato sul telefono.
+
+    { $error }
+
+    L'originale sul telefono è intatto.
+
+    Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul telefono:
+
+    { $folder }
+pdfpages-kept-server = **{ $name }** non è stato salvato sul server.
+
+    { $error }
+
+    L'originale sul server è intatto.
+
+    Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul server:
+
+    { $folder }
+# Annulla di un salvataggio (src/file_undo/saved.rs).
+menu-undo-save = Annulla il salvataggio
+undo-saving-title = Annullo il salvataggio
+off-undo-save-remote = Non si può annullare: l'ultimo salvataggio era su un telefono o un server.
+off-undo-save-gone = Non si può annullare: l'originale dell'ultimo salvataggio è stato eliminato definitivamente.
+undo-save-done = **{ $name }** è tornato com'era prima del salvataggio. La versione salvata è nel cestino.
+undo-save-changed = **{ $name }** è rimasto com'è: è stato cambiato, rinominato o tolto dopo il salvataggio.
+undo-save-gone = **{ $name }** è rimasto com'è: l'originale non è più nel cestino.
+undo-save-failed = Il salvataggio di **{ $name }** non è stato annullato: il file è come l'hai salvato.
 
 ## Pagine di un PDF: errori del motore (src/pdf_engine/write.rs)
 pdf-error-write = Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.
@@ -3208,6 +3257,7 @@ letter-menu-quit = E
 letter-menu-undo = A
 letter-menu-undo-move = A
 letter-menu-undo-copy = A
+letter-menu-undo-save = A
 letter-menu-cut = T
 letter-menu-copy = C
 letter-menu-copy-image = C

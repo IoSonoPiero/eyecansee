@@ -7,8 +7,6 @@
 mod keys;
 mod open;
 mod order;
-// Written apart: to be taken out once Save writes.
-#[allow(dead_code)]
 pub(crate) mod save;
 mod view;
 
@@ -45,7 +43,6 @@ pub(crate) struct Page {
     /// The one of the viewer, or read for this.
     doc: Arc<Doc>,
     /// What its file was like when the page was opened: another one is not written over.
-    #[allow(dead_code, reason = "read by Save (`Page::still`)")]
     seen: Seen,
     /// What can be done with it, as the engine says; `None` inside: an engine before 1.5, to update.
     /// `Err`: as the engine sent it from `read`, in words once the page is open (`pdf_pages_come`).
@@ -219,8 +216,7 @@ impl App {
 
     /// Whether the ban on changing it that a PDF's owner wrote in it is respected.
     pub(crate) fn pdf_change_rule(&self) -> bool {
-        // To write: the box of the Options, under those of printing and copying.
-        true
+        self.settings.pdf_change_rule
     }
 
     /// The PDF of the page open cannot be changed: the Keys list leaves out the keys that would.

@@ -84,13 +84,11 @@ impl Order {
 
     /// The plan of the whole new file, for Save and Save as: as the engine's `rebuild` takes it
     /// ("0-9 12r1 11").
-    #[allow(dead_code, reason = "asked by Save, written apart")]
     pub(crate) fn plan(&self) -> String {
         plan(&self.sheets)
     }
 
     /// The plan of the pages `chosen` alone, turned and in the order they are in here, for Extract.
-    #[allow(dead_code, reason = "asked by Extract, written apart")]
     pub(crate) fn plan_of(&self, chosen: &[usize]) -> String {
         plan(&self.split(chosen).0)
     }
