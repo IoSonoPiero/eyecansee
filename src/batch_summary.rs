@@ -338,6 +338,7 @@ mod tests {
         let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, ..outcome(&[], 1, 2, 2) }, String::new());
         assert!(s.text.starts_with("**1 immagine** nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **\\/p\\/converted**.\n**1 file** salvato in"), "{}", s.text);
         // Not made: why, in both languages, never an id nor the library's text.
+        #[cfg(unix)]
         let full = ("error-detail", "Unexpected (permanent) at write, context: { path: Fiori.pdf } => No space left on device (os error 28)".to_string());
         let cases = [
             ((crate::batch::pdf::TOO_LARGE, "Fiori.pdf".to_string()), ["1 GB", "Fiori"]),
