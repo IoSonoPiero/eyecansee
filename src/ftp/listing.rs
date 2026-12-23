@@ -50,11 +50,15 @@ pub(super) struct Item {
     /// MLSD, no line of LIST of that name that is not so (`mark_links`). A folder or a link not so
     /// is never gone down nor deleted (`tree.rs`): its path may be another item's.
     pub sure: bool,
+    /// Its name as LIST writes it, where the one read is another: with the space in front, or of
+    /// a link all that comes before its last " -> " (`written_other`); of MLSD, that of the line
+    /// of LIST read as this name (`mark_links`). Only to be said (`stopped::odd_name`).
+    pub written: Option<String>,
 }
 
 impl From<File> for Item {
     fn from(f: File) -> Self {
-        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false, listed: false, sure: false }
+        Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false, listed: false, sure: false, written: None }
     }
 }
 
@@ -153,7 +157,7 @@ fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool, bool) {
     for l in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty()) {
         match parse(l, mlsd) {
             Some(f) if mlsd => found.push(Item { unique: unique(l), sized: fact(l, "size").is_some(), sure: sure_mlsd(l, &f.name), ..f }),
-            Some(f) => found.push(Item { listed: true, sure: sure_list(l, &f.name), ..f }),
+            Some(f) => found.push(Item { listed: true, sure: sure_list(l, &f.name), written: written_other(l, &f.name), ..f }),
             None => unread |= !l.strip_prefix("total ").is_some_and(|n| n.trim().parse::<u64>().is_ok()),
         }
     }
@@ -195,6 +199,14 @@ fn written_name(line: &str) -> Option<&str> {
     rest.strip_prefix(' ')
 }
 
+/// The name a line of LIST writes, where it is not the one read (`Item::written`); `None` too where
+/// the line has other columns, so that what is after the eighth is not it.
+fn written_other(line: &str, name: &str) -> Option<String> {
+    let written = written_name(line)?;
+    let written = if line.starts_with('l') { written.rsplit_once(" -> ").map_or(written, |(n, _)| n) } else { written };
+    (written != name && written.trim_start().starts_with(name)).then(|| written.to_string())
+}
+
 /// Whether the name `name` that `suppaftp` read from a line of MLSD is the line's: all that
 /// follows its facts ("; "), with no space in front (`readable`).
 fn sure_mlsd(line: &str, name: &str) -> bool {
@@ -227,8 +239,10 @@ pub(super) fn mark_links(items: &mut [Item], list: &str, folders: bool) {
     let unsure = |f: &Item| folders && unread && f.dir && !listed.iter().any(|l| l.name == f.name);
     let link = |f: &Item| listed.iter().any(|l| l.link && l.name == f.name) || unsure(f);
     for f in items.iter_mut() {
-        if listed.iter().any(|l| l.name == f.name && !l.sure) {
+        let mut unsure = listed.iter().filter(|l| l.name == f.name && !l.sure).peekable();
+        if unsure.peek().is_some() {
             f.sure = false;
+            f.written = unsure.find_map(|l| l.written.clone());
         }
     }
     for f in items.iter_mut().filter(|f| !f.link) {

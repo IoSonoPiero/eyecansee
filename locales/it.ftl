@@ -337,6 +337,13 @@ transfer-files-kept = { $n ->
     [one] **1 file** copiato in **{ $dir }** ma non spostato: l'originale è rimasto dove era.
    *[other] **{ $n } file** copiati in **{ $dir }** ma non spostati: gli originali sono rimasti dove erano.
 }
+transfer-kept-name = { $space ->
+    [yes] Motivo: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
+        Su questo server si può scambiare con un altro nome, quindi lì EyeCanSee non elimina niente.
+   *[no] Motivo: in **{ $folder }** c'è **«{ $name }»**.
+        Su questo server il nome si può scambiare con un altro, quindi lì EyeCanSee non elimina niente.
+}
+transfer-kept-folder = Motivo: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella, quindi EyeCanSee non la elimina.
 transfer-folders-moved = { $n ->
     [one] **1 cartella** spostata in **{ $dir }**.
    *[other] **{ $n } cartelle** spostate in **{ $dir }**.
@@ -1022,6 +1029,14 @@ delete-unseen-found = { $n ->
        *[trash] Finiranno nel cestino anche quelli
     }: controllala con il file manager se non sei sicuro.
 delete-unseen-failed = Non è stato possibile controllare la cartella: potrebbe contenere file o cartelle che EyeCanSee non mostra.
+delete-name-unsure = { $space ->
+    [yes] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
+        Su questo server si può scambiare con un altro nome, e si rischia di eliminare la cosa sbagliata.
+   *[no] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**.
+        Su questo server il nome si può scambiare con un altro, e si rischia di eliminare la cosa sbagliata.
+}
+delete-folder-or-link = Eliminazione fermata: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella.
+    Se fosse un collegamento, si eliminerebbero i file di quell'altra cartella.
 delete-move-to-trash = Sposta nel cestino
 delete-yes = Elimina
 delete-no = Annulla
@@ -1291,7 +1306,7 @@ hint-audio-play = Spazio, clic: pausa e riprendi | Ctrl + ← →: 5 secondi ind
 hint-audio-volume = ↑ ↓, rotellina: volume | M: toglie e rimette l'audio
 hint-pdf-pages = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina
 hint-pdf-pages-print = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina | Ctrl + P: stampa
-hint-pdf-zoom = Ctrl + rotellina, + e −: zoom | Trascinare fuori dal testo: spostare | 0: larga come la finestra (al massimo 100%) | 1: 100%, la misura vera
+hint-pdf-zoom = Ctrl + rotellina, + e −: zoom | Trascinare fuori dal testo: spostare | 0: larga come la finestra (al massimo 100%) | 1: 100%
 hint-pdf-text = Trascinare sul testo: selezionare | Doppio clic su una parola: selezionarla | Ctrl + A: tutto il testo | Ctrl + C: copia il testo selezionato | Ctrl + F: cerca
 hint-pdf-view = F9: mostra o nasconde le miniature delle pagine | Ctrl + L: livelli | F11: schermo intero | F1: guida | Doppio clic fuori dal testo: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-pdf-files = →, Spazio: file successivo | ←, Backspace: file precedente | Ctrl + Inizio, Ctrl + Fine: primo, ultimo file
@@ -1687,7 +1702,8 @@ convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo se la salvi in
 convert-first-only = Questa immagine è animata: viene salvato solo il fotogramma mostrato.
 convert-one-page = Questo file ha { $total } pagine: viene salvata solo la pagina { $n }.
 convert-all-pages = Tutte le pagine ({ $total })
-convert-page-size = Solo la pagina { $n }: { $size } su disco
+# «Tutte le pagine» spuntata: prima di Salva si fa solo quella mostrata, quindi il peso è il suo.
+convert-page-size = Pagina { $n } di { $total }: { $size } su disco. Vengono salvate tutte.
 convert-page-failed = La pagina { $detail } non si può convertire, quindi non è stato salvato niente. Togli la spunta a Tutte le pagine per salvare solo la pagina mostrata.
 convert-no-meta = L'originale non ha metadati.
 convert-meta-unsupported = Questo formato non può contenere metadati.
@@ -2690,6 +2706,11 @@ summary-saved = { $n ->
 summary-pdf = { $n ->
     [one] **1 immagine** nel PDF **{ $name }**, salvato in **{ $folder }**.
    *[other] **{ $n } immagini** nel PDF **{ $name }**, salvato in **{ $folder }**.
+}
+# Lo stesso con più pagine che immagini: un TIFF a più pagine le mette tutte.
+summary-pdf-pages = { $n ->
+    [one] **1 immagine** nel PDF **{ $name }** (**{ $pages } pagine**), salvato in **{ $folder }**.
+   *[other] **{ $n } immagini** nel PDF **{ $name }** (**{ $pages } pagine**), salvato in **{ $folder }**.
 }
 summary-pages = { $n ->
     [one] **1 pagina** salvata in un file suo.

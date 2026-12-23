@@ -235,7 +235,7 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
         from.delete(src, Deletion::Permanent).await?;
         return Ok(true);
     }
-    let links = Links::find(from, src, copied).await?;
+    let links = Links::find(from, src, copied, p).await?;
     let files: Vec<&String> = copied.iter().filter(|f| !f.ends_with('/') && !links.through(&parent(f))).collect();
     let _removing = Removing::start(p, files.len());
     let mut folders: Vec<&String> = copied.iter().filter(|f| f.ends_with('/')).collect();
@@ -362,9 +362,9 @@ impl Links {
     /// it was taken for a folder, and what it leads to went), nor when its real path is not
     /// answered there (B1C, 19/12): then nothing goes. On this computer as before (Piero, 19/12):
     /// a real path not answered tells no link.
-    async fn find(from: &Store, src: &str, copied: &[String]) -> Result<Links, Error> {
+    async fn find(from: &Store, src: &str, copied: &[String], p: &Progress) -> Result<Links, Error> {
         if let Store::Ftp(server) = from {
-            return Ok(Links::on_ftp(server, src, copied).await);
+            return Ok(Links::on_ftp(server, src, copied, p).await);
         }
         let mut links = Links::default();
         if from.is_link(src).await? {
@@ -393,8 +393,8 @@ impl Links {
     /// leads to; first fault of the review of 19/12, the link chosen itself, to a folder beside
     /// it). A folder not told (a server whose listings do not say, B2C of 19/12; the connection
     /// lost) is not gone down either: it stays, its files counted as copied but not moved
-    /// (`remove_link` fails).
-    async fn on_ftp(server: &crate::ftp::Server, src: &str, copied: &[String]) -> Links {
+    /// (`remove_link` fails), and why in `Progress::kept_why`.
+    async fn on_ftp(server: &crate::ftp::Server, src: &str, copied: &[String], p: &Progress) -> Links {
         let mut links = Links::default();
         let mut dirs: Vec<&String> = copied.iter().filter(|f| f.ends_with('/') && f.starts_with(src)).collect();
         dirs.sort_by_key(|d| d.matches('/').count());
@@ -411,6 +411,9 @@ impl Links {
                 }
                 Err(e) => {
                     log!("move: {dir:?} not told from a link: {e:?}; nothing below it goes");
+                    if crate::ftp::stopped::ours(&e) {
+                        let _ = p.kept_why.set(e);
+                    }
                     links.mark(dir, copied);
                 }
             }

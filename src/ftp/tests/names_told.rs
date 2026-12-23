@@ -1,7 +1,7 @@
 //! The two faults of the review of 19/12 (third round) on servers whose LIST writes every link as
 //! one (`tree::lists_links`), and the names a listing could mix up. On vsftpd with its default
 //! (`force_dot_files` off) LIST leaves out the trash `.EyeCanSee-trash`: emptying it stopped with
-//! "delete-unseen-failed"; `LIST -a` tells it. A folder ` x` beside a link `x` was read as a
+//! "delete-folder-or-link"; `LIST -a` tells it. A folder ` x` beside a link `x` was read as a
 //! second "x", and the deletion went down the link: the files where it leads were deleted. A name
 //! not read for sure (a space in front, " -> ", twice in a listing) stops a
 //! deletion; nothing goes. Server: `fake.rs` (`fake/odd.rs`), greetings with made-up versions, the
@@ -10,12 +10,12 @@
 use super::super::Server;
 use super::fake;
 
-const VSFTPD: &str = "(vsFTPd 3.0.5)";
-const PYFTPDLIB: &str = "pyftpdlib 1.5.10 ready.";
-const SFTPGO: &str = "SFTPGo_2.7.5";
+pub(super) const VSFTPD: &str = "(vsFTPd 3.0.5)";
+pub(super) const PYFTPDLIB: &str = "pyftpdlib 1.5.10 ready.";
+pub(super) const SFTPGO: &str = "SFTPGo_2.7.5";
 
 /// The fake server, greeting as `greeting`.
-fn server(greeting: &'static str) -> (std::sync::Arc<Server>, std::sync::Arc<fake::Seen>) {
+pub(super) fn server(greeting: &'static str) -> (std::sync::Arc<Server>, std::sync::Arc<fake::Seen>) {
     let (target, seen) = fake::start();
     *seen.greeting.lock().unwrap() = Some(greeting);
     (Server::shared(target), seen)
@@ -29,7 +29,7 @@ async fn delete(s: &Server, seen: &fake::Seen, path: &str) -> Result<(), &'stati
 }
 
 /// The file where every link of these folders leads.
-fn precious_kept(seen: &fake::Seen) -> bool {
+pub(super) fn precious_kept(seen: &fake::Seen) -> bool {
     !seen.deleted("target", "precious.jpg") && !seen.deleted("", "target")
 }
 
@@ -61,26 +61,30 @@ fn vsftpd_trash_a_link_only_the_link_goes() {
 fn vsftpd_trash_list_a_refused_stops() {
     let (s, seen) = server(VSFTPD);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        assert_eq!(delete(&s, &seen, "vs-no-a/.EyeCanSee-trash/").await, Err("delete-unseen-failed"));
+        assert_eq!(delete(&s, &seen, "vs-no-a/.EyeCanSee-trash/").await, Err("delete-folder-or-link"));
         assert!(!seen.deleted("vs-no-a/.EyeCanSee-trash", "a.jpg") && seen.deles.lock().unwrap().is_empty());
     });
 }
 
 /// What `moved` gives back: the local folder, the result, the originals left and kept, the
 /// names left out (`Progress::refused`), and the server.
-type Moved = (std::path::PathBuf, Result<(), &'static str>, usize, usize, Vec<String>, std::sync::Arc<fake::Seen>);
+pub(super) type Moved = (std::path::PathBuf, Result<(), &'static str>, usize, usize, Vec<String>, std::sync::Arc<fake::Seen>);
 
 /// Cut and Paste to this computer, `paths` of the server (`Moved`).
 fn moved(greeting: &'static str, paths: &[&str], tag: &str) -> Moved {
-    use crate::transfer::{Clip, Progress, run};
+    moved_with(greeting, paths, tag, &crate::transfer::Progress::default())
+}
+
+/// `moved`, told to `p`.
+pub(super) fn moved_with(greeting: &'static str, paths: &[&str], tag: &str, p: &crate::transfer::Progress) -> Moved {
+    use crate::transfer::{Clip, run};
     let dir = std::env::temp_dir().join(format!("eyecansee-names-told-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let local = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
     let (s, seen) = server(greeting);
     let clip = Clip { op: crate::source::Store::Ftp(s), base: "ftp://test-names-told/".into(), paths: paths.iter().map(|p| p.to_string()).collect(), cut: true, text: String::new() };
-    let p = Progress::default();
-    let (_, r) = tokio::runtime::Runtime::new().unwrap().block_on(run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p));
+    let (_, r) = tokio::runtime::Runtime::new().unwrap().block_on(run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), p));
     let (left, kept) = (p.left.lock().unwrap().len(), p.kept.load(std::sync::atomic::Ordering::Relaxed));
     let refused = p.refused.lock().unwrap().clone();
     println!("move of {paths:?}: {r:?}; left {left}; kept {kept}; refused {refused:?}; DELE: {:?}", seen.deles.lock().unwrap());
@@ -107,7 +111,7 @@ fn space_before_a_name_beside_a_link() {
     let (s, seen) = server(VSFTPD);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for path in ["sp/x/", "sp/"] {
-            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-name-unsure"), "{path}");
         }
         assert!(precious_kept(&seen), "where the link leads was touched");
         assert!(!seen.deleted("sp/ x", "in.jpg") && seen.deles.lock().unwrap().is_empty());
@@ -165,7 +169,7 @@ fn space_before_a_hidden_name() {
     let (s, seen) = server(VSFTPD);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for path in ["hsp/.x/", "hsp/"] {
-            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-name-unsure"), "{path}");
         }
         assert!(precious_kept(&seen) && !seen.deleted("hsp/ .x", "in.jpg") && seen.deles.lock().unwrap().is_empty());
     });
@@ -177,7 +181,7 @@ fn arrow_in_a_link_name() {
     let (s, seen) = server(VSFTPD);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for path in ["arr/a/", "arr/"] {
-            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-name-unsure"), "{path}");
         }
         assert!(precious_kept(&seen) && !seen.deleted("arr/a", "in.jpg") && seen.deles.lock().unwrap().is_empty());
     });
@@ -219,7 +223,7 @@ fn go_link_with_an_arrow() {
     let (s, seen) = server(SFTPGO);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for path in ["go-odd/a/", "go-odd/"] {
-            assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{path}");
+            assert_eq!(delete(&s, &seen, path).await, Err("delete-name-unsure"), "{path}");
         }
         assert!(precious_kept(&seen) && !seen.deleted("go-odd/a", "in.jpg") && seen.deles.lock().unwrap().is_empty());
     });
@@ -251,7 +255,7 @@ fn space_before_a_name_alone() {
         let (s, seen) = server(greeting);
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             for path in ["lsp/", "lsp/ x/"] {
-                assert_eq!(delete(&s, &seen, path).await, Err("delete-unseen-failed"), "{greeting}: {path}");
+                assert_eq!(delete(&s, &seen, path).await, Err("delete-name-unsure"), "{greeting}: {path}");
             }
             assert!(!seen.deleted("lsp", "a.jpg") && !seen.deleted("lsp/ x", "in.jpg"), "{greeting}: a file went");
             assert!(seen.deles.lock().unwrap().is_empty(), "{greeting}: DELE sent");

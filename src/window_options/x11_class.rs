@@ -56,16 +56,20 @@ mod tests {
         assert_eq!(super::class("made-up"), b"made-up\0made-up\0");
     }
 
-    /// The window's id is the one the .desktop file of its package is found by: `StartupWMClass`
-    /// if it has one, or the file's name. The published copy and the test copy never share it.
+    /// The window's id is the one the .desktop file of its package is found by: `StartupWMClass`,
+    /// so also under another file name (an AppImage put in the menu by another program). The
+    /// published copy and the test copy never share it.
     #[test]
     fn the_id_of_each_desktop_file() {
-        // AppImage, RPM, install-linux.sh: `eyecansee.desktop`, no `StartupWMClass`.
-        assert_eq!((value(PUBLIC, "StartupWMClass="), value(PUBLIC, "Icon=")), (None, Some("eyecansee")));
+        // AppImage, RPM, install-linux.sh: `eyecansee.desktop`.
+        assert_eq!((value(PUBLIC, "StartupWMClass="), value(PUBLIC, "Icon=")), (Some("eyecansee"), Some("eyecansee")));
         for (file, text) in [("eyecansee.spec", include_str!("../../eyecansee.spec")), ("install-linux.sh", include_str!("../../install-linux.sh"))] {
             assert!(text.contains("/applications/eyecansee.desktop"), "{file}");
         }
-        // Flatpak: flatpak-builder gives the file and the icon the id of the app.
+        // Flatpak: flatpak-builder gives the file and the icon the id of the app, not the class:
+        // the recipe does, or the file would name a window that is not there.
+        let class = value(FLATPAK, "- sed -i 's/^StartupWMClass=.*/StartupWMClass=").expect("the class left as it is");
+        assert_eq!(class.split_once('/'), Some((FLATPAK_ID, "' /app/share/applications/eyecansee.desktop")));
         assert_eq!(value(FLATPAK, "app-id:"), Some(FLATPAK_ID));
         assert_eq!((value(FLATPAK, "rename-desktop-file:"), value(FLATPAK, "rename-icon:")), (Some("eyecansee.desktop"), Some("eyecansee")));
         assert_eq!(app_id(Some(FLATPAK_ID.into())), FLATPAK_ID);
@@ -74,7 +78,7 @@ mod tests {
         assert_eq!(value(TEST_COPY, "StartupWMClass="), Some("eyecansee-prova"));
         assert_eq!(value(TEST_COPY, "Icon="), Some("$DIR/eyecansee-prova.png"));
         // This build is one of the two.
-        assert_eq!(app_id(None), if cfg!(feature = "test-copy") { "eyecansee-prova" } else { "eyecansee" });
+        assert_eq!(Some(app_id(None).as_str()), value(if cfg!(feature = "test-copy") { TEST_COPY } else { PUBLIC }, "StartupWMClass="));
     }
 
     /// Where the copy of this test inside the server without a screen writes what it saw.
