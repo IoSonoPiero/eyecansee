@@ -51,7 +51,7 @@ pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static
     match last {
         _ if viewing => Some("tb-off-viewer"),
         _ if busy => Some("off-undo-busy"),
-        Last::Nothing => Some("off-undo-nothing"),
+        Last::Nothing => Some("edit-off-undo"),
         Last::Remote => Some("off-undo-remote"),
         Last::Saved(why) => Some(why),
         Last::Local(_) => None,
@@ -399,12 +399,19 @@ mod tests {
     #[test]
     fn when_undo_is_off() {
         assert_eq!(undo_id(true, false, &record(true)), Some("tb-off-viewer"));
-        assert_eq!(undo_id(false, false, &Last::Nothing), Some("off-undo-nothing"));
+        assert_eq!(undo_id(false, false, &Last::Nothing), Some("edit-off-undo"));
         assert_eq!(undo_id(false, false, &Last::Remote), Some("off-undo-remote"));
         assert_eq!(undo_id(false, true, &record(true)), Some("off-undo-busy"));
         assert_eq!(undo_id(false, true, &Last::Nothing), Some("off-undo-busy"), "the undo under way, not nothing to undo");
         assert_eq!(undo_id(false, false, &record(false)), None);
         assert_eq!(undo_id(false, false, &Last::Saved("off-undo-save-gone")), Some("off-undo-save-gone"));
+        // The saves of the pages of a PDF are undone too: only of a copy or a move is one named.
+        for id in ["edit-off-undo", "off-undo-save-gone", "off-undo-save-remote"] {
+            for (lang, words) in [("en", ["move", "copy"]), ("it", ["spostament", "copia"])] {
+                let said = crate::i18n::I18n::new(lang).t(id).to_lowercase();
+                assert!(said != id && !words.iter().any(|w| said.contains(w)), "{said}");
+            }
+        }
         let Last::Local(mut save) = record(false) else { unreachable!() };
         save.saved = true;
         assert_eq!(undo_label(&Last::Local(save)), "menu-undo-save");
@@ -437,7 +444,7 @@ mod tests {
         assert_eq!(h.app.status.status_note.as_deref(), Some(said.as_str()));
         assert!(said.contains(&*dir.to_string_lossy()), "{said}");
         h.key_with(Key::Z, Modifiers::COMMAND);
-        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("off-undo-nothing")));
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("edit-off-undo")));
         h.until(|app| app.files().len() == 2, "the file back in the grid");
     }
 

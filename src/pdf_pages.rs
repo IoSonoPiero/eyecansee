@@ -67,6 +67,8 @@ enum Do {
     Drop { held: usize, before: usize },
     Undo,
     Redo,
+    /// All the pages as they were when opened.
+    Restore,
     /// All the pages chosen, or none.
     All(bool),
     /// The page `at` in or out of the choice; with `shift` all those up to it (`Choice::click`).
@@ -119,6 +121,7 @@ impl Page {
             Do::Remove if chosen() == self.order.sheets().len() => Some("tiff-error-no-pages"),
             Do::Undo if !self.order.steps().0 => Some("edit-off-undo"),
             Do::Redo if !self.order.steps().1 => Some("edit-off-redo"),
+            Do::Restore if !self.order.changed() => Some("pdfpages-nothing"),
             _ => None,
         }
     }
@@ -140,8 +143,12 @@ impl Page {
                 self.look.cursor = held;
                 self.change(|order, chosen| order.move_to(chosen, before));
             }
-            Do::Undo | Do::Redo => {
-                self.change(|order, _| _ = if matches!(what, Do::Undo) { order.undo() } else { order.redo() });
+            Do::Undo | Do::Redo | Do::Restore => {
+                self.change(|order, _| match what {
+                    Do::Undo => _ = order.undo(),
+                    Do::Redo => _ = order.redo(),
+                    _ => order.restore(),
+                });
                 // On what the next key works on, wherever the keyboard was.
                 if let Some(&first) = self.choice.pages(true).first() {
                     self.look.cursor = first;
@@ -158,7 +165,7 @@ impl Page {
     }
 
     /// The order changed by `change`, given the places chosen. The choice and the keyboard stay on
-    /// their pages wherever they go; pages that come back (undone) are chosen, to be seen.
+    /// their pages wherever they go; pages that come back (undone, restored) are chosen, to be seen.
     fn change(&mut self, change: impl FnOnce(&mut Order, &[usize])) {
         let chosen = self.choice.pages(true);
         let before = self.order.sheets().to_vec();
@@ -287,7 +294,7 @@ impl App {
     /// `what` done, or, asked with a key (`key`) while it is off, why it is not.
     fn pdf_pages_do(&mut self, what: &Do, offs: &view::Offs, key: bool) {
         let Some(page) = &mut self.pdf_pages.page else { return };
-        let changes = matches!(what, Do::Turn(_) | Do::Remove | Do::Shift(_) | Do::Drop { .. } | Do::Undo | Do::Redo);
+        let changes = matches!(what, Do::Turn(_) | Do::Remove | Do::Shift(_) | Do::Drop { .. } | Do::Undo | Do::Redo | Do::Restore);
         // Said at the top already.
         if changes && (offs.barred.is_some() || offs.busy) {
             return;

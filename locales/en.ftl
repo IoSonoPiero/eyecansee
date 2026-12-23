@@ -3037,7 +3037,6 @@ off-save-drawing = A CAD drawing cannot be saved over its file. Use Save as… f
 off-save-played = Nothing to save: rotate the video first; audio files are not changed in the viewer.
 off-save-as-played = Save as… is for images and for the frames of videos: audio files are converted with Convert… in the grid.
 off-save-frame-wait = The frame can be saved once the video has opened in the viewer.
-off-undo-nothing = No move or copy of files to undo.
 off-undo-remote = Cannot undo: the last copy or move involved a phone or a server.
 off-undo-busy = Wait for the copy, move or undo in progress to finish.
 off-clip-empty = Nothing to take out: Copy or Cut first.

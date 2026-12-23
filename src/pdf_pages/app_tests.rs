@@ -457,6 +457,18 @@ fn changes_not_lost() {
     assert!(h.app.holds_outside());
     h.app.close_pdf_pages();
     assert!(!h.app.pdf_pages_shown() && !h.app.holds_outside());
+
+    // All restored: nothing to lose, Esc closes without asking.
+    let mut h = opened("pages-restored", &fake::file(4, None));
+    h.key(Key::Space);
+    h.key_with(Key::R, CTRL);
+    let offs = h.app.pdf_pages_offs();
+    h.app.pdf_pages_do(&super::Do::Restore, &offs, false);
+    h.frame(Vec::new());
+    assert_eq!(state(&h).0, "0-3");
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(!h.app.pdf_pages_shown() && !h.app.asking(), "asked about nothing");
 }
 
 /// A PDF with a password not typed yet: "Edit pages…" is off and says to open it first, once its
@@ -615,6 +627,110 @@ fn made(pages: u32) -> Page {
     page
 }
 
+/// The page drawn once by itself, without the app.
+struct Once {
+    asked: Vec<super::Do>,
+    nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
+    /// The texts, and whether each was cut short.
+    texts: Vec<(String, bool)>,
+}
+
+fn drawn(ctx: &egui::Context, size: egui::Vec2, events: Vec<Event>, page: &mut Page, i18n: &I18n, offs: &Offs) -> Once {
+    // Half a second between two: a hint is there at the second.
+    let time = Some(ctx.input(|i| i.time) + 0.5);
+    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)), time, events, ..Default::default() };
+    let _engine = crate::pdf::pretend_engine();
+    let mut asked = Vec::new();
+    let mut out = ctx.run_ui(raw, |ui| asked.extend(view::page(ui, page, i18n, offs).asked));
+    out.textures_delta.clear();
+    let mut texts = Vec::new();
+    out.shapes.iter().for_each(|c| texts_of(&c.shape, &mut texts));
+    Once { asked, nodes: out.platform_output.accesskit_update.expect("no accessibility tree").nodes, texts }
+}
+
+fn texts_of(shape: &egui::Shape, out: &mut Vec<(String, bool)>) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts_of(s, out)),
+        egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.elided)),
+        _ => {}
+    }
+}
+
+/// A context as the app's, for `drawn`.
+fn context() -> egui::Context {
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx, crate::settings::ThemeChoice::Dark);
+    ctx.enable_accesskit();
+    ctx
+}
+
+/// Restore all is on only with the pages not as when opened, and off says why; a click brings back
+/// the order, the turns and the pages taken out, these ticked, in one step for Undo and Redo.
+#[test]
+fn restore_all() {
+    for (lang, name, why) in [("en", "Restore all", "Nothing has been changed."), ("it", "Ripristina tutto", "Non è cambiato niente.")] {
+        let i18n = I18n::new(lang);
+        let mut page = made(5);
+        let ctx = context();
+        let draw = |page: &mut Page, events, offs: &Offs| drawn(&ctx, egui::vec2(675.0, 550.0), events, page, &i18n, offs);
+        // Whether the button is on, and its middle.
+        let button = |once: &Once| {
+            let (_, n) = once.nodes.iter().find(|(_, n)| n.label().is_some_and(|l| l.starts_with(name))).expect("no button");
+            let b = n.bounds().unwrap();
+            (!n.is_disabled(), egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+        };
+        let (barred, busy) = (Offs { barred: Some("made up".into()), ..Offs::default() }, Offs { busy: true, ..Offs::default() });
+        let none = Offs::default();
+
+        draw(&mut page, Vec::new(), &none);
+        let (on, at) = button(&draw(&mut page, vec![Event::PointerMoved(egui::pos2(300.0, 300.0))], &none));
+        assert!(!on, "{lang}: on with nothing changed");
+        draw(&mut page, vec![Event::PointerMoved(at)], &none);
+        let hint = (0..6).map(|_| draw(&mut page, Vec::new(), &none)).last().unwrap();
+        assert!(hint.texts.contains(&(format!("{name}: {why}"), false)), "{lang}: {:?}", hint.texts);
+
+        page.make(&super::Do::Tick { at: 1, shift: false });
+        page.make(&super::Do::Turn(1));
+        page.make(&super::Do::Shift(true));
+        page.make(&super::Do::Tick { at: 0, shift: false });
+        page.make(&super::Do::Remove);
+        assert_eq!((page.order.plan().as_str(), page.choice.pages(true)), ("2-4", vec![]));
+        assert!(!button(&draw(&mut page, Vec::new(), &barred)).0, "{lang}: on in a PDF that cannot be changed");
+        assert!(!button(&draw(&mut page, Vec::new(), &busy)).0, "{lang}: on while the file is written");
+        assert!(button(&draw(&mut page, Vec::new(), &none)).0, "{lang}: off with the pages changed");
+        let press = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        draw(&mut page, press(true), &none);
+        let asked = draw(&mut page, press(false), &none).asked;
+        assert!(matches!(asked[..], [super::Do::Restore]), "{lang}: {asked:?}");
+        page.make(&asked[0]);
+        assert_eq!((page.order.plan().as_str(), page.order.changed()), ("0-4", false));
+        assert_eq!((page.choice.pages(true), page.look.cursor), (vec![0, 1], 0), "the pages that came back");
+        assert!(!button(&draw(&mut page, Vec::new(), &none)).0, "{lang}: on again");
+        page.make(&super::Do::Undo);
+        assert_eq!(page.order.plan(), "2-4", "Undo");
+        page.make(&super::Do::Redo);
+        assert_eq!(page.order.plan(), "0-4", "Redo");
+    }
+}
+
+/// In the narrowest window, 675x550, the row of the tools is whole, how many pages are ticked too,
+/// with 1,000 pages all ticked.
+#[test]
+fn the_tools_fit_the_window() {
+    for lang in ["en", "it"] {
+        let i18n = I18n::new(lang);
+        let mut page = made(1000);
+        page.make(&super::Do::All(true));
+        let ctx = context();
+        let once = (0..3).map(|_| drawn(&ctx, egui::vec2(675.0, 550.0), Vec::new(), &mut page, &i18n, &Offs::default())).last().unwrap();
+        let count = i18n.t_args("pages-chosen", &[("n", "1000"), ("total", "1000")]);
+        assert!(once.texts.contains(&(count.clone(), false)), "{lang}: {count:?} cut short or missing: {:?}", once.texts);
+        let right = once.nodes.iter().filter(|(_, n)| n.label() == Some(&count) || n.value() == Some(&count)).filter_map(|(_, n)| n.bounds()).map(|b| b.x1).fold(0.0, f64::max);
+        eprintln!("{lang}: the tools end at {right:.0} of 675");
+        assert!(right > 0.0 && right <= 675.0, "{lang}: {right}");
+    }
+}
+
 /// A screen reader has a name for every page (its number, where it was, how it is turned) and for
 /// every button, in both languages; at the narrowest window every button is inside it.
 #[test]
@@ -625,27 +741,18 @@ fn named_and_in_the_window() {
         page.make(&super::Do::Tick { at: 0, shift: false });
         page.make(&super::Do::Turn(1));
         page.make(&super::Do::Shift(true));
-        let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, crate::settings::ThemeChoice::Dark);
-        ctx.enable_accesskit();
+        let ctx = context();
         let size = egui::vec2(675.0, 300.0);
-        let mut nodes = Vec::new();
-        for _ in 0..3 {
-            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
-            let _engine = crate::pdf::pretend_engine();
-            let mut out = ctx.run_ui(raw, |ui| _ = view::page(ui, &mut page, &i18n, &Offs::default()));
-            out.textures_delta.clear();
-            nodes = out.platform_output.accesskit_update.expect("no accessibility tree").nodes;
-        }
+        let nodes = (0..3).map(|_| drawn(&ctx, size, Vec::new(), &mut page, &i18n, &Offs::default()).nodes).last().unwrap();
         let clicks: Vec<_> = nodes.iter().map(|(_, n)| n).filter(|n| matches!(n.role(), egui::accesskit::Role::Button | egui::accesskit::Role::CheckBox)).collect();
-        assert!(clicks.len() >= 16, "{lang}: {}", clicks.len());
+        assert!(clicks.len() >= 17, "{lang}: {}", clicks.len());
         for n in &clicks {
             assert!(n.label().is_some_and(|l| !l.is_empty()), "{lang}: no name: {n:?}");
             let b = n.bounds().unwrap();
             assert!(b.x0 >= 0.0 && b.x1 <= f64::from(size.x) + 0.5, "{lang}: {:?} out of the window: {b:?}", n.label());
         }
         let named: Vec<&str> = clicks.iter().filter_map(|n| n.label()).collect();
-        for name in ["edit-undo", "edit-redo", "tf-rotate-ccw", "tf-rotate-cw", "pdfpages-remove", "menu-save", "keys-button"] {
+        for name in ["edit-undo", "edit-redo", "menu-restore-all", "tf-rotate-ccw", "tf-rotate-cw", "pdfpages-remove", "menu-save", "keys-button"] {
             assert!(named.iter().any(|n| n.starts_with(&i18n.t(name))), "{lang}: {name} not in {named:?}");
         }
         assert!(named.contains(&second), "{lang}: {named:?}");

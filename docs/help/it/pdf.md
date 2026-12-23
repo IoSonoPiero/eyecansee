@@ -62,6 +62,7 @@ Un clic su una pagina la spunta, un altro clic toglie la spunta; **Maiusc** + cl
 - **Ruota**: un quarto di giro a destra o a sinistra.
 - **Togli**: le pagine spariscono subito, e **Annulla** le riporta. Deve restarne almeno una.
 - **Annulla** e **Ripeti**: ogni modifica, una alla volta.
+- **Ripristina tutto**: tutte le pagine, non solo quelle spuntate, tornano com'erano quando hai aperto questa schermata, comprese quelle tolte. **Annulla** ti riporta alle tue modifiche.
 
 Per spostare le pagine trascinane una: la linea mostra dove va. Se è spuntata, vanno con lei anche le altre spuntate. Una pagina che ha cambiato posto dice sotto quale era nel file.
 
