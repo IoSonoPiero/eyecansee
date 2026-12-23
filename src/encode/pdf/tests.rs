@@ -486,6 +486,20 @@ fn too_large_is_an_error() {
     assert!(it.told_plainly("convert-error", TOO_LARGE, "convert-error-other").contains("PDF"), "said, not only refused");
 }
 
+/// A colour of Display P3, whose channels are as those of sRGB, in sRGB (the primaries of the two,
+/// SMPTE EG 432-1 and IEC 61966-2-1, both with the white D65).
+fn p3_to_srgb(p3: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = p3.map(|v| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    });
+    [1.224940 * r - 0.224940 * g, -0.042057 * r + 1.042057 * g, -0.019638 * r - 0.078636 * g + 1.098274 * b].map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        let v = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (v * 255.0).round() as u8
+    })
+}
+
 /// The PDFs as poppler reads them: sound, their pages measured, the pictures as they were put and
 /// drawn with their colours.
 #[test]
@@ -534,6 +548,29 @@ fn pdf_read_by_poppler_live() {
                 assert!(got.0.iter().zip(want.0).all(|(a, b)| a.abs_diff(b) <= 4), "{name} {paper:?} at {x},{y}: {got:?}, wanted {want:?}");
             }
             assert!(paper == Paper::Image || drawn.get_pixel(5, 5) == &Rgb([255, 255, 255]));
+        }
+    }
+    // A real profile: poppler gives the colours of a screen in sRGB, those of the picture as they
+    // are with the profile of sRGB, brought there from Display P3 with that.
+    let (srgb, p3) = (moxcms::ColorProfile::new_srgb().encode().unwrap(), moxcms::ColorProfile::new_display_p3().encode().unwrap());
+    let soft = RgbImage::from_fn(192, 96, |x, y| Rgb([if x < 96 { 200 } else { 110 }, if y < 48 { 100 } else { 170 }, 120]));
+    for (name, icc, wide) in [("sRGB", include_bytes!("../../../assets/icc/sRGB-v2-micro.icc").to_vec(), false), ("sRGB made", srgb, false), ("Display P3", p3, true)] {
+        for o in [options(), lossless()] {
+            let original = original_with(ImageRgb8(soft.clone()), None, Some(icc.clone()), None, None);
+            std::fs::write(dir.join("p.pdf"), original.encode(&Options { pdf_paper: Paper::Image, jpeg_quality: 95, ..o }).unwrap()).unwrap();
+            let list = run("pdfimages", &["-list", "p.pdf"]);
+            assert_eq!(list.lines().nth(2).unwrap().split_whitespace().nth(5), Some("icc"), "{name}: {list}");
+            run("pdftoppm", &["-r", "96", "-png", "-singlefile", "p.pdf", "p"]);
+            let drawn = image::open(dir.join("p.png")).unwrap().to_rgb8();
+            for (x, y) in [(48, 24), (144, 24), (48, 72), (144, 72)] {
+                let (got, own) = (drawn.get_pixel(x, y), soft.get_pixel(x, y));
+                let want = if wide { p3_to_srgb(own.0) } else { own.0 };
+                let far = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).map(|(a, b)| a.abs_diff(b)).max().unwrap();
+                println!("{name}, without loss {}: {:?} drawn {:?}, wanted {want:?}", o.pdf_lossless, own.0, got.0);
+                // The most vivid of them, as grey is the same in both.
+                assert!(!wide || own.0 != [200, 100, 120] || far(want, own.0) > 8, "the profile would not be seen");
+                assert!(far(got.0, want) <= 4, "{name} at {x},{y}: {got:?}, wanted {want:?}");
+            }
         }
     }
     // The JPEG taken out has its metadata.
