@@ -53,6 +53,42 @@ A PDF with layers (maps, technical drawings) has the **Layers** button in the st
 
 A PDF that needs a password to be opened has a padlock in the grid in place of its thumbnail. When you open it, EyeCanSee asks for the password, and remembers it only until you close EyeCanSee. The padlock stays in the grid also after the password, so the first page is never saved among the thumbnails.
 
+## Editing the pages
+
+**Ctrl + E**, or **Edit pages…** in the **Image** menu and in the right-click menu, shows all the pages of a PDF, small, to rotate, move and remove them, or to copy some of them into a new file. The PDF changes only when you save.
+
+A click on a page ticks it, another click unticks it; **Shift** + click ticks all the pages up to it. Opened from the viewer, the page you were on is already ticked. The buttons at the top work on the ticked pages:
+
+- **Rotate**: a quarter turn to the right or to the left.
+- **Remove**: the pages go away at once, and **Undo** brings them back. At least one page must stay.
+- **Undo** and **Redo**: every change, one at a time.
+
+To move pages, drag one: the line shows where it goes. If it is ticked, the other ticked pages go with it. A page that has changed place says under it which one it was in the file.
+
+**Save** writes the changes, **Save as…** puts them in another file, **Extract pages…** copies the ticked pages into a new file, as you see them. **Esc** or **Close** goes back.
+
+| Key | What it does |
+|---|---|
+| Arrows, Home, End, Page Up, Page Down | Move between the pages |
+| Space | Tick or untick the page |
+| **Shift + Space** | Tick or untick all the pages up to this one |
+| **Ctrl + A** | Tick all the pages |
+| **Ctrl + R**, **Ctrl + Shift + R** | Rotate right, left |
+| **Ctrl + ←**, **Ctrl + →** | Move the ticked pages back, forward |
+| Del | Remove the ticked pages |
+| **Ctrl + Z** | Undo |
+| **Ctrl + Y**, **Ctrl + Shift + Z** | Redo |
+| **Ctrl + S**, **Ctrl + Shift + S** | Save, Save as |
+| Esc | Close |
+
+Some PDFs cannot be changed, and a line at the top of the pages says why:
+
+- The author of the document does not allow it: EyeCanSee respects it.
+- It opens only with the backup engine.
+- The PDF engine you have is an older one: update it from **Tools > Options… > Add-ons**.
+
+A PDF with a digital signature can only be saved as a new file, because a change breaks the signature. On a PDF with a password, first open it and type the password.
+
 ## Printing
 
 **Ctrl + P**, or **File > Print…**, prints the document: see [Printing](print.md).
@@ -60,7 +96,7 @@ A PDF that needs a password to be opened has a padlock in the grid in place of i
 ## Things to know
 
 - Pages are drawn as you reach them; a page still being drawn shows a grey sheet with a spinner, and one that cannot be drawn says why.
-- PDF documents are only shown and printed: they cannot be edited, rotated or saved in another format yet.
+- Of a PDF you can change only the pages (see **Editing the pages**, above): the text and the pictures in them cannot be edited, and a PDF cannot be saved in another format yet.
 - The links in a PDF cannot be clicked. Forms are shown with what they already hold, but cannot be filled in.
 - The slideshow skips PDF documents.
 - EyeCanSee does not become the program that opens your PDF documents unless you choose it. On Windows it is in the **Open with** list of a PDF.

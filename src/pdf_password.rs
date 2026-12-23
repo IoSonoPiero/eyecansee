@@ -28,6 +28,11 @@ fn given() -> MutexGuard<'static, HashMap<Place, Password>> {
     GIVEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether a password was typed for the PDF at `place`.
+pub(crate) fn is_given(place: &Place) -> bool {
+    given().contains_key(place)
+}
+
 /// The password typed for the PDF at `place`, tried when it is read again (`open`).
 pub(crate) fn give(place: Place, password: Password) {
     given().insert(place, password);

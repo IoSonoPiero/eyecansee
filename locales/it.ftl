@@ -2203,6 +2203,26 @@ pages-off-one = Questo file ha una pagina sola.
 pages-off-temp = Questa è una copia temporanea fatta da Windows: prima copia il file in una cartella del computer.
 pages-off-here = Qui un file non si può sostituire senza rischi. Usa Estrai pagine… e spunta le pagine da tenere.
 ## Pagine di un PDF: la schermata con tutte (src/pdf_pages.rs)
+menu-edit-pages = Modifica pagine…
+pdfpages-title = Pagine di { $name }
+pdfpages-remove = Togli le pagine spuntate
+pdfpages-was = era la pagina { $n }
+pdfpages-turned = ruotata di { $degrees }° in senso orario
+pdfpages-number-was = { $n } (era { $was })
+pdfpages-moving = { $n ->
+    [one] Sposta { $n } pagina
+   *[other] Sposta { $n } pagine
+}
+pdfpages-signed = Questo PDF ha una firma digitale, che una modifica renderebbe non valida. Con Salva come… ed Estrai pagine… le modifiche vanno in un file nuovo.
+pdfpages-denied = Chi ha fatto questo documento non permette di modificarlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+pdfpages-backup-engine = Questo PDF si apre solo col motore di scorta: le sue pagine si possono guardare e stampare, non modificare.
+pdfpages-old-engine = Il motore PDF che hai non sa modificare le pagine: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
+pdfpages-choose-one = Seleziona un solo PDF.
+pdfpages-password = Questo PDF ha una password: prima aprilo e scrivi la password.
+hint-pages-choose = Frecce, Inizio, Fine, Pag↑, Pag↓: spostarsi | Spazio: mette o toglie la spunta | Maiusc + Spazio: mette o toglie la spunta fino alla pagina | Ctrl + A: le spunta tutte
+hint-pages-edit = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + ←, Ctrl + →: sposta le pagine spuntate indietro, avanti | Canc: le toglie | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripete
+hint-pages-file = Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude
+keys-edit-pages = modifica pagine
 
 ## Pagine di un PDF: Salva, Salva come, Estrai (src/pdf_pages/save.rs)
 # Al posto di kept-title, kept-failed-phone e kept-failed-server, per un PDF.
@@ -3235,6 +3255,7 @@ letter-tf-rotate-cw = R
 letter-tf-rotate-ccw = A
 letter-tf-rotate-180 = U
 letter-menu-edit-image = M
+letter-menu-edit-pages = M
 letter-menu-rotate-crop = T
 letter-menu-open-selected = A
 letter-menu-back-to-grid = G

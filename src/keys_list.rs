@@ -147,7 +147,32 @@ impl App {
         let works = |k: &str| id != "hint-video-turn" || self.video_turn_row(k);
         // → and ← only on the device in use, the one shown as a tree (`device_node`).
         let node = |k: &str| id != "hint-grid-devices" || k != "→ ←" || matches!(self.focus, Focus::Devices(i) if self.device_node(i).is_some());
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k) && node(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        let rows: Vec<(String, String)> = key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k) && node(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect();
+        #[cfg(feature = "pdf")]
+        let rows = self.pdf_pages_rows(id, rows);
+        rows
+    }
+
+    /// Ctrl + E on a PDF, which has its pages in place of the editor (`pdf_pages`): in the grid
+    /// with a PDF selected, and among the pages of the viewer. On the page itself, no key that
+    /// changes a PDF that cannot be changed.
+    #[cfg(feature = "pdf")]
+    fn pdf_pages_rows(&self, id: &str, mut rows: Vec<(String, String)>) -> Vec<(String, String)> {
+        let barred = || self.pdf_pages_barred();
+        let edit = || (self.i18n.t("key-edit"), self.i18n.t("keys-edit-pages"));
+        match id {
+            "hint-pages-edit" if barred() => rows.clear(),
+            "hint-pages-file" if barred() => rows.retain(|(k, _)| !k.starts_with(&self.i18n.t("key-save"))),
+            "hint-pdf-pages" if self.pdf_pages_off(None).is_none() => {
+                let at = rows.iter().position(|(k, _)| k == "Ctrl + P").unwrap_or(rows.len());
+                rows.insert(at, edit());
+            }
+            "hint-grid-images" if self.pdf_pages_off(None).is_none() => {
+                rows.iter_mut().filter(|(k, _)| *k == self.i18n.t("key-edit")).for_each(|r| *r = edit());
+            }
+            _ => {}
+        }
+        rows
     }
 
     /// Whether the keys `k` of `hint-video-turn` do something on the video shown (#446): the turns
@@ -322,7 +347,7 @@ fn group_title(id: &str) -> Option<&'static str> {
         "hint-image-zoom" | "hint-pano-zoom" | "hint-pdf-zoom" | "hint-cad-zoom" => "keys-group-zoom-move",
         "hint-image-edit" | "hint-pano-edit" => "keys-group-edit",
         "hint-image-view" | "hint-pano-view" | "hint-pdf-view" | "hint-viewer-leave" | "hint-measure-cad-view" | "hint-measure-3d-view" => "keys-group-leave",
-        "hint-pdf-pages" => "keys-group-pages",
+        "hint-pdf-pages" | "hint-pages-choose" => "keys-group-pages",
         "hint-pdf-text" => "keys-group-text",
         "hint-pdf-files" | "hint-media-files" | "hint-model-files" | "hint-cad-files" | "hint-cad-layouts-files" | "hint-measure-cad-files" | "hint-measure-3d-files" => "keys-group-other-files",
         "hint-video-play" | "hint-audio-play" => "keys-group-playback",
@@ -334,8 +359,8 @@ fn group_title(id: &str) -> Option<&'static str> {
         "hint-cad-layers" | "hint-cad-layouts-layers" | "hint-measure-cad-layouts" => "keys-group-layers",
         "hint-edit-tools" => "keys-group-tools",
         "hint-edit-view" => "keys-group-view",
-        "hint-edit-changes" => "keys-group-changes",
-        "hint-edit-file" => "keys-group-file",
+        "hint-edit-changes" | "hint-pages-edit" => "keys-group-changes",
+        "hint-edit-file" | "hint-pages-file" => "keys-group-file",
         "hint-dup-copies" => "keys-group-copies",
         "hint-dup-other" => "keys-group-other",
         _ if id.starts_with("hint-edit-") => "keys-group-now",

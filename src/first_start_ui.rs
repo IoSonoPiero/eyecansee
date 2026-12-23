@@ -207,7 +207,7 @@ impl App {
         if self.first_start_after.grid == crate::first_start::Later::No {
             return;
         }
-        let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.dup_page_shown();
+        let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.page_over();
         let grid = !covered && !self.opening() && self.start.is_none();
         let busy = self.asking() || self.transfer.is_some() || self.undoing_files() || self.help.open || self.duplicates.is_some() || self.batch.is_some() || self.batch_form.is_some();
         if !self.first_start_after.grid.due(grid, !busy && !egui::Popup::is_any_open(ctx)) {

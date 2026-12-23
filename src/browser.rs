@@ -221,12 +221,10 @@ impl App {
             entry(THUMBED, "menu-redo-thumbs", String::new(), Act::RedoThumbs(path.clone())),
             None,
         ];
-        let edit = match self.edit_off(path.clone()) {
-            Some(why) => Act::Off(why),
-            None => Act::Edit(path.clone()),
-        };
+        let (label, edit, off) = self.edit_entry(path.clone());
+        let edited = if label == "menu-edit-image" { Kind::Picture } else { Kind::Document };
         // Ctrl+E works in the grid too (`global_keys`).
-        items.push(entry(&[Kind::Picture], "menu-edit-image", t("key-edit"), edit));
+        items.push(entry(&[edited], label, t("key-edit"), off.map_or(edit, Act::Off)));
         // With every entry inside greyed out (an AVI), Transform is greyed out itself, with their reason.
         let turns = self.turn_items(path.clone());
         items.push(entry(&[Kind::Picture, Kind::Video], "menu-transform", String::new(), all_off(&turns).map_or(Act::Submenu(turns), Act::Off)));
