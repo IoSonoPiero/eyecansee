@@ -546,6 +546,7 @@ tb-address-hint = Folder, ftp://… or sftp://…
 tb-address-copy = Copy the address
 tb-address-paste = Paste an address (then Enter)
 tb-thumb-size = Thumbnail size
+tb-thumb-size-fixed = In the details view thumbnails have one size
 
 status-folders = Folders: { $n }
 status-images = Images: { $n }
@@ -954,6 +955,13 @@ meta-no-exif = This file contains no metadata
 meta-empty = No data
 tb-meta = Metadata: show or hide the boxes
 
+# The two views of the grid (#449): entries of View, and the button after the order, which says the other one.
+view-grid = Grid
+view-details = Details
+key-view-grid = Ctrl + 1
+key-view-details = Ctrl + 2
+view-grid-hint = Grid view (Ctrl + 1)
+view-details-hint = Details view (Ctrl + 2)
 sort-by = Sort by
 sort-name = Name
 sort-date = Date modified
@@ -1531,7 +1539,7 @@ hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift 
 hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
 hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
-hint-grid-other = Ctrl + Shift + D: bookmarks | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
+hint-grid-other = Ctrl + Shift + D: bookmarks | Ctrl + 1, Ctrl + 2: grid, details | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Backspace: parent folder
 hint-grid-bookmarks = ↓ ↑: next, previous bookmark | Enter: open

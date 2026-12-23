@@ -70,7 +70,7 @@ pub struct Settings {
     pub sort_by: SortBy,
     pub sort_desc: bool,
     /// The grid as thumbnails or as rows with details.
-    pub view: View,
+    pub view: crate::grid_list::View,
     /// Which files the grid shows.
     pub show: Show,
     pub thumb_maintenance: bool,
@@ -269,16 +269,6 @@ impl SortBy {
     }
 }
 
-/// How the grid shows a folder (#449), one choice for all of them.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum View {
-    #[default]
-    Grid,
-    /// A row for each item, with its columns (`grid_list`).
-    Details,
-}
-
 /// Images, videos and audio files, or one kind only.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
@@ -389,7 +379,7 @@ impl Default for Settings {
             meta_size: 0.25,
             sort_by: SortBy::Name,
             sort_desc: false,
-            view: View::Grid,
+            view: Default::default(),
             show: Show::All,
             thumb_maintenance: false,
             thumb_cache_mb: 1024,

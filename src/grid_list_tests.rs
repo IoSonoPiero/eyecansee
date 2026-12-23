@@ -4,10 +4,10 @@ use std::path::Path;
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, accesskit, pos2, vec2};
 
-use super::{ROW, TITLES};
+use super::{ROW, TITLES, View};
 use crate::App;
 use crate::audit_family_1::{Harness, folder, own_folder};
-use crate::settings::{Settings, SortBy, View};
+use crate::settings::{Settings, SortBy};
 
 /// The app in the details view on `dir`, in Italian, with what is drawn kept.
 fn details(dir: &Path) -> Harness {
@@ -356,6 +356,74 @@ fn resolution_arrives() {
     h.until(|a| a.thumb_state.thumb_infos.values().any(|i| i.pixels == Some([400, 200])), "its resolution");
     h.frame(Vec::new());
     assert!(h.visible("400 × 200"));
+}
+
+/// The button after the order, Ctrl + 1 and Ctrl + 2 and the entries of View change the view, the
+/// tick on the one there; the slider is grey in the rows and says why, and comes back as it was.
+/// The keys do nothing in a field, with AltGr, or in the viewer.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn button_keys_and_menu() {
+    if own_folder("grid_list::tests::button_keys_and_menu") {
+        return;
+    }
+    let mut h = details(&mixed("view-commands"));
+    h.app.thumb_size = 224.0;
+    h.frame(Vec::new());
+    let view = |h: &Harness| h.app.settings.view;
+    let find = |h: &Harness, text: &str| h.painted.iter().find(|t| t.0 == text).unwrap_or_else(|| panic!("{text:?} not drawn")).1.center();
+    // Grey, a click on the slider leaves the size; the mouse over it says why.
+    let slider = find(&h, "224 px") - vec2(60.0, 0.0);
+    h.frame(vec![Event::PointerMoved(slider)]);
+    settle(&mut h);
+    assert!(h.painted.iter().any(|t| t.0.contains("le miniature hanno una misura sola")), "the grey slider says nothing");
+    h.click(slider);
+    assert_eq!(h.app.thumb_size, 224.0, "the grey slider moved");
+    h.key_with(Key::Num1, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert_eq!((view(&h), h.app.thumb_size), (View::Grid, 224.0), "Ctrl + 1");
+    h.key_with(Key::Num1, Modifiers::COMMAND);
+    assert_eq!(view(&h), View::Grid, "Ctrl + 1 again");
+    let ctrl_alt = Modifiers::COMMAND | Modifiers::ALT;
+    h.frame(vec![Event::ModifiersChanged(ctrl_alt)]);
+    h.key_with(Key::Num2, ctrl_alt);
+    h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    assert_eq!(view(&h), View::Grid, "AltGr + 2");
+    h.key_with(Key::Num2, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert_eq!(view(&h), View::Details, "Ctrl + 2");
+    // The button: between the direction of the order and the picture before the slider.
+    let button = find(&h, "224 px") - vec2(48.0 / 2.0 + 8.0 + 100.0 + 8.0 + 18.0 + 8.0 + 17.0, 0.0);
+    h.frame(vec![Event::PointerMoved(button)]);
+    settle(&mut h);
+    assert!(h.painted.iter().any(|t| t.0 == "Vista a griglia (Ctrl + 1)"), "no button there");
+    h.click(button);
+    assert_eq!(view(&h), View::Grid, "the button");
+    h.click(button);
+    assert_eq!(view(&h), View::Details, "the button, back");
+    for (name, wanted) in [("Griglia", View::Grid), ("Dettagli", View::Details)] {
+        let menu = find(&h, "Visualizza");
+        h.click(menu);
+        settle(&mut h);
+        let entry = h.painted.iter().find(|t| t.0.ends_with(name)).unwrap_or_else(|| panic!("no entry {name}")).clone();
+        assert!(!entry.0.starts_with('✔') && h.painted.iter().filter(|t| ["✔ Griglia", "✔ Dettagli"].contains(&&*t.0)).count() == 1, "{name}: the tick");
+        h.click(entry.1.center());
+        settle(&mut h);
+        assert_eq!(view(&h), wanted, "View > {name}");
+    }
+    // In the field of the filter they are the field's, and in the viewer nothing changes.
+    h.key_with(Key::I, Modifiers::COMMAND);
+    settle(&mut h);
+    h.key_with(Key::Num1, Modifiers::COMMAND);
+    assert_eq!(view(&h), View::Details, "Ctrl + 1 in a field");
+    h.app.close_filter();
+    h.blur();
+    h.frame(Vec::new());
+    h.app.activate(2);
+    h.frame(Vec::new());
+    h.key_with(Key::Num1, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(h.app.viewing.is_some() && view(&h) == View::Details, "Ctrl + 1 in the viewer");
 }
 
 /// The filter, F5, renaming and the right-click menu work on the rows as on the cells.

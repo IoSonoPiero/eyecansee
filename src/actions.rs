@@ -155,8 +155,7 @@ pub(crate) enum Act {
     /// The title of a column in the details view: that order, or its other direction (#449).
     SortColumn(settings::SortBy),
     /// View > Grid and Details, their button, Ctrl + 1 and Ctrl + 2 (#449).
-    #[cfg_attr(not(test), allow(dead_code, reason = "chosen with the next commit"))]
-    View(settings::View),
+    View(crate::grid_list::View),
     Show(settings::Show),
     /// View > Filter… (Ctrl+I, #350).
     Filter,
@@ -222,7 +221,8 @@ impl Act {
             Act::Paste(_) => Line::Paste,
             Act::TakeOut(_) | Act::TakeOutChosen(_) | Act::TakeOutAll => Line::Close,
             Act::Quit => Line::Quit,
-            Act::Back => Line::Grid,
+            Act::Back | Act::View(crate::grid_list::View::Grid) => Line::Grid,
+            Act::View(crate::grid_list::View::Details) => Line::List,
             Act::Up => Line::Up,
             Act::Manual => Line::Manual,
             Act::CheckUpdates | Act::Update => Line::Updates,

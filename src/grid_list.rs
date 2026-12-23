@@ -4,12 +4,13 @@
 //! with the whole grid the scrolling, the selection and the keys (`grid.rs`, one column of them).
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use serde::{Deserialize, Serialize};
 
 use crate::actions::Act;
 use crate::browser::selection_fill;
 use crate::columns::{Column, Place, Texts, places};
 use crate::icons::{self, Icon};
-use crate::settings::{SortBy, View};
+use crate::settings::SortBy;
 use crate::{App, Focus, source};
 
 /// The height of a row, and the side of its thumbnail.
@@ -23,6 +24,35 @@ const PAD: f32 = 8.0;
 const NAMES: f32 = PAD + SIDE + 10.0;
 /// The arrow of the order beside a title, with the room before it.
 const ARROW: f32 = 14.0;
+
+/// How the grid shows a folder (#449), one choice for all of them.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    #[default]
+    Grid,
+    /// A row for each item, with its columns.
+    Details,
+}
+
+impl View {
+    /// The Fluent ids of its name, of its keys and of what the button that goes to it says.
+    pub fn label(self) -> &'static str {
+        if self == View::Grid { "view-grid" } else { "view-details" }
+    }
+
+    pub fn key(self) -> &'static str {
+        if self == View::Grid { "key-view-grid" } else { "key-view-details" }
+    }
+
+    pub fn hint(self) -> &'static str {
+        if self == View::Grid { "view-grid-hint" } else { "view-details-hint" }
+    }
+
+    pub fn other(self) -> View {
+        if self == View::Grid { View::Details } else { View::Grid }
+    }
+}
 
 /// Where the grid is, kept from a frame to the next, so that the other view opens on the same items.
 #[derive(Default)]
@@ -54,6 +84,21 @@ impl App {
         // Each view reads its own details (`ask_infos`).
         self.thumb_state.info_asked.clear();
         self.thumb_state.info_retried.clear();
+    }
+
+    /// Ctrl + 1 and Ctrl + 2 on the grid, as Ctrl + I (`filter_keys`): not in the viewer, in a
+    /// field or under a window. Exact: AltGr is Ctrl + Alt on Windows, and writes @ with the 2 on
+    /// some keyboards.
+    pub(crate) fn view_keys(&mut self, ctx: &egui::Context) {
+        if self.viewing.is_some() || ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer()).is_some() {
+            return;
+        }
+        let pressed = |key| ctx.input_mut(|i| !i.modifiers.alt && !i.modifiers.shift && i.consume_key(egui::Modifiers::COMMAND, key));
+        for (key, view) in [(egui::Key::Num1, View::Grid), (egui::Key::Num2, View::Details)] {
+            if pressed(key) {
+                self.act = Some(Act::View(view));
+            }
+        }
     }
 
     /// A click on the title of a column: that order, ascending; on the one sorted by, the other

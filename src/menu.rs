@@ -241,6 +241,12 @@ impl App {
         entry(ui, act, self.redo_thumbs_off(), item(t("menu-redo-thumbs"), String::new()), Act::RedoThumbs(None));
         entry(ui, act, self.grid_off(), item(t("menu-redo-all-thumbs"), t("key-shift-f5")), Act::RedoAllThumbs);
         ui.separator();
+        // How the grid is, the one it has ticked (#449): off in the viewer, where nothing would
+        // change. Not a letter left for them.
+        for view in [crate::grid_list::View::Grid, crate::grid_list::View::Details] {
+            let tick = if self.settings.view == view { "✔ " } else { "" };
+            entry(ui, act, self.grid_off(), item(format!("{tick}{}", t(view.label())), t(view.key())), Act::View(view));
+        }
         keys_ui::sub_menu(ui, icons::menu_icon(ui, None), t("sort-by"), |ui| {
             for by in settings::SortBy::ALL {
                 pick(act, keys_ui::radio(ui, self.settings.sort_by == by, t(by.label())), Act::Sort(by));

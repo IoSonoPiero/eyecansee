@@ -33,6 +33,7 @@ impl App {
         }
         self.trash_bar(ui);
         self.filter_keys(ui.ctx());
+        self.view_keys(ui.ctx());
         self.filter_bar(ui);
         self.undo_files_key(ui.ctx());
         self.panel_esc(ui.ctx());

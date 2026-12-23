@@ -544,6 +544,7 @@ tb-address-hint = Cartella, ftp://… o sftp://…
 tb-address-copy = Copia l'indirizzo
 tb-address-paste = Incolla un indirizzo (poi Invio)
 tb-thumb-size = Dimensione miniature
+tb-thumb-size-fixed = Nella vista a dettagli le miniature hanno una misura sola
 
 status-folders = Cartelle: { $n }
 status-images = Immagini: { $n }
@@ -952,6 +953,13 @@ meta-no-exif = Questo file non contiene metadati
 meta-empty = Nessun dato
 tb-meta = Metadati: mostra o nascondi i riquadri
 
+# The two views of the grid (#449): entries of View, and the button after the order, which says the other one.
+view-grid = Griglia
+view-details = Dettagli
+key-view-grid = Ctrl + 1
+key-view-details = Ctrl + 2
+view-grid-hint = Vista a griglia (Ctrl + 1)
+view-details-hint = Vista a dettagli (Ctrl + 2)
 sort-by = Ordina per
 sort-name = Nome
 sort-date = Data di modifica
@@ -1544,7 +1552,7 @@ hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + 
 hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
 hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
-hint-grid-other = Ctrl + Maiusc + D: segnalibri | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
+hint-grid-other = Ctrl + Maiusc + D: segnalibri | Ctrl + 1, Ctrl + 2: griglia, dettagli | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Backspace: cartella superiore
 hint-grid-bookmarks = ↓ ↑: segnalibro successivo, precedente | Invio: apre
