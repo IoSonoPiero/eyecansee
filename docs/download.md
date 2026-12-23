@@ -29,7 +29,7 @@ Update it with `choco upgrade eyecansee`. Each new version reaches Chocolatey af
 
 On [Uptodown](https://eyecansee.en.uptodown.com/windows) you get the same installer as the release, which then updates itself.
 
-However it is installed, EyeCanSee downloads its add-ons only when you ask for them: the video engine, FFmpeg, the CAD engine, the PDF engine (6.9 MB) and the less common image formats.
+However it is installed, EyeCanSee downloads its add-ons only when you ask for them: the video engine, FFmpeg, the CAD engine, the PDF engine (7.0 MB) and the less common image formats.
 
 ## Linux
 
@@ -61,7 +61,7 @@ HEIC photos also need `libheif-freeworld` from [RPM Fusion](https://rpmfusion.or
 
 For the other distributions.
 
-Download the `.AppImage` file from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), make it executable (`chmod +x EyeCanSee-*.AppImage`, or Properties → "Allow executing file as program" in the file manager) and run it. Nothing else to install: videos use the system's libmpv if there is one that plays H.264 and HEVC, otherwise EyeCanSee offers to download its video engine (11.5 MB) the first time a video is opened. PDF documents need a PDF engine (6.8 MB), downloaded once, when you ask for it. It needs a distribution from 2022 or later (glibc 2.35).
+Download the `.AppImage` file from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), make it executable (`chmod +x EyeCanSee-*.AppImage`, or Properties → "Allow executing file as program" in the file manager) and run it. Nothing else to install: videos use the system's libmpv if there is one that plays H.264 and HEVC, otherwise EyeCanSee offers to download its video engine (11.5 MB) the first time a video is opened. PDF documents need a PDF engine (6.9 MB), downloaded once, when you ask for it. It needs a distribution from 2022 or later (glibc 2.35).
 
 To have it in the applications menu (and in "Open with" for images and videos), open the AppImage with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), available from the software centre of most distributions, and let it move the file into its folder and add it to the menu. For PDFs, tick **Open PDF documents with EyeCanSee** in **Options > PDF**. EyeCanSee keeps updating itself there.
 
