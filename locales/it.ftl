@@ -2660,6 +2660,11 @@ dup-left-out = { $n ->
     [one] 1 sottocartella è rimasta fuori dalla ricerca: non si riesce a capire se è una cartella o un collegamento a una cartella.
    *[other] { $n } sottocartelle sono rimaste fuori dalla ricerca: non si riesce a capire se sono cartelle o collegamenti a cartelle.
 } Attraverso un collegamento lo stesso file comparirebbe due volte.
+# Su un server FTP che mostra un collegamento a un file come se fosse il file.
+dup-untold = { $n ->
+    [one] 1 file non è proposto come copia: non si riesce a capire se è una copia o un collegamento a un altro file.
+   *[other] { $n } file non sono proposti come copie: non si riesce a capire se sono copie o collegamenti a un altro file.
+} Eliminando il file a cui porta un collegamento, si perderebbe l'unico.
 menu-batch = Converti…
 menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
 menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.

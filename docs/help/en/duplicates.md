@@ -17,6 +17,8 @@ Trash folders and hidden folders are left out. A folder or a file reached again 
 
 On some FTP servers a link to a folder looks the same as a folder (see [Known limits](limits.md)). There the subfolders that cannot be checked are not searched, because the same file could show twice: a line above the results says how many. To search one of them, open it and start the search from there.
 
+On some FTP servers a link to a file looks the same as the file, with the same size and date. There a file with the same content and the same date as another is not listed as a copy, because it could be a link to it, and deleting the other would lose the only one: a line above the results says how many there are. Copies with another date are listed as usual.
+
 ## The results
 
 ![Finding duplicates](../img/duplicates.webp)

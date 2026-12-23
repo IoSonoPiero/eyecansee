@@ -22,6 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
+use std::time::SystemTime;
 
 use super::listing::{self, Dots, Item};
 use super::{Conn, Server, abs, after, error, waited};
@@ -367,6 +368,39 @@ impl Teller<'_> {
             Folder::Link => Ok(true),
             Folder::Unknown => Err(untold(dir)),
         }
+    }
+}
+
+/// What LIST tells of a file (`Server::files_told`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FileTold {
+    /// A link.
+    pub link: bool,
+    /// A file for sure, on a server that lists every link as one (`lists_links`).
+    pub file: bool,
+    /// Its date, as LIST gives it: the same form for every file (MLSD, to the second and in UTC,
+    /// may be refused for one folder and not for another).
+    pub modified: Option<SystemTime>,
+}
+
+impl Server {
+    /// What LIST tells of each file and link of `dir`, by name, for Duplicates (FTPFC, 23/12). A
+    /// name shown twice is not here: which line is whose cannot be told.
+    pub(crate) async fn files_told(&self, dir: &str) -> Result<HashMap<String, FileTold>, Error> {
+        let list = with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await)?;
+        let items = listing::items(&list, false);
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for f in &items {
+            *count.entry(&f.name).or_default() += 1;
+        }
+        let once = items.iter().filter(|f| !f.dir && count[f.name.as_str()] == 1);
+        Ok(once
+            .map(|f| {
+                // No date read is the first second of 1970.
+                let modified = Some(f.modified).filter(|m| *m != SystemTime::UNIX_EPOCH);
+                (f.name.clone(), FileTold { link: f.link, file: !f.link && f.sure && self.lists_links(), modified })
+            })
+            .collect())
     }
 }
 
