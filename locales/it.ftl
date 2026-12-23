@@ -2508,8 +2508,10 @@ save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
     È un'immagine animata: salvandoci sopra resterebbe solo il primo fotogramma.
 # Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
 save-one-page = Cambierà solo la pagina **{ $page }** di { $total }: le altre resteranno come sono.
-# A turn of the viewer not saved: the TIFF was written meanwhile by another program.
+# Not saved: the file of several pages (a TIFF, a PDF) was written meanwhile by another program.
 save-file-changed = **{ $detail }** nel frattempo è cambiato, e forse le sue pagine non sono più le stesse: non è stato salvato niente.
+# The same for a file without pages: any photo, a TIFF or a PDF of one page.
+save-changed-meanwhile = **{ $detail }** nel frattempo è cambiato: non è stato salvato niente.
 save-extra = Le modifiche non si possono salvare sopra **{ $detail }**.
     Contiene anche il video di una foto in movimento o una mappa di profondità, che andrebbero persi.
 save-temp-copy = Qui non si può **salvare sopra l'originale**: questa è una copia temporanea che Windows ha fatto aprendo il file da un telefono o da un altro dispositivo.

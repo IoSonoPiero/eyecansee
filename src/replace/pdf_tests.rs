@@ -15,7 +15,7 @@ fn rt() -> tokio::runtime::Runtime {
 }
 
 fn always(yes: bool) -> Still {
-    std::sync::Arc::new(move |_| yes)
+    std::sync::Arc::new(move |_| yes.then_some(()).ok_or("save-file-changed"))
 }
 
 /// The files below `dir`, by their path in it.
@@ -130,7 +130,7 @@ fn a_pdf_of_a_phone_is_read_before_it_is_replaced() {
     let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
     let rt = rt();
     let path = "Internal storage/Docs/a.pdf";
-    let made_from = |bytes: &'static [u8]| -> Still { std::sync::Arc::new(move |now| now == Some(bytes)) };
+    let made_from = |bytes: &'static [u8]| -> Still { std::sync::Arc::new(move |now| (now == Some(bytes)).then_some(()).ok_or("save-file-changed")) };
     let changed = rt.block_on(replace_pdf(&phone, path, MADE.into(), Deletion::Permanent, made_from(b"%PDF- as it was once")));
     let there = files(&root.join("Docs"));
     let saved = rt.block_on(replace_pdf(&phone, path, MADE.into(), Deletion::Permanent, made_from(BEFORE)));

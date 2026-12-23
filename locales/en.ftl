@@ -2495,8 +2495,10 @@ save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
 # Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
 save-one-page = Only page **{ $page }** of { $total } changes: the other pages stay as they are.
-# A turn of the viewer not saved: the TIFF was written meanwhile by another program.
+# Not saved: the file of several pages (a TIFF, a PDF) was written meanwhile by another program.
 save-file-changed = **{ $detail }** has changed in the meantime, and its pages may no longer be the same: nothing was saved.
+# The same for a file without pages: any photo, a TIFF or a PDF of one page.
+save-changed-meanwhile = **{ $detail }** has changed in the meantime: nothing was saved.
 save-extra = The changes cannot be saved over **{ $detail }**.
     It also carries the video of a motion photo or a depth map, which would be lost.
 save-temp-copy = You **cannot save over the original** here: this is a temporary copy that Windows made when it opened the file from a phone or another device.

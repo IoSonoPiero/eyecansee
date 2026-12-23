@@ -587,7 +587,7 @@ pub(crate) mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let root = std::env::temp_dir().join(format!("eyecansee-kept-pdf-{}", std::process::id())).join("edits");
         let go = |path: &str, still: crate::replace::Still| rt.block_on(replace_pdf_in(Some(root.clone()), &op, "ftp://x/", path, bytes::Bytes::from_static(b"%PDF- new"), source::Deletion::Permanent, still));
-        let made_from = |bytes: Vec<u8>| -> crate::replace::Still { std::sync::Arc::new(move |now| now == Some(&bytes)) };
+        let made_from = |bytes: Vec<u8>| -> crate::replace::Still { std::sync::Arc::new(move |now| (now == Some(&bytes)).then_some(()).ok_or("save-file-changed")) };
         let there = |path: &str| rt.block_on(op.read(path)).unwrap();
         let before = there("in-refused/a.jpg");
         let Err((_, Some(k))) = go("in-refused/a.jpg", made_from(before.clone())) else { panic!("not kept") };
