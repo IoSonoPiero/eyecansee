@@ -144,7 +144,8 @@ fn crypt_open_elsewhere_live() {
     let other = Holding::new(&src, "'ReadWrite', 'ReadWrite'");
     let r = lock(std::slice::from_ref(&src), &d.at("written.age"));
     drop(other);
-    assert!(matches!(&r, Err(Error::Read(path, _)) if *path == src), "{r:?}");
+    // ERROR_SHARING_VIOLATION.
+    assert!(matches!(&r, Err(Error::Read(path, e)) if *path == src && e.raw_os_error() == Some(32)), "{r:?}");
     assert_eq!(tree_names(&d.0), ["in"], "nothing encrypted left");
     let other = Holding::new(&src, "'Read', 'Read'");
     let done = gone(checked(std::slice::from_ref(&src), &d.at("read.age")));
@@ -161,13 +162,16 @@ fn crypt_open_elsewhere_live() {
 #[ignore = "Windows: mklink and links to files (administrator, or developer mode), in the Windows test machine"]
 fn crypt_links_put_after_the_check_live() {
     let d = Dir::new("win-links");
+    // With "\\" only: `mklink` takes "/" for an option, and a link does not follow it.
+    let native = |name: &str| d.at(name).components().collect::<PathBuf>();
     let (a, inner, named) = (d.put("in/Trip/a.jpg", b"first"), d.put("in/Trip/sub/x", b"x"), d.put("in/Trip/two names", b"two names"));
     let (secret, x) = (d.put("outside/secret", b"first"), d.put("outside/x", b"x"));
     let ok = checked(&[d.at("in/Trip")], &d.at("Trip.zip.age"));
     std::fs::remove_file(&a).unwrap();
-    symlink_file(&secret, &a).unwrap();
+    symlink_file(native("outside/secret"), &a).unwrap();
+    assert_eq!(std::fs::read(&a).unwrap(), b"first", "the link leads there");
     std::fs::remove_dir_all(d.at("in/Trip/sub")).unwrap();
-    let junction = Command::new("cmd").args(["/c", "mklink", "/J"]).args([d.at("in/Trip/sub"), d.at("outside")]).output().unwrap();
+    let junction = Command::new("cmd").args(["/c", "mklink", "/J"]).args([native("in/Trip/sub"), native("outside")]).output().unwrap();
     assert!(junction.status.success(), "{}", String::from_utf8_lossy(&junction.stderr));
     std::fs::hard_link(&named, d.at("outside/other name")).unwrap();
     let done = gone(ok);
@@ -182,7 +186,8 @@ fn crypt_links_put_after_the_check_live() {
     assert_eq!(tree_names(&d.at("in/Trip")), ["a.jpg", "sub"]);
 }
 
-/// There and back with paths over 260 characters, written as the program has them ("\\?\C:\").
+/// There and back with paths over 260 characters, written as the program has them ("\\?\C:\"), and
+/// with the work for the password that the program asks.
 #[test]
 #[ignore = "Windows: needs a disk with NTFS, in the Windows test machine"]
 fn crypt_long_path_live() {
@@ -193,7 +198,7 @@ fn crypt_long_path_live() {
     std::fs::write(&src, b"made up").unwrap();
     assert!(src.as_os_str().len() > 300);
     assert_eq!(promise(&deep), Promise::Flash);
-    let made = lock(&[deep.join("Trip")], &deep.join("Trip.zip.age")).unwrap();
+    let made = encrypt(&[deep.join("Trip")], &deep.join("Trip.zip.age"), &good(), true, &Progress::default()).unwrap();
     assert_eq!(made.path, deep.join("Trip.zip.age"));
     let done = gone(made.checked.unwrap());
     assert_eq!((done.gone, done.left), (vec![(src.clone(), Promise::Flash)], vec![]));

@@ -48,14 +48,14 @@ impl Drop for Dir {
     }
 }
 
-/// Everything below `dir`: name, and content (`None` for a folder, a link as "-> target").
+/// Everything below `dir`: name (with "/" on Windows too), and content (`None` for a folder, a link as "-> target").
 fn tree(dir: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     let mut all = BTreeMap::new();
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
         for e in std::fs::read_dir(d).unwrap() {
             let path = e.unwrap().path();
-            let name = path.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+            let name = path.strip_prefix(dir).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
             let meta = path.symlink_metadata().unwrap();
             let content = if meta.is_symlink() {
                 Some(format!("-> {}", std::fs::read_link(&path).unwrap().display()).into_bytes())
@@ -173,6 +173,8 @@ fn several_items_in_one_archive() {
     let d = Dir::new("several");
     let items = [d.put("a/x.jpg", b"first"), d.put("b/x.jpg", b"second"), d.put("b/sub/y", b"y").parent().unwrap().to_path_buf()];
     let made = lock(&items, &d.at("My things.zip.age")).unwrap();
+    // As the archive has them, on Windows too: the check compared each one.
+    assert_eq!(made.checked.unwrap().items.iter().map(|i| i.entry.as_str()).collect::<Vec<_>>(), ["x.jpg", "x (2).jpg", "sub", "sub/y"]);
     std::fs::create_dir(d.at("out")).unwrap();
     assert_eq!(unlock(&made.path, &d.at("out")).unwrap(), d.at("out/My things"));
     let got = tree(&d.at("out/My things"));
@@ -180,6 +182,15 @@ fn several_items_in_one_archive() {
     assert_eq!(got["x (2).jpg"].as_deref(), Some(&b"second"[..]));
     assert_eq!(got["sub/y"].as_deref(), Some(&b"y"[..]));
     assert_eq!(got.len(), 4);
+}
+
+/// A folder that is not there: an error with the system's words, and no folder made.
+#[test]
+fn a_folder_that_is_not_there() {
+    let d = Dir::new("not-there");
+    let r = lock(&[d.put("a", b"a")], &d.at("not there/a.age"));
+    assert!(matches!(&r, Err(Error::Write(e)) if e.kind() == std::io::ErrorKind::NotFound), "{r:?}");
+    assert_eq!(tree_names(&d.0), ["a"]);
 }
 
 /// Wrong password, a byte changed anywhere, a file cut short or longer: refused, and nothing in
