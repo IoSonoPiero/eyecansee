@@ -81,6 +81,9 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Windows only: Linux leaves the copy by closing, c1b_close_eyecansee_live)
 - `magick_component_live` (src/component.rs): downloads the real component
 - `a_folder_past_260_characters_updates_live` (src/watch.rs): a folder past the 260 characters of Windows' old limit, open in the grid, updates by itself (TD12B); it says how the watcher alone fares: --nocapture
+- `delete_past_260_characters_live` (src/file_undo/tests/long_paths.rs): what Delete does with a path past the 260 characters of Windows' old limit (D231), in the real Recycle Bin of a test machine: only its own made-up files, taken out at the end; printed: --nocapture
+- `undo_of_a_replace_past_260_characters_live` (src/file_undo/tests/long_paths.rs): the same for a file replaced by a paste and its Undo (D231), in the real Recycle Bin of a test machine
+- `drag_out_past_260_characters_live` (src/drag_out/ole.rs): the path another program gets from a drag out of the window past 260 characters, and what opens it (D231); no mouse
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 
 ## Every release, with the PDF engine of the published add-on

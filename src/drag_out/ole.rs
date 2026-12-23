@@ -140,3 +140,56 @@ unsafe fn visible(bitmap: HBITMAP) -> (i32, i32) {
     }
     (w, h)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit_family_1::{folder_of_length, guard, own_folder_phases, phase};
+    use windows::Win32::System::Ole::ReleaseStgMedium;
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP, IShellItem};
+
+    /// D231: a file dragged out of the window, its path past the 260 characters of Windows' old
+    /// limit: what another program gets from the data object of the drag (`DragQueryFileW`), and
+    /// whether it opens it: with Rust's std (which adds `\\?\` itself), with a call of Windows on
+    /// the path as it is, and through the shell, as File Explorer. No mouse, no drop. Printed; it
+    /// fails only if the path handed over is not that of the file.
+    #[test]
+    #[ignore = "a check on Windows, whose paths had a limit of 260 characters (D231)"]
+    fn drag_out_past_260_characters_live() {
+        if own_folder_phases("drag_out::ole::tests::drag_out_past_260_characters_live", &[], &["short", "long"]) {
+            return;
+        }
+        let phase = phase();
+        // A made-up file.
+        let dir = folder_of_length(&guard().join("d"), if phase == "short" { 200 } else { 320 });
+        let file = dir.join("made-up.jpg");
+        std::fs::write(&file, b"made up").unwrap();
+        // As `Store::local_file` gives it, with `\\?\`.
+        let given = super::super::hdrop_path(&file.canonicalize().unwrap().to_string_lossy());
+
+        // SAFETY: COM on this thread for the whole test; the medium is the data object's copy,
+        // released after the last read of its path.
+        let (got, thumb) = unsafe {
+            OleInitialize(None).unwrap();
+            let data = data_object(std::slice::from_ref(&given)).unwrap();
+            let format = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+            let mut medium = data.GetData(&format).unwrap();
+            let drop = HDROP(medium.u.hGlobal.0);
+            let mut wide = vec![0u16; DragQueryFileW(drop, 0, None) as usize + 1];
+            let n = DragQueryFileW(drop, 0, Some(&mut wide[..])) as usize;
+            ReleaseStgMedium(&mut medium);
+            (String::from_utf16_lossy(&wide[..n]), thumbnail(&given, &data))
+        };
+        let by_std = std::fs::read(&got).map(|b| b == b"made up");
+        let wide: Vec<u16> = got.encode_utf16().chain([0]).collect();
+        // SAFETY: a path ending in a zero, alive for the call.
+        let plain = match unsafe { windows_sys::Win32::Storage::FileSystem::GetFileAttributesW(wide.as_ptr()) } {
+            u32::MAX => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        };
+        // SAFETY: COM is ready on this thread.
+        let shell = unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(got.as_str()), None::<&IBindCtx>) }.map(|_| ());
+        println!("\nD231: drag {phase}: {} characters, handed over {}, with \\\\?\\ {}; std::fs {by_std:?}; Windows on the path as it is {plain:?}; the shell {shell:?}; thumbnail {thumb:?}", got.encode_utf16().count(), if got == given { "whole" } else { "CHANGED" }, got.starts_with(r"\\?\"));
+        assert_eq!(got, given, "another path handed over");
+    }
+}

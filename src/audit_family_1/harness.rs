@@ -123,6 +123,24 @@ pub(crate) fn folder(name: &str, names: &[&str]) -> PathBuf {
     dir
 }
 
+/// A folder made under `top` whose path is `len` characters long as Windows counts them (UTF-16,
+/// without `\\?\`): what works up to its old limit of 260, and what past it (TD12B, D231).
+pub(crate) fn folder_of_length(top: &Path, len: usize) -> PathBuf {
+    let mut dir = top.to_path_buf();
+    loop {
+        let room = len.saturating_sub(dir.to_string_lossy().encode_utf16().count());
+        match room {
+            0 => break,
+            1 => panic!("{dir:?} cannot be made {len} characters long"),
+            // The separator, then the name; never one character left for the next.
+            _ => dir.push("f".repeat(if room > 60 { 40 } else { room - 1 })),
+        }
+    }
+    assert_eq!(dir.to_string_lossy().encode_utf16().count(), len, "the temporary folder is too long for this: {top:?}");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 /// The texts of `shapes`, with the rectangle each one covers.
 fn painted<'a>(shapes: impl Iterator<Item = &'a egui::Shape>, out: &mut Vec<(String, egui::Rect)>) {
     for s in shapes {

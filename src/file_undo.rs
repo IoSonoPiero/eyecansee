@@ -501,6 +501,8 @@ mod tests {
     use crate::source::TRASH_DIR;
     use std::collections::HashMap;
 
+    mod long_paths;
+
     /// #432: undoing a copy whose deletion Windows asked about (a file too big for the Recycle
     /// Bin) and the user said No: only cancelled, the copy stays, nothing in the report (it said
     /// the raw error of the `trash` crate); another error as before.
