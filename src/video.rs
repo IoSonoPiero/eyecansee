@@ -749,7 +749,7 @@ mod tests {
         assert_eq!(en.cannot_load("a.mp4", "video-no-frame\u{1}"), "Cannot open a.mp4\nNo frame can be shown: the video is damaged.");
         let it = crate::i18n::I18n::new("it");
         assert_eq!(it.cannot_load("a.mp4", "video-not-video\u{1}"), "Impossibile aprire a.mp4\nIl file non è un video, o è rovinato.");
-        assert_eq!(it.cannot_load("a.mp4", "video-no-frame\u{1}"), "Impossibile aprire a.mp4\nNessun fotogramma si può mostrare: il video è rovinato.");
+        assert_eq!(it.cannot_load("a.mp4", "video-no-frame\u{1}"), "Impossibile aprire a.mp4\nNon si può mostrare nessun fotogramma: il video è rovinato.");
     }
 
     /// A jump of 5 seconds back from 3 lands at 0, forward near the end stops just before it.

@@ -16,7 +16,7 @@ Funzionano sulle foto, e le tre rotazioni anche sui video (vedi sotto); su model
 ## Nel visore
 
 1. Apri la foto e ruotala o riflettila: vedi subito il risultato, e la barra di stato dice **Modificata, non salvata**.
-2. **File > Salva** (**Ctrl + S**) la salva sopra l'originale, dopo aver chiesto. **File > Salva come…** (**Ctrl + Maiusc + S**) salva un file nuovo nel formato che scegli, e lascia l'originale com'è (vedi [Salva come](save-as.md)).
+2. **File > Salva** (**Ctrl + S**) la salva sopra l'originale, dopo aver chiesto conferma. **File > Salva come…** (**Ctrl + Maiusc + S**) salva un file nuovo nel formato che scegli, e lascia l'originale com'è (vedi [Salva come](save-as.md)).
 
 **Ctrl + Z** annulla l'ultima rotazione o riflessione non ancora salvata, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) la rifà. Quando la foto torna com'è sul disco, non è più segnata come modificata.
 

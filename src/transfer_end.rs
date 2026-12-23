@@ -305,7 +305,7 @@ mod tests {
     fn links_left_out_told() {
         let one = end("it", false, "/home/p/arrivo/", Ok(()), [&["collegamenti/self"], &[], &[]], &[]).unwrap();
         assert_eq!(one.title, "Copia finita");
-        let said = "In /home/p/arrivo/\n\n1 collegamento a una cartella saltato:\nI collegamenti a cartelle non vengono copiati in due casi: su un server FTP, e quando portano dentro le cartelle che stai copiando.\n- collegamenti/self\n\nAltro nella guida (F1).";
+        let said = "In /home/p/arrivo/\n\n1 collegamento a una cartella saltato:\nI collegamenti a cartelle non vengono copiati in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai copiando.\n- collegamenti/self\n\nAltro nella guida (F1).";
         assert_eq!(plain(&one.text), said);
         assert!(one.text.starts_with(&format!("In **{}**\n\n**1 collegamento a una cartella saltato{}**\n", md("/home/p/arrivo/"), md(":"))), "{}", one.text);
         assert!(one.warning && one.save_as.is_none());
@@ -323,7 +323,7 @@ mod tests {
         assert!(copy.starts_with(&format!("To {odd}\n\n{start}")) && copy.ends_with("\n- a/link_11\n- a/link_12\n\nMore in the guide (F1).") && !copy.contains("more\n"), "{copy}");
         let server = end("it", false, "ftp://u:secret@host/in/", Ok(()), [&links, &[], &[]], &[]).unwrap();
         assert!(server.text.starts_with(&format!("In **{}**\n", md("ftp://u:***@host/in/"))) && !server.copy.unwrap().contains("secret"), "{}", server.text);
-        assert!(plain(&end("it", true, "/a/", Ok(()), [&links, &[], &[]], &[]).unwrap().text).contains("\n12 collegamenti a cartelle saltati:\nI collegamenti a cartelle restano dove erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano dentro le cartelle che stai spostando.\n"));
+        assert!(plain(&end("it", true, "/a/", Ok(()), [&links, &[], &[]], &[]).unwrap().text).contains("\n12 collegamenti a cartelle saltati:\nI collegamenti a cartelle restano dove erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.\n"));
     }
 
     /// What the end of a copy says (`transfer_notice`). Nothing to say, or cancelled: no window,
