@@ -354,6 +354,14 @@ transfer-kept-name = { $space ->
         Su questo server il nome si può confondere con un altro, quindi lì EyeCanSee non elimina niente.
 }
 transfer-kept-folder = Motivo: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella, quindi EyeCanSee non la elimina.
+transfer-empty-heading = { $n ->
+    [one] 1 cartella vuota non spostata:
+   *[other] { $n } cartelle vuote non spostate:
+}
+transfer-empty-why = { $n ->
+    [one] È stata copiata, ma l'originale è rimasto dov'era.
+   *[other] Sono state copiate, ma gli originali sono rimasti dov'erano.
+}
 transfer-folders-moved = { $n ->
     [one] **1 cartella** spostata in **{ $dir }**.
    *[other] **{ $n } cartelle** spostate in **{ $dir }**.

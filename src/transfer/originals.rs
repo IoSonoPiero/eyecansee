@@ -300,16 +300,26 @@ async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<
 /// A link to a folder copied through: the link goes, what it leads to stays. If it cannot go (on
 /// FTP also a folder not told from a link, B2C of 19/12), it stays with what it holds: the files
 /// copied from it are counted as copied but not moved (`Progress::kept`), which the end of the
-/// move says. Not among the items that arrived during the move (`Progress::left`): that was not
-/// true (review of 19/12).
+/// move says; with no file in it, it is named itself (`Progress::kept_empty`, FTPVUO). Not among
+/// the items that arrived during the move (`Progress::left`): that was not true (review of 19/12).
 async fn remove_link(from: &Store, dir: &str, copied: &[String], p: &Progress) -> bool {
     let r = from.remove_link(dir).await;
     log!("move: link {dir:?} removed: {r:?}");
     if r.is_err() {
         let files = copied.iter().filter(|f| !f.ends_with('/') && f.starts_with(dir)).count();
         p.kept.fetch_add(files, Ordering::Relaxed);
+        if files == 0 && !said_below(dir, p) {
+            p.kept_empty.lock().unwrap().push(dir.trim_end_matches('/').to_string());
+        }
     }
     r.is_ok()
+}
+
+/// Whether the end of the move names something of the folder `dir` that was not copied: then the
+/// folder is not empty, and that message says where it stayed.
+fn said_below(dir: &str, p: &Progress) -> bool {
+    let below = |list: &[String]| list.iter().any(|path| path.starts_with(dir));
+    below(&p.links_skipped.lock().unwrap()) || below(&p.refused.lock().unwrap()) || p.failed.lock().unwrap().iter().any(|(path, _)| path.starts_with(dir)) || p.not_replaced.lock().unwrap().iter().any(|(path, _, _)| path.starts_with(dir))
 }
 
 /// Removes the folder `dir` of a move if nothing is left in it; whether it went. What is left in it

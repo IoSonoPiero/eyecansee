@@ -355,6 +355,14 @@ transfer-kept-name = { $space ->
         On this server the name could be mistaken for another, so EyeCanSee deletes nothing there.
 }
 transfer-kept-folder = Reason: the server does not say whether **{ $name }** is a folder or a link to another folder, so EyeCanSee does not delete it.
+transfer-empty-heading = { $n ->
+    [one] 1 empty folder not moved:
+   *[other] { $n } empty folders not moved:
+}
+transfer-empty-why = { $n ->
+    [one] It was copied, but the original stayed where it was.
+   *[other] They were copied, but the originals stayed where they were.
+}
 transfer-folders-moved = { $n ->
     [one] **1 folder** moved to **{ $dir }**.
    *[other] **{ $n } folders** moved to **{ $dir }**.

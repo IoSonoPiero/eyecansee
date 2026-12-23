@@ -94,6 +94,8 @@
 //!   file's): `/lf/` (`a.jpg`, `long.jpg`, `short.jpg` and the hidden `.dot.jpg`, links to files
 //!   of `/lf-real/` longer and shorter than their paths; LIST leaves the hidden one out), and
 //!   `/nosize/lk/l.jpg`, a link LIST shows as one where there is no SIZE;
+//! - `/ve/`, with the empty folder `empty/` and `more/` (the empty folder `deep/`), listed with LIST
+//!   only (FTPVUO, 23/12);
 //! - for the links that lead nowhere, in a trash and out of it (FTPRB, 23/12): `/rb/` and
 //!   `/rb-off/` (`fake/broken.rs`);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
@@ -410,6 +412,10 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("lf-real", "short.jpg", Kind::File(PHOTO)),
     ("nosize", "lk", Kind::Dir),
     ("nosize/lk", "l.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("", "ve", Kind::Dir),
+    ("ve", "empty", Kind::Dir),
+    ("ve", "more", Kind::Dir),
+    ("ve/more", "deep", Kind::Dir),
     ("", "rb", Kind::Dir),
     ("rb", "keep", Kind::Dir),
     ("rb/keep", "k.jpg", Kind::File(PHOTO)),

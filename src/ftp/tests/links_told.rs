@@ -200,3 +200,31 @@ fn b2c_move_where_links_cannot_be_told_leaves_the_originals() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// FTPVUO (23/12): empty folders cut and pasted from a server that does not tell a folder from a
+/// link: made here, they stay there, and the end of the move names them; nothing said it, as only
+/// the files that stay were counted. `f2-from/album/`, with a file, is told by its file alone.
+#[test]
+fn ftpvuo_empty_folders_that_stay_are_named() {
+    use crate::transfer::{Clip, Progress, run};
+    let dir = std::env::temp_dir().join(format!("eyecansee-ftpvuo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+    let (target, seen) = fake::start();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let server = crate::source::Store::Ftp(Server::shared(target));
+        let clip = Clip { op: server, base: "ftp://test-ftpvuo/".into(), paths: ["ve/empty/", "ve/more/", "f2-from/album/"].map(String::from).into(), cut: true, text: String::new() };
+        let p = Progress::default();
+        let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
+        let kept = p.kept.load(std::sync::atomic::Ordering::Relaxed);
+        println!("{r:?}, gone {gone:?}; empty {:?}; kept {kept}", p.kept_empty.lock().unwrap());
+        assert_eq!((r, gone), (Ok(()), vec![]));
+        assert!(dir.join("empty").is_dir() && dir.join("more/deep").is_dir(), "the copies");
+        assert!(!seen.deleted("ve", "empty") && !seen.deleted("ve/more", "deep") && seen.deles.lock().unwrap().is_empty(), "something went from the server");
+        assert_eq!(*p.kept_empty.lock().unwrap(), ["ve/empty", "ve/more"]);
+        assert_eq!(kept, 1);
+        assert_eq!(p.kept_why.get().map(|e| e.1.as_str()), Some("empty"));
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
