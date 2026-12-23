@@ -48,6 +48,14 @@ impl Window {
         self.progress = Some(Arc::default());
     }
 
+    /// The search ended with no copies, the folders `left_out` not searched (tests).
+    #[cfg(test)]
+    pub(crate) fn ended_without(&mut self, left_out: &[&str]) {
+        let p = Progress::default();
+        *p.left_out.lock().unwrap() = left_out.iter().map(|d| d.to_string()).collect();
+        (self.progress, self.groups) = (Some(Arc::new(p)), Some(Vec::new()));
+    }
+
     /// The ticks of every group, the copies to delete (tests).
     #[cfg(test)]
     pub(crate) fn ticks(&self) -> Vec<Vec<bool>> {
@@ -279,6 +287,14 @@ impl App {
     fn dup_header(&self, ui: &mut egui::Ui, w: &mut Window) -> bool {
         let t = |id| self.i18n.t(id);
         let open = !crate::theme::page_title(ui, &self.i18n.t_args("dup-title", &[("folder", &self.display(&w.dir))]));
+        // On FTP: what was not searched (FTPDUP), said also when nothing was found.
+        let left_out = w.progress.as_ref().map(|p| p.left_out.lock().unwrap().clone()).unwrap_or_default();
+        if !left_out.is_empty() {
+            let text = self.i18n.t_args("dup-left-out", &[("n", &left_out.len().to_string())]);
+            // The first names: where nothing is told, they are all the subfolders.
+            let names: Vec<&str> = left_out.iter().take(crate::notice_list::LISTED).map(String::as_str).collect();
+            ui.colored_label(ui.visuals().warn_fg_color, text).on_hover_text(names.join("\n"));
+        }
         let Some(groups) = &mut w.groups else { return open };
         if groups.is_empty() {
             return open;
@@ -492,4 +508,29 @@ fn dup_keys(ctx: &egui::Context, w: &mut Window) -> bool {
         groups[w.row.0].toggle(w.row.1);
     }
     esc
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// FTPDUP (23/12): the results say how many subfolders were not searched, also when no copies
+    /// were found; nothing when all were.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_results_say_what_was_not_searched() {
+        if own_folder("dup_page::tests::the_results_say_what_was_not_searched") {
+            return;
+        }
+        let mut h = Harness::new(&folder("dup-left-out", &["a.png"]));
+        h.keep_painted = true;
+        for (left_out, n) in [(&["made-up/a/", "made-up/b/"][..], "2"), (&[], "0")] {
+            h.app.open_duplicates(None);
+            h.app.duplicates.as_mut().unwrap().ended_without(left_out);
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            let line = h.app.i18n.t_args("dup-left-out", &[("n", n)]);
+            assert_eq!(h.visible(&line), !left_out.is_empty(), "{left_out:?}: {line:?}");
+        }
+    }
 }

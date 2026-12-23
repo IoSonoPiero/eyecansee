@@ -2577,6 +2577,11 @@ dup-view = Apri nel visore
 dup-summary = Gruppi: { $groups }. Copie da eliminare: { $n }, spazio liberato { $size }.
 dup-delete = Elimina le copie segnate…
 dup-none = Nessun duplicato in questa cartella.
+# Su un server FTP che non distingue un collegamento a una cartella da una cartella.
+dup-left-out = { $n ->
+    [one] 1 sottocartella è rimasta fuori dalla ricerca: non si riesce a capire se è una cartella o un collegamento a una cartella.
+   *[other] { $n } sottocartelle sono rimaste fuori dalla ricerca: non si riesce a capire se sono cartelle o collegamenti a cartelle.
+} Attraverso un collegamento lo stesso file comparirebbe due volte.
 menu-batch = Converti…
 menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
 menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.
