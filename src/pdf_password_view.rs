@@ -42,7 +42,7 @@ impl App {
 
     /// The PDF shown by the viewer, when nothing is over it: the one the window may ask for.
     fn pdf_password_shown(&self) -> Option<(usize, String)> {
-        let over = self.show.is_some() || self.editor.is_some() || self.convert.is_some() || self.dup_page_shown();
+        let over = self.show.is_some() || self.editor.is_some() || self.convert.is_some() || self.page_over();
         let i = self.viewing.filter(|_| !over)?;
         Some((i, self.files().get(i)?.path.clone()))
     }

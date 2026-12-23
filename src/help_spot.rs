@@ -72,6 +72,10 @@ impl App {
 
     /// The page that covers the window, in the order `panels()` draws them.
     fn page_spot(&self) -> Option<&'static str> {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return Some("help:pdf");
+        }
         if self.show.is_some() {
             Some("help:slideshow")
         } else if self.convert.is_some() {

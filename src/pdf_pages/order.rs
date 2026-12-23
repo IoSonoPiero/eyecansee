@@ -51,10 +51,16 @@ impl Order {
     /// The pages `chosen`, together and in the order they are in, before the one now at `before`
     /// (past the last one: at the end).
     pub(crate) fn move_to(&mut self, chosen: &[usize], before: usize) {
-        let at = (0..before.min(self.sheets.len())).filter(|n| !chosen.contains(n)).count();
+        let before = before.min(self.sheets.len());
+        let at = before - self.marks(chosen)[..before].iter().filter(|on| **on).count();
         let (moved, mut rest) = self.split(chosen);
         rest.splice(at..at, moved);
         self.change(rest);
+    }
+
+    /// Whether there is something to undo, and to do again.
+    pub(crate) fn steps(&self) -> (bool, bool) {
+        (!self.before.is_empty(), !self.after.is_empty())
     }
 
     /// `false`: nothing to undo.
@@ -78,24 +84,31 @@ impl Order {
 
     /// The plan of the whole new file, for Save and Save as: as the engine's `rebuild` takes it
     /// ("0-9 12r1 11").
+    #[allow(dead_code, reason = "asked by Save, written apart")]
     pub(crate) fn plan(&self) -> String {
         plan(&self.sheets)
     }
 
     /// The plan of the pages `chosen` alone, turned and in the order they are in here, for Extract.
+    #[allow(dead_code, reason = "asked by Extract, written apart")]
     pub(crate) fn plan_of(&self, chosen: &[usize]) -> String {
         plan(&self.split(chosen).0)
     }
 
-    /// The pages `chosen` and the others, each in their order.
-    fn split(&self, chosen: &[usize]) -> (Vec<Sheet>, Vec<Sheet>) {
+    /// For each page, whether it is among `chosen`.
+    fn marks(&self, chosen: &[usize]) -> Vec<bool> {
         let mut on = vec![false; self.sheets.len()];
         for &n in chosen {
             if let Some(o) = on.get_mut(n) {
                 *o = true;
             }
         }
-        let (a, b): (Vec<_>, Vec<_>) = self.sheets.iter().zip(on).partition(|(_, on)| *on);
+        on
+    }
+
+    /// The pages `chosen` and the others, each in their order.
+    fn split(&self, chosen: &[usize]) -> (Vec<Sheet>, Vec<Sheet>) {
+        let (a, b): (Vec<_>, Vec<_>) = self.sheets.iter().zip(self.marks(chosen)).partition(|(_, on)| *on);
         let sheets = |v: Vec<(&Sheet, bool)>| v.into_iter().map(|(s, _)| *s).collect();
         (sheets(a), sheets(b))
     }
@@ -147,11 +160,35 @@ mod tests {
         assert_eq!((o.plan(), o.changed()), ("0-5".to_string(), false));
         while o.redo() {}
         assert_eq!(o.plan(), "0 2r1 4 3");
+        assert_eq!(o.steps(), (true, false));
         // A new change forgets those undone; one of nothing is none.
         o.undo();
         o.turn(&[], 1);
         assert!(o.redo() && o.undo());
         o.turn(&[0], 1);
         assert!(!o.redo());
+    }
+
+    /// Places past the end count for nothing; four quarters are none; the last page stays.
+    #[test]
+    fn the_edges_of_the_order() {
+        let mut o = Order::new(3);
+        o.turn(&[1, 7], 1);
+        o.turn(&[1], 3);
+        assert_eq!((o.plan(), o.changed()), ("0-2".to_string(), false), "four quarters");
+        o.move_to(&[9], 0);
+        o.move_to(&[0, 1, 2], 1);
+        assert_eq!(o.plan(), "0-2", "all of them moved among themselves");
+        assert!(!o.remove(&[0, 1, 2]) && o.remove(&[0, 1]));
+        assert!(!o.remove(&[0]) && !Order::new(1).remove(&[0]));
+        // Moved back by hand it is as it was: nothing to save.
+        let mut o = Order::new(3);
+        o.move_to(&[0], 3);
+        assert_eq!((o.plan(), o.changed()), ("1-2 0".to_string(), true));
+        o.move_to(&[2], 0);
+        assert!(!o.changed() && o.steps() == (true, false));
+        // Of the pages taken out nothing is in the plan of Extract either.
+        assert!(o.remove(&[1]));
+        assert_eq!((o.plan_of(&[0, 1]), o.plan_of(&[1])), ("0 2".to_string(), "2".to_string()));
     }
 }

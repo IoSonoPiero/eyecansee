@@ -222,9 +222,13 @@ impl App {
         }
     }
 
-    /// Whether an address from outside waits (`hold`): the editor or the Save as page open, which
-    /// would go on with a picture no longer shown behind them (#366).
+    /// Whether an address from outside waits (`hold`): the editor, the Save as page or the pages
+    /// of a PDF open, which would go on with a file no longer shown behind them (#366).
     pub(crate) fn holds_outside(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return true;
+        }
         self.editor.is_some() || self.convert.is_some()
     }
 

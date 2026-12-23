@@ -105,8 +105,8 @@ impl App {
     /// that egui does not move the keyboard to another button with the arrows.
     pub(crate) fn viewer_bar_keys(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
         let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
-        // Not with a page over the viewer (Save as, Find duplicates): its controls keep the keys.
-        let page = self.convert.is_some() || self.dup_page_shown();
+        // Not with a page over the viewer (Save as, Find duplicates, Edit pages): its controls keep the keys.
+        let page = self.convert.is_some() || self.page_over();
         if self.viewing.is_none() || self.editor.is_some() || page || modal || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
         }

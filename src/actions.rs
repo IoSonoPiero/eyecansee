@@ -94,6 +94,9 @@ pub(crate) enum Act {
     RotateCrop(Option<String>),
     /// Edit image…: the editor on one image (`None` = the selected one or the one in the viewer).
     Edit(Option<String>),
+    /// The pages of the PDF chosen, to turn, move and take out (`pdf_pages`).
+    #[cfg(feature = "pdf")]
+    PdfPages(Option<String>),
     /// The editor's result to the clipboard (Copy there); with Selection, that part.
     EditCopy,
     /// Ctrl+C in the editor: the object selected kept for Ctrl+V (`edit::dup`); else as `EditCopy`.
@@ -201,6 +204,8 @@ impl Act {
             Act::Transform(Op::FlipV, _) => Line::FlipV,
             Act::RotateCrop(_) => Line::Crop,
             Act::Edit(_) => Line::Edit,
+            #[cfg(feature = "pdf")]
+            Act::PdfPages(_) => Line::Edit,
             Act::EditCopy | Act::EditCopyKey | Act::Copy(_) | Act::CopyImage => Line::Copy,
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => Line::Copy,
@@ -253,9 +258,14 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::N)) && !ctx.egui_wants_keyboard_input() && self.can_new_image() {
             self.new_image = Some(crate::new_image::Form::new());
         }
-        // Ctrl+E, as Photos on Windows: Edit image.
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E)) && !ctx.egui_wants_keyboard_input() && self.can_edit(None) && !self.chosen_in_trash() {
-            self.open_editor(None, crate::edit_page::Tool::Select);
+        // Ctrl+E, as Photos on Windows: Edit image, and Edit pages on a PDF.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E)) && !ctx.egui_wants_keyboard_input() {
+            match self.edit_entry(None) {
+                #[cfg(feature = "pdf")]
+                (_, act @ Act::PdfPages(_), None) => self.run(ctx, act),
+                (_, Act::Edit(_), _) if self.can_edit(None) && !self.chosen_in_trash() => self.open_editor(None, crate::edit_page::Tool::Select),
+                _ => {}
+            }
         }
         // Ctrl+P: File > Print… (#385).
         #[cfg(feature = "print")]
@@ -418,7 +428,7 @@ impl App {
             Act::Refresh => self.refresh(),
             Act::Go(to) => self.go(to),
             #[cfg(feature = "pdf")]
-            Act::Page(_) | Act::PdfStrip => self.pdf_act(ctx, act),
+            Act::Page(_) | Act::PdfStrip | Act::PdfPages(_) => self.pdf_act(ctx, act),
             Act::Up => self.go_up(),
             Act::Manual => self.open_help("index"),
             Act::About => self.about = true,

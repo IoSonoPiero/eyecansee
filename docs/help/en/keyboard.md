@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor and in Find duplicates the **Keys** button at the bottom right lists the keys of what you are doing. At the top, under **Now**, come the keys of what is open at that moment, while it is open: a window over the page or the box of a job under way, the address bar while you type in it, the search box of a PDF or its text selected, a print being prepared, Measure with Measure on and, in the editor, the tool in use; the others come under their own titles, such as **Other files** or **Tools**. This page has them all.
+All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor, in Find duplicates and in Edit pages of a PDF the **Keys** button at the bottom right lists the keys of what you are doing. At the top, under **Now**, come the keys of what is open at that moment, while it is open: a window over the page or the box of a job under way, the address bar while you type in it, the search box of a PDF or its text selected, a print being prepared, Measure with Measure on and, in the editor, the tool in use; the others come under their own titles, such as **Other files** or **Tools**. This page has them all.
 
 ## Everywhere
 
@@ -74,7 +74,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | Del | Delete (see [Deleting and the trash](delete.md)) |
 | **Shift + Del** | Delete for good |
 | **Ctrl + N** | New image (see [New image](new-image.md)) |
-| **Ctrl + E** | Edit image (see [Editing an image](editor.md)) |
+| **Ctrl + E** | Edit image (see [Editing an image](editor.md)); on a PDF, edit its pages (see [PDF documents](pdf.md)) |
 | **Ctrl + B** | Convert… (see [Converting and resizing images](convert.md)) |
 | **Ctrl + D** | Find duplicates (see [Finding duplicates](duplicates.md)) |
 | **Ctrl + P** | Print the selected images and PDF documents (see [Printing](print.md)) |
@@ -214,6 +214,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | **Ctrl + P** | Print (see [Printing](print.md)) |
 | F9 | Show or hide the page thumbnails (PDF of more than one page) |
 | **Ctrl + L** | Layers panel (PDF with layers) |
+| **Ctrl + E** | Edit the pages |
 | Double click outside the text | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | Esc | With text selected, deselects it; otherwise back to the grid, or closes EyeCanSee as above |
 | Enter | Back to the grid |
@@ -268,3 +269,4 @@ See [Editing an image](editor.md).
 
 - **Save as**: **Tab** and **Shift + Tab** go through its controls, the arrows move between them, **Enter** or **Space** presses the highlighted one; **Esc** closes the page without saving.
 - **Find duplicates**: **↑** and **↓** move between the copies, **Space** ticks or unticks, **Esc** closes. Enter does not delete. **Tab** goes to the controls of the page; there the arrows move between them.
+- **Edit pages** of a PDF: the arrows move between the pages, **Space** ticks, **Ctrl + ←** and **Ctrl + →** move the ticked pages, **Del** removes them, **Esc** closes. All its keys are in [PDF documents](pdf.md).
