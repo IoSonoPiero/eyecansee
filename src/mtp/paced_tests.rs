@@ -111,11 +111,12 @@ fn mt62_listings_and_thumbnails_while_a_big_file_goes() {
     let (asked, base, big) = (Arc::<AtomicUsize>::default(), format!("mtp://{}/", v.serial), format!("{DCIM}big.mp4"));
     let (sent, seen) = rt.block_on(async {
         let meanwhile = async {
-            while asked.load(Ordering::Relaxed) < 12 {
+            while asked.load(Ordering::Relaxed) < 2 {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            let listed = phone.list(DCIM).await.unwrap();
-            let picture = phone.read(&format!("{DCIM}a.jpg")).await.unwrap();
+            let picture = format!("{DCIM}a.jpg");
+            let (listed, picture) = tokio::join!(phone.list(DCIM), phone.read(&picture));
+            let (listed, picture) = (listed.unwrap(), picture.unwrap());
             let names: Vec<_> = listed.files.into_iter().map(|f| f.path).collect();
             (asked.load(Ordering::Relaxed), names, picture, turn::deaf(&base), v.on_phone("big.mp4").exists())
         };
