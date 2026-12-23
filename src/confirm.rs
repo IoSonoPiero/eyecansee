@@ -271,14 +271,25 @@ pub(crate) fn on_top(ctx: &egui::Context, id: &str) -> bool {
     answers(ctx.memory(|m| m.top_modal_layer()), id)
 }
 
+/// The modal window `id` was drawn over `top`, a modal, in the frame before. egui takes a modal
+/// opened over another one as the one on top only from its third frame (`Memory::set_modal_layer`
+/// leaves out a layer in the frame it is first drawn, its place among the others not known yet):
+/// in its second frame it is on top already.
+fn drawn_over(ctx: &egui::Context, top: egui::LayerId, id: &str) -> bool {
+    let layer = modal_layer(id);
+    ctx.memory(|m| m.areas().visible_last_frame(&layer) && m.layer_ids().skip_while(|l| *l != top).any(|l| l == layer))
+}
+
 /// Enter (`Some(true)`) or Esc (`Some(false)`) pressed while a window asks (`App::key_answer`,
 /// from `raw_input_hook`), for the window whose modal is `id`: only the window on top takes it,
 /// the others under it wait. One answer for all of them went to the first one drawn: Enter on a
 /// message confirmed the deletion under it (audit 1.6, #196). Not taken by the end of the frame,
-/// it is forgotten (`App::windows`), so it never answers a window that comes on top later.
+/// it is forgotten (`App::windows`), so it never answers a window that comes on top later. A
+/// window just opened over another takes it in its second frame too (`drawn_over`): there the key
+/// was lost (the folder chooser over Save as… of the pages of a PDF, #453).
 pub(crate) fn answer(ctx: &egui::Context, key: &mut Option<bool>, id: &str) -> Option<bool> {
     let top = ctx.memory(|m| m.top_modal_layer());
-    if !answers(top, id) {
+    if !answers(top, id) && !top.is_some_and(|top| drawn_over(ctx, top, id)) {
         return None;
     }
     key.take()
@@ -553,6 +564,33 @@ mod tests {
         assert!(answers(Some(modal_layer("delete")), "delete"));
         assert!(!answers(Some(modal_layer("notice")), "delete"));
         assert!(!answers(Some(modal_layer("notice")), "about"));
+    }
+
+    /// A modal opened over another one takes Enter and Esc from its second frame, the first after
+    /// it is drawn; egui calls it the one on top only from its third (#453).
+    #[test]
+    fn a_modal_just_opened_over_another_answers() {
+        let ctx = egui::Context::default();
+        let modal = |ui: &egui::Ui, id: &str| _ = egui::Modal::new(egui::Id::unique(id)).show(ui.ctx(), |ui| ui.label(id));
+        let draw = |over: bool| {
+            crate::addons_ui::tests::frame(&ctx, Vec::new(), |ui| {
+                modal(ui, "under");
+                if over {
+                    modal(ui, "over");
+                }
+            });
+        };
+        draw(false);
+        draw(false);
+        assert_eq!(answer(&ctx, &mut Some(true), "over"), None, "not drawn yet");
+        draw(true);
+        assert_eq!(answer(&ctx, &mut Some(true), "over"), Some(true), "in its second frame");
+        draw(true);
+        assert_eq!(answer(&ctx, &mut Some(false), "over"), Some(false), "in its third frame");
+        assert_eq!(answer(&ctx, &mut Some(true), "under"), None, "the window under it");
+        // Closed: the window under it again.
+        draw(false);
+        assert_eq!((answer(&ctx, &mut Some(true), "over"), answer(&ctx, &mut Some(true), "under")), (None, Some(true)));
     }
 
     /// The default button at first, the first usable after it when it is greyed out; Tab and the
