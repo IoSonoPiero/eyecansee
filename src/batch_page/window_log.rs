@@ -40,13 +40,14 @@ pub(crate) fn encoder_line(ui: &egui::Ui, line: &egui::Response) {
     keep(ui.ctx(), |d| d.encoder = Some((line.rect, rows, ui.clip_rect())));
 }
 
-/// How much of `text` is seen through `clip`, to half a point.
+/// How much of `text` is seen through `clip`, to half a point. The area that scrolls does not clip
+/// across: a line too wide goes past its edge, so `clip` is narrowed to it (`Drawn::say`).
 fn seen(text: egui::Rect, clip: egui::Rect) -> &'static str {
     let clip = clip.expand(0.5);
     if !clip.intersects(text) {
         "out of view"
     } else if text.left() < clip.left() || text.right() > clip.right() {
-        "CUT ACROSS"
+        "CUT OR PAST THE EDGE"
     } else if text.top() < clip.top() || text.bottom() > clip.bottom() {
         "partly scrolled away"
     } else {
@@ -65,7 +66,7 @@ impl Drawn {
         let Some((inner, content)) = self.area else { return ("no choices".to_string(), String::new()) };
         let (area, at) = (format!("choices {:.0} high of {:.0}×{:.0}", inner.height(), content.x, content.y), format!("; choices at {}", rect(inner)));
         let Some((text, rows, clip)) = self.encoder else { return (format!("{area}, no encoder line"), at) };
-        let line = format!("encoder line {:.0}×{:.0}, rows {rows}, {}", text.width(), text.height(), seen(text, clip));
+        let line = format!("encoder line {:.0}×{:.0}, rows {rows}, {}", text.width(), text.height(), seen(text, clip.intersect(inner)));
         (format!("{area}, {line}"), format!("{at}, encoder line at {}, clipped to {}", rect(text), rect(clip)))
     }
 }
@@ -133,9 +134,12 @@ mod tests {
         let r = |x0: f32, y0: f32, x1: f32, y1: f32| egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
         let clip = r(100.0, 100.0, 700.0, 500.0);
         assert_eq!(seen(r(120.0, 200.0, 700.4, 215.0), clip), "whole");
-        assert_eq!(seen(r(120.0, 200.0, 720.0, 215.0), clip), "CUT ACROSS");
+        assert_eq!(seen(r(120.0, 200.0, 720.0, 215.0), clip), "CUT OR PAST THE EDGE");
         assert_eq!(seen(r(120.0, 490.0, 600.0, 505.0), clip), "partly scrolled away");
         assert_eq!(seen(r(120.0, 600.0, 600.0, 615.0), clip), "out of view");
+        // Clipped by nothing, but wider than the choices.
+        let wide = Drawn { area: Some((clip, egui::vec2(600.0, 900.0))), encoder: Some((r(120.0, 200.0, 720.0, 215.0), 1, r(0.0, 100.0, 1270.0, 500.0))) };
+        assert!(wide.say().0.ends_with("rows 1, CUT OR PAST THE EDGE"), "{:?}", wide.say());
         // Scrolled by a step: nothing to compare changes, only where the line is.
         let at = |y: f32| Drawn { area: Some((clip, egui::vec2(600.0, 900.0))), encoder: Some((r(120.0, y, 600.0, y + 30.0), 2, clip)) }.say();
         assert_eq!(at(200.0).0, at(210.0).0);
