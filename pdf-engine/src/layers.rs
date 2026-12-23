@@ -258,6 +258,8 @@ pub(crate) struct Trailer {
     prev: usize,
     stream: bool,
     size: u64,
+    /// The file is encrypted: what is added to it would be read with another key.
+    pub(crate) encrypted: bool,
     /// ` /Root … /Info … /ID …`, as written.
     keep: Vec<u8>,
 }
@@ -268,6 +270,11 @@ fn position(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// The trailer of the file's last section; `None` for an encrypted file, or one this cannot read.
 pub(crate) fn trailer(data: &[u8]) -> Option<Trailer> {
+    last_trailer(data).filter(|t| !t.encrypted)
+}
+
+/// `trailer`, also of an encrypted file.
+pub(crate) fn last_trailer(data: &[u8]) -> Option<Trailer> {
     let tail = data.len().saturating_sub(4096);
     let at = tail + data[tail..].windows(9).rposition(|w| w == b"startxref")?;
     let n = lex::skip_white(data, at + 9);
@@ -276,9 +283,7 @@ pub(crate) fn trailer(data: &[u8]) -> Option<Trailer> {
     let (dict, stream) = if section.starts_with(b"xref") { (&section[position(section, b"trailer")? + 7..], false) } else { (&section[position(&section[..section.len().min(64)], b"obj")? + 3..], true) };
     let start = lex::skip_white(dict, 0);
     let dict = &dict[start..lex::value_end(dict, start)?];
-    if lex::get(dict, b"Encrypt").is_some() {
-        return None;
-    }
+    let encrypted = lex::get(dict, b"Encrypt").is_some();
     lex::get(dict, b"Root")?;
     let size = lex::int(lex::get(dict, b"Size")?)?;
     let mut keep = Vec::new();
@@ -290,7 +295,7 @@ pub(crate) fn trailer(data: &[u8]) -> Option<Trailer> {
             keep.extend_from_slice(v);
         }
     }
-    Some(Trailer { prev, stream, size, keep })
+    Some(Trailer { prev, stream, size, encrypted, keep })
 }
 
 /// `data` with `objects` written again after it, in a section of the same kind as its last.

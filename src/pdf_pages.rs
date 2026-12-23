@@ -140,8 +140,13 @@ impl Page {
                 self.look.cursor = held;
                 self.change(|order, chosen| order.move_to(chosen, before));
             }
-            Do::Undo => self.change(|order, _| _ = order.undo()),
-            Do::Redo => self.change(|order, _| _ = order.redo()),
+            Do::Undo | Do::Redo => {
+                self.change(|order, _| _ = if matches!(what, Do::Undo) { order.undo() } else { order.redo() });
+                // On what the next key works on, wherever the keyboard was.
+                if let Some(&first) = self.choice.pages(true).first() {
+                    self.look.cursor = first;
+                }
+            }
             Do::All(on) => self.choice.all(on),
             Do::Tick { at, shift } if at < self.order.sheets().len() => {
                 self.choice.click(at, shift);

@@ -222,6 +222,71 @@ fn the_keys_of_the_page() {
     assert!(h.app.clip.is_none() && h.app.act.is_none(), "Ctrl + C copied the files under the page");
 }
 
+/// After Undo and Redo the keyboard is on the first page ticked, wherever it was; with none ticked
+/// it stays on its page.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn undo_and_redo_go_to_the_pages_ticked() {
+    if own("undo_and_redo_go_to_the_pages_ticked") {
+        return;
+    }
+    let _on = pretend_on();
+    let mut h = opened("pages-undo", &fake::file(5, None));
+    let none = Modifiers::NONE;
+    let steps: Vec<(Key, Modifiers, &str, Vec<usize>, usize)> = vec![
+        (Key::ArrowRight, none, "0-4", vec![], 1),
+        (Key::Space, none, "0-4", vec![1], 1),
+        (Key::R, CTRL, "0 1r1 2-4", vec![1], 1),
+        (Key::End, none, "0 1r1 2-4", vec![1], 4),
+        (Key::Z, CTRL, "0-4", vec![1], 1),
+        (Key::End, none, "0-4", vec![1], 4),
+        (Key::Y, CTRL, "0 1r1 2-4", vec![1], 1),
+        (Key::Space, none, "0 1r1 2-4", vec![], 1),
+        (Key::End, none, "0 1r1 2-4", vec![], 4),
+        (Key::Z, CTRL, "0-4", vec![], 4),
+        (Key::Y, CTRL, "0 1r1 2-4", vec![], 4),
+    ];
+    for (n, (key, modifiers, plan, ticked, cursor)) in steps.into_iter().enumerate() {
+        h.key_with(key, modifiers);
+        h.frame(Vec::new());
+        assert_eq!(state(&h), (plan.to_string(), ticked, cursor), "step {n}: {key:?} {modifiers:?}");
+        let focused = h.ctx.memory(|m| m.focused());
+        assert_eq!(focused, Some(cell_id(page(&h).order.sheets()[cursor].from)), "step {n}: the keyboard");
+    }
+}
+
+/// F1 from the viewer of a PDF opens the guide on the page of PDFs at its top, as before; from the
+/// pages at their section, in both languages; F1 again closes it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn f1_opens_their_section() {
+    if own("f1_opens_their_section") {
+        return;
+    }
+    let _on = pretend_on();
+    for lang in ["en", "it"] {
+        let mut h = on_pdf(&format!("pages-help-{lang}"), &fake::file(3, None));
+        h.app.i18n = I18n::new(lang);
+        h.app.activate(1);
+        h.until(|a| a.pdf_open().is_some(), "the PDF in the viewer");
+        for pages in [false, true] {
+            if pages {
+                open(&mut h);
+            }
+            h.key(Key::F1);
+            for _ in 0..20 {
+                h.frame(Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            let down = h.app.help.scrolled;
+            assert!(h.app.help.open && if pages { down > 200.0 } else { down < 1.0 }, "{lang}, pages {pages}: at {down}");
+            h.key(Key::F1);
+            h.frame(Vec::new());
+            assert!(!h.app.help.open && h.app.pdf_pages_shown() == pages, "{lang}, pages {pages}: F1 again");
+        }
+    }
+}
+
 /// The last page cannot go: with all of them ticked Del does nothing and the page says why, the
 /// button says it too; with none ticked the same for turning and moving.
 #[test]

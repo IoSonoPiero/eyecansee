@@ -129,7 +129,8 @@ fn rebuilt(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, page
     for &(page, _) in sheets {
         kept[page as usize] = true;
     }
-    let taken = forms::without(data, password, &kept);
+    let form = || Raw::open(lib, data, password).is_none_or(|raw| raw.has_form());
+    let taken = forms::without(data, password, &kept, form);
     if let Some(clean) = taken.bytes
         && let Ok(new) = made(lib, &Bytes::new(clean), password, pages, sheets)
         && let Some(new) = as_meant(new, &taken.fields)
@@ -195,6 +196,12 @@ impl<'a> Raw<'a> {
         // SAFETY: PDFium reads `data` until the document is closed, which `'a` outlives.
         let handle = unsafe { b.FPDF_LoadMemDocument64(data, password.map(Password::as_str)) };
         (!handle.is_null()).then(|| Raw { b, handle: handle.cast(), _data: std::marker::PhantomData })
+    }
+
+    /// Whether it has a form (`/AcroForm`), also one without fields: PDFium does not say more.
+    fn has_form(&self) -> bool {
+        // SAFETY: the document is open. 0 is `FORMTYPE_NONE`.
+        unsafe { self.b.FPDF_GetFormType(self.handle.cast()) != 0 }
     }
 
     fn pages(&self) -> u32 {

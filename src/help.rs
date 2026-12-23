@@ -407,9 +407,16 @@ impl App {
         });
         if self.help.open && self.help.page == id {
             self.help.open = false;
-        } else {
-            self.open_help(id);
+            return;
         }
+        // The pages of a PDF have a section of the page on PDFs, not a page of their own.
+        #[cfg(feature = "pdf")]
+        if id == "pdf" && self.pdf_pages_shown() {
+            let title = self.i18n.t("pdfpages-help-section");
+            self.open_help_at(id, &title);
+            return;
+        }
+        self.open_help(id);
     }
 
     /// Opens the guide on the page `id` at its section `title` (`Guide::at`).

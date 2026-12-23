@@ -2210,6 +2210,8 @@ hint-pages-choose = Arrows, Home, End, Page Up, Page Down: move | Space: tick or
 hint-pages-edit = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + ←, Ctrl + →: move the ticked pages back, forward | Del: remove | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo
 hint-pages-file = Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close
 keys-edit-pages = edit pages
+# F1 there opens the guide at the section with this title: as written in docs/help/en/pdf.md.
+pdfpages-help-section = Editing the pages
 
 ## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
 # While the PDF engine makes the new file; under it, after some seconds.
