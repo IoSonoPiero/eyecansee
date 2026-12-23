@@ -286,9 +286,8 @@ const MOST_MARGIN: f64 = 0.45;
 /// the sheet, then moved just as far as it takes to be inside the printable area, so that with
 /// a wider margin on one side a small image still sits in the middle of the paper. `None` for an
 /// image with no pixels, a density that is not a number above zero or a sheet with no printable
-/// area. A PDF's page goes through `place_scaled`, as Options > PDF says. The program calls
-/// `place_scaled` with `Shrink` for images; this one, and `pages`, keep the tests of the images'
-/// place as they were.
+/// area. The program calls `place_at`, or `page` for a saved PDF; this one, and `pages`, keep the
+/// tests of the images' place as they were.
 #[cfg(test)]
 pub fn place(width: u32, height: u32, dpi: f64, sheet: &Sheet) -> Option<Rect> {
     place_scaled(width, height, dpi, sheet, PrintScaling::Shrink)
@@ -407,7 +406,7 @@ pub fn pages(items: &[Item], sheet: &Sheet) -> Option<Vec<Page>> {
 }
 
 /// The sheet of `it`, the `item`-th, turned like it, and its place there with `scaling` (see
-/// `place_scaled`): images always `Shrink`, a PDF's pages as chosen in Options > PDF.
+/// `place_scaled`), as a saved PDF has it.
 pub fn page(item: usize, it: &Item, sheet: &Sheet, scaling: PrintScaling) -> Option<Page> {
     let sheet = turned_like(it, sheet);
     let image = place_scaled(it.width, it.height, natural_dpi(it.density.as_ref()), &sheet, scaling)?;
@@ -760,6 +759,206 @@ mod tests {
             assert_eq!(place_scaled(0, 100, 96.0, &a4(), scaling), None);
             assert_eq!(place_scaled(100, 100, f64::NAN, &a4(), scaling), None);
             assert_eq!(place_scaled(10, 10, 96.0, &none, scaling), None);
+        }
+    }
+
+    /// `place_scaled` as it was in 0.80.0 before the print window (PS4), word for word but for
+    /// `Fill`, which was not there.
+    fn before(width: u32, height: u32, dpi: f64, sheet: &Sheet, scaling: PrintScaling) -> Option<Rect> {
+        let area = sheet.area()?;
+        if width == 0 || height == 0 || !dpi.is_finite() || dpi <= 0.0 {
+            return None;
+        }
+        let natural = |px: u32| px as f64 / dpi * POINTS_PER_INCH;
+        let (w, h) = (natural(width), natural(height));
+        let fit = |across: f64, down: f64| (across / w).min(down / h);
+        let scale = match scaling {
+            PrintScaling::None => fit(sheet.width, sheet.height).min(1.0),
+            PrintScaling::Shrink => fit(area.width, area.height).min(1.0),
+            PrintScaling::Fit => fit(area.width, area.height),
+            PrintScaling::Fill => unreachable!(),
+        };
+        let (w, h) = (w * scale, h * scale);
+        if scaling == PrintScaling::None {
+            return Some(Rect { x: (sheet.width - w) / 2.0, y: (sheet.height - h) / 2.0, width: w, height: h });
+        }
+        let centre = |sheet_len: f64, len: f64, start: f64, end: f64| ((sheet_len - len) / 2.0).min(end - len).max(start);
+        let x = centre(sheet.width, w, area.x, area.right());
+        let y = centre(sheet.height, h, area.y, area.bottom());
+        Some(Rect { x, y, width: w, height: h })
+    }
+
+    /// PS4: who printed before the print window gets the same sheets, to the last bit: in the
+    /// centre and without a margin, `place_at` (and `place_scaled`, which saving as PDF goes
+    /// through too) gives what `place_scaled` gave, the whole picture kept.
+    #[test]
+    fn centre_without_a_margin_is_as_before() {
+        let sheets = [
+            a4(),
+            a4().turned(),
+            Sheet::with_margins(mm(210.0), mm(297.0), 0.0, 0.0, 0.0, 0.0),
+            Sheet::with_margins(mm(210.0), mm(297.0), mm(3.0), mm(4.0), mm(17.0), mm(10.0)),
+            Sheet::with_margins(mm(100.0), mm(150.0), mm(3.4), mm(3.4), mm(5.1), mm(3.4)),
+            Sheet { width: 500.0, height: 700.0, printable: Rect { x: -2.0, y: -2.0, width: 504.0, height: 704.0 } },
+            Sheet::with_margins(100.0, 100.0, 60.0, 0.0, 60.0, 0.0),
+        ];
+        let sizes = [(1, 1), (16, 16), (640, 480), (3000, 4000), (4032, 3024), (2480, 3508), (2481, 3508), (3508, 4961), (200_000, 20_000), (1, 1_000_000), (0, 10)];
+        for sheet in &sheets {
+            for (w, h) in sizes {
+                for dpi in [96.0, 118.11, 299.97, 300.0, 0.0, f64::NAN] {
+                    for scaling in [PrintScaling::None, PrintScaling::Shrink, PrintScaling::Fit] {
+                        let want = before(w, h, dpi, sheet, scaling);
+                        assert_eq!(place_scaled(w, h, dpi, sheet, scaling), want, "{w} × {h} at {dpi}, {scaling:?}, {sheet:?}");
+                        assert_eq!(place_at(w, h, dpi, sheet, &Layout::plain(scaling)), want.map(|image| Placed { image, keep: WHOLE }));
+                    }
+                }
+                let it = Item { width: w, height: h, density: Some(inch(150)) };
+                let page = page(0, &it, sheet, PrintScaling::Shrink).map(|p| (p.sheet, Placed { image: p.image, keep: WHOLE }));
+                assert_eq!(page_at(&it, sheet, &Layout::plain(PrintScaling::Shrink)), page);
+            }
+        }
+    }
+
+    fn at(position: Position, scaling: PrintScaling, margin: f64) -> Layout {
+        Layout { scaling, position, margin }
+    }
+
+    /// The space left and right of `r` in the area of `s`, and above and below it.
+    fn free(r: &Rect, s: &Sheet) -> [f64; 4] {
+        let p = &s.printable;
+        [r.x - p.x, p.right() - r.right(), r.y - p.y, p.bottom() - r.bottom()]
+    }
+
+    /// The nine positions of an image smaller than the sheet, 480 × 360 points: against the edges
+    /// of the printable area asked for, further in by the margin, in the middle of the paper the
+    /// other ways; as large as in the centre.
+    #[test]
+    fn nine_positions() {
+        // The area off the centre of the paper: 10 mm on the left, 17 at the bottom.
+        let s = Sheet::with_margins(mm(210.0), mm(297.0), mm(3.0), mm(3.0), mm(17.0), mm(10.0));
+        for scaling in [PrintScaling::None, PrintScaling::Shrink] {
+            for margin in [0.0, mm(4.0)] {
+                for (i, position) in Position::ALL.into_iter().enumerate() {
+                    let p = place_at(640, 480, MIN_DPI, &s, &at(position, scaling, margin)).unwrap();
+                    let r = p.image;
+                    assert_eq!(p.keep, WHOLE);
+                    assert!(close(r.width, 480.0) && close(r.height, 360.0), "{position:?}: {r:?}");
+                    let [left, right, above, below] = free(&r, &s);
+                    match i % 3 {
+                        0 => assert!(close(left, margin), "{position:?}, {scaling:?}: {left}"),
+                        1 => assert!(close(r.x + r.width / 2.0, s.width / 2.0), "{position:?}, {scaling:?}: {r:?}"),
+                        _ => assert!(close(right, margin), "{position:?}, {scaling:?}: {right}"),
+                    }
+                    match i / 3 {
+                        0 => assert!(close(above, margin), "{position:?}, {scaling:?}: {above}"),
+                        1 => assert!(close(r.y + r.height / 2.0, s.height / 2.0), "{position:?}, {scaling:?}: {r:?}"),
+                        _ => assert!(close(below, margin), "{position:?}, {scaling:?}: {below}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The margin takes from the area `Shrink` and `Fit` have, on every side, and a position moves
+    /// what is left only the way there is room.
+    #[test]
+    fn the_margin_makes_the_area_smaller() {
+        let s = a4();
+        let m = mm(10.0);
+        for scaling in [PrintScaling::Shrink, PrintScaling::Fit] {
+            for (position, above) in [(Position::Top, m), (Position::Centre, f64::NAN), (Position::BottomRight, f64::NAN)] {
+                let r = place_at(3000, 4000, MIN_DPI, &s, &at(position, scaling, m)).unwrap().image;
+                assert!(close(r.width, s.printable.width - 2.0 * m), "{scaling:?}, {position:?}: {r:?}");
+                let [left, right, up, down] = free(&r, &s);
+                assert!(close(left, m) && close(right, m) && up >= m - 1e-9 && down >= m - 1e-9);
+                assert!(above.is_nan() || close(up, above));
+                assert!(position != Position::BottomRight || close(down, m));
+            }
+        }
+        // `Fit` makes a small one larger up to the margin.
+        let r = place_at(64, 48, MIN_DPI, &s, &at(Position::Bottom, PrintScaling::Fit, m)).unwrap().image;
+        assert!(close(r.width, s.printable.width - 2.0 * m) && close(free(&r, &s)[3], m));
+    }
+
+    /// The true size stays the true size: the margin and the position only move the page; one
+    /// longer than the area goes past it by as little as it can, never past the paper.
+    #[test]
+    fn a_true_size_is_only_moved() {
+        let s = a4();
+        // A4 on A4: nowhere to go, whatever is asked.
+        let page = pdf_page(210.0, 297.0);
+        for position in Position::ALL {
+            let r = place_at(page.0, page.1, page.2, &s, &at(position, PrintScaling::None, mm(20.0))).unwrap().image;
+            assert!((r.width - s.width).abs() < 0.5 && r.x.abs() < 0.5 && r.y.abs() < 0.5, "{position:?}: {r:?}");
+            assert!(r.x >= -1e-9 && r.right() <= s.width + 1e-9 && r.y >= -1e-9 && r.bottom() <= s.height + 1e-9, "{position:?}: {r:?}");
+        }
+        // 206 mm wide, more than the 200 printable, and 100 mm high: against the edge of the paper
+        // across, against that of the area down.
+        let page = pdf_page(206.0, 100.0);
+        for (position, x) in [(Position::TopLeft, 4.0), (Position::TopRight, 0.0), (Position::Top, 2.0)] {
+            let r = place_at(page.0, page.1, page.2, &s, &at(position, PrintScaling::None, 0.0)).unwrap().image;
+            assert!((r.x - mm(x)).abs() < 0.5 && close(r.y, mm(5.0)), "{position:?}: {r:?}");
+        }
+    }
+
+    /// `Fill`: the area covered whole, by a picture larger or smaller than it; what stays has the
+    /// area's shape, and comes from the side the position says.
+    #[test]
+    fn fill_covers_the_area() {
+        let s = a4();
+        for margin in [0.0, mm(10.0)] {
+            // Four times as wide as high, cut at the sides, and as high as wide, cut above and below.
+            for (w, h, across) in [(4000, 1000, true), (1000, 4000, false), (40, 10, true)] {
+                for (i, position) in Position::ALL.into_iter().enumerate() {
+                    let p = place_at(w, h, MIN_DPI, &s, &at(position, PrintScaling::Fill, margin)).unwrap();
+                    assert!(free(&p.image, &s).iter().all(|f| close(*f, margin)), "{position:?}: {p:?}");
+                    let (kw, kh) = (p.keep.width * f64::from(w), p.keep.height * f64::from(h));
+                    assert!(close(kw / kh, p.image.width / p.image.height), "out of shape, {position:?}: {p:?}");
+                    let (start, len, whole, place) = if across { (p.keep.x, p.keep.width, p.keep.height, i % 3) } else { (p.keep.y, p.keep.height, p.keep.width, i / 3) };
+                    assert!(len < 1.0 && close(whole, 1.0), "{position:?}: {p:?}");
+                    assert!(close(start, (1.0 - len) * place as f64 / 2.0), "{position:?}: {p:?}");
+                }
+            }
+        }
+        // The area's own shape: nothing cut.
+        let p = place_at(2000, 2870, MIN_DPI, &s, &at(Position::TopLeft, PrintScaling::Fill, 0.0)).unwrap();
+        assert!(close(p.keep.width, 1.0) && close(p.keep.height, 1.0), "{p:?}");
+    }
+
+    /// The paper chosen afterwards is smaller than the one of the preview: the same choices on it;
+    /// a margin with no room there still leaves something, one that is no number is none.
+    #[test]
+    fn the_same_choices_on_a_smaller_sheet() {
+        let small = Sheet::with_margins(mm(100.0), mm(150.0), mm(5.0), mm(5.0), mm(5.0), mm(5.0));
+        for scaling in [PrintScaling::None, PrintScaling::Shrink, PrintScaling::Fit, PrintScaling::Fill] {
+            for margin in [mm(10.0), mm(60.0), f64::MAX] {
+                let r = place_at(3000, 4000, MIN_DPI, &small, &at(Position::BottomRight, scaling, margin)).unwrap().image;
+                assert!(r.width > 1.0 && r.height > 1.0 && r.right() <= small.width + 1e-9 && r.bottom() <= small.height + 1e-9, "{scaling:?}, {margin}: {r:?}");
+                assert!(scaling == PrintScaling::None || inside(&r, &small));
+            }
+            for margin in [f64::NAN, f64::INFINITY, -5.0] {
+                assert_eq!(place_at(300, 400, MIN_DPI, &small, &at(Position::Top, scaling, margin)), place_at(300, 400, MIN_DPI, &small, &at(Position::Top, scaling, 0.0)));
+            }
+            assert_eq!(place_at(0, 10, MIN_DPI, &small, &at(Position::Top, scaling, 0.0)), None);
+        }
+    }
+
+    /// The paper of a print, kept upright in its own millimetres, and the sheet made of it again.
+    #[test]
+    fn the_paper_of_a_print() {
+        let s = Sheet::with_margins(mm(210.0), mm(297.0), mm(3.0), mm(4.0), mm(17.0), mm(10.0));
+        let paper = Paper::of(&s);
+        assert_eq!(paper, Paper { width: 210.0, height: 297.0, margins: [3.0, 4.0, 17.0, 10.0] });
+        assert_eq!(paper.sheet(), s);
+        // Chosen landscape (Windows): upright, with the wider margin of each pair.
+        assert_eq!(Paper::of(&s.turned()), Paper { width: 210.0, height: 297.0, margins: [17.0, 10.0, 17.0, 10.0] });
+        // A printable area past the paper: no margin, not one below zero.
+        let past = Sheet { width: mm(100.0), height: mm(150.0), printable: Rect { x: -2.0, y: -2.0, width: mm(100.0) + 4.0, height: mm(150.0) + 4.0 } };
+        assert_eq!(Paper::of(&past).margins, [0.0; 4]);
+        // Until something was printed, and with numbers that make no paper: A4.
+        assert_eq!(Paper::default().sheet(), a4());
+        for bad in [Paper { width: 0.0, ..paper }, Paper { height: -1.0, ..paper }, Paper { margins: [0.0, -3.0, 0.0, 0.0], ..paper }, Paper { margins: [200.0; 4], ..paper }] {
+            assert_eq!(bad.sheet(), a4(), "{bad:?}");
         }
     }
 }

@@ -143,6 +143,7 @@ mod tests {
             assert!(px <= MOST);
         }
         assert_eq!(side([2384.0, 3370.0], PrintScaling::Fit), MOST, "A0: no more than `MOST`");
+        assert_eq!(side(a6, PrintScaling::Fill), MOST, "larger still than with Fit");
     }
 
     /// A page prints at its own size: the density of its pixels over its size in points; a page

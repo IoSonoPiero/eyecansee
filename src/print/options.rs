@@ -92,3 +92,64 @@ pub(crate) fn pick(parts: &[Part], which: &Which, current: Option<Part>) -> Opti
         Which::Ranges(text) => Some(parse_ranges(text, parts.len())?.into_iter().map(|n| parts[n - 1]).collect()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sheets as written, from 1, in the order of the print, each once.
+    #[test]
+    fn ranges_as_written() {
+        let ok = |text: &str| parse_ranges(text, 9).unwrap_or_else(|| panic!("{text:?} not taken"));
+        assert_eq!(ok("1-3, 5"), [1, 2, 3, 5]);
+        assert_eq!(ok("7-"), [7, 8, 9]);
+        assert_eq!(ok("-4"), [1, 2, 3, 4]);
+        assert_eq!(ok("5-2"), [2, 3, 4, 5], "backwards");
+        assert_eq!(ok("5,1,5, 4-6"), [1, 4, 5, 6], "each once, in order");
+        assert_eq!(ok(" 2 - 3 ,, 9,"), [2, 3, 9], "still being written");
+        assert_eq!(ok("09"), [9]);
+        assert_eq!(parse_ranges("1-", 1), Some(vec![1]));
+    }
+
+    /// Nothing, a sheet that is not there, what is not a number: not taken, never some of them.
+    #[test]
+    fn ranges_written_wrong() {
+        for text in ["", "  ", ",", "-", "0", "0-3", "10", "8-10", "10-", "-10", "a", "1-b", "1 3", "1-2-3", "--3", "+3", "1.5", "1;3", "²", "99999999999999999999999", "1, 10"] {
+            assert_eq!(parse_ranges(text, 9), None, "{text:?}");
+        }
+        for text in ["1", "1-", "-1", ""] {
+            assert_eq!(parse_ranges(text, 0), None, "{text:?} of no sheets");
+        }
+    }
+
+    /// All, the one shown, or those written, among the sheets of a photo and a PDF.
+    #[test]
+    fn the_sheets_picked() {
+        let parts = [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Unreadable(2)];
+        assert_eq!(pick(&parts, &Which::default(), None).unwrap(), parts);
+        assert_eq!(pick(&parts, &Which::Current, Some(Part::Page(1, 1))).unwrap(), [Part::Page(1, 1)]);
+        assert_eq!(pick(&parts, &Which::Current, None), None);
+        assert_eq!(pick(&parts, &Which::Current, Some(Part::Page(1, 7))), None, "not among them");
+        assert_eq!(pick(&parts, &Which::Ranges("4, 2".into()), None).unwrap(), [Part::Page(1, 0), Part::Unreadable(2)]);
+        assert_eq!(pick(&parts, &Which::Ranges("5".into()), Some(Part::Image(0))), None);
+    }
+
+    /// As it printed before the window until something else is chosen; then the last choices, with
+    /// the scaling of images and that of PDFs apart.
+    #[test]
+    fn the_choices_kept_in_the_settings() {
+        let mut s = Settings::default();
+        assert_eq!(s.print_choices(), Choices::default());
+        assert_eq!(s.print_choices().layout(false), Layout::plain(PrintScaling::Shrink));
+        assert_eq!(s.print_choices().layout(true), Layout::plain(PrintScaling::None));
+        let choices = Choices { images: PrintScaling::Fill, pdf: PrintScaling::Fit, position: Position::TopLeft, margin_mm: 12.5 };
+        s.keep_print_choices(&choices);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.print_choices(), choices);
+        assert_eq!(choices.layout(false), Layout { scaling: PrintScaling::Fill, position: Position::TopLeft, margin: mm(12.5) });
+        assert_eq!(choices.layout(true).scaling, PrintScaling::Fit);
+        for bad in [-3.0, f32::NAN] {
+            assert_eq!(Settings { print_margin_mm: bad, ..Settings::default() }.print_choices().margin_mm, 0.0);
+        }
+    }
+}

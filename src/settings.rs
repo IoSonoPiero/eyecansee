@@ -39,7 +39,7 @@ pub struct Settings {
     /// The text of a PDF whose owner forbids copying it is not copied (Options > PDF): on at first.
     pub pdf_copy_rule: bool,
     /// How a PDF's pages are scaled on the sheet when printed (Options > PDF, Print scaling, as
-    /// Papers): at their true size at first. Images are not concerned (`print_layout::place`).
+    /// Papers): at their true size at first. Images have theirs, `print_scaling`.
     pub pdf_print_scaling: PrintScaling,
     /// The last choices of the print window (PS4, `print::options`), each a key of its own, so that
     /// one a version does not know leaves the others: the scaling of images (that of PDFs is
@@ -840,6 +840,34 @@ mod tests {
         }
         let fit: Settings = serde_json::from_str(r#"{"pdf_print_scaling": "fit"}"#).unwrap();
         assert_eq!(fit.pdf_print_scaling, PrintScaling::Fit);
+    }
+
+    /// PS4: a settings.json of 0.79.0 or 0.80.0, without the keys of the print window, prints as
+    /// before, with the PDF scaling chosen in Options; a value not known (as "fill" is to 0.79.0) or
+    /// wrong takes that key alone back to its default, the others stay.
+    #[test]
+    fn print_window_keys_of_other_versions() {
+        use crate::print_layout::{Paper, Position};
+        let read = |text: &str| serde_json::from_str::<Settings>(text).ok().or_else(|| Settings::tolerant(text)).unwrap().upgraded();
+        let old = read(r#"{"pdf_print_scaling": "shrink", "max_zoom": 700}"#);
+        let want = Settings { pdf_print_scaling: PrintScaling::Shrink, max_zoom: 700, ..Settings::default() };
+        assert_eq!(old, want);
+        assert_eq!((old.print_scaling, old.print_position, old.print_margin_mm, old.print_paper), (PrintScaling::Shrink, Position::Centre, 0.0, Paper::default()));
+        let good = r#""print_scaling": "fill", "pdf_print_scaling": "fit", "print_position": "bottom_right", "print_margin_mm": 7.5, "print_paper": {"width": 100.0, "height": 150.0, "margins": [1.0, 2.0, 3.0, 4.0]}, "max_zoom": 700"#;
+        let s = read(&format!("{{{good}}}"));
+        let paper = Paper { width: 100.0, height: 150.0, margins: [1.0, 2.0, 3.0, 4.0] };
+        let want = Settings { print_scaling: PrintScaling::Fill, pdf_print_scaling: PrintScaling::Fit, print_position: Position::BottomRight, print_margin_mm: 7.5, print_paper: paper, max_zoom: 700, ..Settings::default() };
+        assert_eq!(s, want);
+        let first = Settings::default;
+        for (from, to, only) in [
+            (r#""fill""#, r#""of_a_newer_version""#, Settings { print_scaling: first().print_scaling, ..want.clone() }),
+            (r#""fit""#, r#""of_a_newer_version""#, Settings { pdf_print_scaling: first().pdf_print_scaling, ..want.clone() }),
+            (r#""bottom_right""#, r#""of_a_newer_version""#, Settings { print_position: first().print_position, ..want.clone() }),
+            ("7.5", "null", Settings { print_margin_mm: first().print_margin_mm, ..want.clone() }),
+            ("[1.0, 2.0, 3.0, 4.0]", "[1.0]", Settings { print_paper: first().print_paper, ..want.clone() }),
+        ] {
+            assert_eq!(read(&format!("{{{}}}", good.replace(from, to))), only, "{from} as {to}");
+        }
     }
 
     /// "Size it had when closed" is the default (#221), but a settings.json that holds a choice

@@ -129,4 +129,18 @@ mod tests {
         assert!(pdf.add(picture(0, 0), &a4).is_err());
         assert_eq!(pdf.pages(), 0);
     }
+
+    /// `Fill`: the page's picture covers the printable area, cut before it is written: 800 × 200
+    /// pixels on a landscape A4, 287 × 200 mm printable, keep 287 of them.
+    #[test]
+    fn fill_writes_what_goes_on_the_sheet() {
+        let a4 = Sheet::with_margins(mm(210.0), mm(297.0), mm(5.0), mm(5.0), mm(5.0), mm(5.0));
+        let mut pdf = Pdf::new();
+        let layout = crate::print_layout::Layout::plain(crate::settings::PrintScaling::Fill);
+        let (sheet, placed) = pdf.add(Picture { layout, ..picture(800, 200) }, &a4).unwrap();
+        assert_eq!(placed.image, sheet.printable);
+        let bytes = pdf.finish().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/Width 287") && text.contains("/Height 200"), "not cut");
+    }
 }

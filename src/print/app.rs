@@ -810,4 +810,50 @@ pub(crate) mod tests {
         assert_eq!(h.app.print_job().err(), Some(super::text::NO_ENGINE));
         assert_eq!(h.app.print_off(), Some(h.app.i18n.t(super::text::NO_ENGINE)));
     }
+
+    /// PS4: an image prints as last chosen for images, whatever the PDFs' choice; the paper of the
+    /// system's print window is kept, in the file too, for the preview of the next print, also when
+    /// the print then ended badly, and a print cancelled in that window leaves the one before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_last_choices_and_the_last_paper() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::print::Outcome;
+        use crate::print_layout::{Layout, Paper, Position};
+        use crate::settings::{PrintScaling, Settings};
+        if own_folder("print::app::tests::the_last_choices_and_the_last_paper") {
+            return;
+        }
+        let dir = folder("print-ps4-last", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.app.select_all();
+        let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
+        let layout = |h: &Harness| {
+            let job = super::Job { tiffs: Some(Vec::new()), ..h.app.print_job().unwrap() }.counted();
+            super::sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap().layout
+        };
+        assert_eq!(layout(&h), Layout::plain(PrintScaling::Shrink), "as before the window");
+        h.app.settings.pdf_print_scaling = PrintScaling::Fit;
+        assert_eq!(layout(&h), Layout::plain(PrintScaling::Shrink), "the choice for PDFs");
+        (h.app.settings.print_scaling, h.app.settings.print_position) = (PrintScaling::Fill, Position::Top);
+        for viewer in [false, true] {
+            if viewer {
+                h.app.activate(0);
+            }
+            assert_eq!(layout(&h), Layout { position: Position::Top, ..Layout::plain(PrintScaling::Fill) }, "viewer: {viewer}");
+        }
+
+        let ctx = h.ctx.clone();
+        let small = Paper { width: 100.0, height: 150.0, margins: [3.0; 4] };
+        let letter = Paper { width: 215.9, height: 279.4, margins: [6.0; 4] };
+        for (seen, outcome, kept) in [
+            (Some(small), Outcome::Printed { pages: 1, unreadable: 0 }, small),
+            (None, Outcome::Cancelled, small),
+            (Some(letter), Outcome::Failed("made up".into()), letter),
+        ] {
+            *h.app.print.paper.lock().unwrap() = seen;
+            h.app.on_printed(&ctx, outcome);
+            assert_eq!((h.app.settings.print_paper, Settings::load().print_paper), (kept, kept));
+        }
+    }
 }

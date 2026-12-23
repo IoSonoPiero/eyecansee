@@ -272,4 +272,20 @@ mod tests {
         assert_eq!(doc_name(&s(&["photos/beach.jpg"])), "beach.jpg");
         assert_eq!(doc_name(&s(&["a.jpg", "b.jpg"])), "EyeCanSee");
     }
+
+    /// What `Fill` leaves out is cut off to the nearest pixel, from the side the position says; the
+    /// whole picture is not touched, and a part thinner than a pixel is one.
+    #[test]
+    fn cut_to_what_goes_on_the_sheet() {
+        let px = RgbaImage::from_fn(10, 4, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        let keep = |x, width| Rect { x, y: 0.0, width, height: 1.0 };
+        assert_eq!(cut(px.clone(), &WHOLE), px);
+        for (part, first) in [(keep(0.0, 0.4), 0), (keep(0.3, 0.4), 3), (keep(0.6, 0.4), 6)] {
+            let got = cut(px.clone(), &part);
+            assert_eq!((got.dimensions(), got.get_pixel(0, 3)), ((4, 4), &image::Rgba([first, 3, 0, 255])));
+        }
+        assert_eq!(cut(px.clone(), &keep(1.0, 0.0001)).dimensions(), (1, 4));
+        assert_eq!(cut(px.clone(), &Rect { x: 0.0, y: 0.5, width: 1.0, height: 0.5 }).get_pixel(0, 0), &image::Rgba([0, 2, 0, 255]));
+        assert_eq!(cut(RgbaImage::new(0, 0), &keep(0.0, 0.5)).dimensions(), (0, 0));
+    }
 }
