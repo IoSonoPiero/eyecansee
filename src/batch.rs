@@ -295,6 +295,22 @@ fn picture_made(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibl
     {
         return Ok(((name.to_string(), data, LeftOut::default()), false));
     }
+    let Prepared { image, cut, resized } = prepared(bytes, name, job, sibling, page)?;
+    encoded(bytes, name, job, image, cut, sidecar).map(|made| (made, resized))
+}
+
+/// A picture as the job wants it, not yet written.
+struct Prepared {
+    image: image::DynamicImage,
+    /// What was cut of it (`crop`).
+    cut: Option<(u32, u32, u32, u32)>,
+    resized: bool,
+}
+
+/// The picture `bytes` (named `name`) decoded, turned, cut and resized as `job` asks, or why it is
+/// left out. `page`: as in `picture_made`.
+fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, page: bool) -> Result<Prepared, (&'static str, String)> {
+    let real = &*crate::inside::real_name(bytes, name);
     let mut image = crate::decode::decode_full_with(bytes, name, sibling).map_err(|e| match e.split_once('\u{1}') {
         Some((_, size)) if crate::pixel_limit::is_too_large(&e) => (crate::pixel_limit::TOO_LARGE, format!("{name}, {size}")),
         Some((id, file)) if crate::model_gltf::is_error(id) => crate::model_gltf::convert_error(id, file, name),
@@ -327,7 +343,7 @@ fn picture_made(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibl
     if (w, h) != (image.width(), image.height()) {
         image = image.resize_exact(w, h, job.filter.kind());
     }
-    encoded(bytes, name, job, image, cut, sidecar).map(|made| (made, resized))
+    Ok(Prepared { image, cut, resized })
 }
 
 /// The picture `image` made from `bytes` (named `name`, cut by `cut`, with the XMP of the RAW
@@ -673,30 +689,48 @@ fn too_large(job: &Job, (bytes, size, name): (&[u8], u64, &str), ram: u64) -> Op
     crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram)
 }
 
-/// The picture at `path` (named `name`) after `job`, with its photo's sidecar (#24) and the layers
-/// shown of a drawing, written where `to` says and counted in `p`; a TIFF of several pages page by
-/// page (`pages`). Cancel (`p`) also stops a HEIC encoded (#416). `Err`: nothing made of it.
-async fn picture(op: &Store, path: &str, name: String, job: &Arc<Job>, p: &Arc<Progress>, to: (&Store, &str, &mut HashSet<String>)) -> Result<(), source::Error> {
+/// A picture read for a job: a TIFF worked on page by page (`pages`), or the bytes of any other and
+/// of its sidecar (#24).
+type Read = Result<pages::Paged, (Vec<u8>, Option<Vec<u8>>)>;
+
+/// The picture at `path` (named `name`) read for `job`, and the size of its file.
+async fn read_picture(op: &Store, path: &str, name: &str, job: &Arc<Job>) -> Result<(Read, u64), source::Error> {
     let bytes = match decodes(job) {
         true => read_decoded(op, path, job).await.map_err(|e| match e {
-            crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.clone()),
+            crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.to_string()),
             crate::view_memory::NotRead::Failed(e) => e,
         })?,
         false => op.read(path).await?,
     };
     let before = bytes.len() as u64;
     let sidecar = crate::sidecar::read(op, path).await.map(|s| s.xmp);
-    let failed = |e: tokio::task::JoinError| crate::ffmpeg_files::failed(&name, e.to_string());
-    let (n, j, anyway) = (name.clone(), job.clone(), crate::view_memory::anyway(&job.base, path, false));
-    let (bytes, sidecar) = match tokio::task::spawn_blocking(move || pages::Paged::of(bytes, &n, sidecar, &j, anyway)).await.map_err(failed)? {
+    let (n, j, anyway) = (name.to_string(), job.clone(), crate::view_memory::anyway(&job.base, path, false));
+    let read = tokio::task::spawn_blocking(move || pages::Paged::of(bytes, &n, sidecar, &j, anyway)).await;
+    read.map(|r| (r, before)).map_err(|e| crate::ffmpeg_files::failed(name, e.to_string()))
+}
+
+/// `work` on the picture at `path`, away from the runtime's threads: given `job` with the layers
+/// shown of a drawing, and what reads the files beside it. Cancel (`p`) also stops a HEIC encoded
+/// (#416).
+async fn away<T: Send + 'static>(op: &Store, path: &str, job: &Job, p: &Arc<Progress>, work: impl FnOnce(&Job, crate::model::Sibling) -> Result<T, source::Error> + Send + 'static) -> Result<T, source::Error> {
+    let mut j = job.clone();
+    j.shown = j.layers.get(path).cloned();
+    let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
+    let q = p.clone();
+    let done = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || q.cancel.load(Ordering::Relaxed), || crate::occt::from_file_as(local, crate::occt_engine::Use::Batch, || work(&j, &sibling)))).await;
+    done.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(source::name(path), e.to_string())))
+}
+
+/// The picture at `path` (named `name`) after `job`, written where `to` says and counted in `p`; a
+/// TIFF of several pages page by page (`pages`). `Err`: nothing made of it.
+async fn picture(op: &Store, path: &str, name: String, job: &Arc<Job>, p: &Arc<Progress>, to: (&Store, &str, &mut HashSet<String>)) -> Result<(), source::Error> {
+    let (read, before) = read_picture(op, path, &name, job).await?;
+    let (bytes, sidecar) = match read {
         Ok(paged) => return pages::run(paged, job, p, to).await,
         Err(whole) => whole,
     };
-    let mut j = Job::clone(job);
-    j.shown = j.layers.get(path).cloned();
-    let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
-    let (n, q) = (name.clone(), p.clone());
-    let (new_name, data, left) = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || q.cancel.load(Ordering::Relaxed), || crate::occt::from_file_as(local, crate::occt_engine::Use::Batch, || convert_with(&bytes, &n, &j, &sibling, sidecar.as_deref())))).await.map_err(failed)??;
+    let n = name.clone();
+    let (new_name, data, left) = away(op, path, job, p, move |j, sibling| convert_with(&bytes, &n, j, sibling, sidecar.as_deref())).await?;
     saved_picture(p, to, &name, (new_name, data, before, left)).await;
     Ok(())
 }
