@@ -120,12 +120,20 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 fn folder() -> Option<PathBuf> {
     let dir = crate::thumbcache::cache_dir()?.join("open");
     std::fs::create_dir_all(&dir).ok()?;
+    private(&dir);
+    Some(dir)
+}
+
+/// The folder `dir` for the user only, and writable: made read-only meanwhile, no copy could be
+/// kept nor removed.
+fn private(dir: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    Some(dir)
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 impl Copies {
@@ -183,13 +191,17 @@ impl Copies {
         !self.list[at].entry.held.is_empty()
     }
 
+    /// The index written aside, then renamed. Where the folder takes no new file, in place: an
+    /// index left as it was lists again, with their dates, the copies emptied (COPRO, 23/12).
     fn save(&self) {
         let entries: Vec<&Entry> = self.list.iter().map(|c| &c.entry).collect();
         let (index, new) = (self.dir.join(INDEX), self.dir.join(format!("{INDEX}.new")));
         let _ = std::fs::remove_file(&new);
+        let json = serde_json::to_vec(&entries).unwrap_or_default();
         let written = crate::temp_file::new_private(&new)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, &serde_json::to_vec(&entries).unwrap_or_default()))
-            .and_then(|()| std::fs::rename(&new, &index));
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &json))
+            .and_then(|()| std::fs::rename(&new, &index))
+            .or_else(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { std::fs::write(&index, &json) } else { Err(e) });
         if let Err(e) = written {
             log!("open copies: index not written: {e}");
         }
@@ -309,14 +321,20 @@ impl Copies {
         self.save();
     }
 
-    /// The copies without a date: never opened again.
+    /// The copies without a date: never opened again. One that cannot be removed stays listed, so
+    /// that it is still counted (COPRO, 23/12: after a restart the question said 0).
     fn drop_undated(&mut self) {
         let mut at = 0;
         while at < self.list.len() {
             // One another window holds is still read by its saves (#130; at exit this window has
             // let its own go).
-            if self.list[at].entry.modified.is_empty() && !self.held(at) {
-                self.remove(at);
+            let e = &self.list[at].entry;
+            let gone = || {
+                let file = self.dir.join(&e.name);
+                std::fs::remove_file(&file).is_ok() || file.symlink_metadata().is_err()
+            };
+            if e.modified.is_empty() && !self.held(at) && gone() {
+                self.list.remove(at);
             } else {
                 at += 1;
             }
@@ -325,13 +343,16 @@ impl Copies {
 
     /// All removed; the line for the log (`temp_file::remove_in`), `None` when there were none.
     /// One that could not be removed stays listed, so that the next question counts it (CDZ: it
-    /// said 0 copies), but as never to open again: undated, unchecked, held by none (`drop_undated`
-    /// at the exit and at the start tries it again).
+    /// said 0 copies), but as never to open again: of no file (its file opened again gets a copy of
+    /// its own), undated, unchecked, held by none (`drop_undated` at the exit and at the start tries
+    /// it again).
     fn empty(&mut self) -> Option<String> {
+        private(&self.dir);
         let names: std::collections::HashSet<String> = self.list.iter().map(|c| c.entry.name.clone()).collect();
         let line = crate::temp_file::remove_in(&self.dir, "options: copies of files from phones and servers", |name| names.contains(name));
         self.list.retain(|c| self.dir.join(&c.entry.name).symlink_metadata().is_ok());
         for c in &mut self.list {
+            c.entry.key.clear();
             (c.entry.modified, c.entry.held, c.checked, c.owner) = (String::new(), Vec::new(), false, None);
         }
         self.save();
@@ -708,6 +729,83 @@ mod tests {
         assert_eq!(after, (1, 10), "the copy left on the disk not counted");
         assert_eq!(left, [(stuck, true, false, true)], "(name, undated, checked, held by none)");
         assert_eq!((closed, there), ((0, 0), false), "at exit the copy left not removed");
+    }
+
+    /// COPRO (23/12): the folder of the copies made read-only while EyeCanSee is open: Empty makes
+    /// it writable again, as each copy kept does, and removes them. Neither the copies nor the
+    /// index could be changed, and the copies "deleted" were opened again.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_is_emptied() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut c = copies("empty-read-only", 1 << 20);
+        for n in 1..=2 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        c.empty();
+        c.sync();
+        let (after, files) = (c.stats(), std::fs::read_dir(&c.dir).unwrap().count());
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!((after, files), ((0, 0), 1), "(copies counted, their bytes), files with the index");
+    }
+
+    /// COPRO (23/12): where the folder takes no new file (its permissions not the user's to change),
+    /// the index is written in place: what Empty says of the copies that stayed is not lost.
+    #[cfg(unix)]
+    #[test]
+    fn the_index_is_written_in_a_folder_that_takes_no_new_file() {
+        use std::os::unix::fs::PermissionsExt;
+        // Not as root, who writes anyway (the CI's container).
+        // SAFETY: geteuid has no failure and no side effects.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let mut c = copies("index-in-place", 1 << 20);
+        let (key, f) = file(1);
+        c.keep(key.clone(), &[1; 10], Some(&f), None);
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        c.list[0].entry.modified.clear();
+        c.save();
+        let mut again = Copies::open(c.dir.clone(), 1 << 20);
+        let (counted, opened) = (again.stats(), again.same(&key, &f).is_some());
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!((counted, opened), ((1, 10), false), "the copy without a date opened again");
+    }
+
+    /// COPRO (23/12): a copy that cannot be removed is counted as long as it is on the disk: also
+    /// once its file is opened again from its phone or server, and after a restart (it said 0).
+    #[test]
+    fn a_copy_that_stays_is_counted_until_it_goes() {
+        let mut c = copies("stays-counted", 1 << 20);
+        let (key, f) = file(1);
+        c.keep(key.clone(), &[1; 10], Some(&f), None);
+        // A folder with the copy's name: no system removes it as a file.
+        let path = c.dir.join(&c.list[0].entry.name);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        c.empty();
+        c.sync();
+        let opened = c.same(&key, &f).is_some();
+        c.keep(key.clone(), &[2; 5], Some(&listed(&f.path, 5, &f.modified)), None);
+        c.sync();
+        let reopened = c.stats();
+        c.close();
+        // The start: the list as the index has it (`with`).
+        let mut c = Copies { dir: c.dir.clone(), list: Vec::new(), limit: 1 << 20, me: c.me.clone() };
+        c.sync();
+        c.tidy();
+        c.sync();
+        let restarted = c.stats();
+        std::fs::remove_dir(&path).unwrap();
+        c.close();
+        let gone = c.stats();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert!(!opened, "a copy deleted opened again");
+        assert_eq!((reopened, restarted, gone), ((2, 15), (2, 15), (1, 5)), "opened again from the server, after a restart, once it can go");
     }
 
     #[test]

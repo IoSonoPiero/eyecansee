@@ -17,6 +17,8 @@ pub struct Progress {
     /// Images done: those with a size of their own count at once, the others once read.
     pub examined: AtomicU64,
     pub read: AtomicU64,
+    /// The subfolders not searched: not told from links to folders (FTP, `collect`).
+    pub left_out: Mutex<Vec<String>>,
     pub cancel: AtomicBool,
     pub result: Mutex<Option<Result<Vec<Group>, Error>>>,
 }
@@ -211,20 +213,38 @@ async fn whole_hash(op: &Store, f: &File, p: &Progress) -> Result<Vec<u8>, Error
 /// as in the listings). Only an error on `dir` itself stops the search.
 /// A folder reached again through a link (to a folder above or beside) is searched once; where
 /// links cannot be resolved (FTP), the search goes no deeper than `source::MAX_DEPTH` (issue #87).
+/// On FTP a subfolder without an identity (no `unique`) is searched only once told from a link as
+/// a deletion tells it (`ftp::Teller`): through a link the same file came twice, and deleting the
+/// "copy" deleted the only one (FTPDUP, 23/12). One not told is left out (`Progress::left_out`).
 async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<File>, Error> {
     let (mut dirs, mut files, mut seen) = (vec![dir.to_string()], Vec::new(), HashSet::new());
+    let mut teller = if let Store::Ftp(server) = op { Some(server.teller()) } else { None };
     while let Some(d) = dirs.pop() {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
         }
-        if let Some(real) = op.identity(&d).await
-            && !seen.insert(real)
-        {
+        let real = op.identity(&d).await;
+        let known = real.is_some();
+        if real.is_some_and(|real| !seen.insert(real)) {
             continue;
         }
         if d[dir.len()..].matches('/').count() > crate::source::MAX_DEPTH {
             log!("duplicates: {d:?} too deep, not searched");
             continue;
+        }
+        if !known
+            && d != dir
+            && let Some(teller) = &mut teller
+        {
+            match teller.is_link(&d).await {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(e) => {
+                    log!("duplicates: {d:?} not searched: {e:?}");
+                    p.left_out.lock().unwrap().push(d);
+                    continue;
+                }
+            }
         }
         let listing = match op.list(&d).await {
             Ok(l) => l,
@@ -234,8 +254,11 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
                 continue;
             }
         };
-        p.found.fetch_add(listing.files.len() as u64, Ordering::Relaxed);
-        files.extend(listing.files);
+        // A link to a file that a listing showed on FTP is no copy of it (FTPDUP).
+        let found = listing.files.into_iter().filter(|f| !op.is_known_link(&f.path));
+        let before = files.len();
+        files.extend(found);
+        p.found.fetch_add((files.len() - before) as u64, Ordering::Relaxed);
         if sub {
             // Popped in listing order, so a real folder usually comes before a link to it.
             // Not the links a listing showed on FTP, where they lead is not known (16/12, FTL).

@@ -88,7 +88,7 @@ pub struct Server {
     over: AtomicU8,
     /// The server answered MLST "not implemented" (`unique`): not asked again.
     no_mlst: AtomicBool,
-    /// The links to folders the listings showed (`is_known_link`).
+    /// The links the listings showed, to folders and to files (`is_known_link`).
     links: Mutex<HashSet<String>>,
     /// Its greeting names a server whose LIST writes every link as one (`tree::lists_links`).
     lists_links: AtomicBool,
@@ -477,7 +477,7 @@ impl Server {
             let size = if is_dir { f.size } else { self.file_size(&at, &f).await };
             let path = format!("{at}{}", if is_dir { "/" } else { "" });
             let modified = f.modified.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_default();
-            if is_dir && f.link {
+            if f.link {
                 links.push(path.clone());
             }
             listing.add(path, &f.name, is_dir, size, modified, true);
@@ -487,15 +487,16 @@ impl Server {
         Ok(listing)
     }
 
-    /// The links to folders the listing of `dir` showed, in place of those it showed before.
+    /// The links the listing of `dir` showed, in place of those it showed before.
     fn saw_links(&self, dir: &str, links: Vec<String>) {
         let mut known = self.links.lock().unwrap();
         known.retain(|l| l.strip_prefix(dir).is_none_or(|name| name.trim_end_matches('/').contains('/')));
         known.extend(links);
     }
 
-    /// Whether the folder `path` is a link, as the last listing of its folder showed: Duplicates
-    /// does not go down it (16/12, FTL), as `walk` does not.
+    /// Whether the folder or file `path` is a link, as the last listing of its folder showed:
+    /// Duplicates does not go down it (16/12, FTL), as `walk` does not, nor takes a link to a file
+    /// for a copy of it (23/12, FTPDUP).
     pub fn is_known_link(&self, path: &str) -> bool {
         self.links.lock().unwrap().contains(path)
     }
