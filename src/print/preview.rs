@@ -17,8 +17,6 @@ use crate::source::{File, Store};
 
 /// One sheet of a print, for the print window.
 pub(crate) struct Preview {
-    /// Which one, from 0 among `Job::parts`.
-    pub(crate) sheet: usize,
     /// On white, as on the paper: about `SHOWN` pixels.
     pub(crate) thumb: egui::ColorImage,
     /// The pixels and the density it is printed with, never the small picture's, whose size on
@@ -61,12 +59,12 @@ pub(super) fn preview(rt: &Handle, store: &Store, job: &Job, listed: &[Option<Fi
         && let Some(Some(Ok(doc))) = job.docs.get(file)
     {
         let (pixels, item) = super::pdf_pages::shown(doc, page, job.hidden.as_deref(), shown_side)?;
-        return Some(Preview { sheet, thumb: small(pixels), item, pdf: true });
+        return Some(Preview { thumb: small(pixels), item, pdf: true });
     }
     let picture = super::app::sheet(rt, store, job, listed, sheet, &mut None)?;
     let (width, height) = picture.pixels.dimensions();
     let item = print_layout::Item { width, height, density: picture.density };
-    Some(Preview { sheet, thumb: small(picture.pixels), item, pdf: false })
+    Some(Preview { thumb: small(picture.pixels), item, pdf: false })
 }
 
 /// A sheet made: which one, and `None` when it cannot be read.

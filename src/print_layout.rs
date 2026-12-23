@@ -2,9 +2,9 @@
 //! interface and without the system's print calls, which come with the print windows of Linux
 //! (the print portal) and of Windows. The "simple print": one image a sheet, the sheet turned like
 //! the image, the whole image inside the area the printer can print on, never cut and never
-//! enlarged past its natural size, centred. A PDF's pages are scaled as Options > PDF says
-//! (`place_scaled`): at their true size at first, on the paper rather than in that area. The print
-//! window (PS4) chooses more for both (`Layout`, `place_at`): the scaling, one of nine positions, a
+//! enlarged past its natural size, centred. A PDF's pages are at
+//! their true size at first, on the paper rather than in that area (`place_scaled`). The print
+//! window (PS4) chooses for both (`Layout`, `place_at`): the scaling, one of nine positions, a
 //! margin beyond the printer's.
 //!
 //! Lengths in points, 1/72 of an inch, the unit of PDF; the origin is the top left corner of the
@@ -187,7 +187,6 @@ impl Paper {
 
     /// The sheet to lay a preview out on. Numbers that make no paper (a settings.json changed by
     /// hand): the paper of the first time.
-    #[allow(dead_code)] // The preview (PS4, parts A and B).
     pub fn sheet(&self) -> Sheet {
         let made = |p: &Paper| {
             let [top, right, bottom, left] = p.margins.map(mm);
@@ -225,7 +224,6 @@ enum Place {
 
 impl Position {
     /// The nine, row by row from the top left corner.
-    #[allow(dead_code)] // The print window (PS4, part B).
     pub const ALL: [Position; 9] = {
         use Position::*;
         [TopLeft, Top, TopRight, Left, Centre, Right, BottomLeft, Bottom, BottomRight]
@@ -293,7 +291,7 @@ pub fn place(width: u32, height: u32, dpi: f64, sheet: &Sheet) -> Option<Rect> {
     place_scaled(width, height, dpi, sheet, PrintScaling::Shrink)
 }
 
-/// As `place`, with `scaling` (Options > PDF, Print scaling, as Papers; Piero, 11/12): `Shrink`
+/// As `place`, with `scaling` (the print window's, as Papers; Piero, 11/12): `Shrink`
 /// is `place`; `Fit` makes it larger too, to the printable area; `None` keeps its natural size,
 /// measured against the paper rather than the printable area (only one larger than the paper is
 /// made smaller, to the paper), centred on the paper even where that crosses the printer's

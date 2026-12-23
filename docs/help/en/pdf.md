@@ -55,7 +55,7 @@ A PDF that needs a password to be opened has a padlock in the grid in place of i
 
 ## Printing
 
-**Ctrl + P**, or **File > Print…**, prints the document: see [Printing](print.md).
+**Ctrl + P**, or **File > Print…**, prints the document. The Print window opens on the page you are looking at, with all the pages chosen: there you can choose some of them, and how they go on the paper. See [Printing](print.md).
 
 ## Things to know
 

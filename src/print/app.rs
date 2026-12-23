@@ -1,7 +1,7 @@
 //! File > Print… and Ctrl + P (#385, feature `print`): what is printed, the pages of the TIFFs
-//! (`tiff_pages`) and of the PDFs (PST, feature `pdf`) counted first, the question before many
-//! sheets, the print on a thread of its own (`print::print_pages`, one for each system) and what is
-//! said at its end.
+//! (`tiff_pages`) and of the PDFs (PST, feature `pdf`) counted first, then EyeCanSee's print window
+//! (`choose`), the print on a thread of its own (`print::print_pages`, one for each system, whose
+//! first step is the system's print window) and what is said at its end.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -19,20 +19,32 @@ use crate::print_layout::Paper;
 use crate::source::{File, Store};
 use crate::transform::Turn;
 
+/// Where the files of a print are read from: the place open when it was asked for, and its files as
+/// their folders list them. Another place can open before it is printed, with other files at the
+/// same paths (#197).
+pub(super) struct Origin {
+    store: Store,
+    listed: Vec<Option<File>>,
+}
+
 /// A print asked for.
 #[derive(Clone)]
 pub(crate) struct Job {
     /// Esc while it is prepared.
     stop: Stop,
     paths: Vec<String>,
-    /// The viewer's turn, not saved; none in the grid, whose images print upright.
+    /// `None` until `App::placed`.
+    origin: Option<Arc<Origin>>,
+    /// The viewer's turn, not saved, of what it shows (`page`, of a file with more); none in the
+    /// grid, whose images print upright.
     turn: Turn,
     /// The frame the viewer shows of an animated image; `None`: the file's first, as in the grid.
     frame: Option<Arc<ColorImage>>,
-    /// The page (from 0) the viewer shows of a TIFF with several.
+    /// The page (from 0) the viewer shows of a TIFF with several, or of a PDF: the sheet the print
+    /// window opens on (`current`).
     page: Option<usize>,
     /// The pages of the TIFFs among `paths` that have several, by their place, once found; `None`:
-    /// not looked for yet. In the viewer none: the page shown alone.
+    /// not looked for yet.
     tiffs: Option<Vec<Option<Pages>>>,
     /// Files chosen in the grid that do not print, said at the end.
     left_out: usize,
@@ -67,14 +79,15 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, choices: Choices::default(), denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() };
+        return Job { stop: Stop::default(), paths, origin: None, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, choices: Choices::default(), denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, choices: Choices::default(), denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() }
+        Job { stop: Stop::default(), paths, origin: None, turn, frame, page: None, tiffs: None, left_out, no_engine, choices: Choices::default(), denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() }
     }
 
-    /// One of the viewer: what it shows alone, no page to look for.
+    /// One of the viewer: the file it shows. Of a TIFF with more pages than `page`, shown there, the
+    /// others are looked for, so that the print window offers them; of anything else nothing is.
     fn shown(path: String, turn: Turn, frame: Option<Arc<ColorImage>>, page: Option<usize>) -> Job {
-        Job { page, tiffs: Some(Vec::new()), viewer: true, ..Job::new(vec![path], turn, frame, 0, 0) }
+        Job { page, tiffs: page.is_none().then(Vec::new), viewer: true, ..Job::new(vec![path], turn, frame, 0, 0) }
     }
 
     /// The pages of the TIFFs, or of a PDF, still to be counted, on a thread (`count`).
@@ -89,6 +102,17 @@ impl Job {
     /// The pages found of the file at `file`, a TIFF with several.
     fn tiff(&self, file: usize) -> Option<&Pages> {
         self.tiffs.as_ref()?.get(file)?.as_ref()
+    }
+
+    /// Whether the file at `file` is a PDF.
+    fn pdf(&self, file: usize) -> bool {
+        self.paths.get(file).is_some_and(|p| super::sheets::document(p))
+    }
+
+    /// The sheet (from 0) the viewer shows, once counted: a page of a file with more.
+    fn current(&self) -> Option<usize> {
+        let page = u32::try_from(self.page?).ok()?;
+        self.parts.iter().position(|p| *p == Part::Page(0, page)).filter(|_| self.parts.len() > 1)
     }
 
     /// The sheets of the files as counted: an image one, a TIFF and a PDF their pages.
@@ -113,8 +137,8 @@ impl Job {
 
 #[derive(Default)]
 pub(crate) struct State {
-    /// More than `MANY` sheets: the question before the print window (`question`).
-    asking: Option<Job>,
+    /// EyeCanSee's print window, open.
+    asking: Option<choose::Open>,
     /// A print under way: Ctrl + P waits for it to end.
     running: bool,
     /// Its sheets are being counted, or made after the print window: Esc gives it up (`print_esc`).
@@ -158,7 +182,9 @@ impl App {
         if let Some(i) = self.viewing {
             let path = self.files().get(i).map(|f| f.path.clone()).ok_or(text::OFF)?;
             if super::printable(&path) {
-                let (frame, page) = (self.frame_shown(&path), self.page_shown(&path));
+                // Also of a TIFF whose pages the viewer is still reading, or are too large for it.
+                let page = self.page_shown(&path).or_else(|| self.has_pages(&path).then(|| self.page_last_shown(&path)));
+                let frame = self.frame_shown(&path);
                 return Ok(Job { choices: self.settings.print_choices(), ..Job::shown(path, self.turn, frame, page) });
             }
             return self.print_pdf_shown(path);
@@ -194,8 +220,8 @@ impl App {
         if self.settings.pdf_print_rule && open.is_some_and(|o| !o.doc.print) {
             return Err(text::DENIED);
         }
-        let (doc, hidden) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()));
-        let mut job = Job::shown(path, Turn::default(), None, None);
+        let (doc, hidden, page) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()), open.map(|o| o.shown));
+        let mut job = Job { page, ..Job::shown(path, Turn::default(), None, None) };
         (job.docs[0], job.hidden, job.respect, job.choices) = (doc, hidden, self.settings.pdf_print_rule, self.settings.print_choices());
         Ok(job)
     }
@@ -205,17 +231,17 @@ impl App {
         Err(text::OFF)
     }
 
-    /// File > Print… and Ctrl + P: the question first above `MANY` images, then the print.
+    /// File > Print… and Ctrl + P: the sheets counted, then EyeCanSee's print window.
     pub(crate) fn ask_print(&mut self, ctx: &egui::Context) {
         if self.editor.is_some() {
             self.error = Some(self.i18n.t("print-off-editor"));
             return;
         }
-        if self.print.running {
+        if self.print.running || self.print.asking.is_some() {
             log!("print: one under way already");
             return;
         }
-        match self.print_job() {
+        match self.print_job().map(|job| self.placed(job)) {
             Ok(job) if job.to_read() => self.count_pages(ctx, job),
             Ok(job) => self.print_counted(ctx, job.counted()),
             Err(id) => {
@@ -225,12 +251,19 @@ impl App {
         }
     }
 
+    /// `job` with where its files are read from: the place open now, if it has none yet.
+    fn placed(&self, mut job: Job) -> Job {
+        if let (None, Some(loader)) = (&job.origin, &self.loader) {
+            let listed = job.paths.iter().map(|p| self.listed(p)).collect();
+            job.origin = Some(Arc::new(Origin { store: loader.store(), listed }));
+        }
+        job
+    }
+
     /// The files of `job` with pages read and their pages counted on a thread of their own, before
-    /// the print window, which offers them all; then `on_print_counted`. Ctrl + P waits for it.
+    /// the print window, which offers them; then `on_print_counted`. Ctrl + P waits for it.
     fn count_pages(&mut self, ctx: &egui::Context, job: Job) {
-        let Some(loader) = &self.loader else { return };
-        let store = loader.store();
-        let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
+        let Some(origin) = job.origin.clone() else { return };
         (self.print.running, self.print.waiting) = (true, Some(job.stop.clone()));
         // A PDF of a phone or a server is copied first: said until the print window, where
         // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
@@ -238,7 +271,7 @@ impl App {
         self.status.note_until = None;
         let (tx, ctx, rt, stop) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone(), job.stop.clone());
         self.rt.spawn_blocking(move || {
-            let msg = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| count(&rt, &store, job, &listed))) {
+            let msg = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| count(&rt, &origin.store, job, &origin.listed))) {
                 Ok(job) => Msg::PrintCounted(Box::new(job)),
                 // A fault while counted ends the print, said; given up, nothing more.
                 Err(payload) if stop.go() => Msg::Printed(fault(&*payload)),
@@ -261,9 +294,9 @@ impl App {
         self.print_counted(ctx, job.counted());
     }
 
-    /// The question first above `MANY` sheets, then the print; with only PDFs whose owners forbid
+    /// EyeCanSee's print window (`open_print`); with only PDFs whose owners forbid
     /// printing, that ask a password, that the engine does not start for or without pages (D5: the
-    /// print window opened on Linux and printed nothing, nothing said), no print window, said.
+    /// system's opened on Linux and printed nothing, nothing said), no print window, said.
     fn print_counted(&mut self, ctx: &egui::Context, job: Job) {
         if job.parts.is_empty() && job.denied + job.locked + job.no_engine + job.empty > 0 {
             let note = match job.no_engine {
@@ -282,44 +315,14 @@ impl App {
             }
             return;
         }
-        if super::question(job.parts.len()).is_some() {
-            self.print.asking = Some(job);
-        } else {
-            self.start_print(ctx, job);
-        }
-    }
-
-    /// The question before many sheets (`print-many-confirm`), or before a long print.
-    pub(crate) fn print_window(&mut self, ctx: &egui::Context) {
-        let Some(job) = &self.print.asking else { return };
-        let n = job.parts.len();
-        let id = super::question(n).unwrap_or(text::MANY);
-        let ask = crate::confirm::Ask::question(self.i18n.t("menu-print"), self.i18n.t_args(id, &[("n", &n.to_string())]));
-        let (yes, no) = (self.i18n.t("desktop-icon-yes"), self.i18n.t("desktop-icon-no"));
-        let answer = crate::confirm::answer(ctx, &mut self.key_answer, "print-many");
-        match crate::confirm::yes_no(ctx, "print-many", ask, yes, true, no, answer, false) {
-            Some(true) => {
-                if let Some(job) = self.print.asking.take() {
-                    self.start_print(ctx, job);
-                }
-            }
-            Some(false) => self.print.asking = None,
-            None => {}
-        }
-    }
-
-    /// The question of `print_window` is open.
-    pub(crate) fn print_asking(&self) -> bool {
-        self.print.asking.is_some()
+        self.open_print(ctx, job);
     }
 
     /// The print window of the system and the print, on a thread of their own: each image read,
     /// or page of a PDF drawn, once its sheet is chosen, one at a time; the outcome comes as
     /// `Msg::Printed`.
     fn start_print(&mut self, ctx: &egui::Context, job: Job) {
-        let Some(loader) = &self.loader else { return };
-        let store = loader.store();
-        let listed: Vec<Option<File>> = job.paths.iter().map(|p| self.listed(p)).collect();
+        let Some(origin) = job.origin.clone() else { return };
         log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
         (self.print.running, self.print.stop) = (true, job.stop.clone());
         self.keep_left_out(&job);
@@ -336,7 +339,7 @@ impl App {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
                 fault_tests::fault(&job.paths, fault_tests::PRINTING);
-                super::print_pages(&name, job.parts.len(), said, seen, |i| sheet(&rt, &store, &job, &listed, i, &mut open), &job.stop)
+                super::print_pages(&name, job.parts.len(), said, seen, |i| sheet(&rt, &origin.store, &job, &origin.listed, i, &mut open), &job.stop)
             }))
             .unwrap_or_else(|payload| fault(&*payload));
             log!("print: {outcome:?}");
@@ -487,7 +490,9 @@ pub(super) fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, liste
     if let Part::Page(f, page) = part
         && let Some(pages) = job.tiff(f)
     {
-        return tiff_pages::page(rt, store, (job.paths.get(f)?, listed.get(f).and_then(Option::as_ref)), pages, (f, page), job.choices.layout(false), open);
+        let picture = tiff_pages::page(rt, store, (job.paths.get(f)?, listed.get(f).and_then(Option::as_ref)), pages, (f, page), job.choices.layout(false), open)?;
+        // The viewer's turn is of the page it shows.
+        return Some(if job.page == Some(page as usize) { turned(picture, job.turn) } else { picture });
     }
     *open = None;
     match part {
@@ -554,8 +559,11 @@ fn turned(picture: Picture, turn: Turn) -> Picture {
     Picture { pixels: image.into_rgba8(), density, ..picture }
 }
 
+mod choose;
 mod stop;
 
+#[cfg(test)]
+mod choose_tests;
 #[cfg(all(test, feature = "pdf"))]
 mod empty_tests;
 #[cfg(test)]
@@ -643,6 +651,7 @@ pub(crate) mod tests {
         assert_eq!(h.app.print_off(), None, "Print… off on a PDF");
         let job = h.app.print_job().unwrap();
         assert!(!job.to_read(), "the PDF of the viewer read again");
+        assert_eq!(job.page, Some(0), "the page shown");
         assert_eq!(job.hidden, None, "the layers as the file has them");
         let job = job.counted();
         assert_eq!(job.parts, [Part::Page(0, 0), Part::Page(0, 1), Part::Page(0, 2)]);
@@ -658,7 +667,7 @@ pub(crate) mod tests {
         let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
         let first = super::sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap();
         assert_eq!(first.pixels.get_pixel(0, 0).0[1], 70, "the hidden layers printed");
-        // Print scaling (Options > PDF): the true size at first, then as chosen.
+        // The scaling: the true size at first, then as last chosen.
         assert_eq!(first.layout.scaling, PrintScaling::None);
         h.app.settings.pdf_print_scaling = PrintScaling::Fit;
         let job = h.app.print_job().unwrap().counted();
@@ -682,13 +691,13 @@ pub(crate) mod tests {
         let drawn: Vec<bool> = (0..job.parts.len()).map(|i| sheet(i).is_some()).collect();
         assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
         assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
-        // The PDF's pages as chosen in Options > PDF; the images as always.
+        // The PDF's pages as last chosen for PDFs; the images as always.
         assert_eq!((sheet(0).unwrap().layout.scaling, sheet(1).unwrap().layout.scaling), (PrintScaling::Shrink, PrintScaling::Fit));
     }
 
     /// While the pages of the PDFs chosen are counted (a PDF of a phone or a server is copied
-    /// first) the bar at the bottom says "Preparing to print…", until the question or the print
-    /// window; a second Ctrl + P meanwhile starts no second print (Piero, 9/12).
+    /// first) the bar at the bottom says "Preparing to print…", until EyeCanSee's print window; a
+    /// second Ctrl + P meanwhile starts no second print (Piero, 9/12).
     #[cfg(feature = "pdf")]
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -699,7 +708,6 @@ pub(crate) mod tests {
             return;
         }
         let dir = folder("print-counting", &["a.png"]);
-        // 25 pages: the question of many sheets, never the system's print window, in a test.
         std::fs::write(dir.join("b.pdf"), fake::file(25, None)).unwrap();
         let mut h = Harness::new(&dir);
         h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| p.ends_with(".pdf")).collect();
@@ -713,9 +721,9 @@ pub(crate) mod tests {
         h.until(|a| a.print.asking.is_some(), "the pages counted");
         assert!(!h.app.print.running);
         assert_ne!(h.app.status.status_note.as_ref(), Some(&preparing), "no more once counted");
-        assert_eq!(h.app.print.asking.as_ref().map(|j| j.parts.len()), Some(25));
+        assert_eq!(h.app.print.asking.as_ref().map(|o| o.job.parts.len()), Some(25));
         h.app.print.asking = None;
-        // A second count would bring its question back.
+        // A second count would bring its window back.
         for _ in 0..10 {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));

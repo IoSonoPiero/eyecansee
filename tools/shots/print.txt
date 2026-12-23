@@ -1,0 +1,9 @@
+# Crop: the Print window, on three photos of Holiday; the first one's sheet at the left. The
+# system's print window is never opened: nothing is sent to a printer.
+open /home/demo/Pictures/Holiday
+3 mark Quebec City.jpg
+3.2 mark Iceberg.jpg
+3.4 mark Moth.jpg
+4 key ctrl P
+7 shot print 209 95 782 611
+7.5 end

@@ -38,8 +38,8 @@ pub struct Settings {
     pub pdf_print_rule: bool,
     /// The text of a PDF whose owner forbids copying it is not copied (Options > PDF): on at first.
     pub pdf_copy_rule: bool,
-    /// How a PDF's pages are scaled on the sheet when printed (Options > PDF, Print scaling, as
-    /// Papers): at their true size at first. Images have theirs, `print_scaling`.
+    /// How a PDF's pages are scaled on the sheet when printed (the print window, as Papers; in
+    /// Options > PDF up to 0.79.0): at their true size at first. Images have theirs, `print_scaling`.
     pub pdf_print_scaling: PrintScaling,
     /// The last choices of the print window (PS4, `print::options`), each a key of its own, so that
     /// one a version does not know leaves the others: the scaling of images (that of PDFs is
@@ -826,7 +826,7 @@ mod tests {
         assert!(!back.pdf_print_rule && !back.pdf_copy_rule);
     }
 
-    /// The print scaling of PDFs (Options > PDF): true size at first, also in a settings.json
+    /// The print scaling of PDFs: true size at first, also in a settings.json
     /// written before the choice; a choice saved is kept.
     #[test]
     fn pdf_print_scaling_true_size_at_first() {

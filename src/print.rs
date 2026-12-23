@@ -2,28 +2,26 @@
 //! Print… and Ctrl + P print, and what the print of each system shares. The image open in the
 //! viewer (as shown: its turn, the frame or the page in front) or the images chosen in the grid
 //! (an animation's first frame), one a sheet, laid out by `print_layout`; the pages of a TIFF
-//! chosen in the grid one a sheet (`tiff_pages`), and a PDF's, drawn by the PDF engine as images
-//! (`pdf_pages`), in the order of `sheets`. The system's part shows its print window and prints: on
+//! one a sheet (`tiff_pages`), and a PDF's, drawn by the PDF engine as images (`pdf_pages`), in the
+//! order of `sheets`. EyeCanSee's print window comes first (PS4: `window`, its preview from
+//! `preview`, its choices `options`); then the system's part shows its own and prints: on
 //! Linux the desktop's print portal with a PDF (`linux`), the printer's margins from CUPS
 //! (`cups`), on Windows the classic print window (`print_win`). Those parts have one signature,
-//! `print_pages`; the commands, the question and the messages are in `app`.
+//! `print_pages`; the commands and the messages are in `app`.
 
 mod app;
 #[cfg(target_os = "linux")]
 mod cups;
 #[cfg(target_os = "linux")]
 mod linux;
-#[allow(dead_code)] // Used by the preview and the print window (PS4, parts A, B and C).
 mod options;
 #[cfg(target_os = "linux")]
 mod pdf;
 #[cfg(feature = "pdf")]
 mod pdf_pages;
-#[allow(dead_code)] // Not opened yet (PS4, part C).
 mod preview;
 mod sheets;
 mod tiff_pages;
-#[allow(dead_code)] // Not opened yet (PS4, part C).
 mod window;
 
 pub(crate) use app::{Job, State, Stop};
@@ -48,7 +46,6 @@ pub(crate) mod text {
     pub(crate) const OFF: &str = "print-off-pdf";
     pub(crate) const NOTHING: &str = "print-nothing-pdf";
     pub(crate) const SKIPPED: &str = "print-skipped-pdf";
-    pub(crate) const MANY: &str = "print-many-confirm-pdf";
     pub(crate) const UNREADABLE: &str = "print-unreadable-pdf";
     /// A PDF without the PDF engine: the viewer's own text.
     pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
@@ -73,7 +70,6 @@ pub(crate) mod text {
     pub(crate) const OFF: &str = "print-off";
     pub(crate) const NOTHING: &str = "print-nothing";
     pub(crate) const SKIPPED: &str = "print-skipped";
-    pub(crate) const MANY: &str = "print-many-confirm";
     pub(crate) const UNREADABLE: &str = "print-unreadable";
     pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
     pub(crate) const DENIED: &str = "print-off-denied";
@@ -114,12 +110,8 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Above this many sheets (images and pages of TIFFs and PDFs) a question comes first: the print window does
-/// not say how many sheets.
-pub(crate) const MANY: usize = 20;
-
-/// Above this many sheets the question is the one of a long print (`print-long-confirm`, Piero,
-/// 9/12): 615 pages made a PDF of 762 MB and up to 2.6 GB of memory.
+/// Above this many sheets (images and pages of TIFFs and PDFs) the print window says that the print
+/// is a long one (`print-win-long`): 615 pages made a PDF of 762 MB and up to 2.6 GB of memory.
 pub(crate) const LONG: usize = 200;
 
 /// The dots per inch a sheet gets at most: beyond them a photo print shows no more detail, and the
@@ -131,16 +123,6 @@ pub(crate) const PRINT_DPI: f64 = 300.0;
 pub(crate) fn printable(path: &str) -> bool {
     // Without the feature pdf a PDF is a picture for ImageMagick; it does not print either way.
     kind(path) == Kind::Picture && !path.to_ascii_lowercase().ends_with(".pdf")
-}
-
-/// The question before printing `n` sheets (a Fluent id): none up to `MANY`, the one of many
-/// sheets up to `LONG`, the one of a long print above; never both (Piero, 9/12).
-pub(crate) fn question(n: usize) -> Option<&'static str> {
-    match n {
-        _ if n > LONG => Some("print-long-confirm"),
-        _ if n > MANY => Some(text::MANY),
-        _ => None,
-    }
 }
 
 /// The sheet of `picture` on paper `sheet`, turned like it, and where the picture goes on it
@@ -215,14 +197,6 @@ mod tests {
         for p in ["v.mp4", "s.mp3", "m.stl", "d.dxf", "doc.pdf", "doc.PDF", "folder/"] {
             assert!(!printable(p), "{p}");
         }
-    }
-
-    /// The question comes above 20 sheets, not at 20; above 200 the one of a long print only.
-    #[test]
-    fn many_images_ask_first() {
-        assert_eq!((question(1), question(20)), (None, None));
-        assert_eq!((question(21), question(200)), (Some(text::MANY), Some(text::MANY)));
-        assert_eq!((question(201), question(615)), (Some("print-long-confirm"), Some("print-long-confirm")));
     }
 
     /// A photo larger than 300 dpi on its rectangle is reduced to it; a small one keeps its pixels.

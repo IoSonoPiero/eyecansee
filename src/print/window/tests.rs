@@ -19,8 +19,8 @@ struct Bench {
 }
 
 /// A made-up sheet: an image of `width` × `height` pixels, without a density (96 dpi).
-fn made(sheet: usize, (width, height): (u32, u32), pdf: bool) -> Preview {
-    Preview { sheet, thumb: egui::ColorImage::filled([30, 20], Color32::LIGHT_BLUE), item: Item { width, height, density: None }, pdf }
+fn made((width, height): (u32, u32), pdf: bool) -> Preview {
+    Preview { thumb: egui::ColorImage::filled([30, 20], Color32::LIGHT_BLUE), item: Item { width, height, density: None }, pdf }
 }
 
 impl Bench {
@@ -119,8 +119,8 @@ fn everything_fits() {
                 for state in 0..6 {
                     match state {
                         0 => {}
-                        1 => b.w.came(sheet, Some(made(sheet, (3000, 2000), false))),
-                        2 => b.w.came(sheet, Some(made(sheet, (2000, 3000), true))),
+                        1 => b.w.came(sheet, Some(made((3000, 2000), false))),
+                        2 => b.w.came(sheet, Some(made((2000, 3000), true))),
                         3 => b.w.came(sheet, None),
                         _ if sheets == 1 => break,
                         4 => b.w.which = Which::Current,
@@ -241,7 +241,7 @@ fn every_control_has_a_name() {
 #[test]
 fn the_preview_is_the_print() {
     let mut b = Bench::new("en", [1280.0, 800.0], 1, None, (true, false));
-    b.w.came(0, Some(made(0, (3000, 2000), false)));
+    b.w.came(0, Some(made((3000, 2000), false)));
     for scaling in [PrintScaling::None, PrintScaling::Shrink, PrintScaling::Fit, PrintScaling::Fill] {
         for position in Position::ALL {
             b.w.choices = Choices { images: scaling, position, margin_mm: 10.0, ..Choices::default() };
@@ -257,7 +257,7 @@ fn the_preview_is_the_print() {
     // Each kind has its own scaling.
     b.w.choices = Choices { images: PrintScaling::Shrink, pdf: PrintScaling::None, ..Choices::default() };
     let small = |b: &mut Bench, pdf| {
-        b.w.came(0, Some(made(0, (3000, 2000), pdf)));
+        b.w.came(0, Some(made((3000, 2000), pdf)));
         b.pass(Vec::new());
         b.pictures.iter().map(|p| p.0.area()).fold(0.0, f32::max)
     };
@@ -279,7 +279,7 @@ fn a_position_by_the_mouse() {
 #[test]
 fn the_sheets_one_at_a_time() {
     let mut b = Bench::new("en", [675.0, 550.0], 3, Some(1), (true, false));
-    b.w.came(1, Some(made(1, (300, 200), false)));
+    b.w.came(1, Some(made((300, 200), false)));
     b.pass(Vec::new());
     let middle = b.at("Sheet 2 of 3");
     let stage = b.window().left() + 20.0;
@@ -287,7 +287,7 @@ fn the_sheets_one_at_a_time() {
     let next = Pos2::new(2.0 * middle.center().x - previous.x, previous.y);
     assert_eq!(b.click(next), Answer::Show(2));
     assert!(b.w.sheet == 2 && b.w.preview.is_none());
-    b.w.came(1, Some(made(1, (300, 200), false)));
+    b.w.came(1, Some(made((300, 200), false)));
     assert!(b.w.preview.is_none(), "a sheet no longer shown");
     b.pass(Vec::new());
     assert_eq!(b.click(next), Answer::None, "after the last");

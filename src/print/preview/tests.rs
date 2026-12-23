@@ -10,9 +10,9 @@ use crate::print_layout::Item;
 
 const WAIT: Duration = Duration::from_secs(20);
 
-/// A preview with nothing in it, of sheet `sheet`.
+/// A preview with nothing in it, of sheet `sheet`: as wide as its number, to tell them apart.
 fn empty(sheet: usize) -> Preview {
-    Preview { sheet, thumb: egui::ColorImage::default(), item: Item { width: 1, height: 1, density: None }, pdf: false }
+    Preview { thumb: egui::ColorImage::default(), item: Item { width: sheet as u32, height: 1, density: None }, pdf: false }
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -67,7 +67,7 @@ fn only_the_last_sheet_asked_for() {
     go.send(()).unwrap();
     is_ready.recv_timeout(WAIT).unwrap();
     let (sheet, preview) = maker.take().unwrap();
-    assert_eq!((sheet, preview.unwrap().sheet), (999, 999));
+    assert_eq!((sheet, preview.unwrap().item.width), (999, 999));
     assert!(maker.take().is_none(), "given twice");
     assert_eq!((most.load(Ordering::SeqCst), start.try_recv().is_err()), (1, true), "two at a time, or one more");
     // Back and forth while one is made: the one under way is good.
@@ -152,7 +152,7 @@ fn laid_out_as_the_print() {
     let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
     let listed = vec![None; 4];
     let made: Vec<Option<Preview>> = (0..job.parts.len()).map(|i| preview(&rt, &store, &job, &listed, i)).collect();
-    assert_eq!(made.iter().map(|p| p.as_ref().map(|p| (p.sheet, p.pdf))).collect::<Vec<_>>(), [Some((0, false)), Some((1, false)), Some((2, false)), Some((3, true)), Some((4, true)), None, None]);
+    assert_eq!(made.iter().map(|p| p.as_ref().map(|p| p.pdf)).collect::<Vec<_>>(), [Some(false), Some(false), Some(false), Some(true), Some(true), None, None]);
     assert!(preview(&rt, &store, &job, &listed, 7).is_none(), "past the last");
     let shown = made[0].as_ref().unwrap();
     assert_eq!((shown.thumb.resolution(), shown.item.width), ([1400, 700], 3000), "the small picture, and the size of the file");
@@ -163,13 +163,13 @@ fn laid_out_as_the_print() {
     for scaling in [PrintScaling::None, PrintScaling::Shrink, PrintScaling::Fit, PrintScaling::Fill] {
         for position in Position::ALL {
             (job.choices.images, job.choices.pdf, job.choices.position, job.choices.margin_mm) = (scaling, scaling, position, 7.0);
-            for p in made.iter().flatten() {
-                let printed = super::super::app::sheet(&rt, &store, &job, &listed, p.sheet, &mut None).unwrap();
+            for (n, p) in made.iter().enumerate().filter_map(|(n, p)| Some((n, p.as_ref()?))) {
+                let printed = super::super::app::sheet(&rt, &store, &job, &listed, n, &mut None).unwrap();
                 let (sheet, want) = super::super::page_for(&printed, &paper).unwrap();
                 let (turned, got) = page_at(&p.item, &paper, &job.choices.layout(p.pdf)).unwrap();
-                assert!(turned == sheet && near(got.image, want.image) && near(got.keep, want.keep), "sheet {}, {scaling:?}, {position:?}: {got:?}, printed {want:?}", p.sheet);
+                assert!(turned == sheet && near(got.image, want.image) && near(got.keep, want.keep), "sheet {n}, {scaling:?}, {position:?}: {got:?}, printed {want:?}");
                 if !p.pdf || matches!(scaling, PrintScaling::None | PrintScaling::Shrink) {
-                    assert_eq!(((p.item.width, p.item.height), p.item.density), (printed.pixels.dimensions(), printed.density), "sheet {}, {scaling:?}", p.sheet);
+                    assert_eq!(((p.item.width, p.item.height), p.item.density), (printed.pixels.dimensions(), printed.density), "sheet {n}, {scaling:?}");
                 }
             }
         }

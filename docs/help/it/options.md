@@ -65,7 +65,7 @@ La scheda mostra anche quali sono in uso adesso, con le loro versioni. Una modif
 - **Rispetta il divieto di copiare il testo, quando il PDF lo chiede** (acceso): il testo di un PDF il cui autore non permette di copiarlo si seleziona e si cerca, ma **Ctrl + C** non copia nulla e la barra di stato dice perché. Spenta: si copia lo stesso.
 - La password per aprire un PDF non è uno di questi divieti: serve sempre.
 
-**Scala di stampa**: **Nessuna** stampa le pagine dei PDF alla loro misura vera. **Riduci alla zona stampabile** rimpicciolisce solo le pagine che escono dai margini della stampante; **Adatta alla zona stampabile** porta ogni pagina alla misura della zona stampabile. Le immagini non cambiano. Vedi [Stampare](print.md).
+Come vanno le pagine sulla carta si sceglie nella finestra Stampa: vedi [Stampare](print.md).
 
 ## Editor
 

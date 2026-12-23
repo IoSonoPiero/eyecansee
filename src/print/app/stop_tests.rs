@@ -1,6 +1,6 @@
 //! Esc while the sheets of a print are counted ("Preparing to print…", #385), with the counting
-//! held as by a slow phone or server. Every print here has more than `MANY` sheets: the question,
-//! never the system's print window, when Esc did not stop it.
+//! held as by a slow phone or server. When Esc did not stop it, EyeCanSee's print window opens,
+//! never the system's.
 
 use std::sync::Mutex;
 
@@ -70,7 +70,7 @@ fn again(h: &mut Harness, what: &str) {
     h.app.ask_print(&ctx);
     assert!(h.app.print.running, "{what}: not asked again");
     drop(held);
-    h.until(|a| a.print.asking.is_some(), "the question of the print asked again");
+    h.until(|a| a.print.asking.is_some(), "the window of the print asked again");
     h.app.print.asking = None;
     settle(h);
     assert!(h.app.print.asking.is_none() && !h.app.print.running, "{what}: the one given up came too");
@@ -159,7 +159,7 @@ fn print_esc_with_the_print_window_open_is_as_before() {
     h.key(Key::Escape);
     assert!(h.app.drag.now.is_none() && h.app.print.running, "Esc was not the drag's");
     drop(held);
-    h.until(|a| a.print.asking.is_some(), "the question");
+    h.until(|a| a.print.asking.is_some(), "the window");
 }
 
 /// Given up, the files left are not read.

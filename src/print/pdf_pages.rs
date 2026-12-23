@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(side([f32::NAN, f32::NAN], PrintScaling::None), 3509);
     }
 
-    /// With Fit (Options > PDF, Piero 11/12) a small page is drawn already at its printed size, about
+    /// With Fit (Piero, 11/12) a small page is drawn already at its printed size, about
     /// 300 dpi on the sheet as the other choices are, not at its own size and then enlarged: an
     /// A6 page on A4 paper (about 200 × 282 mm printed) gets at least 300 dpi there; at most
     /// `MOST`, which is 300 dpi up to an A3 sheet. With None and Shrink it stays at its own size.
@@ -218,7 +218,7 @@ mod tests {
         let doc = doc.unwrap();
         let first = page(&doc, 0, None, Layout::plain(PrintScaling::None)).unwrap();
         assert_eq!(first.layout.scaling, PrintScaling::None);
-        assert_eq!(page(&doc, 0, None, Layout::plain(PrintScaling::Fit)).unwrap().layout.scaling, PrintScaling::Fit, "as chosen in Options > PDF");
+        assert_eq!(page(&doc, 0, None, Layout::plain(PrintScaling::Fit)).unwrap().layout.scaling, PrintScaling::Fit, "as chosen in the print window");
         assert_eq!(first.pixels.get_pixel(0, 0).0, fake::colour(0));
         assert!(first.pixels.height() > first.pixels.width());
         let second = page(&doc, 1, None, Layout::plain(PrintScaling::None)).unwrap();

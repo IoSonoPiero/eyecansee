@@ -288,8 +288,10 @@ impl App {
         // controls too, as in Server manager (Piero, 24/11).
         let own_ring = picking || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.pdf_password_open() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::resizing);
         let fields = own_ring || self.forms();
-        // A question inside a form has the keys of a question, unless a text field has them (#311).
-        let fields = fields && !(self.form_asks() && !ctx.text_edit_focused());
+        // A question inside a form has the keys of a question, unless a text field has them (#311);
+        // a message over a form too: Esc only took the keyboard from its Close.
+        let told = self.notice.is_some() && on_top(ctx, "notice");
+        let fields = fields && !((self.form_asks() || told) && !ctx.text_edit_focused());
         // An open drop-down list (Language, Unit) has its own keys too (`browser::menu_keys`). Under
         // the guide only a text field keeps them: Enter on a highlighted button answered the window.
         let own = ctx.text_edit_focused() || (!self.help.open && (ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx)));
@@ -374,7 +376,7 @@ impl App {
     /// (emptying the thumbnail cache, `form_asks`) is answered.
     pub(crate) fn answering(&self) -> bool {
         let pasting = self.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty()));
-        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.print_asking() || self.pdf_password_open()
+        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open()
     }
 
     /// The window that asks the password of a PDF (PDFPW); never without the PDFs.
@@ -385,13 +387,13 @@ impl App {
         false
     }
 
-    /// File > Print…'s question before many images (#385); never without printing.
+    /// EyeCanSee's print window (#385, PS4), with its fields; never without printing.
     #[cfg(not(feature = "print"))]
-    fn print_asking(&self) -> bool {
+    pub(crate) fn print_asking(&self) -> bool {
         false
     }
 
-    /// Rename, New folder, Options and New image: windows with fields, whose keys reach nothing
+    /// Rename, New folder, Options, New image and Print: windows with fields, whose keys reach nothing
     /// under them either (#311).
     fn forms(&self) -> bool {
         self.options || self.other_forms()
@@ -399,7 +401,7 @@ impl App {
 
     /// The windows of `forms` but the Options.
     fn other_forms(&self) -> bool {
-        self.rename.is_some() || self.new_folder.is_some() || self.new_image.is_some() || self.convert.as_ref().is_some_and(crate::convert::Window::naming)
+        self.rename.is_some() || self.new_folder.is_some() || self.new_image.is_some() || self.print_asking() || self.convert.as_ref().is_some_and(crate::convert::Window::naming)
     }
 
     /// A question inside a form, in place of its buttons: deleting a server, removing the master

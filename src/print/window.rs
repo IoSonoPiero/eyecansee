@@ -119,7 +119,8 @@ pub(super) fn draw(ctx: &egui::Context, w: &mut Window, i18n: &I18n, paper: &Pap
     let screen = ctx.content_rect().size();
     let width = (screen.x - 56.0).clamp(CHOICES + GAP + 200.0, CHOICES + GAP + 380.0);
     // An open list has its own keys, and a button or a list with the keyboard its own Enter.
-    let list = egui::Popup::is_any_open(ctx);
+    // Another window over it (a message, the ✕'s question) has the keys.
+    let list = egui::Popup::is_any_open(ctx) || !confirm::on_top(ctx, ID);
     let enter = !list && (!ctx.egui_wants_keyboard_input() || ctx.text_edit_focused()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
     let esc = !list && ctx.input(|i| i.key_pressed(egui::Key::Escape));
     ask_look::modal_at(ctx, ID, width, |ui| {
