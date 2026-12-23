@@ -274,8 +274,10 @@ fn the_ban_of_the_owner() {
     let offs = |h: &Harness| [Ask::Save, Ask::SaveAs, Ask::Extract].map(|a| h.app.pdf_pages_save_off(&a).is_some());
     assert!(h.app.settings.pdf_change_rule);
     assert_eq!(offs(&h), [true; 3]);
+    assert!(h.app.pdf_pages_barred());
     h.app.settings.pdf_change_rule = false;
     assert_eq!(offs(&h), [false; 3]);
+    assert!(!h.app.pdf_pages_barred());
     ask(&mut h, Ask::Save);
     h.key(Key::Enter);
     ended(&mut h);

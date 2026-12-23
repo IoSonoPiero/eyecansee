@@ -191,11 +191,10 @@ impl App {
             Ask::Extract => What::Extract,
         };
         let Some(page) = &self.pdf_pages.page else { return Some(String::new()) };
-        // Said at the top of the page already.
-        let can = match &page.can {
-            Ok(Some(can)) if can.pdfium && (can.change || !self.settings.pdf_change_rule) => can,
-            _ => return t("pdf-error-write"),
-        };
+        let barred = page.barred(&self.i18n, self.pdf_change_rule());
+        if barred.is_some() {
+            return barred;
+        }
         let place = self.pdf_pages.save.place.as_ref();
         let kept_out = place.and_then(|p| p.store.no_overwrite(&p.path));
         let chosen = page.choice.pages(true);
@@ -206,7 +205,7 @@ impl App {
             _ if kept_out == Some("save-temp-copy") => t("pages-off-temp"),
             What::Extract if chosen.is_empty() => t("pages-none-chosen"),
             What::Save | What::SaveAs if !page.order.changed() => t("pdfpages-nothing"),
-            What::Save if can.signatures > 0 => t("pdfpages-signed"),
+            What::Save if page.signed() => t("pdfpages-signed"),
             What::Save if kept_out.is_some() => t(kept_out.unwrap_or_default()).map(|s| crate::save_dialogs::plain(&s)),
             _ if plan.len() > PLAN_MAX => t("pdfpages-too-many"),
             // In the memory at once: the new file, the same read again, and the original of a phone
