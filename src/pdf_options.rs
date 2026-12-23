@@ -1,12 +1,12 @@
 //! Options > PDF (feature `pdf`): the PDFs opened with EyeCanSee (Linux), the wheel on a PDF, whether the rules a PDF's owner writes in
 //! it are kept (printing, PST; copying its text, choice 10: `pdf_select::Selection::copy_anyway`; changing its
-//! pages, `pdf_pages`),
-//! and how its pages are scaled on paper (Print scaling, PSV: `print_layout::place_scaled`).
+//! pages, `pdf_pages`).
+//! How its pages are scaled on paper is chosen in the print window (PS4, `print::window`).
 
 use eframe::egui;
 
 use crate::i18n::I18n;
-use crate::settings::{PrintScaling, Settings};
+use crate::settings::Settings;
 
 /// The tab. `Some` when its first box was clicked: whether PDFs open with EyeCanSee from now on
 /// (`App::pdf_default_set`). The box is as the system has it now, not remembered: another program
@@ -31,11 +31,5 @@ pub(crate) fn tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) -> Option<bo
     } else {
         ui.weak(t("opt-pdf-rules-about"));
     }
-    ui.add_space(6.0);
-    ui.label(t("opt-pdf-print-scaling"));
-    ui.radio_value(&mut s.pdf_print_scaling, PrintScaling::None, t("opt-pdf-print-scaling-none"));
-    ui.radio_value(&mut s.pdf_print_scaling, PrintScaling::Shrink, t("opt-pdf-print-scaling-shrink"));
-    ui.radio_value(&mut s.pdf_print_scaling, PrintScaling::Fit, t("opt-pdf-print-scaling-fit"));
-    ui.weak(t("opt-pdf-print-scaling-about"));
     chosen
 }

@@ -102,6 +102,9 @@ impl App {
     pub(crate) fn opened(&mut self, ctx: &egui::Context, address: &str, back: bool, opened: crate::opening::Opened) {
         match opened {
             Ok(mut s) => {
+                // The files it prints are no longer those shown.
+                #[cfg(feature = "print")]
+                self.close_print();
                 self.remember_share(address, &s);
                 self.remember_seen(address, &s);
                 // A phone or a server from its row: its last folder is kept under the row's address.

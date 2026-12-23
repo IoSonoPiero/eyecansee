@@ -66,7 +66,7 @@ The tab also shows which ones are in use now, with their versions. A change appl
 - **Respect the PDF's restriction on changing it** (on): the pages of a PDF whose author does not allow changing it can be looked at in **Edit pages…**, but not rotated, moved, removed or extracted, and a line at the top says why. Off: they are changed anyway. See [PDF documents](pdf.md).
 - The password to open a PDF is not a restriction of these: it is always needed.
 
-**Print scaling**: **None** prints PDF pages at their true size. **Shrink to printable area** makes smaller only the pages that go past the printer's margins; **Fit to printable area** brings every page to the size of the printable area. Images do not change. See [Printing](print.md).
+How the pages go on the paper is chosen in the Print window: see [Printing](print.md).
 
 ## Editor
 

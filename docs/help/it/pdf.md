@@ -111,7 +111,7 @@ Un PDF con una firma digitale si può salvare solo come file nuovo, perché una 
 
 ## Stampare
 
-**Ctrl + P**, o **File > Stampa…**, stampa il documento: vedi [Stampare](print.md).
+**Ctrl + P**, o **File > Stampa…**, stampa il documento. La finestra Stampa si apre sulla pagina che stai guardando, con tutte le pagine scelte: lì puoi sceglierne alcune, e come vanno sulla carta. Vedi [Stampare](print.md).
 
 ## Da sapere
 

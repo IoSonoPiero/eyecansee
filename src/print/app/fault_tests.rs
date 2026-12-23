@@ -4,8 +4,8 @@
 
 use crate::audit_family_1::{Harness, folder, own_folder};
 
-/// Made-up photos whose work panics, in the tests only: while counted, while printed (before
-/// the system's print window, never opened by a test).
+/// Made-up photos whose work panics, in the tests only: while counted, while printed (after
+/// EyeCanSee's print window, before the system's, never opened by a test).
 pub(super) const COUNTING: &str = "fault-while-counting.png";
 pub(super) const PRINTING: &str = "fault-while-printing.png";
 
@@ -34,11 +34,16 @@ fn print_fault_ends_the_print() {
         choose(&mut h, &|p| p.ends_with(name));
         h.app.ask_print(&ctx);
         assert!(h.app.print.running, "{name}: not started");
+        if name == PRINTING {
+            h.until(|a| a.print.asking.is_some(), "the print window");
+            h.key(eframe::egui::Key::Enter);
+            assert!(h.app.print.asking.is_none() && h.app.print.running, "Enter did not print");
+        }
         h.until(|a| !a.print.running, &format!("{name}: the print ended"));
         // Our sentence, and under it in brackets the text of the fault (audit 15/12, E.2).
         let raw = format!("a fault in the print: a fault made up for the tests: {name}");
         assert_eq!(h.app.error.as_deref(), Some(format!("{}\n({raw})", h.app.i18n.t("print-failed-other")).as_str()), "{name}");
-        // Again, 25 photos: the question before many sheets, never the system's print window.
+        // Again, 25 photos: EyeCanSee's print window, never the system's.
         choose(&mut h, &|p| crate::source::name(p).starts_with('p'));
         h.app.ask_print(&ctx);
         h.until(|a| a.print.asking.is_some(), &format!("{name}: Ctrl + P again"));

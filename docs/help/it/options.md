@@ -66,7 +66,7 @@ La scheda mostra anche quali sono in uso adesso, con le loro versioni. Una modif
 - **Rispetta il divieto di modifica, quando il PDF lo chiede** (acceso): le pagine di un PDF il cui autore non permette di modificarlo si guardano in **Modifica pagine…**, ma non si ruotano, non si spostano, non si tolgono e non si estraggono, e una riga in cima dice perché. Spenta: si modificano lo stesso. Vedi [Documenti PDF](pdf.md).
 - La password per aprire un PDF non è uno di questi divieti: serve sempre.
 
-**Scala di stampa**: **Nessuna** stampa le pagine dei PDF alla loro misura vera. **Riduci alla zona stampabile** rimpicciolisce solo le pagine che escono dai margini della stampante; **Adatta alla zona stampabile** porta ogni pagina alla misura della zona stampabile. Le immagini non cambiano. Vedi [Stampare](print.md).
+Come vanno le pagine sulla carta si sceglie nella finestra Stampa: vedi [Stampare](print.md).
 
 ## Editor
 

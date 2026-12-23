@@ -111,7 +111,7 @@ A PDF with a digital signature can only be saved as a new file, because a change
 
 ## Printing
 
-**Ctrl + P**, or **File > Print…**, prints the document: see [Printing](print.md).
+**Ctrl + P**, or **File > Print…**, prints the document. The Print window opens on the page you are looking at, with all the pages chosen: there you can choose some of them, and how they go on the paper. See [Printing](print.md).
 
 ## Things to know
 

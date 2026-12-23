@@ -39,6 +39,7 @@ impl App {
             self.delete_restore.restore_conflict.is_some().then_some("help:delete"),
             self.new_image.is_some().then_some("help:new-image"),
             (self.new_folder.is_some() || self.rename.is_some()).then_some("help:rename"),
+            self.print_asking().then_some("help:print"),
             // The phone copying by itself (#354): the page that says why it waits.
             (self.phone_copy_modal() || matches!(self.ending.quit_phone.asking, Some(crate::quit_phone::Asked::Phone(..)))).then_some("help:phone"),
             (self.transfer.is_some() || pasting || self.undo_quit_asking()).then_some("help:copy-move"),

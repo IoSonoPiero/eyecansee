@@ -129,9 +129,9 @@ fn print_every_page_of_a_tiff_as_it_is() {
     let f = Folder::new("pages", &[("scan.tif", tiff(&pages))]);
     let job = f.counted();
     assert_eq!(job.parts, (0..5).map(|p| Part::Page(0, p)).collect::<Vec<_>>());
-    let got = f.print(&job, |p| p.map(|p| (p.pixels.get_pixel(0, 0)[0], p.pixels.dimensions(), natural_dpi(p.density.as_ref()).round() as u32, p.scaling)));
+    let got = f.print(&job, |p| p.map(|p| (p.pixels.get_pixel(0, 0)[0], p.pixels.dimensions(), natural_dpi(p.density.as_ref()).round() as u32, p.layout.scaling)));
     let want = [(10, (40, 60), 150), (60, (60, 40), 150), (110, (40, 60), 300), (160, (80, 30), 150), (210, (40, 60), 150)];
-    assert_eq!(got, want.map(|(g, s, d)| Some((g, s, d, PrintScaling::Shrink))));
+    assert_eq!(got, want.map(|(g, s, d)| Some((g, s, d, crate::settings::PrintScaling::Shrink))));
 }
 
 /// A fax has twice the dots across: its page turned on its side by its Orientation (as a page
@@ -285,7 +285,7 @@ fn print_the_pages_of_a_tiff_of_a_server() {
     assert_eq!(read() - before - counting, 2 * photo.len(), "a TIFF read again");
 }
 
-/// From the viewer, the page shown alone: nothing counted.
+/// From the viewer, a TIFF not known to have more pages: what is shown, nothing counted.
 #[test]
 fn print_from_the_viewer_the_page_shown_alone() {
     let f = Folder::new("viewer", &[("scan.tif", tiff(&[page(10), page(60)]))]);
@@ -316,12 +316,9 @@ fn print_the_page_shown_with_its_own_density() {
     h.app.activate(0);
     h.until(|a| a.frame_shown(&a.files()[0].path).is_some(), "the pages read");
     let shown = |h: &Harness| {
-        let job = h.app.print_job().unwrap();
-        assert!(!job.to_read(), "the pages counted from the viewer");
-        let job = job.counted();
-        assert_eq!(job.parts, [Part::Image(0)]);
-        let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
-        let p = sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap();
+        let (job, store, rt) = counted_in(h);
+        assert_eq!(job.parts, [Part::Page(0, 0), Part::Page(0, 1)]);
+        let p = sheet(&rt, &store, &job, &[None], job.current().unwrap(), &mut None).unwrap();
         (p.pixels.get_pixel(0, 0)[0], p.pixels.dimensions(), natural_dpi(p.density.as_ref()).round() as u32)
     };
     assert_eq!(shown(&h), (10, (40, 60), 150));
@@ -329,6 +326,18 @@ fn print_the_page_shown_with_its_own_density() {
     assert_eq!(shown(&h), (60, (60, 40), 300));
     h.app.turn = h.app.turn.then(crate::transform::Op::Cw);
     assert_eq!(shown(&h), (60, (40, 60), 300), "turned in the viewer");
+    // The page not shown is not turned with it.
+    let (job, store, rt) = counted_in(&h);
+    assert_eq!(sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap().pixels.dimensions(), (40, 60), "the first page");
+}
+
+/// The print of what `h` shows, counted, and what reads its sheets.
+fn counted_in(h: &crate::audit_family_1::Harness) -> (Job, Store, tokio::runtime::Handle) {
+    let job = h.app.print_job().unwrap();
+    assert!(job.to_read(), "the pages not counted");
+    let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
+    let (s, r) = (store.clone(), rt.clone());
+    (std::thread::spawn(move || count(&r, &s, job, &[None]).counted()).join().unwrap(), store, rt)
 }
 
 /// #439: a page far in a long scan, beyond those the viewer had (1000 pages): it prints, not the
@@ -351,19 +360,19 @@ fn print_a_page_far_in_a_long_scan() {
     h.app.go_to_page(&ctx, 1100);
     let path = h.app.files()[0].path.clone();
     assert!(h.app.frame_shown(&path).is_none(), "the page read already");
-    let job = h.app.print_job().unwrap().counted();
-    let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
-    let p = sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap();
+    let (job, store, rt) = counted_in(&h);
+    assert_eq!((job.parts.len(), job.current()), (1200, Some(1100)));
+    let p = sheet(&rt, &store, &job, &[None], 1100, &mut None).unwrap();
     assert_eq!((p.pixels.get_pixel(0, 0)[0], natural_dpi(p.density.as_ref()).round() as u32), (60, 300));
 }
 
 /// The whole way in the app: TIFFs chosen in the grid are counted before the print window, and
-/// their sheets, not the files, bring the question of many.
+/// the print window has their sheets, not the files.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn print_many_pages_of_a_tiff_ask_first() {
+fn print_window_has_the_pages_of_a_tiff() {
     use crate::audit_family_1::{Harness, folder, own_folder};
-    if own_folder("print::app::tiff_tests::print_many_pages_of_a_tiff_ask_first") {
+    if own_folder("print::app::tiff_tests::print_window_has_the_pages_of_a_tiff") {
         return;
     }
     let dir = folder("print-tiff-many", &[]);
@@ -375,6 +384,6 @@ fn print_many_pages_of_a_tiff_ask_first() {
     assert!(h.app.print_job().unwrap().to_read(), "the pages not counted");
     let ctx = h.ctx.clone();
     h.app.ask_print(&ctx);
-    h.until(|a| a.print.asking.is_some(), "the question");
-    assert_eq!(h.app.print.asking.as_ref().map(|j| j.parts.len()), Some(25));
+    h.until(|a| a.print.asking.is_some(), "the window");
+    assert_eq!(h.app.print.asking.as_ref().map(|o| o.job.parts.len()), Some(25));
 }

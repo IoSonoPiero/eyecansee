@@ -87,6 +87,7 @@ The real engine through EyeCanSee's side (`Engine::start`, the protocol, on Wind
 On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 
 - `pdf_engine_live` (src/pdf_engine/tests/live.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
+- `shown_as_printed_live` (src/print/pdf_pages.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
 - `pdf_engine_text_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_engine_password_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_write_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.5 built from pdf-engine/, for a new PDF with some pages of another, moved and turned, and one before it, which says it does not know the request: EYECANSEE_PDF_ENGINE, EYECANSEE_PDF_ENGINE_OLD=<8206-1 or 8206-2>, each on its own too

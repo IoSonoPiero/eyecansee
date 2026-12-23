@@ -777,11 +777,10 @@ opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
 opt-pdf-change-rule = Respect the PDF's restriction on changing it
 opt-pdf-rules-about-change = Some PDFs ask not to be printed, changed, or have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
 opt-pdf-rules-about = Some PDFs ask not to be printed or not to have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
-opt-pdf-print-scaling = Print scaling
+# The scaling of a picture on its sheet, in the print window (`print::window`).
 opt-pdf-print-scaling-none = None
 opt-pdf-print-scaling-shrink = Shrink to printable area
 opt-pdf-print-scaling-fit = Fit to printable area
-opt-pdf-print-scaling-about = None prints PDF pages at their true size. Shrink makes smaller only the pages that go past the printer's margins; Fit brings every page to the size of the printable area. Images do not change.
 opt-double = Double click in the viewer:
 opt-double-grid = Goes back to the grid
 opt-double-full = Goes to full screen
@@ -2680,8 +2679,8 @@ dup-untold = { $n ->
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
-menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper and the copies.
-menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. The system's print window chooses the printer, the paper, the copies and the pages.
+menu-print-about = The image open in the viewer, or the images selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. First you choose how they go on the sheet and which ones to print, then the printer, the paper and the copies in the system's print window.
+menu-print-about-pdf = The image or PDF document open in the viewer, or the images and PDF documents selected in the grid, as you see them: with the rotation shown. Each image or page goes on a sheet of its own. First you choose how they go on the sheet and which ones to print, then the printer, the paper and the copies in the system's print window.
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
@@ -3394,8 +3393,8 @@ tip-pdf-text =
 tip-print-title = Printing images and PDFs
 tip-print-text =
     Select images and PDF documents in the grid, or open one in the viewer, and press **Ctrl + P** (or **File > Print…**).
-    - Each image or page goes on a sheet of its own: an image whole and turned as you see it, a PDF at its true size.
-    - The printer, the paper, the copies and the pages are chosen in the system's print window.
+    - A window shows each sheet as it will be printed: choose there the scaling, the position, the margin and which sheets to print.
+    - You choose the printer, the paper and the copies next, in the system's print window.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working.
 pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
@@ -3474,9 +3473,6 @@ print-skipped-empty = { $n ->
     [one] One PDF document has no pages and was left out.
    *[other] { $n } PDF documents have no pages and were left out.
 }
-print-many-confirm = Print { $n } sheets? Each image or page goes on a sheet of its own.
-print-many-confirm-pdf = Print { $n } sheets? Each image or page goes on a sheet of its own.
-print-long-confirm = Print { $n } sheets? With this many pages, getting them ready can be slow and use a lot of memory.
 status-print-counting = Preparing to print…
 status-preparing-print = { $n ->
     [one] Preparing the page…
@@ -3496,3 +3492,40 @@ print-unreadable-pdf = { $n ->
     [one] 1 image or page could not be read and was not printed.
    *[other] { $n } images or pages could not be read and were not printed.
 }
+
+# EyeCanSee's print window (#385, PS4), before the system's.
+print-win-title = Print
+# Sheet { $n } of { $total }, under its preview; the names of the arrows beside it.
+print-win-sheet = Sheet { $n } of { $total }
+print-win-previous = Previous sheet
+print-win-next = Next sheet
+# { $size }: "19 × 12.7 cm"; { $percent }: against the true size.
+print-win-size = Printed size: { $size } ({ $percent }%)
+print-win-images = Image scaling
+print-win-pdfs = PDF scaling
+print-win-fill = Fill, cutting the edges
+print-win-position = Position
+print-win-top-left = Top left
+print-win-top = Top
+print-win-top-right = Top right
+print-win-left = Left
+print-win-centre = Centre
+print-win-right = Right
+print-win-bottom-left = Bottom left
+print-win-bottom = Bottom
+print-win-bottom-right = Bottom right
+print-win-margin-hint = Space left empty on each side, besides the edge the printer cannot reach.
+print-win-which = Sheets to print
+print-win-all = All ({ $total })
+print-win-current = Only the page open in the viewer ({ $n })
+print-win-ranges = These:
+print-win-ranges-hint = Write the sheets like this: 1-3, 5 (from 1 to { $total }).
+print-win-count = { $n ->
+    [one] 1 sheet prints.
+   *[other] { $n } sheets print.
+}
+print-win-long = { $n } sheets: getting them ready can be slow and use a lot of memory.
+# { $paper }: "A4", or a size, "10 × 15 cm".
+print-win-paper =
+    The preview is on { $paper } paper.
+    You choose the printer and the paper next, in the system's window: on other paper the size can change.
