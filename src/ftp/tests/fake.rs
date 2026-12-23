@@ -656,8 +656,11 @@ impl Seen {
     }
 
     /// The file an item is, a link to a file followed; `None`: not a file.
-    /// The bytes of a file: one of `ITEMS` (`content`) or one of `disk`.
+    /// The bytes of a file: one sent (`stored`), one of `ITEMS` (`content`) or one of `disk`.
     fn bytes(&self, path: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
+        if let Some(sent) = self.stored.lock().unwrap().get(path) {
+            return Some(sent.clone().into());
+        }
         if let Some(c) = self.content(path) {
             return Some(c.into());
         }

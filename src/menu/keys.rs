@@ -289,7 +289,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
     (
         "menu-edit",
         &[
-            &["menu-undo", "menu-undo-move", "menu-undo-copy"],
+            &["menu-undo", "menu-undo-move", "menu-undo-copy", "menu-undo-save"],
             &["menu-cut"],
             // In the viewer Copy image (Copy frame on a video), then Copy file (#430).
             &["menu-copy", "menu-copy-image", "menu-copy-frame"],

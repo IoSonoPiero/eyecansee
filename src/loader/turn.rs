@@ -79,7 +79,7 @@ impl Loader {
             // broke (#40).
             let renewed = store.as_ref().ok().filter(|_| k.store.is_none()).cloned();
             let r = match (store, tokio::fs::read(&k.file).await) {
-                (Ok(store), Ok(data)) => crate::kept::send(&store, &k.base, &k.path, data, k.how, k.send).await,
+                (Ok(store), Ok(data)) => crate::kept::again(&store, &k, data).await,
                 (Err(e), _) => Err((e, Some(Box::new(k.clone())))),
                 (_, Err(e)) => Err((("error-detail", e.to_string()), Some(Box::new(k.clone())))),
             };
