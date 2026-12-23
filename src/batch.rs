@@ -18,6 +18,7 @@ use crate::source::{self, Store};
 use crate::transform::Turn;
 
 pub(crate) mod pages;
+pub(crate) mod pdf;
 mod videos;
 
 use videos::video;
@@ -166,6 +167,8 @@ pub struct Job {
     pub tag_turned: String,
     /// "page" in the user's language, in the name of the file of each page of a TIFF (`pages`).
     pub page: String,
+    /// All the pictures in one PDF with this name, `format` being PDF (`pdf`, #22).
+    pub one_pdf: Option<String>,
 }
 
 /// What a CAD drawing becomes: an SVG, or a picture in `Job::format` drawn at this many pixels
@@ -180,7 +183,7 @@ pub enum Drawn {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: "page".into() }
+        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
     }
 }
 
@@ -484,6 +487,10 @@ pub struct Progress {
     /// all done so: the summary counts the originals.
     pub page_files: AtomicUsize,
     pub paged: AtomicUsize,
+    /// The one PDF of the pictures (`Job::one_pdf`), once done with: its name, or why it was not
+    /// made; and how many pictures are in it. It is one of `saved`.
+    pub one_pdf: Mutex<Option<Result<String, source::Error>>>,
+    pub in_pdf: AtomicUsize,
     pub finished: AtomicBool,
     /// Bytes of the originals of the files saved, and of the new files (the summary at the end).
     pub bytes_before: AtomicU64,
@@ -578,6 +585,7 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
     };
     p.to_windows.fetch_or(source::windows_folder(cfg!(windows), &out), Ordering::Relaxed);
     let job = std::sync::Arc::new(job);
+    let mut one_pdf = pdf::One::of(&job, &p);
     for path in paths {
         if p.cancel.load(Ordering::Relaxed) {
             break;
@@ -617,14 +625,27 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
         }
-        match picture(op, &path, name, &job, &p, (&out, &dest, &mut taken)).await {
+        let done = match &mut one_pdf {
+            Some(one) => one.add(op, &path, &name, &job, &p).await,
+            None => picture(op, &path, name, &job, &p, (&out, &dest, &mut taken)).await,
+        };
+        match done {
             Ok(()) => {}
             Err(_) if p.cancel.load(Ordering::Relaxed) => break,
             Err(e) => p.failed.lock().unwrap().push(e),
         }
         p.done.fetch_add(1, Ordering::Relaxed);
     }
+    if let Some(one) = one_pdf {
+        one.write(&p, &out, &dest).await;
+    }
     p.finished.store(true, Ordering::Relaxed);
+}
+
+/// `left` of the picture `name`, saved without what a JPEG has no room for (#217), as the summary
+/// says it (`Progress::left_out_meta`).
+fn meta_too_large(name: &str, left: LeftOut) -> Option<(&'static str, String)> {
+    left.any().then(|| (META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))))
 }
 
 /// The picture `name` made by the job (new name, content, size of the original, what a JPEG
@@ -644,10 +665,7 @@ async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut Has
             taken.insert(source::name(&to).to_string());
             p.sized(Some(before), Some(after));
             p.saved.lock().unwrap().push(to);
-            // Saved, without what a JPEG has no room for (#217): the summary says it.
-            if left.any() {
-                p.left_out_meta.lock().unwrap().push((META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))));
-            }
+            p.left_out_meta.lock().unwrap().extend(meta_too_large(name, left));
             // A drawing with frames in place of some pictures (audit 15/12 M.3): the summary says it.
             if left.pictures {
                 p.frames_only.lock().unwrap().push(name.to_string());

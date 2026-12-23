@@ -2616,6 +2616,9 @@ batch-images = { $n ->
 batch-same-format = Same as the original
 batch-same-format-hint = Each image keeps its own format (a JPEG stays a JPEG, at the quality it had). Formats EyeCanSee cannot write (HEIC, RAW…) are left out.
 batch-ultra-hdr-lost = If some photos are Ultra HDR, they lose their HDR in this format: only JPEG keeps it.
+# As PDF, with more than one image (#22): all of them in one file, and the field of its name.
+batch-one-pdf = All in a single PDF
+batch-one-pdf-name = Name of the PDF
 batch-size = Size
 batch-size-same = Unchanged
 batch-size-percent = Percent of the original
@@ -2654,6 +2657,11 @@ batch-left-out-kind = { $n ->
 summary-saved = { $n ->
     [one] **1 file** saved in **{ $folder }**.
    *[other] **{ $n } files** saved in **{ $folder }**.
+}
+# All the images in a single PDF (#22).
+summary-pdf = { $n ->
+    [one] **1 image** in the PDF **{ $name }**, saved in **{ $folder }**.
+   *[other] **{ $n } images** in the PDF **{ $name }**, saved in **{ $folder }**.
 }
 summary-pages = { $n ->
     [one] **1 page** saved in a file of its own.
@@ -2777,6 +2785,13 @@ batch-page-not-made = { $detail } cannot be converted: the new TIFF was not made
 batch-pages-cut = { $detail }: the file is incomplete or damaged and not all its pages can be read. The new TIFF was not made.
 batch-pages-cut-some = { $detail }: the file is incomplete or damaged. Only the pages that can be read were saved.
 batch-pages-not-joined = { $detail }: its pages cannot be put together in a new TIFF.
+# The same two for a PDF (#22). $detail: the page, or the file.
+batch-page-not-in-pdf = { $detail } cannot be converted: no page of its file is in a PDF, because this one would be missing.
+batch-pages-cut-pdf = { $detail }: the file is incomplete or damaged and not all its pages can be read. None of them is in a PDF.
+# The single PDF of all the images was not made (#22). $detail: its name; in the last, why.
+batch-pdf-too-large = The PDF **{ $detail }** was not made: it would be larger than 1 GB. Choose fewer images, a smaller size or a lower quality.
+batch-pdf-nothing = The PDF **{ $detail }** was not made: none of the images could be put in it.
+batch-pdf-not-made = The PDF was not made. { $detail }
 batch-failed = { $detail }
 batch-failed-other = unexpected error
 batch-failed-unreadable = the file is damaged or cannot be read

@@ -109,7 +109,6 @@ impl Page {
     }
 
     /// Its weight in the document, but for the few bytes that describe it.
-    #[cfg_attr(not(test), allow(dead_code))] // For Convert… (#22), which has a limit for one PDF.
     pub(crate) fn len(&self) -> usize {
         self.streams().map(Vec::len).sum()
     }
@@ -206,7 +205,6 @@ impl Document {
     }
 
     /// Its weight so far.
-    #[cfg_attr(not(test), allow(dead_code))] // For Convert… (#22), as `Page::len`.
     pub(crate) fn len(&self) -> usize {
         self.pdf.len()
     }
@@ -231,7 +229,6 @@ impl Document {
 
 impl Original {
     /// The page of this picture, turned as `o` says.
-    #[cfg_attr(not(test), allow(dead_code))] // For Save as… and Convert… of several pages (#22).
     pub(crate) fn pdf_page(&self, o: &Options) -> Result<Page, String> {
         let turned = o.turn.turned(&self.image);
         self.pdf_page_of(turned.as_ref().unwrap_or(&self.image), o)

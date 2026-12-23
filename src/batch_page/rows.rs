@@ -101,8 +101,23 @@ fn format_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
             if format != Format::Jpeg && f.jpegs {
                 ui.label(crate::theme::alert(t("batch-ultra-hdr-lost")));
             }
+            if f.joins() {
+                one_pdf_rows(ui, f, i18n);
+            }
             format_options(ui, f, format, i18n);
         }
+    }
+}
+
+/// All the pictures in one PDF, a page each, and its name (#22).
+fn one_pdf_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
+    ui.checkbox(&mut f.one_pdf, i18n.t("batch-one-pdf"));
+    if f.one_pdf {
+        ui.horizontal(|ui| {
+            let label = ui.label(i18n.t("batch-one-pdf-name"));
+            ui.add(egui::TextEdit::singleline(&mut f.pdf_name).desired_width(300.0)).labelled_by(label.id);
+            ui.weak(".pdf");
+        });
     }
 }
 
@@ -128,12 +143,12 @@ fn format_options(ui: &mut egui::Ui, f: &mut Form, format: Format, i18n: &I18n) 
 /// "Export drawing": a picture format and its width, SVG, or the other AutoCAD format.
 fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    // "Same as the original" stays chosen for Convert and resize: PNG here (`batch::drawing`).
-    let format = f.format.unwrap_or(Format::Png);
+    // "Same as the original" and PDF stay chosen for Convert and resize: PNG here (`Form::format`).
+    let format = f.format().unwrap_or(Format::Png);
     let others = [(Drawn::Svg, "SVG"), (Drawn::Cad(Target::Dwg), "DWG"), (Drawn::Cad(Target::Dxf), "DXF")];
     let label = others.iter().find(|(d, _)| f.kept == Some(*d)).map_or(format.label(), |(_, l)| l);
     egui::ComboBox::from_id_salt("drawing-format").selected_text(label).show_list(ui, |ui| {
-        for k in Format::ALL {
+        for k in drawn_formats() {
             // The list's own choice is the format with nothing kept: `f.format` stays when SVG,
             // DWG or DXF is chosen, so it is not what tells which entry is on.
             let mut chosen = (f.kept.is_none() && k == format).then_some(k);
@@ -156,6 +171,12 @@ fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     });
     ui.weak(t("drawing-side-hint"));
     format_options(ui, f, format, i18n);
+}
+
+/// The picture formats of "Export drawing": not PDF, whose drawing would be pixels and not lines
+/// (Piero, 23/12; #140).
+fn drawn_formats() -> impl Iterator<Item = Format> {
+    Format::ALL.into_iter().filter(|k| *k != Format::Pdf)
 }
 
 /// The long side of an exported drawing: 16384² pixels in RGBA are 1 GB.
@@ -252,4 +273,16 @@ fn where_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     });
     ui.add_space(4.0);
     ui.weak(t("batch-keep"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A drawing is exported in every format but PDF.
+    #[test]
+    fn no_pdf_of_a_drawing() {
+        let formats: Vec<_> = drawn_formats().collect();
+        assert!(!formats.contains(&Format::Pdf) && formats.len() == Format::ALL.len() - 1);
+    }
 }
