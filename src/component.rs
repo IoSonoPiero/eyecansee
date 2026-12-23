@@ -148,21 +148,23 @@ pub const PDF: Option<Component> = Some(Component {
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built in winvm by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-2, PDFium chromium/8206 as 8206-1 (the fix
-/// of CVE-2026-153142), engine 1.4 with protocol 2: it takes the PDFs as bytes, so it works in its
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-3, PDFium chromium/8206 as 8206-1 (the fix
+/// of CVE-2026-153142), engine 1.5 with protocol 2: it takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 22/12 in winvm from 855bec7a, which its
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built in winvm from 3a3cb086, which its
 /// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-2",
+    version: "8206-3",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-3.tar.gz",
     archive: true,
-    sha256: "98fefa276bb76b121cbcd3aacf8be36767c8917c7c3a1d51e396c2d9bfdaad05",
-    size: 7_340_040,
+    // To be filled in with what tools/build-pdf-engine-windows.ps1 prints: until then the test
+    // `every_archive_has_its_size_and_sha256` fails on Windows and nothing is installed.
+    sha256: "",
+    size: 0,
     shown: "1.1",
 });
 
