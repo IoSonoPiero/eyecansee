@@ -6,6 +6,7 @@
 //! Measured on 2026-10-20 on a phone in PTP mode via gvfs: listing a folder 0.2-0.6 s,
 //! reading ~29 MB/s.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -14,6 +15,8 @@ use eframe::egui::Context;
 use percent_encoding::percent_decode_str;
 
 use crate::loader::Msg;
+
+mod internal;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
@@ -25,7 +28,8 @@ pub struct Device {
     pub serial: Option<String>,
     /// Unmounted external partition (`/dev/sda1`): `path` is empty, a click mounts it.
     pub block: Option<String>,
-    /// Internal Windows drive (`C:\`): goes under "This computer", not among the devices.
+    /// A disk inside this computer (`C:\`, `/mnt/dati`): goes under "This computer", not among the
+    /// devices.
     pub internal: bool,
 }
 
@@ -74,19 +78,19 @@ fn host_path(mount: String) -> String {
     }
 }
 
-fn external_disks() -> Vec<Device> {
-    let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") else { return Vec::new() };
-    // Partition labels: /dev/disk/by-label/<label> -> ../../sda1
-    let labels: std::collections::HashMap<String, String> = std::fs::read_dir("/dev/disk/by-label")
-        .into_iter()
-        .flatten()
-        .flatten()
+/// The labels of the partitions, by device: /dev/disk/by-label/<label> -> ../../sda1.
+fn labels() -> HashMap<String, String> {
+    let links = std::fs::read_dir("/dev/disk/by-label").into_iter().flatten().flatten();
+    links
         .filter_map(|e| {
             let target = std::fs::read_link(e.path()).ok()?;
             let dev = target.file_name()?.to_string_lossy().into_owned();
             Some((dev, unescape_udev(&e.file_name().to_string_lossy())))
         })
-        .collect();
+        .collect()
+}
+
+fn external_disks(mounts: &str, labels: &HashMap<String, String>) -> Vec<Device> {
     let mut seen = std::collections::HashSet::new();
     let mut disks = Vec::new();
     for line in mounts.lines() {
@@ -694,8 +698,12 @@ pub fn gvfs_mount(serial: &str) -> Option<String> {
 
 pub fn scan() -> Vec<Device> {
     let mut devices = Vec::new();
-    if cfg!(target_os = "linux") {
-        devices.extend(external_disks());
+    if cfg!(target_os = "linux")
+        && let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts")
+    {
+        let labels = labels();
+        devices.extend(external_disks(&mounts, &labels));
+        devices.extend(internal::mounted(&mounts, &labels));
     }
     #[cfg(windows)]
     devices.extend(drives());
