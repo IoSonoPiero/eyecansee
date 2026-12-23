@@ -97,6 +97,9 @@ webpki-roots = "1.0.11"
 # encryption is ring's ChaCha20-Poly1305); zxcvbn rates how strong a new one is.
 argon2 = "0.6.0"
 zxcvbn = "3.1.1"
+# Files and folders encrypted with a password (crypt.rs, #19), in the age format, which other
+# programs open too; only its passwords (scrypt) are used. MIT OR Apache-2.0.
+age = { version = "0.11.5", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -152,6 +155,9 @@ meshopt = "0.7.0"
 # Code pages of CAD drawings, for the East Asian characters of SHX big fonts (cad_text.rs).
 encoding_rs = "0.8.44"
 zip = { version = "5.1.1", default-features = false, features = ["deflate"] }
+# The archive of a folder being encrypted (crypt/archive.rs, #19), without compression: written as a
+# stream, files over 4 GB too, which zip 5 cannot do. Beside zip 5, which image-extras builds anyway.
+zip9 = { package = "zip", version = "9.10.0", default-features = false }
 rayon = "1.12.0"
 acadrust = { version = "0.6.8", default-features = false }
 # Without `ifczip` (on by default, it brings zip 9 beside our zip 5): `model_ifc::read` takes

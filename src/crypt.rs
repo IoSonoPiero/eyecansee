@@ -1,0 +1,217 @@
+//! Files and folders encrypted with a password (#19), in the age format (https://age-encryption.org/v1):
+//! what is encrypted here opens with `age` and `rage` too. Without the interface.
+//!
+//! One file becomes `photo.jpg.age`; a folder, or several items, one `Folder.zip.age`: a zip without
+//! compression encrypted as it is written, so that nothing in clear touches the disk and the names
+//! are hidden (`archive`). Everything is written under a hidden name of its own (`part`), which goes
+//! at a failure or at Cancel, and takes its place, never over another item, only when it is whole.
+//! Files go through in small pieces: a large video never sits whole in memory.
+//!
+//! The password never goes in the log nor in an error, and is wiped when dropped (`SecretString`).
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+pub(crate) use aged::SecretString;
+
+mod aged;
+mod archive;
+mod disk;
+mod list;
+mod part;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use part::tidy;
+
+/// The ending of an encrypted file.
+pub(crate) const AGE: &str = ".age";
+/// The ending of an encrypted archive: a folder, or several items.
+pub(crate) const ZIP_AGE: &str = ".zip.age";
+
+/// Bytes read and written at a time.
+const PIECE: usize = 64 * 1024;
+
+/// Why a job stopped. Nothing of what it was writing is left, and the originals are untouched.
+#[derive(Debug)]
+pub(crate) enum Error {
+    /// Cancel.
+    Stopped,
+    /// The password does not open the file (or the first few bytes of the file are damaged: the
+    /// format cannot tell the two apart).
+    WrongPassword,
+    /// Not a file of age.
+    NotAge,
+    /// A file of a later version of age.
+    NewerAge,
+    /// Encrypted for a key, not with a password.
+    NotPassword,
+    /// It asks for more work, or memory, than a password is worth: damaged, or made on purpose.
+    TooMuchWork,
+    /// Damaged or cut short, about so many bytes from its start.
+    Damaged(u64),
+    /// An archive with a name that leads out of its folder: nothing of it is written.
+    UnsafeName(String),
+    /// The disk has `free` bytes, `needed` are needed.
+    NoSpace { needed: u64, free: u64 },
+    /// A FAT disk holds files up to 4 GB.
+    TooLargeForDisk,
+    /// The original changed while it was read.
+    Changed(PathBuf),
+    /// Nothing that can be encrypted among the items: only links, or files that cannot be read.
+    Nothing,
+    /// An original, or the encrypted file, could not be read.
+    Read(PathBuf, std::io::Error),
+    /// The new file could not be written.
+    Write(std::io::Error),
+}
+
+/// Why an item was left out of an archive: it stays where it is, as it is.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub(crate) enum Skip {
+    /// A link: neither it nor what it leads to is touched.
+    Link,
+    /// A device, a pipe, a socket.
+    NotAFile,
+    /// A name the archive could not give back: not text (UTF-8), or a file "a\" of Linux.
+    Name,
+    /// Not readable, or open in another program (Windows), with the system's words.
+    Unreadable(String),
+}
+
+/// What the job is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Phase {
+    #[default]
+    Encrypting,
+    Decrypting,
+}
+
+/// How far a job is, and Cancel.
+#[derive(Default)]
+pub(crate) struct Progress {
+    pub(crate) phase: Mutex<Phase>,
+    /// The file on its way.
+    pub(crate) name: Mutex<String>,
+    pub(crate) done: AtomicU64,
+    pub(crate) total: AtomicU64,
+    pub(crate) cancel: AtomicBool,
+}
+
+impl Progress {
+    fn start(&self, phase: Phase, total: u64) {
+        *self.phase.lock().unwrap() = phase;
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+    }
+
+    fn at(&self, path: &Path) {
+        *self.name.lock().unwrap() = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    }
+
+    fn stopped(&self) -> Result<(), Error> {
+        if self.cancel.load(Ordering::Relaxed) { Err(Error::Stopped) } else { Ok(()) }
+    }
+
+    fn moved(&self, bytes: usize) {
+        self.done.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+}
+
+/// What `encrypt` made.
+#[derive(Debug)]
+pub(crate) struct Encrypted {
+    /// The new file: the name asked for, or the first free one after it.
+    pub(crate) path: PathBuf,
+    /// The items left out, in clear where they were.
+    pub(crate) skipped: Vec<(PathBuf, Skip)>,
+}
+
+/// `items` encrypted into the new file `wanted` (`foto.jpg.age`, `Folder.zip.age`): one file as it
+/// is, a folder or several items as an archive (`is_archive`).
+pub(crate) fn encrypt(items: &[PathBuf], wanted: &Path, password: &SecretString, p: &Progress) -> Result<Encrypted, Error> {
+    encrypt_with(aged::WORK, items, wanted, password, p)
+}
+
+/// `encrypt` with the work of the password said, small in the tests.
+fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretString, p: &Progress) -> Result<Encrypted, Error> {
+    let mut list = list::read(items, p)?;
+    p.start(Phase::Encrypting, list.size());
+    let dir = wanted.parent().unwrap_or(Path::new(""));
+    let needed = aged::sealed_size(if is_archive(items) { list.zip_size() } else { list.size() });
+    disk::room(dir, needed)?;
+    disk::file_fits(dir, needed)?;
+    let (part, file) = part::Part::file(wanted)?;
+    let out = aged::seal(std::io::BufWriter::new(file), password, work)?;
+    let out = if is_archive(items) { archive::write(&mut list, out, p)? } else { list.write_one(out, p)? };
+    let file = out.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map_err(Error::Write)?;
+    if !is_archive(items) {
+        // The date of the original, which decrypting gives back; an archive has its own of each file.
+        list.items[0].date(&file);
+    }
+    file.sync_all().map_err(Error::Write)?;
+    drop(file);
+    let skipped = std::mem::take(&mut list.skipped);
+    p.stopped()?;
+    let path = part.publish(wanted)?;
+    Ok(Encrypted { path, skipped })
+}
+
+/// Whether `items` go in an archive: a folder, or more than one. A file alone is encrypted as it is.
+pub(crate) fn is_archive(items: &[PathBuf]) -> bool {
+    items.len() != 1 || items[0].symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+/// The encrypted `file` decrypted into its folder `dir`: the path of the new file or folder, the
+/// first free name after its own when that is taken. An archive made here is unpacked: the folder it
+/// holds, or, of several items, a folder with the archive's name. A zip encrypted by itself, here or
+/// elsewhere, comes back as the zip it was.
+pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Progress) -> Result<PathBuf, Error> {
+    let size = std::fs::metadata(file).map_err(|e| Error::Read(file.into(), e))?.len();
+    p.start(Phase::Decrypting, size);
+    p.at(file);
+    let mut plain = aged::open(file, password)?;
+    let own = file.file_name().unwrap_or_default().to_string_lossy();
+    if archive::is_ours(&mut plain, file)? {
+        return archive::unpack(plain, file, dir, strip(&own, ZIP_AGE).or(strip(&own, AGE)).unwrap_or(&own), p);
+    }
+    disk::room(dir, size)?;
+    let wanted = dir.join(strip(&own, AGE).map_or_else(|| format!("{own}.decrypted"), str::to_string));
+    let (part, mut new) = part::Part::file(&wanted)?;
+    disk::file_fits(dir, plain.len())?;
+    copy(&mut plain, &mut new, p, |e, at| aged::read_error(e, file, at))?;
+    if let Ok(date) = std::fs::metadata(file).and_then(|m| m.modified()) {
+        let _ = new.set_modified(date);
+    }
+    new.sync_all().map_err(Error::Write)?;
+    drop(new);
+    p.stopped()?;
+    part.publish(&wanted)
+}
+
+/// `name` without `end`, whatever its capitals; `None` when it does not end so, or is only that.
+fn strip<'a>(name: &'a str, end: &str) -> Option<&'a str> {
+    let at = name.len().checked_sub(end.len()).filter(|at| *at > 0 && name.is_char_boundary(*at))?;
+    name[at..].eq_ignore_ascii_case(end).then_some(&name[..at])
+}
+
+/// All of `from` into `to`, a piece at a time, Cancel looked at before each: how many bytes.
+/// `failed`: the error of a read, that many bytes from the start.
+fn copy(from: &mut impl Read, to: &mut impl Write, p: &Progress, failed: impl Fn(std::io::Error, u64) -> Error) -> Result<u64, Error> {
+    let mut buf = vec![0; PIECE];
+    let mut done = 0;
+    loop {
+        p.stopped()?;
+        let n = match from.read(&mut buf) {
+            Ok(0) => return Ok(done),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(failed(e, done)),
+        };
+        to.write_all(&buf[..n]).map_err(Error::Write)?;
+        done += n as u64;
+        p.moved(n);
+    }
+}

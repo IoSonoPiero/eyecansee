@@ -1,0 +1,505 @@
+//! Encrypting and decrypting, in folders of their own. Every password here is made up.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
+
+use super::*;
+
+/// Little work for the password: the tests run fast, the format is the same.
+const CHEAP: u8 = 8;
+
+fn pw(text: &str) -> SecretString {
+    SecretString::from(text.to_string())
+}
+
+fn good() -> SecretString {
+    pw("made-up test password")
+}
+
+/// An empty folder, removed when dropped.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("eyecansee-crypt-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(dir)
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn put(&self, name: &str, data: &[u8]) -> PathBuf {
+        let path = self.at(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Everything below `dir`: name, and content (`None` for a folder, a link as "-> target").
+fn tree(dir: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+    let mut all = BTreeMap::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let path = e.unwrap().path();
+            let name = path.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+            let meta = path.symlink_metadata().unwrap();
+            let content = if meta.is_symlink() {
+                Some(format!("-> {}", std::fs::read_link(&path).unwrap().display()).into_bytes())
+            } else if meta.is_dir() {
+                todo.push(path);
+                None
+            } else if meta.is_file() {
+                Some(std::fs::read(&path).unwrap())
+            } else {
+                Some(b"special".to_vec())
+            };
+            all.insert(name, content);
+        }
+    }
+    all
+}
+
+/// Bytes that no compression or repetition makes alike, the same at every run.
+fn bytes(n: usize) -> Vec<u8> {
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+fn lock(items: &[PathBuf], wanted: &Path) -> Result<Encrypted, Error> {
+    encrypt_with(CHEAP, items, wanted, &good(), &Progress::default())
+}
+
+fn unlock(file: &Path, dir: &Path) -> Result<PathBuf, Error> {
+    decrypt(file, dir, &good(), &Progress::default())
+}
+
+#[test]
+fn a_file_there_and_back() {
+    let d = Dir::new("file");
+    let date = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for size in [0, 1, PIECE - 1, PIECE, PIECE + 1, 3 * PIECE, 200_001] {
+        let data = bytes(size);
+        let src = d.put(&format!("in-{size}/photo.jpg"), &data);
+        std::fs::File::options().write(true).open(&src).unwrap().set_modified(date).unwrap();
+        let p = Progress::default();
+        let made = encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at(&format!("in-{size}/photo.jpg.age")), &good(), &p).unwrap();
+        assert_eq!((*p.phase.lock().unwrap(), p.done.load(Ordering::Relaxed)), (Phase::Encrypting, size as u64));
+        assert_eq!(std::fs::read(&src).unwrap(), data, "the original as it was");
+        let sealed = std::fs::read(&made.path).unwrap();
+        assert!(sealed.len() as u64 <= aged::sealed_size(size as u64), "{size}: {} bytes", sealed.len());
+        assert!(size < 100 || !sealed.windows(32).any(|w| w == &data[..32]), "in clear");
+        let out = d.at(&format!("out-{size}"));
+        std::fs::create_dir(&out).unwrap();
+        let back = unlock(&made.path, &out).unwrap();
+        assert_eq!(back, out.join("photo.jpg"));
+        assert_eq!(std::fs::read(&back).unwrap(), data);
+        assert_eq!(back.metadata().unwrap().modified().unwrap(), date, "the date of the original");
+        assert_eq!((tree(&out).len(), tree(&d.at(&format!("in-{size}"))).len()), (1, 2), "nothing else left");
+    }
+}
+
+/// A folder with what a real one can have.
+fn folder(d: &Dir) -> PathBuf {
+    d.put("in/Trip/one.jpg", &bytes(100_000));
+    d.put("in/Trip/empty.txt", b"");
+    // Windows takes neither "\\" nor ":" in a name.
+    d.put(if cfg!(windows) { "in/Trip/Città 😀/due.png" } else { "in/Trip/Città 😀/due \\ tre: quattro.png" }, &bytes(70_000));
+    d.put("in/Trip/Città 😀/deep/down/x", b"x");
+    std::fs::create_dir(d.at("in/Trip/nothing here")).unwrap();
+    d.at("in/Trip")
+}
+
+#[test]
+fn a_folder_there_and_back() {
+    let d = Dir::new("folder");
+    let src = folder(&d);
+    let date = SystemTime::UNIX_EPOCH + Duration::from_secs(1_111_111_111);
+    let set = |p: &str| std::fs::File::options().write(cfg!(windows)).read(true).open(src.join(p)).unwrap().set_modified(date).unwrap();
+    #[cfg(unix)]
+    let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+    #[cfg(unix)]
+    {
+        mode(&src.join("one.jpg"), 0o640);
+        mode(&src.join("empty.txt"), 0o444);
+    }
+    set("one.jpg");
+    if cfg!(unix) {
+        set("Città 😀");
+    }
+    let before = tree(&d.at("in"));
+    let made = lock(std::slice::from_ref(&src), &d.at("in/Trip.zip.age")).unwrap();
+    assert!(made.skipped.is_empty());
+    let sealed = std::fs::read(&made.path).unwrap();
+    assert!(!sealed.windows(4).any(|w| w == b"Trip" || w == b"PK\x03\x04"), "a name in clear");
+    std::fs::create_dir(d.at("out")).unwrap();
+    assert_eq!(unlock(&made.path, &d.at("out")).unwrap(), d.at("out/Trip"));
+    assert_eq!(tree(&d.at("out")), before);
+    let meta = |p: &str| d.at("out/Trip").join(p).metadata().unwrap();
+    assert_eq!(meta("one.jpg").modified().unwrap(), date);
+    #[cfg(unix)]
+    {
+        let mode = |p: &str| std::os::unix::fs::PermissionsExt::mode(&meta(p).permissions()) & 0o777;
+        assert_eq!(meta("Città 😀").modified().unwrap(), date);
+        assert_eq!((mode("one.jpg"), mode("empty.txt")), (0o640, 0o644));
+    }
+}
+
+/// Several items, two with the same name: a folder with the archive's name.
+#[test]
+fn several_items_in_one_archive() {
+    let d = Dir::new("several");
+    let items = [d.put("a/x.jpg", b"first"), d.put("b/x.jpg", b"second"), d.put("b/sub/y", b"y").parent().unwrap().to_path_buf()];
+    let made = lock(&items, &d.at("My things.zip.age")).unwrap();
+    std::fs::create_dir(d.at("out")).unwrap();
+    assert_eq!(unlock(&made.path, &d.at("out")).unwrap(), d.at("out/My things"));
+    let got = tree(&d.at("out/My things"));
+    assert_eq!(got["x.jpg"].as_deref(), Some(&b"first"[..]));
+    assert_eq!(got["x (2).jpg"].as_deref(), Some(&b"second"[..]));
+    assert_eq!(got["sub/y"].as_deref(), Some(&b"y"[..]));
+    assert_eq!(got.len(), 4);
+}
+
+/// Wrong password, a byte changed anywhere, a file cut short or longer: refused, and nothing in
+/// clear is left, not even the pieces that were good.
+#[test]
+fn a_damaged_file_leaves_nothing() {
+    let d = Dir::new("damaged");
+    let one = lock(&[d.put("in/photo.jpg", &bytes(300_000))], &d.at("in/photo.jpg.age")).unwrap().path;
+    let many = lock(&[folder(&d)], &d.at("in/Trip.zip.age")).unwrap().path;
+    let out = d.at("out");
+    std::fs::create_dir(&out).unwrap();
+    for file in [one, many] {
+        let whole = std::fs::read(&file).unwrap();
+        let bad = d.at("bad.age");
+        let refused = |data: &[u8], what: &str| {
+            std::fs::write(&bad, data).unwrap();
+            let e = unlock(&bad, &out).expect_err(what);
+            assert!(tree(&out).is_empty(), "{what}: left {:?}", tree(&out).keys());
+            e
+        };
+        std::fs::write(&bad, &whole).unwrap();
+        for wrong in ["", "made-up test passwor", "made-up test password "] {
+            assert!(matches!(decrypt(&bad, &out, &pw(wrong), &Progress::default()), Err(Error::WrongPassword)), "{wrong:?}");
+            assert!(tree(&out).is_empty());
+        }
+        let header = whole.windows(5).position(|w| w == b"\n--- ").unwrap() + 49;
+        // The first is in the code of the header itself, the line "--- ".
+        for at in [header - 10, header, header + 20, header + 70_000, whole.len() / 2, whole.len() - 1] {
+            let mut data = whole.clone();
+            data[at] ^= 1;
+            assert!(matches!(refused(&data, "a byte changed"), Error::Damaged(_)), "byte {at}");
+        }
+        // Cut at the end of a piece, inside one, inside the header, and nothing at all.
+        for len in [header + 16 + PIECE + 16, header + 16, whole.len() - 1, whole.len() - 30, header - 10, 30] {
+            assert!(matches!(refused(&whole[..len], "cut short"), Error::Damaged(_)), "{len} bytes");
+        }
+        assert!(matches!(refused(&[], "empty"), Error::NotAge));
+        assert!(matches!(refused(&[&whole[..], b"x"].concat(), "longer"), Error::Damaged(_)));
+        assert!(matches!(refused(&whole[1..], "not age"), Error::NotAge));
+        let later = [&b"age-encryption.org/v2\n"[..], &whole[22..]].concat();
+        assert!(matches!(refused(&later, "a later version"), Error::NewerAge));
+    }
+}
+
+/// About where the damage is: what the person is told.
+#[test]
+fn a_damage_says_where() {
+    let d = Dir::new("where");
+    let file = lock(&[d.put("a.bin", &bytes(300_000))], &d.at("a.bin.age")).unwrap().path;
+    let mut data = std::fs::read(&file).unwrap();
+    data[200_000] ^= 1;
+    std::fs::write(&file, data).unwrap();
+    let e = unlock(&file, &d.0).unwrap_err();
+    assert!(matches!(e, Error::Damaged(at) if (100_000..=200_000).contains(&at)), "{e:?}");
+}
+
+/// A header made on purpose, its last line without an end: refused without reading it all in memory.
+#[test]
+fn a_header_without_end_takes_no_memory() {
+    let d = Dir::new("header");
+    let whole = std::fs::read(lock(&[d.put("a", b"a")], &d.at("a.age")).unwrap().path).unwrap();
+    let end = whole.windows(5).position(|w| w == b"\n--- ").unwrap() + 5;
+    let bad = d.put("bad.age", &[&whole[..end], &vec![b'A'; 32 << 20]].concat());
+    let (r, peak) = crate::test_alloc::peak(|| unlock(&bad, &d.0));
+    assert!(matches!(r, Err(Error::Damaged(_))), "{r:?}");
+    assert!(peak < 1 << 20, "{peak} bytes");
+}
+
+/// Cancel in the middle: the half file goes and the originals stay.
+#[test]
+fn cancel_leaves_nothing() {
+    const MIB64: u64 = 64 << 20;
+    let d = Dir::new("cancel");
+    let src = d.at("in/big.bin");
+    std::fs::create_dir(d.at("in")).unwrap();
+    std::fs::File::create(&src).unwrap().set_len(MIB64).unwrap();
+    let small = lock(&[folder(&d)], &d.at("in/Trip.zip.age")).unwrap().path;
+    let before = tree_names(&d.at("in"));
+    let p = Progress::default();
+    let r = std::thread::scope(|s| {
+        s.spawn(|| {
+            while p.done.load(Ordering::Relaxed) == 0 {
+                std::thread::yield_now();
+            }
+            p.cancel.store(true, Ordering::Relaxed);
+        });
+        encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), &p)
+    });
+    assert!(matches!(r, Err(Error::Stopped)), "{r:?}");
+    assert!(p.done.load(Ordering::Relaxed) < MIB64);
+    assert_eq!(tree_names(&d.at("in")), before);
+    let p = Progress::default();
+    p.cancel.store(true, Ordering::Relaxed);
+    std::fs::create_dir(d.at("out")).unwrap();
+    assert!(matches!(decrypt(&small, &d.at("out"), &good(), &p), Err(Error::Stopped)));
+    assert!(tree(&d.at("out")).is_empty());
+}
+
+fn tree_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+/// A name taken is never written over: the first free one, with its endings kept.
+#[test]
+fn never_over_another_file() {
+    let d = Dir::new("taken");
+    let src = d.put("photo.jpg", b"photo");
+    d.put("photo.jpg.age", b"another");
+    let made = lock(std::slice::from_ref(&src), &d.at("photo.jpg.age")).unwrap();
+    assert_eq!(made.path, d.at("photo (2).jpg.age"));
+    assert_eq!(std::fs::read(d.at("photo.jpg.age")).unwrap(), b"another");
+    assert_eq!(unlock(&made.path, &d.0).unwrap(), d.at("photo (2).jpg"));
+    let dir = d.put("Trip/a", b"a").parent().unwrap().to_path_buf();
+    let made = lock(&[dir], &d.at("Trip.zip.age")).unwrap();
+    assert_eq!(unlock(&made.path, &d.0).unwrap(), d.at("Trip (2)"));
+}
+
+/// An archive as `write` makes it, with the names given.
+fn made_up(path: &Path, names: &[&str], mark: bool) {
+    let out = aged::seal(std::fs::File::create(path).unwrap(), &good(), CHEAP).unwrap();
+    let mut zip = zip9::ZipWriter::new_stream(out);
+    if mark {
+        zip.set_comment("EyeCanSee archive").unwrap();
+    }
+    let o = zip9::write::SimpleFileOptions::default().compression_method(zip9::CompressionMethod::Stored);
+    for name in names {
+        zip.start_file(*name, o).unwrap();
+        zip.write_all(b"out!").unwrap();
+    }
+    zip.finish().unwrap().into_inner().finish().unwrap();
+}
+
+/// An archive whose names lead out of the folder is refused whole: not one file of it is written.
+#[test]
+fn names_that_lead_out_are_refused() {
+    let d = Dir::new("names");
+    std::fs::create_dir_all(d.at("deep/out")).unwrap();
+    let absolute = d.at("absolute").to_string_lossy().into_owned();
+    for bad in ["../evil", "../../evil", "good/../../evil", &absolute, "good//evil", "./evil", "..", "good/.."] {
+        made_up(&d.at("evil.zip.age"), &["good/first.txt", bad], true);
+        let before = tree(&d.0);
+        let r = unlock(&d.at("evil.zip.age"), &d.at("deep/out"));
+        assert!(matches!(&r, Err(Error::UnsafeName(n)) if n == bad), "{bad}: {r:?}");
+        assert_eq!(tree(&d.0), before, "{bad}");
+    }
+}
+
+/// The same names, and those only Windows reads as a way out, on both systems.
+#[test]
+fn where_a_name_goes() {
+    use super::archive::place;
+    for bad in ["", "/", "..", "a/..", "../a", "/a", "a//b", "a/./b", "a\0b"] {
+        assert_eq!((place(bad, false), place(bad, true)), (None, None), "{bad:?}");
+    }
+    for bad in [r"..\a", r"a\..\..\b", r"\a", r"\\server\share\a", "C:a", r"C:\a", "a/C:b", r"a\C:\b"] {
+        assert_eq!(place(bad, true), None, "{bad:?} on Windows");
+        assert!(place(bad, false).is_some(), "{bad:?} is only a name on Linux");
+    }
+    let windows = [("Beach 12:30.jpg", "Beach 12_30.jpg"), ("a\\b", "a_b"), ("NUL.jpg", "_NUL.jpg"), ("end.", "end_"), ("a/what?/b", "a/what_/b"), ("plain.jpg", "plain.jpg")];
+    for (name, there) in windows {
+        assert_eq!(place(name, true), Some(PathBuf::from(there)));
+        assert_eq!(place(name, false), Some(PathBuf::from(name)));
+    }
+}
+
+/// A zip encrypted by itself, not an archive made here, comes back as that zip.
+#[test]
+fn a_zip_comes_back_as_it_was() {
+    let d = Dir::new("zip");
+    made_up(&d.at("made elsewhere.zip.age"), &["../whatever"], false);
+    std::fs::create_dir(d.at("out")).unwrap();
+    let zip = unlock(&d.at("made elsewhere.zip.age"), &d.at("out")).unwrap();
+    assert_eq!(zip, d.at("out/made elsewhere.zip"));
+    let again = lock(std::slice::from_ref(&zip), &d.at("again.zip.age")).unwrap();
+    let back = unlock(&again.path, &d.0).unwrap();
+    assert_eq!(back, d.at("again.zip"));
+    assert_eq!(std::fs::read(back).unwrap(), std::fs::read(zip).unwrap());
+}
+
+/// An original written to after it was opened: the job stops, whether it grew, shrank or not.
+#[test]
+fn an_original_that_changes_meanwhile() {
+    let d = Dir::new("meanwhile");
+    let p = Progress::default();
+    for other in [&b"0123456789+"[..], b"012345678", b"9876543210"] {
+        let src = d.put("a", b"0123456789");
+        let mut one = list::read(std::slice::from_ref(&src), &p).unwrap().items.remove(0);
+        let (file, stamp) = list::open(&src).unwrap();
+        one.stamp = stamp;
+        // The clock of the disks goes by steps of a few milliseconds.
+        std::thread::sleep(Duration::from_millis(20));
+        // Windows does not let a file open so be written.
+        if std::fs::write(&src, other).is_ok() {
+            assert!(matches!(list::send(&file, &one, &mut Vec::new(), &p), Err(Error::Changed(path)) if path == src), "{other:?}");
+        }
+        drop(file);
+    }
+}
+
+/// The test vectors of the format that have a password (https://github.com/C2SP/CCTV, free to use
+/// without attribution): what must open opens with the bytes said, what must not does not.
+#[test]
+fn the_vectors_of_the_format() {
+    let d = Dir::new("vectors");
+    let (mut opened, mut refused) = (0, 0);
+    for e in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/crypt/testkit")).unwrap() {
+        let path = e.unwrap().path();
+        let all = std::fs::read(&path).unwrap();
+        let end = all.windows(2).position(|w| w == b"\n\n").unwrap();
+        let head: Vec<_> = std::str::from_utf8(&all[..end]).unwrap().lines().filter_map(|l| l.split_once(": ")).collect();
+        let field = |k: &str| head.iter().find(|(key, _)| *key == k).map(|(_, v)| *v);
+        let file = d.put("vector.age", &all[end + 2..]);
+        let password = pw(field("passphrase").unwrap());
+        let read = aged::open(&file, &password).and_then(|mut plain| {
+            let mut data = Vec::new();
+            plain.read_to_end(&mut data).map(|_| data).map_err(|e| aged::read_error(e, &file, 0))
+        });
+        match (field("expect").unwrap(), read) {
+            ("success", Ok(data)) => {
+                let sum = ring::digest::digest(&ring::digest::SHA256, &data);
+                let hex: String = sum.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+                assert_eq!(hex, field("payload").unwrap());
+                opened += 1;
+            }
+            // "SCRYPT" is the name of no way to encrypt that there is.
+            ("no match", Err(Error::NotPassword)) if path.ends_with("scrypt_uppercase") => refused += 1,
+            ("no match", Err(Error::WrongPassword)) if !path.ends_with("scrypt_uppercase") => refused += 1,
+            ("header failure", Err(Error::Damaged(_) | Error::TooMuchWork | Error::NotPassword)) => refused += 1,
+            (expected, got) => panic!("{path:?}: {expected}, got {got:?}"),
+        }
+    }
+    assert_eq!((opened, refused), (1, 24));
+}
+
+/// A file made by the `age` program, 1.3.2, on 23/12/2026, with a made-up password. Never make it
+/// again: it stands for the files people have, that every later version must open.
+#[test]
+fn a_file_of_the_age_program_opens() {
+    let d = Dir::new("by-age");
+    let file = d.put("by-age.txt.age", include_bytes!("fixed/by-age.txt.age"));
+    let back = unlock(&file, &d.0).unwrap();
+    assert_eq!(std::fs::read(back).unwrap(), b"made by the age program, not by EyeCanSee\n");
+}
+
+/// Any place of the contents, in any order, and nothing past their end.
+#[test]
+fn read_from_any_place() {
+    let d = Dir::new("seek");
+    for size in [0, 10, 2 * PIECE, 2 * PIECE + 5] {
+        let data = bytes(size);
+        let file = lock(&[d.put("a", &data)], &d.at("a.age")).unwrap().path;
+        let mut plain = aged::open(&file, &good()).unwrap();
+        assert_eq!(plain.len(), size as u64);
+        for at in [0, size, PIECE, 3, size + 1, PIECE - 1, size.saturating_sub(1), PIECE + 1, 10 * PIECE, 0] {
+            plain.seek(SeekFrom::Start(at as u64)).unwrap();
+            let mut got = Vec::new();
+            plain.read_to_end(&mut got).unwrap();
+            assert!(got == data[at.min(size)..], "{size} bytes from {at}");
+        }
+        assert!(plain.seek(SeekFrom::Current(-1_000_000)).is_err());
+        std::fs::remove_file(file).unwrap();
+    }
+}
+
+/// The memory does not grow with the file.
+#[test]
+fn memory_does_not_grow_with_the_file() {
+    let d = Dir::new("memory");
+    let peak = |name: &str, size: u64| {
+        std::fs::create_dir_all(d.at(name)).unwrap();
+        std::fs::File::create(d.at(name).join("x")).unwrap().set_len(size).unwrap();
+        let (file, one) = crate::test_alloc::peak(|| lock(&[d.at(name)], &d.at("x.zip.age")).unwrap().path);
+        let (_, two) = crate::test_alloc::peak(|| unlock(&file, &d.at(name)).unwrap());
+        one.max(two)
+    };
+    let (small, large) = (peak("small", 1 << 20), peak("large", 64 << 20));
+    assert!(large < small + (1 << 20), "{small} bytes for 1 MB, {large} for 64 MB");
+}
+
+/// What a job cut by force left is removed at the next start; nothing else that a note may say.
+#[test]
+fn leftovers_removed_at_the_next_start() {
+    let d = Dir::new("tidy");
+    let (file, dir) = (d.put(".a.jpg.eyecansee-part", b"half"), d.put(".Trip.eyecansee-part-2/in/x", b"x"));
+    let mine = d.put("mine.jpg", b"mine");
+    let away = d.put("away/z", b"z").parent().unwrap().to_path_buf();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&away, d.at(".Trip.eyecansee-part-2/link")).unwrap();
+    let dir = dir.ancestors().nth(2).unwrap().to_path_buf();
+    for (n, path) in [&file, &dir, &mine, &d.at("gone/.b.eyecansee-part")].into_iter().enumerate() {
+        d.put(&format!("notes/{n}"), path.to_str().unwrap().as_bytes());
+    }
+    d.put("notes/9", b".relative.eyecansee-part");
+    part::tidy_in(&d.at("notes"));
+    assert!(!file.exists() && !dir.exists());
+    assert!(mine.exists() && away.join("z").exists());
+    assert_eq!(tree_names(&d.at("notes")), ["3"], "its disk may come back");
+}
+
+#[test]
+fn the_hidden_name_is_not_a_save_to_recover() {
+    let part = crate::trash::part_name(Path::new("d/a.jpg.age"), 0);
+    assert_eq!(part, Path::new("d/.a.jpg.age.eyecansee-part"));
+    let names = [part, crate::trash::part_name(Path::new("a"), 1), crate::trash::part_name(Path::new(&"x".repeat(255)), 0)];
+    for name in names.map(|p| p.file_name().unwrap().to_str().unwrap().to_string()) {
+        assert!(crate::trash::is_part(&name) && !crate::trash::leftover(&name) && name.len() <= 255, "{name}");
+    }
+    for name in ["a.jpg", "a.eyecansee-part", ".a.eyecansee-party", ".a.eyecansee-part-x", ".a.eyecansee-new"] {
+        assert!(!crate::trash::is_part(name), "{name}");
+    }
+}
+
+#[test]
+fn the_password_is_not_in_an_error() {
+    let secret = pw("made-up secret words");
+    let d = Dir::new("secret");
+    let sealed = lock(&[d.put("a", b"a")], &d.at("a.age")).unwrap().path;
+    let e = decrypt(&sealed, &d.0, &secret, &Progress::default()).unwrap_err();
+    assert!(!format!("{e:?} {secret:?}").contains("made-up"));
+}
+
+#[cfg(unix)]
+mod unix;

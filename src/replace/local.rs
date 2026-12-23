@@ -204,12 +204,18 @@ fn links(_: &File, meta: &Metadata) -> u64 {
 
 #[cfg(windows)]
 fn links(file: &File, _: &Metadata) -> u64 {
+    by_handle(file).map_or(1, |info| info.nNumberOfLinks.into())
+}
+
+/// What Windows says of the file open as `file`: how many names it has, its disk and number.
+#[cfg(windows)]
+pub(crate) fn by_handle(file: &File) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
     // SAFETY: a plain struct filled by the call, on a handle that stays open meanwhile.
     unsafe {
         let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        if GetFileInformationByHandle(file.as_raw_handle(), &mut info) != 0 { info.nNumberOfLinks as u64 } else { 1 }
+        if GetFileInformationByHandle(file.as_raw_handle(), &mut info) != 0 { Ok(info) } else { Err(std::io::Error::last_os_error()) }
     }
 }
 

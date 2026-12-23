@@ -379,7 +379,7 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
 /// `from` renamed to `to` in the same folder, never over an item there (a plain rename replaces a
 /// file, and on Linux an empty folder): `AlreadyExists` then.
 #[cfg(target_os = "linux")]
-fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
     let (a, b) = (c(from)?, c(to)?);
@@ -397,7 +397,7 @@ fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken.
 #[cfg(windows)]
-fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
@@ -410,7 +410,7 @@ fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     rename_looked(from, to)
 }
 

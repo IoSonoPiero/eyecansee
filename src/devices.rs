@@ -255,7 +255,7 @@ fn ntfs_in(mounts: &str, path: &str) -> bool {
 
 /// The type of the file system that holds the absolute `path`, as `mounts` (/proc/self/mounts)
 /// says: the one mounted deepest above it.
-fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
+pub(crate) fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
     mount_in(mounts, path).map(|(_, _, kind)| kind)
 }
 

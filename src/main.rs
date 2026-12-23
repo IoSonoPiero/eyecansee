@@ -58,6 +58,9 @@ mod convert;
 mod copy_count;
 mod copy_image;
 mod copy_image_app;
+// Its windows come later (#19): until then only the tests call it, and `crypt::tidy` at the start.
+#[cfg_attr(not(test), expect(dead_code, reason = "no menu leads to it yet"))]
+mod crypt;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
