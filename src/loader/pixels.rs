@@ -70,6 +70,12 @@ impl Loader {
 /// to be tried again. Never a file read whole (Piero, 23/12, #449), a video least of all.
 async fn measure(op: &Store, base: &str, file: &File) -> Option<Option<u64>> {
     let path = &file.path;
+    // Deleted, moved or renamed since the click: asked for, the phone lists its whole folder.
+    if let Store::Mtp(phone) = op
+        && !phone.known(path)
+    {
+        return None;
+    }
     if decode::is_audio(path) || crate::thumb_queue::without_pixels(path) {
         return Some(None);
     }
@@ -129,5 +135,47 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// A phone (mtp-rs's, made of a folder of this computer): files deleted, renamed or moved while
+    /// the others are read are not asked for, each one was the whole folder listed again; nor is it
+    /// for the `.SRT` a video does not have.
+    #[test]
+    fn files_gone_from_a_phone_cost_no_listing() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-pixels-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("DCIM/other")).unwrap();
+        for name in ["a", "b", "c", "d", "e"] {
+            image::RgbImage::new(40, 20).save(root.join(format!("DCIM/{name}.png"))).unwrap();
+        }
+        std::fs::write(root.join("DCIM/f.mp4"), b"made up").unwrap();
+        let serial = format!("eyecansee-test-pixels-gone-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: Duration::from_millis(50), ..Default::default() };
+        let location = register_virtual_device(&config).location_id;
+        let phone = std::sync::Arc::new(crate::mtp::Phone::new(&serial));
+        let op = Store::Mtp(phone.clone());
+        let base = format!("mtp://{serial}/");
+        let listings = || crate::mtp::READ.with(|r| r.borrow().len());
+        let (read, asked) = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            // As the order asks them: all of the folder at the click.
+            let files = op.list("Internal storage/DCIM/").await.unwrap().files;
+            assert_eq!(files.len(), 6);
+            let mut read = vec![measure(&op, &base, &files[0]).await];
+            phone.delete(&files[1].path).await.unwrap();
+            op.rename(&files[2].path, "z.png").await.unwrap();
+            op.move_into(&files[3].path, "Internal storage/DCIM/other/", "d.png").await.unwrap();
+            let before = listings();
+            for file in &files[1..] {
+                read.push(measure(&op, &base, file).await);
+            }
+            (read, listings() - before)
+        });
+        unregister_virtual_device(location);
+        let _ = std::fs::remove_dir_all(&root);
+        let sized = Some(Some(800));
+        assert_eq!(read[..5], [sized, None, None, None, sized]);
+        assert_eq!(asked, 0, "the folder listed again");
     }
 }

@@ -50,6 +50,8 @@ pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
 pub(crate) use busy::{TESTS, copying_for_tests};
+#[cfg(test)]
+pub(crate) use cache::READ;
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
 pub use left::{Tidied, at_exit};
@@ -569,6 +571,12 @@ impl Phone {
             }
         }
         Ok(found)
+    }
+
+    /// Whether `path` was there when its folder was last read, and is not gone since: the phone is
+    /// not asked. Any call about a path not known lists its whole folder (`locate`).
+    pub fn known(&self, path: &str) -> bool {
+        self.handles.lock().unwrap().contains_key(path)
     }
 
     /// Is there an item named `path`? An answer that does not come counts as no.

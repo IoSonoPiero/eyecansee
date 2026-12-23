@@ -15,7 +15,7 @@ thread_local! {
     /// Folders of a phone listed whole (`Phone::kinds`) on this thread.
     pub(super) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Folders of a phone asked for their objects on this thread, in order (`read`).
-    pub(super) static READ: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static READ: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// `dir` about to be asked for its objects (`Phone::kinds`, `list`, `walk`): kept in `READ` by the
