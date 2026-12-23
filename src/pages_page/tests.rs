@@ -184,6 +184,41 @@ fn extract_from_the_grid() {
     h.until(|a| a.target().is_some_and(|p| p.ends_with(&name)), "the new file selected");
 }
 
+/// "Close EyeCanSee" while Extract writes: a file that failed by itself calls the close off, its
+/// error in the window to be read, as after a Save as…; one stopped by it lets EyeCanSee close. The
+/// file under way and its end are made up.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn an_extract_that_fails_calls_the_close_off() {
+    if own_folder("pages_page::tests::an_extract_that_fails_calls_the_close_off") {
+        return;
+    }
+    const CLOSE: egui::ViewportCommand = egui::ViewportCommand::Close;
+    for (failed, id) in [(true, crate::fault::NAME_NOT_HERE), (false, crate::save_stop::STOPPED)] {
+        let mut h = viewed(if failed { "pages-close-failed" } else { "pages-close-stopped" }, 3, 1);
+        open(&mut h, Op::Extract);
+        let (asked, stop) = ("made-up.tif".to_string(), Stop::default());
+        h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: asked.clone(), phone: false, stop: stop.clone() });
+        h.app.page_choice.writing = Some(Writing { asked: asked.clone(), base: h.app.base.clone(), stop: stop.clone() });
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "{id}: the ✕ during Extract did not ask");
+        // The question on top of the window, then the button not highlighted: "Close EyeCanSee".
+        (0..2).for_each(|_| h.frame(Vec::new()));
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert!(stop.raised() && !h.commands.contains(&CLOSE), "{id}: not stopped, or closed before the file ended");
+        h.app.tx.send(Msg::Saved(asked, Err((id, "made up".into())))).unwrap();
+        let closed = (0..3).any(|_| {
+            h.frame(Vec::new());
+            h.commands.contains(&CLOSE)
+        });
+        assert_eq!(closed, !failed, "{id}: closed after a file that failed, or open after one stopped");
+        if failed {
+            assert!(window(&h.app).error.is_some(), "the error not in the window");
+        }
+    }
+}
+
 /// A turn not saved is asked about first; saved or dropped, the window opens.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
