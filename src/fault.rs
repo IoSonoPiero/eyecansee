@@ -539,6 +539,10 @@ impl I18n {
         if id == NAME_NOT_HERE {
             return self.fault(Kind::BadName, Some(detail));
         }
+        // What stopped a deletion on FTP, with its name (NOMSP).
+        if let Some(text) = crate::ftp::stopped::said(self, id, detail, false) {
+            return text;
+        }
         // A PSD saved over itself without ImageMagick (#389): said, not as the library's text.
         if detail == crate::decode::MAGICK_MISSING {
             let plain = self.t("magick-missing");
@@ -666,6 +670,9 @@ impl I18n {
         }
         if id == NAME_NOT_HERE {
             return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
+        }
+        if let Some(text) = crate::ftp::stopped::said(self, id, detail, true) {
+            return text;
         }
         if let Some(text) = with_size(self, id, detail, true) {
             return text;

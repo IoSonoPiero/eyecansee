@@ -337,6 +337,13 @@ transfer-files-kept = { $n ->
     [one] **1 file** copiato in **{ $dir }** ma non spostato: l'originale è rimasto dove era.
    *[other] **{ $n } file** copiati in **{ $dir }** ma non spostati: gli originali sono rimasti dove erano.
 }
+transfer-kept-name = { $space ->
+    [yes] Motivo: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
+        Su questo server si può scambiare con un altro nome, quindi lì EyeCanSee non elimina niente.
+   *[no] Motivo: in **{ $folder }** c'è **«{ $name }»**.
+        Su questo server il nome si può scambiare con un altro, quindi lì EyeCanSee non elimina niente.
+}
+transfer-kept-folder = Motivo: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella, quindi EyeCanSee non la elimina.
 transfer-folders-moved = { $n ->
     [one] **1 cartella** spostata in **{ $dir }**.
    *[other] **{ $n } cartelle** spostate in **{ $dir }**.
@@ -1022,6 +1029,14 @@ delete-unseen-found = { $n ->
        *[trash] Finiranno nel cestino anche quelli
     }: controllala con il file manager se non sei sicuro.
 delete-unseen-failed = Non è stato possibile controllare la cartella: potrebbe contenere file o cartelle che EyeCanSee non mostra.
+delete-name-unsure = { $space ->
+    [yes] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
+        Su questo server si può scambiare con un altro nome, e si rischia di eliminare la cosa sbagliata.
+   *[no] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**.
+        Su questo server il nome si può scambiare con un altro, e si rischia di eliminare la cosa sbagliata.
+}
+delete-folder-or-link = Eliminazione fermata: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella.
+    Se fosse un collegamento, si eliminerebbero i file di quell'altra cartella.
 delete-move-to-trash = Sposta nel cestino
 delete-yes = Elimina
 delete-no = Annulla

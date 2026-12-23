@@ -25,7 +25,7 @@ use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use super::listing::{self, Dots, Item};
-use super::{Conn, Server, abs, after, error, waited};
+use super::{Conn, Server, abs, after, error, stopped, waited};
 use crate::source::{Error, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
@@ -56,13 +56,26 @@ enum Folder {
     /// Not told: no lines "." and "..", and a server not known to list every link as one
     /// (`lists_links`). DELE told it before (it takes a link away, and a server refuses it for a
     /// folder), but that no server ever deletes a folder with what is in it on DELE cannot be
-    /// shown (B2C, Piero 19/12): nothing goes, and the deletion stops with `UNTOLD`.
+    /// shown (B2C, Piero 19/12): nothing goes, and the deletion stops (`Found::untold`).
     Unknown,
 }
 
-/// What a deletion or the end of a move says of a folder not told from a link (`Folder::Unknown`):
-/// that it could not be checked, no string of its own (Piero, 19/12).
-const UNTOLD: &str = "delete-unseen-failed";
+/// A folder as the listing of the folder holding it tells it (`Server::told`).
+#[derive(Default)]
+struct Found {
+    told: Option<Told>,
+    /// Where its name is not read for sure, the one that can be mistaken for it, or it for that
+    /// one (`stopped::odd_name`).
+    odd: Option<String>,
+}
+
+impl Found {
+    /// What a deletion or the end of a move says of the folder `dir`, not told from a link
+    /// (`Folder::Unknown`): the name that keeps it from being told, or that it may be one.
+    fn untold(&self, dir: &str) -> Error {
+        self.odd.as_ref().map_or_else(|| stopped::by_folder(dir), |odd| stopped::by_name(&parent(dir), odd))
+    }
+}
 
 /// Whether the folder whose listing gave `dots`, found in the folder whose `unique` is `above`,
 /// is a link to a folder: its ".." is not that folder, or it is that folder itself. `None`: it
@@ -109,16 +122,18 @@ fn told_in(items: &[Item], dots: &Dots, name: &str, lists: bool) -> Option<Told>
 }
 
 /// What the answer to `LIST -a` of a folder (`list`) tells of its item `name`: a folder or a link,
-/// on its only line, read for sure; nothing otherwise, nor where the answer has no "." (the option
-/// not understood, `listing::all_items`).
-fn told_hidden(list: &str, name: &str) -> Option<Told> {
-    let items = listing::all_items(list)?;
+/// on its only line, read for sure; otherwise only the name that keeps it from being told; nothing
+/// where the answer has no "." (the option not understood, `listing::all_items`).
+fn told_hidden(list: &str, name: &str) -> Found {
+    let items = listing::all_items(list).unwrap_or_default();
     let mut named = items.iter().filter(|f| f.name == name);
-    match (named.next(), named.next()) {
+    let odd = stopped::odd_name(named.clone());
+    let told = match (named.next(), named.next()) {
         (Some(f), None) if f.sure && f.link => Some(Told::Link),
         (Some(f), None) if f.sure && f.dir => Some(Told::Real),
         _ => None,
-    }
+    };
+    Found { told, odd }
 }
 
 /// The folders of a listing (`items`) told by their `unique`: one with the `unique` of a folder of
@@ -164,8 +179,8 @@ impl Server {
     /// folder holding `path` listed first, to tell it (`told_in`).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
         let (items, dots) = self.entries_below(&parent(path)).await?;
-        let told = self.told(&items, &dots, path).await;
-        self.delete_below(path, kept, dots.here.as_deref(), told).await
+        let found = self.told(&items, &dots, path).await;
+        self.delete_below(path, kept, dots.here.as_deref(), found).await
     }
 
     /// What the listing of the folder holding `dir` (`items`, `dots`) tells of it (`told_in`). A
@@ -173,17 +188,17 @@ impl Server {
     /// link as one (vsftpd with its default hides such names from LIST, `.EyeCanSee-trash` too):
     /// what `LIST -a` of that folder tells (`told_hidden`; seen on vsftpd 3.0.3 in podman, 19/12);
     /// nothing where it is refused.
-    async fn told(&self, items: &[Item], dots: &Dots, dir: &str) -> Option<Told> {
+    async fn told(&self, items: &[Item], dots: &Dots, dir: &str) -> Found {
         let (up, name, lists) = (parent(dir), name(dir), self.lists_links());
         let told = told_in(items, dots, name, lists);
         if told.is_some() || !lists || !name.starts_with('.') || items.iter().any(|f| f.name == name) {
-            return told;
+            return Found { told, odd: stopped::odd_name(items.iter().filter(|f| f.name == name)) };
         }
         match self.list_all(&up).await {
             Ok(list) => told_hidden(&list, name),
             Err(e) => {
                 log!("ftp: LIST -a of {up:?} failed: {e:?}");
-                None
+                Found::default()
             }
         }
     }
@@ -199,22 +214,22 @@ impl Server {
         self.lists_links.load(Ordering::Relaxed)
     }
 
-    /// `delete_but` of `path`, found in the folder whose `unique` is `above`; `told`: what its
-    /// listing in that folder told (`told_in`).
-    async fn delete_below(&self, path: &str, kept: &[String], above: Option<&str>, told: Option<Told>) -> Result<bool, Error> {
-        if told == Some(Told::Link) {
+    /// `delete_but` of `path`, found in the folder whose `unique` is `above`; `found`: what the
+    /// listing of that folder told of it (`told`).
+    async fn delete_below(&self, path: &str, kept: &[String], above: Option<&str>, found: Found) -> Result<bool, Error> {
+        if found.told == Some(Told::Link) {
             // Not listed first: the folder it leads to may have gone already (`zsib` beside `sib`).
             return self.remove_link(path).await.map(|()| true);
         }
         let (items, dots) = self.entries_below(path).await?;
-        match folder(told, &dots, above) {
+        match folder(found.told, &dots, above) {
             Folder::Real => {}
             Folder::Link => return self.remove_link(path).await.map(|()| true),
-            Folder::Unknown => return Err(untold(path)),
+            Folder::Unknown => return Err(found.untold(path)),
         }
         // An item whose name is not read for sure: its path may be another item's, a link's.
         if let Some(f) = items.iter().find(|f| !f.sure) {
-            return Err(untold(&format!("{path}{}", f.name)));
+            return Err(stopped::by_name(path, &stopped::odd_name(items.iter()).unwrap_or_else(|| f.name.clone())));
         }
         let seen = dots.here.iter().cloned().collect();
         let by = by_unique(&items, &seen);
@@ -226,7 +241,8 @@ impl Server {
             } else if f.dir && !f.link {
                 // A symlink is removed, never followed.
                 let folder = format!("{child}/");
-                let below = Box::pin(self.delete_below(&folder, kept, dots.here.as_deref(), told_by(f, &by, self.lists_links())));
+                let found = Found { told: told_by(f, &by, self.lists_links()), odd: None };
+                let below = Box::pin(self.delete_below(&folder, kept, dots.here.as_deref(), found));
                 emptied &= below.await?;
             } else {
                 with!(self, &child, |c| c.s.rm(abs(&child)).await)?;
@@ -356,17 +372,17 @@ impl Teller<'_> {
             self.listed.insert(up.clone(), listing);
         }
         let (items, dots) = &self.listed[&up];
-        let (told, above) = (self.server.told(items, dots, dir).await, dots.here.clone());
-        if told == Some(Told::Link) {
+        let (found, above) = (self.server.told(items, dots, dir).await, dots.here.clone());
+        if found.told == Some(Told::Link) {
             return Ok(true);
         }
         let (items, dots) = self.server.entries_below(dir).await?;
-        let f = folder(told, &dots, above.as_deref());
+        let f = folder(found.told, &dots, above.as_deref());
         self.listed.insert(dir.to_string(), (items, dots));
         match f {
             Folder::Real => Ok(false),
             Folder::Link => Ok(true),
-            Folder::Unknown => Err(untold(dir)),
+            Folder::Unknown => Err(found.untold(dir)),
         }
     }
 }
@@ -402,10 +418,4 @@ impl Server {
             })
             .collect())
     }
-}
-
-/// The error of a folder not told from a link (`Folder::Unknown`).
-fn untold(dir: &str) -> Error {
-    log!("ftp: {dir:?} not told from a link to a folder: the server's listings do not say; left alone");
-    (UNTOLD, name(dir).to_string())
 }

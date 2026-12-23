@@ -68,6 +68,9 @@ pub struct Progress {
     /// Files a move copied without moving them: their folder stays whole, with an item below it
     /// left out for its name (`left_below`); said as copied at the end (audit F.8 of 27/11).
     pub kept: AtomicUsize,
+    /// Why, on FTP: the first folder of the move that could not be told from a link
+    /// (`originals::Links::on_ftp`, `ftp::stopped`); said under their count (NOMSP).
+    pub kept_why: OnceLock<Error>,
     /// A big file of a phone on its way to the same phone through this computer, which half
     /// (`through_pc`): the copy box says it.
     pub staging: Mutex<Option<Staging>>,
