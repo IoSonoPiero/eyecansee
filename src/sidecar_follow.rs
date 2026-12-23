@@ -261,7 +261,7 @@ async fn free_on_disk(op: &Store, dest: &str, own: &str, side_names: &[String], 
 /// `ftp::Server::exists`), so there the folder is read for each item, as before.
 async fn surely_absent(op: &Store, path: &str) -> bool {
     match op {
-        Store::Dal(dal) => matches!(dal.exists(path).await, Ok(false)),
+        Store::Dal(dal) => matches!(crate::source::dal_is_folder(dal, path).await, Err((crate::source::NOT_FOUND, _))),
         Store::Sftp(server) => server.absent(path).await,
         Store::Mtp(_) | Store::Ftp(_) => false,
     }

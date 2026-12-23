@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::decode::is_media;
 use crate::settings::RemoteDelete;
-use crate::source::{dal_error, in_gvfs, local_path, name, parent, Error, File, Store, NOT_FOUND};
+use crate::source::{dal_delete, in_gvfs, local_path, name, parent, Error, File, Store, NOT_FOUND};
 
 /// Hidden folder, next to the image, where images deleted on phones and servers go.
 pub const TRASH_DIR: &str = ".EyeCanSee-trash";
@@ -505,11 +505,7 @@ impl Store {
                 let full = local_path(op, path);
                 tokio::task::spawn_blocking(move || ::trash::delete(&full)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
             }
-            // Recursive only for folders: it works by prefix, "a.jpg" would also take "a.jpg.bak".
-            (Store::Dal(op), Deletion::Permanent) if path.ends_with('/') => {
-                op.delete_with(path).recursive(true).await.map_err(dal_error)
-            }
-            (Store::Dal(op), Deletion::Permanent) => op.delete(path).await.map_err(dal_error),
+            (Store::Dal(op), Deletion::Permanent) => dal_delete(op, path).await,
             (_, Deletion::TrashFolder) => self.to_trash_folder(path, name(path)).await,
             (Store::Mtp(phone), _) => phone.delete(path).await,
             (Store::Sftp(server), _) => server.delete(path).await,

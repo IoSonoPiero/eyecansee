@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use opendal::Operator;
 
+mod dal;
 mod listing;
 mod local;
 mod paths;
@@ -18,6 +19,7 @@ mod share_server;
 mod store;
 #[cfg(test)]
 pub(crate) use store::tests as store_tests;
+pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
 pub(crate) use local::{gone, local_path, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
@@ -195,7 +197,7 @@ pub(crate) type ChunksIn = tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>;
 async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
     let _permit = gvfs_permit(op, path).await;
     let r = async {
-        let mut writer = op.writer(path).await.map_err(dal_error)?;
+        let mut writer = dal::writer(op, path).await?;
         crate::save_stop::opened();
         let mut steps = crate::stick::Steps::new(local_path(op, path));
         while let Some(chunk) = chunks.recv().await {
@@ -219,7 +221,7 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
     }
     .await;
     if let Err(e) = &r {
-        let gone = op.delete(path).await;
+        let gone = dal::delete(op, path).await;
         log!("write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
     }
     r

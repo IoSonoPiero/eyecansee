@@ -13,8 +13,9 @@ use crate::thumbcache;
 mod by_phone;
 #[cfg(test)]
 mod dated_phone;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod end_space;
+mod exact;
 #[cfg(test)]
 mod free_taken;
 #[cfg(test)]
@@ -307,7 +308,9 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     announce(clip, to, to_dir, p);
     let present = Names::read(to, to_dir).await?;
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
-    let plan = planned(clip, to, to_dir, &here, choices, &present, &sidecars(clip).await);
+    let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sidecars(clip).await);
+    // Before anything is made; a rename (`std::fs`) keeps any name, asked below if it cannot be made.
+    plan.retain(|e| renames::renamed(clip, same, e) || exact::item(clip, to, e, p));
     p.skipped.store(skips(clip, &here, choices), Ordering::Relaxed);
 
     // Everything to copy, with sizes for the progress bar; a photo's sidecars after it. What is
@@ -320,7 +323,8 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     // if the rename fails (another disk: different file system) the files are copied. On this
     // computer the rename itself replaces a file: one that is there stays until then, and still
     // there if the copy fails (#90). Phones, servers and gvfs rename only onto a free name.
-    let copies = renames(clip, (to, to_dir, same), plan, p, gone).await?;
+    let mut copies = renames(clip, (to, to_dir, same), plan, p, gone).await?;
+    copies.retain(|e| exact::item(clip, to, e, p));
 
     let start = Instant::now();
     let lists = lists_after(clip, (to, to_base), &copies, sure, !stops, p).await?;
@@ -589,9 +593,13 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
         if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) {
             continue;
         }
-        match place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await {
-            Some(rel) => list.push((path, format!("{dest}{rel}"), size)),
-            None => trash_left(&path, src.len(), p),
+        let Some(rel) = place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await else {
+            trash_left(&path, src.len(), p);
+            continue;
+        };
+        let dest = format!("{dest}{rel}");
+        if exact::copied(&clip.op, &path, to, &dest, p) {
+            list.push((path, dest, size));
         }
     }
     Ok(list)
@@ -607,8 +615,10 @@ fn writing_guard(to: &Store, dest: &str) -> Option<crate::batch::Writing> {
 
 /// A new file of this computer takes its name only while it is free, as the disk tells names
 /// (`create_new`): a file there that the folder's names did not show, as one with other capitals
-/// where they do not count, is never written over (#204). Not under gvfs.
+/// where they do not count, is never written over (#204). Not under gvfs. Never one that would then
+/// be written under another (`Store::exact`): the empty file made here would stay.
 pub(crate) fn claim(to: &Store, dest: &str) -> Result<(), Error> {
+    to.exact(dest)?;
     let Some(file) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return Ok(()) };
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
         Ok(_) => Ok(()),
