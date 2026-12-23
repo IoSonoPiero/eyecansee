@@ -38,7 +38,7 @@ A video is turned as a photo is, in the viewer or in the grid, and saved over th
 
 - The original goes where a deletion would send it, usually the trash, so you can get it back (on Windows with the Recycle Bin turned off, the hidden `.EyeCanSee-trash` folder next to it). See [Deleting and the trash](delete.md).
 - A JPEG is turned without losing quality when its width and height are multiples of 16 pixels; otherwise it is saved again at the quality it had. WebP, AVIF and GIF are saved again too, and may lose a little quality. The confirmation says so.
-- A TIFF with several pages keeps them all, and its pages are not compressed again: only the note that says which way up a page is changes.
+- A TIFF is not compressed again: only the note that says which way up the image is changes. One with several pages keeps them all.
 - The metadata (date, camera, place) stays in the file.
 - Phone photos with Ultra HDR keep their HDR, and motion photos keep their video, shown turned like the photo (the video is not encoded again).
 - An image that would need more than half of the computer's memory to be saved again (for example a HEIC, a 16-bit TIFF or a PNG of hundreds of megapixels, or a TIFF with several pages larger than 2 GB, on a computer with 8 GB) is not saved at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee); the choice holds for that file until EyeCanSee is closed. In the grid such an image is left out, and the message at the end names it. EyeCanSee never asks this for a JPEG turned without losing quality: it is not decoded.

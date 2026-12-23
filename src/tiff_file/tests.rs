@@ -816,6 +816,21 @@ pub(crate) fn document(little: bool) -> Vec<u8> {
     file(if little { II } else { MM }, &pages)
 }
 
+/// TIFFs of one plain picture, of every kind (`of_every_kind`; not the LZW, whose data are none) and
+/// already lying on their side, with an author, a made-up colour profile (its colour space alone is
+/// true) and an XMP that says the orientation too.
+pub(crate) fn plain(little: bool) -> Vec<(&'static str, Vec<u8>)> {
+    let kind = if little { II } else { MM };
+    let icc = |space: &[u8; 4]| [&[0; 16][..], space, &[0; 108]].concat();
+    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/></rdf:RDF></x:xmpmeta>"#;
+    let made = |(name, dir): (&'static str, Dir)| {
+        let space = if name == "CMYK" { b"CMYK" } else { b"GRAY" };
+        let dir = dir.with(text(315, "Made Up")).with(shorts(274, &[6])).with((34675, 7, Value::Bytes(icc(space)))).with((700, 1, Value::Bytes(xmp.into())));
+        (name, file(kind, &[dir]))
+    };
+    of_every_kind(kind).into_iter().filter(|k| !k.0.starts_with("LZW")).map(made).collect()
+}
+
 /// A page and its thumbnail beside it.
 pub(crate) fn one_with_thumbnail() -> Vec<u8> {
     file(II, &[picture((4, 3), (1, 8), 1, (0..12).collect()), marked(grey(9), (254, 1))])
