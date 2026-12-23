@@ -149,25 +149,27 @@ pub(crate) fn top(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &str
             ui.set_width(ui.available_width());
             heading(ui, title);
             ui.add_space(8.0);
-            words(ui, text, bold_lead);
+            words(ui, text, bold_lead, false);
             extra(ui);
         });
     });
 }
 
-/// The text of a window, its first paragraph in bold when `bold_lead`.
-pub(crate) fn words(ui: &mut egui::Ui, text: &str, bold_lead: bool) {
+/// The text of a window, its first paragraph in bold when `bold_lead`; `apart`: an empty line
+/// between the paragraphs, as in the messages (Piero, 23/12).
+pub(crate) fn words(ui: &mut egui::Ui, text: &str, bold_lead: bool, apart: bool) {
     let (first, rest) = if bold_lead { lead(text) } else { ("", text) };
+    let gaps = if apart { [crate::save_dialogs::empty_line(ui); 2] } else { [4.0, 6.0] };
     if !first.is_empty() {
         let font = egui::FontId::new(LEAD, egui::FontFamily::Name(crate::BOLD.into()));
         let strong = ui.visuals().strong_text_color();
         ui.add(egui::Label::new(egui::RichText::new(crate::save_dialogs::plain(first)).font(font).color(strong)).wrap());
         if !rest.is_empty() {
-            ui.add_space(4.0);
+            ui.add_space(gaps[0]);
         }
     }
     if !rest.is_empty() {
-        crate::save_dialogs::notice_text(ui, rest);
+        crate::save_dialogs::paragraphs(ui, rest, gaps[1], false);
     }
 }
 

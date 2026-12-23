@@ -13,7 +13,7 @@ use crate::audio_convert::SKIP_AUDIO;
 use crate::batch::{META_TOO_LARGE, SKIP_FORMAT, SKIP_INSIDE, SKIP_NOT_AUTOCAD, SKIP_SAME_SIZE, SKIP_TOO_LARGE, SKIP_VIDEO, SKIP_WOULD_LOSE};
 use crate::fault::NOT_OPENED;
 use crate::i18n::I18n;
-use crate::save_dialogs::{Head, copy_button, md, notice_text};
+use crate::save_dialogs::{Head, copy_button, empty_line, ended_text, headed, md};
 
 /// What the work did, as it ends.
 pub(crate) struct Outcome<'a> {
@@ -52,8 +52,8 @@ pub(crate) struct Outcome<'a> {
     pub(crate) pdf_pages: usize,
     /// Resize with a preset: its own words for a format not written (it has no format to choose).
     pub(crate) preset: bool,
-    /// The destination, as the address bar shows it.
-    pub(crate) folder: &'a str,
+    /// The destination: its name for the window, and as the address bar shows it, for Copy.
+    pub(crate) folder: [&'a str; 2],
     pub(crate) took: Duration,
     /// Size of the originals of the files saved, and of the new files; `None` when one of them
     /// could not be read.
@@ -65,7 +65,7 @@ pub(crate) struct Outcome<'a> {
 pub(crate) struct Summary {
     pub(crate) title: String,
     /// What was saved, the time and the sizes, what was not done: paragraphs of a message
-    /// (`notice_text`).
+    /// (`ended_text`).
     pub(crate) text: String,
     /// Something was left out, or nothing was saved: the triangle. Not for a work the user stopped.
     pub(crate) warning: bool,
@@ -161,18 +161,22 @@ pub(crate) fn item(i18n: &I18n, id: &str, detail: &str, names: bool) -> (String,
     }
 }
 
-/// The window for `o`, titled with the Fluent id `title` (that of the command); `open` the
-/// destination's address.
-pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Summary {
+/// Nothing was saved, and no other line says why.
+fn nothing(o: &Outcome) -> bool {
+    o.one_pdf.is_none() && o.saved == 0 && o.pages == 0 && o.pages_left_out.is_empty() && o.left_out_meta.is_empty() && o.frames_only.is_empty() && o.done >= o.total
+}
+
+/// What the window for `o` says over its groups, the destination said as `folder`.
+fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     let n = |n: usize| n.to_string();
     // What was done, then (`left`) what was not: the time and the sizes go between them (FINOP).
     // The files left out are counted by their groups alone, below: "1 file left out" over
     // "1 error" read as two (PDF3N, CONVE).
-    let mut lines: Vec<String> = o.one_pdf.map(|r| one_pdf(i18n, r, o)).into_iter().collect();
+    let mut lines: Vec<String> = o.one_pdf.map(|r| one_pdf(i18n, r, o, folder)).into_iter().collect();
     let mut left: Vec<String> = Vec::new();
     let pdf = matches!(o.one_pdf, Some(Ok(_)));
     if o.saved > 0 {
-        lines.push(i18n.t_args("summary-saved", &[("n", &n(o.saved)), ("folder", &md(o.folder))]));
+        lines.push(i18n.t_args("summary-saved", &[("n", &n(o.saved)), ("folder", &md(folder))]));
     }
     if o.pages > 0 {
         lines.push(i18n.t_args("summary-pages", &[("n", &n(o.pages))]));
@@ -189,9 +193,8 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     if o.done < o.total {
         left.push(i18n.t_args("summary-not-done", &[("n", &n(o.total - o.done))]));
     }
-    let nothing = lines.is_empty() && left.is_empty();
     if lines.is_empty() {
-        lines.push(if nothing { i18n.t("summary-nothing") } else { left.remove(0) });
+        lines.push(if nothing(o) { headed(&i18n.t("summary-nothing")) } else { left.remove(0) });
     }
     let mut after = vec![i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, o.took.as_secs()))])];
     if let Some((before, now)) = o.sizes.filter(|&(before, _)| (o.saved > 0 || pdf) && before > 0) {
@@ -199,9 +202,13 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
         let percent = (now as f64 * 100.0 / before as f64).round().to_string();
         after.push(i18n.t_args("summary-sizes", &[("before", &size(before)), ("after", &size(now)), ("percent", &percent)]));
     }
-    // The first line alone in its paragraph, drawn in bold.
-    let first = lines.remove(0);
-    let text = [vec![first], lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n");
+    [lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n")
+}
+
+/// The window for `o`, titled with the Fluent id `title` (that of the command); `open` the
+/// destination's address.
+pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Summary {
+    let [text, whole] = o.folder.map(|folder| told(i18n, o, folder));
     // The files saved first, then those left out, then the copies without the preview.
     let mut all: Vec<Group> = groups(i18n, o.left_out_meta, o.preset);
     all.extend(named(i18n, "summary-frames-group", o.frames_only));
@@ -214,22 +221,22 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(named(i18n, "summary-no-data-tracks", o.no_data_tracks));
     all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
-    let copy = crate::notice_list::copied(&text, &lists);
-    let warning = nothing || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
-    Summary { title: i18n.t(title), text, warning, groups: all, open: (o.saved + o.pages > 0 || pdf).then_some(open), copy }
+    let copy = crate::notice_list::copied(&whole, &lists);
+    let warning = nothing(o) || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
+    Summary { title: i18n.t(title), text, warning, groups: all, open: (o.saved + o.pages > 0 || matches!(o.one_pdf, Some(Ok(_)))).then_some(open), copy }
 }
 
 /// The line of the one PDF of the pictures: how many it has, its pages when they are more, and
-/// where it is; or why there is none.
-fn one_pdf(i18n: &I18n, made: &Result<String, crate::source::Error>, o: &Outcome) -> String {
+/// where it is (`folder`); or, in bold, why there is none.
+fn one_pdf(i18n: &I18n, made: &Result<String, crate::source::Error>, o: &Outcome, folder: &str) -> String {
     use crate::batch::pdf::{NOT_MADE, NOTHING, TOO_LARGE};
     match made {
         Ok(name) => {
             let id = if o.pdf_pages > o.in_pdf { "summary-pdf-pages" } else { "summary-pdf" };
-            i18n.t_args(id, &[("n", &o.in_pdf.to_string()), ("pages", &o.pdf_pages.to_string()), ("name", &md(name)), ("folder", &md(o.folder))])
+            i18n.t_args(id, &[("n", &o.in_pdf.to_string()), ("pages", &o.pdf_pages.to_string()), ("name", &md(name)), ("folder", &md(folder))])
         }
-        Err((id @ (TOO_LARGE | NOTHING), name)) => i18n.error_md(id, name),
-        Err((id, detail)) => i18n.t_args(NOT_MADE, &[("detail", &i18n.error_md(id, detail))]),
+        Err((id @ (TOO_LARGE | NOTHING), name)) => headed(&i18n.error_md(id, name)),
+        Err((id, detail)) => headed(&i18n.t_args(NOT_MADE, &[("detail", &i18n.error_md(id, detail))])),
     }
 }
 
@@ -266,7 +273,7 @@ impl App {
         crate::ask_look::modal(ctx, id, |ui| {
             // Hundreds of files left out: the window stays within the screen.
             crate::ask_look::told(ui, sign, &s.title, &s.text, crate::ask_look::LISTS, &mut |ui| {
-                crate::ask_look::words(ui, &s.text, crate::ask_look::message_lead(&s.text));
+                ended_text(ui, &s.text);
                 s.groups.iter().for_each(|g| group_ui(ui, g, None));
             });
             // Close highlighted, then Open the folder when there is one (#311).
@@ -312,17 +319,17 @@ impl App {
 
 /// A group: its heading in bold, as the headings of the other messages (`notice_list`), and the
 /// files; folded when long, its files then in line with those of the other groups. `open`: a
-/// folded group held open or closed, whatever was clicked (`None` in the window: as clicked). As far
-/// from what is above it as a paragraph of the messages (`notice_text`).
+/// folded group held open or closed, whatever was clicked (`None` in the window: as clicked). An empty
+/// line from what is above it, as the parts of the messages (`ended_text`).
 pub(crate) fn group_ui(ui: &mut egui::Ui, g: &Group, open: Option<bool>) {
-    ui.add_space(6.0);
+    ui.add_space(empty_line(ui));
     let items: String = g.items.iter().map(|i| format!("- {i}\n")).collect();
     let heading = egui::RichText::new(&g.heading).family(egui::FontFamily::Name(crate::BOLD.into()));
     if g.items.len() > FOLD {
-        egui::CollapsingHeader::new(heading).default_open(false).open(open).show_unindented(ui, |ui| notice_text(ui, &items));
+        egui::CollapsingHeader::new(heading).default_open(false).open(open).show_unindented(ui, |ui| ended_text(ui, &items));
     } else {
         ui.add(egui::Label::new(heading).wrap());
-        notice_text(ui, &items);
+        ended_text(ui, &items);
     }
 }
 
@@ -331,7 +338,7 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, preset: false, folder: ["converted", "/p/converted"], took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
     /// The one PDF of the pictures (#22): how many are in it, its name and where, before the other
@@ -343,11 +350,11 @@ mod tests {
         let left = [(NOT_OPENED, "a.png\u{1}made up".to_string())];
         let o = Outcome { one_pdf: Some(&made), in_pdf: 12, pdf_pages: 12, ..outcome(&left, 0, 13, 13) };
         let s = summary(&en, "batch-title", &o, "/p/converted".into());
-        assert!(s.text.starts_with("**12 images** in the PDF **Fiori \\(2\\)\\.pdf**, saved in **\\/p\\/converted**.\n\nIt took"), "{}", s.text);
+        assert!(s.text.starts_with("12 images in the PDF **Fiori \\(2\\)\\.pdf**, saved in **converted**.\n\nIt took"), "{}", s.text);
         assert!(s.open.is_some() && s.text.contains("File size:") && s.copy.contains("a.png"), "{}", s.copy);
         // A video beside it.
         let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 1, ..outcome(&[], 1, 2, 2) }, String::new());
-        assert!(s.text.starts_with("**1 immagine** nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **\\/p\\/converted**.\n\n**1 file** salvato in **\\/p\\/converted**.\n\nCi sono voluti") && !s.warning, "{}", s.text);
+        assert!(s.text.starts_with("1 immagine nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **converted**.\n1 file salvato in **converted**.\n\nCi sono voluti") && !s.warning, "{}", s.text);
         // Not made: why, in both languages, never an id nor the library's text.
         #[cfg(unix)]
         let full = ("error-detail", "Unexpected (permanent) at write, context: { path: Fiori.pdf } => No space left on device (os error 28)".to_string());
@@ -363,7 +370,7 @@ mod tests {
                 let r = Err(e.clone());
                 let s = summary(i18n, "batch-title", &Outcome { one_pdf: Some(&r), ..outcome(&[], 0, 3, 3) }, "/p".into());
                 assert!(words.iter().all(|w| s.copy.contains(w)) && !s.copy.contains("batch-pdf") && !s.copy.contains("os error"), "{}", s.copy);
-                assert!(s.open.is_none() && s.warning);
+                assert!(s.open.is_none() && s.warning && s.text.starts_with("**"), "why, in bold: {}", s.text);
                 println!("{}", s.copy.lines().next().unwrap());
             }
         }
@@ -376,8 +383,8 @@ mod tests {
         let made = Ok("Album.pdf".to_string());
         let left = [(NOT_OPENED, "a.png\u{1}made up".to_string()), (SKIP_INSIDE, "b.gif".to_string())];
         let texts = [
-            ("en", "3 images in the PDF Album.pdf (5 pages), saved in /p/converted.\n\n", "1 image in the PDF Album.pdf (3 pages), saved", "1 error:", "left out"),
-            ("it", "3 immagini nel PDF Album.pdf (5 pagine), salvato in /p/converted.\n\n", "1 immagine nel PDF Album.pdf (3 pagine), salvato", "1 errore:", "esclus"),
+            ("en", "3 images in the PDF Album.pdf (5 pages), saved in /p/converted.\n\n", "1 image in the PDF Album.pdf (3 pages), saved", "1 error", "left out"),
+            ("it", "3 immagini nel PDF Album.pdf (5 pagine), salvato in /p/converted.\n\n", "1 immagine nel PDF Album.pdf (3 pagine), salvato", "1 errore", "esclus"),
         ];
         for (lang, three, alone, error, left_out) in texts {
             let i18n = I18n::new(lang);
@@ -391,7 +398,7 @@ mod tests {
             let s = said(&outcome(&left, 3, 5, 5));
             assert_eq!((s.copy.contains(left_out), s.copy.matches(error).count(), s.groups.len(), s.warning), (false, 1, 2, true), "{}", s.copy);
             let s = said(&outcome(&left, 0, 2, 2));
-            assert!(s.text.starts_with(&i18n.t("summary-nothing")) && !s.copy.contains(left_out) && s.groups.len() == 2 && s.open.is_none(), "{}", s.copy);
+            assert!(s.text.starts_with(&headed(&i18n.t("summary-nothing"))) && !s.copy.contains(left_out) && s.groups.len() == 2 && s.open.is_none(), "{}", s.copy);
             // Stopped: one PDF or not, the two files looked at and left out counted once.
             let s = said(&outcome(&left, 0, 2, 5));
             assert!(s.copy.starts_with("3 file") && !s.copy.contains(left_out) && s.groups.len() == 2, "{}", s.copy);
@@ -406,23 +413,23 @@ mod tests {
         let i18n = I18n::new("en");
         let s = summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), "/p/converted".into());
         assert_eq!((s.title.as_str(), s.warning), ("Convert", false));
-        assert_eq!(s.text, "**3 files** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
+        assert_eq!(s.text, "3 files saved in **converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         assert_eq!(s.open.as_deref(), Some("/p/converted"));
         let failed = [("skip-not-picture", "a.txt".to_string())];
         let s = summary(&i18n, "batch-title", &outcome(&failed, 1, 5, 9), String::new());
-        assert_eq!(s.text, "**1 file** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).\n\n**4 files** not done: the work was stopped.");
+        assert_eq!(s.text, "1 file saved in **converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).\n\n4 files not done: the work was stopped.");
         assert!(s.warning);
         let stopped = summary(&i18n, "batch-title", &outcome(&[], 1, 5, 9), String::new());
-        assert!(!stopped.warning && stopped.text.ends_with("\n\n**4 files** not done: the work was stopped."), "{}", stopped.text);
+        assert!(!stopped.warning && stopped.text.ends_with("\n\n4 files not done: the work was stopped."), "{}", stopped.text);
         // Nothing saved: no folder to open, no sizes.
         let s = summary(&i18n, "batch-title-resize", &outcome(&failed, 0, 1, 1), String::new());
-        assert_eq!((s.open, s.text.as_str()), (None, "No file was saved.\n\nIt took 1 min 15 s."));
+        assert_eq!((s.open, s.text.as_str()), (None, "**No file was saved\\.**\n\nIt took 1 min 15 s."));
         let s = summary(&i18n, "batch-title", &outcome(&[], 0, 0, 0), String::new());
-        assert!(s.warning && s.text.starts_with("No file was saved.\n\n"), "{}", s.text);
+        assert!(s.warning && s.text.starts_with("**No file was saved\\.**\n\n"), "{}", s.text);
         // Nothing left out: Copy takes the text as it reads.
         assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         let it = summary(&I18n::new("it"), "batch-title", &outcome(&[], 2, 2, 2), String::new());
-        assert!(it.text.starts_with("**2 file** salvati in **\\/p\\/converted**.\n\nCi sono voluti 1 min 15 s.\nPeso dei file: 4,0\u{a0}MB prima, 1,0\u{a0}MB dopo (25%)."), "{}", it.text);
+        assert!(it.text.starts_with("2 file salvati in **converted**.\n\nCi sono voluti 1 min 15 s.\nPeso dei file: 4,0\u{a0}MB prima, 1,0\u{a0}MB dopo (25%)."), "{}", it.text);
     }
 
     /// The files that do not decode, as Convert… leaves them out, in the order of their names: a
@@ -444,7 +451,7 @@ mod tests {
         for lang in ["en", "it"] {
             let i18n = I18n::new(lang);
             let s = summary(&i18n, "batch-title", &outcome(&failed, 0, 2, 2), String::new());
-            assert_eq!((s.groups.len(), s.groups[0].heading.as_str()), (1, if lang == "en" { "2 errors:" } else { "2 errori:" }));
+            assert_eq!((s.groups.len(), s.groups[0].heading.as_str()), (1, if lang == "en" { "2 errors" } else { "2 errori" }));
             for ((id, detail), (item, copied)) in failed.iter().zip(s.groups[0].items.iter().zip(&s.groups[0].copied)) {
                 assert_eq!(*id, NOT_OPENED);
                 let (name, raw) = detail.split_once('\u{1}').unwrap();
@@ -510,7 +517,7 @@ mod tests {
         let s = summary(&i18n, "batch-title", &outcome(&failed, 2, 18, 18), String::new());
         assert!(s.groups[0].items.len() > FOLD);
         let files: Vec<String> = (1..=15).map(|i| format!("- foto_{i}.heic")).collect();
-        let want = format!("\n\n15 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:\n{}\n\n1 file di un tipo su cui questa voce non lavora:\n- nota.txt", files.join("\n"));
+        let want = format!("\n\n15 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato\n{}\n\n1 file di un tipo su cui questa voce non lavora\n- nota.txt", files.join("\n"));
         assert!(s.copy.starts_with("2 file salvati in /p/converted.\n\nCi sono voluti 1 min 15 s.") && !s.copy.contains("16 file"), "{}", s.copy);
         assert!(s.copy.ends_with(&want), "{}", s.copy);
     }
@@ -529,7 +536,7 @@ mod tests {
         ];
         let g = groups(&i18n, &failed, false);
         let headings: Vec<_> = g.iter().map(|g| g.heading.as_str()).collect();
-        assert_eq!(headings, ["2 files of a kind this entry does not work on:", "1 file already of this size, or smaller and not enlarged:", "1 error:", "1 file in a format EyeCanSee cannot write; choose another format:"]);
+        assert_eq!(headings, ["2 files of a kind this entry does not work on", "1 file already of this size, or smaller and not enlarged", "1 error", "1 file in a format EyeCanSee cannot write; choose another format"]);
         assert_eq!(g[0].items, ["a\\.txt", "c\\_d"]);
         // In each group in the order of the names, as the grid has them; Copy too.
         let mixed = [("skip-not-picture", "img10.txt".to_string()), (SKIP_SAME_SIZE, "z.jpg".to_string()), ("skip-folder", "Img2".to_string()), ("skip-not-picture", "a.txt".to_string()), crate::fault::not_opened("b.png", "cut"), crate::fault::not_opened("A.png", "cut")];
@@ -541,10 +548,10 @@ mod tests {
         // A reason said on several lines stays one item of the list.
         let trash = groups(&i18n, &[("error-trash-failed", "PermissionDenied (permanent) at delete, context: { service: fs, path: f.jpg } => permission denied".to_string())], false);
         assert!(!trash[0].items[0].contains('\n') && trash[0].items[0].contains("unchanged. (Access denied"), "{:?}", trash[0].items);
-        assert_eq!(groups(&i18n, &failed[4..], true)[0].heading, "1 file in a format EyeCanSee cannot write; Resize > Custom… can save it in another one:");
+        assert_eq!(groups(&i18n, &failed[4..], true)[0].heading, "1 file in a format EyeCanSee cannot write; Resize > Custom… can save it in another one");
         let large = [(SKIP_TOO_LARGE, "a.cr3".to_string()), (SKIP_TOO_LARGE, "b.tif".to_string())];
-        assert_eq!(groups(&i18n, &large, false)[0].heading, "2 images too large for the memory of this computer, left out:");
-        assert_eq!(groups(&I18n::new("it"), &large[..1], true)[0].heading, "1 immagine troppo grande per la memoria di questo computer, esclusa:");
+        assert_eq!(groups(&i18n, &large, false)[0].heading, "2 images too large for the memory of this computer, left out");
+        assert_eq!(groups(&I18n::new("it"), &large[..1], true)[0].heading, "1 immagine troppo grande per la memoria di questo computer, esclusa");
         for (id, _) in failed.iter().chain(&[(SKIP_INSIDE, String::new()), (SKIP_VIDEO, String::new()), (SKIP_AUDIO, String::new()), (SKIP_NOT_AUTOCAD, String::new()), (SKIP_WOULD_LOSE, String::new()), (SKIP_TOO_LARGE, String::new())]) {
             for lang in ["en", "it"] {
                 let g = groups(&I18n::new(lang), &[(id, "x".into())], false);
@@ -570,25 +577,25 @@ mod tests {
             assert_eq!(summary(&i18n, "batch-title", &outcome(&failed, 2, 3, 3), String::new()).groups.len(), 1);
         }
         let one = summary(&I18n::new("en"), "batch-title", &Outcome { no_preview: &["v (2).mp4".into()], ..outcome(&[], 1, 1, 1) }, String::new());
-        assert_eq!(one.groups[0].heading, "1 copy saved without the preview made by the camera (its thumbnail will be a frame of the video):");
+        assert_eq!(one.groups[0].heading, "1 copy saved without the preview made by the camera (its thumbnail will be a frame of the video)");
         let two = summary(&I18n::new("it"), "batch-title", &Outcome { no_preview: &["a.mp4".into(), "b.mp4".into()], ..outcome(&[], 2, 2, 2) }, String::new());
-        assert_eq!(two.groups[0].heading, "2 copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video):");
+        assert_eq!(two.groups[0].heading, "2 copie salvate senza l'anteprima fatta dalla fotocamera (le loro miniature saranno fotogrammi dei video)");
         // #442: the videos saved without the subtitles their container cannot hold, after them.
         let s = summary(&I18n::new("en"), "batch-title", &Outcome { no_preview: &["a.mp4".into()], no_subtitles: &["b.avi".into()], ..outcome(&[], 2, 2, 2) }, String::new());
-        assert_eq!(s.groups[1].heading, "1 video saved without the subtitles that the chosen format cannot hold (MKV can hold them):");
+        assert_eq!(s.groups[1].heading, "1 video saved without the subtitles that the chosen format cannot hold (MKV can hold them)");
         assert_eq!(s.groups[1].items, [md("b.avi")]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { no_subtitles: &["a.gif".into(), "b.avi".into()], ..outcome(&[], 2, 2, 2) }, String::new());
-        assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano):");
+        assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere (in MKV passano)");
         // The reviewer, 19/12: subtitles that not even MKV holds (EIA-608), after them, without the brackets.
         let s = summary(&I18n::new("en"), "batch-title", &Outcome { no_subtitles: &["b.avi".into()], no_subtitles_not_mkv: &["c.mkv".into()], ..outcome(&[], 2, 2, 2) }, String::new());
-        assert_eq!((s.groups[1].heading.as_str(), &s.groups[1].items), ("1 video saved without the subtitles that the chosen format cannot hold:", &vec![md("c.mkv")]));
+        assert_eq!((s.groups[1].heading.as_str(), &s.groups[1].items), ("1 video saved without the subtitles that the chosen format cannot hold", &vec![md("c.mkv")]));
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { no_subtitles_not_mkv: &["a.mkv".into(), "b.mp4".into()], ..outcome(&[], 2, 2, 2) }, String::new());
-        assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere:");
+        assert_eq!(it.groups[0].heading, "2 video salvati senza i sottotitoli che il formato scelto non può contenere");
         // An audio track FFmpeg cannot read (CST, 19/12): before the subtitles.
         let s = summary(&I18n::new("en"), "batch-title", &Outcome { no_audio_tracks: &["b.mp4".into()], no_subtitles: &["b.mp4".into()], ..outcome(&[], 1, 1, 1) }, String::new());
-        assert_eq!((s.groups[0].heading.as_str(), &s.groups[0].items), ("1 video saved without the audio tracks that FFmpeg cannot read:", &vec![md("b.mp4")]));
+        assert_eq!((s.groups[0].heading.as_str(), &s.groups[0].items), ("1 video saved without the audio tracks that FFmpeg cannot read", &vec![md("b.mp4")]));
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { no_audio_tracks: &["a.mov".into(), "b.mp4".into()], ..outcome(&[], 2, 2, 2) }, String::new());
-        assert_eq!(it.groups[0].heading, "2 video salvati senza le tracce audio che FFmpeg non sa leggere:");
+        assert_eq!(it.groups[0].heading, "2 video salvati senza le tracce audio che FFmpeg non sa leggere");
     }
 
     /// VTR (19/12): the videos saved without the camera's data tracks, in a group of their own
@@ -602,14 +609,14 @@ mod tests {
         let headings: Vec<&str> = s.groups.iter().map(|g| g.heading.as_str()).collect();
         assert_eq!(
             headings[1..],
-            ["2 videos saved without the camera's data tracks, which the chosen format cannot hold (MP4 and MOV can hold them):", "1 video saved without the camera's data tracks, which could not be written:"]
+            ["2 videos saved without the camera's data tracks, which the chosen format cannot hold (MP4 and MOV can hold them)", "1 video saved without the camera's data tracks, which could not be written"]
         );
         assert_eq!((&s.groups[1].items, &s.groups[2].items), (&vec![md("a.webm"), md("b.mkv")], &vec![md("c.mp4")]));
         let it = summary(&I18n::new("it"), "batch-title", &o, String::new());
         let headings: Vec<&str> = it.groups.iter().map(|g| g.heading.as_str()).collect();
         assert_eq!(
             headings[1..],
-            ["2 video salvati senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano):", "1 video salvato senza le tracce di dati della fotocamera, che non si sono potute scrivere:"]
+            ["2 video salvati senza le tracce di dati della fotocamera, che il formato scelto non può contenere (in MP4 e MOV passano)", "1 video salvato senza le tracce di dati della fotocamera, che non si sono potute scrivere"]
         );
         assert!(it.copy.contains("c.mp4") && it.copy.contains(&it.groups[2].heading), "{}", it.copy);
     }
@@ -622,11 +629,11 @@ mod tests {
         let thin = [(META_TOO_LARGE, "b.png (EXIF)".to_string()), (META_TOO_LARGE, format!("a.tif (EXIF {} XMP)", crate::encoders::AND))];
         let failed = [("skip-not-picture", "c.txt".to_string())];
         let s = summary(&i18n, "batch-title", &Outcome { left_out_meta: &thin, ..outcome(&failed, 2, 3, 3) }, String::new());
-        assert!(s.text.starts_with("**2 files** saved in **\\/p\\/converted**.\n\nIt took") && s.text.ends_with("\n\n**2 files** saved without part of their metadata, because it is too large for a JPEG file."), "{}", s.text);
-        assert_eq!(s.groups[0].heading, "2 files saved without the metadata named in brackets, too large for a JPEG file:");
+        assert!(s.text.starts_with("2 files saved in **converted**.\n\nIt took") && s.text.ends_with("\n\n2 files saved without part of their metadata, because it is too large for a JPEG file."), "{}", s.text);
+        assert_eq!(s.groups[0].heading, "2 files saved without the metadata named in brackets, too large for a JPEG file");
         assert_eq!(s.groups[0].items, ["a\\.tif \\(EXIF and XMP\\)", "b\\.png \\(EXIF\\)"]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { left_out_meta: &thin[..1], ..outcome(&[], 1, 1, 1) }, String::new());
-        assert!(it.text.contains("**1 file** salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG."), "{}", it.text);
+        assert!(it.text.contains("1 file salvato senza una parte dei suoi metadati, perché sono troppo grandi per un file JPEG."), "{}", it.text);
     }
 
     /// Audit 15/12 M.3: drawings saved with frames in place of some pictures, too many to draw,
@@ -638,19 +645,19 @@ mod tests {
         let thin = [(META_TOO_LARGE, "c.png (EXIF)".to_string())];
         let failed = [("skip-not-picture", "d.txt".to_string())];
         let s = summary(&I18n::new("en"), "batch-title", &Outcome { frames_only: &frames, left_out_meta: &thin, ..outcome(&failed, 3, 4, 4) }, String::new());
-        assert!(s.text.contains("**1 file** saved without part of its metadata, because it is too large for a JPEG file.\n**2 drawings** saved with some images shown only as a frame: too many to draw."), "{}", s.text);
-        assert_eq!(s.groups[1].heading, "2 drawings saved with some images shown only as a frame:");
+        assert!(s.text.contains("1 file saved without part of its metadata, because it is too large for a JPEG file.\n2 drawings saved with some images shown only as a frame: too many to draw."), "{}", s.text);
+        assert_eq!(s.groups[1].heading, "2 drawings saved with some images shown only as a frame");
         assert_eq!(s.groups[1].items, ["a\\.dwg", "b\\.dxf"]);
         assert!(s.groups[2].heading.starts_with("1 "), "{}", s.groups[2].heading);
         assert!(s.copy.contains("b.dxf"), "{}", s.copy);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { frames_only: &frames[..1], ..outcome(&[], 1, 1, 1) }, String::new());
-        assert!(it.text.contains("**1 disegno** salvato con alcune immagini solo come cornice: troppe da disegnare."), "{}", it.text);
-        assert_eq!(it.groups[0].heading, "1 disegno salvato con alcune immagini solo come cornice:");
+        assert!(it.text.contains("1 disegno salvato con alcune immagini solo come cornice: troppe da disegnare."), "{}", it.text);
+        assert_eq!(it.groups[0].heading, "1 disegno salvato con alcune immagini solo come cornice");
         let en = summary(&I18n::new("en"), "batch-title", &Outcome { frames_only: &frames[..1], ..outcome(&[], 1, 1, 1) }, String::new());
-        assert!(en.text.contains("**1 drawing** saved with some images shown only as a frame: too many to draw."), "{}", en.text);
+        assert!(en.text.contains("1 drawing saved with some images shown only as a frame: too many to draw."), "{}", en.text);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { frames_only: &frames, ..outcome(&[], 2, 2, 2) }, String::new());
-        assert!(it.text.contains("**2 disegni** salvati con alcune immagini solo come cornice: troppe da disegnare."), "{}", it.text);
-        assert_eq!(it.groups[0].heading, "2 disegni salvati con alcune immagini solo come cornice:");
+        assert!(it.text.contains("2 disegni salvati con alcune immagini solo come cornice: troppe da disegnare."), "{}", it.text);
+        assert_eq!(it.groups[0].heading, "2 disegni salvati con alcune immagini solo come cornice");
     }
 
     /// #439: the originals counted, the files of their pages apart, and the page left out named.
@@ -658,11 +665,11 @@ mod tests {
     fn pages_of_tiffs() {
         let left = [crate::fault::not_opened("scan (page 2).tif", "cut")];
         let s = summary(&I18n::new("en"), "batch-title", &Outcome { pages: 4, pages_left_out: &left, ..outcome(&[], 2, 2, 2) }, String::new());
-        assert!(s.text.starts_with("**2 files**") && s.text.contains("\n\n**4 pages** saved, each in a file of its own.\n\nIt took") && s.text.ends_with("\n\n**1 page** left out."), "{}", s.text);
+        assert!(s.text.starts_with("2 files") && s.text.contains("\n4 pages saved, each in a file of its own.\n\nIt took") && s.text.ends_with("\n\n1 page left out."), "{}", s.text);
         assert_eq!(s.groups.len(), 1);
         assert!(s.copy.contains("scan (page 2).tif"), "{}", s.copy);
         // Stopped halfway through the first: its pages saved are said, and their folder opens.
         let s = summary(&I18n::new("it"), "batch-title", &Outcome { pages: 1, ..outcome(&[], 0, 0, 1) }, String::new());
-        assert!(s.text.starts_with("**1 pagina** salvata in un file suo.") && s.open.is_some(), "{}", s.text);
+        assert!(s.text.starts_with("1 pagina salvata in un file suo.") && s.open.is_some(), "{}", s.text);
     }
 }

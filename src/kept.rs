@@ -326,7 +326,7 @@ impl App {
 
     pub(crate) fn on_kept_saved(&mut self, r: Result<String, source::Error>) {
         match r {
-            Ok(to) => self.tell("kept-saved-title", self.i18n.t_args("kept-saved", &[("path", &crate::save_dialogs::md(&to))])),
+            Ok(to) => self.tell_saved_as("kept-saved-title", "kept-saved", &to),
             Err((id, detail)) => self.error = Some(self.i18n.save_failed(&(id, detail))),
         }
     }
