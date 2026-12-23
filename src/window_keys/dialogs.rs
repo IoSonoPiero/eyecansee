@@ -191,12 +191,12 @@ fn tab_reaches_the_copy_of_the_messages() {
         return;
     }
     let mut h = on_grid("keys-update");
-    h.app.update_note = Some("x".into());
+    h.app.update_note = Some("x".to_string().into());
     tab_goes_through(&mut h, modal("update"), |a| a.update_note.is_some(), 2, true);
     // Close highlighted when it opens, Copy after it.
     h.app.update_note = None;
     h.frame(Vec::new());
-    h.app.update_note = Some("x".into());
+    h.app.update_note = Some("x".to_string().into());
     h.frame(Vec::new());
     h.frame(Vec::new());
     h.key(Key::Tab);
@@ -210,7 +210,7 @@ fn tab_reaches_the_copy_of_the_messages() {
 
     let mut h = on_grid("keys-summary");
     let dir = h.app.dir.clone();
-    h.app.batch_summary = Some(crate::batch_summary::Summary { title: "t".into(), text: "x".into(), groups: Vec::new(), open: Some(dir), copy: "x".into() });
+    h.app.batch_summary = Some(crate::batch_summary::Summary { title: "t".into(), text: "x".into(), warning: false, groups: Vec::new(), open: Some(dir), copy: "x".into() });
     tab_goes_through(&mut h, modal("batch-summary"), |a| a.batch_summary.is_some(), 3, true);
 }
 
@@ -452,4 +452,72 @@ fn enter_on_cancel_cancels() {
     h.frame(Vec::new());
     let w = h.app.editor.as_ref().expect("the editor closed");
     assert!(!w.resizing() && !crate::edit_page::Window::asking(w), "Enter on Cancel did not close Resize");
+}
+
+/// FINOP: the windows that tell how a work ended, with more to say than a small window holds (675
+/// x 300 points, the smallest): the title and the buttons stay on screen, the text scrolls with the
+/// wheel and starts from its top in a window opened again; the keys are those of a short one: Tab
+/// and the arrows go through the buttons and Copy, Enter on Copy takes the whole text and leaves
+/// the window, Enter on Close and Esc close it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_long_end_scrolls_and_keeps_its_buttons() {
+    if own_folder("window_keys::dialogs::a_long_end_scrolls_and_keeps_its_buttons") {
+        return;
+    }
+    let names: String = (1..=30).map(|i| format!("\n- name{i}")).collect();
+    let text = format!("Done\n\n**Not done**{names}");
+    type Open = fn(&mut App, &str);
+    type Up = fn(&App) -> bool;
+    let windows: [(&str, Open, Up); 3] = [
+        ("notice", |a, text| a.notice = Some(crate::save_dialogs::Notice { warning: true, open: Some("/".into()), ..crate::save_dialogs::Notice::new("Title".into(), text.into()) }), |a| a.notice.is_some()),
+        ("batch-summary", |a, text| a.batch_summary = Some(crate::batch_summary::Summary { title: "Title".into(), text: text.into(), warning: true, groups: Vec::new(), open: Some("/".into()), copy: crate::save_dialogs::plain(text) }), |a| a.batch_summary.is_some()),
+        ("jobs-report", |a, text| {
+            let part = crate::jobs_report::Part::of_notice(&crate::save_dialogs::Notice::new("Job".into(), text.into()));
+            a.jobs_report = Some(crate::jobs_report::Report { parts: vec![part.clone(), part], open: Some("/".into()) });
+        }, |a| a.jobs_report.is_some()),
+    ];
+    for (id, open, up) in windows {
+        let mut h = on_grid(&format!("long-{id}"));
+        (h.size, h.keep_painted) = (egui::vec2(675.0, 300.0), true);
+        let title = if id == "jobs-report" { h.app.i18n.t("jobs-report-title") } else { "Title".to_string() };
+        let fixed = [title, h.app.i18n.t("notice-close"), h.app.i18n.t("summary-open-folder")];
+        let shown = |h: &mut Harness| {
+            open(&mut h.app, &text);
+            (0..30).for_each(|_| h.frame(Vec::new()));
+        };
+        let whole = |h: &Harness| {
+            let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique(id))).expect("no window");
+            assert!(h.ctx.content_rect().contains_rect(window), "{id}: out of the screen: {window:?}");
+            fixed.iter().for_each(|t| assert!(h.visible(t), "{id}: {t:?} not seen"));
+        };
+        shown(&mut h);
+        whole(&h);
+        assert!(h.visible("name1") && !h.visible("name30"), "{id}: not from its top, or all of it seen");
+        tab_goes_through(&mut h, modal(id), up, 3, true);
+        // The wheel, over the text.
+        let at = h.painted.iter().find(|(t, _)| t == "name1").unwrap().1.center();
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        for _ in 0..60 {
+            h.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -100.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }]);
+        }
+        (0..30).for_each(|_| h.frame(Vec::new()));
+        whole(&h);
+        assert!(h.visible("name30") && !h.visible("name1"), "{id}: the wheel does not scroll it");
+        for key in [Key::Escape, Key::Enter] {
+            h.key(key);
+            h.frame(Vec::new());
+            assert!(!up(&h.app), "{id}: {key:?} did not close it");
+            h.frame(Vec::new());
+            shown(&mut h);
+            assert!(h.visible("name1"), "{id}: opened again, not from its top");
+        }
+        // Close, Open the folder, Copy: Enter there copies all of it.
+        h.key(Key::Tab);
+        h.key(Key::Tab);
+        h.key(Key::Enter);
+        assert!(h.copied.as_ref().is_some_and(|c| c.contains("- name30") && !c.contains("**")), "{id}: Copy took {:?}", h.copied);
+        h.frame(Vec::new());
+        assert!(up(&h.app), "{id}: Enter on Copy closed the window");
+    }
 }

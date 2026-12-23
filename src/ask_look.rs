@@ -149,20 +149,52 @@ pub(crate) fn top(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &str
             ui.set_width(ui.available_width());
             heading(ui, title);
             ui.add_space(8.0);
-            let (first, rest) = if bold_lead { lead(text) } else { ("", text) };
-            if !first.is_empty() {
-                let font = egui::FontId::new(LEAD, egui::FontFamily::Name(crate::BOLD.into()));
-                let strong = ui.visuals().strong_text_color();
-                ui.add(egui::Label::new(egui::RichText::new(crate::save_dialogs::plain(first)).font(font).color(strong)).wrap());
-                if !rest.is_empty() {
-                    ui.add_space(4.0);
-                }
-            }
-            if !rest.is_empty() {
-                crate::save_dialogs::notice_text(ui, rest);
-            }
+            words(ui, text, bold_lead);
             extra(ui);
         });
+    });
+}
+
+/// The text of a window, its first paragraph in bold when `bold_lead`.
+pub(crate) fn words(ui: &mut egui::Ui, text: &str, bold_lead: bool) {
+    let (first, rest) = if bold_lead { lead(text) } else { ("", text) };
+    if !first.is_empty() {
+        let font = egui::FontId::new(LEAD, egui::FontFamily::Name(crate::BOLD.into()));
+        let strong = ui.visuals().strong_text_color();
+        ui.add(egui::Label::new(egui::RichText::new(crate::save_dialogs::plain(first)).font(font).color(strong)).wrap());
+        if !rest.is_empty() {
+            ui.add_space(4.0);
+        }
+    }
+    if !rest.is_empty() {
+        crate::save_dialogs::notice_text(ui, rest);
+    }
+}
+
+/// The most of the screen's height that the lists of a summary or of a report take.
+pub(crate) const LISTS: f32 = 0.55;
+/// What is above and under the text of a window that tells, its title apart: the margins of
+/// `modal_at`, the row of buttons, a line over it (the link of a phone that stalled), and some of
+/// the screen left around the window.
+const AROUND: f32 = 36.0 + ABOVE_ROW + ROW + 22.0 + 24.0;
+
+/// `top` of a window that tells (a message, the summary of Convert…, the report of the jobs): the
+/// sign, the title, and under it what `body` draws, which scrolls when the window would not fit
+/// the screen, or when it takes more than `most` of its height; the title and the buttons stay
+/// (FINOP: a message with two full lists left its buttons out of a small window). `text`: what it
+/// says; another text, or the same in a window opened again, starts from its top.
+pub(crate) fn told(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &str, most: f32, body: &mut dyn FnMut(&mut egui::Ui)) {
+    top(ui, sign, title, "", false, &mut |ui| {
+        use crate::confirm::FollowArea;
+        let screen = ui.ctx().content_rect().height();
+        let max = (screen * most).min(screen - ui.min_rect().height() - AROUND);
+        let (seen, now) = (ui.scope_id().with(("told", text)), ui.ctx().cumulative_frame_nr());
+        let before = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(seen, now), now));
+        let mut area = egui::ScrollArea::vertical().id_salt(text).max_height(max).auto_shrink([false, true]);
+        if before + 1 < now {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show_follow(ui, |ui| body(ui));
     });
 }
 

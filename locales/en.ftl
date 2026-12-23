@@ -323,6 +323,9 @@ transfer-removed = { $n } of { $total } originals removed
 transfer-summary = { $size } in { $time }, { $speed }/s on average.
 transfer-copied = Copy finished
 transfer-moved = Move finished
+# Titles of a copy or a move that did not do all that was asked: something left out, or originals that stayed.
+transfer-copied-partly = Partly copied
+transfer-moved-partly = Partly moved
 jobs-report-title = Jobs finished
 transfer-copy-cancelled = Copy cancelled
 transfer-move-cancelled = Move cancelled
@@ -334,9 +337,13 @@ transfer-files-moved = { $n ->
     [one] **1 file** moved to **{ $dir }**.
    *[other] **{ $n } files** moved to **{ $dir }**.
 }
-transfer-files-kept = { $n ->
-    [one] **1 file** copied to **{ $dir }** but not moved: the original stayed where it was.
-   *[other] **{ $n } files** copied to **{ $dir }** but not moved: the originals stayed where they were.
+transfer-kept-heading = { $n ->
+    [one] 1 file not moved:
+   *[other] { $n } files not moved:
+}
+transfer-kept-why = { $n ->
+    [one] It was copied, but the original stayed where it was.
+   *[other] They were copied, but the originals stayed where they were.
 }
 transfer-kept-name = { $space ->
     [yes] Reason: **{ $folder }** contains **“{ $name }”**, a name that begins with a space.
@@ -1410,6 +1417,7 @@ model-export-format = Format:
 model-export-where = Each copy goes next to its model, with the same name; a name already taken gets " (2)".
 model-export-ok = Export
 model-export-done-title = Export finished
+model-export-partly-title = Partly exported
 model-export-cancelled = Export cancelled
 model-export-pictures-heading = { $n ->
     [one] 1 model exported without its images:
@@ -2481,14 +2489,17 @@ batch-done-title = { $what ->
     [mixed] Images and videos rotated
    *[other] { $op ->
         [tf-flip-h] { $n ->
+            [0] No image saved
             [one] Image flipped
            *[other] Images flipped
         }
         [tf-flip-v] { $n ->
+            [0] No image saved
             [one] Image flipped
            *[other] Images flipped
         }
        *[other] { $n ->
+            [0] No image saved
             [one] Image rotated
            *[other] Images rotated
         }

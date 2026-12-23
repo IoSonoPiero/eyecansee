@@ -310,7 +310,7 @@ impl App {
             // Everything is as it was: it can be tried again.
             self.files_undo.last = Last::Local(rec);
         }
-        let n = Notice { job: true, ..Notice::new(self.i18n.t("menu-undo-save"), text) };
+        let n = Notice { job: true, warning: true, ..Notice::new(self.i18n.t("menu-undo-save"), text) };
         self.job_ended(JobPart::of_notice(&n), None, Waiting::Notice(n));
     }
 
@@ -416,6 +416,20 @@ mod tests {
         save.saved = true;
         assert_eq!(undo_label(&Last::Local(save)), "menu-undo-save");
         assert_eq!((undo_label(&record(true)), undo_label(&record(false)), undo_label(&Last::Remote)), ("menu-undo-move", "menu-undo-copy", "menu-undo"));
+    }
+
+    /// FINOP: the undo of a save that could not be done says why with the triangle.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_save_not_undone_has_the_triangle() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::a_save_not_undone_has_the_triangle") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("undo-save-sign", &["a.png"]));
+        let Last::Local(rec) = record(false) else { unreachable!() };
+        let ctx = h.ctx.clone();
+        h.app.undone_save(&ctx, rec, &Report { left: vec![(PathBuf::from("a.png"), Why::Changed)], ..Report::default() });
+        assert!(h.app.notice.as_ref().is_some_and(|n| n.warning && n.title == h.app.i18n.t("menu-undo-save")));
     }
 
     /// The whole app: a file cut and pasted into a folder, then Ctrl+Z in the grid puts it back,

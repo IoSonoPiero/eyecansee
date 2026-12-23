@@ -529,9 +529,10 @@ impl App {
             self.relist(dir);
         }
         // The copy box is gone (`transfer` taken): what is left to say, in a message.
-        self.tell_transfer(&p, cut, &to, &r);
+        let told = self.tell_transfer(&p, cut, &to, &r);
         if let Err((id, detail)) = r
             && id != "error-cancelled"
+            && !told
         {
             self.error = Some(self.i18n.error(id, &detail));
         }
@@ -609,7 +610,7 @@ impl App {
             Err(e) => self.i18n.t_args("update-check-failed", &[("detail", &update::error_detail(&self.i18n, e))]),
         };
         if self.update_note.is_some() {
-            self.update_note = Some(note);
+            self.update_note = Some(crate::app_dialogs::UpdateNote { text: note, warning: r.is_err() });
         }
         if let Ok(Some(ready)) = r {
             self.update = Some(ready);
