@@ -2569,6 +2569,11 @@ dup-left-out = { $n ->
     [one] 1 subfolder was not searched: EyeCanSee could not tell whether it is a folder or a link to a folder.
    *[other] { $n } subfolders were not searched: EyeCanSee could not tell whether they are folders or links to folders.
 } Through a link the same file would show twice.
+# On an FTP server that shows a link to a file as the file.
+dup-untold = { $n ->
+    [one] 1 file is not listed as a copy: EyeCanSee could not tell whether it is a copy or a link to another file.
+   *[other] { $n } files are not listed as copies: EyeCanSee could not tell whether they are copies or links to another file.
+} Deleting the file a link leads to would lose the only one.
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
