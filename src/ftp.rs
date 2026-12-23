@@ -21,6 +21,7 @@ use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod data;
 mod listing;
+mod spaces;
 pub(crate) mod stopped;
 mod tls;
 use data::{Data, abort, close_data, open_data, resync};
@@ -436,7 +437,7 @@ impl Server {
             }
         }
         .await)?;
-        let mut items = listing::items(&text, mlsd);
+        let mut items = if mlsd { listing::items(&text, true) } else { self.read_list(dir, &text).await? };
         let dots = if mlsd { listing::dots(&text) } else { Dots::default() };
         if mlsd && listing::may_hide_links(&items, folders) {
             match with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await) {
@@ -773,6 +774,7 @@ pub(crate) mod tests {
     mod pool;
     mod proftpd_live;
     mod slow;
+    mod spaces;
     mod why_told;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
