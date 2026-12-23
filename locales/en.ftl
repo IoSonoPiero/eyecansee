@@ -1689,7 +1689,8 @@ convert-ultra-hdr-lost = This photo is Ultra HDR: it stays HDR only if you save 
 convert-first-only = This image is animated: only the frame shown is saved.
 convert-one-page = This file has { $total } pages: only page { $n } is saved.
 convert-all-pages = All the pages ({ $total })
-convert-page-size = Page { $n } alone: { $size } on disk
+# All the pages ticked: only the one shown is made before Save, so this is its size.
+convert-page-size = Page { $n } of { $total }: { $size } on disk. All the pages are saved.
 convert-page-failed = Page { $detail } cannot be converted, so nothing was saved. Untick All the pages to save only the page shown.
 convert-no-meta = The original has no metadata.
 convert-meta-unsupported = This format cannot keep metadata.
@@ -2692,6 +2693,11 @@ summary-saved = { $n ->
 summary-pdf = { $n ->
     [one] **1 image** in the PDF **{ $name }**, saved in **{ $folder }**.
    *[other] **{ $n } images** in the PDF **{ $name }**, saved in **{ $folder }**.
+}
+# The same with more pages than images: a TIFF of several pages puts them all in.
+summary-pdf-pages = { $n ->
+    [one] **1 image** in the PDF **{ $name }** (**{ $pages } pages**), saved in **{ $folder }**.
+   *[other] **{ $n } images** in the PDF **{ $name }** (**{ $pages } pages**), saved in **{ $folder }**.
 }
 summary-pages = { $n ->
     [one] **1 page** saved in a file of its own.

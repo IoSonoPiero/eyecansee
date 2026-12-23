@@ -100,7 +100,7 @@ fn every_picture_in_the_order_given() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(pages(&pdf), [of(100, 100), of(60, 60), of(80, 80), of(40, 40)]);
     assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Ok("Fiori.pdf".into())));
-    assert_eq!((count(&p.in_pdf), count(&p.done), p.saved.lock().unwrap().clone()), (3, 3, vec!["Fiori.pdf".to_string()]));
+    assert_eq!((count(&p.in_pdf), count(&p.pdf_pages), count(&p.done), p.saved.lock().unwrap().clone()), (3, 4, 3, vec!["Fiori.pdf".to_string()]));
     assert!(p.failed.lock().unwrap().is_empty());
     let before: usize = files.iter().map(|f| f.1.len()).sum();
     assert_eq!(p.sizes(), Some((before as u64, pdf.len() as u64)));
@@ -131,7 +131,7 @@ fn what_does_not_go_in_is_said() {
     let failed: Vec<_> = p.failed.lock().unwrap().iter().map(|(id, d)| (*id, d.split('\u{1}').next().unwrap().to_string())).collect();
     let said = [(crate::fault::NOT_OPENED, "b.png"), (SKIP_INSIDE, "c.gif"), (PAGE_NOT_IN_PDF, "d (pagina 2).tif"), (PAGES_CUT_PDF, "e.tif"), (SKIP_VIDEO, "f.mp4")];
     assert_eq!(failed, said.map(|(id, name)| (id, name.to_string())));
-    assert_eq!((count(&p.in_pdf), count(&p.done), p.pages_left_out.lock().unwrap().len()), (2, 7, 0));
+    assert_eq!((count(&p.in_pdf), count(&p.pdf_pages), count(&p.done), p.pages_left_out.lock().unwrap().len()), (2, 2, 7, 0));
 }
 
 /// Not one picture: no PDF, and it is said.
