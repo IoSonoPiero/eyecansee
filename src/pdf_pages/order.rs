@@ -77,6 +77,11 @@ impl Order {
         true
     }
 
+    /// All the pages as they are in the file: one change, to undo as the others.
+    pub(crate) fn restore(&mut self) {
+        self.change(as_is(self.pages).collect());
+    }
+
     /// Whether the new file would not be as the one there.
     pub(crate) fn changed(&self) -> bool {
         !self.sheets.iter().copied().eq(as_is(self.pages))
@@ -165,6 +170,32 @@ mod tests {
         assert!(o.redo() && o.undo());
         o.turn(&[0], 1);
         assert!(!o.redo());
+    }
+
+    /// Restored after pages turned, moved and taken out it is as at the start, in one step: Undo
+    /// goes back to before it, Redo does it again. With nothing changed it is no step.
+    #[test]
+    fn restored_in_one_step() {
+        let mut o = Order::new(5);
+        o.restore();
+        assert_eq!((o.changed(), o.steps()), (false, (false, false)), "nothing to restore");
+        o.turn(&[1], 1);
+        o.move_to(&[4], 0);
+        assert!(o.remove(&[1, 3]));
+        assert_eq!(o.plan(), "4 1r1 3");
+        o.restore();
+        assert_eq!((o.plan(), o.changed(), o.steps()), ("0-4".to_string(), false, (true, false)));
+        assert!(o.undo());
+        assert_eq!((o.plan(), o.changed(), o.steps()), ("4 1r1 3".to_string(), true, (true, true)));
+        assert!(o.redo());
+        assert_eq!((o.plan(), o.changed(), o.steps()), ("0-4".to_string(), false, (true, false)));
+        // Again: nothing to restore, and what was done stays to be undone.
+        o.restore();
+        assert!(o.undo() && o.plan() == "4 1r1 3");
+        // Those undone are forgotten, as after any change.
+        o.undo();
+        o.restore();
+        assert_eq!((o.plan(), o.steps().1), ("0-4".to_string(), false));
     }
 
     /// Places past the end count for nothing; four quarters are none; the last page stays.

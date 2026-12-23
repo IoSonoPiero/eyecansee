@@ -185,6 +185,9 @@ pub enum Line {
     Crop,
     Undo,
     Redo,
+    /// All as it was at the start (Lucide's rotate-ccw-clock): the pages of a PDF.
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
+    Restore,
     Close,
     Down,
     ZoomIn,
@@ -334,7 +337,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Star => lucide!("star").into(),
         Line::StarFilled => lucide!("star").replacen("fill=\"none\"", "fill=\"currentColor\"", 1).into(),
         Line::Bookmark => lucide!("bookmark").into(),
-        Line::Palette | Line::Puzzle | Line::Eye => few_svg(icon).into(),
+        Line::Palette | Line::Puzzle | Line::Eye | Line::Restore => few_svg(icon).into(),
         Line::Back | Line::Forward | Line::ToFront | Line::ToBack => own(arrow(icon)),
         Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn | Line::FullScreen | Line::LeaveFull | Line::Subtitles | Line::SubtitlesOff | Line::AudioTrack => video_svg(icon),
         Line::HeadFilled => format!(r#"{LINE}<path d="M3 12h11"/><path d="M13 7l8 5-8 5z" fill="currentColor"/></svg>"#).into(),
@@ -352,11 +355,12 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
 }
 
 /// Lucide's icons of one window each: the tabs of the Options window (Appearance, Add-ons), the
-/// windows that ask a password (`password_form`).
+/// windows that ask a password (`password_form`), the pages of a PDF (`pdf_pages`).
 fn few_svg(icon: Line) -> &'static str {
     match icon {
         Line::Palette => lucide!("palette"),
         Line::Puzzle => lucide!("puzzle"),
+        Line::Restore => lucide!("rotate-ccw-clock"),
         _ => lucide!("eye"),
     }
 }
@@ -516,7 +520,7 @@ mod tests {
     #[test]
     fn line_icons_draw() {
         use Line::*;
-        for icon in [Up, Refresh, Info, Grid, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach, Pages] {
+        for icon in [Up, Refresh, Info, Grid, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Restore, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach, Pages] {
             let img = render(&line_svg(icon).replace("currentColor", "#ff0000"), 24);
             let red = img.pixels().iter().filter(|p| p.a() > 128 && p.r() > 200 && p.g() < 60).count();
             assert!(red > 10, "{icon:?}: {red} pixels");

@@ -34,7 +34,7 @@ Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altr
 | F11 | Schermo intero e ritorno; nel visore si vede solo l'immagine, senza menu né barre |
 | Esc (mentre si prepara una stampa, su Linux) | Annulla la stampa; alla stampante non arriva niente (vedi [Stampare](print.md)) |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota la foto di 90° in senso orario, antiorario: nel visore la vedi prima di salvarla, nella griglia le foto selezionate vengono salvate dopo la conferma (vedi [Ruotare e riflettere](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file |
+| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF |
 | **Ctrl + Maiusc + D** | Segnalibri: si apre l'elenco; ↓ ci entra, Invio apre il segnalibro scelto (vedi [Segnalibri](bookmarks.md)) |
 | Tab (nella barra degli indirizzi, con il nome di una cartella in grigio) | Scrive la cartella proposta, con il separatore dopo; subito è proposta la prima cartella al suo interno, così un altro **Tab** scende di un'altra cartella (vedi [Barra degli indirizzi e Apri indirizzo](address.md)) |
 | Esc (nella barra degli indirizzi, con il nome di una cartella in grigio) | Toglie la proposta; ciò che hai scritto resta. Un secondo **Esc** esce dalla barra |
@@ -68,7 +68,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
 | **Ctrl + Maiusc + C** | Non copiare o non tagliare più i file selezionati (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | Esc | Chiude la casella delle lettere, poi il filtro, poi non copia più niente (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
-| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file (vedi [Copiare e spostare](copy-move.md)) |
+| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF (vedi [Copiare e spostare](copy-move.md)) |
 | F2 | Rinomina (vedi [Rinominare e nuove cartelle](rename.md)) |
 | **Ctrl + Maiusc + N** | Nuova cartella |
 | Canc | Elimina (vedi [Eliminare e cestino](delete.md)) |
@@ -90,7 +90,7 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | → | Apre la cartella; se è già aperta, va alla prima sottocartella |
 | ← | Chiude la cartella; se è già chiusa, va a quella superiore |
 | Backspace | Cartella superiore |
-| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, come nella griglia (vedi [Copiare e spostare](copy-move.md)) |
+| **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF, come nella griglia (vedi [Copiare e spostare](copy-move.md)) |
 | Esc | Chiude il filtro, poi non copia più niente, come nella griglia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
 | **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza nessuno di questi, all'ultimo elemento della griglia) |

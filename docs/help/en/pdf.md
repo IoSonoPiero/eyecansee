@@ -62,6 +62,7 @@ A click on a page ticks it, another click unticks it; **Shift** + click ticks al
 - **Rotate**: a quarter turn to the right or to the left.
 - **Remove**: the pages go away at once, and **Undo** brings them back. At least one page must stay.
 - **Undo** and **Redo**: every change, one at a time.
+- **Restore all**: all the pages, not only the ticked ones, go back to how they were when you opened them here, including those removed. **Undo** brings your changes back.
 
 To move pages, drag one: the line shows where it goes. If it is ticked, the other ticked pages go with it. A page that has changed place says under it which one it was in the file.
 

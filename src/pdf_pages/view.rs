@@ -104,11 +104,12 @@ fn head(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Ve
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let tools = [
-            (Line::Undo, "edit-undo", "key-undo", Do::Undo),
-            (Line::Redo, "edit-redo", "key-redo", Do::Redo),
-            (Line::RotateCcw, "tf-rotate-ccw", "key-rotate-ccw", Do::Turn(3)),
-            (Line::RotateCw, "tf-rotate-cw", "key-rotate-cw", Do::Turn(1)),
-            (Line::Delete, "pdfpages-remove", "key-delete", Do::Remove),
+            (Line::Undo, "edit-undo", Some("key-undo"), Do::Undo),
+            (Line::Redo, "edit-redo", Some("key-redo"), Do::Redo),
+            (Line::Restore, "menu-restore-all", None, Do::Restore),
+            (Line::RotateCcw, "tf-rotate-ccw", Some("key-rotate-ccw"), Do::Turn(3)),
+            (Line::RotateCw, "tf-rotate-cw", Some("key-rotate-cw"), Do::Turn(1)),
+            (Line::Delete, "pdfpages-remove", Some("key-delete"), Do::Remove),
         ];
         for (icon, name, key, what) in tools {
             if matches!(what, Do::Turn(3) | Do::Remove) {
@@ -118,7 +119,7 @@ fn head(ui: &mut egui::Ui, page: &Page, i18n: &I18n, offs: &Offs, asked: &mut Ve
             let name = i18n.t(name);
             let r = ui.add_enabled(off.is_none() && !offs.busy, icons::button(ui, icon));
             // Its name for a screen reader too, as egui takes it from the hint.
-            let r = r.on_hover_text(format!("{name} ({})", i18n.t(key)));
+            let r = r.on_hover_text(key.map_or_else(|| name.clone(), |key| format!("{name} ({})", i18n.t(key))));
             let r = if let Some(why) = off { r.on_disabled_hover_text(format!("{name}: {why}")) } else { r };
             if r.clicked() {
                 asked.push(what);

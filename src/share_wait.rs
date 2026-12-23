@@ -552,7 +552,7 @@ mod tests {
         h.frame(Vec::new());
         assert!(!drawn(&h, "a.png") && !drawn(&h, "b.png") && h.app.target().is_none(), "the old grid drawn, not the grid turning");
         // Ctrl+Z does nothing meanwhile (CZPAN); then it answers, here that there is nothing to undo.
-        let nothing = Some(h.app.i18n.t("off-undo-nothing"));
+        let nothing = Some(h.app.i18n.t("edit-off-undo"));
         for focus in [crate::Focus::Grid, crate::Focus::Tree] {
             h.app.focus = focus;
             h.key_with(egui::Key::Z, egui::Modifiers::COMMAND);
