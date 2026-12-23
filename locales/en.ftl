@@ -3419,6 +3419,8 @@ tip-print-text =
     Select images and PDF documents in the grid, or open one in the viewer, and press **Ctrl + P** (or **File > Print…**).
     - A window shows each sheet as it will be printed: choose there the scaling, the position, the margin and which sheets to print.
     - You choose the printer, the paper and the copies next, in the system's print window.
+tip-rows-title = Your files in rows
+tip-rows-text = **View > Details** (**Ctrl + 2**) shows one row per file with name, type, size, resolution and date. Click a column to sort, click again to reverse.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working.
 pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.

@@ -3432,6 +3432,8 @@ tip-print-text =
     Seleziona immagini e documenti PDF nella griglia, o aprine uno nel visore, e premi **Ctrl + P** (o **File > Stampa…**).
     - Una finestra mostra ogni foglio come verrà stampato: lì scegli la scala, la posizione, il margine e quali fogli stampare.
     - Stampante, carta e copie le scegli dopo, nella finestra di stampa del sistema.
+tip-rows-title = I file in righe
+tip-rows-text = **Visualizza > Dettagli** (**Ctrl + 2**) mostra una riga per file con nome, tipo, dimensione, risoluzione e data. Un clic su una colonna ordina, un altro inverte.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare.
 pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.

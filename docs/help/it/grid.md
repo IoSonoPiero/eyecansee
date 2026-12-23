@@ -33,6 +33,15 @@ La tendina accanto alla barra degli indirizzi sceglie l'ordine: **Nome**, **Data
 
 Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando scegli **Data di modifica**, nella stessa direzione dei file; le cartelle senza data (alcuni telefoni e server non la danno) vanno dopo le altre, in ordine di nome. I nomi sono ordinati senza distinguere maiuscole e minuscole e con i numeri secondo il loro valore: `foto2` viene prima di `foto10`, e `foto.jpg` prima di `foto (2).jpg`. A parità di data, dimensione o tipo, i file sono in ordine di nome. Ordinando per data, i file senza data vanno in fondo. EyeCanSee si ricorda la scelta.
 
+## La vista a dettagli
+
+![Vista a dettagli](icon://list) accanto al pulsante dell'ordine, **Visualizza > Dettagli** o **Ctrl + 2** mostrano una riga per ogni cartella e file, con una miniatura piccola e cinque colonne: **Nome**, **Tipo**, **Dimensione**, **Risoluzione** (le dimensioni in pixel di foto e video) e **Data di modifica**. ![Vista a griglia](icon://layout-grid), **Visualizza > Griglia** o **Ctrl + 1** tornano alle miniature. La scelta vale per tutte le cartelle, anche al prossimo avvio.
+
+- Un clic sul titolo di una colonna mette i file in quell'ordine, crescente; un altro clic lo inverte. La freccia accanto al titolo dice quale ordine c'è: è lo stesso della tendina, e vale anche per il visore. Per **Risoluzione** non si può ordinare.
+- La risoluzione compare man mano che i file vengono letti. Resta vuota quando un file non ne ha una, e quando per saperla bisognerebbe leggere il file intero.
+- In una finestra stretta il nome tiene il suo posto e le colonne spariscono una alla volta: prima **Tipo**, poi **Risoluzione**, **Data di modifica** e **Dimensione**.
+- Selezione, trascinamento, menu del clic destro, filtro e tasti sono gli stessi della griglia. Per trascinare dei file, parti dalla miniatura o dal nome; dal resto della riga si disegna il rettangolo che seleziona.
+
 ## Quali file mostrare
 
 **Visualizza > Mostra** (anche nel menu del clic destro su uno spazio vuoto della griglia) sceglie cosa mostra la griglia:
@@ -57,7 +66,7 @@ Col filtro acceso il visore, il carosello e **Ctrl + A** vedono solo i file most
 
 ## Grandezza delle miniature
 
-Il cursore in fondo a destra nella barra strumenti, accanto a ![Dimensione miniature](icon://image), ingrandisce o rimpicciolisce le miniature, in sette misure da 64 a 256 pixel: si ferma su ciascuna, segnata da una tacca sotto, e la misura è scritta accanto. Le celle si allargano su tutta la larghezza della griglia.
+Il cursore in fondo a destra nella barra strumenti, accanto a ![Dimensione miniature](icon://image), ingrandisce o rimpicciolisce le miniature, in sette misure da 64 a 256 pixel: si ferma su ciascuna, segnata da una tacca sotto, e la misura è scritta accanto. Le celle si allargano su tutta la larghezza della griglia. Nella vista a dettagli le miniature hanno una misura sola e il cursore è grigio.
 
 Sotto ogni miniatura ci sono il nome, le dimensioni in pixel e il peso, e la data, con la durata di video e file audio; in **Strumenti > Opzioni… > Miniature > Sotto le miniature** scegli quali vedere, tutte spuntate in modo predefinito (vedi [Opzioni](options.md)). Con le miniature piccole resta solo il nome.
 
