@@ -44,6 +44,12 @@ impl App {
         icons::paint(&painter, Icon::Up, Rect::from_center_size(thumb_rect.center(), vec2(side, side) * 0.45));
         let label_rect = Rect::from_min_size(pos2(rect.min.x + 4.0, thumb_rect.max.y + 7.0), vec2(rect.width() - 8.0, 18.0));
         ui.put(label_rect, Label::new(egui::RichText::new("..").color(visuals.text_color())).selectable(false));
+        self.up_clicks(&response);
+        response.double_clicked()
+    }
+
+    /// Click and right-click menu of "..".
+    pub(crate) fn up_clicks(&mut self, response: &egui::Response) {
         if response.clicked() || response.secondary_clicked() {
             self.up_selected = true;
             self.cursor = false;
@@ -55,7 +61,6 @@ impl App {
                 self.act = Some(a);
             }
         });
-        response.double_clicked()
     }
 
     /// Draws a cell; returns `true` if it was double-clicked.
@@ -94,11 +99,7 @@ impl App {
         let active = self.focus == Focus::Grid;
         let fill = selection_fill(ui, active);
         let visuals = ui.visuals();
-        // Marked items, if any, are the selection; otherwise the cursor's item.
-        let selected = match self.marked.is_empty() {
-            true => self.cursor && i == self.selected,
-            false => self.marked.contains(&path),
-        };
+        let selected = self.is_selected(i, &path);
         // A selected folder fills its cell; a selected image colours its tile instead.
         if selected && i < ndirs {
             painter.rect_filled(rect.shrink(2.0), 6.0, fill);
@@ -138,11 +139,17 @@ impl App {
         response.double_clicked()
     }
 
-    /// The tile of an image (`file`: index among the images) with its thumbnail, a sign while it
-    /// is made or if it failed.
+    /// Whether item `i` (`path`) is shown selected: the marked items, if any, are the selection;
+    /// otherwise the cursor's item.
+    pub(crate) fn is_selected(&self, i: usize, path: &str) -> bool {
+        match self.marked.is_empty() {
+            true => self.cursor && i == self.selected,
+            false => self.marked.contains(path),
+        }
+    }
+
+    /// The tile of an image (`file`: index among the images) with its thumbnail.
     pub(crate) fn image_tile(&self, painter: &egui::Painter, visuals: &egui::Visuals, thumb_rect: Rect, file: usize, selected: bool, active: bool) {
-        let side = self.thumb_size;
-        let dim = visuals.weak_text_color();
         let accent = crate::theme::accent(visuals);
         // Every image in its own tile, so you can see where one photo ends and the next begins
         // (not folders: they stay recognisable at a glance). Selected: thick border, tinted tile.
@@ -154,6 +161,14 @@ impl App {
             _ => (tile, egui::Stroke::new(1.0, tile_stroke)),
         };
         painter.rect(thumb_rect.expand(4.0), 6.0, tile, stroke, egui::StrokeKind::Inside);
+        self.thumb_picture(painter, visuals, thumb_rect, file);
+    }
+
+    /// The thumbnail of an image (`file`: index among the images) in the square `thumb_rect`, a
+    /// sign while it is made or if it failed.
+    pub(crate) fn thumb_picture(&self, painter: &egui::Painter, visuals: &egui::Visuals, thumb_rect: Rect, file: usize) {
+        let side = thumb_rect.width();
+        let dim = visuals.weak_text_color();
         match self.thumbs.get(&file) {
             Some(Ok(tex)) => {
                 let size = tex.resolution_vec2();
