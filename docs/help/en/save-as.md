@@ -20,7 +20,7 @@ To convert or resize many images at once, use [Converting and resizing images](c
 
 The page takes the whole window. On the left is the original, on the right the converted image, each with its format, its size in pixels and its size on disk; for the converted one also as a percentage of the original. The converted image's size in pixels is that of the file that will be written: swapped after a quarter turn in the viewer, reduced for an icon. A new image from the editor has no file yet, so its size on disk and the percentage are not shown.
 
-The image on the right is the real file: every time you change an option, EyeCanSee makes the file again and shows it. While it works, the size says "Working out the size…" and **Save** waits, so the size you see is always the size of the file you will get.
+The image on the right is the real file: every time you change an option, EyeCanSee makes the file again and shows it. While it works, the size says "Working out the size…" and **Save** waits, so the size you see is always the size of the file you will get. For a PDF you see the image that goes on the page, without the margins around it.
 
 An image flipped or rotated in the viewer is shown that way on both sides, so that the two match; under the original its size on disk stays, with what the viewer did, for example "rotated 90° clockwise in the viewer". After a quarter turn the size written on the left is that of the turned image too, the same as on the right: "4000 × 3000 pixels · rotated 90° clockwise in the viewer".
 
@@ -28,14 +28,14 @@ Tick **100%** to see the real pixels. Then drag either image to move both, so yo
 
 ## Saving
 
-1. Choose the **Format**. The page opens with the format of the last image saved from it while EyeCanSee is open; the first time, with JPEG. A new image from the editor always opens with PNG. An image too large for that format (WebP holds at most 16383 pixels on a side, JPEG 65500, GIF and TGA 65535) opens with JPEG or PNG, as the first time. The options of the format start as described below.
+1. Choose the **Format**. The page opens with the format of the last image saved from it while EyeCanSee is open; the first time, with JPEG. PDF is not remembered: after a PDF, the page opens with the format you used before it. A new image from the editor always opens with PNG. An image too large for that format (WebP holds at most 16383 pixels on a side, JPEG 65500, GIF and TGA 65535) opens with JPEG or PNG, as the first time. The options of the format start as described below.
 2. Change its options if you want (see below).
 3. Check the folder in **Folder**: at first it is the original's. To save somewhere else click **Browse…** and choose another folder, also on another device: a phone, a disk or a saved server, as in [Converting and resizing images](convert.md). **Enter** or **Use this folder** chooses it, **Esc** or **Cancel** keeps the folder you had.
 4. Check the name in **File name**, then click **Save**.
 
 If the name is already taken in that folder, " (2)" is added, and the page tells you before you save. If the name is taken while the page is open (by another program, or by another computer on a server or a shared folder), the new file gets " (2)" all the same, and the file already there is left as it is. Once saved, the page closes.
 
-If you opened the page from the viewer, the viewer then shows the new file, already turned or flipped as you left it. The original stays as it is on disk: it is no longer marked as modified, and closing asks nothing. If you saved into another folder, the viewer stays on the original, shown again as it is on disk, and a message says where the new file is. If you close the page without saving, or saving fails, the viewer stays as it was, turns included. The same holds when you open it from the editor started in the viewer: once the file is saved the editor closes, and the viewer does as above.
+If you opened the page from the viewer, the viewer then shows the new file, already turned or flipped as you left it. To show a PDF it needs the [PDF engine](components.md), and offers to download it if it is not there yet; saving the PDF does not need it. The original stays as it is on disk: it is no longer marked as modified, and closing asks nothing. If you saved into another folder, the viewer stays on the original, shown again as it is on disk, and a message says where the new file is. If you close the page without saving, or saving fails, the viewer stays as it was, turns included. The same holds when you open it from the editor started in the viewer: once the file is saved the editor closes, and the viewer does as above.
 
 **Cancel**, next to **Save**, closes the page without saving, as **Esc** or the window's ✕ do: from the editor you are back in the editor, otherwise where you opened it. While the file is being written it is greyed out.
 
@@ -53,9 +53,11 @@ If you close EyeCanSee (the window's ✕) while the file is being written, it as
 | TIFF | Compression (None, LZW, Deflate fast, normal or maximum, PackBits), Horizontal predictor |
 | GIF | Colour reduction quality (at most 256 colours) |
 | TGA | Compressed (RLE) |
+| PDF | Page (A4, A3, Letter, As large as the image); Lossy (Quality, Colour detail) or Lossless |
 | BMP, QOI, ICO, PNM, OpenEXR, Radiance HDR, Farbfeld | none |
 
 - For a JPEG original, its own quality and colour detail are proposed, read from the file; otherwise quality 90 and colour detail Quarter (4:2:0).
+- A **PDF** has the image on a page turned like the image, centred within margins of 1 cm and never enlarged; the page **As large as the image** has no margins. See [Supported formats](formats.md) for how large the image is on the page.
 - Under the options a line says when the new file keeps exactly the same pixels ("Lossless").
 - Arithmetic coding and Lossless JPEG make smaller or exact files, but many programs cannot open them.
 - HEIC is written by FFmpeg, with its HEVC encoder (x265, or kvazaar, which writes only 8 bits): EyeCanSee has none of its own, because of the HEVC patents. When no FFmpeg on this computer can write it, the list shows **HEIC (needs FFmpeg)**, greyed: choosing it opens **FFmpeg needed**, where **Download FFmpeg** downloads it once (see [Add-ons](components.md)); once it is there, HEIC is chosen. With **Always the system's, whatever its version** in **Tools > Options… > Video**, and a system FFmpeg that cannot write HEVC, it cannot be chosen; pointing at it says why. **10 bits per colour** is greyed when that FFmpeg writes only 8.
@@ -64,7 +66,7 @@ If you close EyeCanSee (the window's ✕) while the file is being written, it as
 
 For a TIFF with several pages the page shows the one you were looking at in the viewer, or the first when you open it from the grid. The new file can have all of them or only that one:
 
-- With **TIFF** as the format there is a box, **All the pages**, with their number, ticked at first: the new file has every page, each saved with the options and the metadata you chose. The turn made in the viewer is only of the page shown. The size on the right is that of the page shown alone.
+- With **TIFF** or **PDF** as the format there is a box, **All the pages**, with their number, ticked at first: the new file has every page, each saved with the options and the metadata you chose; in a PDF each one is on a page of its own, turned like it. The turn made in the viewer is only of the page shown. The size on the right is that of the page shown alone.
 - Without the tick, or with another format, only the page shown is saved, at its full quality, and the page says which.
 - If a page cannot be read, or needs more memory than an image may take, no file is saved, and the page says which one it is: a file never comes out with fewer pages without telling you. Untick **All the pages** to save the page shown.
 
@@ -79,7 +81,7 @@ To make a JPEG or a PNG of every page use [Converting and resizing](convert.md).
 
 The choice starts again on **All** each time the page opens.
 
-- Only JPEG, PNG, WebP, AVIF, HEIC and TIFF can hold metadata. BMP holds only the resolution: with BMP a box, **Keep the metadata (resolution only)**, takes the place of the list, and can be changed when the original has a resolution. With another format, or when the original has none, it is greyed out; pointing at it says why.
+- Only JPEG, PNG, WebP, AVIF, HEIC, TIFF and PDF can hold metadata. BMP holds only the resolution: with BMP a box, **Keep the metadata (resolution only)**, takes the place of the list, and can be changed when the original has a resolution. With another format, or when the original has none, it is greyed out; pointing at it says why.
 - The **resolution** (for example the 600 dpi of a scan) is part of the metadata: with **None** the file is saved without it, also when the original has nothing else.
 - The orientation is set to upright, since the saved pixels are already turned, and the sizes written inside are those of the new image.
 - Left out: the small previews that cameras store inside the file and the video of a motion photo, which the new file does not have; the Lightroom and Camera Raw settings of a RAW file, which EyeCanSee does not use when it develops it. Those of other photos stay, marked as already applied, also with **All but the place**; with **None** they go, as the maker note does.
@@ -88,10 +90,12 @@ The choice starts again on **All** each time the page opens.
 
 ## Things to know
 
-- JPEG and Radiance HDR have no transparency: transparent parts become white. The page says so.
+- JPEG, Radiance HDR and a lossy PDF have no transparency: transparent parts become white. The page says so.
 - An icon (ICO) holds at most 256 × 256 pixels: a larger image is reduced. The page says so.
 - An animated image (GIF, WebP, APNG, AVIF) is saved as a single image: opened from the viewer, the frame shown there, at its full quality; from the grid, the first. Where the viewer shows only the first (see [Known limits](limits.md)), that one is saved. The page says so.
 - A glTF model that places one of its parts more than once in its hierarchy, which the format does not allow, shows that part once: the new file has it once, and the page says so.
+- An image longer than 65500 pixels on a side goes in a PDF only with **Lossless**: otherwise the page says that it is too large.
+- A PDF can be 1 GB at most. If it would be larger it is not made, and the page says so: choose a lower quality, or save fewer pages.
 - An image that would need more than half of the computer's memory once read whole is not opened at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee). The choice holds for that file until EyeCanSee is closed. **Cancel** is the default (also with **Enter** and **Esc**) and closes the page.
 - EyeCanSee cannot write JPEG XL, and writes HEIC only through FFmpeg: see [Supported formats](formats.md).
 - Only JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF, QOI and PSD files (flattened) can also be written back over the original after a turn (see [Rotating and flipping](rotate.md)); the other formats only through this page.

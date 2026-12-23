@@ -90,6 +90,7 @@ On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 - `pdf_engine_text_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_engine_password_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_write_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.5 built from pdf-engine/, for a new PDF with some pages of another, moved and turned, and one before it, which says it does not know the request: EYECANSEE_PDF_ENGINE, EYECANSEE_PDF_ENGINE_OLD=<8206-1 or 8206-2>, each on its own too
+- `a_pdf_saved_seen_by_the_engine_live` (src/convert/pdf_tests.rs): a TIFF of three pages saved as PDF from the viewer (#22), which then shows it with the engine: EYECANSEE_PDF_ENGINE
 
 On Windows, in the session of the Windows test machine (not through SSH), with the test executable built there with `--no-default-features --features heif,magick,pdf,print`:
 
@@ -104,6 +105,9 @@ On Windows, in the session of the Windows test machine (not through SSH), with t
 ## By hand, when their part changes
 
 Measures (in `--release`), files of one's own or of the private collection, devices other than the test phone. The private collection is the developer's (`notes/test-files`): its tests are left out on purpose, and the public zips of the [`test-files` release](https://github.com/IoSonoPiero/eyecansee/releases/tag/test-files) hold other files.
+- `pdf_read_by_poppler_live` (src/encode/pdf/tests.rs): the PDFs of Save as… and Convert… (#22) read by other programs: needs poppler (pdfinfo, pdfimages, pdftoppm) and exiftool
+- `one_pdf_read_by_poppler_live` (src/batch/pdf/tests.rs): the single PDF of several pictures of Convert… (#22), its pages counted and in order: needs poppler (pdfinfo, pdfimages, pdftoppm)
+- `a_disk_full_leaves_nothing_live` (src/batch/pdf/tests.rs): Linux: the single PDF of Convert… (#22) on a made-up disk of 64 KB that fills up: `unshare --user --map-root-user --mount <test program> --ignored --exact batch::pdf::tests::a_disk_full_leaves_nothing_live`
 - `ds2n_system_svgs_same_pixels_as_before` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share, drawn now and as before DS2N: in --release
 
 - `ds2n_system_svgs_within_the_limit` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share: a long check, by hand
@@ -150,6 +154,8 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `ftl_proftpd_live` (src/ftp/tests/links_off.rs): needs the ProFTPD of a test container, with ShowSymlinks off and on: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `links_live` (src/ftp/tests/links_listed.rs): a real FTP server with made-up data (vsftpd, pyftpdlib, ProFTPD with ShowSymlinks on and off in throwaway containers, a Storage Box's test account): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
 - `spaces_live` (src/ftp/tests/links_listed.rs): names with a space at an end beside a link, on a real FTP server with made-up data (the servers of `links_live`); prints what went, to compare with the server's own files: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
+- `ftpfc_live` (src/ftp/tests/files_told.rs): a link to a file beside the file, in the duplicates, on a real FTP server with made-up data (the Apache FtpServer, pyftpdlib and others in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
+- `the_class_of_the_window_shown` (src/window_options/x11_class.rs): the program itself on an X server without a screen: needs mutter, Xwayland, dbus-run-session and the program built (`cargo build`)
 - `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
 - `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
 - `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES

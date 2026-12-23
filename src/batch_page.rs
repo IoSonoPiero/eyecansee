@@ -9,6 +9,7 @@ use eframe::egui;
 use crate::audio_job::AudioJob;
 use crate::batch_summary::{Outcome, summary};
 use crate::batch::{Dest, Drawn, Filter, Job, Progress, Size};
+use crate::batch::pdf::file_name;
 use crate::cad_convert::Target;
 use crate::encode::{Format, Options};
 use crate::audio_convert::Sound;
@@ -41,6 +42,11 @@ enum Place {
 pub struct Form {
     pub(crate) format: Option<Format>,
     options: Options,
+    /// As PDF, all the pictures in one (#22), and the name typed for it, that of the folder at
+    /// first; `several`: more than one picture is chosen, so there is something to join.
+    one_pdf: bool,
+    pdf_name: String,
+    several: bool,
     /// One size of each kind with its measures (`Size::KINDS`), and which one is chosen.
     sizes: [Size; 9],
     size: usize,
@@ -112,6 +118,9 @@ impl Form {
         Form {
             format: Some(Format::Jpeg),
             options: Options::default(),
+            one_pdf: false,
+            pdf_name: String::new(),
+            several: false,
             sizes: Size::KINDS,
             size: 0,
             filter: Filter::Lanczos3,
@@ -188,6 +197,7 @@ impl Form {
         self.video.files(paths.iter().map(String::as_str).filter(|p| crate::decode::is_video(p)));
         self.audios = !drawings && paths.iter().any(|p| crate::decode::is_audio(p));
         self.images = !drawings && paths.iter().any(|p| !crate::decode::is_played(p));
+        self.several = self.images && paths.iter().filter(|p| !crate::decode::is_played(p)).count() > 1;
         self.jpegs = paths.iter().any(|p| Format::of_file(p) == Some(Format::Jpeg));
     }
 
@@ -200,13 +210,31 @@ impl Form {
         form
     }
 
+    /// PDF chosen, all the pictures in one or not (tests).
+    #[cfg(test)]
+    pub(crate) fn as_pdf(&mut self, one: bool) {
+        (self.format, self.one_pdf) = (Some(Format::Pdf), one);
+    }
+
+    /// The one PDF can be asked for: its box shows.
+    fn joins(&self) -> bool {
+        self.format == Some(Format::Pdf) && self.several
+    }
+
+    /// The format of what the window makes. A drawing exported is no PDF, which would have pixels
+    /// and not its lines (Piero, 23/12): PNG, the PDF chosen for Convert… kept.
+    fn format(&self) -> Option<Format> {
+        if self.drawing { Some(self.format.filter(|f| *f != Format::Pdf).unwrap_or(Format::Png)) } else { self.format }
+    }
+
     fn job(&self) -> Job {
         let size = self.sizes[self.size];
         let v = &self.video;
         let video = v.encoder.filter(|_| self.videos).map(|encoder| Video { container: v.container, encoder, quality: v.quality, audio: v.audio, meta: v.meta });
         let drawing = self.drawing.then_some(self.kept.unwrap_or(Drawn::Side(self.side)));
         let sound = (self.audios && self.sound.ready).then_some(Sound { format: self.sound.format, quality: self.sound.quality });
-        Job { format: self.format, options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: String::new() }
+        let one_pdf = if self.joins() && self.one_pdf { file_name(&self.pdf_name) } else { None };
+        Job { format: self.format(), options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: String::new(), one_pdf }
     }
 
     /// The job with what the names of the copies of Custom… say (`Job::named`): the size of the
@@ -258,8 +286,12 @@ impl Form {
             None if self.audios && self.job().sound.is_none() => Some("batch-sound-not-ready"),
             None => None,
         };
+        // Joined by `job`: a name for it, that the folder open takes when the PDF goes there.
+        let pdf_name = || file_name(&self.pdf_name).is_some_and(|n| source::typed_name_fits(windows && self.place != Place::Other, &n));
         if media.is_some() {
             media
+        } else if self.joins() && self.one_pdf && !pdf_name() {
+            Some("rename-bad")
         } else if self.place == Place::Sub && (name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\'])) {
             Some("batch-bad-folder")
         } else if self.place == Place::Sub && crate::file_dialogs::name_problem_id(windows, folds, name, false).is_some() {
@@ -272,6 +304,18 @@ impl Form {
             None
         }
     }
+}
+
+/// The name of the one PDF at first: that of the folder `dir`; of the root of a source, the end of
+/// its `place` (a phone, a server) without what a name cannot have; `other` when nothing is left.
+fn pdf_name(dir: &str, place: &str, other: &str) -> String {
+    let name = source::name(dir);
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    let end = place.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = end.chars().filter(|c| !"<>:\"|?*".contains(*c)).collect();
+    if name.trim().is_empty() { other.to_string() } else { name.trim().to_string() }
 }
 
 /// The open window: the images, their folder, and the work once started.
@@ -291,6 +335,8 @@ pub struct Window {
     before: Option<Form>,
     /// When the work started: the summary says how long it took.
     started: Option<std::time::Instant>,
+    /// The work puts all the pictures in one PDF (`Job::one_pdf`).
+    one_pdf: bool,
 }
 
 /// For the diagnosis of issue #136 (the window narrow the first time on Windows, while FFmpeg
@@ -339,6 +385,11 @@ impl Window {
         self.progress.as_ref().map(|p| (self.paths.as_slice(), p))
     }
 
+    /// The work under way puts all the pictures in one PDF, of which nothing stays if it stops.
+    pub(crate) fn one_pdf(&self) -> bool {
+        self.one_pdf
+    }
+
     /// The work under way, and it never ends (tests).
     #[cfg(test)]
     pub(crate) fn work_forever(&mut self) {
@@ -385,13 +436,15 @@ impl App {
         if paths.is_empty() {
             return false;
         }
+        let pdf_name = pdf_name(&self.dir, &self.place_name(), &self.i18n.t("batch-subfolder-name"));
         let form = self.batch_form.get_or_insert_with(|| Form::new(self.i18n.t("batch-subfolder-name")));
         let before = Some(form.clone());
         form.files(&paths, drawings);
+        form.pdf_name = pdf_name;
         if form.other.is_empty() {
             form.other = crate::navigation::shown(&self.base, &self.dir);
         }
-        self.batch = Some(Window { paths, dir: self.dir.clone(), progress: None, dest: Default::default(), left_out, kinds, preset: false, before, started: None });
+        self.batch = Some(Window { paths, dir: self.dir.clone(), progress: None, dest: Default::default(), left_out, kinds, preset: false, before, started: None, one_pdf: false });
         true
     }
 
@@ -459,7 +512,7 @@ impl App {
         }
         let dir = self.dir.clone();
         let to = Dest { op: loader.store(), dir: dir.clone(), create: false, home: false };
-        let mut w = Window { paths, dir: dir.clone(), progress: None, dest: (self.display(&dir), Some(dir)), left_out, kinds, preset: true, before: None, started: None };
+        let mut w = Window { paths, dir: dir.clone(), progress: None, dest: (self.display(&dir), Some(dir)), left_out, kinds, preset: true, before: None, started: None, one_pdf: false };
         let job = Job { format: None, size, tag: size.tag(), ..Job::default() };
         self.start_batch(&mut w, job, to, ctx);
         self.batch = Some(w);
@@ -586,7 +639,7 @@ impl App {
         job.page = self.i18n.t("batch-page");
         job.layers = Arc::new(self.cad_layer_choices());
         let p = Arc::new(Progress::default());
-        w.progress = Some(p.clone());
+        (w.progress, w.one_pdf) = (Some(p.clone()), job.one_pdf.is_some());
         w.started = Some(std::time::Instant::now());
         log!("batch: {} images to {:?}, {job:?}", w.paths.len(), w.dest.0);
         let (op, paths, ctx) = (loader.store(), w.paths.clone(), ctx.clone());
@@ -649,7 +702,9 @@ impl App {
     fn batch_done(&mut self, w: &Window, p: &Progress) {
         // The originals, not the file of each page of a TIFF (#439).
         let pages = p.page_files.load(Ordering::Relaxed);
-        let saved = p.saved.lock().unwrap().len() - pages + p.paged.load(Ordering::Relaxed);
+        // The one PDF apart, with the pictures in it (#22).
+        let (one_pdf, in_pdf) = (p.one_pdf.lock().unwrap().take(), p.in_pdf.load(Ordering::Relaxed));
+        let saved = p.saved.lock().unwrap().len() - pages + p.paged.load(Ordering::Relaxed) - usize::from(matches!(one_pdf, Some(Ok(_))));
         // The files of another kind first, then those the work left out.
         let other_kind = w.left_out.iter().map(|path| (left_out_id(w.kinds, path), source::name(path).to_string()));
         let failed: Vec<_> = other_kind.chain(std::mem::take(&mut *p.failed.lock().unwrap())).collect();
@@ -658,6 +713,9 @@ impl App {
         log!("batch: {saved} saved, {pages} files of single pages, {} left out, {done} of {total} done in {took:?}, sizes {:?}", failed.len(), p.sizes());
         for (id, detail) in &failed {
             log!("batch: left out: {id} {detail}");
+        }
+        if let Some(r) = &one_pdf {
+            log!("batch: one PDF of {in_pdf} pictures: {r:?}");
         }
         let no_preview = std::mem::take(&mut *p.no_preview.lock().unwrap());
         for name in &no_preview {
@@ -696,7 +754,7 @@ impl App {
         if self.ending.quitting.is_some() {
             return;
         }
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, one_pdf: one_pdf.as_ref(), in_pdf, preset: w.preset, folder: &w.dest.0, took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {
@@ -718,7 +776,7 @@ impl App {
 pub(crate) fn running(dir: &str, paths: Vec<String>) -> (Window, Arc<Progress>) {
     let p = Arc::new(Progress::default());
     p.total.store(paths.len(), Ordering::Relaxed);
-    let w = Window { paths, dir: dir.to_string(), progress: Some(p.clone()), dest: Default::default(), left_out: Vec::new(), kinds: &[], preset: false, before: None, started: Some(std::time::Instant::now()) };
+    let w = Window { paths, dir: dir.to_string(), progress: Some(p.clone()), dest: Default::default(), left_out: Vec::new(), kinds: &[], preset: false, before: None, started: Some(std::time::Instant::now()), one_pdf: false };
     (w, p)
 }
 
@@ -790,6 +848,107 @@ mod tests {
         // Only the subfolder is a name typed here.
         (f.sub_name, f.place) = ("a:b".into(), Place::Next);
         assert_eq!(f.why_not((true, true)), None);
+    }
+
+    /// The one PDF (#22): only as PDF and with more than one picture, not ticked at first, its name
+    /// refused when it is not one.
+    #[test]
+    fn one_pdf_of_the_pictures() {
+        let of = |f: &Form| f.job().one_pdf;
+        let mut f = Form::new("converted".into());
+        f.files(&["p/a.jpg".into(), "p/b.tif".into(), "p/c.mp4".into()], false);
+        f.pdf_name = "Fiori 12.30".into();
+        f.format = Some(Format::Pdf);
+        assert!(f.joins() && !f.one_pdf && of(&f).is_none());
+        f.one_pdf = true;
+        assert_eq!(of(&f).as_deref(), Some("Fiori 12.30.pdf"));
+        f.format = Some(Format::Png);
+        assert!(!f.joins() && of(&f).is_none(), "in another format");
+        f.format = Some(Format::Pdf);
+        f.files(&["p/a.jpg".into(), "p/c.mp4".into(), "p/d.mp3".into()], false);
+        assert!(!f.joins() && of(&f).is_none(), "one picture alone");
+        f.files(&["p/a.jpg".into(), "p/b.tif".into()], false);
+        for (name, refused) in [("", [true; 3]), (" .pdf", [true; 3]), ("a/b", [true; 3]), ("a\\b", [true; 3]), ("12:30", [false, true, false]), ("Fiori", [false; 3])] {
+            f.pdf_name = name.into();
+            for ((windows, place), refused) in [(false, Place::Next), (true, Place::Next), (true, Place::Other)].into_iter().zip(refused) {
+                (f.place, f.other) = (place, "/tmp".into());
+                assert_eq!(f.why_not((windows, true)), refused.then_some("rename-bad"), "{name:?}, windows {windows}, {place:?}");
+            }
+        }
+        // Not ticked, its name does not matter.
+        (f.one_pdf, f.pdf_name) = (false, String::new());
+        assert_eq!(f.why_not((true, true)), None);
+    }
+
+    /// Export drawing after a Convert… to PDF: PNG (Piero, 23/12), and Convert… keeps its PDF.
+    #[test]
+    fn a_drawing_is_not_exported_as_pdf() {
+        let mut f = Form::new("converted".into());
+        f.files(&["p/a.jpg".into(), "p/b.jpg".into()], false);
+        f.open_on(Part::Convert);
+        (f.format, f.one_pdf, f.pdf_name) = (Some(Format::Pdf), true, "Fiori".into());
+        f.files(&["p/a.dxf".into(), "p/b.dwg".into()], true);
+        f.open_on(Part::Convert);
+        let job = f.job();
+        assert_eq!((job.format, job.one_pdf), (Some(Format::Png), None));
+        f.files(&["p/a.jpg".into(), "p/b.jpg".into()], false);
+        f.open_on(Part::Convert);
+        assert_eq!((f.job().format, f.job().one_pdf.as_deref()), (Some(Format::Pdf), Some("Fiori.pdf")));
+    }
+
+    /// The name of the PDF at first: the folder's, or what a root can give.
+    #[test]
+    fn the_pdf_is_named_as_its_folder() {
+        let cases = [
+            ("home/someone/Fiori/", "/home/someone/Fiori/", "Fiori"),
+            ("DCIM/Mare 12:30/", "Phone", "Mare 12:30"),
+            ("", "Made-up phone", "Made-up phone"),
+            ("", "sftp://made-up.example/", "made-up.example"),
+            ("", "D:\\", "D"),
+            ("", "/", "converted"),
+        ];
+        for (dir, place, name) in cases {
+            assert_eq!(pdf_name(dir, place, "converted"), name, "{dir:?} {place:?}");
+        }
+    }
+
+    /// The window itself: the box with two pictures and PDF, not ticked, then the name of the folder
+    /// in its field; with one picture no box. Convert writes the PDF there, and the summary says it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn one_pdf_from_the_window() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("batch_page::tests::one_pdf_from_the_window") {
+            return;
+        }
+        let dir = folder("Fiori", &["a.png", "b.png"]);
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        let paths: Vec<_> = h.app.files().iter().map(|f| f.path.clone()).collect();
+        let all = h.app.i18n.t("batch-one-pdf");
+        h.app.open_batch(Some(paths[0].clone()));
+        h.app.batch_form.as_mut().unwrap().format = Some(Format::Pdf);
+        h.frame(Vec::new());
+        assert!(!h.visible(&all), "the box with one picture");
+        h.key(egui::Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.batch.is_none());
+        h.app.select_all();
+        h.app.open_batch(None);
+        h.app.batch_form.as_mut().unwrap().format = Some(Format::Pdf);
+        h.frame(Vec::new());
+        let form = h.app.batch_form.as_mut().unwrap();
+        assert!(!form.one_pdf && form.pdf_name == "Fiori", "{:?}", form.pdf_name);
+        form.one_pdf = true;
+        form.place = Place::Next;
+        assert!(h.visible(&all));
+        h.frame(Vec::new());
+        assert!(h.visible(&h.app.i18n.t("batch-one-pdf-name")) && h.visible("Fiori"));
+        h.key(egui::Key::Enter);
+        h.until(|a| a.batch.is_none(), "the end of the work");
+        assert!(dir.join("Fiori.pdf").is_file());
+        let s = h.app.batch_summary.as_ref().unwrap();
+        assert!(s.copy.starts_with("2 ") && s.copy.contains("Fiori.pdf") && s.groups.is_empty(), "{}", s.copy);
     }
 
     #[test]

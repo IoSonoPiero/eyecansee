@@ -232,10 +232,11 @@ pub(crate) fn row(ui: &mut egui::Ui, id: &str, labels: &[(String, bool)], defaul
 }
 
 /// The place of a row of buttons, under the text: `add` draws them from the right (the last one
-/// first), as large and as far apart as those of `row`.
+/// first), as large and as far apart as those of `row`. Only as tall as the row: in all the room
+/// left the buttons were in its middle, and a window that got shorter stayed tall (Piero, 23/12).
 pub(crate) fn right<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.add_space(ABOVE_ROW - ui.spacing().item_spacing.y);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         sized(ui);
         add(ui)
     })

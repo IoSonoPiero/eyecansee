@@ -39,7 +39,25 @@ Con una misura e una rotazione, il nome dice solo la misura. Un'immagine lasciat
 
 - **Uguale all'originale**: ogni immagine resta nel suo formato (un JPEG resta JPEG, con la qualità che aveva). Le immagini in un formato che Salva non sa scrivere (HEIC, RAW…) restano fuori.
 - Uno dei formati di [Salva come](save-as.md), anche HEIC quando FFmpeg sa scriverla. Le sue opzioni sono sotto **Opzioni JPEG** (con il nome del formato scelto): fai clic sul titolo per aprirle. Lì c'è anche **Metadati**: tutti, tutti tranne il luogo, o nessuno tranne il profilo colore, come in [Salva come](save-as.md).
+- **PDF** crea un PDF per ogni immagine, o uno solo per tutte (vedi "Un solo PDF" più sotto).
 - Le foto **Ultra HDR** dei telefoni restano HDR solo in JPEG. Se tra i file ci sono dei JPEG e scegli un altro formato, la finestra ti avvisa.
+
+## Un solo PDF
+
+Per mettere più immagini in un PDF, una per pagina:
+
+1. Seleziona le immagini nella griglia. Vanno nel PDF nell'ordine della griglia, in qualunque ordine tu le selezioni: per cambiarlo, prima ordina la griglia (vedi [La griglia](grid.md)).
+2. In **Converti…** scegli il formato **PDF** e spunta **Tutte in un solo PDF** (all'inizio non è spuntata; c'è quando le immagini sono più di una).
+3. **Nome del PDF** è il nome della cartella: cambialo se vuoi. ".pdf" si aggiunge da solo.
+4. Scegli la pagina e la qualità sotto **Opzioni PDF**, come in [Salva come](save-as.md), poi dove va il PDF, e fai clic su **Converti**.
+
+Da sapere:
+
+- Un **TIFF con più pagine** mette nel PDF tutte le sue pagine, una dopo l'altra. Se una non si legge non entra niente di quel TIFF, e il riepilogo dice quale pagina è.
+- Un'immagine che non si legge, o animata, resta fuori: il PDF si fa con le altre, e il riepilogo dice quali mancano.
+- I video e i file audio scelti insieme alle immagini non entrano nel PDF: ognuno viene convertito in un file suo. I PDF scelti insieme restano fuori, e il riepilogo li elenca.
+- Il PDF si scrive alla fine, quando tutte le sue pagine sono pronte: se annulli, non c'è nessun PDF.
+- Il PDF può arrivare a 1 GB. Se fosse più grande non viene creato, e il riepilogo lo dice: scegli meno immagini, dimensioni più piccole o una qualità più bassa.
 
 ## Rotazione e riflessioni
 
@@ -75,10 +93,11 @@ La finestra ricorda le scelte che confermi finché EyeCanSee resta aperto. **Ann
 
 Un riquadro in basso a destra mostra quanti file sono pronti, una barra e il file in lavorazione, con **Annulla**. Intanto puoi continuare a usare EyeCanSee. Annulla si ferma dopo l'immagine in corso.
 
-Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Continua la conversione** (evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: i file già finiti restano, nessun file resta a metà, ed EyeCanSee si chiude appena il lavoro si è fermato. Per i video vedi [Convertire i video](convert-video.md).
+Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Continua la conversione** (evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: i file già finiti restano, nessun file resta a metà, ed EyeCanSee si chiude appena il lavoro si è fermato. Mentre fa un solo PDF di tutte le immagini, il PDF non viene creato. Per i video vedi [Convertire i video](convert-video.md).
 
 Alla fine un riepilogo, con il nome del comando come titolo, dice:
 
+- con **Tutte in un solo PDF**, quante immagini ci sono dentro, come si chiama e dov'è, o perché non è stato creato;
 - quanti file sono stati salvati e dove; quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti sono rimasti fuori; quanti non sono stati fatti, se hai fermato il lavoro (un numero zero non compare);
 - per i TIFF con più pagine, quante pagine sono state salvate ognuna in un file suo, e quali non è stato possibile salvare, con il motivo: il numero dei file è sempre quello degli originali;
 - quanto tempo ci è voluto e, se sono stati salvati dei file, il loro peso su disco prima e dopo, con la percentuale;
@@ -93,6 +112,7 @@ Quando una copia o uno spostamento finisce mentre questo riepilogo è aperto, o 
 
 - Le immagini animate restano fuori: il file nuovo terrebbe solo la prima immagine.
 - Un **TIFF con più pagine** salvato come TIFF, o solo ridimensionato o girato, dà un file con tutte le sue pagine, ognuna con i suoi metadati; se viene solo girato, niente viene compresso di nuovo. Ridimensionando secondo un lato, le pagine che ci stanno già restano com'erano. Se una pagina non si legge il nuovo TIFF non viene creato, e il riepilogo dice quale pagina è.
+- Salvato come **PDF** dà anche lui un file con tutte le sue pagine, o nessuno se una pagina non si legge.
 - In un altro formato ogni pagina dà un file suo, con il numero nel nome: "scan.tif" dà "scan (pagina 1).jpg", "scan (pagina 2).jpg" e così via. Una pagina che non si legge è elencata nel riepilogo, e le altre vengono salvate. Se fermi il lavoro a metà, le pagine già salvate restano.
 - Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer (per esempio un HEIC, un TIFF a 16 bit o un JPEG XL di centinaia di megapixel, su un computer da 8 GB) resta fuori, senza domande: il riepilogo la elenca. Non resta fuori un'immagine che hai scelto di aprire comunque da quando EyeCanSee è partito (nel visore, nell'editor, in Salva come o salvando una rotazione), né un JPEG solo ruotato o riflesso senza perdere qualità, che non viene decodificato. Di un file più grande di 32 MB si legge solo l'inizio, quando lì sono scritte le dimensioni dell'immagine.
 - Una foto in movimento del telefono tiene il suo video solo se viene soltanto ruotata e resta JPEG; altrimenti il file nuovo è solo la foto, e il video resta nell'originale.

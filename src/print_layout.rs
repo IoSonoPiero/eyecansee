@@ -1,4 +1,4 @@
-//! Printing (#385, feature `print`): where an image goes on a sheet of paper, without the
+//! Printing (#385, feature `print`) and saving as PDF (#22, `encode::pdf`): where an image goes on a sheet of paper, without the
 //! interface and without the system's print calls, which come with the print windows of Linux
 //! (the print portal) and of Windows. The "simple print": one image a sheet, the sheet turned like
 //! the image, the whole image inside the area the printer can print on, never cut and never
@@ -15,7 +15,8 @@
 
 // The paper in millimetres and the sheet turned by estimate (`Sheet::turned`, `pages`) are the
 // print portal's, on Linux; Windows reads the sheet from the printer after turning it (print_win).
-#![cfg_attr(windows, allow(dead_code))]
+// Without `print` only what a saved PDF needs is used.
+#![cfg_attr(any(windows, not(feature = "print")), allow(dead_code))]
 
 use crate::encode::density::{Density, Unit};
 use crate::settings::PrintScaling;
