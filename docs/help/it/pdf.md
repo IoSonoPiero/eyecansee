@@ -75,13 +75,14 @@ Cosa succede quando salvi:
 - Nella griglia, **Ctrl + Z** subito dopo un **Salva** riporta l'originale e manda nel cestino la versione salvata. Solo sui dischi di questo computer, e solo se il file non è più stato cambiato.
 - Su un telefono o un server l'originale viene eliminato o va nella sua cartella cestino, come scelto nelle [Opzioni](options.md). Se l'invio non riesce, l'originale là è intatto e il PDF nuovo resta su questo computer: un messaggio dice dove, e permette di riprovare.
 
-**Cosa va via con una pagina lasciata fuori**: i suoi campi dei moduli e ciò che c'era scritto, i suoi commenti e collegamenti, e le descrizioni delle sue immagini per chi non può vederle. Nel file nuovo non ci sono più. Un campo che sta anche su una pagina che tieni resta lì, col suo valore.
+**Cosa va via con una pagina lasciata fuori**: i suoi campi dei moduli e ciò che c'era scritto, i suoi commenti e collegamenti, e le descrizioni delle sue immagini per chi non può vederle. Di solito nel file nuovo non ci sono più. Un campo che sta anche su una pagina che tieni resta lì, col suo valore.
 
 **Cosa resta**, anche se non si vede più su nessuna pagina:
 
 - I titoli dei segnalibri, anche quelli delle pagine lasciate fuori: non portano più da nessuna parte.
 - Ciò che appartiene a tutto il documento: allegati, nomi dei livelli, titolo e autore, e gli script, che possono nominare un campo che non c'è più.
-- In un PDF protetto da una password o dal suo autore, e in alcuni moduli fatti col sistema XFA di Adobe, ciò che era scritto nei campi. EyeCanSee lo dice prima di salvare. In un PDF protetto restano anche le descrizioni delle immagini e i collegamenti che nominano.
+- In un PDF protetto da una password o dal suo autore, in uno fatto male, e in alcuni moduli fatti col sistema XFA di Adobe, ciò che era scritto nei campi. EyeCanSee lo dice prima di salvare.
+- In un PDF protetto, le descrizioni delle immagini e i collegamenti che nominano; in uno fatto male possono restare anche loro. Di questi EyeCanSee non avvisa.
 
 Per dare le pagine a qualcuno senza niente di tutto questo, stampale invece in un PDF nuovo.
 

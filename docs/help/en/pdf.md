@@ -75,13 +75,14 @@ What happens when you save:
 - In the grid, **Ctrl + Z** right after a **Save** brings the original back and sends the version saved to the trash. Only on this computer's disks, and only if the file has not been changed since.
 - On a phone or a server the original is deleted or goes to its trash folder, as chosen in the [Options](options.md). If the sending fails, the original there is unchanged and the new PDF is kept on this computer: a message says where, and lets you try again.
 
-**What goes with a page left out**: its form fields and what was written in them, its comments and links, and the descriptions of its pictures for people who cannot see them. The new file no longer has them. A field that is also on a page you keep stays there with its value.
+**What goes with a page left out**: its form fields and what was written in them, its comments and links, and the descriptions of its pictures for people who cannot see them. The new file usually no longer has them. A field that is also on a page you keep stays there with its value.
 
 **What stays**, even though it can no longer be seen on a page:
 
 - The titles of the bookmarks, also those of the pages left out: they no longer lead anywhere.
 - What belongs to the whole document: attachments, names of layers, title and author, and scripts, which can name a field that is gone.
-- In a PDF protected by a password or by its author, and in some forms made with Adobe's XFA system, what was written in the fields. EyeCanSee tells you before saving. In a protected PDF the descriptions of the pictures and the links they name stay too.
+- In a PDF protected by a password or by its author, in one that is badly made, and in some forms made with Adobe's XFA system, what was written in the fields. EyeCanSee tells you before saving.
+- In a protected PDF the descriptions of the pictures and the links they name; in a badly made one they may stay too. EyeCanSee does not tell you about these.
 
 To give the pages to someone without any of this, print them to a new PDF instead.
 
