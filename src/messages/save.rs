@@ -2,8 +2,6 @@
 //! and the file written over (also of a save from the grid, said once all are done). Moved out of
 //! `messages.rs` on 2026-12-17, without changes, to keep it under 800 lines.
 
-use std::sync::Arc;
-
 use eframe::egui;
 
 use crate::save_dialogs::{Notice, md};
@@ -11,15 +9,15 @@ use crate::actions::Act;
 use crate::{App, encode, loader, source, transform};
 
 impl App {
-    pub(super) fn on_prepared(&mut self, path: String, (turn, page): (transform::Turn, usize), r: Result<(Arc<Vec<u8>>, bool), source::Error>) {
+    pub(super) fn on_prepared(&mut self, path: String, (turn, page): (transform::Turn, usize), r: Result<loader::Made, source::Error>) {
         self.saving.remove(&path);
         self.preparing = None;
         // Only for the image still open, on the same page with the same turn: the confirmation is
         // about it.
         let same = self.viewed(&path) && turn == self.turn && page == self.page_on_screen(&path);
         match r {
-            Ok((data, lossy)) if same => {
-                self.save_ready = Some((path, turn, data, lossy));
+            Ok(made) if same => {
+                self.save_ready = Some((path, turn, made));
             }
             Ok(_) => {}
             // Too large for the memory once decoded: asked (`view_memory::save_big_window`).

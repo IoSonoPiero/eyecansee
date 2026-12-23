@@ -202,8 +202,7 @@ pub(crate) fn make(p: &Prepared, name: &str) -> Result<Vec<u8>, source::Error> {
 /// The TIFF `path` is still the file the save was planned on (`Prepared::seen`): the question may
 /// have been open for long, and the pages may have changed place meanwhile.
 async fn still_seen(store: &crate::source::Store, path: &str, seen: [u8; 32]) -> Result<(), source::Error> {
-    let now = crate::open_copy::read(store, path).await?;
-    if sha256(&now) == seen { Ok(()) } else { Err(super::pages::changed(source::name(path))) }
+    if crate::save_back::pages::still(store, path, seen).await? { Ok(()) } else { Err(super::pages::changed(source::name(path))) }
 }
 
 /// How a save ended: with the image kept on this computer if it could not be sent (`kept`).

@@ -207,9 +207,19 @@ pub(crate) async fn turned(op: &Store, path: &str, (turn, only): (crate::transfo
 
 /// `turned` on a computer with `ram` bytes of memory.
 async fn turned_for(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool, ram: u64) -> Result<(Vec<u8>, bool), source::Error> {
-    // The copy kept while the picture is open (`open_copy`), else read from its source; the
-    // memory minded for both (audit E.6).
-    let bytes = match crate::open_copy::kept(op, path).await {
+    let bytes = read_for(op, path, turn, anyway, ram).await?;
+    turned_bytes(bytes, path, turn, only).await
+}
+
+/// The bytes of `path` for `turned_bytes`, as `turned` reads them.
+pub(crate) async fn read_to_turn(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool) -> Result<Vec<u8>, source::Error> {
+    read_for(op, path, turn, anyway, crate::thumb_memory::ram()).await
+}
+
+/// The copy kept while the picture is open (`open_copy`), else read from its source; the
+/// memory minded for both (audit E.6).
+async fn read_for(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool, ram: u64) -> Result<Vec<u8>, source::Error> {
+    Ok(match crate::open_copy::kept(op, path).await {
         Some(bytes) if anyway => bytes,
         Some(bytes) => match too_large_to_turn(&bytes, bytes.len() as u64, source::name(path), turn, ram) {
             Some(need) => return Err((TOO_LARGE, need.to_string())),
@@ -217,8 +227,7 @@ async fn turned_for(op: &Store, path: &str, (turn, only): (crate::transform::Tur
         },
         None if anyway => op.read(path).await?,
         None => to_turn(op, path, turn, ram).await?,
-    };
-    turned_bytes(bytes, path, turn, only).await
+    })
 }
 
 /// The file `bytes` (at `path`) turned, as `turned` says.

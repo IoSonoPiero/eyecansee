@@ -117,9 +117,8 @@ pub enum Msg {
     /// not open and why, `name\u{1}raw` (said by `I18n::compare_failed`).
     Compared(Result<crate::cad_compare::Compared, String>),
     /// "Save" from the viewer, before the confirmation: the image, the turn with the page of a TIFF
-    /// it is of (from 0), and the file to write
-    /// with whether it lost quality (encoded again), or an error (`SKIPPED`: not saveable over itself).
-    Prepared(String, (crate::transform::Turn, usize), Result<(Arc<Vec<u8>>, bool), source::Error>),
+    /// it is of (from 0), and the file to write, or an error (`SKIPPED`: not saveable over itself).
+    Prepared(String, (crate::transform::Turn, usize), Result<super::Made, source::Error>),
     /// The editor's copy or overwrite made, for its confirmation (`edit_page::save`): the file,
     /// its name and what it loses; `true` for an overwrite.
     EditPrepared(String, Result<Arc<crate::edit_page::Prepared>, source::Error>),
