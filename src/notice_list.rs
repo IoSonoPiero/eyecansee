@@ -21,6 +21,13 @@ pub(crate) fn item(name: &str) -> String {
     md(&name.chars().map(|c| if c.is_control() { '\u{FFFD}' } else { c }).collect::<String>())
 }
 
+/// `name` (a path shown) in the quotes of the names in the other windows when it starts or ends
+/// with a space, or its last item does: it was not seen, and it is why the file was left out.
+fn spaces_seen(name: &str) -> String {
+    let blank = |n: &str| n.trim() != n;
+    if blank(name) || blank(crate::source::name(name)) { format!("\"{name}\"") } else { name.to_string() }
+}
+
 /// `items` (Markdown, one line each) as a list, the first `LISTED`, then "and N more" as its last
 /// item, in line with the names, said with the Fluent id `more_id` (`list-more`, or
 /// `list-more-images` where the names are pictures: "e altre 5" in Italian).
@@ -73,15 +80,17 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    /// The item at `path`, named from the folder `top` on; Copy has the whole path.
+    /// The item at `path`, named from the folder `top` on; Copy has the whole path, in quotes too
+    /// when the list has them (`spaces_seen`): pasted, a space at its end would not be seen either.
     pub(crate) fn below(top: &str, path: &str) -> Entry {
         let name = path.strip_prefix(top).filter(|n| !n.is_empty()).unwrap_or(path);
-        Entry { name: name.to_string(), why: String::new(), whole: Some(path.to_string()) }
+        Entry { name: name.to_string(), why: String::new(), whole: Some(spaces_seen(path)) }
     }
 
     /// The line as the list shows it (Markdown).
     fn shown(&self) -> String {
-        if self.why.is_empty() { item(&self.name) } else { format!("{}: {}", item(&self.name), md(&self.why)) }
+        let name = item(&spaces_seen(&self.name));
+        if self.why.is_empty() { name } else { format!("{name}: {}", md(&self.why)) }
     }
 }
 
@@ -241,6 +250,23 @@ mod tests {
         assert_eq!(n.copy.unwrap(), "In /A/B/.\n\n2 file non copiati\n- /altrove/b.jpg\n- /home/demo/viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
         // Nothing left out: Copy still has the whole folder.
         assert_eq!(told(&it, String::new(), ["In B.", "In /A/**B**/."], Vec::new()).copy.as_deref(), Some("In /A/B/."));
+    }
+
+    /// Only a name that starts or ends with a space is in quotes, in the list and in Copy: its own,
+    /// a folder's before the "/", and one at the start of the line. Made-up names.
+    #[test]
+    fn a_space_at_the_ends_of_a_name_is_seen() {
+        let en = I18n::new("en");
+        let list = |path: &str| {
+            let n = told(&en, String::new(), [""; 2], vec![Part::of(&en, "name-refused-heading", "", vec![Entry::below("/demo/", path)])]);
+            let last = |text: String| text.lines().last().unwrap().to_string();
+            [last(plain(&n.text)), last(n.copy.unwrap())]
+        };
+        assert_eq!(list("/demo/trip/foto.jpg "), ["- \"trip/foto.jpg \"", "- \"/demo/trip/foto.jpg \""]);
+        assert_eq!(list("/demo/trip/ foto.jpg"), ["- \"trip/ foto.jpg\"", "- \"/demo/trip/ foto.jpg\""]);
+        assert_eq!(list(" album/"), ["- \" album/\""; 2]);
+        assert_eq!(list("trip/album /"), ["- \"trip/album /\""; 2]);
+        assert_eq!(list("my trip/my foto.jpg"), ["- my trip/my foto.jpg"; 2]);
     }
 
     /// A line added to a part comes under its sentence, or alone after the names when the part has

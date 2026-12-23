@@ -475,8 +475,8 @@ name-refused-heading = { $n ->
    *[other] { $n } files not copied because of their names
 }
 name-refused-why = { $n ->
-    [one] Its name cannot be used at the destination: it stayed where it was.
-   *[other] Their names cannot be used at the destination: they stayed where they were.
+    [one] Its name cannot be used: it stayed where it was.
+   *[other] Their names cannot be used: they stayed where they were.
 }
 move-left-heading = { $n ->
     [one] 1 item not moved
