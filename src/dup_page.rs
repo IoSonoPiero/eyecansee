@@ -48,11 +48,13 @@ impl Window {
         self.progress = Some(Arc::default());
     }
 
-    /// The search ended with no copies, the folders `left_out` not searched (tests).
+    /// The search ended with no copies, the folders `left_out` not searched and the files
+    /// `untold` not given (tests).
     #[cfg(test)]
-    pub(crate) fn ended_without(&mut self, left_out: &[&str]) {
+    pub(crate) fn ended_without(&mut self, left_out: &[&str], untold: &[&str]) {
         let p = Progress::default();
         *p.left_out.lock().unwrap() = left_out.iter().map(|d| d.to_string()).collect();
+        *p.untold.lock().unwrap() = untold.iter().map(|f| f.to_string()).collect();
         (self.progress, self.groups) = (Some(Arc::new(p)), Some(Vec::new()));
     }
 
@@ -287,13 +289,16 @@ impl App {
     fn dup_header(&self, ui: &mut egui::Ui, w: &mut Window) -> bool {
         let t = |id| self.i18n.t(id);
         let open = !crate::theme::page_title(ui, &self.i18n.t_args("dup-title", &[("folder", &self.display(&w.dir))]));
-        // On FTP: what was not searched (FTPDUP), said also when nothing was found.
-        let left_out = w.progress.as_ref().map(|p| p.left_out.lock().unwrap().clone()).unwrap_or_default();
-        if !left_out.is_empty() {
-            let text = self.i18n.t_args("dup-left-out", &[("n", &left_out.len().to_string())]);
-            // The first names: where nothing is told, they are all the subfolders.
-            let names: Vec<&str> = left_out.iter().take(crate::notice_list::LISTED).map(String::as_str).collect();
-            ui.colored_label(ui.visuals().warn_fg_color, text).on_hover_text(names.join("\n"));
+        // On FTP: the folders not searched (FTPDUP) and the files not given as copies (FTPFC), said
+        // also when nothing was found.
+        let of = |list: fn(&Progress) -> &std::sync::Mutex<Vec<String>>| w.progress.as_ref().map(|p| list(p).lock().unwrap().clone()).unwrap_or_default();
+        for (id, paths) in [("dup-left-out", of(|p| &p.left_out)), ("dup-untold", of(|p| &p.untold))] {
+            if !paths.is_empty() {
+                let text = self.i18n.t_args(id, &[("n", &paths.len().to_string())]);
+                // The first names: where nothing is told, they are all the subfolders.
+                let names: Vec<&str> = paths.iter().take(crate::notice_list::LISTED).map(String::as_str).collect();
+                ui.colored_label(ui.visuals().warn_fg_color, text).on_hover_text(names.join("\n"));
+            }
         }
         let Some(groups) = &mut w.groups else { return open };
         if groups.is_empty() {
@@ -515,7 +520,7 @@ mod tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
 
     /// FTPDUP (23/12): the results say how many subfolders were not searched, also when no copies
-    /// were found; nothing when all were.
+    /// were found; nothing when all were. So the files not given as copies (FTPFC, 23/12).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn the_results_say_what_was_not_searched() {
@@ -524,13 +529,16 @@ mod tests {
         }
         let mut h = Harness::new(&folder("dup-left-out", &["a.png"]));
         h.keep_painted = true;
-        for (left_out, n) in [(&["made-up/a/", "made-up/b/"][..], "2"), (&[], "0")] {
+        let two = &["made-up/a", "made-up/b"][..];
+        for (left_out, untold) in [(two, &[][..]), (&[], two), (&[], &[])] {
             h.app.open_duplicates(None);
-            h.app.duplicates.as_mut().unwrap().ended_without(left_out);
+            h.app.duplicates.as_mut().unwrap().ended_without(left_out, untold);
             h.frame(Vec::new());
             h.frame(Vec::new());
-            let line = h.app.i18n.t_args("dup-left-out", &[("n", n)]);
-            assert_eq!(h.visible(&line), !left_out.is_empty(), "{left_out:?}: {line:?}");
+            for (id, paths) in [("dup-left-out", left_out), ("dup-untold", untold)] {
+                let line = h.app.i18n.t_args(id, &[("n", &paths.len().to_string())]);
+                assert_eq!(h.visible(&line), !paths.is_empty(), "{paths:?}: {line:?}");
+            }
         }
     }
 }

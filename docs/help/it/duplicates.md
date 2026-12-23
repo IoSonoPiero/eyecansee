@@ -17,6 +17,8 @@ Le cartelle del cestino e le cartelle nascoste restano fuori. Una cartella o un 
 
 Su alcuni server FTP un collegamento a una cartella è uguale a una cartella (vedi [Limiti noti](limits.md)). Lì le sottocartelle che non si possono controllare restano fuori dalla ricerca, perché lo stesso file potrebbe comparire due volte: una riga sopra i risultati dice quante sono. Per cercare in una di loro, aprila e fai partire la ricerca da lì.
 
+Su alcuni server FTP un collegamento a un file è uguale al file, con lo stesso peso e la stessa data. Lì un file con lo stesso contenuto e la stessa data di un altro non è proposto come copia, perché potrebbe essere un collegamento a quello, ed eliminando l'altro si perderebbe l'unico: una riga sopra i risultati dice quanti sono. Le copie con un'altra data sono proposte come sempre.
+
 ## I risultati
 
 ![Trovare i duplicati](../img/duplicates.webp)

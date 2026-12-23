@@ -313,6 +313,7 @@ macro_rules! with {
 
 // After `with!`, which it uses.
 mod tree;
+pub(crate) use tree::FileTold;
 
 impl Server {
     /// The server already in use for this address, or a new one (connected at the first request).
@@ -760,6 +761,7 @@ impl Server {
 pub(crate) mod tests {
     pub(crate) mod fake;
     mod aborts;
+    mod files_told;
     mod links_listed;
     mod links_off;
     mod links_told;
