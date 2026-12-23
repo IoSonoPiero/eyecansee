@@ -317,22 +317,41 @@ async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let data = bytes::Bytes::from(data);
     // One whose pages are not all there does not even leave this computer.
-    let tiff = if tiff_file::is_tiff(&data) { Some((data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
+    let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
     let size = data.len() as u64;
-    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, tiff, how, strict).await
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, reread, how, strict).await
 }
 
-/// The TIFF just written as `new`, read again: its bytes are those of `made`, with its pages
-/// (`tiff`: the bytes and how many pages). On a phone or a server too, where it costs reading it
-/// all: what it takes the place of may be the only copy of a document (#439).
-async fn read_again(op: &Store, new: &str, (made, pages): &(bytes::Bytes, usize)) -> Result<(), source::Error> {
+/// What a file just written must be when it is read again, before the original is touched: a
+/// document of several pages, a TIFF (#439).
+struct Reread {
+    /// The bytes written, and how many pages they have.
+    made: bytes::Bytes,
+    pages: usize,
+    /// How many pages there are in the bytes read, for the error (0: not a file of its kind).
+    count: fn(&[u8]) -> usize,
+    /// The error of a file not whole: the pages it should have, and those found.
+    error: fn(usize, usize) -> source::Error,
+}
+
+impl Reread {
+    fn tiff(made: bytes::Bytes, pages: usize) -> Self {
+        let count = |read: &[u8]| tiff_file::rewrite::whole(read).unwrap_or(0);
+        Reread { made, pages, count, error: |expected, found| tiff_file::Error::Check { expected, found }.source() }
+    }
+}
+
+/// The file just written as `new`, read again: its bytes are those of `made`, with its pages. On a
+/// phone or a server too, where it costs reading it all: what it takes the place of may be the only
+/// copy of a document (#439).
+async fn read_again(op: &Store, new: &str, Reread { made, pages, count, error }: &Reread) -> Result<(), source::Error> {
     let read = op.read(new).await?;
     if read == made[..] {
         return Ok(());
     }
-    let found = tiff_file::rewrite::whole(&read).unwrap_or(0);
+    let found = count(&read);
     log!("save: {new:?} read again: {} bytes for {}, {found} pages for {pages}", read.len(), made.len());
-    Err(tiff_file::Error::Check { expected: *pages, found }.source())
+    Err(error(*pages, found))
 }
 
 /// Whether `path` can be saved over here (`replace`).
@@ -355,15 +374,15 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
 }
 
 /// The new file written by `write` (given its hidden name) and put in the place of the original,
-/// which goes as `how` says. A TIFF (`tiff`, as `read_again` takes it) is read again before the
+/// which goes as `how` says. With `reread` (`read_again`) the new file is read again before the
 /// original is touched.
-async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, tiff: Option<(bytes::Bytes, usize)>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
+async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
     let own = source::name(path);
     let (new, old) = source::save_names(path);
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     write(new.clone()).await?;
-    if let Some(tiff) = &tiff
-        && let Err(e) = read_again(op, &new, tiff).await
+    if let Some(reread) = &reread
+        && let Err(e) = read_again(op, &new, reread).await
     {
         let gone = op.delete(&new, source::Deletion::Permanent).await;
         log!("save {path:?}: not whole, the original left there; the new file removed: {gone:?}");
