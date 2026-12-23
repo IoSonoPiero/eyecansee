@@ -228,7 +228,12 @@ impl Harness {
         settings.welcome_seen = true;
         settings.addons_offered = crate::component::addons().iter().map(|a| a.component.kind.to_string()).collect();
         change(&mut settings);
-        let app = App::new(&ctx, settings, Some(address.to_string()));
+        let mut app = App::new(&ctx, settings, Some(address.to_string()));
+        // Never a copy that asks to be counted (#443), wherever the test program runs from: copied
+        // out of `target` on Windows (winvm) it is a zip for `copy_count`, and the first-start
+        // window came over the grid and the viewer with that question, taking the clicks (SCW,
+        // 23/12). The tests of the question turn it on after the start.
+        app.first_start_after.count = false;
         Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, clock: None, away: false }
     }
 
