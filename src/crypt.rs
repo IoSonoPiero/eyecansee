@@ -5,7 +5,8 @@
 //! compression encrypted as it is written, so that nothing in clear touches the disk and the names
 //! are hidden (`archive`). Everything is written under a hidden name of its own (`part`), which goes
 //! at a failure or at Cancel, and takes its place, never over another item, only when it is whole.
-//! Files go through in small pieces: a large video never sits whole in memory.
+//! The encrypted file is read again from the disk, decrypted and compared with the originals
+//! (`verify`). Files go through in small pieces: a large video never sits whole in memory.
 //!
 //! The password never goes in the log nor in an error, and is wiped when dropped (`SecretString`).
 
@@ -23,6 +24,7 @@ mod list;
 mod part;
 #[cfg(test)]
 mod tests;
+mod verify;
 
 pub(crate) use part::tidy;
 
@@ -60,6 +62,8 @@ pub(crate) enum Error {
     TooLargeForDisk,
     /// The original changed while it was read.
     Changed(PathBuf),
+    /// The encrypted file, read again, is not as the original.
+    Different(PathBuf),
     /// Nothing that can be encrypted among the items: only links, or files that cannot be read.
     Nothing,
     /// An original, or the encrypted file, could not be read.
@@ -86,6 +90,7 @@ pub(crate) enum Skip {
 pub(crate) enum Phase {
     #[default]
     Encrypting,
+    Checking,
     Decrypting,
 }
 
@@ -127,16 +132,19 @@ pub(crate) struct Encrypted {
     pub(crate) path: PathBuf,
     /// The items left out, in clear where they were.
     pub(crate) skipped: Vec<(PathBuf, Skip)>,
+    /// The originals, when the new file was read again and is as they are.
+    pub(crate) checked: Option<verify::Checked>,
 }
 
 /// `items` encrypted into the new file `wanted` (`foto.jpg.age`, `Folder.zip.age`): one file as it
-/// is, a folder or several items as an archive (`is_archive`).
-pub(crate) fn encrypt(items: &[PathBuf], wanted: &Path, password: &SecretString, p: &Progress) -> Result<Encrypted, Error> {
-    encrypt_with(aged::WORK, items, wanted, password, p)
+/// is, a folder or several items as an archive (`is_archive`). `check`: read again from the disk and
+/// compared with the originals before it takes its name.
+pub(crate) fn encrypt(items: &[PathBuf], wanted: &Path, password: &SecretString, check: bool, p: &Progress) -> Result<Encrypted, Error> {
+    encrypt_with(aged::WORK, items, wanted, password, check, p)
 }
 
 /// `encrypt` with the work of the password said, small in the tests.
-fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretString, p: &Progress) -> Result<Encrypted, Error> {
+fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretString, check: bool, p: &Progress) -> Result<Encrypted, Error> {
     let mut list = list::read(items, p)?;
     p.start(Phase::Encrypting, list.size());
     let dir = wanted.parent().unwrap_or(Path::new(""));
@@ -154,9 +162,11 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     file.sync_all().map_err(Error::Write)?;
     drop(file);
     let skipped = std::mem::take(&mut list.skipped);
+    let checked = if check { Some(verify::check(&part.path, password, list, is_archive(items), p)?) } else { None };
     p.stopped()?;
     let path = part.publish(wanted)?;
-    Ok(Encrypted { path, skipped })
+    let checked = checked.map(|c| c.named(&path)).transpose()?;
+    Ok(Encrypted { path, skipped, checked })
 }
 
 /// Whether `items` go in an archive: a folder, or more than one. A file alone is encrypted as it is.

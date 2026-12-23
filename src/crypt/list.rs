@@ -27,6 +27,12 @@ impl Stamp {
     fn listed(meta: &Metadata) -> Self {
         Self { len: meta.len(), modified: meta.modified().ok(), node: None }
     }
+
+    /// Whether `now` is the same file with the same content, given another name since.
+    pub(super) fn renamed(&self, now: &Self) -> bool {
+        let of_file = |s: &Self| (s.len, s.modified, s.node.map(|(disk, number, ..)| (disk, number)));
+        of_file(self) == of_file(now)
+    }
 }
 
 /// A file or a folder to encrypt.

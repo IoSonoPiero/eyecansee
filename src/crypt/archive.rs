@@ -100,6 +100,8 @@ pub(super) fn is_ours(plain: &mut Plain, file: &Path) -> Result<bool, Error> {
 /// An item of an archive, its name looked at.
 #[derive(Debug)]
 pub(super) struct Entry {
+    /// As written in the archive, without the "/" of a folder.
+    pub(super) name: String,
     pub(super) dir: bool,
     pub(super) size: u64,
     /// Where it goes, in the folder it is unpacked into.
@@ -130,7 +132,8 @@ pub(super) fn entries(plain: Plain, file: &Path) -> Result<(Zip, Vec<Entry>), Er
             _ => None,
         });
         let dir = one.is_dir();
-        all.push(Entry { dir, size: one.size(), place, date: exact.map(|s| UNIX_EPOCH + Duration::from_secs(s.into())), mode: one.unix_mode() });
+        let name = if dir { name.trim_end_matches('/').to_string() } else { name };
+        all.push(Entry { name, dir, size: one.size(), place, date: exact.map(|s| UNIX_EPOCH + Duration::from_secs(s.into())), mode: one.unix_mode() });
     }
     Ok((zip, all))
 }

@@ -24,6 +24,7 @@ fn links_and_pipes_left_out() {
     let mut skipped = made.skipped;
     skipped.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(skipped, [(odd, Skip::Name), (src.join("pipe"), Skip::NotAFile), (src.join("to a file"), Skip::Link), (src.join("to a folder"), Skip::Link)]);
+    assert!(made.checked.unwrap().items.iter().all(|i| !i.path.starts_with(d.at("outside"))));
     std::fs::create_dir(d.at("out")).unwrap();
     unlock(&made.path, &d.at("out")).unwrap();
     assert_eq!(tree(&d.at("out")).len(), 9);
@@ -43,7 +44,7 @@ fn a_name_that_ends_as_a_folder_of_windows() {
     let (odd, ok) = (d.put("in/a\\", b"odd"), d.put("in/dir\\/b", b"b"));
     let made = lock(&[d.at("in")], &d.at("in.zip.age")).unwrap();
     assert_eq!(made.skipped, [(odd.clone(), Skip::Name)]);
-    assert!(ok.exists());
+    assert!(made.checked.unwrap().items.iter().any(|i| i.path == ok));
     std::fs::create_dir(d.at("out")).unwrap();
     unlock(&made.path, &d.at("out")).unwrap();
     assert_eq!(tree(&d.at("out")).keys().collect::<Vec<_>>(), ["in", "in/dir\\", "in/dir\\/b"]);
@@ -62,6 +63,7 @@ fn an_unreadable_file_is_told() {
     }
     let made = lock(&[bad.clone(), ok.clone()], &d.at("in.zip.age")).unwrap();
     assert!(matches!(&made.skipped[..], [(path, Skip::Unreadable(_))] if *path == bad));
+    assert_eq!(made.checked.unwrap().items.iter().map(|i| &i.path).collect::<Vec<_>>(), [&ok]);
     assert!(matches!(lock(std::slice::from_ref(&bad), &d.at("bad.age")), Err(Error::Read(path, e)) if path == bad && e.kind() == std::io::ErrorKind::PermissionDenied));
     assert_eq!(tree_names(&d.0), ["in", "in.zip.age"]);
 }
@@ -94,8 +96,8 @@ fn other_programs_open_it_live() {
     }
     std::fs::write(src.join("small è.txt"), b"after it").unwrap();
     let start = std::time::Instant::now();
-    let made = encrypt(std::slice::from_ref(&src), &dir.join("Big.zip.age"), &good(), &Progress::default()).unwrap();
-    println!("encrypted in {:?}: {:?}", start.elapsed(), made.path);
+    let made = encrypt(std::slice::from_ref(&src), &dir.join("Big.zip.age"), &good(), true, &Progress::default()).unwrap();
+    println!("encrypted and checked in {:?}: {:?}", start.elapsed(), made.path);
     let start = std::time::Instant::now();
     let back = unlock(&made.path, &dir).unwrap();
     println!("decrypted in {:?}: {back:?}", start.elapsed());

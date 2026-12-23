@@ -87,7 +87,7 @@ fn bytes(n: usize) -> Vec<u8> {
 }
 
 fn lock(items: &[PathBuf], wanted: &Path) -> Result<Encrypted, Error> {
-    encrypt_with(CHEAP, items, wanted, &good(), &Progress::default())
+    encrypt_with(CHEAP, items, wanted, &good(), true, &Progress::default())
 }
 
 fn unlock(file: &Path, dir: &Path) -> Result<PathBuf, Error> {
@@ -103,8 +103,9 @@ fn a_file_there_and_back() {
         let src = d.put(&format!("in-{size}/photo.jpg"), &data);
         std::fs::File::options().write(true).open(&src).unwrap().set_modified(date).unwrap();
         let p = Progress::default();
-        let made = encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at(&format!("in-{size}/photo.jpg.age")), &good(), &p).unwrap();
-        assert_eq!((*p.phase.lock().unwrap(), p.done.load(Ordering::Relaxed)), (Phase::Encrypting, size as u64));
+        let made = encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at(&format!("in-{size}/photo.jpg.age")), &good(), true, &p).unwrap();
+        assert_eq!(made.checked.unwrap().items.len(), 1);
+        assert_eq!((*p.phase.lock().unwrap(), p.done.load(Ordering::Relaxed)), (Phase::Checking, size as u64));
         assert_eq!(std::fs::read(&src).unwrap(), data, "the original as it was");
         let sealed = std::fs::read(&made.path).unwrap();
         assert!(sealed.len() as u64 <= aged::sealed_size(size as u64), "{size}: {} bytes", sealed.len());
@@ -150,6 +151,7 @@ fn a_folder_there_and_back() {
     let before = tree(&d.at("in"));
     let made = lock(std::slice::from_ref(&src), &d.at("in/Trip.zip.age")).unwrap();
     assert!(made.skipped.is_empty());
+    assert_eq!(made.checked.unwrap().items.len(), 9);
     let sealed = std::fs::read(&made.path).unwrap();
     assert!(!sealed.windows(4).any(|w| w == b"Trip" || w == b"PK\x03\x04"), "a name in clear");
     std::fs::create_dir(d.at("out")).unwrap();
@@ -246,7 +248,7 @@ fn a_header_without_end_takes_no_memory() {
     assert!(peak < 1 << 20, "{peak} bytes");
 }
 
-/// Cancel in the middle: the half file goes and the originals stay.
+/// Cancel in the middle, of each phase: the half file goes and the originals stay.
 #[test]
 fn cancel_leaves_nothing() {
     const MIB64: u64 = 64 << 20;
@@ -256,19 +258,21 @@ fn cancel_leaves_nothing() {
     std::fs::File::create(&src).unwrap().set_len(MIB64).unwrap();
     let small = lock(&[folder(&d)], &d.at("in/Trip.zip.age")).unwrap().path;
     let before = tree_names(&d.at("in"));
-    let p = Progress::default();
-    let r = std::thread::scope(|s| {
-        s.spawn(|| {
-            while p.done.load(Ordering::Relaxed) == 0 {
-                std::thread::yield_now();
-            }
-            p.cancel.store(true, Ordering::Relaxed);
+    for phase in [Phase::Encrypting, Phase::Checking] {
+        let p = Progress::default();
+        let r = std::thread::scope(|s| {
+            s.spawn(|| {
+                while *p.phase.lock().unwrap() != phase || p.done.load(Ordering::Relaxed) == 0 {
+                    std::thread::yield_now();
+                }
+                p.cancel.store(true, Ordering::Relaxed);
+            });
+            encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), true, &p)
         });
-        encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), &p)
-    });
-    assert!(matches!(r, Err(Error::Stopped)), "{r:?}");
-    assert!(p.done.load(Ordering::Relaxed) < MIB64);
-    assert_eq!(tree_names(&d.at("in")), before);
+        assert!(matches!(r, Err(Error::Stopped)), "{phase:?}: {r:?}");
+        assert!(p.done.load(Ordering::Relaxed) < MIB64);
+        assert_eq!(tree_names(&d.at("in")), before, "{phase:?}");
+    }
     let p = Progress::default();
     p.cancel.store(true, Ordering::Relaxed);
     std::fs::create_dir(d.at("out")).unwrap();
@@ -357,6 +361,60 @@ fn a_zip_comes_back_as_it_was() {
     let back = unlock(&again.path, &d.0).unwrap();
     assert_eq!(back, d.at("again.zip"));
     assert_eq!(std::fs::read(back).unwrap(), std::fs::read(zip).unwrap());
+}
+
+/// The check tells an original changed since, and an encrypted file that holds something else.
+#[test]
+fn the_check_compares_with_the_originals() {
+    let d = Dir::new("check");
+    let p = Progress::default();
+    let data = bytes(150_000);
+    let src = d.put("a.bin", &data);
+    let sealed = lock(std::slice::from_ref(&src), &d.at("a.bin.age")).unwrap().path;
+    // Their stamps as the encryption takes them.
+    let read = |items: &[PathBuf]| {
+        let mut list = list::read(items, &p).unwrap();
+        list.items.iter_mut().filter(|i| !i.dir).for_each(|i| i.stamp = list::open(&i.path).unwrap().1);
+        list
+    };
+    let check = |sealed: &Path, items: &[PathBuf], archive| verify::check(sealed, &good(), read(items), archive, &p);
+    assert!(check(&sealed, std::slice::from_ref(&src), false).is_ok());
+    let list = read(std::slice::from_ref(&src));
+    std::fs::write(&src, &data).unwrap();
+    assert!(matches!(verify::check(&sealed, &good(), list, false, &p), Err(Error::Changed(path)) if path == src), "the same bytes, written again");
+    for other in [&data[..149_999], &[&data[..], b"x"].concat(), &{ let mut d = data.clone(); d[99_999] ^= 1; d }] {
+        std::fs::write(&src, other).unwrap();
+        assert!(matches!(check(&sealed, std::slice::from_ref(&src), false), Err(Error::Different(path)) if path == src));
+    }
+    // An archive: one item less, one more, another name, a byte.
+    let trip = folder(&d);
+    let sealed = lock(std::slice::from_ref(&trip), &d.at("Trip.zip.age")).unwrap().path;
+    assert!(check(&sealed, std::slice::from_ref(&trip), true).is_ok());
+    d.put("in/Trip/new", b"new");
+    assert!(matches!(check(&sealed, std::slice::from_ref(&trip), true), Err(Error::Different(_))));
+    std::fs::remove_file(trip.join("new")).unwrap();
+    std::fs::write(trip.join("Città 😀/deep/down/x"), b"y").unwrap();
+    assert!(matches!(check(&sealed, std::slice::from_ref(&trip), true), Err(Error::Different(p)) if p.ends_with("down/x")));
+    std::fs::rename(trip.join("Città 😀/deep/down/x"), trip.join("Città 😀/deep/down/z")).unwrap();
+    assert!(matches!(check(&sealed, std::slice::from_ref(&trip), true), Err(Error::Different(p)) if p.ends_with("down/z")));
+    assert!(matches!(verify::check(&sealed, &pw("another"), read(&[trip]), true, &p), Err(Error::WrongPassword)));
+}
+
+/// The same file with another name, and nothing else, is what `publish` makes of the encrypted one.
+#[test]
+fn a_file_known_after_its_rename() {
+    let d = Dir::new("renamed");
+    let (a, b) = (d.put("a", b"one"), d.at("b"));
+    let stamp = |path: &Path| list::open(path).unwrap().1;
+    let before = stamp(&a);
+    std::fs::rename(&a, &b).unwrap();
+    assert!(before.renamed(&stamp(&b)));
+    std::fs::write(&b, b"other").unwrap();
+    assert!(!before.renamed(&stamp(&b)));
+    // Another file, as long and with the same date.
+    let other = d.put("c", b"two");
+    std::fs::File::options().write(true).open(&other).unwrap().set_modified(before.modified.unwrap()).unwrap();
+    assert!(!before.renamed(&stamp(&other)));
 }
 
 /// An original written to after it was opened: the job stops, whether it grew, shrank or not.
