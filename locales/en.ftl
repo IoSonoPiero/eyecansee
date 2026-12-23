@@ -616,6 +616,10 @@ quit-convert-ask = **A conversion is still in progress.**
     If you close now, the conversion **is cancelled**:
     - the files already converted **stay**
     - no file **is left half written**
+# The same, while all the images go in a single PDF (#22): nothing of it is kept.
+quit-convert-ask-pdf = **A conversion is still in progress.**
+
+    If you close now, the conversion **is cancelled**: the PDF **is not made**
 quit-convert-ask-copy = **A copy is still in progress.**
 
     If you close now, the copy **is cancelled**:
@@ -1721,6 +1725,7 @@ convert-gif-quality = Colour reduction quality
 convert-tga-rle = Compressed (RLE; a few old programs cannot open it)
 convert-ico-reduced = An icon holds at most 256 × 256 pixels: the image is reduced.
 convert-on-white = No transparency in this format: transparent parts become white.
+convert-pdf-on-white = With loss, the transparent parts become white. Without loss they stay transparent.
 # A picture saved as PDF (#22): the page it goes on; A4, A3 and Letter are written so.
 convert-pdf-page = Page
 convert-pdf-paper-image = As large as the image
@@ -2791,7 +2796,7 @@ batch-pages-cut = { $detail }: the file is incomplete or damaged and not all its
 batch-pages-cut-some = { $detail }: the file is incomplete or damaged. Only the pages that can be read were saved.
 batch-pages-not-joined = { $detail }: its pages cannot be put together in a new TIFF.
 # The same two for a PDF (#22). $detail: the page, or the file.
-batch-page-not-in-pdf = { $detail } cannot be converted: no page of its file is in a PDF, because this one would be missing.
+batch-page-not-in-pdf = { $detail } cannot be read, so its file is in no PDF: a page would be missing.
 batch-pages-cut-pdf = { $detail }: the file is incomplete or damaged and not all its pages can be read. None of them is in a PDF.
 # The single PDF of all the images was not made (#22). $detail: its name; in the last, why.
 batch-pdf-too-large = The PDF **{ $detail }** was not made: it would be larger than 1 GB. Choose fewer images, a smaller size or a lower quality.

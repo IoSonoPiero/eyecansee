@@ -76,8 +76,11 @@ fn quality(ui: &mut egui::Ui, v: &mut u8, label: String) {
 /// than an icon (`big`); with several images, as if they all were.
 pub(crate) fn format_options(ui: &mut egui::Ui, o: &mut Options, alpha: bool, big: bool, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    if alpha && (matches!(o.format, Format::Jpeg | Format::Hdr) || o.format == Format::Pdf && !o.pdf_lossless) {
-        ui.weak(t("convert-on-white"));
+    match o.format {
+        Format::Jpeg | Format::Hdr if alpha => _ = ui.weak(t("convert-on-white")),
+        // A PDF may keep it.
+        Format::Pdf if alpha && !o.pdf_lossless => _ = ui.weak(t("convert-pdf-on-white")),
+        _ => {}
     }
     match o.format {
         Format::Jpeg => jpeg_options(ui, o, i18n),

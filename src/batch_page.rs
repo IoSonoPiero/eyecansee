@@ -210,6 +210,12 @@ impl Form {
         form
     }
 
+    /// PDF chosen, all the pictures in one or not (tests).
+    #[cfg(test)]
+    pub(crate) fn as_pdf(&mut self, one: bool) {
+        (self.format, self.one_pdf) = (Some(Format::Pdf), one);
+    }
+
     /// The one PDF can be asked for: its box shows.
     fn joins(&self) -> bool {
         self.format == Some(Format::Pdf) && self.several
@@ -329,6 +335,8 @@ pub struct Window {
     before: Option<Form>,
     /// When the work started: the summary says how long it took.
     started: Option<std::time::Instant>,
+    /// The work puts all the pictures in one PDF (`Job::one_pdf`).
+    one_pdf: bool,
 }
 
 /// For the diagnosis of issue #136 (the window narrow the first time on Windows, while FFmpeg
@@ -375,6 +383,11 @@ impl Window {
     /// The work under way: its files and its progress (the ✕ during a conversion, `quit_convert`).
     pub(crate) fn work(&self) -> Option<(&[String], &Arc<Progress>)> {
         self.progress.as_ref().map(|p| (self.paths.as_slice(), p))
+    }
+
+    /// The work under way puts all the pictures in one PDF, of which nothing stays if it stops.
+    pub(crate) fn one_pdf(&self) -> bool {
+        self.one_pdf
     }
 
     /// The work under way, and it never ends (tests).
@@ -431,7 +444,7 @@ impl App {
         if form.other.is_empty() {
             form.other = crate::navigation::shown(&self.base, &self.dir);
         }
-        self.batch = Some(Window { paths, dir: self.dir.clone(), progress: None, dest: Default::default(), left_out, kinds, preset: false, before, started: None });
+        self.batch = Some(Window { paths, dir: self.dir.clone(), progress: None, dest: Default::default(), left_out, kinds, preset: false, before, started: None, one_pdf: false });
         true
     }
 
@@ -499,7 +512,7 @@ impl App {
         }
         let dir = self.dir.clone();
         let to = Dest { op: loader.store(), dir: dir.clone(), create: false, home: false };
-        let mut w = Window { paths, dir: dir.clone(), progress: None, dest: (self.display(&dir), Some(dir)), left_out, kinds, preset: true, before: None, started: None };
+        let mut w = Window { paths, dir: dir.clone(), progress: None, dest: (self.display(&dir), Some(dir)), left_out, kinds, preset: true, before: None, started: None, one_pdf: false };
         let job = Job { format: None, size, tag: size.tag(), ..Job::default() };
         self.start_batch(&mut w, job, to, ctx);
         self.batch = Some(w);
@@ -626,7 +639,7 @@ impl App {
         job.page = self.i18n.t("batch-page");
         job.layers = Arc::new(self.cad_layer_choices());
         let p = Arc::new(Progress::default());
-        w.progress = Some(p.clone());
+        (w.progress, w.one_pdf) = (Some(p.clone()), job.one_pdf.is_some());
         w.started = Some(std::time::Instant::now());
         log!("batch: {} images to {:?}, {job:?}", w.paths.len(), w.dest.0);
         let (op, paths, ctx) = (loader.store(), w.paths.clone(), ctx.clone());
@@ -763,7 +776,7 @@ impl App {
 pub(crate) fn running(dir: &str, paths: Vec<String>) -> (Window, Arc<Progress>) {
     let p = Arc::new(Progress::default());
     p.total.store(paths.len(), Ordering::Relaxed);
-    let w = Window { paths, dir: dir.to_string(), progress: Some(p.clone()), dest: Default::default(), left_out: Vec::new(), kinds: &[], preset: false, before: None, started: Some(std::time::Instant::now()) };
+    let w = Window { paths, dir: dir.to_string(), progress: Some(p.clone()), dest: Default::default(), left_out: Vec::new(), kinds: &[], preset: false, before: None, started: Some(std::time::Instant::now()), one_pdf: false };
     (w, p)
 }
 

@@ -614,6 +614,10 @@ quit-convert-ask = **Una conversione è ancora in corso.**
     Se chiudi adesso, la conversione **viene interrotta**:
     - i file già convertiti **restano**
     - nessun file **resta a metà**
+# La stessa, mentre tutte le immagini vanno in un solo PDF (#22): non ne resta niente.
+quit-convert-ask-pdf = **Una conversione è ancora in corso.**
+
+    Se chiudi adesso, la conversione **viene interrotta**: il PDF **non viene creato**
 quit-convert-ask-copy = **Una copia è ancora in corso.**
 
     Se chiudi adesso, la copia **viene interrotta**:
@@ -1734,6 +1738,7 @@ convert-gif-quality = Qualità della riduzione dei colori
 convert-tga-rle = Compresso (RLE; qualche vecchio programma non lo apre)
 convert-ico-reduced = Un'icona contiene al massimo 256 × 256 pixel: l'immagine viene ridotta.
 convert-on-white = Questo formato non ha la trasparenza: le parti trasparenti diventano bianche.
+convert-pdf-on-white = Con perdita le parti trasparenti diventano bianche. Senza perdita restano trasparenti.
 # A picture saved as PDF (#22): the page it goes on; A4, A3 and Letter are written so.
 convert-pdf-page = Pagina
 convert-pdf-paper-image = Grande come l'immagine
@@ -2804,7 +2809,7 @@ batch-pages-cut = { $detail }: il file è incompleto o danneggiato e non si ries
 batch-pages-cut-some = { $detail }: il file è incompleto o danneggiato. Sono state salvate solo le pagine che si riescono a leggere.
 batch-pages-not-joined = { $detail }: le sue pagine non si possono riunire in un nuovo TIFF.
 # Le stesse due per un PDF (#22). $detail: la pagina, o il file.
-batch-page-not-in-pdf = { $detail } non si può convertire: nessuna pagina del suo file è in un PDF, perché mancherebbe questa.
+batch-page-not-in-pdf = { $detail } non si riesce a leggere, quindi il suo file non è in nessun PDF: mancherebbe una pagina.
 batch-pages-cut-pdf = { $detail }: il file è incompleto o danneggiato e non si riescono a leggere tutte le pagine. Nessuna è in un PDF.
 # Il PDF unico di tutte le immagini non è stato creato (#22). $detail: il suo nome; nell'ultima, il perché.
 batch-pdf-too-large = Il PDF **{ $detail }** non è stato creato: sarebbe più grande di 1 GB. Scegli meno immagini, dimensioni più piccole o una qualità più bassa.
