@@ -2192,6 +2192,7 @@ pages-off-here = Here a file cannot be replaced safely. Use Extract pages… and
 ## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
 
 ## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
+pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
 
 ## Pages of a TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = The file is not a TIFF.
@@ -3282,7 +3283,6 @@ pdf-password-wrong = Wrong password.
 pdf-error-page = This page is not in the PDF.
 pdf-error-timeout = The PDF took too long to answer.
 pdf-error-size = The PDF is larger than 1 GB: the PDF engine does not open files this large.
-pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
 pdf-find-hint = Search the document
 pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }

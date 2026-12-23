@@ -72,17 +72,22 @@ fn a_new_pdf_of_other_pages_is_refused() {
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-/// What is not a plan of the file, and one too long, are not sent.
+/// What is not a plan, and one too long, are not sent; a page not in the file is for the engine to
+/// say.
 #[test]
 fn a_wrong_plan_is_not_sent() {
     let e = engine(Duration::from_secs(5), Duration::from_secs(60));
     let nobody = scratch("no-engine").join("engine");
     let ask = |plan: &str| e.rebuild(&nobody, Path::new("/x/a.pdf"), 5, plan).unwrap_err();
-    for plan in ["", " ", "0 ", "0  1", "5", "3-5", "2-2", "3-1", "1-", "-1", "+1", "0r0", "0r4", "0r", "r1", "0r1r1", "0-1-2", "a", "0,1", "99999999999"] {
-        assert_eq!(ask(plan).0, NOT_MADE, "{plan:?}");
+    for plan in ["", " ", "0 ", "0  1", "2-2", "3-1", "1-", "-1", "+1", "0r0", "0r4", "0r", "r1", "0r1r1", "0-1-2", "a", "0,1", "99999999999", "0-4294967295"] {
+        assert_eq!(ask(plan), failed("bad plan"), "{plan:?}");
     }
     assert_eq!(ask(&["0"; MAX_PATH / 2].join(" ")), (NOT_MADE.to_string(), "plan or path too long".to_string()));
-    assert_eq!(ask("0").0, FAILED, "a plan that is sent: here there is no engine");
+    // Sent: here there is no engine to answer.
+    for plan in ["0", "5"] {
+        let (id, why) = ask(plan);
+        assert!(id == FAILED && why != "bad plan", "{plan}: {why}");
+    }
 }
 
 /// An engine before 1.5 says it does not know the requests, and goes on.

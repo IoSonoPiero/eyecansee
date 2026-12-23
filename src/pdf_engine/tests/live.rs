@@ -172,6 +172,11 @@ fn pdf_engine_write_live() {
     std::fs::write(&new, e.rebuild(&program, &pdf, 4, "2r3").unwrap().unwrap()).unwrap();
     assert_eq!(e.sizes(&program, &new).unwrap().unwrap(), [size(320.0, 420.0)]);
     assert_eq!(e.rebuild(&program, &pdf, 5, "4").unwrap_err().0, "pdf-error-page", "a file of other pages");
+    assert_eq!(e.rebuild(&program, &pdf, 4, "4").unwrap_err().0, "pdf-error-page", "a page not in the file");
+    // As the page grid asks.
+    let file = crate::pdf::OnDisk::local(pdf.clone());
+    assert_eq!(file.writable().unwrap().map(|w| w.pages), Some(4));
+    assert!(file.rebuild(4, "3 1").unwrap().is_some_and(|new| new.starts_with(b"%PDF")));
     assert_eq!(e.count(&program, &pdf), Ok(4), "the file is still the one asked about");
     assert_eq!(std::fs::read(&pdf).unwrap(), before);
     assert!(started_once(e), "started again");

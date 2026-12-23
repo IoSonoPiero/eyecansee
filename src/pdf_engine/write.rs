@@ -29,7 +29,6 @@ pub(crate) struct Writable {
 }
 
 /// What can be done to the pages of the PDF at `path`. `Ok(None)`: an engine before 1.5.
-#[allow(dead_code)] // until `pdf::OnDisk` asks
 pub(crate) fn writable(path: &Path) -> Result<Option<Writable>, (String, String)> {
     let program = program().ok_or_else(missing)?;
     engine().writable(&program, path)
@@ -38,7 +37,6 @@ pub(crate) fn writable(path: &Path) -> Result<Option<Writable>, (String, String)
 /// The PDF at `path`, of `pages` pages, with the pages of `plan`: the bytes of the new PDF, its pages
 /// counted. `Ok(None)`: an engine before 1.5. It may take `REBUILD_WAIT`, and the engine answers
 /// nobody else meanwhile.
-#[allow(dead_code)] // until `pdf::OnDisk` asks
 pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, (String, String)> {
     let program = program().ok_or_else(missing)?;
     engine().rebuild(&program, path, pages, plan)
@@ -60,7 +58,7 @@ impl Engine {
         };
         // Before they are sent: an engine takes a plan it cannot read for one out of step, and the
         // rest of a request too long for others.
-        let wanted = pages_of(plan, pages).ok_or_else(|| not_made(format!("not a plan of {pages} pages")))?;
+        let wanted = pages_of(plan).ok_or_else(|| failed("bad plan"))?;
         if plan.len() + path_bytes(path)?.len() > MAX_PATH {
             return Err(not_made("plan or path too long".into()));
         }
@@ -73,10 +71,10 @@ impl Engine {
     }
 }
 
-/// How many pages the PDF made with `plan` has, from one of `pages` pages; `None` for what is not a
-/// plan of it. A page named twice is left to the engine, which refuses it.
-fn pages_of(plan: &str, pages: u32) -> Option<u32> {
-    let number = |w: &str| w.bytes().all(|b| b.is_ascii_digit()).then(|| w.parse::<u32>().ok()).flatten().filter(|n| *n < pages);
+/// How many pages the PDF made with `plan` has; `None` for what is not a plan. A page named twice, or
+/// not in the file, is left to the engine, which refuses it.
+fn pages_of(plan: &str) -> Option<u32> {
+    let number = |w: &str| w.bytes().all(|b| b.is_ascii_digit()).then(|| w.parse::<u32>().ok()).flatten();
     let mut all = 0u32;
     for entry in plan.split(' ') {
         let kept = match entry.split_once('r') {

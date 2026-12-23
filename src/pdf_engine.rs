@@ -40,8 +40,6 @@ mod job;
 
 pub(crate) use ahead::{after_viewer, for_viewer};
 pub(crate) use said::read_line;
-// Asked by `pdf::OnDisk` for the page grid.
-#[allow(unused_imports)]
 pub(crate) use write::{Writable, rebuild, writable};
 
 /// The error without the engine: the grid and the viewer offer the download.
