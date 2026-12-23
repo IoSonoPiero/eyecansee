@@ -6,7 +6,7 @@ I documenti PDF compaiono nella griglia con la loro prima pagina come miniatura,
 
 ## Leggere un PDF
 
-Fai doppio clic su un PDF, oppure selezionalo e premi **Invio**. Si apre con le pagine larghe come la finestra, ma mai più grandi della loro misura vera: su uno schermo largo restano dei margini ai lati. Una striscia scura sottile separa una pagina dalla successiva.
+Fai doppio clic su un PDF, oppure selezionalo e premi **Invio**. Si apre con le pagine larghe come la finestra, ma mai oltre il 100%: su uno schermo largo restano dei margini ai lati. Una striscia scura sottile separa una pagina dalla successiva.
 
 | Tasto o mouse | Cosa fa |
 |---|---|
@@ -17,7 +17,7 @@ Fai doppio clic su un PDF, oppure selezionalo e premi **Invio**. Si apre con le 
 | **Ctrl** + rotellina | Ingrandire e rimpicciolire attorno al puntatore |
 | + e − | Ingrandire e rimpicciolire attorno al centro della finestra |
 | 0 | Torna allo zoom di apertura |
-| 1 | 100%: la pagina alla sua misura vera |
+| 1 | 100%: la misura della pagina su uno schermo da 96 punti per pollice. Su uno schermo con i punti più fitti la pagina si vede più piccola che sulla carta |
 | Trascinare fuori dal testo | Spostare le pagine |
 | →, Spazio | File successivo |
 | ←, Backspace | File precedente |
