@@ -26,7 +26,7 @@ use std::time::SystemTime;
 
 use super::listing::{self, Dots, Item};
 use super::{Conn, Server, abs, after, error, stopped, waited};
-use crate::source::{Error, NOT_FOUND, name, parent};
+use crate::source::{Error, NOT_FOUND, SILENT, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
 /// told from a link; or by LIST, on a server that lists every link as one (`told_by`): a folder.
@@ -359,6 +359,17 @@ impl Server {
         with!(self, path, |c| c.s.rmdir(abs(path)).await)
     }
 
+    /// The size of a file to copy whole: of a link the size of the file it leads to, asked (SIZE),
+    /// an error where the server does not say it. Asked too for one so small that it could be a
+    /// link and that LIST did not show (a hidden name): there an answer refused leaves the size
+    /// of the listing.
+    async fn whole_size(&self, path: &str, f: &Item) -> Result<u64, Error> {
+        if !f.link && (f.listed || f.size > listing::LINK_SIZE) {
+            return Ok(f.size);
+        }
+        self.size(path).await.or_else(|e| if f.link { Err(e) } else { Ok(f.size) })
+    }
+
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too
     /// (`transfer::place`), folders before what they contain: path and size (folders end in "/",
     /// size 0).
@@ -399,8 +410,16 @@ impl Server {
                         todo.push((format!("{path}/"), Some(dots.here.clone())));
                     }
                 } else {
-                    let size = self.file_size(&path, f).await;
-                    found.push((path, size));
+                    match self.whole_size(&path, f).await {
+                        Ok(size) => found.push((path, size)),
+                        Err(e) if e.0 == SILENT => return Err(e),
+                        // Never copied by the size of the link: it could be cut there without a
+                        // word, and a move would then delete the link (23/12, FTPLF).
+                        Err(e) => {
+                            log!("ftp: {path:?} left out of the walk, the size of its file not known: {e:?}");
+                            p.failed.lock().unwrap().push((path, e));
+                        }
+                    }
                     p.found.fetch_add(1, Ordering::Relaxed);
                 }
             }

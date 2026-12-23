@@ -89,6 +89,11 @@
 //!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead,
 //!   and every folder once a test sets `Seen::tells` (B2C, 19/12: where the listings tell no link
 //!   from a folder, nothing is deleted, and a test of something else needs a server that tells);
+//! - for a link to a file that MLSD shows as a file with the length of the path the link holds
+//!   (FTPLF, 23/12, seen on ProFTPD 1.3.8 with `ShowSymlinks off`, whose LIST and SIZE give the
+//!   file's): `/lf/` (`a.jpg`, `long.jpg`, `short.jpg` and the hidden `.dot.jpg`, links to files
+//!   of `/lf-real/` longer and shorter than their paths; LIST leaves the hidden one out), and
+//!   `/nosize/lk/l.jpg`, a link LIST shows as one where there is no SIZE;
 //! - for the links that lead nowhere, in a trash and out of it (FTPRB, 23/12): `/rb/` and
 //!   `/rb-off/` (`fake/broken.rs`);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
@@ -179,7 +184,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -395,6 +400,16 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("pf", "locked", Kind::Dir),
     ("pf/locked", "a.jpg", Kind::File(PHOTO)),
     ("pf/locked", "link", Kind::Link("pf/keep")),
+    ("", "lf", Kind::Dir),
+    ("lf", "a.jpg", Kind::File(PHOTO)),
+    ("lf", "long.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("lf", "short.jpg", Kind::FileLink("lf-real", "short.jpg")),
+    ("lf", ".dot.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("", "lf-real", Kind::Dir),
+    ("lf-real", "long.jpg", Kind::File(UNO)),
+    ("lf-real", "short.jpg", Kind::File(PHOTO)),
+    ("nosize", "lk", Kind::Dir),
+    ("nosize/lk", "l.jpg", Kind::FileLink("lf-real", "long.jpg")),
     ("", "rb", Kind::Dir),
     ("rb", "keep", Kind::Dir),
     ("rb/keep", "k.jpg", Kind::File(PHOTO)),
@@ -858,6 +873,13 @@ fn line(dir: &str, name: &str, kind: &Kind) -> String {
         Kind::Link(_) | Kind::FileLink(..) if go => format!("Lrwxrwxrwx 1 ftp ftp {:>12} Nov 21 08:25 {name}\r\n", link_size(kind)),
         Kind::Link(to) if unread => format!("lrwxrwxrwx    1 me       users           1 2026-10-30 09:10 {name} -> /{to}\r\n"),
         Kind::Link(to) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{to}\r\n"),
+        Kind::FileLink(d, n) if off => {
+            let size = ITEMS.iter().find_map(|(dir, name, k)| match k {
+                Kind::File(c) if dir == d && name == n => Some(c.len()),
+                _ => None,
+            });
+            format!("-rw-r--r--    1 me       users {:>11} Oct 30 09:10 {name}\r\n", size.unwrap_or_default())
+        }
         Kind::FileLink(d, n) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{d}/{n}\r\n"),
     }
 }

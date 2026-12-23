@@ -18,10 +18,10 @@ use super::{Kind, Seen};
 
 /// The folders listed as ProFTPD with `ShowSymlinks off` lists them: those of `OFF`, those their
 /// links lead to, and `/pf/`, `/f1-from/` and `/f1-to/` with everything below them; so too `/rb/`,
-/// its links told as links, and `/rb-off/` (`super::broken`).
+/// its links told as links, `/rb-off/` (`super::broken`) and `/lf/`.
 pub(super) fn faithful(dir: &str) -> bool {
     let tree = |top: &str| dir == top || dir.strip_prefix(top).is_some_and(|d| d.starts_with('/'));
-    super::OFF.contains(&dir) || matches!(dir, "target" | "dup-off/real") || ["pf", "f1-from", "f1-to", "rb", "rb-off"].into_iter().any(tree)
+    super::OFF.contains(&dir) || matches!(dir, "target" | "dup-off/real") || ["pf", "f1-from", "f1-to", "rb", "rb-off", "lf"].into_iter().any(tree)
 }
 
 /// The `unique` of a folder (`kind` 'd') or of a file ('f') at its real path, as `Seen::mlst`
@@ -69,7 +69,8 @@ impl Seen {
                 Kind::File(c) => format!("modify=20261219100000;perm=adfrw;size={};type=file;unique={}; {name}\r\n", c.len(), unique('f', &real)),
                 // Only with `Seen::tells`: as a file of its size.
                 Kind::Broken(size) => format!("modify=20261219100000;perm=adfrw;size={size};type=file;unique={}; {name}\r\n", unique('f', &real)),
-                Kind::FileLink(..) => unreachable!("not in the folders ProFTPD lists"),
+                // The size of the link itself, the length of the path it holds (23/12, FTPLF).
+                Kind::FileLink(to, file) => format!("modify=20261219100000;perm=adfrw;size={};type=file;unique={}; {name}\r\n", format!("../{to}/{file}").len(), unique('f', &format!("{to}/{file}"))),
             };
         }
         lines
