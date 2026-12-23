@@ -261,9 +261,14 @@ mod tests {
         let one = turned(&en, String::new(), "x", &["a.gif".into()], &[], &[]);
         assert_eq!(plain(&one.text), "x\n\n1 image skipped\n- a.gif\n\nIt is animated, is a motion photo or carries a depth map: Save does not write it again.");
         assert_eq!(plain(&turned(&en, String::new(), "x", &["a.gif".into(), "b.gif".into()], &[], &[]).text).lines().last(), Some("They are animated, are motion photos or carry a depth map: Save does not write them again."));
-        // Pictures in Italian: "e altre", "e un'altra" (Piero, 21/11).
-        assert!(turned(&it, String::new(), "x", &names(15), &names(11), &[]).text.contains("\n- e un'altra\n\n"));
-        assert!(turned(&it, String::new(), "x", &names(15), &[], &[]).text.contains("\n- e altre 5\n\n"));
+        // Pictures in Italian: "e altre", "e un'altra" (Piero, 21/11). The sentence of a part comes
+        // after its names, a blank line between them and before the next part; a part without a
+        // sentence ends with its names, here the too large ones, the last thing in the window.
+        let why = "Sono animate, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.";
+        let two = turned(&it, String::new(), "x", &names(15), &names(11), &[]).text;
+        assert!(two.contains(&format!("\n- e altre 5\n\n{why}\n\n**11 immagini troppo grandi")) && two.ends_with("\n- e un'altra"), "{two}");
+        let alone = turned(&it, String::new(), "x", &names(15), &[], &[]).text;
+        assert!(alone.ends_with(&format!("\n- e altre 5\n\n{why}")), "{alone}");
         let none = turned(&en, "Rotated".into(), "**3** done.", &[], &[], &[]);
         assert!(!none.warning && none.copy.is_none() && none.text == "**3** done.");
     }
