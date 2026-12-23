@@ -625,10 +625,8 @@ impl Phone {
         left::taken(&self.serial, dest);
         if there {
             // `Store::recover`, at a listing meanwhile, would delete the new file next to its item.
-            source::SAVING.lock().unwrap().insert(dest.to_string());
-            let r = self.copy_over(path, dest, cancel).await;
-            source::SAVING.lock().unwrap().remove(dest);
-            return r;
+            let _saving = crate::save_lock::saving_on_phone(self, dest);
+            return self.copy_over(path, dest, cancel).await;
         }
         let dir = source::parent(dest);
         if !self.clash(path, &dir).await? {

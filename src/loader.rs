@@ -32,6 +32,7 @@ pub(crate) use pdf_load::on_disk as pdf_on_disk;
 
 pub(crate) use msg::replaced;
 pub use msg::Msg;
+pub use turn::Made;
 
 /// Error id of an image left out of "Save": animated, several pages, a Motion Photo (`save_back::can_turn_in_place`).
 pub const SKIPPED: &str = "save-skipped";

@@ -287,14 +287,14 @@ impl App {
     /// Overwrite? The original goes where a deletion would send it (the trash, usually). What is
     /// written is the file prepared for this image and turn; if either changed, it is dropped.
     pub(crate) fn save_window(&mut self, ctx: &egui::Context) {
-        let Some((path, turn, data, lossy)) = self.save_ready.clone() else { return };
+        let Some((path, turn, made)) = self.save_ready.clone() else { return };
         if !self.viewed(&path) || turn != self.turn {
             self.save_ready = None;
             return;
         }
         let Some(loader) = &self.loader else { return };
         let how = loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep);
-        let text = format!("{}{}", self.save_confirm_text(&path, how, lossy), self.only_this_page(&path));
+        let text = format!("{}{}", self.save_confirm_text(&path, how, made.lossy), self.only_this_page(&path));
         let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
         // Enter and Esc arrive as `answer` (`raw_input_hook`).
         let answer = crate::confirm::answer(ctx, &mut self.key_answer, "save");
@@ -305,10 +305,10 @@ impl App {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
                 // A video: its rotation written when it is saved, nothing prepared (#125).
-                if crate::decode::is_video(&path) && data.is_empty() {
+                if crate::decode::is_video(&path) && made.data.is_empty() {
                     loader.replace(vec![path.clone()], turn, how);
                 } else {
-                    loader.replace_with(path.clone(), data, how);
+                    loader.replace_with(path.clone(), made, how);
                     // Drawn as it is now until the file written is read (RF).
                     self.held = crate::held::shown(&self.full, self.viewing, &path, turn);
                 }

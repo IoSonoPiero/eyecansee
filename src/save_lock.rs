@@ -7,24 +7,46 @@
 //! left is tidied up at the next listing, as before. The lock files stay when a save is done:
 //! removed, a window starting to save the same image in that moment locked a file of no name, and
 //! its save was not told (audit 8/12 R2.2). They are emptied at the start of a window alone (`tidy`).
+//!
+//! Between the original put away and the new file in its place there is no file of that name for a
+//! moment: a folder read then, or a read of the file, tells of it with a `Watch`, and it is not
+//! taken for a file deleted (SALVGR: the viewer closed during a Save).
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::proc_lock::Held;
-use crate::source::{Store, SAVING};
+use crate::source::{self, Listing, Store, SAVING};
 
 /// Images being saved (`SAVING`), and the locks held for those on this computer; both let go
 /// when dropped.
 pub(crate) struct Saving {
     paths: Vec<String>,
     locks: Vec<Held>,
+    keys: Vec<Key>,
 }
 
 /// `paths` of `op` being saved over, until the returned value is dropped.
 pub(crate) fn saving(op: &Store, paths: Vec<String>) -> Saving {
-    SAVING.lock().unwrap().extend(paths.iter().cloned());
+    let keys = paths.iter().map(|p| key(op, p)).collect();
     let locks = paths.iter().filter_map(|p| op.local_file(p)).filter_map(|f| take(&f)).collect();
-    Saving { paths, locks }
+    start(paths, locks, keys)
+}
+
+/// `saving` of the item `path` of `phone`.
+pub(crate) fn saving_on_phone(phone: &crate::mtp::Phone, path: &str) -> Saving {
+    start(vec![path.to_string()], Vec::new(), vec![(phone_place(phone), path.to_string())])
+}
+
+fn start(paths: Vec<String>, locks: Vec<Held>, keys: Vec<Key>) -> Saving {
+    SAVING.lock().unwrap().extend(paths.iter().cloned());
+    let mut saves = saves();
+    for (_, seen) in &mut saves.watches {
+        seen.extend(keys.iter().cloned());
+    }
+    saves.now.extend(keys.iter().cloned());
+    Saving { paths, locks, keys }
 }
 
 impl Drop for Saving {
@@ -36,7 +58,125 @@ impl Drop for Saving {
         drop(s);
         // Let go (`Held`); the files stay for the next save of the same image, in any window.
         self.locks.clear();
+        let mut saves = saves();
+        for k in &self.keys {
+            if let Some(i) = saves.now.iter().position(|n| n == k) {
+                saves.now.swap_remove(i);
+            }
+        }
     }
+}
+
+/// A file saved over: where it is and its path there. `SAVING` has the path alone, which may be of
+/// another place too. A file of this computer by its whole path.
+type Key = (String, String);
+
+fn key(op: &Store, path: &str) -> Key {
+    match (op, op.local_file(path)) {
+        (_, Some(file)) => (String::new(), file.to_string_lossy().into_owned()),
+        (Store::Mtp(phone), _) => (phone_place(phone), path.to_string()),
+        _ => (op.place(path).unwrap_or_default(), path.to_string()),
+    }
+}
+
+fn phone_place(phone: &crate::mtp::Phone) -> String {
+    format!("phone {phone:p}")
+}
+
+/// The saves of this window on their way, and those each `Watch` has seen.
+struct Saves {
+    now: Vec<Key>,
+    watches: Vec<(u64, Vec<Key>)>,
+    next: u64,
+}
+
+static SAVES: Mutex<Saves> = Mutex::new(Saves { now: Vec::new(), watches: Vec::new(), next: 0 });
+
+fn saves() -> std::sync::MutexGuard<'static, Saves> {
+    SAVES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// How long a listing waits for a save of this window, and for one of another window, whose end is
+/// only seen by its lock. The file is away for much less; a save that hangs does not hold a folder.
+const WAIT: Duration = Duration::from_secs(60);
+const WAIT_OTHER: Duration = Duration::from_secs(2);
+
+/// Kept while a folder or a file is read: every save of this window on its way at some moment
+/// meanwhile, also one started and ended in between.
+pub(crate) struct Watch(u64);
+
+pub(crate) fn watch() -> Watch {
+    let mut saves = saves();
+    saves.next += 1;
+    let (id, seen) = (saves.next, saves.now.clone());
+    saves.watches.push((id, seen));
+    Watch(id)
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        saves().watches.retain(|(id, _)| *id != self.0);
+    }
+}
+
+impl Watch {
+    fn seen(&self) -> Vec<Key> {
+        saves().watches.iter().find(|(id, _)| *id == self.0).map(|(_, seen)| seen.clone()).unwrap_or_default()
+    }
+
+    /// Whether `path` of `op`, not found by a read, was being saved over: by this window meanwhile,
+    /// or by another one now.
+    pub(crate) fn saw(&self, op: &Store, path: &str) -> bool {
+        self.seen().contains(&key(op, path)) || op.local_file(path).is_some_and(|f| being_saved(&f))
+    }
+
+    /// The folder `dir`, read meanwhile as `listing`, is to be read again: a file saved over
+    /// is not in it, and that save has ended now (waited for here). `false`: the listing is right,
+    /// or the save took too long.
+    pub(crate) async fn read_too_soon(&self, op: &Store, dir: &str, listing: &Listing) -> bool {
+        if listing.missing {
+            return false;
+        }
+        let away = |path: &str| !has(listing, source::name(path));
+        let here = |k: &Key| format!("{dir}{}", k.1.rsplit(std::path::is_separator).next().unwrap_or_default());
+        let ours: Vec<Key> = self.seen().into_iter().filter(|k| key(op, &here(k)) == *k && away(&here(k))).collect();
+        if !ours.is_empty() {
+            log!("listing {dir:?}: read while {ours:?} was being saved, to be read again");
+            return ended(dir, WAIT, || !ours.iter().any(|k| saves().now.contains(k))).await;
+        }
+        // Another window's, by the hidden files it has there.
+        let others: Vec<PathBuf> = listing.leftovers.iter().filter_map(|f| crate::trash::image_of(dir, f)).filter(|p| away(p)).filter_map(|p| op.local_file(&p)).collect();
+        others.iter().any(|f| being_saved(f) || f.exists()) && ended(dir, WAIT_OTHER, || !others.iter().any(|f| being_saved(f))).await
+    }
+}
+
+/// Whether `listing` has an item called `name`, shown or not.
+fn has(listing: &Listing, name: &str) -> bool {
+    let files = listing.files.iter().chain(&listing.trashed).map(|f| &f.path);
+    files.chain(&listing.dirs).map(|p| source::name(p)).chain(listing.unseen.iter().map(String::as_str)).any(|n| source::same_name(n, name))
+}
+
+/// Waits until `done`, `limit` at most, to read `dir` again: whether it is.
+async fn ended(_dir: &str, limit: Duration, done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        #[cfg(test)]
+        WAITED.lock().unwrap().insert(_dir.to_string());
+        if start.elapsed() > limit {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    true
+}
+
+/// Tests: the folders whose listing waited for a save.
+#[cfg(test)]
+static WAITED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+
+#[cfg(test)]
+pub(crate) fn waited_for(dir: &str) -> bool {
+    WAITED.lock().unwrap().contains(dir)
 }
 
 /// At the start of a window alone (`temp_file::remove_old_copies`): the lock files of the saves
@@ -84,6 +224,109 @@ mod tests {
     use opendal::{services, Operator};
 
     use super::*;
+
+    /// The store of the folder `name` made for this run, with the folder `in_it` in it.
+    fn disk(name: &str, in_it: &str) -> (PathBuf, Store) {
+        let root = std::env::temp_dir().join(format!("eyecansee-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(in_it)).unwrap();
+        (root.clone(), Store::Dal(Operator::new(services::Fs::default().root(&root.to_string_lossy())).unwrap()))
+    }
+
+    /// `dir` of `op` listed; `then` runs once the listing waits for a save, or has come without.
+    fn listed_during(op: &Store, dir: &str, then: impl FnOnce()) -> Vec<String> {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let come = std::cell::Cell::new(false);
+            let list = async {
+                let l = op.list(dir).await.unwrap();
+                come.set(true);
+                l.files.iter().map(|f| source::name(&f.path).to_string()).collect()
+            };
+            let end = async {
+                let wait = crate::test_wait::Wait::new();
+                while !come.get() && !waited_for(dir) {
+                    wait.check(|| "the listing neither came nor waited".into());
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                then();
+            };
+            tokio::join!(list, end).0
+        })
+    }
+
+    /// SALVGR: a folder read while the original of a save is put away and the new file not yet in
+    /// its place has the file all the same; one really gone, its save failed, is not there.
+    #[test]
+    fn a_folder_read_in_the_middle_of_a_save_has_the_file() {
+        let (root, op) = disk("salvgr-list", "salvgr-there");
+        std::fs::create_dir_all(root.join("salvgr-gone")).unwrap();
+        for (dir, back) in [("salvgr-there/", true), ("salvgr-gone/", false)] {
+            let at = |n: &str| root.join(dir).join(n);
+            std::fs::write(at("b.jpg"), b"b").unwrap();
+            // What `replace::swap` has there at that moment, but for the original in the trash.
+            std::fs::write(at(".a.jpg.eyecansee-new"), b"a turned").unwrap();
+            let save = saving(&op, vec![format!("{dir}a.jpg")]);
+            let files = listed_during(&op, dir, || {
+                if back {
+                    std::fs::rename(at(".a.jpg.eyecansee-new"), at("a.jpg")).unwrap();
+                } else {
+                    std::fs::remove_file(at(".a.jpg.eyecansee-new")).unwrap();
+                }
+                drop(save);
+            });
+            assert_eq!(files, if back { vec!["a.jpg", "b.jpg"] } else { vec!["b.jpg"] }, "{dir}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// SALVGR, the save in another window: told by its lock alone.
+    #[test]
+    fn a_folder_read_in_the_middle_of_a_save_of_another_window_has_the_file() {
+        let (root, op) = disk("salvgr-other", "salvgr-other");
+        let at = |n: &str| root.join("salvgr-other").join(n);
+        std::fs::write(at(".a.jpg.eyecansee-new"), b"a turned").unwrap();
+        std::fs::write(at(".a.jpg.eyecansee-old"), b"a").unwrap();
+        let other = take(&op.local_file("salvgr-other/a.jpg").unwrap()).unwrap();
+        let files = listed_during(&op, "salvgr-other/", || {
+            std::fs::rename(at(".a.jpg.eyecansee-new"), at("a.jpg")).unwrap();
+            drop(other);
+        });
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(files, ["a.jpg"]);
+    }
+
+    /// SALVGR: a watch sees the saves on their way, also one started and ended while it is kept, of
+    /// its place only (disk, phone, server); a save ends whatever its end, a failure too.
+    #[test]
+    fn a_watch_sees_the_saves_of_its_place() {
+        let (root, op) = disk("salvgr-watch", "salvgr-watch");
+        let (elsewhere, other) = disk("salvgr-watch-2", "salvgr-watch");
+        let phone = std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-made-up"));
+        let on_phone = Store::Mtp(phone.clone());
+        let ftp = Store::Ftp(crate::ftp::Server::shared(crate::ftp::tests::fake::start().0));
+        let path = "salvgr-watch/a.jpg";
+        let during = |save: &dyn Fn() -> Saving| {
+            let w = watch();
+            drop(save());
+            let seen = [&op, &other, &on_phone, &ftp].map(|s| w.saw(s, path));
+            assert_eq!([&op, &other, &on_phone, &ftp].map(|s| watch().saw(s, path)), [false; 4], "never let go");
+            seen
+        };
+        assert_eq!(during(&|| saving(&op, vec![path.into()])), [true, false, false, false]);
+        assert_eq!(during(&|| saving(&on_phone, vec![path.into()])), [false, false, true, false]);
+        assert_eq!(during(&|| saving_on_phone(&phone, path)), [false, false, true, false]);
+        assert_eq!(during(&|| saving(&ftp, vec![path.into()])), [false, false, false, true]);
+        // A save that fails: a folder is in the place of the new file.
+        std::fs::write(root.join(path), b"a").unwrap();
+        std::fs::create_dir_all(root.join("salvgr-watch/.a.jpg.eyecansee-new/x")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let w = watch();
+        rt.block_on(crate::replace::replace(&op, path, b"new".to_vec(), source::Deletion::Permanent)).unwrap_err();
+        assert!(w.saw(&op, path) && !watch().saw(&op, path), "a failed save still on its way");
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+    }
 
     /// Audit 8/12 F.1: another window saving `a.jpg` (its new file being written) and `b.jpg` (its
     /// original put aside, the new file about to take its name), with nothing of them in this

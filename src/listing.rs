@@ -646,6 +646,56 @@ mod tests {
         assert!(!h.app.relisting.contains(&here), "the mark of the reading gone with it");
     }
 
+    /// SALVGR: the folder read again just while a Save has put the original away and its new file is
+    /// not yet in its place: the viewer stays open on its file, the only one of the folder or not,
+    /// and the selection of the grid too. The save failed and the file really gone: the viewer goes
+    /// as at any reading without it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_reading_in_the_middle_of_a_save_keeps_viewer_and_selection() {
+        if crate::audit_family_1::own_folder("listing::tests::a_reading_in_the_middle_of_a_save_keeps_viewer_and_selection") {
+            return;
+        }
+        let (alone, three) = ([("b.png", 8, 6)], [("a.png", 8, 6), ("b.png", 8, 6), ("c.png", 8, 6)]);
+        for (name, files, viewer, back) in [("mid-save-alone", &alone[..], true, true), ("mid-save-three", &three[..], true, true), ("mid-save-grid", &three[..], false, true), ("mid-save-gone", &alone[..], true, false)] {
+            let dir = sized(name, files);
+            let mut h = crate::audit_family_1::Harness::new(&dir);
+            h.until(|a| a.files().len() == files.len() && a.listing_pending.is_empty(), "listed");
+            // Its events would read the folder at any moment: here it is read when asked.
+            h.app.watcher = None;
+            let at = h.app.files().iter().position(|f| f.path.ends_with("b.png")).unwrap();
+            let path = h.app.files()[at].path.clone();
+            (h.app.selected, h.app.cursor) = (at, true);
+            if viewer {
+                h.app.activate(at);
+                h.until(|a| a.zoom_of == Some(at), "b.png shown");
+            }
+            let save = crate::save_lock::saving(&h.app.loader.as_ref().unwrap().store(), vec![path.clone()]);
+            let (file, new) = (dir.join("b.png"), dir.join(".b.png.eyecansee-new"));
+            std::fs::rename(&file, &new).unwrap();
+            let here = h.app.dir.clone();
+            h.app.relist(here.clone());
+            h.until(|a| a.listing_pending.is_empty() || crate::save_lock::waited_for(&here), "the folder read");
+            if back {
+                std::fs::rename(&new, &file).unwrap();
+            } else {
+                std::fs::remove_file(&new).unwrap();
+            }
+            drop(save);
+            h.until(|a| a.listing_pending.is_empty(), "the listing come");
+            h.frame(Vec::new());
+            let on = |i: Option<usize>| i.and_then(|i| h.app.files().get(i)).map(|f| f.path.clone());
+            if back {
+                assert_eq!(on(Some(h.app.selected)), Some(path.clone()), "{name}: the selection");
+                assert_eq!(on(h.app.viewing), viewer.then_some(path), "{name}: the viewer");
+                assert_eq!(h.app.files().len(), files.len(), "{name}");
+            } else {
+                assert_eq!((h.app.viewing, h.app.files().len()), (None, 0), "{name}: still there");
+            }
+            assert!(h.app.notice.is_none(), "{name}: {:?}", h.app.notice.as_ref().map(|n| &n.text));
+        }
+    }
+
     /// Check of 9/12 D9: a file deleted while a reading of its folder was on its way (on a share
     /// of the network the timed one) came back in the grid with that reading, read before the
     /// deletion, until the next one, seconds later. It stays out, and the folder is read once more
