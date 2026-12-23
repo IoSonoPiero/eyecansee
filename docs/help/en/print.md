@@ -31,7 +31,7 @@ At the right you choose how everything goes on the sheets. The scaling, the posi
   - **Fit to printable area**: made larger or smaller, up to the edge the printer reaches, with nothing cut off.
   - **Fill, cutting the edges**: the sheet is filled, and what goes past it is cut off. **Position** says which part stays.
 - **Position**: in the middle, at a side or in a corner of the sheet.
-- **Margin**: the space left empty on each side, in millimetres, besides the edge the printer cannot reach.
+- **Margin**: the space left empty on each side, in millimetres, besides the edge the printer cannot reach. With the scaling **None** it does not make the image or the page smaller: it only moves it, when the position is at a side or in a corner and there is room on the sheet.
 
 The sheet always turns like the image or the page.
 

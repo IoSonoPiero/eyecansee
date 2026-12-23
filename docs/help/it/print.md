@@ -31,7 +31,7 @@ A destra scegli come va tutto sui fogli. La scala, la posizione e il margine res
   - **Adatta alla zona stampabile**: ingrandisce o rimpicciolisce fino al bordo a cui arriva la stampante, senza tagliare niente.
   - **Riempi, tagliando i bordi**: il foglio è pieno, e ciò che esce viene tagliato. **Posizione** dice quale parte resta.
 - **Posizione**: al centro, su un lato o in un angolo del foglio.
-- **Margine**: lo spazio lasciato vuoto su ogni lato, in millimetri, oltre al bordo che la stampante non raggiunge.
+- **Margine**: lo spazio lasciato vuoto su ogni lato, in millimetri, oltre al bordo che la stampante non raggiunge. Con la scala **Nessuna** non rimpicciolisce l'immagine o la pagina: la sposta soltanto, quando la posizione è su un lato o in un angolo e sul foglio c'è spazio.
 
 Il foglio si gira sempre come l'immagine o la pagina.
 
