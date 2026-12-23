@@ -12,12 +12,15 @@ use crate::icons::{self, Icon};
 use crate::source;
 use crate::{App, Focus};
 
+/// Under this side a thumbnail has no room for the signs over it: the least of the slider.
+const SMALL: f32 = 64.0;
+
 impl App {
     /// Whether a cell shows its tooltip: not under a confirmation, and only with the pointer on
     /// the cell itself. egui keeps an open tooltip while the pointer stays inside the widget's
     /// rectangle, also with a window come over it: the guide opened with F1 stayed under the
     /// tooltip of the cell beneath (Windows, 2026-11-10).
-    fn cell_tip(&self, response: &egui::Response) -> bool {
+    pub(crate) fn cell_tip(&self, response: &egui::Response) -> bool {
         !self.asking() && response.hovered()
     }
 
@@ -165,9 +168,12 @@ impl App {
     }
 
     /// The thumbnail of an image (`file`: index among the images) in the square `thumb_rect`, a
-    /// sign while it is made or if it failed.
+    /// sign while it is made or if it failed. In a small square (a row of the details view, whose
+    /// columns say the kind of file) the signs are larger, and those over the thumbnail left out.
     pub(crate) fn thumb_picture(&self, painter: &egui::Painter, visuals: &egui::Visuals, thumb_rect: Rect, file: usize) {
         let side = thumb_rect.width();
+        let small = side < SMALL;
+        let sign = Rect::from_center_size(thumb_rect.center(), egui::Vec2::splat(side * if small { 0.7 } else { 0.45 }));
         let dim = visuals.weak_text_color();
         match self.thumbs.get(&file) {
             Some(Ok(tex)) => {
@@ -180,6 +186,7 @@ impl App {
                 painter.image(tex.id_at(image.width() * painter.ctx().pixels_per_point() / size.x), image, uv, Color32::WHITE);
                 let badge = Rect::from_min_size(image.left_bottom() + vec2(4.0, -28.0), vec2(24.0, 24.0));
                 match self.files().get(file).map(|f| f.path.as_str()) {
+                    _ if small => {}
                     Some(p) if crate::decode::is_video(p) => icons::paint(painter, Icon::Video, badge),
                     // An audio file with its cover.
                     Some(p) if crate::decode::is_audio(p) => icons::paint(painter, Icon::Audio, badge),
@@ -190,24 +197,21 @@ impl App {
             // beside it, for an audio file too. The warning is kept for files that are damaged or
             // not supported (2026-11-08).
             Some(Err(e)) if let Some(icon) = engine_sign(e, self.files().get(file).map_or("", |f| f.path.as_str())) => {
-                let sign = Rect::from_center_size(thumb_rect.center(), vec2(side * 0.45, side * 0.45));
                 icons::paint(painter, icon, sign);
-                icons::paint(painter, Icon::Download, Rect::from_min_size(sign.right_bottom() - vec2(side * 0.08, side * 0.14), vec2(side * 0.18, side * 0.18)));
+                let beside = Rect::from_min_size(sign.right_bottom() - vec2(side * 0.08, side * 0.14), vec2(side * 0.18, side * 0.18));
+                icons::paint(painter, Icon::Download, if small { Rect::from_min_max(thumb_rect.max - vec2(16.0, 16.0), thumb_rect.max) } else { beside });
             }
             // Too large for the computer's memory (#177), or a model beyond its cap: a sign and why, in
             // place of the warning.
+            Some(Err(e)) if let Some(icon) = too_large_sign(e).filter(|_| small) => icons::paint(painter, icon, sign),
             Some(Err(e)) if let Some(icon) = too_large_sign(e) => self.paint_too_large(painter, thumb_rect, side, dim, icon),
             // A PDF that asks a password (#425): a lock, not the warning of the damaged files.
             #[cfg(feature = "pdf")]
-            Some(Err(e)) if let Some(icon) = locked_sign(e) => {
-                icons::paint(painter, icon, Rect::from_center_size(thumb_rect.center(), vec2(side * 0.45, side * 0.45)));
-            }
+            Some(Err(e)) if let Some(icon) = locked_sign(e) => icons::paint(painter, icon, sign),
             // An audio file without a cover has no picture: a note in place of the warning.
-            Some(Err(_)) if self.files().get(file).is_some_and(|f| crate::decode::is_audio(&f.path)) => {
-                icons::paint(painter, Icon::Audio, Rect::from_center_size(thumb_rect.center(), vec2(side * 0.45, side * 0.45)));
-            }
+            Some(Err(_)) if self.files().get(file).is_some_and(|f| crate::decode::is_audio(&f.path)) => icons::paint(painter, Icon::Audio, sign),
             Some(Err(_)) => {
-                painter.text(thumb_rect.center(), Align2::CENTER_CENTER, "⚠", FontId::proportional(side * 0.3), dim);
+                painter.text(thumb_rect.center(), Align2::CENTER_CENTER, "⚠", FontId::proportional(side * if small { 0.5 } else { 0.3 }), dim);
             }
             // Being made: a turning arc, as egui's spinner, so a slow phone does not look stuck
             // (a still "…" looked like nothing happening, 2026-11-08); a video also shows its sign.
@@ -222,7 +226,7 @@ impl App {
                     centre + radius * vec2(a.cos() as f32, a.sin() as f32)
                 });
                 painter.add(egui::Shape::line(arc.collect(), egui::Stroke::new(3.0, dim)));
-                if self.files().get(file).is_some_and(|f| crate::decode::is_video(&f.path)) {
+                if !small && self.files().get(file).is_some_and(|f| crate::decode::is_video(&f.path)) {
                     icons::paint(painter, Icon::Video, Rect::from_center_size(centre + vec2(0.0, radius + 18.0), vec2(24.0, 24.0)));
                 }
             }
@@ -263,7 +267,7 @@ impl App {
             if clip.cut {
                 painter.rect_filled(thumb_rect.expand(4.0), 6.0, crate::theme::canvas(visuals).gamma_multiply(0.55));
             }
-            let badge = Rect::from_center_size(thumb_rect.right_top() + vec2(-8.0, 8.0), vec2(22.0, 22.0));
+            let badge = Rect::from_center_size(thumb_rect.right_top() + vec2(-8.0, 8.0), if thumb_rect.width() < SMALL { vec2(16.0, 16.0) } else { vec2(22.0, 22.0) });
             icons::paint(painter, if clip.cut { Icon::Cut } else { Icon::Copied }, badge);
         }
     }

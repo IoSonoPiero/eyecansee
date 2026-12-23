@@ -48,7 +48,6 @@ mod cad_svg;
 mod cad_text;
 mod cad_units;
 mod cad_view;
-#[cfg_attr(not(test), allow(dead_code, reason = "drawn by the details view, #449"))]
 mod columns;
 mod component;
 mod download_fault;
@@ -108,6 +107,7 @@ mod grid;
 mod grid_bar;
 mod grid_cell;
 mod grid_keys;
+mod grid_list;
 #[cfg(feature = "heif")]
 mod heic_plugin;
 mod heic_write;
@@ -486,6 +486,8 @@ struct App {
     bar_drag: Option<BarDrag>,
     /// Files dragged onto a folder (#362).
     drag: drag::Drags,
+    /// The items in sight, for the other view to open on them (`grid_list`).
+    grid_shown: grid_list::Shown,
     /// Area of the grid's cells in the previous frame (the bar is on its right).
     grid_rect: Option<egui::Rect>,
     /// Tab pressed (`Some(true)` with Shift: reverse direction), removed from the input before

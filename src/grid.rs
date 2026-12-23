@@ -45,6 +45,8 @@ impl App {
         let (scroll, cell, cols) = self.grid_layout(ui);
         let rows = total.div_ceil(cols);
 
+        // The columns of the details view; none in the cells.
+        let columns = if self.details_view() { self.list_titles(ui, scroll.allocated_width()) } else { Vec::new() };
         let mut visible_rows = 0..0;
         // Double click and keys (Enter, Backspace) run once the grid is finished: changing folder
         // before or during drawing, the cells would read the new listing with the old counts
@@ -53,7 +55,7 @@ impl App {
         let mut go_up = false;
         crate::grid_bar::bar_style(ui, scroll);
         let content = rows as f32 * cell.y;
-        let area = self.grid_area(ui, content);
+        let area = self.grid_area(ui, content, cell.y, cols);
         let out = area.show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
             ui.set_height(rows as f32 * cell.y);
@@ -67,10 +69,12 @@ impl App {
             let first = (viewport.min.y / cell.y).floor().max(0.0) as usize;
             let last = ((viewport.max.y / cell.y).ceil() as usize).min(rows);
             visible_rows = first..last;
+            let whole = |y: f32| y as usize * cols;
+            self.grid_shown.seen = whole((viewport.min.y / cell.y).ceil())..whole((viewport.max.y / cell.y).floor()).min(total);
             for p in first * cols..(last * cols).min(total) {
                 if p < up {
-                    go_up |= self.up_cell(ui, cell_rect(p));
-                } else if self.grid_cell(ui, cell_rect(p), p - up, ndirs) {
+                    go_up |= if columns.is_empty() { self.up_cell(ui, cell_rect(p)) } else { self.up_row(ui, cell_rect(p)) };
+                } else if self.grid_item(ui, cell_rect(p), p - up, ndirs, &columns) {
                     open = Some(p - up);
                 }
             }
@@ -112,6 +116,9 @@ impl App {
         // barely distinguishable from the light background.
         let mut scroll = egui::style::ScrollStyle::solid();
         scroll.bar_width = 10.0;
+        if self.details_view() {
+            return (scroll, vec2(0.0, crate::grid_list::ROW), 1);
+        }
         let side = self.thumb_size;
         // A row more when both the name and the line of details are shown (#139): always, so the
         // grid does not move when the details arrive.
@@ -121,14 +128,27 @@ impl App {
         (scroll, cell, cols)
     }
 
-    /// The grid's scroll area, at the top of a folder just opened or where the scroll bar was
-    /// dragged to.
-    fn grid_area(&mut self, ui: &Ui, content: f32) -> ScrollArea {
+    /// Draws item `i`: its row in the details view, with the `columns` that fit, otherwise its cell;
+    /// returns `true` if it was double-clicked.
+    fn grid_item(&mut self, ui: &mut Ui, rect: Rect, i: usize, ndirs: usize, columns: &[crate::columns::Place]) -> bool {
+        if columns.is_empty() { self.grid_cell(ui, rect, i, ndirs) } else { self.list_row(ui, rect, i, ndirs, columns) }
+    }
+
+    /// The grid's scroll area, at the top of a folder just opened, where the scroll bar was
+    /// dragged to, or on the items in sight before the view changed. `row`: the height of a row of
+    /// `cols` items.
+    fn grid_area(&mut self, ui: &Ui, content: f32, row: f32, cols: usize) -> ScrollArea {
         // One position per folder, so with `remember_scroll` each one is found where it was;
-        // without it, every folder opened starts from the top.
-        let mut area = ScrollArea::vertical().id_salt(("grid", &self.base, &self.dir)).auto_shrink(false);
-        if std::mem::take(&mut self.scroll_top) && !self.settings.remember_scroll {
+        // without it, every folder opened starts from the top. Another one in the details view,
+        // whose rows are of another height.
+        let view = if self.details_view() { "list" } else { "grid" };
+        let mut area = ScrollArea::vertical().id_salt((view, &self.base, &self.dir)).auto_shrink(false);
+        let (opened, top) = (std::mem::take(&mut self.scroll_top), self.grid_shown.top.take());
+        if opened && !self.settings.remember_scroll {
             area = area.vertical_scroll_offset(0.0);
+        } else if let Some(top) = top.filter(|_| !opened) {
+            let end = (content - ui.available_height()).max(0.0);
+            area = area.vertical_scroll_offset(((top / cols) as f32 * row).min(end));
         }
         if let Some(rect) = self.grid_rect
             && let Some(offset) = self.bar_offset(ui, rect, content)

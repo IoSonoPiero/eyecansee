@@ -40,7 +40,6 @@ pub(crate) fn version(f: &crate::source::File) -> Version {
 pub(crate) enum Read {
     /// None of it: they are not shown (`Loader::load_infos`).
     No,
-    #[cfg_attr(not(test), allow(dead_code, reason = "asked by the details view, #449"))]
     /// Its start only: the details view never reads a file whole for its size in pixels (Piero,
     /// 23/12, #449).
     Start,
@@ -186,7 +185,12 @@ impl crate::App {
         let rows = self.detail_rows();
         let d = self.settings.thumb_details;
         let shown = rows.measures && (d.pixels || d.drawing) || rows.date && (d.date || d.duration);
-        let read = if shown { Read::Whole } else { Read::No };
+        // The details view always shows the resolution, whatever is chosen under the thumbnails.
+        let read = match () {
+            _ if self.details_view() => Read::Start,
+            _ if shown => Read::Whole,
+            _ => Read::No,
+        };
         let Some(loader) = &self.loader else { return };
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return };
         let wanted: Vec<_> = listing.files.get(files).unwrap_or_default().iter().filter(|f| read != Read::No || crate::thumb_queue::tiff_name(&f.path)).filter(|f| !self.thumb_state.thumb_infos.contains_key(&version(f)) && !self.thumb_state.info_asked.contains(&version(f))).cloned().collect();

@@ -69,6 +69,8 @@ pub struct Settings {
     pub meta_size: f32,
     pub sort_by: SortBy,
     pub sort_desc: bool,
+    /// The grid as thumbnails or as rows with details.
+    pub view: View,
     /// Which files the grid shows.
     pub show: Show,
     pub thumb_maintenance: bool,
@@ -267,6 +269,16 @@ impl SortBy {
     }
 }
 
+/// How the grid shows a folder (#449), one choice for all of them.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    #[default]
+    Grid,
+    /// A row for each item, with its columns (`grid_list`).
+    Details,
+}
+
 /// Images, videos and audio files, or one kind only.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
@@ -377,6 +389,7 @@ impl Default for Settings {
             meta_size: 0.25,
             sort_by: SortBy::Name,
             sort_desc: false,
+            view: View::Grid,
             show: Show::All,
             thumb_maintenance: false,
             thumb_cache_mb: 1024,
@@ -810,7 +823,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "view", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
