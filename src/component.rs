@@ -129,21 +129,22 @@ pub const OCCT: Option<Component> = Some(Component {
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is 8206-1: PDFium chromium/8206, which has the fix of CVE-2026-153142 (pdfium 2a42d28da2, not in
-/// chromium/8193 of 8193-6), with the engine of 8193-6: engine 1.4 of the protocol (what the owner
-/// allows, the password of a PDF, the layers), which shuts itself in before it reads a PDF
-/// (`pdf-engine/src/fence_linux.rs`): built on 18/12 from ad88efb3, which its LICENSES-PDF.txt
-/// names. Shown as 1.0 in the first version with the PDFs (Piero, 8/12): an update is told by the
-/// folder's name, not by this number.
+/// is 8206-2: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
+/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.4 with protocol 2: it takes the PDFs as
+/// bytes and shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`); Korean not in
+/// the PDF is drawn (`pdf-engine/src/fonts_linux.rs`). Built on 23/12 from 855bec7a, which its
+/// LICENSES-PDF.txt names, as Windows' one. 8206-1 stays in the release for 0.79.0. Shown as 1.0 in
+/// the first version with the PDFs (Piero, 8/12): an update is told by the folder's name, not by
+/// this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-1",
+    version: "8206-2",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-2.tar.gz",
     archive: true,
-    sha256: "0153c35110b76e85a409b407142c1bbefe270b480f575b3f70e11ccd0eabf73f",
-    size: 7_223_942,
+    sha256: "67cbcfa8e40d4e5f45dc40382aa44737140e33febd0af9141e56b71aa656c3c0",
+    size: 7_234_014,
     shown: "1.0",
 });
 
