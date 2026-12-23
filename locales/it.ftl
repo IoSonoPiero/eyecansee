@@ -3409,3 +3409,40 @@ print-unreadable-pdf = { $n ->
     [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
    *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.
 }
+
+# EyeCanSee's print window (#385, PS4), before the system's.
+print-win-title = Stampa
+# Sheet { $n } of { $total }, under its preview; the names of the arrows beside it.
+print-win-sheet = Foglio { $n } di { $total }
+print-win-previous = Foglio precedente
+print-win-next = Foglio successivo
+# { $size }: "19 × 12,7 cm"; { $percent }: against the true size.
+print-win-size = Misura stampata: { $size } ({ $percent }%)
+print-win-images = Scala immagini
+print-win-pdfs = Scala PDF
+print-win-fill = Riempi, tagliando i bordi
+print-win-position = Posizione
+print-win-top-left = In alto a sinistra
+print-win-top = In alto
+print-win-top-right = In alto a destra
+print-win-left = A sinistra
+print-win-centre = Al centro
+print-win-right = A destra
+print-win-bottom-left = In basso a sinistra
+print-win-bottom = In basso
+print-win-bottom-right = In basso a destra
+print-win-margin-hint = Spazio lasciato vuoto su ogni lato, oltre al bordo che la stampante non raggiunge.
+print-win-which = Fogli da stampare
+print-win-all = Tutti ({ $total })
+print-win-current = Solo la pagina aperta nel visore ({ $n })
+print-win-ranges = Questi:
+print-win-ranges-hint = Scrivi i fogli così: 1-3, 5 (da 1 a { $total }).
+print-win-count = { $n ->
+    [one] Si stampa 1 foglio.
+   *[other] Si stampano { $n } fogli.
+}
+print-win-long = { $n } fogli: la preparazione può essere lenta e usare molta memoria.
+# { $paper }: "A4", or a size, "10 × 15 cm".
+print-win-paper =
+    L'anteprima è su carta { $paper }.
+    Stampante e carta si scelgono dopo, nella finestra del sistema: con un'altra carta la misura può cambiare.

@@ -3396,3 +3396,40 @@ print-unreadable-pdf = { $n ->
     [one] 1 image or page could not be read and was not printed.
    *[other] { $n } images or pages could not be read and were not printed.
 }
+
+# EyeCanSee's print window (#385, PS4), before the system's.
+print-win-title = Print
+# Sheet { $n } of { $total }, under its preview; the names of the arrows beside it.
+print-win-sheet = Sheet { $n } of { $total }
+print-win-previous = Previous sheet
+print-win-next = Next sheet
+# { $size }: "19 × 12.7 cm"; { $percent }: against the true size.
+print-win-size = Printed size: { $size } ({ $percent }%)
+print-win-images = Image scaling
+print-win-pdfs = PDF scaling
+print-win-fill = Fill, cutting the edges
+print-win-position = Position
+print-win-top-left = Top left
+print-win-top = Top
+print-win-top-right = Top right
+print-win-left = Left
+print-win-centre = Centre
+print-win-right = Right
+print-win-bottom-left = Bottom left
+print-win-bottom = Bottom
+print-win-bottom-right = Bottom right
+print-win-margin-hint = Space left empty on each side, besides the edge the printer cannot reach.
+print-win-which = Sheets to print
+print-win-all = All ({ $total })
+print-win-current = Only the page open in the viewer ({ $n })
+print-win-ranges = These:
+print-win-ranges-hint = Write the sheets like this: 1-3, 5 (from 1 to { $total }).
+print-win-count = { $n ->
+    [one] 1 sheet prints.
+   *[other] { $n } sheets print.
+}
+print-win-long = { $n } sheets: getting them ready can be slow and use a lot of memory.
+# { $paper }: "A4", or a size, "10 × 15 cm".
+print-win-paper =
+    The preview is on { $paper } paper.
+    You choose the printer and the paper next, in the system's window: on other paper the size can change.
