@@ -81,6 +81,8 @@
 //!   For Duplicates, `/dup-off/` (its folder `real/` with `x.jpg`, and `link`, to `real/`, so
 //!   listed). Where there is MLSD (`GO`, `DIALECTS`) there is MLST, its `unique` fact the same
 //!   for an item and for one reached through a link (as ProFTPD, 16/12: the device and inode);
+//!   the same in `/dup-untold/`, on a server that tells nothing (FTPDUP, 23/12; `UNTOLD`), and
+//!   `/dup-file/`: `x.jpg` and `l.jpg`, a link to it, which LIST shows as a link;
 //! - `/pf/`, listed as ProFTPD with `ShowSymlinks off` lists a folder, the folders "." and ".."
 //!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead,
 //!   and every folder once a test sets `Seen::tells` (B2C, 19/12: where the listings tell no link
@@ -159,6 +161,10 @@ const DIALECTS: &[(&str, &str)] = &[
 /// `ShowSymlinks off` (16/12, FTL: `drwxr-xr-x   1 ftptest  root   16 Dec 16 09:07 link`); their
 /// MLSD (`DIALECTS`) says `type=dir` too.
 const OFF: &[&str] = &["proftpd-off", "Foto [2024]", "a*b", "dup-off"];
+
+/// A folder with LIST only (no MLSD nor MLST) that shows a link to a folder as the folder: nothing
+/// tells it (FTPDUP, 23/12; a ProFTPD set up so in podman, its `unique` left out).
+const UNTOLD: &str = "dup-untold";
 
 /// A folder of `DIALECTS` whose LIST is refused, and one whose LIST has a line no client reads:
 /// the line of its link (audit 6/12 T.2).
@@ -293,6 +299,13 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("dup-off", "real", Kind::Dir),
     ("dup-off/real", "x.jpg", Kind::File(PHOTO)),
     ("dup-off", "link", Kind::Link("dup-off/real")),
+    ("", UNTOLD, Kind::Dir),
+    (UNTOLD, "real", Kind::Dir),
+    ("dup-untold/real", "x.jpg", Kind::File(PHOTO)),
+    (UNTOLD, "link", Kind::Link("dup-untold/real")),
+    ("", "dup-file", Kind::Dir),
+    ("dup-file", "x.jpg", Kind::File(PHOTO)),
+    ("dup-file", "l.jpg", Kind::FileLink("dup-file", "x.jpg")),
     ("", "refuse", Kind::Dir),
     ("refuse", "free.jpg", Kind::File(PHOTO)),
     ("refuse", "taken.jpg", Kind::File(PHOTO)),
@@ -771,7 +784,7 @@ impl Seen {
 
 /// A line of LIST for the item `name` of the real folder `dir` (`Seen::listing`).
 fn line(dir: &str, name: &str, kind: &Kind) -> String {
-    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || proftpd::faithful(dir));
+    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || proftpd::faithful(dir));
     match kind {
         Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
         Kind::Link(_) if off => format!("drwxr-xr-x    1 me       users          16 Oct 30 09:10 {name}\r\n"),

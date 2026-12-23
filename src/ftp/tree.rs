@@ -244,7 +244,7 @@ impl Server {
         with!(self, dir, |c| c.s.rm(abs(dir)).await)
     }
 
-    /// Tells the folders of a move's originals from links (`Teller`).
+    /// Tells the folders of a move's originals, and those of Duplicates, from links (`Teller`).
     pub(crate) fn teller(&self) -> Teller<'_> {
         Teller { server: self, listed: HashMap::new() }
     }
@@ -327,8 +327,9 @@ fn left_out(p: &crate::transfer::Progress, path: &str) {
 }
 
 /// The folders of a move's originals told from links, from the top down (`transfer::originals`),
-/// as a deletion tells them: each folder by the listing of the folder holding it (`told_in`) and
-/// by its own (`folder`), each listing kept for the folders below it.
+/// and the folders Duplicates goes down (`duplicates::collect`, FTPDUP), as a deletion tells them:
+/// each folder by the listing of the folder holding it (`told_in`) and by its own (`folder`), each
+/// listing kept for the folders below it.
 pub(crate) struct Teller<'a> {
     server: &'a Server,
     /// The listings read, by folder.
@@ -337,9 +338,17 @@ pub(crate) struct Teller<'a> {
 
 impl Teller<'_> {
     /// `dir`, listed as a folder, removed if it is a link to a folder: whether it went, so it was
-    /// one. An error where it cannot be told (`Folder::Unknown`, a listing that fails): then
-    /// nothing below it goes.
+    /// one. An error where it cannot be told (`is_link`): then nothing below it goes.
     pub(crate) async fn link_gone(&mut self, dir: &str) -> Result<bool, Error> {
+        if !self.is_link(dir).await? {
+            return Ok(false);
+        }
+        self.server.remove_link(dir).await.map(|()| true)
+    }
+
+    /// Whether `dir`, listed as a folder, is a link to a folder, told without touching it. An
+    /// error where it cannot be told (`Folder::Unknown`, a listing that fails).
+    pub(crate) async fn is_link(&mut self, dir: &str) -> Result<bool, Error> {
         let up = parent(dir);
         if !self.listed.contains_key(&up) {
             let listing = self.server.entries_below(&up).await?;
@@ -348,14 +357,14 @@ impl Teller<'_> {
         let (items, dots) = &self.listed[&up];
         let (told, above) = (self.server.told(items, dots, dir).await, dots.here.clone());
         if told == Some(Told::Link) {
-            return self.server.remove_link(dir).await.map(|()| true);
+            return Ok(true);
         }
         let (items, dots) = self.server.entries_below(dir).await?;
         let f = folder(told, &dots, above.as_deref());
         self.listed.insert(dir.to_string(), (items, dots));
         match f {
             Folder::Real => Ok(false),
-            Folder::Link => self.server.remove_link(dir).await.map(|()| true),
+            Folder::Link => Ok(true),
             Folder::Unknown => Err(untold(dir)),
         }
     }
@@ -363,6 +372,6 @@ impl Teller<'_> {
 
 /// The error of a folder not told from a link (`Folder::Unknown`).
 fn untold(dir: &str) -> Error {
-    log!("ftp: {dir:?} not told from a link to a folder: the server's listings do not say; not deleted");
+    log!("ftp: {dir:?} not told from a link to a folder: the server's listings do not say; left alone");
     (UNTOLD, name(dir).to_string())
 }

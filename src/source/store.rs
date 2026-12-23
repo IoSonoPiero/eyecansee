@@ -89,7 +89,7 @@ impl Store {
         }
     }
 
-    /// Whether the folder `path` is a link the last listing of its folder showed: on FTP only,
+    /// Whether the folder or file `path` is a link the last listing of its folder showed: on FTP only,
     /// where a listing tells links but no real path (Duplicates, 16/12, FTL).
     pub fn is_known_link(&self, path: &str) -> bool {
         matches!(self, Store::Ftp(server) if server.is_known_link(path))
