@@ -668,7 +668,12 @@ struct Held {
 fn held(h: &mut Harness, what: Ask) -> Held {
     let (tx, rest) = std::sync::mpsc::channel();
     let app = std::mem::replace(&mut h.app.tx, tx);
-    h.app.pdf_pages_ask(what);
+    if matches!(what, Ask::SaveAs) {
+        save_as(h);
+        h.key(Key::Enter);
+    } else {
+        h.app.pdf_pages_ask(what);
+    }
     h.until(|a| matches!(step(a), Step::Writing(..)), "the new file being written");
     h.app.tx = app;
     loop {
