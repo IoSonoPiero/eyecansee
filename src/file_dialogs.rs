@@ -75,7 +75,7 @@ impl App {
         if self.viewing.is_none() && self.rename.is_none() && self.new_folder.is_none() && self.own_image_held() {
             log!("paste: the viewer's image still on the clipboard, the files without reading it");
             self.paste(Some(dir));
-        } else if self.can_paste(&dir) {
+        } else if self.can_paste(&dir) && !self.clipboard_taken() {
             self.paste_to = Some((dir, std::time::Instant::now()));
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }

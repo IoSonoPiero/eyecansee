@@ -83,8 +83,9 @@ impl App {
     /// Before the frame, first of all: the presses of copy, cut and paste in `raw` become the events
     /// of egui, each in its place (what is typed after Ctrl + V stays after the paste). A press that
     /// pastes nothing goes, as with egui-winit. `true`: a Ctrl + V found the image copied in the
-    /// viewer on the clipboard, known without reading it (`own_image_held`): there is no event for
-    /// it, and only the grid does something with it, pasting the files copied before (#430).
+    /// viewer on the clipboard, or on its way there, known without reading it (`own_image_held`):
+    /// there is no event for it, and only the grid does something with it, pasting the files copied
+    /// before (#430).
     pub(crate) fn clip_keys(&mut self, raw: &mut egui::RawInput) -> bool {
         let mut own = false;
         let events = std::mem::take(&mut raw.events);
@@ -104,11 +105,11 @@ impl App {
     }
 
     /// The clipboard for a Ctrl + V; `own` as `clip_keys` says. The editor pastes images: it always
-    /// gets them. Elsewhere an image only tells that the copy of files is over (`forget_stale_clip`):
+    /// gets them, but while the viewer's is going on the clipboard (`clipboard_taken`). Elsewhere an image only tells that the copy of files is over (`forget_stale_clip`):
     /// without one it is not read (a large one stops the window while it is).
     fn read_to_paste(&mut self, own: &mut bool) -> Option<Event> {
         let editor = self.editor.is_some() && self.convert.is_none();
-        if !editor && self.own_image_held() {
+        if self.clipboard_taken() || (!editor && self.own_image_held()) {
             log!("Ctrl + V: the viewer's image still on the clipboard, not read");
             *own = true;
             return None;
@@ -117,5 +118,7 @@ impl App {
     }
 }
 
+#[cfg(all(test, windows))]
+mod live;
 #[cfg(test)]
 mod tests;
