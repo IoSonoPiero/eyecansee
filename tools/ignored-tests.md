@@ -259,3 +259,11 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `printing_and_copying_as_the_owner_says` (pdf-engine/src/text_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
 - `pdfium_opens_a_locked_file_with_its_password` (pdf-engine/src/password_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_collection_s_locked_files_open_with_their_password` (pdf-engine/src/password_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `a_page_taken_out_is_not_in_the_bytes` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `bookmarks_forms_and_layers_stay` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `what_is_left_of_a_page_taken_out` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `pages_moved_keep_what_their_group_gave` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_locked_file_stays_locked` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `signatures_and_what_the_owner_allows` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_file_open_stays_as_it_was` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_largest_file_is_written_in_time` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
