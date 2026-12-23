@@ -9,6 +9,7 @@ use eframe::egui::{Key, Modifiers};
 use super::*;
 use crate::audit_family_1::{Harness, folder, guard, own_folder_with};
 use crate::i18n::I18n;
+use crate::loader::Msg;
 use crate::pdf::fake;
 use crate::pdf_pages::order::Order;
 
@@ -460,36 +461,178 @@ fn the_x_waits_for_the_file_being_written() {
     assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
 }
 
-/// The ✕ while Extract writes its new file is kept for after: EyeCanSee closes, or the page when ✕
-/// goes back to the grid; with changes not saved, which are not in the new file, it asks first.
+/// The end of a new file kept from the app, as a slow place keeps it: for the app the file is still
+/// being written, until the test hands an end over.
+struct Held {
+    /// The path asked for.
+    asked: String,
+    /// Its true end: the file is written.
+    end: Result<String, Error>,
+    /// Whatever else was sent meanwhile is not lost.
+    _rest: std::sync::mpsc::Receiver<Msg>,
+}
+
+/// `what` asked (Extract, Save as), as far as its file being written.
+fn held(h: &mut Harness, what: Ask) -> Held {
+    let (tx, rest) = std::sync::mpsc::channel();
+    let app = std::mem::replace(&mut h.app.tx, tx);
+    h.app.pdf_pages_ask(what);
+    h.until(|a| matches!(step(a), Step::Writing(..)), "the new file being written");
+    h.app.tx = app;
+    loop {
+        match rest.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)).expect("the end of the new file") {
+            Msg::Saved(asked, end) => return Held { asked, end, _rest: rest },
+            other => h.app.tx.send(other).unwrap(),
+        }
+    }
+}
+
+/// How a new file ends after the ✕.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// "Keep saving": written.
+    Written,
+    /// "Close EyeCanSee": stopped.
+    Stopped,
+    /// "Close EyeCanSee", and no end (a server that no longer answers).
+    Never,
+    /// "Close EyeCanSee", and an error of its own (a phone unplugged).
+    Failed,
+}
+
+/// The ✕ while Extract or Save as writes its new file is not the page's: it is asked about as for
+/// every Save as… being written (`quit_jobs`), also when the ✕ goes back to the grid, and a second
+/// ✕ changes nothing. "Keep saving": the file is written, and the next ✕ is the page's again (back
+/// to the grid, EyeCanSee closed, or the question on its changes). "Close EyeCanSee": the file is
+/// stopped and EyeCanSee closes, after the question on the changes of the page when it has some;
+/// so it does when the file never ends, past the limit (the page held that close for good), and it
+/// stays open when the file fails by itself, its error to be read (it closed).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn the_x_while_extract_writes() {
-    if own("the_x_while_extract_writes") {
+fn the_x_while_a_new_file_is_written() {
+    if own("the_x_while_a_new_file_is_written") {
         return;
     }
     let before = fake::file(4, None);
-    for (name, changed, to_grid) in [("quit", false, false), ("grid", false, true), ("ask", true, false)] {
-        let (mut h, file) = opened(&format!("pages-x-extract-{name}"), &before);
+    // Save as is off without changes.
+    let pages = [("extract", false), ("extract-changed", true), ("save-as", true)];
+    let ends = [End::Written, End::Stopped, End::Never, End::Failed];
+    for ((name, changed), to_grid, end) in pages.into_iter().flat_map(|p| [false, true].map(|g| (p, g))).flat_map(|(p, g)| ends.map(|e| (p, g, e))) {
+        let case = Case { tag: format!("{name}, ✕ to the grid {to_grid}, {end:?}"), changed, to_grid, save_as: name == "save-as", end };
+        let tag = &case.tag;
+        let (mut h, file) = opened(&format!("pages-x-new-{name}-{to_grid}-{end:?}"), &before);
         h.app.settings.close_to_grid = to_grid;
         if changed {
             without_2(&mut h);
         }
         choose(&mut h, &[0]);
-        h.app.pdf_pages_ask(Ask::Extract);
-        h.until(|a| matches!(step(a), Step::Writing(..)), "the new file being written");
-        assert!(!h.close(), "{name}: closed while the file was written");
-        if changed {
-            h.until(|a| matches!(step(a), Step::Leaving(After::Quit)), "the question on the changes");
-        } else if to_grid {
-            h.until(|a| a.pdf_pages.page.is_none(), "the page closed");
-            assert!(h.app.ending.quitting.is_none(), "EyeCanSee closed too");
-        } else {
-            assert!(closes(&mut h) || h.app.ending.quitting.is_some(), "EyeCanSee stays open after the extraction");
+        let new = held(&mut h, if case.save_as { Ask::SaveAs } else { Ask::Extract });
+        h.clock = Some(1000.0);
+        for x in ["the ✕", "a second ✕"] {
+            assert!(!h.close(), "{tag}: {x} closed EyeCanSee while the file was written");
+            assert!(h.app.ending.quit_jobs.asking && as_it_was(&h), "{tag}: {x} not asked about, or taken by the page");
+            h.frame(Vec::new());
+            assert!(drawn(&h).contains("Keep saving"), "{tag}: {x}: {}", drawn(&h));
         }
-        let new = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
-        assert_eq!((new, std::fs::read(&file).unwrap() == before), (2, true), "{name}: the new file, and the original as it was");
+        if end == End::Written {
+            h.key(Key::Escape);
+            assert!(!h.app.ending.quit_jobs.asking && as_it_was(&h), "{tag}: Keep saving");
+            h.app.tx.send(Msg::Saved(new.asked, new.end)).unwrap();
+            (0..3).for_each(|_| h.frame(Vec::new()));
+            assert_eq!(names(file.parent().unwrap()).len(), 3, "{tag}");
+            the_x_after_the_file(&mut h, &case);
+        } else {
+            close_eyecansee(&mut h, &case, new.asked);
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before, "{tag}");
     }
+}
+
+/// One turn of `the_x_while_a_new_file_is_written`.
+struct Case {
+    tag: String,
+    /// Changes not saved on the page.
+    changed: bool,
+    /// "The window's ✕ goes back to the grid".
+    to_grid: bool,
+    save_as: bool,
+    end: End,
+}
+
+/// The page open, its new file being written, nothing kept for after.
+fn as_it_was(h: &Harness) -> bool {
+    h.app.pdf_pages.page.is_some() && matches!(step(&h.app), Step::Writing(job, _) if job.then.is_none())
+}
+
+/// The new file written after "Keep saving": EyeCanSee open, and the next ✕, nothing under way, is
+/// the page's again, or the grid's after Save as.
+fn the_x_after_the_file(h: &mut Harness, case: &Case) {
+    let Case { tag, changed, to_grid, save_as, .. } = case;
+    assert!(!h.commands.contains(&CLOSE) && h.app.ending.quitting.is_none() && h.app.error.is_none(), "{tag}: {:?}", h.app.error);
+    assert_eq!(h.app.pdf_pages_shown(), !save_as, "{tag}");
+    let through = h.close();
+    let asks = matches!(step(&h.app), Step::Leaving(After::Close | After::Quit));
+    let want = if *save_as || !(*changed || *to_grid) { (true, false, !save_as) } else { (false, *changed, *changed) };
+    assert_eq!((through, asks, h.app.pdf_pages_shown()), want, "{tag}: the ✕ after the file");
+}
+
+/// "Close EyeCanSee" to the question, then the end of the file `asked` for, as `case.end` has it.
+fn close_eyecansee(h: &mut Harness, case: &Case, asked: String) {
+    let Case { tag, changed, to_grid, end, .. } = case;
+    // The button not highlighted.
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    h.frame(Vec::new());
+    assert!(!h.commands.contains(&CLOSE) && h.app.ending.quit_jobs.saves[0].stop.raised() && as_it_was(h), "{tag}: closed before the file stopped, or not stopped");
+    assert!(!h.close() && !h.app.ending.quit_jobs.asking, "{tag}: a ✕ while the file stops: closed, or asked again");
+    let stopped = || Err((crate::save_stop::STOPPED, String::new()));
+    match end {
+        End::Stopped => h.app.tx.send(Msg::Saved(asked.clone(), stopped())).unwrap(),
+        // Made up: an error of the write's own.
+        End::Failed => h.app.tx.send(Msg::Saved(asked.clone(), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap(),
+        // Past `quit_jobs::CLOSE_AT_MOST`.
+        _ => h.clock = Some(1041.0),
+    }
+    if *end == End::Failed {
+        for _ in 0..3 {
+            h.frame(Vec::new());
+            assert!(!h.commands.contains(&CLOSE), "{tag}: closed after a file that failed");
+        }
+        assert!(h.app.error.is_some() && h.app.pdf_pages_shown() && h.app.ending.quitting.is_none(), "{tag}: {:?}", h.app.error);
+        return;
+    }
+    let closing = (0..2).any(|_| {
+        h.frame(Vec::new());
+        h.commands.contains(&CLOSE)
+    });
+    assert!(closing && h.app.error.is_none(), "{tag}: not closing: {:?}", h.app.error);
+    // The close egui gives back: held only by the question on the changes of the page.
+    let through = h.close();
+    assert_eq!((through, matches!(step(&h.app), Step::Leaving(After::Quit))), (!changed, *changed), "{tag}: the close of Close EyeCanSee");
+    if !changed {
+        return;
+    }
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(drawn(h).contains("Changes not saved"), "{tag}: {}", drawn(h));
+    if *end == End::Never && *to_grid {
+        // Cancel: EyeCanSee stays. The file let go stops later: not the end of a Save as… of a
+        // picture open by then, whose page it closed.
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.ending.quitting.is_none() && h.app.pdf_pages_shown(), "{tag}: Cancel");
+        h.app.close_pdf_pages();
+        h.app.open_convert(h.app.files().iter().find(|f| f.path.ends_with("a.png")).map(|f| f.path.clone()));
+        h.frame(Vec::new());
+        h.app.tx.send(Msg::Saved(asked, stopped())).unwrap();
+        (0..2).for_each(|_| h.frame(Vec::new()));
+        assert!(h.app.convert.is_some() && h.app.ending.quit_jobs.saves.is_empty(), "{tag}: the end of the file let go");
+        return;
+    }
+    // Don't save.
+    (0..2).for_each(|_| h.key(Key::ArrowRight));
+    h.key(Key::Enter);
+    assert!(h.commands.contains(&CLOSE), "{tag}: Don't save: EyeCanSee stays open");
+    assert!(h.close(), "{tag}: asked again");
 }
 
 /// The page of a file of a server (`ftp::tests::fake`): refused by the server, the original there is

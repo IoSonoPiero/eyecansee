@@ -58,6 +58,9 @@ pub(super) struct State {
     dropped: bool,
     /// Said at the bottom of the page, until when (egui's clock).
     pub(super) said: Option<(String, f64)>,
+    /// New files the page let go while still being written (`pdf_pages_on_x`): their end, when it
+    /// comes, is still of these.
+    let_go: Vec<String>,
 }
 
 /// The place of the file of the page, taken when the page opens: a phone unplugged meanwhile takes
@@ -235,13 +238,26 @@ impl App {
     /// The window's ✕ over the page: `true` when it is held here. Changes not saved are asked about
     /// first; a new file being made is given up, as by its Cancel, for nothing was written; one
     /// being written over the original is waited for, then what the ✕ asked is done: a second ✕
-    /// closes EyeCanSee, which waits for it by itself (`Drop for App`).
+    /// closes EyeCanSee, which waits for it by itself (`Drop for App`). While Save as or Extract
+    /// writes its new file the ✕ is not this page's: `quit_jobs` asks about it first, as for every
+    /// Save as… (`close_during_jobs`).
     pub(crate) fn pdf_pages_on_x(&mut self, ctx: &egui::Context) -> bool {
         if !self.pdf_pages_shown() || self.pdf_pages.save.dropped {
             return false;
         }
         let step_back = self.step_back();
         let after = if step_back { After::Close } else { After::Quit };
+        // A ✕ that gets here over a new file being written is the close of "Close EyeCanSee",
+        // the file told to stop and not ended in time (`quit_jobs::CLOSE_AT_MOST`, a server that
+        // no longer answers): the page lets the file go, or it held that close for good.
+        if let Step::Writing(job, _) = &self.pdf_pages.save.step
+            && job.what != What::Save
+        {
+            let to = job.to.clone();
+            log!("pdf pages: close while {to:?} is still written: the page lets it go");
+            self.pdf_pages.save.let_go.push(to);
+            self.pdf_pages.save.step = Step::Idle;
+        }
         if let Step::Writing(job, _) = &mut self.pdf_pages.save.step {
             if job.then.is_some() && !step_back {
                 return false;
@@ -431,6 +447,13 @@ impl App {
     /// The end of a new file, `asked` for: `true` when it was one of these. After Save as the page
     /// closes, and the new file is selected, or shown by the viewer; after Extract it stays.
     pub(crate) fn on_pdf_saved(&mut self, ctx: &egui::Context, asked: &str, r: &Result<String, Error>) -> bool {
+        // Let go: not the end of a Save as… open since then (`convert_saved`).
+        if let Some(at) = self.pdf_pages.save.let_go.iter().position(|to| to == asked) {
+            self.pdf_pages.save.let_go.remove(at);
+            self.ending.quit_jobs.saved(asked);
+            log!("pdf pages: {asked:?}, let go, ended: {:?}", r.as_ref().map_err(|e| e.0));
+            return true;
+        }
         if !matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what != What::Save && job.to == asked) {
             return false;
         }
@@ -445,15 +468,8 @@ impl App {
                     self.close_pdf_pages();
                     self.pdf_pages.save.after = job.then.filter(|a| !matches!(a, After::Close));
                     self.select_after = here.then(|| path.clone());
-                } else {
-                    if here && self.viewing.is_none() {
-                        self.select_after = Some(path.clone());
-                    }
-                    // The ✕ pressed meanwhile, as pressed now: the page's own changes are not in the new file.
-                    match job.then {
-                        Some(after) if self.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()) => self.pdf_pages.save.step = Step::Leaving(after),
-                        then => self.pdf_pages.save.after = then,
-                    }
+                } else if here && self.viewing.is_none() {
+                    self.select_after = Some(path.clone());
                 }
                 if job.place.base == self.base {
                     self.relist(source::parent(path));
@@ -462,6 +478,9 @@ impl App {
             Err((crate::save_stop::STOPPED, _)) => log!("pdf pages: {asked:?} stopped"),
             Err((id, detail)) => {
                 log!("pdf pages: {asked:?}: ERROR {id} {detail}");
+                // After "Close EyeCanSee" (a file a phone is given whole): it stays open, the
+                // error to be read, as after any Save as… that failed.
+                self.save_as_failed();
                 self.error = Some(self.i18n.save_failed(&(id, detail.clone())));
             }
         }
