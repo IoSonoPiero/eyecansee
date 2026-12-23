@@ -203,7 +203,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Inizio, Fine | La prima, l'ultima pagina |
 | **Ctrl** + rotellina, + e − | Ingrandire e rimpicciolire; trascina fuori dal testo per spostare |
 | 0 | Larga come la finestra (al massimo 100%) |
-| 1 | 100%, la misura vera |
+| 1 | 100% |
 | →, Spazio | File successivo |
 | ←, Backspace | File precedente |
 | **Ctrl + Inizio**, **Ctrl + Fine** | Primo, ultimo file |

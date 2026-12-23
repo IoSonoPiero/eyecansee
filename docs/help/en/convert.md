@@ -97,7 +97,7 @@ If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep 
 
 At the end a summary, titled with the command, says:
 
-- with **All in a single PDF**, how many images are in it, its name and where it is, or why it was not made;
+- with **All in a single PDF**, how many images are in it, how many pages it has when they are more (a TIFF with several pages), its name and where it is, or why it was not made; the files left out are counted only in their groups;
 - how many files were saved, and where; how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were left out; how many were not done, when you stopped the work (a count of zero is not shown);
 - for TIFF files with several pages, how many pages were saved each in a file of its own, and which pages could not be, with the reason: the count of the files is always that of the originals;
 - how long it took and, when files were saved, their size on disk before and after, with the percentage;

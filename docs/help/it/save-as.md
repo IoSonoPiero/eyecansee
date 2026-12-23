@@ -66,7 +66,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima 
 
 Per un TIFF con più pagine qui si vede quella che stavi guardando nel visore, o la prima se apri Salva come dalla griglia. Il file nuovo può averle tutte o solo quella:
 
-- Con il formato **TIFF** o **PDF** c'è una casella, **Tutte le pagine**, con il loro numero, già spuntata: il file nuovo ha tutte le pagine, ognuna salvata con le opzioni e i metadati che hai scelto; in un PDF ognuna sta su una pagina sua, girata come lei. La rotazione fatta nel visore vale solo per la pagina mostrata. Il peso a destra è quello della sola pagina mostrata.
+- Con il formato **TIFF** o **PDF** c'è una casella, **Tutte le pagine**, con il loro numero, già spuntata: il file nuovo ha tutte le pagine, ognuna salvata con le opzioni e i metadati che hai scelto; in un PDF ognuna sta su una pagina sua, girata come lei. La rotazione fatta nel visore vale solo per la pagina mostrata. Il peso a destra è quello della sola pagina mostrata, e la scritta lo dice: "Pagina 1 di 3: 200 KB su disco. Vengono salvate tutte."
 - Senza la spunta, o con un altro formato, viene salvata solo la pagina mostrata, a piena qualità, e c'è scritto quale.
 - Se una pagina non si legge, o chiede più memoria di quanta ne può usare un'immagine, non viene salvato nessun file, e c'è scritto quale pagina è: non esce mai un file con meno pagine senza dirtelo. Togli la spunta a **Tutte le pagine** per salvare la pagina mostrata.
 

@@ -6,7 +6,7 @@ PDF documents appear in the grid with their first page as the thumbnail, and ope
 
 ## Reading a PDF
 
-Double-click a PDF, or select it and press **Enter**. It opens with its pages as wide as the window, but never larger than their real size: on a wide screen margins stay at the sides. A thin dark strip separates one page from the next.
+Double-click a PDF, or select it and press **Enter**. It opens with its pages as wide as the window, but never larger than 100%: on a wide screen margins stay at the sides. A thin dark strip separates one page from the next.
 
 | Key or mouse | What it does |
 |---|---|
@@ -17,7 +17,7 @@ Double-click a PDF, or select it and press **Enter**. It opens with its pages as
 | **Ctrl** + mouse wheel | Zoom in and out around the pointer |
 | + and − | Zoom in and out around the middle of the window |
 | 0 | Back to the zoom it opens at |
-| 1 | 100%: the page at its real size |
+| 1 | 100%: the size of the page on a screen with 96 dots per inch. On a screen with finer dots the page looks smaller than on paper |
 | Drag outside the text | Move the pages |
 | →, Space | Next file |
 | ←, Backspace | Previous file |

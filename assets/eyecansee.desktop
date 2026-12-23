@@ -7,6 +7,7 @@ Comment=Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs,
 Comment[it]=Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini
 Exec=eyecansee %f
 Icon=eyecansee
+StartupWMClass=eyecansee
 Terminal=false
 Categories=Graphics;Viewer;Photography;
 Keywords=image;photo;video;viewer;heic;raw;immagini;foto;

@@ -203,7 +203,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Home, End | The first, the last page |
 | **Ctrl** + mouse wheel, + and − | Zoom in and out; drag outside the text to move |
 | 0 | As wide as the window (100% at most) |
-| 1 | 100%, the real size |
+| 1 | 100% |
 | →, Space | Next file |
 | ←, Backspace | Previous file |
 | **Ctrl + Home**, **Ctrl + End** | First, last file |

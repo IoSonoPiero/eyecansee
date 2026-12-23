@@ -155,8 +155,8 @@ fn fcu_move_of_a_link_to_a_folder_beside_it() {
 /// and Pure-FTPd with `-b`, whose MLSD calls `link` a folder; and a greeting that names no server
 /// whose LIST writes every link as one, `lists_links`), DELE was sent to each folder to
 /// tell it. That a server never deletes a folder with its files on DELE cannot be shown, so
-/// nothing goes there: Delete for good stops before anything, saying the folder could not be
-/// checked.
+/// nothing goes there: Delete for good stops before anything, saying that the folder may be a
+/// link.
 #[test]
 fn b2c_delete_where_links_cannot_be_told_stops() {
     let (target, seen) = fake::start();
@@ -167,7 +167,7 @@ fn b2c_delete_where_links_cannot_be_told_stops() {
             println!("delete of {dir}/: {r:?}; DELE: {:?}", seen.deles.lock().unwrap());
             assert!(!seen.deleted("target", "precious.jpg") && !seen.deleted("f2-from/album/2024", "x.jpg"), "{dir}: a file went");
             assert!(!seen.deleted(dir, own) && !seen.deleted("pyftpdlib/sub", "b.jpg"), "{dir}: a file went");
-            assert_eq!(r.map_err(|e| e.0), Err("delete-unseen-failed"), "{dir}");
+            assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"), "{dir}");
         }
         assert!(seen.deles.lock().unwrap().is_empty(), "DELE sent: {:?}", seen.deles.lock().unwrap());
     });

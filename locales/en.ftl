@@ -338,6 +338,13 @@ transfer-files-kept = { $n ->
     [one] **1 file** copied to **{ $dir }** but not moved: the original stayed where it was.
    *[other] **{ $n } files** copied to **{ $dir }** but not moved: the originals stayed where they were.
 }
+transfer-kept-name = { $space ->
+    [yes] Reason: **{ $folder }** contains **“{ $name }”**, a name that begins with a space.
+        On this server it could be mistaken for another name, so EyeCanSee deletes nothing there.
+   *[no] Reason: **{ $folder }** contains **“{ $name }”**.
+        On this server the name could be mistaken for another, so EyeCanSee deletes nothing there.
+}
+transfer-kept-folder = Reason: the server does not say whether **{ $name }** is a folder or a link to another folder, so EyeCanSee does not delete it.
 transfer-folders-moved = { $n ->
     [one] **1 folder** moved to **{ $dir }**.
    *[other] **{ $n } folders** moved to **{ $dir }**.
@@ -1026,6 +1033,14 @@ delete-unseen-found = { $n ->
        *[trash] They will be moved to the trash too
     }: check it with your file manager if you are not sure.
 delete-unseen-failed = The folder could not be checked: it may contain files or folders that EyeCanSee does not show.
+delete-name-unsure = { $space ->
+    [yes] Deletion stopped: **{ $folder }** contains **“{ $name }”**, a name that begins with a space.
+        On this server it could be mistaken for another name, and the wrong item could be deleted.
+   *[no] Deletion stopped: **{ $folder }** contains **“{ $name }”**.
+        On this server the name could be mistaken for another, and the wrong item could be deleted.
+}
+delete-folder-or-link = Deletion stopped: the server does not say whether **{ $name }** is a folder or a link to another folder.
+    If it were a link, the files of that other folder would be deleted.
 delete-move-to-trash = Move to trash
 delete-yes = Delete
 delete-no = Cancel
@@ -1283,7 +1298,7 @@ hint-audio-play = Space, click: pause and play | Ctrl + ← →: 5 seconds back,
 hint-audio-volume = ↑ ↓, wheel: volume | M: audio on and off
 hint-pdf-pages = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page
 hint-pdf-pages-print = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page | Ctrl + P: print
-hint-pdf-zoom = Ctrl + wheel, + and −: zoom | Drag outside the text: move | 0: as wide as the window (100% at most) | 1: 100%, the real size
+hint-pdf-zoom = Ctrl + wheel, + and −: zoom | Drag outside the text: move | 0: as wide as the window (100% at most) | 1: 100%
 hint-pdf-text = Drag over the text: select | Double click on a word: select it | Ctrl + A: all the text | Ctrl + C: copy the selected text | Ctrl + F: search
 hint-pdf-view = F9: show or hide the page thumbnails | Ctrl + L: layers | F11: full screen | F1: guide | Double click outside the text: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-pdf-files = →, Space: next file | ←, Backspace: previous file | Ctrl + Home, Ctrl + End: first, last file
@@ -1676,7 +1691,8 @@ convert-ultra-hdr-lost = This photo is Ultra HDR: it stays HDR only if you save 
 convert-first-only = This image is animated: only the frame shown is saved.
 convert-one-page = This file has { $total } pages: only page { $n } is saved.
 convert-all-pages = All the pages ({ $total })
-convert-page-size = Page { $n } alone: { $size } on disk
+# All the pages ticked: only the one shown is made before Save, so this is its size.
+convert-page-size = Page { $n } of { $total }: { $size } on disk. All the pages are saved.
 convert-page-failed = Page { $detail } cannot be converted, so nothing was saved. Untick All the pages to save only the page shown.
 convert-no-meta = The original has no metadata.
 convert-meta-unsupported = This format cannot keep metadata.
@@ -2755,6 +2771,11 @@ summary-saved = { $n ->
 summary-pdf = { $n ->
     [one] **1 image** in the PDF **{ $name }**, saved in **{ $folder }**.
    *[other] **{ $n } images** in the PDF **{ $name }**, saved in **{ $folder }**.
+}
+# The same with more pages than images: a TIFF of several pages puts them all in.
+summary-pdf-pages = { $n ->
+    [one] **1 image** in the PDF **{ $name }** (**{ $pages } pages**), saved in **{ $folder }**.
+   *[other] **{ $n } images** in the PDF **{ $name }** (**{ $pages } pages**), saved in **{ $folder }**.
 }
 summary-pages = { $n ->
     [one] **1 page** saved in a file of its own.
