@@ -46,6 +46,10 @@ pub(crate) struct Outcome<'a> {
     /// the pages left out of TIFFs of which others were saved, as `failed`.
     pub(crate) pages: usize,
     pub(crate) pages_left_out: &'a [(&'static str, String)],
+    /// The one PDF of the pictures (#22), that `saved` does not count: its name, or why it was not
+    /// made; and how many pictures are in it.
+    pub(crate) one_pdf: Option<&'a Result<String, crate::source::Error>>,
+    pub(crate) in_pdf: usize,
     /// Resize with a preset: its own words for a format not written (it has no format to choose).
     pub(crate) preset: bool,
     /// The destination, as the address bar shows it.
@@ -158,7 +162,8 @@ pub(crate) fn item(i18n: &I18n, id: &str, detail: &str, names: bool) -> (String,
 /// destination's address.
 pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Summary {
     let n = |n: usize| n.to_string();
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> = o.one_pdf.map(|r| one_pdf(i18n, r, o)).into_iter().collect();
+    let pdf = matches!(o.one_pdf, Some(Ok(_)));
     if o.saved > 0 {
         lines.push(i18n.t_args("summary-saved", &[("n", &n(o.saved)), ("folder", &md(o.folder))]));
     }
@@ -184,7 +189,7 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
         lines.push(i18n.t("summary-nothing"));
     }
     let mut after = vec![i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, o.took.as_secs()))])];
-    if let Some((before, now)) = o.sizes.filter(|&(before, _)| o.saved > 0 && before > 0) {
+    if let Some((before, now)) = o.sizes.filter(|&(before, _)| (o.saved > 0 || pdf) && before > 0) {
         let size = |b| crate::human::size(i18n, b);
         let percent = (now as f64 * 100.0 / before as f64).round().to_string();
         after.push(i18n.t_args("summary-sizes", &[("before", &size(before)), ("after", &size(now)), ("percent", &percent)]));
@@ -203,7 +208,17 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&text, &lists);
-    Summary { title: i18n.t(title), text, groups: all, open: (o.saved + o.pages > 0).then_some(open), copy }
+    Summary { title: i18n.t(title), text, groups: all, open: (o.saved + o.pages > 0 || pdf).then_some(open), copy }
+}
+
+/// The line of the one PDF of the pictures: how many it has and where it is, or why there is none.
+fn one_pdf(i18n: &I18n, made: &Result<String, crate::source::Error>, o: &Outcome) -> String {
+    use crate::batch::pdf::{NOT_MADE, NOTHING, TOO_LARGE};
+    match made {
+        Ok(name) => i18n.t_args("summary-pdf", &[("n", &o.in_pdf.to_string()), ("name", &md(name)), ("folder", &md(o.folder))]),
+        Err((id @ (TOO_LARGE | NOTHING), name)) => i18n.error_md(id, name),
+        Err((id, detail)) => i18n.t_args(NOT_MADE, &[("detail", &i18n.error_md(id, detail))]),
+    }
 }
 
 /// The pages left out of TIFFs of which others were saved, each with why, in their order.
@@ -305,7 +320,41 @@ mod tests {
     use super::*;
 
     fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
-        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+        Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, preset: false, folder: "/p/converted", took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+    }
+
+    /// The one PDF of the pictures (#22): how many are in it, its name and where, before the other
+    /// files saved; or why it was not made, and then no folder to open.
+    #[test]
+    fn the_one_pdf() {
+        let (en, it) = (I18n::new("en"), I18n::new("it"));
+        let made = Ok("Fiori (2).pdf".to_string());
+        let left = [(NOT_OPENED, "a.png\u{1}made up".to_string())];
+        let o = Outcome { one_pdf: Some(&made), in_pdf: 12, ..outcome(&left, 0, 13, 13) };
+        let s = summary(&en, "batch-title", &o, "/p/converted".into());
+        assert!(s.text.starts_with("**12 images** in the PDF **Fiori \\(2\\)\\.pdf**, saved in **\\/p\\/converted**.\n**1 file** left out.\n\nIt took"), "{}", s.text);
+        assert!(s.open.is_some() && s.text.contains("File size:") && s.copy.contains("a.png"), "{}", s.copy);
+        // A video beside it.
+        let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, ..outcome(&[], 1, 2, 2) }, String::new());
+        assert!(s.text.starts_with("**1 immagine** nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **\\/p\\/converted**.\n**1 file** salvato in"), "{}", s.text);
+        // Not made: why, in both languages, never an id nor the library's text.
+        let full = ("error-detail", "Unexpected (permanent) at write, context: { path: Fiori.pdf } => No space left on device (os error 28)".to_string());
+        let cases = [
+            ((crate::batch::pdf::TOO_LARGE, "Fiori.pdf".to_string()), ["1 GB", "Fiori"]),
+            ((crate::batch::pdf::NOTHING, "Fiori.pdf".to_string()), ["PDF", "Fiori"]),
+            ((crate::fault::NAME_NOT_HERE, "a:b.pdf".to_string()), ["PDF", "a:b"]),
+            #[cfg(unix)]
+            (full, ["PDF", "Fiori"]),
+        ];
+        for i18n in [&en, &it] {
+            for (e, words) in &cases {
+                let r = Err(e.clone());
+                let s = summary(i18n, "batch-title", &Outcome { one_pdf: Some(&r), ..outcome(&[], 0, 3, 3) }, "/p".into());
+                assert!(words.iter().all(|w| s.copy.contains(w)) && !s.copy.contains("batch-pdf") && !s.copy.contains("os error"), "{}", s.copy);
+                assert!(s.open.is_none());
+                println!("{}", s.copy.lines().next().unwrap());
+            }
+        }
     }
 
     /// One line per outcome with its count, none for a count of zero; the time and the sizes.
