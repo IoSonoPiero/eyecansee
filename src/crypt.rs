@@ -21,6 +21,7 @@ mod aged;
 mod archive;
 mod disk;
 mod list;
+mod originals;
 mod part;
 #[cfg(test)]
 mod tests;
@@ -92,6 +93,8 @@ pub(crate) enum Phase {
     Encrypting,
     Checking,
     Decrypting,
+    /// The originals written over and deleted.
+    Destroying,
 }
 
 /// How far a job is, and Cancel.

@@ -559,5 +559,6 @@ fn the_password_is_not_in_an_error() {
     assert!(!format!("{e:?} {secret:?}").contains("made-up"));
 }
 
+mod destroy;
 #[cfg(unix)]
 mod unix;

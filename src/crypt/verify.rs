@@ -28,6 +28,13 @@ impl Checked {
         }
         Ok(Self { sealed: (path.into(), now), ..self })
     }
+
+    /// Whether the encrypted file is still there, as it was read: without it the originals are the
+    /// only copy.
+    pub(super) fn still_there(&self) -> bool {
+        let (path, stamp) = &self.sealed;
+        list::open(path).is_ok_and(|(_, now)| now == *stamp)
+    }
 }
 
 /// Compares the encrypted `sealed` with the originals of `list`, all of them and nothing else.
