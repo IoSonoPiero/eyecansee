@@ -13,7 +13,7 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 ## Su Linux
 
 - I dischi esterni compaiono ovunque il sistema li monti, anche in `/mnt`.
-- Una partizione che il sistema non ha montato da solo (per esempio perché ha una sua riga in `/etc/fstab`) compare con il nome più chiaro: un clic la monta e la apre. Se serve, il sistema chiede la tua password.
+- Una partizione che il sistema non ha montato da solo (per esempio perché ha una sua riga in `/etc/fstab`) compare con il nome sbiadito: un clic la monta e la apre. Se serve, il sistema chiede la tua password.
 - Fotocamere e iPhone si aprono tramite il collegamento del desktop.
 
 ## Su Windows
@@ -25,7 +25,7 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 
 ## Cartelle di rete
 
-- Il blocco **Rete**, dopo **Dispositivi**, mostra le cartelle condivise della rete (un NAS, un altro computer) che questo computer raggiunge già, con l'icona ![Server](icon://color-server). C'è solo quando ha qualcosa.
+- Il blocco **Rete**, dopo **Dispositivi**, mostra le cartelle condivise della rete (un NAS, un altro computer) che questo computer raggiunge già, con l'icona ![Server](icon://color-server). C'è solo quando contiene qualcosa.
 - Su Linux: le condivisioni montate come cartelle (SMB, NFS, sshfs) e quelle aperte dal desktop, per esempio dall'app File (`smb://…`).
 - Su Windows: le unità di rete collegate a una lettera, con il nome che hanno in Esplora file, per esempio `Media (\\nas) (Z:)`.
 - Su Windows, una cartella condivisa che apri col suo indirizzo, per esempio `\\nas\Media\Film` nella barra degli indirizzi, resta nel blocco come la sua condivisione (`\\nas\Media`), la più recente in cima, fino a 10. Per toglierne una, fai clic col tasto destro e scegli **Togli dall'elenco**.
@@ -41,4 +41,4 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 - Le cartelle del computer e dei dischi si aggiornano da sole: i file aggiunti, eliminati o rinominati da un altro programma compaiono e spariscono senza F5. Anche le cartelle di rete, entro pochi secondi, mentre la finestra di EyeCanSee è in primo piano.
 - Su Windows, se l'unità di rete in cui sei (per esempio `Z:`) viene collegata a un'altra cartella condivisa mentre EyeCanSee è aperto, entro pochi secondi la griglia mostra la stessa cartella su quella nuova, oppure `Z:\` se lì quella cartella non c'è. Una copia, uno spostamento o un salvataggio già partiti finiscono sulla cartella condivisa di prima; l'immagine o la finestra aperte lì restano su quella finché non le chiudi.
 - Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs, per esempio una cartella di rete aperta dall'app File), EyeCanSee non salva mai sopra un file: lì sostituire un file può far perdere l'originale. Usa **Salva come…**.
-- Su Linux, su un disco **NTFS** l'app File non riesce a ripristinare dal cestino: vedi [Limiti noti](limits.md).
+- Su Linux, su un disco **NTFS** l'app File non riesce a ripristinare i file dal cestino: vedi [Limiti noti](limits.md).

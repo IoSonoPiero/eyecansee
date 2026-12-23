@@ -24,7 +24,7 @@ Fai doppio clic su un disegno, oppure selezionalo e premi **Invio**. Il disegno 
 | Esc | Torna alla griglia |
 | Doppio clic | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 
-Quando la vista si ferma, la parte sullo schermo viene ridisegnata dal disegno, così linee sottili e testi piccoli restano nitidi a ogni ingrandimento. Il pulsante **Tasti** nella barra di stato elenca i tasti; con la Misura accesa, i tasti della Misura.
+Quando la vista si ferma, la parte sullo schermo viene ridisegnata a partire dal disegno, così linee sottili e testi piccoli restano nitidi a ogni ingrandimento. Il pulsante **Tasti** nella barra di stato elenca i tasti; con la Misura accesa, i tasti della Misura.
 
 ## Layout
 
@@ -32,7 +32,7 @@ Un disegno con layout (spazio carta) mostra nella barra di stato **Modello** o i
 
 ## Livelli
 
-**Ctrl + L**, il pulsante **Livelli** nella barra di stato o **Visualizza > Livelli del disegno** aprono il riquadro dei livelli a destra di un disegno DWG o DXF. Elenca i livelli su cui c'è qualcosa, ciascuno col suo colore e una casella: togli la spunta a un livello per nasconderlo, rimettila per mostrarlo di nuovo, anche un livello spento o congelato nel file. **Tutti accesi** e **Tutti spenti** valgono per i livelli elencati; con molti livelli scrivi parte di un nome in **Cerca** per elencare solo quelli. Il riquadro dice quanti livelli si vedono.
+**Ctrl + L**, il pulsante **Livelli** nella barra di stato o **Visualizza > Livelli del disegno** aprono il riquadro dei livelli a destra di un disegno DWG o DXF. Elenca i livelli su cui c'è qualcosa, ciascuno col suo colore e una casella: togli la spunta a un livello per nasconderlo, rimettila per mostrarlo di nuovo, anche se nel file è spento o congelato. **Tutti accesi** e **Tutti spenti** valgono per i livelli elencati; con molti livelli scrivi parte di un nome in **Cerca** per elencare solo quelli. Il riquadro dice quanti livelli si vedono.
 
 Un blocco su un livello nascosto si nasconde tutto, anche le sue parti su altri livelli. La scelta vale per il modello e per i layout (i livelli congelati in una finestra di un layout restano nascosti lì) e cambia solo ciò che si vede: il file non cambia. Ogni disegno tiene la sua scelta finché EyeCanSee resta aperto, anche passando ad altri file e tornando. **Salva come…** ed **Esporta disegno…** (immagini e SVG) salvano i disegni con i livelli come si vedono; i disegni di cui non hai toccato i livelli si salvano come li ha il file.
 
@@ -71,6 +71,6 @@ I testi si scrivono con i font SHX del disegno quando i file dei font sono accan
 - **Ctrl + Maiusc + S** o **Salva come…** (nel menu File o nel menu del clic destro) salva il disegno come immagine: nel visore quello che vedi (il layout mostrato, con i livelli visibili), nella griglia il disegno intero. Vedi [Salva come](save-as.md).
 - **File > Esporta disegno…** (anche nel menu del clic destro, nella griglia e nel visore) salva i disegni selezionati nella griglia, o quello nel visore, tutti insieme. Scegli il **formato**: un formato di immagine, **SVG** (nitido a ogni ingrandimento, senza livelli né blocchi), oppure **DWG** / **DXF** (tutto il disegno nell'altro formato AutoCAD, con livelli, blocchi, layout e stili). Nell'elenco questi tre sono sotto la riga, in ordine alfabetico con i formati di immagine meno usati. Per le immagini scegli il **Lato lungo** in pixel: il disegno viene ridisegnato a quella misura, quindi resta nitido anche grande. Poi scegli dove vanno i file, come in [Convertire e ridimensionare le immagini](convert.md), e premi **Esporta**.
 
-Immagini e SVG mostrano lo spazio modello, non i layout. In un disegno con troppe immagini, quelle oltre il limite si salvano solo come cornice, e il riepilogo alla fine lo dice. Un disegno salvato come DWG o DXF viene riletto e confrontato con l'originale (il modello, ogni layout e i livelli con qualcosa sopra): se qualcosa andasse perso, non viene salvato, e il riepilogo alla fine lo dice.
+Immagini e SVG mostrano lo spazio modello, non i layout. In un disegno con troppe immagini, quelle oltre il limite si salvano solo come cornice, e il riepilogo alla fine lo dice. Un disegno salvato come DWG o DXF viene riletto e confrontato con l'originale (il modello, ogni layout e i livelli con qualcosa sopra): se qualcosa va perso, il disegno non viene salvato, e il riepilogo alla fine lo dice.
 
 Le rotazioni e le riflessioni del menu Immagine non valgono per i disegni.

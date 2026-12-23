@@ -33,7 +33,7 @@ La barra di scorrimento a destra mostra dove sei nel documento; trascinala per a
 
 A sinistra delle pagine c'è una striscia con una miniatura per pagina e il suo numero sotto. La pagina dove sei è evidenziata, e la striscia la segue mentre scorri; la rotellina sopra la striscia scorre solo la striscia. Un clic su una miniatura porta quella pagina in cima alla finestra. Il pulsante accanto al numero della pagina nella barra di stato, **F9** o **Visualizza > Miniature delle pagine** mostrano e nascondono la striscia, ed EyeCanSee se lo ricorda. Un PDF di una sola pagina non ha la striscia; a schermo intero non c'è.
 
-La barra di stato, in fondo alla finestra, mostra la pagina che occupa più finestra (per esempio Pagina 2 / 14), con la misura di quella pagina in millimetri (per esempio 210 × 297 mm). Le frecce accanto portano all'inizio della pagina precedente e della successiva; per andare a una pagina precisa, clicca sul numero, scrivila e premi **Invio**. Il pulsante **Tasti** nella barra di stato elenca i tasti.
+La barra di stato, in fondo alla finestra, mostra la pagina che occupa più finestra (per esempio Pagina 2 / 14), con la misura di quella pagina in millimetri (per esempio 210 × 297 mm). Le frecce accanto portano all'inizio della pagina precedente e della successiva; per andare a una pagina precisa, fai clic sul numero, scrivila e premi **Invio**. Il pulsante **Tasti** nella barra di stato elenca i tasti.
 
 Su un PDF il menu **Visualizza** ha **Prima pagina** e **Ultima pagina** (Inizio, Fine), poi **Primo file** e **Ultimo file** (**Ctrl + Inizio**, **Ctrl + Fine**), e **Miniature delle pagine** (F9).
 
@@ -41,7 +41,7 @@ Tornando a un PDF già guardato, si apre dove l'avevi lasciato, finché EyeCanSe
 
 ## Selezionare, copiare e cercare il testo
 
-Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni, e in quelli che EyeCanSee apre col motore di scorta, non c'è testo da selezionare o cercare. Il testo arabo ed ebraico può uscire in ordine sbagliato. Se chi ha fatto il documento non permette la copia, EyeCanSee la rispetta, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
+Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni, e in quelli che EyeCanSee apre col motore di scorta, non c'è testo da selezionare o cercare. Il testo arabo ed ebraico può uscire in ordine sbagliato. Se chi ha fatto il documento non permette la copia, EyeCanSee rispetta il divieto, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
 
 Con la ricerca aperta, a destra delle pagine c'è l'elenco di tutti i risultati: un pezzo della frase con la parola trovata in evidenza e il numero della pagina. Un clic su una riga porta a quel risultato. Il riquadro si allarga trascinandone il bordo e si chiude con la ricerca. Una ricerca si ferma dopo 1.000.000 di risultati e dice **Ricerca interrotta: troppi risultati**: i risultati trovati fin lì restano nell'elenco.
 
@@ -64,7 +64,7 @@ Un clic su una pagina la spunta, un altro clic toglie la spunta; **Maiusc** + cl
 - **Annulla** e **Ripeti**: ogni modifica, una alla volta.
 - **Ripristina tutto**: tutte le pagine, non solo quelle spuntate, tornano com'erano quando hai aperto questa schermata, comprese quelle tolte. **Annulla** ti riporta alle tue modifiche.
 
-Per spostare le pagine trascinane una: la linea mostra dove va. Se è spuntata, vanno con lei anche le altre spuntate. Una pagina che ha cambiato posto dice sotto quale era nel file.
+Per spostare le pagine trascinane una: la linea mostra dove va. Se è spuntata, vanno con lei anche le altre spuntate. Sotto una pagina che ha cambiato posto è scritto quale era nel file.
 
 **Salva** scrive le modifiche sopra il PDF, **Salva come…** le mette in un altro file accanto, col nome e "(modificato)", ed **Estrai pagine…** copia le pagine spuntate in un file nuovo, così come le vedi, col nome dato dai loro numeri nel PDF ("scan (pagine 2-4).pdf"). Un file nuovo non prende mai il posto di uno già presente. **Esc** o **Chiudi** torna indietro; con modifiche non salvate prima chiede, e lo stesso fa la ✕ della finestra.
 
@@ -115,7 +115,7 @@ Un PDF con una firma digitale si può salvare solo come file nuovo, perché una 
 
 ## Da sapere
 
-- Le pagine si disegnano man mano che ci arrivi; una pagina ancora da disegnare mostra un foglio grigio con una rotellina che gira, e una che non si può disegnare dice perché.
+- Le pagine si disegnano man mano che ci arrivi; una pagina ancora da disegnare mostra un foglio grigio con un cerchio che gira, e una che non si può disegnare dice perché.
 - Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e per ora un PDF non si salva in un altro formato.
 - I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.

@@ -27,7 +27,7 @@ Se EyeCanSee è già aperto, una foto o una cartella aperta di nuovo con EyeCanS
 
 **File > Nuova finestra** apre un'altra finestra di EyeCanSee sulla cartella che stai guardando. Ogni finestra ha la sua griglia, il suo visore e il suo editor: puoi, per esempio, copiare una zona di una foto nell'editor di una finestra e incollarla nell'editor dell'altra. **File > Esci** chiude solo la finestra in cui si trova.
 
-Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella finestra di EyeCanSee che hai usato per ultima. Se in quella finestra è aperto l'editor o la pagina **Salva come**, va nella finestra usata prima, e così via: l'immagine che stai modificando resta dov'è. Solo quando in ogni finestra è aperto uno dei due si apre in una finestra nuova. Anche una finestra che non risponde entro pochi secondi (è bloccata) viene saltata.
+Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella finestra di EyeCanSee che hai usato per ultima. Se in quella finestra è aperto l'editor o la pagina **Salva come**, va nella finestra usata prima, e così via: l'immagine che stai modificando resta dov'è. Solo quando in ogni finestra è aperto uno dei due, la foto o la cartella si apre in una finestra nuova. Anche una finestra che non risponde entro pochi secondi (è bloccata) viene saltata.
 
 - Un'opzione cambiata vale nelle altre finestre quando si riaprono.
 - EyeCanSee ricorda la cartella e la dimensione dell'ultima finestra chiusa.
@@ -40,7 +40,7 @@ Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella
 
 Fai doppio clic su una miniatura, oppure selezionala e premi **Invio**: la foto riempie la finestra. Per tornare indietro premi **Esc**, fai doppio clic sulla foto o usa ![Torna alla griglia](icon://layout-grid) **Torna alla griglia**. Nelle Opzioni il doppio clic si può impostare per andare invece a schermo intero. Vedi [Guardare le immagini](viewer.md).
 
-## Menù, pulsanti e tasti
+## Menu, pulsanti e tasti
 
 - Il **clic destro** su qualunque cosa (una miniatura, una cartella, uno spazio vuoto della griglia, la foto nel visore) apre un menu con quello che puoi farci.
 - Ogni azione ha una voce di menu, con il tasto scritto accanto. L'elenco di tutti i tasti è in [Scorciatoie da tastiera](keyboard.md).

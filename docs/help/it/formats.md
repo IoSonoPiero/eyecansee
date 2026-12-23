@@ -50,7 +50,7 @@ Le foto vengono raddrizzate secondo il loro orientamento EXIF. L'estensione è s
 
 ### RAW delle fotocamere
 
-I file 3FR, ARI, ARW, CR2, CR3, CRM, CRW, DCR, DCS, DNG, ERF, FFF, IIQ, KDC, MEF, MOS, MRW, NEF, NRW, ORF, ORI, PEF, QTK, RAF, RAW, RW2, RWL, SR2, SRF e SRW si leggono con `rawler` e sono stati provati con file veri di fotocamere Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic e Google e di un telefono Samsung Galaxy. EyeCanSee sviluppa i dati del sensore; quando il risultato esce di un solo colore uniforme (come con i DNG di alcuni telefoni Samsung Galaxy), mostra invece l'anteprima a grandezza piena salvata nel file. Le foto si vedono dritte, anche quelle verticali delle vecchie Canon (CRW, come la EOS 300D), che annotano la rotazione solo nei dati propri di Canon. Un RAW di una fotocamera che `rawler` non conosce ancora (come la Phase One P40+) viene sviluppato da ImageMagick dove è compilato con LibRaw (come nel pacchetto di Fedora); altrimenti si vede solo la piccola anteprima dentro il file.
+I file 3FR, ARI, ARW, CR2, CR3, CRM, CRW, DCR, DCS, DNG, ERF, FFF, IIQ, KDC, MEF, MOS, MRW, NEF, NRW, ORF, ORI, PEF, QTK, RAF, RAW, RW2, RWL, SR2, SRF e SRW si leggono con `rawler` e sono stati provati con file veri di fotocamere Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic e Google e di un telefono Samsung Galaxy. EyeCanSee sviluppa i dati del sensore; quando il risultato esce di un solo colore uniforme (come con i DNG di alcuni telefoni Samsung Galaxy), mostra invece l'anteprima a piena grandezza salvata nel file. Le foto si vedono dritte, anche quelle verticali delle vecchie Canon (CRW, come la EOS 300D), che annotano la rotazione solo nei dati propri di Canon. Un RAW di una fotocamera che `rawler` non conosce ancora (come la Phase One P40+) viene sviluppato da ImageMagick dove è compilato con LibRaw (come nel pacchetto di Fedora); altrimenti si vede solo la piccola anteprima dentro il file.
 
 ### Video e audio
 
@@ -79,7 +79,7 @@ Mostrati nella griglia come immagine e nel visore in 3D, disegnati dalla scheda 
 | AMF (anche compresso in zip, costellazioni, colori) | amf | `roxmltree` |
 | VRML 97 e X3D (XML e classico, anche compressi con gzip; file inclusi accanto; insiemi di linee e di punti, testi) | wrl, wrz, x3d, x3dv, x3dz, x3dvz | EyeCanSee, `roxmltree` |
 
-STEP, IGES e BREP richiedono il motore CAD, un componente aggiuntivo da scaricare una volta sola (7,5 MB su Windows, 10,7 MB su Linux): vedi [Componenti aggiuntivi](components.md). Legge ogni modello per conto suo e viene fermato dopo un tempo o oltre un limite di memoria: vedi [Modelli 3D](model-3d.md).
+STEP, IGES e BREP richiedono il motore CAD, un componente aggiuntivo da scaricare una volta sola (7,5 MB su Windows, 10,7 MB su Linux): vedi [Componenti aggiuntivi](components.md). Legge ogni modello per conto suo e viene fermato dopo un certo tempo o oltre un limite di memoria: vedi [Modelli 3D](model-3d.md).
 
 ### Disegni CAD
 
@@ -87,8 +87,8 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 
 | Formato | Estensioni | Letto con |
 |---|---|---|
-| DWG (da R13 a 2018 e successivi; tipi di linea, spessori, retini, layout, font SHX) | dwg | `acadrust`, `encoding_rs` |
-| DXF (testo e binario, da R12 a 2018 e successivi; tipi di linea, spessori, retini, layout, font SHX) | dxf | `acadrust`, `encoding_rs` |
+| DWG (da R13 a 2018 e successivi; tipi di linea, spessori, tratteggi, layout, font SHX) | dwg | `acadrust`, `encoding_rs` |
+| DXF (testo e binario, da R12 a 2018 e successivi; tipi di linea, spessori, tratteggi, layout, font SHX) | dxf | `acadrust`, `encoding_rs` |
 | File di stampa HP-GL e HP-GL/2 (anche dentro PCL; penne, spessori, tipi di linea, unità utente, archi, etichette) | plt, hpgl, hpg, hgl | EyeCanSee |
 
 ### Documenti PDF

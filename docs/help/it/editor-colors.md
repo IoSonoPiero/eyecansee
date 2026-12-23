@@ -17,7 +17,7 @@ EyeCanSee ricorda l'ultimo stile di ogni tipo di oggetto, anche dopo la chiusura
 
 - Otto colori pronti: rosso, arancione, giallo, verde, blu, viola, nero e bianco. Quello in uso è cerchiato.
 - **Altro colore**: il pulsante dopo di loro apre un selettore di colore.
-- Rettangoli, ellissi e fumetti hanno due file: **Bordo:** e **Riempimento:**. Il riempimento può anche mancare (il quadratino bianco barrato di rosso).
+- Rettangoli, ellissi e fumetti hanno due righe: **Bordo:** e **Riempimento:**. Il riempimento può anche mancare (il quadratino bianco barrato di rosso).
 - Un fumetto ha anche il colore delle sue **Lettere:**.
 
 ## Spessore, dimensione e opacità
