@@ -152,6 +152,10 @@ pub(crate) enum Act {
     MetaAll,
     Sort(settings::SortBy),
     SortDesc,
+    /// The title of a column in the details view: that order, or its other direction (#449).
+    SortColumn(settings::SortBy),
+    /// View > Grid and Details, their button, Ctrl + 1 and Ctrl + 2 (#449).
+    View(crate::grid_list::View),
     Show(settings::Show),
     /// View > Filter… (Ctrl+I, #350).
     Filter,
@@ -217,7 +221,8 @@ impl Act {
             Act::Paste(_) => Line::Paste,
             Act::TakeOut(_) | Act::TakeOutChosen(_) | Act::TakeOutAll => Line::Close,
             Act::Quit => Line::Quit,
-            Act::Back => Line::Grid,
+            Act::Back | Act::View(crate::grid_list::View::Grid) => Line::Grid,
+            Act::View(crate::grid_list::View::Details) => Line::List,
             Act::Up => Line::Up,
             Act::Manual => Line::Manual,
             Act::CheckUpdates | Act::Update => Line::Updates,
@@ -438,14 +443,24 @@ impl App {
             Act::CheckUpdates => self.check_updates_now(ctx),
             Act::Meta(g) => self.show_meta(g, !self.meta_shown(g)),
             Act::MetaAll => self.toggle_all_meta(),
-            Act::Sort(by) => self.set_sort(by, self.settings.sort_desc),
-            Act::SortDesc => self.set_sort(self.settings.sort_by, !self.settings.sort_desc),
-            Act::Show(show) => self.set_show(show),
+            Act::Sort(_) | Act::SortDesc | Act::SortColumn(_) | Act::Show(_) | Act::View(_) => self.arrange(act),
             Act::Filter => self.open_filter(),
             Act::Layers => self.layers_clicked(),
             Act::Measure => self.toggle_measure(),
             Act::Compare => self.start_compare(ctx),
             Act::FullScreen => self.full_screen_act(ctx),
+        }
+    }
+
+    /// How the grid shows a folder: the order, the kinds of files, thumbnails or rows.
+    fn arrange(&mut self, act: Act) {
+        match act {
+            Act::Sort(by) => self.set_sort(by, self.settings.sort_desc),
+            Act::SortDesc => self.set_sort(self.settings.sort_by, !self.settings.sort_desc),
+            Act::SortColumn(by) => self.sort_column(by),
+            Act::Show(show) => self.set_show(show),
+            Act::View(view) => self.set_view(view),
+            _ => {}
         }
     }
 

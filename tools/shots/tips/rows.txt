@@ -1,0 +1,11 @@
+# Tip "Your files in rows": the Holiday folder in the details view, by size, the largest first: a row
+# for each file, under the titles of the columns.
+open /home/demo/Pictures/Holiday
+set window_start "remember"
+set window_size [900, 640]
+set view "details"
+set sort_by "size"
+set sort_desc true
+width 640
+4 shot rows 250 93 640 360
+4.5 end

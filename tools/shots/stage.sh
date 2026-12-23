@@ -116,6 +116,8 @@ for f in "Lake Sherburne.jpg" "Grand Canyon.jpg" Iceberg.jpg Sunset.jpg "Bees on
         Flowers.webm; do
     cp "$P/$f" "$T/" && touch -d "2025-07-14 19:$m" "$T/$f"; m=$((m + 1))
 done
+# The folders too: the details view shows their date.
+find "$D" "$WORK/disks" "$WORK/ftp" "$F" -type d -exec touch -d "2025-07-14 18:30" {} +
 # The first-start window closed already: started on a folder, it would come over the grid.
 cat > "$WORK/settings.json" <<'JSON'
 {"check_updates": false, "tips": false, "theme": "dark", "remember_location": false, "window_start": "normal", "meta_collapsed": true,

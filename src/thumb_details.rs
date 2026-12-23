@@ -35,6 +35,18 @@ pub(crate) fn version(f: &crate::source::File) -> Version {
     (f.path.clone(), f.size, f.modified.clone())
 }
 
+/// How much of a file may be read for its details, when they are not kept yet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Read {
+    /// None of it: they are not shown (`Loader::load_infos`).
+    No,
+    /// Its start only: the details view never reads a file whole for its size in pixels (Piero,
+    /// 23/12, #449).
+    Start,
+    /// All of it when its start does not say, under the thumbnails.
+    Whole,
+}
+
 /// Below this side the thumbnails are small: only the name stays under them.
 pub const MIN_SIDE: f32 = 128.0;
 
@@ -167,20 +179,26 @@ impl crate::App {
     }
 
     /// The details of the files `files` (indices among the images, those on screen) asked once each,
-    /// when the line shows something read from the file; those of a TIFF always, for the number of
+    /// when the line, or the details view, shows something read from the file; those of a TIFF always, for the number of
     /// its pages (#439), but then only from the cache (`Loader::load_infos`).
     pub(crate) fn ask_infos(&mut self, files: std::ops::Range<usize>) {
         let rows = self.detail_rows();
         let d = self.settings.thumb_details;
         let shown = rows.measures && (d.pixels || d.drawing) || rows.date && (d.date || d.duration);
+        // The details view always shows the resolution, whatever is chosen under the thumbnails.
+        let read = match () {
+            _ if self.details_view() => Read::Start,
+            _ if shown => Read::Whole,
+            _ => Read::No,
+        };
         let Some(loader) = &self.loader else { return };
         let Some(Ok(listing)) = self.listings.get(&self.dir) else { return };
-        let wanted: Vec<_> = listing.files.get(files).unwrap_or_default().iter().filter(|f| shown || crate::thumb_queue::tiff_name(&f.path)).filter(|f| !self.thumb_state.thumb_infos.contains_key(&version(f)) && !self.thumb_state.info_asked.contains(&version(f))).cloned().collect();
+        let wanted: Vec<_> = listing.files.get(files).unwrap_or_default().iter().filter(|f| read != Read::No || crate::thumb_queue::tiff_name(&f.path)).filter(|f| !self.thumb_state.thumb_infos.contains_key(&version(f)) && !self.thumb_state.info_asked.contains(&version(f))).cloned().collect();
         if wanted.is_empty() {
             return;
         }
         self.thumb_state.info_asked.extend(wanted.iter().map(version));
-        loader.load_infos(self.generation, wanted, shown);
+        loader.load_infos(self.generation, wanted, read);
     }
 
     /// The row of dimensions and size of `file`, and the row of its date and duration, with the tip

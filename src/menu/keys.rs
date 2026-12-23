@@ -323,6 +323,9 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-refresh"],
             &["menu-redo-thumbs"],
             &["menu-redo-all-thumbs"],
+            // No letter either (`NO_LETTER`).
+            &["view-grid"],
+            &["view-details"],
             &["sort-by"],
             &["show-menu"],
             &["menu-filter"],
@@ -363,6 +366,11 @@ pub(crate) const NOW_AND_THEN: &[&str] = &[
     #[cfg(not(feature = "print"))]
     "menu-print",
 ];
+
+/// The entries of `MENUS` without a letter, in every language: in Italian View has more entries
+/// than letters in their texts. The arrows reach them, and they have keys of their own.
+#[cfg(test)]
+pub(crate) const NO_LETTER: &[&str] = &["view-grid", "view-details"];
 
 #[cfg(test)]
 mod tests {
@@ -526,7 +534,7 @@ mod tests {
                 .map(|(id, c)| (id.trim(), c.trim().chars().next().unwrap().to_ascii_uppercase()))
                 .collect();
             let ids: std::collections::HashSet<&str> = MENUS.iter().flat_map(|m| m.1.iter().flat_map(|s| s.iter().copied())).collect();
-            let mut missing: Vec<_> = ids.iter().filter(|id| !letters.contains_key(*id)).collect();
+            let mut missing: Vec<_> = ids.iter().filter(|id| !letters.contains_key(*id) && !NO_LETTER.contains(id)).collect();
             let mut extra: Vec<_> = letters.keys().filter(|id| !ids.contains(*id)).collect();
             missing.sort();
             extra.sort();

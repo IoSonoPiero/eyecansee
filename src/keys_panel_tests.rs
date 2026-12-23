@@ -7,6 +7,7 @@ use std::path::Path;
 
 use eframe::egui::{self, Event, Key, Modifiers, collapsing_header::CollapsingState};
 
+use crate::grid_list::View;
 use crate::Focus;
 use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::devices::Device;
@@ -174,6 +175,11 @@ fn does(h: &mut Harness, case: &Case, name: &str) -> bool {
         "Ctrl + Z" => {
             h.app.files_undo.last = Default::default();
             did(h, key(), |h| h.app.status.status_note.is_some() || h.app.undoing_files())
+        }
+        "Ctrl + 1" | "Ctrl + 2" => {
+            let [from, to] = if name == "Ctrl + 1" { [View::Details, View::Grid] } else { [View::Grid, View::Details] };
+            h.app.settings.view = from;
+            press(h, case, key(), |_| (), |h, ()| h.app.settings.view == to)
         }
         "F2" => did(h, key(), |h| h.app.rename.is_some()),
         "Del" | "Shift + Del" => did(h, key(), |h| h.app.delete_restore.delete_confirm.is_some()),

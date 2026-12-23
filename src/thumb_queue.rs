@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 
 use crate::loader::{Msg, THUMB_SIDE, siblings};
 use crate::source::{self, File, Store};
+use crate::thumb_details::Read;
 use crate::thumb_memory::{self, Budget, Reservation};
 use crate::video_read::{SLOW, preview, slow_video, video_still};
 use crate::view_memory::NotRead;
@@ -310,8 +311,9 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
 /// saved. `None` while its thumbnail is still to be made: `generate` saves them with it. Videos,
 /// sounds, models and drawings: nothing read, nothing to show.
 /// A TIFF whose details were kept before its pages were (#439) has them counted, if that costs
-/// little (`count_pages`). `shown` false: only that, no file read for the details not kept.
-pub(crate) async fn file_info(op: &Store, base: &str, file: &File, shown: bool) -> Option<crate::thumb_details::Info> {
+/// little (`count_pages`). `read`: with `No` only that, no file read for the details not kept; with
+/// `Start` never a file read whole for them (`None` when its start does not say).
+pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -> Option<crate::thumb_details::Info> {
     let (b, f) = (base.to_string(), file.clone());
     let (info, thumb) = tokio::task::spawn_blocking(move || match thumbcache::load_info(&b, &f) {
         Some(info) => (Some(info), None),
@@ -328,12 +330,15 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, shown: bool) 
         }
         return Some(info);
     }
-    if !shown {
+    if read == Read::No {
         return None;
     }
     let path = &file.path;
     // A DWG or DXF whose thumbnail was made before its number was kept with it: read once.
     if crate::cad_convert::can_convert(path) {
+        if read == Read::Start {
+            return None;
+        }
         let (bytes, name) = (op.read(path).await.ok()?, path.clone());
         let drawing = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
         let info = crate::thumb_details::Info { drawing, ..Default::default() };
@@ -372,6 +377,9 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, shown: bool) 
         None => crate::thumb_details::Info::default(),
     };
     if info.pixels.is_none() && file.size > HEAD {
+        if read == Read::Start {
+            return None;
+        }
         info = of(op.read(path).await.ok()?).await.ok()?;
     }
     // Not all in what was read of it.

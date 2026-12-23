@@ -64,6 +64,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Backspace | Cartella superiore |
 | Lettere | Va al primo nome che comincia così (**\*** per lettere qualsiasi); con la casella delle lettere aperta, **↓** e **↑** vanno al successivo e al precedente, **Backspace** toglie una lettera ed **Esc** la chiude (vedi [La griglia delle miniature](grid.md), "Trovare un file dal nome") |
 | **Ctrl + I** | Filtro: solo i nomi che corrispondono (**Esc** lo chiude) |
+| **Ctrl + 1**, **Ctrl + 2** | Griglia, dettagli (vedi [La griglia delle miniature](grid.md), "La vista a dettagli") |
 | **Ctrl + A** | Seleziona tutto nella cartella |
 | Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |

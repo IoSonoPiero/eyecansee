@@ -114,6 +114,7 @@ impl App {
             wheel_notches: 0.0,
             pending: HashSet::new(),
             thumb_size: 160.0,
+            grid_shown: Default::default(),
             address: String::new(),
             error: None,
             lasting_closed: None,

@@ -185,6 +185,8 @@ pub(crate) struct Harness {
     pub shapes: Vec<egui::Shape>,
     /// The rectangle each shape of `shapes` was clipped to.
     pub shapes_clip: Vec<egui::Rect>,
+    /// What a screen reader is told in the last frame (`nodes`).
+    told: Option<egui::accesskit::TreeUpdate>,
     /// The window's clock given to the next frames, in seconds (egui's `RawInput::time`); `None`:
     /// egui's own, a sixtieth of a second more at each frame.
     pub clock: Option<f64>,
@@ -227,7 +229,7 @@ impl Harness {
         settings.addons_offered = crate::component::addons().iter().map(|a| a.component.kind.to_string()).collect();
         change(&mut settings);
         let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None, away: false }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, clock: None, away: false }
     }
 
     /// One frame, with `events` (keys) as the window would give them.
@@ -262,6 +264,7 @@ impl Harness {
         self.full_wanted = wanted.or(self.full_wanted);
         self.commands = out.viewport_output.values().flat_map(|v| v.commands.iter().cloned()).collect();
         self.copied = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).next_back();
+        self.told = out.platform_output.accesskit_update.take();
         // No painter: the textures are dropped as handled.
         out.textures_delta.clear();
         if self.keep_painted {
@@ -276,6 +279,13 @@ impl Harness {
                 self.shapes_clip.resize(self.shapes.len(), c.clip_rect);
             }
         }
+    }
+
+    /// One frame: its controls and texts as a screen reader is told them (`Context::enable_accesskit`
+    /// first).
+    pub fn nodes(&mut self) -> Vec<egui::accesskit::Node> {
+        self.frame(Vec::new());
+        self.told.take().expect("no accessibility tree").nodes.into_iter().map(|(_, n)| n).collect()
     }
 
     /// `text` was painted in the last frame inside the rectangle it was clipped to: seen on screen,

@@ -33,6 +33,15 @@ The drop-down list next to the address bar chooses the order: **Name**, **Date m
 
 Folders always come first. They are sorted by name, or by date when you choose **Date modified**, in the same direction as the files; folders without a date (some phones and servers do not give one) come after the others, by name. Names are sorted ignoring upper and lower case, with numbers in order of value: `photo2` comes before `photo10`, and `photo.jpg` before `photo (2).jpg`. Files with the same date, size or type are sorted by name. When sorting by date, files without a date go to the end. EyeCanSee remembers your choice.
 
+## The details view
+
+![Details view](icon://list) next to the button of the order, **View > Details** or **Ctrl + 2** shows one row for each folder and file, with a small thumbnail and five columns: **Name**, **Type**, **Size**, **Resolution** (the dimensions in pixels of photos and videos) and **Date modified**. ![Grid view](icon://layout-grid), **View > Grid** or **Ctrl + 1** goes back to the thumbnails. The choice holds for every folder, and at the next start too.
+
+- A click on the title of a column puts the files in that order, ascending; another click reverses it. The arrow next to the title says which order is on: it is the same as in the drop-down list, and the viewer follows it too. **Resolution** cannot be sorted by.
+- The resolution appears as the files are read. It stays empty when a file has none, and when the whole file would have to be read to know it.
+- In a narrow window the name keeps its room and the columns go one at a time: first **Type**, then **Resolution**, **Date modified** and **Size**.
+- Selection, dragging, the right-click menu, the filter and the keys are the same as in the grid. To drag files, start from the thumbnail or the name; from the rest of the row you draw the rectangle that selects.
+
 ## Which files to show
 
 **View > Show** (also in the right-click menu on an empty space in the grid) chooses what the grid shows:
@@ -57,7 +66,7 @@ With the filter on, the viewer, the slideshow and **Ctrl + A** see only the file
 
 ## Size of the thumbnails
 
-The slider at the right end of the toolbar, next to ![Thumbnail size](icon://image), makes the thumbnails larger or smaller, in seven sizes from 64 to 256 pixels: it stops at each one, marked by a notch under it, and the size is written next to it. The cells spread over the whole width of the grid.
+The slider at the right end of the toolbar, next to ![Thumbnail size](icon://image), makes the thumbnails larger or smaller, in seven sizes from 64 to 256 pixels: it stops at each one, marked by a notch under it, and the size is written next to it. The cells spread over the whole width of the grid. In the details view thumbnails have one size, and the slider is grey.
 
 Under each thumbnail there are its name, its dimensions in pixels and file size, and its date, with the duration of videos and audio files; in **Tools > Options… > Thumbnails > Under the thumbnails** you choose which of them to see, all ticked by default (see [Options](options.md)). With small thumbnails only the name stays.
 
