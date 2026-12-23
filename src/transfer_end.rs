@@ -166,7 +166,8 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
         Part::of(i18n, "name-refused-heading", "name-refused-why", named(&names)),
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
-        Part::of(i18n, if cut { "move-failed-heading" } else { "copy-failed-heading" }, "copy-failed-why", failed.collect()),
+        // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
+        Part::of(i18n, if cut && done.kept == 0 { "move-failed-heading" } else { "copy-failed-heading" }, "copy-failed-why", failed.collect()),
         Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).
@@ -418,6 +419,20 @@ mod tests {
         // The windows with no list too.
         let quiet = super::quiet_copy(&it, false, ["Arrivo", "/pc/Arrivo/"], &Ok(()), &p);
         assert_eq!((plain(&quiet.text).as_str(), quiet.copy.as_str()), ("1 file copiato in Arrivo.", "1 file copiato in /pc/Arrivo/."));
+    }
+
+    /// A move that copied two files without moving them and could not read a third: two headings that
+    /// differ ("2 files not moved" stood twice, for two things). Made-up names.
+    #[test]
+    fn a_move_never_says_the_same_heading_twice() {
+        for (lang, kept, failed) in [("it", "\n\n2 file non spostati\nSono stati copiati", "\n\n2 file non copiati\n- a.jpg"), ("en", "\n\n2 files not moved\nThey were copied", "\n\n2 files not copied\n- a.jpg")] {
+            let p = crate::transfer::Progress::default();
+            p.files.store(3, Ordering::Relaxed);
+            p.kept.store(2, Ordering::Relaxed);
+            *p.failed.lock().unwrap() = ["a.jpg", "b.jpg"].map(|n| (n.to_string(), ("error-detail", "made up".to_string()))).into();
+            let text = plain(&super::transfer_notice(&crate::i18n::I18n::new(lang), true, ["To", "/to/"], &Ok(()), &p).unwrap().text);
+            assert!(text.contains(kept) && text.contains(failed), "{text}");
+        }
     }
 
     /// Audit 2.30: a file left out because the FTP server stopped answering while it was read
