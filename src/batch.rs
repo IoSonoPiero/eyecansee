@@ -17,6 +17,7 @@ use crate::meta_strip::Keep;
 use crate::source::{self, Store};
 use crate::transform::Turn;
 
+mod made_dir;
 pub(crate) mod pages;
 pub(crate) mod pdf;
 mod videos;
@@ -551,44 +552,33 @@ pub struct Dest {
     pub home: bool,
 }
 
-/// The folder the files go into: a server's starting folder for `home`, made first if `create`.
-async fn dest_dir(out: &Store, dest: String, create: bool, home: bool) -> Result<String, source::Error> {
-    let dest = match (out, home) {
-        (Store::Sftp(server), true) => server.home().await?,
-        (Store::Ftp(server), true) => server.home().await?,
-        _ => dest,
-    };
-    if create {
-        out.create_dir(&dest).await?;
-    }
-    Ok(dest)
-}
-
 /// Every image of `paths` (read from `op`) after `job`, written into `to` with a free name;
-/// never over a file.
+/// never over a file. A folder made for them in which nothing was saved goes again (`made_dir`).
 pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Progress>) {
     p.total.store(paths.len(), Ordering::Relaxed);
-    let Dest { op: out, dir: dest, create, home } = to;
-    let dest = match dest_dir(&out, dest, create, home).await {
-        Ok(d) => d,
-        Err(e) => {
-            p.failed.lock().unwrap().push(e);
-            p.finished.store(true, Ordering::Relaxed);
-            return;
+    let Dest { op: out, dir, create, home } = to;
+    let done = match made_dir::made(&out, dir, create, home).await {
+        Ok((dest, new)) => {
+            // On the heap: with it inside this one, a test's thread ran out of stack.
+            let done = Box::pin(work(op, paths, (&out, &dest), job, &p)).await;
+            if new && p.saved.lock().unwrap().is_empty() {
+                made_dir::unused(&out, &dest).await;
+            }
+            done
         }
+        Err(e) => Err(e),
     };
+    p.failed.lock().unwrap().extend(done.err());
+    p.finished.store(true, Ordering::Relaxed);
+}
+
+/// The work of `run` into the folder `dest` of `out`, there by now. `Err`: nothing was begun.
+async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: Job, p: &Arc<Progress>) -> Result<(), source::Error> {
     // Without the names that are there nothing can be written "never over a file": the work stops.
-    let mut taken: HashSet<String> = match out.names(&dest).await {
-        Ok(names) => names,
-        Err(e) => {
-            p.failed.lock().unwrap().push(e);
-            p.finished.store(true, Ordering::Relaxed);
-            return;
-        }
-    };
-    p.to_windows.fetch_or(source::windows_folder(cfg!(windows), &out), Ordering::Relaxed);
+    let mut taken: HashSet<String> = out.names(dest).await?;
+    p.to_windows.fetch_or(source::windows_folder(cfg!(windows), out), Ordering::Relaxed);
     let job = std::sync::Arc::new(job);
-    let mut one_pdf = pdf::One::of(&job, &p);
+    let mut one_pdf = pdf::One::of(&job, p);
     for path in paths {
         if p.cancel.load(Ordering::Relaxed) {
             break;
@@ -597,9 +587,9 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
         *p.current.lock().unwrap() = name.clone();
         p.part.store(0, Ordering::Relaxed);
         if let Some(audio) = job.audio {
-            match crate::audio_job::run(op, (&job.base, &path), &out, &dest, audio, &mut taken, &p).await {
+            match crate::audio_job::run(op, (&job.base, &path), out, dest, audio, &mut taken, p).await {
                 Ok(saved) => {
-                    add_sizes(&p, op, &path, &out, &saved).await;
+                    add_sizes(p, op, &path, out, &saved).await;
                     p.saved.lock().unwrap().extend(saved);
                 }
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
@@ -610,14 +600,14 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
         }
         if crate::decode::is_played(&path) {
             let r = match job.sound {
-                _ if crate::decode::is_video(&path) => video(op, &path, (&out, &dest, &taken), &job, &p).await,
-                Some(s) => crate::audio_convert::run(op, &path, (&out, &dest, &taken), s, &p).await,
+                _ if crate::decode::is_video(&path) => video(op, &path, (out, dest, &taken), &job, p).await,
+                Some(s) => crate::audio_convert::run(op, &path, (out, dest, &taken), s, p).await,
                 None => Err((crate::audio_convert::SKIP_AUDIO, name.clone())),
             };
             match r {
                 Ok(new_name) => {
                     let to = format!("{dest}{new_name}");
-                    add_sizes(&p, op, &path, &out, std::slice::from_ref(&to)).await;
+                    add_sizes(p, op, &path, out, std::slice::from_ref(&to)).await;
                     p.saved.lock().unwrap().push(to);
                     taken.insert(new_name);
                 }
@@ -629,8 +619,8 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
             continue;
         }
         let done = match &mut one_pdf {
-            Some(one) => one.add(op, &path, &name, &job, &p).await,
-            None => picture(op, &path, name, &job, &p, (&out, &dest, &mut taken)).await,
+            Some(one) => one.add(op, &path, &name, &job, p).await,
+            None => picture(op, &path, name, &job, p, (out, dest, &mut taken)).await,
         };
         match done {
             Ok(()) => {}
@@ -640,9 +630,9 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
         p.done.fetch_add(1, Ordering::Relaxed);
     }
     if let Some(one) = one_pdf {
-        one.write(&p, &out, &dest).await;
+        one.write(p, out, dest).await;
     }
-    p.finished.store(true, Ordering::Relaxed);
+    Ok(())
 }
 
 /// `left` of the picture `name`, saved without what a JPEG has no room for (#217), as the summary

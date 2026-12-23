@@ -41,6 +41,17 @@ pub(crate) enum After {
     Pages(crate::pages_jobs::Op),
 }
 
+/// Save chosen on leaving the image `path` (`App::turn_leave_window`): `after` is done once the
+/// file is written. If it is not, the image stays, with its changes.
+pub(crate) struct Leaving {
+    pub(crate) after: After,
+    path: String,
+    /// Where the question said that the original goes: there without asking again (SAL2).
+    told: source::Deletion,
+    /// The file is being written, no more prepared.
+    writing: bool,
+}
+
 /// Answers to "save the changes?" before leaving the image.
 #[derive(Clone, Copy)]
 enum Leave {
@@ -62,9 +73,22 @@ impl App {
         self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
     }
 
+    /// Save was chosen on leaving the image, and its file is still being prepared: leaving now
+    /// would save nothing.
+    pub(crate) fn turn_leaving(&self) -> bool {
+        self.after_save.as_ref().is_some_and(|l| !l.writing && self.saving.contains(&l.path) && self.viewed(&l.path))
+    }
+
     /// Leaving the image would lose its changes: `after` waits and the question opens (`true`).
     /// Changes are never dropped without asking, as in Rotate and crop (asked by the user).
     pub(crate) fn hold_for_turn(&mut self, after: After) -> bool {
+        if self.turn_leaving() {
+            log!("changes being saved: then {after:?}");
+            self.after_save.iter_mut().for_each(|l| l.after = after.clone());
+            return true;
+        }
+        // The file being written: left at once, as after Ctrl+S.
+        self.after_save.take_if(|l| l.writing);
         let hold = self.turn_unsaved() && self.save_ready.is_none();
         if hold {
             log!("changes not saved: asking before {after:?}");
@@ -94,17 +118,20 @@ impl App {
         }
     }
 
-    /// Save, Save as…, Don't save, or Cancel (stays on the image). Save goes through the usual
-    /// confirmation (`save_window`), which then does what was asked.
+    /// Save, Save as…, Don't save, or Cancel (stays on the image). It says where the original goes,
+    /// so that Save saves, then does what was asked, with no other question (SAL2); `save_window`
+    /// still asks when the original would be deleted for good, or the new file loses something.
     pub(crate) fn turn_leave_window(&mut self, ctx: &egui::Context) {
         let Some(after) = self.after_turn.clone() else { return };
         let Some(path) = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone()) else {
             self.after_turn = None;
             return;
         };
-        let text = self.i18n.t_args("rc-leave", &[("name", &md(source::name(&path)))]);
+        let how = self.original_goes(&path).unwrap_or(source::Deletion::Permanent);
+        let can_save = self.can_save();
+        let text = self.leave_text(&path, how, can_save);
         let choices = vec![
-            (self.i18n.t("rc-save"), self.can_save(), Leave::Save),
+            (self.i18n.t("rc-save"), can_save, Leave::Save),
             (self.i18n.t("menu-save-copy"), true, Leave::SaveAs),
             (self.i18n.t("rc-discard"), true, Leave::Discard),
         ];
@@ -116,13 +143,30 @@ impl App {
         self.after_turn = None;
         match answer {
             Some(Leave::Save) => {
-                self.after_save = Some(after);
-                self.ask_save();
+                self.after_save = Some(Leaving { after, path, told: how, writing: false });
+                self.prepare_save();
             }
             Some(Leave::SaveAs) => self.act = Some(Act::Convert(None)),
             Some(Leave::Discard) => self.run_after(ctx, after),
             None => {}
         }
+    }
+
+    /// The question of `turn_leave_window`: with where the original goes (`how`) and the page saved
+    /// of a TIFF, unless it is deleted for good or the image cannot be saved over (`can_save`).
+    fn leave_text(&self, path: &str, how: source::Deletion, can_save: bool) -> String {
+        let id = match how {
+            source::Deletion::SystemTrash if can_save => "rc-leave-trash",
+            source::Deletion::TrashFolder if can_save => "rc-leave-folder",
+            _ => "rc-leave",
+        };
+        let text = self.i18n.t_args(id, &[("name", &md(source::name(path)))]);
+        if id == "rc-leave" { text } else { text + &self.only_this_page(path) }
+    }
+
+    /// Where a save over `path` sends the original.
+    fn original_goes(&self, path: &str) -> Option<source::Deletion> {
+        Some(self.loader.as_ref()?.deletion(path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep))
     }
 
     /// Confirmation of a transform on images of the grid: they are overwritten (originals where a
@@ -253,7 +297,27 @@ impl App {
 
     /// Ctrl+S: the image is turned in the background, then the confirmation opens (`Msg::Prepared`).
     pub(crate) fn ask_save(&mut self) {
+        self.forget_leaving();
+        self.prepare_save();
+    }
+
+    /// A Save on leaving that came to nothing, neither prepared nor written: its question is not
+    /// the one of the next Save.
+    fn forget_leaving(&mut self) {
+        if !self.turn_leaving() {
+            self.after_save.take_if(|l| !l.writing);
+        }
+    }
+
+    /// What was prepared of `path` is no more what the viewer shows: a Save on leaving it is dropped.
+    pub(crate) fn leaving_gone(&mut self, path: &str) {
+        self.after_save.take_if(|l| !l.writing && l.path == path);
+    }
+
+    /// `ask_save`, also for the Save chosen on leaving the image (`after_save`).
+    pub(crate) fn prepare_save(&mut self) {
         if !self.can_save() {
+            self.forget_leaving();
             // Changed but not saveable over itself: say why and offer "Save as…".
             let text = if !self.turn_changed() || self.save_ready.is_some() {
                 None
@@ -286,22 +350,19 @@ impl App {
 
     /// Overwrite? The original goes where a deletion would send it (the trash, usually). What is
     /// written is the file prepared for this image and turn; if either changed, it is dropped.
+    /// Not asked when the question on leaving the image said it all (`Leaving::told`).
     pub(crate) fn save_window(&mut self, ctx: &egui::Context) {
         let Some((path, turn, made)) = self.save_ready.clone() else { return };
         if !self.viewed(&path) || turn != self.turn {
-            self.save_ready = None;
+            (self.save_ready, self.after_save) = (None, None);
             return;
         }
+        let Some(how) = self.original_goes(&path) else { return };
+        // Looked at again: the trash may have gone, or the Options changed, since the question.
+        let told = how != source::Deletion::Permanent && !made.lossy && self.after_save.as_ref().is_some_and(|l| l.told == how);
+        let answer = if told { Some(true) } else { self.save_question(ctx, &path, how, made.lossy) };
         let Some(loader) = &self.loader else { return };
-        let how = loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep);
-        let text = format!("{}{}", self.save_confirm_text(&path, how, made.lossy), self.only_this_page(&path));
-        let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
-        // Enter and Esc arrive as `answer` (`raw_input_hook`).
-        let answer = crate::confirm::answer(ctx, &mut self.key_answer, "save");
-        let safe = how == crate::source::Deletion::Permanent;
-        // The triangle when the original is deleted for good (FD).
-        let ask = confirm::Ask::signed(safe, self.i18n.t("save-title"), text);
-        match confirm::yes_no(ctx, "save", ask, yes, true, no, answer, safe) {
+        match answer {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
                 // A video: its rotation written when it is saved, nothing prepared (#125).
@@ -314,16 +375,32 @@ impl App {
                 }
                 self.saving.insert(path);
                 self.save_ready = None;
-                // Saved on the way out of the image: now what was asked.
-                if let Some(after) = self.after_save.take() {
-                    self.run_after(ctx, after);
-                }
+                // Saved on the way out of the image: what was asked once it is written.
+                self.after_save.iter_mut().for_each(|l| l.writing = true);
             }
-            Some(false) => {
-                self.save_ready = None;
-                self.after_save = None;
-            }
+            Some(false) => (self.save_ready, self.after_save) = (None, None),
             None => {}
+        }
+    }
+
+    /// The confirmation of `save_window`, and its answer.
+    fn save_question(&mut self, ctx: &egui::Context, path: &str, how: source::Deletion, lossy: bool) -> Option<bool> {
+        let text = format!("{}{}", self.save_confirm_text(path, how, lossy), self.only_this_page(path));
+        let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
+        // Enter and Esc arrive as `answer` (`raw_input_hook`).
+        let answer = crate::confirm::answer(ctx, &mut self.key_answer, "save");
+        let safe = how == source::Deletion::Permanent;
+        // The triangle when the original is deleted for good (FD).
+        let ask = confirm::Ask::signed(safe, self.i18n.t("save-title"), text);
+        confirm::yes_no(ctx, "save", ask, yes, true, no, answer, safe)
+    }
+
+    /// The save over `path` ended: chosen on leaving the image, now what was asked; not written
+    /// (`ok`), the image stays.
+    pub(crate) fn leave_saved(&mut self, ctx: &egui::Context, path: &str, ok: bool) {
+        let Some(l) = self.after_save.take_if(|l| l.writing && l.path == path) else { return };
+        if ok && self.viewed(path) {
+            self.run_after(ctx, l.after);
         }
     }
 
@@ -615,6 +692,9 @@ fn spans(line: &str) -> Vec<(String, Look)> {
 pub(crate) fn md(s: &str) -> String {
     s.chars().flat_map(|c| c.is_ascii_punctuation().then_some('\\').into_iter().chain([c])).collect()
 }
+
+#[cfg(test)]
+mod leave_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

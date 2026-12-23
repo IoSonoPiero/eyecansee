@@ -41,7 +41,7 @@ impl App {
         // turned image not saved is asked about first, as when leaving it.
         // Over the pages of a PDF it is theirs first (`pdf_pages::save`).
         if !others && !jobs && self.editor.is_none() && ctx.input(|i| i.viewport().close_requested()) && !self.close_over_pdf_pages(ctx) {
-            let close = self.on_close(self.turn_unsaved() && !self.ending.quit_dropped_turn);
+            let close = self.on_close((self.turn_unsaved() || self.turn_leaving()) && !self.ending.quit_dropped_turn);
             match close.step {
                 Step::Viewer => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

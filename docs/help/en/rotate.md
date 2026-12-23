@@ -22,7 +22,7 @@ They work on photos, and the three rotations on videos too (see below); on 3D mo
 
 A **TIFF with several pages** is turned one page at a time: the turn is of the page shown, and **Save** changes only that page; the other pages stay as they are in the file. Going to another page of the file with a turn not saved asks first too, in the same way. If another program has changed the pages of the file in the meantime, Save writes nothing and says so.
 
-If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
+If you leave the photo without saving (another photo, back to the grid, a bookmark, an address typed in the bar or opened from the file manager, closing EyeCanSee), EyeCanSee asks first: **Save**, **Save as…**, **Don't save**, or **Cancel** to stay on the photo. The window says where the original goes, usually to the trash, and **Save** saves at once, then does what you asked for. It asks once more only when the original would be deleted for good, when the photo loses a little quality, or when a PSD would be flattened. If saving fails, you stay on the photo with your changes. Changing the sort order or renaming the photo does not leave it: the viewer stays on it, with its changes.
 
 ## In the grid
 
@@ -38,7 +38,7 @@ A video is turned as a photo is, in the viewer or in the grid, and saved over th
 
 - The original goes where a deletion would send it, usually the trash, so you can get it back (on Windows with the Recycle Bin turned off, the hidden `.EyeCanSee-trash` folder next to it). See [Deleting and the trash](delete.md).
 - A JPEG is turned without losing quality when its width and height are multiples of 16 pixels; otherwise it is saved again at the quality it had. WebP, AVIF and GIF are saved again too, and may lose a little quality. The confirmation says so.
-- A TIFF with several pages keeps them all, and its pages are not compressed again: only the note that says which way up a page is changes.
+- A TIFF is not compressed again: only the note that says which way up the image is changes. One with several pages keeps them all.
 - The metadata (date, camera, place) stays in the file.
 - Phone photos with Ultra HDR keep their HDR, and motion photos keep their video, shown turned like the photo (the video is not encoded again).
 - An image that would need more than half of the computer's memory to be saved again (for example a HEIC, a 16-bit TIFF or a PNG of hundreds of megapixels, or a TIFF with several pages larger than 2 GB, on a computer with 8 GB) is not saved at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee); the choice holds for that file until EyeCanSee is closed. In the grid such an image is left out, and the message at the end names it. EyeCanSee never asks this for a JPEG turned without losing quality: it is not decoded.

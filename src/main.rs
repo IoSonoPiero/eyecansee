@@ -546,8 +546,8 @@ struct App {
     held: Option<held::Held>,
     /// Leaving an image with changes not saved: what was asked, while the question is open.
     after_turn: Option<save_dialogs::After>,
-    /// The same, after Save was chosen: done once the save is confirmed.
-    after_save: Option<save_dialogs::After>,
+    /// The same, after Save was chosen: done once the file is written.
+    after_save: Option<save_dialogs::Leaving>,
     /// A message in a window (a "Save" refused, how a grid save went), with its title.
     notice: Option<save_dialogs::Notice>,
     /// KDE holds the phone: asking whether to terminate kiod (`kiod_window`).

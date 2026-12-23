@@ -4,7 +4,7 @@
 use super::in_pages;
 use crate::replace::{replace, turned};
 use crate::source::{Deletion, Error, Store};
-use crate::tiff_file::tests::{blocks, decoded, document, one_with_thumbnail, tags};
+use crate::tiff_file::tests::{blocks, decoded, document, one_with_thumbnail, plain, tags};
 use crate::transform::{Op, Turn};
 
 fn cw() -> Turn {
@@ -96,6 +96,84 @@ fn one_page_with_its_thumbnail() {
     assert_turned(&before, &after, cw(), None);
     let beside = |bytes: &[u8]| crate::tiff_file::pages(&mut std::io::Cursor::new(bytes)).unwrap().list[0].beside.len();
     assert_eq!((beside(&before), beside(&after)), (1, 1), "the thumbnail");
+}
+
+/// TIFF1: a TIFF of one plain picture, turned over itself from the viewer and the grid, is not
+/// compressed again either: a fax stays a fax, a CMYK picture CMYK, with every tag but the
+/// orientation. Also copied turned by Convert and by the editor, in its own format.
+#[test]
+fn plain_ones_are_not_compressed_again() {
+    let turns = [cw(), Turn::default().then(Op::Half), Turn::default().then(Op::FlipH)];
+    // The XMP says the new orientation as the tag does: looked at apart.
+    let but_xmp = |before: &[u8], after: &[u8], turn: Turn| {
+        let flat = |bytes: &[u8]| {
+            let at = crate::binary::find(bytes, b"tiff:Orientation=").unwrap() + 18;
+            let mut b = bytes.to_vec();
+            b[at] = b'0';
+            b
+        };
+        assert_turned(&flat(before), &flat(after), turn, None);
+        let xmp = crate::meta_write::read(after, None).xmp.unwrap();
+        let own = Turn::from_orientation(image::metadata::Orientation::Rotate90);
+        let says = format!(r#"tiff:Orientation="{}""#, turn.after(own).orientation());
+        assert!(String::from_utf8(xmp).unwrap().contains(&says), "{says}");
+    };
+    for (little, (what, before)) in [true, false].into_iter().flat_map(|l| plain(l).into_iter().map(move |p| (l, p))) {
+        assert!(!in_pages(&before, "a.tif") && crate::save_back::can_turn_in_place(&before, "a.tif"), "{what}");
+        for turn in turns {
+            println!("{what}, little {little}, {turn:?}");
+            for only in [Some(0), None] {
+                let (dir, op) = on_disk("plain", "a.tif", &before);
+                saved(&op, "a.tif", turn, only).unwrap();
+                but_xmp(&before, &std::fs::read(dir.join("a.tif")).unwrap(), turn);
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
+            let job = crate::batch::Job { format: None, turn, ..Default::default() };
+            but_xmp(&before, &crate::batch::convert(&before, "a.tif", &job).unwrap().1, turn);
+            let image = crate::decode::decode_full(&before, "a.tif").unwrap();
+            let (w, h) = if turn.sideways() { (image.height(), image.width()) } else { (image.width(), image.height()) };
+            let doc = crate::edit::doc::Doc { turn, ..crate::edit::doc::Doc::new(w, h, None) };
+            let original = crate::encode::Original::with_meta_of(image, &before, "a.tif");
+            let made = crate::edit::save::save_keeping(&doc, &original, &before, "a.tif", &crate::decode::usvg_options(), crate::meta_strip::Keep::All).unwrap();
+            but_xmp(&before, &made, turn);
+        }
+    }
+}
+
+/// As before for the plain TIFFs that are not turned so: one that does not decode is refused and
+/// stays as it is; one with the tags of a panorama loses them once upside down (#188), which a new
+/// orientation would leave there; one whose data cannot be moved (tables of an old JPEG) is
+/// encoded again; the .xmp of a copy goes into it.
+#[test]
+fn plain_ones_turned_as_before() {
+    let half = Turn::default().then(Op::Half);
+    let grey = plain(true).remove(5).1;
+    let broken = crate::batch::pages::tests::broken(grey.clone(), 0);
+    let (dir, op) = on_disk("plain-broken", "a.tif", &broken);
+    assert!(rt().block_on(turned(&op, "a.tif", (half, None), false)).is_err());
+    assert!(std::fs::read(dir.join("a.tif")).unwrap() == broken);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(32, 16, |x, y| image::Rgb([x as u8 * 7, y as u8 * 9, 90])));
+    let tiff = |xmp: &str| {
+        let xmp = format!(r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" {xmp} xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:CreatorTool="Made up"/></rdf:RDF></x:xmpmeta>"#);
+        crate::encode::tests::original_with(image.clone(), None, None, Some(xmp.into_bytes()), None).encode(&crate::encode::Options { format: crate::encode::Format::Tiff, ..Default::default() }).unwrap()
+    };
+    let xmp_of = |bytes: &[u8]| String::from_utf8(crate::meta_write::read(bytes, None).xmp.unwrap()).unwrap();
+    let pano = tiff(r#"xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="equirectangular""#);
+    assert!(xmp_of(&pano).contains("GPano:ProjectionType"));
+    let (made, _) = crate::save_back::turned_file(&pano, "a.tif", half).unwrap();
+    assert!(!xmp_of(&made).contains("GPano:") && xmp_of(&made).contains("Made up"), "{}", xmp_of(&made));
+
+    let side = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>"#;
+    let (made, _) = crate::save_back::turned_file_beside(&tiff(""), "a.tif", half, Some(side)).unwrap();
+    assert!(xmp_of(&made).contains("Rating"), "{}", xmp_of(&made));
+
+    let mut want = image.clone();
+    half.apply(&mut want);
+    let old = crate::batch::pages::tests::unmovable(tiff(""), 0);
+    assert_eq!(super::turned(&old, half, None).unwrap_err(), crate::tiff_file::Error::Unsupported(519));
+    assert_eq!(crate::decode::decode_full(&crate::save_back::turned_file(&old, "a.tif", half).unwrap().0, "a.tif").unwrap(), want);
 }
 
 /// Nothing is decoded: a file whose first page alone would fill the memory asks nothing, also when

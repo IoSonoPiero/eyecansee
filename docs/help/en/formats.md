@@ -129,6 +129,7 @@ PDF documents need the PDF engine, an add-on downloaded once (6.9 MB on Windows,
 - After a turn, **Save** writes back over the original only JPEG (also named `.jfif` or `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF and QOI, and PSD files (see [Rotating and flipping](rotate.md)): an ICO holds several sizes, OpenEXR and HDR more than what is shown.
 - HEIC is written by FFmpeg, the system's or the one EyeCanSee downloads once: the program has no HEVC encoder of its own, because of the patents (see [Save as](save-as.md)).
 - A photo saved from a 10-bit or HDR HEIC (such as an iPhone HDR photo) becomes an 8-bit photo without HDR and loses the auxiliary images, such as the HDR gain map and the depth map ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
+- A 16-bit image stays at 16 bits per channel in a TIFF, but a grey one with transparency becomes 8-bit colour there; a PNG keeps it as it is.
 - EyeCanSee does not write JPEG XL (no encoder in the program yet).
 
 ## Metadata in saved images

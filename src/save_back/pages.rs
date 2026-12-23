@@ -10,8 +10,8 @@ use crate::tiff_file::{self, Error, rewrite};
 use crate::transform::Turn;
 
 /// Whether the file `bytes` called `name` is turned by its pages: a TIFF, whatever its name, of
-/// several pages, or of one with its thumbnail or its mask beside it. One of a plain picture is
-/// encoded again, as it always was.
+/// several pages, or of one with its thumbnail or its mask beside it. One of a plain picture goes
+/// with the other formats, which decode it first (`plain_turned`).
 pub(crate) fn in_pages(bytes: &[u8], name: &str) -> bool {
     tiff_file::is_tiff(bytes) && Format::of_file(&crate::inside::real_name(bytes, name)) == Some(Format::Tiff) && !super::can_turn_in_place(bytes, name)
 }
@@ -19,6 +19,19 @@ pub(crate) fn in_pages(bytes: &[u8], name: &str) -> bool {
 /// The file with the page `only` (from 0) turned, or with all of them.
 pub(crate) fn turned(bytes: &[u8], turn: Turn, only: Option<usize>) -> Result<Vec<u8>, Error> {
     rewrite::turn(bytes, turn, only)
+}
+
+/// The TIFF of one plain picture `bytes` turned as the pages are, not compressed again (TIFF1). None
+/// for what is encoded again instead: another format, a TIFF whose data cannot be moved, one with
+/// the tags of a panorama, which a turn can make false (`xmp_pano`).
+pub(crate) fn plain_turned(bytes: &[u8], name: &str, turn: Turn) -> Option<Vec<u8>> {
+    if Format::of_file(name) != Some(Format::Tiff) || !super::can_turn_in_place(bytes, name) {
+        return None;
+    }
+    if crate::meta_write::read(bytes, None).xmp.is_some_and(|x| crate::xmp_pano::has(&x)) {
+        return None;
+    }
+    turned(bytes, turn, None).inspect_err(|e| log!("a TIFF turned by encoding it again: {e:?}")).ok()
 }
 
 /// Whether the file `path` is still the one whose SHA-256 is `seen`: asked after the question of a

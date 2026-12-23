@@ -19,10 +19,11 @@ impl App {
             Ok(made) if same => {
                 self.save_ready = Some((path, turn, made));
             }
-            Ok(_) => {}
+            // Turned again meanwhile, say: the Save on leaving is no more of what is shown.
+            Ok(_) => self.leaving_gone(&path),
             // Too large for the memory once decoded: asked (`view_memory::save_big_window`).
             Err((crate::replace::TOO_LARGE, need)) if same => self.save_big = need.parse().ok().map(|need| (path, turn, need)),
-            Err((crate::replace::TOO_LARGE, _)) => self.after_save = None,
+            Err((crate::replace::TOO_LARGE, _)) => self.leaving_gone(&path),
             Err(e) => {
                 // Not under the name of a video, whose Save as… saves its frame (#16).
                 let save_as = (self.viewed(&path) && !self.viewing_video()).then_some(Act::Convert(None));
@@ -73,6 +74,7 @@ impl App {
         if r.is_err() && self.held.as_ref().is_some_and(|h| h.path == path) {
             self.held = None;
         }
+        self.leave_saved(ctx, &path, r.is_ok());
         match r {
             Ok(()) if elsewhere => log!("saved {path:?}, in the editor's place"),
             Ok(()) => {

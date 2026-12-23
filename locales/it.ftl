@@ -1809,6 +1809,17 @@ rc-leave = Le modifiche a **{ $name }** non sono salvate.
     { "**" }Salva** le scrive sopra l'originale.
     { "**" }Salva come…** crea un file nuovo.
     { "**" }Non salvare** le perde.
+# As rc-leave, when the original goes to a trash: Save asks nothing more.
+rc-leave-trash = Le modifiche a **{ $name }** non sono salvate.
+
+    { "**" }Salva** le scrive sopra l'originale, che va nel cestino.
+    { "**" }Salva come…** crea un file nuovo.
+    { "**" }Non salvare** le perde.
+rc-leave-folder = Le modifiche a **{ $name }** non sono salvate.
+
+    { "**" }Salva** le scrive sopra l'originale, che va nel Cestino di questa cartella.
+    { "**" }Salva come…** crea un file nuovo.
+    { "**" }Non salvare** le perde.
 menu-edit-image = Modifica immagine…
 key-edit = Ctrl + E
 edit-tool-select = Seleziona
@@ -2808,10 +2819,6 @@ summary-pages = { $n ->
 summary-pages-left-out = { $n ->
     [one] **1 pagina** esclusa.
    *[other] **{ $n } pagine** escluse.
-}
-summary-left-out = { $n ->
-    [one] **1 file** escluso.
-   *[other] **{ $n } file** esclusi.
 }
 summary-not-done = { $n ->
     [one] **1 file** non fatto: il lavoro è stato fermato.

@@ -22,7 +22,7 @@ Funzionano sulle foto, e le tre rotazioni anche sui video (vedi sotto); su model
 
 Un **TIFF con più pagine** si ruota una pagina alla volta: la rotazione è della pagina mostrata, e **Salva** cambia solo quella; le altre pagine restano nel file come sono. Anche se passi a un'altra pagina del file con una rotazione non salvata, EyeCanSee chiede prima, allo stesso modo. Se nel frattempo un altro programma ha cambiato le pagine del file, Salva non scrive niente e lo dice.
 
-Se lasci la foto senza salvare (un'altra foto, ritorno alla griglia, un segnalibro, un indirizzo scritto nella barra o aperto dal file manager, chiusura di EyeCanSee), EyeCanSee chiede prima: **Salva**, **Salva come…**, **Non salvare**, oppure **Annulla** per restare sulla foto. Se cambi l'ordinamento o rinomini la foto non la lasci: il visore resta sulla foto, con le sue modifiche.
+Se lasci la foto senza salvare (un'altra foto, ritorno alla griglia, un segnalibro, un indirizzo scritto nella barra o aperto dal file manager, chiusura di EyeCanSee), EyeCanSee chiede prima: **Salva**, **Salva come…**, **Non salvare**, oppure **Annulla** per restare sulla foto. La finestra dice dove va l'originale, di solito nel cestino, e **Salva** salva subito, poi fa ciò che avevi chiesto. Chiede ancora una conferma solo se l'originale verrebbe eliminato definitivamente, se la foto perde un po' di qualità o se un PSD verrebbe appiattito. Se il salvataggio non riesce, resti sulla foto con le modifiche. Se cambi l'ordinamento o rinomini la foto non la lasci: il visore resta sulla foto, con le sue modifiche.
 
 ## Nella griglia
 
@@ -38,7 +38,7 @@ Un video si ruota come una foto, nel visore o nella griglia, e si salva sopra l'
 
 - L'originale va dove lo manderebbe un'eliminazione, di solito il cestino, così puoi recuperarlo (su Windows con il Cestino spento, la cartella nascosta `.EyeCanSee-trash` accanto al file). Vedi [Eliminare e cestino](delete.md).
 - Un JPEG viene ruotato senza perdere qualità quando larghezza e altezza sono multipli di 16 pixel; altrimenti viene risalvato con la qualità che aveva. Anche WebP, AVIF e GIF vengono risalvati, e possono perdere un po' di qualità. La conferma lo dice.
-- Un TIFF con più pagine le tiene tutte, e le pagine non vengono compresse di nuovo: cambia solo l'indicazione di come va girata ogni pagina.
+- Un TIFF non viene compresso di nuovo: cambia solo l'indicazione di come va girata l'immagine. Se ha più pagine le tiene tutte.
 - I metadati (data, fotocamera, posizione) restano nel file.
 - Le foto Ultra HDR dei telefoni tengono il loro HDR, e le foto in movimento il loro video, mostrato ruotato come la foto (il video non viene ricodificato).
 - Un'immagine che per essere risalvata chiederebbe più di metà della memoria del computer (per esempio un HEIC, un TIFF a 16 bit o un PNG di centinaia di megapixel, o un TIFF con più pagine più grande di 2 GB, su un computer da 8 GB) non viene salvata subito: una finestra dice quanta memoria le serve e propone **Apri comunque** (il computer può allora rallentare molto, oppure il sistema può chiudere EyeCanSee); la scelta vale per quel file finché EyeCanSee resta aperto. Nella griglia un'immagine così viene lasciata fuori, e il messaggio alla fine la nomina. Per un JPEG ruotato senza perdere qualità EyeCanSee non lo chiede mai: non viene decodificato.

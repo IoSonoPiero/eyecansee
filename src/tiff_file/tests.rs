@@ -536,6 +536,40 @@ fn turned_fax_shown_as_turned() {
     }
 }
 
+/// TPYCC: a YCbCr picture not compressed as a JPEG, that only ImageMagick reads: its Orientation
+/// was applied twice, so one turned and saved showed the wrong way up. Each corner of a colour of
+/// its own; with one colour for each pixel and with one for four, not compressed and in Zip.
+#[test]
+#[cfg(feature = "magick")]
+fn turned_ycbcr_shown_as_turned() {
+    // Red, green, blue and grey as Y, Cb, Cr (made up, near enough).
+    let corner = |x: usize, y: usize| [[76u8, 85, 255], [150, 44, 21], [29, 255, 107], [200, 128, 128]][usize::from(x >= 8) + 2 * usize::from(y >= 4)];
+    let each: Vec<u8> = (0..8).flat_map(|y| (0..16).flat_map(move |x| corner(x, y))).collect();
+    // Of each 2 × 2 pixels their four greys, then the two colours.
+    let four: Vec<u8> = (0..4).flat_map(|y| (0..8).flat_map(move |x| { let [l, cb, cr] = corner(2 * x, 2 * y); [l, l, l, l, cb, cr] })).collect();
+    let mut zip = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut zip, &each).unwrap();
+    for (what, by, compression, data) in [("each", 1, 1, each), ("four", 2, 1, four), ("Zip", 1, 8, zip.finish().unwrap())] {
+        let mut dir = picture((16, 8), (3, 8), compression, data).with(shorts(530, &[by, by]));
+        dir.tags.iter_mut().filter(|t| t.0 == 262).for_each(|t| *t = shorts(262, &[6]));
+        for kind in [II, MM] {
+            let whole = file(kind, &[dir.clone()]);
+            let upright = decoded(&whole, 0);
+            let [red, green, blue] = [(2, 1), (13, 1), (2, 6)].map(|(x, y)| upright.to_rgb8().get_pixel(x, y).0);
+            assert!(red[0] > 200 && red[1] < 60 && green[1] > 200 && green[0] < 60 && blue[2] > 200 && blue[0] < 60, "{what}, the picture made here: {red:?} {green:?} {blue:?}");
+            for op in [Op::FlipH, Op::FlipV, Op::Cw, Op::Ccw, Op::Half] {
+                let by = Turn::default().then(op);
+                let mut want = upright.clone();
+                by.apply(&mut want);
+                let turned = turn(&whole, by, None).unwrap();
+                assert!(decoded(&turned, 0) == want, "{what}, {kind:?}, {op:?}");
+                // Turned back too: the two orientations one over the other.
+                assert!(decoded(&turn(&turned, Turn::default().then(op), None).unwrap(), 0) == { by.apply(&mut want); want }, "{what}, {kind:?}, {op:?} twice");
+            }
+        }
+    }
+}
+
 /// The number of each page and how many they are (tag 297) are those of the new file.
 #[test]
 fn page_numbers_made_anew() {
@@ -814,6 +848,21 @@ pub(crate) fn document(little: bool) -> Vec<u8> {
         marked(grey(91), (254, 1)),
     ];
     file(if little { II } else { MM }, &pages)
+}
+
+/// TIFFs of one plain picture, of every kind (`of_every_kind`; not the LZW, whose data are none) and
+/// already lying on their side, with an author, a made-up colour profile (its colour space alone is
+/// true) and an XMP that says the orientation too.
+pub(crate) fn plain(little: bool) -> Vec<(&'static str, Vec<u8>)> {
+    let kind = if little { II } else { MM };
+    let icc = |space: &[u8; 4]| [&[0; 16][..], space, &[0; 108]].concat();
+    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/></rdf:RDF></x:xmpmeta>"#;
+    let made = |(name, dir): (&'static str, Dir)| {
+        let space = if name == "CMYK" { b"CMYK" } else { b"GRAY" };
+        let dir = dir.with(text(315, "Made Up")).with(shorts(274, &[6])).with((34675, 7, Value::Bytes(icc(space)))).with((700, 1, Value::Bytes(xmp.into())));
+        (name, file(kind, &[dir]))
+    };
+    of_every_kind(kind).into_iter().filter(|k| !k.0.starts_with("LZW")).map(made).collect()
 }
 
 /// A page and its thumbnail beside it.

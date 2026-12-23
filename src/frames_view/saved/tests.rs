@@ -166,12 +166,17 @@ fn save_on_the_way_to_another_page() {
     let ctx = h.ctx.clone();
     h.app.go_to_page(&ctx, 0);
     assert!(h.app.after_turn.is_some() && shown(&h) == 2);
+    // To the trash of the test: Save there asks nothing more (SAL2), its question says it all.
+    h.app.settings.local_permanent = false;
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let says = plain(&h.app.i18n.t_args("save-one-page", &[("page", "3"), ("total", "4")]));
+    assert!(h.visible(&says), "{says}: {:?}", h.painted);
     click(&mut h, "rc-save");
-    h.until(|a| a.save_ready.is_some(), "Save ready");
-    click(&mut h, "save-yes");
-    assert!(shown(&h) == 0 && h.app.turn.is_none(), "on page {}, {:?}", shown(&h), h.app.turn);
-    assert_eq!(drawn(&mut h), Some([16, 8]), "page 1, not turned, while the other is written");
-    h.until(|a| a.saving.is_empty() && a.frames.read.len() == 1 && a.held.is_none(), "saved, and read again");
+    h.until(|a| a.page_on_screen(&a.files()[0].path) == 0, "page 1, the other saved");
+    assert!(h.app.turn.is_none() && h.app.saving.is_empty(), "{:?}", h.app.turn);
+    h.until(|a| a.frames.read.len() == 1 && a.held.is_none(), "read again");
     h.frame(Vec::new());
     assert_eq!((shown(&h), drawn(&mut h)), (0, Some([16, 8])));
     assert_turned(&before, &std::fs::read(&file).unwrap(), cw(), Some(2));
@@ -243,6 +248,28 @@ fn a_file_changed_under_the_question_is_not_written() {
     assert_turned(&before, &std::fs::read(&file).unwrap(), cw(), Some(2));
 }
 
+/// Another program turned the page on screen since it was read, and the viewer does not know yet
+/// (TIFROT): Save adds no second turn to it. Nothing is written, it is said, and the turn stays.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_page_turned_by_another_program_is_not_turned_twice() {
+    if own_folder("frames_view::saved::tests::a_page_turned_by_another_program_is_not_turned_twice") {
+        return;
+    }
+    let before = document(true);
+    let (file, mut h) = on_page("turn-page-twice", "scan.tif", &before, 2);
+    h.app.watcher = None;
+    let other = crate::tiff_file::rewrite::turn(&before, cw(), Some(2)).unwrap();
+    std::fs::write(&file, &other).unwrap();
+    h.app.turn = cw();
+    h.app.ask_save();
+    h.until(|a| a.save_ready.is_some() || a.error.is_some(), "Save ready, or why not");
+    let says = h.app.i18n.save_failed(&("save-file-changed", "scan.tif".into()));
+    assert_eq!(h.app.error.take(), Some(says));
+    assert!(h.app.save_ready.is_none() && shown(&h) == 2 && h.app.turn == cw());
+    assert!(std::fs::read(&file).unwrap() == other, "the file of the other program written over");
+}
+
 /// The folder closed to writing between the question and Yes: the error is said, the file and the
 /// turn on screen stay.
 #[cfg(unix)]
@@ -299,9 +326,6 @@ fn saved_with_the_keys() {
     h.key(Key::PageUp);
     assert!(h.app.after_turn.is_some() && shown(&h) == 2, "Page Up did not ask");
     h.frame(Vec::new());
-    h.frame(Vec::new());
-    h.key(Key::Enter);
-    h.until(|a| a.save_ready.is_some(), "Save ready");
     h.frame(Vec::new());
     h.key(Key::Enter);
     h.until(|a| std::fs::read(&file).is_ok_and(|now| now != once) && read_again(a), "saved, and read again");

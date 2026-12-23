@@ -82,7 +82,7 @@ If nothing would change (same format, same size, no rotation), **Convert** (or *
 ## Where
 
 - **Next to the originals**.
-- **In the subfolder**, with the name you write ("converted" by default). It is created if it does not exist.
+- **In the subfolder**, with the name you write ("converted" by default). If it does not exist it is created, and removed again when nothing was saved in it (the work cancelled at once, or no file that could be converted).
 - **In another folder, also on another device**: type a folder or an address as in the address bar (`mtp://…` for a phone, `sftp://…` for a server), or click **Browse…**. The chooser shows your home folder, the disks, the connected phones and the saved servers on the left: click a folder to go into it, then **Use this folder**. A saved server opens in the folder it starts in, as in the grid. ![New folder](icon://folder-plus) next to the address makes a new folder there: a small window asks for its name, as **New folder** does in the grid ("New folder" already written and selected); type the one you want, then **Enter** or **Create**. The chooser then goes into it.
 
 A name already taken gets " (2)": nothing is ever written over a file. So you can, for example, convert the photos of a phone straight into a folder of the computer.
@@ -97,11 +97,11 @@ If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep 
 
 At the end a summary, titled with the command and with the warning triangle when something was left out, says:
 
-- with **All in a single PDF**, how many images are in it, how many pages it has when they are more (a TIFF with several pages), its name and where it is, or why it was not made; the files left out are counted only in their groups;
-- how many files were saved, and where; how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were left out; how many were not done, when you stopped the work (a count of zero is not shown);
+- with **All in a single PDF**, how many images are in it, how many pages it has when they are more (a TIFF with several pages), its name and where it is, or why it was not made;
+- how many files were saved, and where; how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were not done, when you stopped the work (a count of zero is not shown);
 - for TIFF files with several pages, how many pages were saved each in a file of its own, and which pages could not be, with the reason: the count of the files is always that of the originals;
 - how long it took and, when files were saved, their size on disk before and after, with the percentage;
-- the files left out, grouped by reason (another kind of file, a format EyeCanSee cannot write, already of that size, animated, too large for the memory of this computer, FFmpeg missing, an error), each group with its file names, in order. A group of more than five files is collapsed: click its line to expand it. A long summary scrolls; the title and the buttons stay in place. ![Copy the message](icon://copy) at the right of the buttons copies the summary with every file left out, including those in collapsed groups.
+- the files left out, counted and grouped by reason (another kind of file, a format EyeCanSee cannot write, already of that size, animated, too large for the memory of this computer, FFmpeg missing, an error), each group with its file names, in order. A group of more than five files is collapsed: click its line to expand it. A long summary scrolls; the title and the buttons stay in place. ![Copy the message](icon://copy) at the right of the buttons copies the summary with every file left out, including those in collapsed groups.
 - after them, for **Copy without audio**, the copies saved without the preview stored by the camera, which could not be written into them (see [Converting videos](convert-video.md)).
 
 **Open the folder** shows the thumbnails of the folder where the files went, on this computer, a phone or a server; it is there only when something was saved in a folder other than the one on screen, and it is greyed out while a page (the editor, Save as, the slideshow or the duplicates) covers the thumbnails. **Close**, **Enter** or **Esc** close the summary.
