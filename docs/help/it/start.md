@@ -40,7 +40,7 @@ Una foto o una cartella aperta con EyeCanSee da un altro programma compare nella
 
 Fai doppio clic su una miniatura, oppure selezionala e premi **Invio**: la foto riempie la finestra. Per tornare indietro premi **Esc**, fai doppio clic sulla foto o usa ![Torna alla griglia](icon://layout-grid) **Torna alla griglia**. Nelle Opzioni il doppio clic si può impostare per andare invece a schermo intero. Vedi [Guardare le immagini](viewer.md).
 
-## Menù, pulsanti e tasti
+## Menu, pulsanti e tasti
 
 - Il **clic destro** su qualunque cosa (una miniatura, una cartella, uno spazio vuoto della griglia, la foto nel visore) apre un menu con quello che puoi farci.
 - Ogni azione ha una voce di menu, con il tasto scritto accanto. L'elenco di tutti i tasti è in [Scorciatoie da tastiera](keyboard.md).

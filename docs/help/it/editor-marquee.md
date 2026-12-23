@@ -22,7 +22,7 @@ La barra delle proprietà ha tre pulsanti, che hanno anche il loro tasto:
 
 **Ctrl + V** incolla anche un'immagine copiata in un altro programma. Va al centro del risultato, grande al massimo quattro quinti del risultato, come oggetto da spostare, ridimensionare e ruotare. Se dopo aver copiato una zona qui hai copiato qualcosa in un altro programma, viene incollata quell'immagine. Se non c'è un'immagine da incollare, lo dice la barra di stato. Un'immagine con un lato più lungo di 20.000 pixel, o più grande di 200 megapixel in tutto, non si incolla: un messaggio ne dice la misura.
 
-## Ruotare, riflettere e misurare un pezzo incollato
+## Ruotare, riflettere e ridimensionare un pezzo incollato
 
 Un pezzo incollato, da qui o da un altro programma, è un'immagine che puoi sistemare come vuoi. Selezionalo (con Seleziona, o subito dopo averlo incollato) e:
 

@@ -12,7 +12,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte. L'elenco aggiornato dei pr
 - Di un file Photoshop il visore mostra solo l'immagine unita, non i livelli.
 - Le foto Ultra HDR vengono mostrate come foto normali, anche su uno schermo che supporta l'HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
 - EyeCanSee non sa salvare file JPEG XL, e salva in HEIC solo tramite FFmpeg (quello del sistema o quello che scarica una volta sola): vedi [Formati supportati](formats.md).
-- Le foto RAW convertite non mantengono la maker note, i dati propri del produttore della fotocamera.
+- Le foto RAW convertite non mantengono la nota del produttore, cioè i dati propri del produttore della fotocamera.
 - Un TIFF con un nome da RAW (per esempio `.nef` o `.dng`) è trattato come un RAW: Salva non lo riscrive, e la rotazione dalla griglia lo salta.
 - I file Sigma X3F (sensori Foveon) non si aprono.
 - I file della Phase One P40+ si aprono a piena risoluzione solo dove ImageMagick sa leggerli (il pacchetto per Fedora); nell'AppImage e nel Flatpak si vede la loro anteprima piccola.

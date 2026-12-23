@@ -87,8 +87,8 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 
 | Formato | Estensioni | Letto con |
 |---|---|---|
-| DWG (da R13 a 2018 e successivi; tipi di linea, spessori, retini, layout, font SHX) | dwg | `acadrust`, `encoding_rs` |
-| DXF (testo e binario, da R12 a 2018 e successivi; tipi di linea, spessori, retini, layout, font SHX) | dxf | `acadrust`, `encoding_rs` |
+| DWG (da R13 a 2018 e successivi; tipi di linea, spessori, tratteggi, layout, font SHX) | dwg | `acadrust`, `encoding_rs` |
+| DXF (testo e binario, da R12 a 2018 e successivi; tipi di linea, spessori, tratteggi, layout, font SHX) | dxf | `acadrust`, `encoding_rs` |
 | File di stampa HP-GL e HP-GL/2 (anche dentro PCL; penne, spessori, tipi di linea, unità utente, archi, etichette) | plt, hpgl, hpg, hgl | EyeCanSee |
 
 ### Documenti PDF
