@@ -60,7 +60,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.pdf"), b"%PDF- the original").unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
-        let still: crate::replace::Still = Arc::new(|_| true);
+        let still: crate::replace::Still = Arc::new(|_| Ok(()));
         let away = rt().block_on(crate::replace::replace_pdf(&op, "a.pdf", b"%PDF- saved".to_vec().into(), Deletion::TrashFolder, still)).unwrap();
         assert!(matches!(&away, Some(Away::Folder { held, .. }) if std::fs::read(held).unwrap() == b"%PDF- the original"), "{away:?}");
         let Last::Local(rec) = last(&op, "/", "a.pdf", away) else { panic!("nothing to undo") };

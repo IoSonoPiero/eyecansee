@@ -19,6 +19,7 @@ use super::{Page, view};
 use crate::App;
 use crate::file_undo::Last;
 use crate::pdf::{Doc, NewPdf, OnDisk, Seen};
+use crate::save_back::pages::changed;
 use crate::save_dialogs::After;
 use crate::save_stop::Stop;
 use crate::source::{self, Error, Store};
@@ -130,6 +131,11 @@ impl Job {
         &self.place.path
     }
 
+    /// What is said when the file is no longer the one the page was opened on.
+    fn changed(&self) -> &'static str {
+        changed(self.doc.pages > 1)
+    }
+
     /// How the original goes.
     pub(super) fn how(&self, settings: &crate::settings::Settings) -> source::Deletion {
         self.place.store.deletion(&self.place.path, settings.local_permanent, settings.remote_delete, crate::recycle_bin::Check::Keep)
@@ -151,7 +157,7 @@ fn make(job: &Job) -> Result<Made, String> {
     let file = &job.doc.file;
     let same = || match file.is_copy() || file.unchanged(&job.seen) {
         true => Ok(()),
-        false => Err(format!("{CHANGED}\u{1}{}", source::name(job.path()))),
+        false => Err(format!("{}\u{1}{}", job.changed(), source::name(job.path()))),
     };
     same()?;
     let made = crate::pdf_engine::for_viewer(|| file.rebuild(job.doc.pages, &job.plan));
@@ -163,9 +169,6 @@ fn make(job: &Job) -> Result<Made, String> {
     }
     Ok(Made { stuck, bytes: bytes.into() })
 }
-
-/// The file is no longer the one the page was opened on.
-const CHANGED: &str = "save-file-changed";
 
 impl App {
     pub(crate) fn pdf_pages_ask(&mut self, what: Ask) {
@@ -386,8 +389,8 @@ impl App {
             Err(e) => {
                 log!("pdf pages: {:?} not made: ERROR {e}", job.to.path);
                 match e.split_once('\u{1}') {
-                    Some((CHANGED, name)) => {
-                        self.error = Some(self.i18n.save_failed(&(CHANGED, name.to_string())));
+                    Some((id, name)) if id == job.changed() => {
+                        self.error = Some(self.i18n.save_failed(&(job.changed(), name.to_string())));
                         self.pdf_pages_stale(job.path());
                     }
                     _ => self.error = Some(self.i18n.t_args("save-failed", &[("detail", &self.i18n.load_error(&e))])),
@@ -419,7 +422,7 @@ impl App {
             log!("pdf pages: save {path:?}, {how:?}");
             self.saving.insert(path.clone());
             self.rt.spawn(async move {
-                let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now));
+                let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now).then_some(()).ok_or(work.changed()));
                 let r = crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await;
                 let r = r.map(|away| _ = slot.set(crate::file_undo::saved::last(&store, &base, &path, away)));
                 let _ = tx.send(crate::loader::replaced(path, r));
@@ -452,7 +455,7 @@ impl App {
             self.pdf_pages_done(ctx, if undo { "pdfpages-saved-undo" } else { "pdfpages-saved" }, source::name(path));
         }
         let shown = self.pdf_pages.page.as_ref().is_some_and(|p| p.path == path);
-        if (ours || shown) && (r.is_ok() || matches!(r, Err((CHANGED, _)))) {
+        if (ours || shown) && (r.is_ok() || matches!(r, Err((id, _)) if [true, false].map(changed).contains(id))) {
             self.pdf_pages_stale(path);
         }
     }

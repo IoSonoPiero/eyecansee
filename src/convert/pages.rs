@@ -101,7 +101,7 @@ impl App {
 fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
     let count = rewrite::whole(bytes).map_err(|e| e.source())?;
     let shown = match work.mark {
-        Some(mark) if !work.options.turn.is_none() => mark.find(bytes).ok_or_else(|| ("save-file-changed", crate::source::name(name).to_string()))?,
+        Some(mark) if !work.options.turn.is_none() => mark.find(bytes).ok_or_else(|| (crate::save_back::pages::changed(true), crate::source::name(name).to_string()))?,
         _ => work.shown,
     };
     let ram = crate::thumb_memory::ram();

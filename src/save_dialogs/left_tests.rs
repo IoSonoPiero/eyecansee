@@ -243,6 +243,14 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// What is said of the photo `name` changed meanwhile: nothing about pages, which it has not.
+fn photo_changed(h: &Harness, name: &str) -> String {
+    let said = h.app.i18n.save_failed(&("save-changed-meanwhile", name.into()));
+    let words = [" has changed in the meantime: nothing was saved.", " nel frattempo è cambiato: non è stato salvato niente."];
+    assert!(said.contains(name) && words.iter().any(|w| said.contains(w)), "{said}");
+    said
+}
+
 /// The file changed, gone, or another one under its name by the time it would be written, its
 /// picture left: nothing is written, nothing is moved, and it is said.
 #[test]
@@ -267,7 +275,8 @@ fn never_over_another_file() {
         let left = names(&dir);
         h.app.tx.send(ready).unwrap();
         answered_until(&mut h, &answers, what, |a| a.saving.is_empty());
-        assert!(h.app.error.is_some() && h.app.left_saves.is_empty(), "{what}: not said");
+        let said = h.app.error.take().unwrap_or_else(|| panic!("{what}: not said"));
+        assert!(h.app.left_saves.is_empty() && (what == "gone" || said == photo_changed(&h, "a.png")), "{what}: {said}");
         assert_eq!(names(&dir), left, "{what}");
         assert!(left.iter().all(|n| bytes(&dir.join(n)) == other), "{what}: written over");
     }
@@ -291,7 +300,8 @@ fn never_over_a_file_changed_under_the_question() {
     h.key(crate::audit_family_1::enter());
     h.until(|a| a.saving.is_empty() && a.save_ready.is_none(), "the save ended");
     assert!(bytes(&dir.join("a.png")) == other && names(&dir) == ["a.png", "b.png"], "written over");
-    assert!(h.app.error.is_some() && h.app.turn_unsaved(), "not said, or the turn lost");
+    assert_eq!(h.app.error.take(), Some(photo_changed(&h, "a.png")));
+    assert!(h.app.turn_unsaved(), "the turn lost");
 }
 
 /// Not written (the folder closed to writing), its picture left: said, the original as it was.
