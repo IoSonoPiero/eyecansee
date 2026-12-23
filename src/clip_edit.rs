@@ -271,7 +271,7 @@ impl App {
 
     /// Ctrl + Shift + C in the grid: the selected items with the mark out of the copy, as Edit >
     /// Take the selected out of the copy (decided on 5/12); none of them with the mark, nothing.
-    /// Never a copy: egui-winit makes `Event::Copy` of Ctrl + C alone, so this comes as the C key.
+    /// Never a copy: `clip_keys` makes `Event::Copy` of Ctrl + C alone, so this comes as the C key.
     /// Not under a window, the guide, a menu or while dragging, as Esc (`clip_esc`).
     pub(crate) fn take_out_key(&mut self, ctx: &egui::Context) {
         if self.asking() || self.help.open || self.drag.now.is_some() || egui::Popup::is_any_open(ctx) {
