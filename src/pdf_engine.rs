@@ -16,27 +16,31 @@
 //! where it cannot be, behind its own fence only (`container`).
 
 use std::collections::HashMap;
-use std::io::{BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::fs::File;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::pdf_text::{FoundBlock, PageText, TextBlock};
 
+mod ahead;
 #[cfg(windows)]
 mod appcontainer;
 mod container;
 mod given;
 mod said;
+mod start;
 mod text;
+mod write;
 #[cfg(windows)]
 mod job;
 
+pub(crate) use ahead::{after_viewer, for_viewer};
 pub(crate) use said::read_line;
-use said::listen;
+pub(crate) use write::{Writable, rebuild, writable};
 
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
@@ -76,13 +80,15 @@ const MAX_LINE: u64 = 1 << 20;
 /// A PDF that asks a password to be opened.
 const PASSWORD: &str = "pdf-error-password";
 /// The errors about the file itself: the engine is fine and stays open.
-const FILE_ERRORS: [&str; 5] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page", "pdf-error-size"];
+const FILE_ERRORS: [&str; 6] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page", "pdf-error-size", write::NOT_MADE];
 
 /// The longest password the engine takes (its `protocol::MAX_PASSWORD`).
 const MAX_PASSWORD: usize = 1024;
 
 /// How long a request may take: the engine gives up on a page after 20 s, this is the margin.
 const WAIT: Duration = Duration::from_secs(30);
+/// The same for a new PDF (`write::rebuild`): the engine gives up on it after 120 s.
+const REBUILD_WAIT: Duration = Duration::from_secs(130);
 /// How long the engine stays open without requests.
 const IDLE: Duration = Duration::from_secs(60);
 /// How long the engine has to say it is there, and then what it speaks.
@@ -121,57 +127,6 @@ fn missing() -> (String, String) {
 pub(crate) fn known_unsafe() -> bool {
     let known = engine().unsafe_program.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
     known && program().is_some_and(|p| engine().refused(&p))
-}
-
-/// The viewer's requests waiting for the engine or being answered: the thumbnails wait for them
-/// (`after_viewer`), so that the pages on screen come first (PDF35). A count, not a queue: one
-/// thumbnail may slip in between two pages of the viewer.
-pub(crate) struct Ahead {
-    viewer: Mutex<u32>,
-    done: std::sync::Condvar,
-}
-
-/// The longest a thumbnail waits for the viewer: a page of the viewer takes 20 s at most.
-const BEHIND: Duration = Duration::from_secs(25);
-
-impl Ahead {
-    pub(crate) const fn new() -> Self {
-        Ahead { viewer: Mutex::new(0), done: std::sync::Condvar::new() }
-    }
-
-    /// `ask` for the viewer: the thumbnails wait until it has its answer.
-    pub(crate) fn first<T>(&self, ask: impl FnOnce() -> T) -> T {
-        *self.viewer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-        // Counted down also when `ask` panics: a thumbnail never waits for a request gone.
-        struct Done<'a>(&'a Ahead);
-        impl Drop for Done<'_> {
-            fn drop(&mut self) {
-                let mut n = self.0.viewer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                *n = n.saturating_sub(1);
-                self.0.done.notify_all();
-            }
-        }
-        let _done = Done(self);
-        ask()
-    }
-
-    /// Waits while the viewer has requests (at most `wait`).
-    pub(crate) fn after(&self, wait: Duration) {
-        let n = self.viewer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = self.done.wait_timeout_while(n, wait, |n| *n > 0);
-    }
-}
-
-static AHEAD: Ahead = Ahead::new();
-
-/// `ask` for the viewer, ahead of the thumbnails.
-pub(crate) fn for_viewer<T>(ask: impl FnOnce() -> T) -> T {
-    AHEAD.first(ask)
-}
-
-/// Before a thumbnail: the viewer's requests first.
-pub(crate) fn after_viewer() {
-    AHEAD.after(BEHIND);
 }
 
 /// How many pages the PDF at `path` has.
@@ -335,6 +290,10 @@ enum Answer {
     Layers(crate::pdf_layers::Layers),
     /// From engine 1.4 (PST): whether the owner allows printing (copying comes with the text).
     Permissions { print: bool },
+    /// From engine 1.5 (`write`).
+    Writable(Writable),
+    /// A new PDF: its pages, counted by the engine in it, and its bytes.
+    Pdf { pages: u32, bytes: Vec<u8> },
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
     /// The version of the protocol it speaks (`given::speaks_2`), and whether its PDFium is loaded
@@ -382,30 +341,17 @@ pub(crate) struct Engine {
     place: fn(&mut Command) -> container::Boxed,
     starts: std::sync::atomic::AtomicU64,
     wait: Duration,
+    /// `REBUILD_WAIT`.
+    rebuild_wait: Duration,
     idle: Duration,
     /// `FIRST_START` and `START`.
     first_start: Duration,
     later_start: Duration,
 }
 
-/// Whether an engine that ended so before its hello has no protection here: it says it
-/// (`UNSAFE_CODE`), or the system ended it as it asked for it (SIGSYS, the signal of a sandbox's filter).
-fn without_protection(status: std::process::ExitStatus) -> bool {
-    #[cfg(unix)]
-    if std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGSYS) {
-        log!("pdf engine: ended by signal {} (SIGSYS) before its hello: a sandbox forbids its protection", libc::SIGSYS);
-        return true;
-    }
-    let said = status.code() == Some(UNSAFE_CODE);
-    if said {
-        log!("pdf engine: ended with {UNSAFE_CODE} before its hello: this system lacks the protection it needs");
-    }
-    said
-}
-
 impl Engine {
     pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
-        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), known: Mutex::new(None), place: container::boxed, starts: std::sync::atomic::AtomicU64::new(0), wait, idle, first_start: FIRST_START, later_start: START }
+        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), known: Mutex::new(None), place: container::boxed, starts: std::sync::atomic::AtomicU64::new(0), wait, rebuild_wait: REBUILD_WAIT, idle, first_start: FIRST_START, later_start: START }
     }
 
     fn passwords(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Password>> {
@@ -570,7 +516,7 @@ impl Engine {
             Ok(Said::Error(code, detail)) => Err(error_id(&code, detail)),
             Ok(Said::Ready) => Err(failed("said hello twice")),
             Ok(Said::Gone(why)) => Err(failed(why)),
-            Err(RecvTimeoutError::Timeout) => Err(("pdf-error-timeout".to_string(), self.wait.as_secs().to_string())),
+            Err(RecvTimeoutError::Timeout) => Err(("pdf-error-timeout".to_string(), self.wait_for(words).as_secs().to_string())),
             Err(RecvTimeoutError::Disconnected) => Err(failed("the engine ended")),
         };
         // After anything but an error about the file (a timeout, an engine gone), a new engine.
@@ -591,7 +537,7 @@ impl Engine {
                 given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
             }
             send(&mut r.input, words, raw).map_err(|_| given::NotGiven::Gone)?;
-            let said = r.said.recv_timeout(self.wait);
+            let said = r.said.recv_timeout(self.wait_for(words));
             if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
                 return Ok(said);
             }
@@ -599,141 +545,14 @@ impl Engine {
         }
     }
 
+    /// How long the answer to `words` may take.
+    fn wait_for(&self, words: &str) -> Duration {
+        if words.starts_with("rebuild ") { self.rebuild_wait } else { self.wait }
+    }
+
     /// `program` is the one that would not start unprotected (`unsafe_program`).
     fn refused(&self, program: &Path) -> bool {
         self.unsafe_program.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_deref() == Some(program)
-    }
-
-    /// Why the engine `r` gave no hello (`why`, as its reader says), from how it ended.
-    fn not_started(&self, r: &mut Running, why: String) -> (String, String) {
-        let end = Instant::now() + Duration::from_secs(1);
-        let unsafe_here = loop {
-            match r.child.try_wait() {
-                // Its output has ended, it is about to.
-                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
-                Ok(Some(status)) => break without_protection(status),
-                _ => break false,
-            }
-        };
-        if !unsafe_here {
-            return failed(why);
-        }
-        self.unprotected(r)
-    }
-
-    /// The engine `r` cannot be shut in here: its error, and it is not started again.
-    fn unprotected(&self, r: &Running) -> (String, String) {
-        *self.unsafe_program.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r.program.clone());
-        (UNSAFE.to_string(), String::new())
-    }
-
-    /// Until when `program`, started now, may take to say its hello: longer the first time
-    /// (`FIRST_START`), as later its file has been read already.
-    fn hello_by(&self, program: &Path) -> Instant {
-        let last = self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner).replace(program.to_path_buf());
-        Instant::now() + if last.as_deref() == Some(program) { self.later_start } else { self.first_start }
-    }
-
-    /// Starts `program` and waits for its hello; then a thread closes it once idle. In its box first
-    /// (`place`): one that does not start or work there (an engine of protocol 1 reads the PDFs by
-    /// their paths, which the box does not let it) is started again outside it, behind its own
-    /// fence, as in 0.79.0 (Piero, 19/12 20:09). The time of a first start is one for both: an
-    /// engine that ended at once in its box leaves the rest of it to the other; after one that took
-    /// it all, the other has `START`, as its file has been read by then. So a program that never
-    /// says anything is given up after 40 s, not 60.
-    fn start(&'static self, program: &Path) -> Result<Running, (String, String)> {
-        if self.refused(program) {
-            return Err((UNSAFE.to_string(), String::new()));
-        }
-        let by = self.hello_by(program);
-        match self.start_in(program, self.place, by) {
-            Err(container::Start::Unboxed(why)) => {
-                log!("pdf engine: not working in its box ({why}): started again behind its own fence only");
-                self.start_in(program, |_| None, by).map_err(container::Start::error)
-            }
-            r => r.map_err(container::Start::error),
-        }
-    }
-
-    /// `start`, in the place `place` gives; the engine has until `by` to say its hello and what it
-    /// speaks, and `later_start` at least for each.
-    fn start_in(&'static self, program: &Path, place: fn(&mut Command) -> container::Boxed, by: Instant) -> Result<Running, container::Start> {
-        log!("pdf engine: started: {}", program.display());
-        let mut cmd = Command::new(program);
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // No console at all: with CREATE_NO_WINDOW Windows starts a program of its own for it
-            // (conhost.exe), in a job made for one.
-            cmd.creation_flags(windows_sys::Win32::System::Threading::DETACHED_PROCESS);
-        }
-        let mut child = container::spawn(&mut cmd, place).map_err(|e| failed(format!("{}: {e}", program.display())))?;
-        // Before it is asked anything.
-        #[cfg(windows)]
-        let job = crate::win_job::hold("pdf engine", &child, None);
-        let (input, output) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
-        let (tx, said) = std::sync::mpsc::channel();
-        let start = self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        let mut r = Running {
-            program: program.to_path_buf(),
-            child,
-            #[cfg(windows)]
-            job,
-            input,
-            said,
-            given: None,
-            last: Instant::now(),
-            start,
-        };
-        std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), &tx)).map_err(failed)?;
-        let left = || by.saturating_duration_since(Instant::now()).max(self.later_start);
-        match r.said.recv_timeout(left()) {
-            Ok(Said::Ready) => {}
-            Ok(Said::Gone(why)) if r.child.boxed => return Err(container::Start::Unboxed(format!("no hello: {why}"))),
-            Ok(Said::Gone(why)) => return Err(self.not_started(&mut r, why).into()),
-            _ if r.child.boxed => return Err(container::Start::Unboxed("no hello".into())),
-            _ => return Err(failed("the engine did not say hello").into()),
-        }
-        // In no job nothing would keep it from starting programs but its own block.
-        #[cfg(windows)]
-        if r.job.is_none() && !job::starts_no_programs(&r.child) {
-            log!("pdf engine: closed: in no job, and nothing keeps it from starting other programs");
-            return Err(self.unprotected(&r).into());
-        }
-        match given::speaks_2(&mut r.input, &r.said, left()) {
-            // Hayro alone in its box, PDFium outside it: the box is what is given up.
-            Ok(Some(false)) if r.child.boxed => return Err(container::Start::Unboxed("PDFium does not start there".into())),
-            Ok(Some(_)) => r.given = Some(given::Given::new()),
-            Ok(None) if r.child.boxed => return Err(container::Start::Unboxed("protocol 1, the paths".into())),
-            Ok(None) => log!("pdf engine: protocol 1 (an older engine): it reads the files by their paths"),
-            Err(e) if r.child.boxed => return Err(container::Start::Unboxed(e.1)),
-            Err(e) => return Err(e.into()),
-        }
-        if r.child.boxed {
-            log!("pdf engine: in its box (AppContainer: no network, none of the user's files)");
-        }
-        r.last = Instant::now();
-        std::thread::Builder::new().name("pdf-engine-idle".into()).spawn(move || self.close_when_idle(start)).map_err(failed)?;
-        Ok(r)
-    }
-
-    /// Closes the engine of start `start` once it has had no request for `idle`; returns when it
-    /// is closed or another engine took its place.
-    fn close_when_idle(&self, start: u64) {
-        loop {
-            std::thread::sleep((self.idle / 4).clamp(Duration::from_millis(20), Duration::from_secs(5)));
-            let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            match running.as_ref() {
-                Some(r) if r.start == start => {
-                    if r.last.elapsed() >= self.idle {
-                        *running = None;
-                        return;
-                    }
-                }
-                _ => return,
-            }
-        }
     }
 
     /// The engine's process, while it runs.
@@ -753,6 +572,7 @@ fn error_id(code: &str, detail: String) -> (String, String) {
         "page" => "pdf-error-page",
         // Past the engine's largest file (1 GB), said apart: not "damaged" (PM.4, audit 8/12).
         "size" => "pdf-error-size",
+        "write" => write::NOT_MADE,
         "timeout" => "pdf-error-timeout",
         // The engine did not understand: what follows may be out of step, a new engine next time.
         "request" => return failed(format!("request: {detail}")),

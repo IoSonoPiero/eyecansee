@@ -2205,6 +2205,7 @@ pages-off-here = Qui un file non si può sostituire senza rischi. Usa Estrai pag
 ## Pagine di un PDF: Salva, Salva come, Estrai (src/pdf_pages/save.rs)
 
 ## Pagine di un PDF: errori del motore (src/pdf_engine/write.rs)
+pdf-error-write = Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.
 
 ## Pagine di un TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = Il file non è un TIFF.

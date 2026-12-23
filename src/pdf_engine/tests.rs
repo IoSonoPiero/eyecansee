@@ -1,12 +1,15 @@
 //! The engine's side in EyeCanSee, with pretend engines (`tests/fake_engine.rs`) that answer,
 //! fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/` (`tests/live.rs`).
 
+use super::ahead::Ahead;
+use super::said::listen;
 use super::*;
 
 mod fake_engine;
 mod first_start;
 mod protocol_2;
 mod live;
+mod write;
 
 /// A folder of the test's own, in the temporary folder, removed at the end of the test (TD24).
 fn scratch(name: &str) -> crate::test_folders::Scratch {

@@ -2192,6 +2192,7 @@ pages-off-here = Here a file cannot be replaced safely. Use Extract pages… and
 ## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
 
 ## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
+pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
 
 ## Pages of a TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = The file is not a TIFF.

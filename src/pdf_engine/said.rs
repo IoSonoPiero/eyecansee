@@ -66,6 +66,7 @@ fn next(output: &mut impl BufRead) -> Said {
             _ => Said::Gone(format!("bad answer {line:?}")),
         },
         "chars" | "text" | "found" => super::text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
+        "writable" | "pdf" => super::write::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
         "layers" => crate::pdf_layers::answer(rest, output).map_or_else(Said::Gone, |l| Said::Answer(Answer::Layers(l))),
         "permissions" => match (num(), num()) {
             (Some(p @ 0..=1), Some(0..=1)) => Said::Answer(Answer::Permissions { print: p == 1 }),

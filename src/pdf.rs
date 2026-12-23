@@ -10,6 +10,7 @@ use std::sync::{Arc, Weak};
 
 use eframe::egui::ColorImage;
 
+pub(crate) use crate::pdf_engine::Writable;
 use crate::pdf_text::{TextAnswer, TextAsk};
 
 /// Long side of a page in the viewer (an A4 page 2172 × 3072, about 27 MB): sharp on a 4K
@@ -67,18 +68,6 @@ pub(crate) fn temp_prefix() -> String {
 /// The error of a PDF whose copy could not be written: why, in the user's language when it is known.
 fn not_copied(e: std::io::Error) -> String {
     said(("pdf-error-read".into(), e.to_string()))
-}
-
-/// What the engine says of changing a PDF's pages (`OnDisk::writable`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Writable {
-    /// PDFium opens it: only the reader kept in reserve does not write.
-    pub(crate) pdfium: bool,
-    /// Its owner allows changing its pages.
-    pub(crate) change: bool,
-    /// How many digital signatures it has.
-    pub(crate) signatures: u32,
-    pub(crate) pages: u32,
 }
 
 /// What a file of this computer was like (`OnDisk::seen`): its length and time, `None` when they
@@ -147,8 +136,7 @@ impl OnDisk {
         if fake::on() {
             return fake::writable(&self.path).map_err(said);
         }
-        // Until EyeCanSee asks the engine: as one before 1.5.
-        Ok(None)
+        crate::pdf_engine::writable(&self.path).map_err(said)
     }
 
     /// The bytes of a new PDF with the pages `plan` says of this one, which has `pages`
@@ -159,9 +147,7 @@ impl OnDisk {
         if fake::on() {
             return fake::rebuild(&self.path, pages, plan).map_err(said);
         }
-        // As `writable`.
-        log!("pdf: not asked for a new file of {pages} pages, {plan:?}");
-        Ok(None)
+        crate::pdf_engine::rebuild(&self.path, pages, plan).map_err(said)
     }
 
     /// A copy of a file of a phone or a server.
