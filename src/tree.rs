@@ -985,25 +985,35 @@ mod tests {
         let root = folder("tree-internal", &["a.png"]);
         std::fs::create_dir_all(root.join("mnt/disk/2024/sea")).unwrap();
         let mut h = Harness::new(&root);
-        // Tall: its row comes after the whole tree of "/", open down to the test's folder.
-        h.size = egui::vec2(1280.0, 6000.0);
         let here = h.app.dir.clone();
         // The devices and the shares of this computer, sent at the start, taken in first.
         h.frame(Vec::new());
         h.frame(Vec::new());
         let path = format!("{here}mnt/disk/");
         h.app.devices = vec![Device { name: "Fake disk".into(), ..disk(&format!("/{path}"), true) }];
+        h.until(|app| !app.reveal, "the folder open shown in the tree");
+        settle(&mut h);
+        let below = |h: &Harness| h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&path)).collect::<Vec<_>>();
+        assert_eq!(below(&h), [path.clone()], "its row, closed");
+        // Its row comes after the whole tree of "/", open here down to the test's folder: as many
+        // rows above it as this computer has folders on the way, and the tree scrolled across to
+        // the folder open, its first rows cut on the left (the middle of the disk's name was out of
+        // the panel: a click there opened nothing). "/" closed by hand, as with its arrow: the two
+        // rows alone, in sight whatever this computer holds.
+        let (slash, _) = h.app.tree_rows.iter().find(|(_, d)| d.is_empty()).expect("no row for \"/\"");
+        let mut state = egui::collapsing_header::CollapsingState::load(&h.ctx, *slash).unwrap();
+        state.set_open(false);
+        state.store(&h.ctx);
         settle(&mut h);
         h.keep_painted = true;
         h.frame(Vec::new());
         let at = |h: &Harness, text: &str| h.painted.iter().find(|(s, r)| s == text && r.left() < 400.0).map(|(_, r)| r.center());
-        let below = |h: &Harness| h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&path)).collect::<Vec<_>>();
         assert!(at(&h, &h.app.i18n.t("devices").to_uppercase()).is_none(), "among the devices to unplug");
-        assert_eq!(below(&h), [path.clone()], "its row, closed");
         let row = at(&h, "Fake disk").expect("no row for the disk inside");
+        assert!(h.visible("Fake disk"), "the row of the disk inside not in sight");
         h.click(row);
         assert_eq!(h.app.dir, path);
-        h.app.set_dir(format!("{path}2024/"));
+        h.app.set_dir(format!("{path}2024/sea/"));
         settle(&mut h);
         let sub = |s: &str| format!("{path}{s}");
         assert_eq!(below(&h), [path.clone(), sub("2024/"), sub("2024/sea/")], "open once, under its own row");
