@@ -325,6 +325,9 @@ transfer-moved = Spostamento finito
 # Titoli di una copia o di uno spostamento che non ha fatto tutto: qualcosa è rimasto fuori, o gli originali sono rimasti dove erano.
 transfer-copied-partly = Copiato in parte
 transfer-moved-partly = Spostato in parte
+# Gli stessi quando non è arrivato proprio niente.
+transfer-copied-none = Nessun file copiato
+transfer-moved-none = Nessun file spostato
 jobs-report-title = Lavori finiti
 transfer-copy-cancelled = Copia annullata
 transfer-move-cancelled = Spostamento annullato
@@ -1428,6 +1431,7 @@ model-export-where = Ogni copia va accanto al suo modello, con lo stesso nome; u
 model-export-ok = Esporta
 model-export-done-title = Esportazione finita
 model-export-partly-title = Esportato in parte
+model-export-none-title = Nessun modello esportato
 model-export-cancelled = Esportazione annullata
 model-export-pictures-heading = { $n ->
     [one] 1 modello esportato senza le sue immagini:

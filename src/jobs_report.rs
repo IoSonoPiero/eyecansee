@@ -243,7 +243,9 @@ pub(crate) mod tests {
     pub(crate) fn copy_ends(h: &mut Harness, say: bool, r: Result<(), crate::source::Error>) -> Arc<crate::transfer::Progress> {
         let p = Arc::new(crate::transfer::Progress::default());
         if say {
+            // Found below a folder, which arrived.
             p.links_skipped.lock().unwrap().push("collegamenti/self".to_string());
+            p.did.lock().unwrap().push(crate::file_undo::Did::Item { from: "collegamenti/".into(), to: "collegamenti/".into() });
         }
         h.app.transfer = Some((p.clone(), false, h.app.base.clone(), h.app.dir.clone()));
         h.frame(Vec::new());
@@ -324,26 +326,28 @@ pub(crate) mod tests {
 
     /// #312: an export that ends while a Convert runs joins its report, as a copy does: with
     /// nothing to say, its line (remembered until the Convert ends); with a model not exported,
-    /// its message as a part.
+    /// its message as a part, whose title says whether another one was (#454).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn an_export_joins_the_report_of_a_convert() {
         if own_folder("jobs_report::tests::an_export_joins_the_report_of_a_convert") {
             return;
         }
-        for failed in [false, true] {
-            let mut h = Harness::new(&folder(if failed { "export-convert-failed" } else { "export-convert-quiet" }, &["a.png"]));
+        for (dir, models, title) in [("quiet", &[true][..], "model-export-done-title"), ("failed", &[false], "model-export-none-title"), ("one-failed", &[true, false], "model-export-partly-title")] {
+            let failed = models.contains(&false);
+            let mut h = Harness::new(&folder(&format!("export-convert-{dir}"), &["a.png"]));
             let p = convert_runs(&mut h);
-            h.app.export_said.start(1);
+            h.app.export_said.start(models.len());
             let dir = h.app.dir.clone();
-            let r = if failed { Err((format!("{dir}a.ply"), "boom".to_string())) } else { Ok((format!("{dir}a.obj"), format!("{dir}a.ply"), Vec::new())) };
-            h.app.tx.send(Msg::Exported(r)).unwrap();
+            for ok in models {
+                let r = if *ok { Ok((format!("{dir}a.obj"), format!("{dir}a.ply"), Vec::new())) } else { Err((format!("{dir}b.ply"), "boom".to_string())) };
+                h.app.tx.send(Msg::Exported(r)).unwrap();
+            }
             h.frame(Vec::new());
             convert_ends(&mut h, &p);
             let r = h.app.jobs_report.clone().unwrap_or_else(|| panic!("failed {failed}: no report of the two jobs"));
             assert_eq!(r.parts.len(), 2, "failed {failed}");
-            let title = h.app.i18n.t(if failed { "model-export-partly-title" } else { "model-export-done-title" });
-            assert!(r.parts.iter().any(|p| p.title == title && p.warning == failed), "failed {failed}: no part of the export");
+            assert!(r.parts.iter().any(|p| p.title == h.app.i18n.t(title) && p.warning == failed), "{title}: no part of the export");
             assert!(h.app.notice.is_none() && h.app.batch_summary.is_none(), "failed {failed}: a window besides the report");
         }
     }

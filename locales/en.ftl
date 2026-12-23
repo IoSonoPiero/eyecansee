@@ -326,6 +326,9 @@ transfer-moved = Move finished
 # Titles of a copy or a move that did not do all that was asked: something left out, or originals that stayed.
 transfer-copied-partly = Partly copied
 transfer-moved-partly = Partly moved
+# The same when nothing at all arrived.
+transfer-copied-none = No file copied
+transfer-moved-none = No file moved
 jobs-report-title = Jobs finished
 transfer-copy-cancelled = Copy cancelled
 transfer-move-cancelled = Move cancelled
@@ -1418,6 +1421,7 @@ model-export-where = Each copy goes next to its model, with the same name; a nam
 model-export-ok = Export
 model-export-done-title = Export finished
 model-export-partly-title = Partly exported
+model-export-none-title = No model exported
 model-export-cancelled = Export cancelled
 model-export-pictures-heading = { $n ->
     [one] 1 model exported without its images:
