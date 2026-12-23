@@ -421,6 +421,39 @@ fn a_pdf_with_a_password() {
     assert_eq!(state(&h).0, "0-2");
 }
 
+/// The errors of the engine (`id\u{1}detail`) are said in the user's language, never as they come: the
+/// PDF not read, over the grid; what can be done with it not known, at the top with the tools off.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_errors_of_the_engine_in_words() {
+    if own("the_errors_of_the_engine_in_words") {
+        return;
+    }
+    let _on = pretend_on();
+    let mut h = on_pdf("pages-errors", &fake::file(3, None));
+    let error = "pdf-engine-failed\u{1}made up".to_string();
+    for (lang, said) in [("en", "The PDF engine stopped working."), ("it", "Il motore PDF ha smesso di funzionare.")] {
+        h.app.i18n = I18n::new(lang);
+        let come = |h: &mut Harness, read| {
+            let (tx, come) = std::sync::mpsc::channel();
+            tx.send(read).unwrap();
+            h.app.pdf_pages.opening = Some(super::open::Opening { path: "doc.pdf".into(), shown: None, come });
+            h.frame(Vec::new());
+        };
+        come(&mut h, Err(error.clone()));
+        let shown = h.app.error.take().expect("no error");
+        assert!(shown.starts_with(said) && !shown.contains("pdf-engine-failed"), "{lang}: {shown:?}");
+        assert!(!h.app.pdf_pages_shown());
+
+        let mut page = made(3);
+        page.can = Err(error.clone());
+        come(&mut h, Ok(page));
+        let barred = h.app.pdf_pages_offs().barred.expect("the tools on");
+        assert!(barred.starts_with(said) && !barred.contains("pdf-engine-failed"), "{lang}: {barred:?}");
+        h.app.close_pdf_pages();
+    }
+}
+
 /// The commands of the Keys list, each asked by its key and by no other: Ctrl + Shift + R is not
 /// Ctrl + R, nor Ctrl + Shift + S Ctrl + S.
 #[test]
@@ -489,6 +522,10 @@ fn named_and_in_the_window() {
             let b = n.bounds().unwrap();
             assert!(b.x0 >= 0.0 && b.x1 <= f64::from(size.x) + 0.5, "{lang}: {:?} out of the window: {b:?}", n.label());
         }
-        assert!(clicks.iter().any(|n| n.label() == Some(second)), "{lang}: {:?}", clicks.iter().map(|n| n.label()).collect::<Vec<_>>());
+        let named: Vec<&str> = clicks.iter().filter_map(|n| n.label()).collect();
+        for name in ["edit-undo", "edit-redo", "tf-rotate-ccw", "tf-rotate-cw", "pdfpages-remove", "menu-save", "keys-button"] {
+            assert!(named.iter().any(|n| n.starts_with(&i18n.t(name))), "{lang}: {name} not in {named:?}");
+        }
+        assert!(named.contains(&second), "{lang}: {named:?}");
     }
 }
