@@ -106,6 +106,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `ds2n_system_svgs_same_pixels_as_before` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share, drawn now and as before DS2N: in --release
 
 - `ds2n_system_svgs_within_the_limit` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share: a long check, by hand
+- `made_up_files_measured` (src/tiff_file/mark.rs): a measure: EYECANSEE_TIFF_MB and EYECANSEE_TIFF_PAGES, in --release
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `td3_phone_thumbnails_live` (src/thumb_queue/td3_live.rs): a measure of TD3 (the thumbnails of a phone's photos), needs the phone, EYECANSEE_MTP=<serial> and TD3_DIR
 - `merge94_live` (src/transfer/merge94_live.rs): a measure of #94 (a merge where every file is replaced), on a real server or the phone: EYECANSEE_SFTP, or EYECANSEE_MTP=<serial> and MERGE94_DIR
