@@ -1,7 +1,7 @@
 //! Saving pictures as PDF (#22), without the interface: the only place that writes one. A page
 //! is one picture, already compressed: the document keeps nothing else of it in memory. With a
 //! quality it is a plain JPEG, with its metadata inside; without loss, its pixels compressed as a
-//! PNG does it, the transparency in a mask of its own; pixels only black and only white in one
+//! PNG does it, the transparency in a mask of its own, the EXIF said again in the XMP; pixels only black and only white in one
 //! bit each, without loss whatever was chosen: smaller, and nothing lost. The PDF engine is not
 //! needed.
 //!
@@ -268,7 +268,7 @@ impl Original {
             return Ok(Page { size, coding: Coding::Jpeg, grey, bits: 8, data, mask: None, icc: b.icc, xmp: b.xmp, layout });
         }
         let b = self.blocks_turned(Format::Pdf, width, height, o);
-        let xmp = described(&b);
+        let xmp = described(&b, width, height);
         if let Some(data) = bits {
             let icc = b.icc.filter(|p| profile_fits(p, true));
             return Ok(Page { size, coding: Coding::Bits, grey: true, bits: 1, data, mask: None, icc, xmp, layout });
@@ -300,10 +300,13 @@ impl Original {
 }
 
 /// The XMP of a picture without loss, whose pixels have no place for an EXIF or an IPTC: the
-/// IPTC is already in it (`Format::iptc_in_xmp`). What the EXIF says (`b.exif`, already without
-/// the place or empty as "Metadata" asks) is to be added here, for every page without loss.
-fn described(b: &Blocks) -> Option<Vec<u8>> {
-    b.xmp.clone()
+/// IPTC is already in it (`Format::iptc_in_xmp`), and what the EXIF says joins it here. Both are
+/// already without the place, or empty, as "Metadata" asks (`Original::blocks`).
+fn described(b: &Blocks, w: u32, h: u32) -> Option<Vec<u8>> {
+    match &b.exif {
+        Some(exif) => crate::xmp::with_exif(b.xmp.as_deref(), exif, w, h),
+        None => b.xmp.clone(),
+    }
 }
 
 /// Every pixel is pure black or pure white, and opaque.

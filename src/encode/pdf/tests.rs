@@ -338,7 +338,7 @@ fn readable(pdf: &[u8]) -> Vec<Vec<u8>> {
 
 /// Any trace of the place of `with_a_place`, by name.
 fn traces(pdf: &[u8]) -> Vec<String> {
-    let mut wanted: Vec<(String, Vec<u8>)> = ["MadeUpTown", "MadeUpCity", "MadeUpCountry", "MadeUpArea", "GPS", "30,12.3456N"].iter().map(|t| (t.to_string(), t.as_bytes().to_vec())).collect();
+    let mut wanted: Vec<(String, Vec<u8>)> = ["MadeUpTown", "MadeUpCity", "MadeUpCountry", "MadeUpArea", "GPS", "30,12.3456", "41,12.464"].iter().map(|t| (t.to_string(), t.as_bytes().to_vec())).collect();
     for (what, n) in [("latitude", LATITUDE), ("longitude", LONGITUDE)] {
         wanted.push((format!("{what}, little endian"), n.to_le_bytes().to_vec()));
         wanted.push((format!("{what}, big endian"), n.to_be_bytes().to_vec()));
@@ -372,12 +372,30 @@ fn metadata_as_asked() {
         assert_eq!((of(&all, "/Subtype/Image"), of(&all, "/Catalog")), (1, 1));
         let shared = made(Keep::NoPlace);
         assert_eq!(traces(&shared), Vec::<String>::new());
-        assert!(has(&shared, "MadeUpAuthor") && has(&shared, "MadeUpHeadline"));
+        for text in ["MadeUpAuthor", "MadeUpHeadline", "MadeUpMaker", if jpeg { "2001:02:03" } else { "2001-02-03T04:05:06" }] {
+            assert!(has(&all, text) && has(&shared, text), "{text}");
+        }
         let bare = made(Keep::Nothing);
         assert_eq!(traces(&bare), Vec::<String>::new());
-        assert!(!has(&bare, "MadeUp") && !has(&bare, "2001:02:03") && !has(&bare, "/Metadata"));
+        assert!(!has(&bare, "MadeUp") && !has(&bare, "2001") && !has(&bare, "/Metadata"));
         assert!(traces(&all).len() > 3, "the search finds a place that is there: {:?}", traces(&all));
     }
+}
+
+/// A position that only the EXIF has, said again in the XMP of a page without loss: there with
+/// everything kept, no trace of it otherwise.
+#[test]
+fn the_position_of_the_exif() {
+    let original = Original { xmp: None, irb: None, ..with_a_place(colours(32, 16)) };
+    let made = |meta| original.encode(&Options { meta, ..lossless() }).unwrap();
+    let xmp = |pdf: &[u8]| objects(pdf).into_iter().find(|o| o.dict.contains("/Subtype/XML")).map(|o| crate::xmp_fields::read(&o.data));
+    let (lat, lon) = xmp(&made(Keep::All)).unwrap().gps.unwrap();
+    let of = |n: u32| f64::from(n) / 1_000_003.0;
+    assert!((lat - of(LATITUDE)).abs() < 1e-9 && (lon + of(LONGITUDE)).abs() < 1e-9, "{lat} {lon}");
+    assert!(["GPS", "30,12.3456", "41,12.464"].iter().all(|t| traces(&made(Keep::All)).contains(&t.to_string())));
+    let shared = made(Keep::NoPlace);
+    assert_eq!((traces(&shared), xmp(&shared).unwrap().taken.as_deref()), (Vec::new(), Some("2001-02-03T04:05:06")));
+    assert_eq!((traces(&made(Keep::Nothing)), xmp(&made(Keep::Nothing)).is_none()), (Vec::new(), true));
 }
 
 /// What a page says it leaves out: as a JPEG file with a quality, but not the XMP, whole beside
@@ -441,7 +459,7 @@ fn too_large_is_an_error() {
 /// The PDFs as poppler reads them: sound, their pages measured, the pictures as they were put and
 /// drawn with their colours.
 #[test]
-#[ignore = "needs poppler (pdfinfo, pdfimages, pdftoppm)"]
+#[ignore = "needs poppler (pdfinfo, pdfimages, pdftoppm) and exiftool"]
 fn pdf_read_by_poppler_live() {
     use DynamicImage::*;
     let dir = std::env::temp_dir().join(format!("eyecansee-pdf-poppler-{}", std::process::id()));
@@ -494,5 +512,13 @@ fn pdf_read_by_poppler_live() {
     run("pdfimages", &["-j", "b.pdf", "b"]);
     let jpeg = std::fs::read(dir.join("b-000.jpg")).unwrap();
     assert_eq!(Original::with_meta(original.image.clone(), &jpeg).exif, original.exif);
+    // The EXIF of a page without loss, said again in the XMP, by the names exiftool knows.
+    let original = Original { xmp: None, ..original };
+    std::fs::write(dir.join("c.pdf"), original.encode(&lossless()).unwrap()).unwrap();
+    let told = run("exiftool", &["-s", "-n", "-XMP:Make", "-XMP:DateTimeOriginal", "-XMP:GPSLatitude", "-XMP:GPSLongitude", "c.pdf"]);
+    let place = |n: u32| format!("{:.6}", f64::from(n) / 1_000_003.0);
+    for text in ["MadeUpMaker", "2001:02:03 04:05:06", &place(LATITUDE), &format!("-{}", place(LONGITUDE))] {
+        assert!(told.contains(&text[..text.len() - 1]), "{text}: {told}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

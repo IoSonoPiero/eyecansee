@@ -6,6 +6,9 @@
 //! XMP as Adobe and the IPTC Core map them, when the XMP does not have them already; so do the
 //! texts of a PNG and the comments of a JPEG or a GIF in a file of another format (#218).
 
+mod from_exif;
+
+pub use from_exif::with_exif;
 use quick_xml::Writer;
 use quick_xml::events::{BytesStart, BytesText, Event};
 use quick_xml::name::{PrefixDeclaration, ResolveResult};
@@ -18,6 +21,7 @@ pub(crate) const CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 const XAP: &str = "http://ns.adobe.com/xap/1.0/";
 const TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
 const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
+const EXIF_EX: &str = "http://cipa.jp/exif/1.0/";
 pub(crate) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub(crate) const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
@@ -360,7 +364,7 @@ fn attributes<'a>(r: &NsReader<&[u8]>, e: &BytesStart<'a>, w: u32, h: u32, how: 
     Some(new)
 }
 
-/// How an IPTC field is written in XMP.
+/// How a field of the IPTC or of the EXIF is written in XMP.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Text,
@@ -370,11 +374,13 @@ enum Kind {
     Bag,
     /// Text in languages, here only the default one.
     Alt,
+    /// A structure: these fields of the property's own namespace, in the order of its values.
+    Parts(&'static [&'static str]),
 }
 
 #[derive(PartialEq, Debug)]
 struct Prop {
-    /// "dc", "photoshop" or "exif".
+    /// As `namespace` knows it.
     prefix: &'static str,
     name: &'static str,
     kind: Kind,
@@ -452,11 +458,14 @@ fn namespace(prefix: &str) -> &'static str {
     match prefix {
         "dc" => DC,
         "photoshop" => PHOTOSHOP,
+        "tiff" => TIFF,
+        "xmp" => XAP,
+        "exifEX" => EXIF_EX,
         _ => EXIF,
     }
 }
 
-/// An `rdf:Description` with the IPTC fields the XMP does not have yet (empty if none).
+/// An `rdf:Description` with the fields the XMP does not have yet (empty if none).
 fn description(props: &[Prop], seen: &[(String, String)]) -> String {
     let missing: Vec<&Prop> = props.iter().filter(|p| !seen.iter().any(|(ns, l)| ns == namespace(p.prefix) && l == p.name)).collect();
     if missing.is_empty() {
@@ -465,7 +474,12 @@ fn description(props: &[Prop], seen: &[(String, String)]) -> String {
     // Without the characters XML does not allow: a comment with a binary byte made the whole
     // packet refused (audit E.5).
     let esc = |s: &str| quick_xml::escape::escape(s.chars().filter(|&c| crate::edit::render::xml_char(c)).collect::<String>()).into_owned();
-    let mut d = format!("<rdf:Description rdf:about=\"\" xmlns:dc=\"{DC}\" xmlns:photoshop=\"{PHOTOSHOP}\" xmlns:exif=\"{EXIF}\">");
+    let mut d = format!("<rdf:Description rdf:about=\"\" xmlns:dc=\"{DC}\" xmlns:photoshop=\"{PHOTOSHOP}\" xmlns:exif=\"{EXIF}\"");
+    // Only the EXIF gives these (`from_exif`).
+    for prefix in ["tiff", "xmp", "exifEX"].into_iter().filter(|x| missing.iter().any(|p| p.prefix == *x)) {
+        d.push_str(&format!(" xmlns:{prefix}=\"{}\"", namespace(prefix)));
+    }
+    d.push('>');
     for p in missing {
         let name = format!("{}:{}", p.prefix, p.name);
         let items = |tag: &str, lang: &str| format!("<rdf:{tag}>{}</rdf:{tag}>", p.values.iter().map(|v| format!("<rdf:li{lang}>{}</rdf:li>", esc(v))).collect::<String>());
@@ -474,6 +488,11 @@ fn description(props: &[Prop], seen: &[(String, String)]) -> String {
             Kind::Seq => items("Seq", ""),
             Kind::Bag => items("Bag", ""),
             Kind::Alt => items("Alt", " xml:lang=\"x-default\""),
+            Kind::Parts(names) => {
+                let parts: String = names.iter().zip(&p.values).map(|(n, v)| format!("<{0}:{n}>{1}</{0}:{n}>", p.prefix, esc(v))).collect();
+                d.push_str(&format!("<{name} rdf:parseType=\"Resource\">{parts}</{name}>"));
+                continue;
+            }
         };
         d.push_str(&format!("<{name}>{inner}</{name}>"));
     }
