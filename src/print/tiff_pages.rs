@@ -18,7 +18,7 @@ use super::app::Stop;
 use super::sheets::Counted;
 use crate::encode::Format;
 use crate::encode::density::{Density, Unit};
-use crate::settings::PrintScaling;
+use crate::print_layout::Layout;
 use crate::source::{File, Store};
 use crate::view_memory::{self, Use};
 
@@ -29,7 +29,7 @@ const NAME: &str = "page.tif";
 const AT_ONCE: usize = 8;
 
 /// The pages of a TIFF that print.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Pages {
     /// Where the directory of each is in the file, in their order.
     offsets: Vec<u64>,
@@ -95,7 +95,7 @@ pub(super) type Open = Option<(usize, Option<Vec<u8>>)>;
 
 /// Page `page` of the file `file` of the print, `path`, as it is to be printed; `None` when it
 /// cannot be read. On the print's thread.
-pub(super) fn page(rt: &tokio::runtime::Handle, store: &Store, (path, listed): (&str, Option<&File>), pages: &Pages, (file, page): (usize, u32), open: &mut Open) -> Option<Picture> {
+pub(super) fn page(rt: &tokio::runtime::Handle, store: &Store, (path, listed): (&str, Option<&File>), pages: &Pages, (file, page): (usize, u32), layout: Layout, open: &mut Open) -> Option<Picture> {
     if open.as_ref().is_none_or(|o| o.0 != file) {
         // The one before goes first: never two in memory.
         *open = None;
@@ -104,12 +104,12 @@ pub(super) fn page(rt: &tokio::runtime::Handle, store: &Store, (path, listed): (
         *open = Some((file, bytes));
     }
     let bytes = open.as_mut()?.1.as_mut()?;
-    picture(bytes, *pages.offsets.get(page as usize)?).map_err(|e| log!("print: {path}, page {page}: {e}")).ok()
+    picture(bytes, *pages.offsets.get(page as usize)?, layout).map_err(|e| log!("print: {path}, page {page}: {e}")).ok()
 }
 
 /// The page whose directory is at `offset` in the TIFF `bytes`, upright, with its own density: the
 /// header of `bytes` is left pointing at it (`tiff_file::point_at`).
-pub(super) fn picture(bytes: &mut [u8], offset: u64) -> Result<Picture, String> {
+pub(super) fn picture(bytes: &mut [u8], offset: u64, layout: Layout) -> Result<Picture, String> {
     crate::tiff_file::point_at(bytes, offset).ok_or("not a TIFF header")?;
     // The page alone can be larger than the first one, which `view_memory::read` looked at.
     let size = bytes.len() as u64;
@@ -117,7 +117,7 @@ pub(super) fn picture(bytes: &mut [u8], offset: u64) -> Result<Picture, String> 
         return Err(view_memory::error(need));
     }
     let pixels = crate::decode::decode_full(bytes, NAME)?.into_rgba8();
-    Ok(Picture { pixels, density: density(bytes), scaling: PrintScaling::Shrink })
+    Ok(Picture { pixels, density: density(bytes), layout })
 }
 
 /// The density of the page the header of `bytes` points at, from its own tags, as the page is

@@ -241,4 +241,29 @@ mod tests {
         assert_eq!(out[8..16], [0, 0, 255, 0, 255, 255, 255, 0]);
         assert!(bitmap_rows(&[], 0).is_empty());
     }
+
+    /// The nine positions of the print window (PS4), in the printer's pixels: against the edges of
+    /// the printable area, 0 and its far side; with `Fill` all of it. A page at its true size as
+    /// large as the paper stays where it is.
+    #[test]
+    fn print_win_target_in_the_nine_positions() {
+        use crate::print_layout::{Layout, Position, place_at};
+        let c = a4_600();
+        let s = sheet(&c).unwrap();
+        let go = |w, h, dpi, scaling, position| {
+            let placed = place_at(w, h, dpi, &s, &Layout { scaling, position, margin: 0.0 }).unwrap();
+            target_scaled(&placed.image, &c, scaling)
+        };
+        for (i, position) in Position::ALL.into_iter().enumerate() {
+            for scaling in [PrintScaling::None, PrintScaling::Shrink] {
+                let t = go(640, 480, MIN_DPI, scaling, position);
+                let want = ([0, 385, 770][i % 3], [0, 1913, 3826][i / 3]);
+                assert!((t.x - want.0).abs() <= 1 && (t.y - want.1).abs() <= 1, "{position:?}, {scaling:?}: {t:?}");
+                assert!((t.width - 4000).abs() <= 1 && (t.height - 3000).abs() <= 1, "{t:?}");
+            }
+            assert_eq!(go(4000, 1000, MIN_DPI, PrintScaling::Fill, position), Target { x: 0, y: 0, width: 4770, height: 6826 });
+            let t = go(2480, 3508, 300.0, PrintScaling::None, position);
+            assert!((t.x + 95).abs() <= 1 && (t.y + 95).abs() <= 1 && (t.width - 4960).abs() <= 2, "{position:?}: {t:?}");
+        }
+    }
 }

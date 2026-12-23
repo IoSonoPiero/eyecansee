@@ -773,11 +773,10 @@ opt-wheel-pdf = Su un PDF la rotellina scorre sempre le pagine; Ctrl + rotellina
 opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
 opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
 opt-pdf-rules-about = Alcuni PDF chiedono di non essere stampati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
-opt-pdf-print-scaling = Scala di stampa
+# The scaling of a picture on its sheet, in the print window (`print::window`).
 opt-pdf-print-scaling-none = Nessuna
 opt-pdf-print-scaling-shrink = Riduci alla zona stampabile
 opt-pdf-print-scaling-fit = Adatta alla zona stampabile
-opt-pdf-print-scaling-about = Nessuna stampa le pagine dei PDF alla loro misura vera. Riduci rimpicciolisce solo le pagine che escono dai margini della stampante; Adatta porta ogni pagina alla misura della zona stampabile. Le immagini non cambiano.
 opt-double = Doppio clic nel visore:
 opt-double-grid = Torna alla griglia
 opt-double-full = Va a schermo intero
@@ -2615,8 +2614,8 @@ dup-untold = { $n ->
 menu-batch = Converti…
 menu-batch-about = Tutti i file selezionati nella griglia, insieme, così come sono sul disco: stesso formato e stesse regolazioni per tutti, ognuno col suo nome. Serve anche per ridimensionare, e vale anche per video e disegni.
 menu-save-copy-about = Una sola immagine, quella aperta o selezionata, così come la vedi: con le rotazioni non salvate e il lavoro dell'editor; di un video, il fotogramma mostrato. Scegli tu nome, formato e cartella, con l'anteprima.
-menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, così come le vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Stampante, carta e copie le scegli nella finestra di stampa del sistema.
-menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le immagini e i documenti PDF selezionati nella griglia, così come li vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
+menu-print-about = L'immagine aperta nel visore, o le immagini selezionate nella griglia, così come le vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Prima scegli come vanno sul foglio e quali stampare, poi stampante, carta e copie nella finestra di stampa del sistema.
+menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le immagini e i documenti PDF selezionati nella griglia, così come li vedi: con la rotazione mostrata. Ogni immagine o pagina va su un foglio a parte. Prima scegli come vanno sul foglio e quali stampare, poi stampante, carta e copie nella finestra di stampa del sistema.
 menu-resize = Ridimensiona
 menu-resize-custom = Personalizzata…
 batch-title-resize = Ridimensiona
@@ -3328,8 +3327,8 @@ tip-pdf-text =
 tip-print-title = Stampare immagini e PDF
 tip-print-text =
     Seleziona immagini e documenti PDF nella griglia, o aprine uno nel visore, e premi **Ctrl + P** (o **File > Stampa…**).
-    - Ogni immagine o pagina va su un foglio a parte: un'immagine intera e girata come la vedi, un PDF alla sua misura vera.
-    - Stampante, carta, copie e pagine le scegli nella finestra di stampa del sistema.
+    - Una finestra mostra ogni foglio come verrà stampato: lì scegli la scala, la posizione, il margine e quali fogli stampare.
+    - Stampante, carta e copie le scegli dopo, nella finestra di stampa del sistema.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare.
 pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.
@@ -3408,9 +3407,6 @@ print-skipped-empty = { $n ->
     [one] Un documento PDF non ha pagine ed è stato lasciato fuori.
    *[other] { $n } documenti PDF non hanno pagine e sono stati lasciati fuori.
 }
-print-many-confirm = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
-print-many-confirm-pdf = Stampare { $n } fogli? Ogni immagine o pagina va su un foglio a parte.
-print-long-confirm = Stampare { $n } fogli? Con tante pagine la preparazione può essere lenta e usare molta memoria.
 status-print-counting = Preparo la stampa…
 status-preparing-print = { $n ->
     [one] Preparo la pagina…
@@ -3430,3 +3426,40 @@ print-unreadable-pdf = { $n ->
     [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
    *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.
 }
+
+# EyeCanSee's print window (#385, PS4), before the system's.
+print-win-title = Stampa
+# Sheet { $n } of { $total }, under its preview; the names of the arrows beside it.
+print-win-sheet = Foglio { $n } di { $total }
+print-win-previous = Foglio precedente
+print-win-next = Foglio successivo
+# { $size }: "19 × 12,7 cm"; { $percent }: against the true size.
+print-win-size = Misura stampata: { $size } ({ $percent }%)
+print-win-images = Scala immagini
+print-win-pdfs = Scala PDF
+print-win-fill = Riempi, tagliando i bordi
+print-win-position = Posizione
+print-win-top-left = In alto a sinistra
+print-win-top = In alto
+print-win-top-right = In alto a destra
+print-win-left = A sinistra
+print-win-centre = Al centro
+print-win-right = A destra
+print-win-bottom-left = In basso a sinistra
+print-win-bottom = In basso
+print-win-bottom-right = In basso a destra
+print-win-margin-hint = Spazio lasciato vuoto su ogni lato, oltre al bordo che la stampante non raggiunge.
+print-win-which = Fogli da stampare
+print-win-all = Tutti ({ $total })
+print-win-current = Solo la pagina aperta nel visore ({ $n })
+print-win-ranges = Questi:
+print-win-ranges-hint = Scrivi i fogli così: 1-3, 5 (da 1 a { $total }).
+print-win-count = { $n ->
+    [one] Si stampa 1 foglio.
+   *[other] Si stampano { $n } fogli.
+}
+print-win-long = { $n } fogli: la preparazione può essere lenta e usare molta memoria.
+# { $paper }: "A4", or a size, "10 × 15 cm".
+print-win-paper =
+    L'anteprima è su carta { $paper }.
+    Stampante e carta si scelgono dopo, nella finestra del sistema: con un'altra carta la misura può cambiare.

@@ -21,7 +21,7 @@ use super::cups;
 use super::pdf::Pdf;
 use super::{Outcome, Picture, Stop};
 use crate::portal_request;
-use crate::print_layout::{Sheet, mm};
+use crate::print_layout::{Paper, Sheet, mm};
 
 const PRINT: &str = "org.freedesktop.portal.Print";
 
@@ -38,10 +38,10 @@ struct Chosen {
 }
 
 /// The print window of the desktop for `count` images, then the chosen ones printed, one a sheet:
-/// `chosen` with how many, then `load(i)` for each (`i` counted from 0 among the `count`), `None`
+/// `chosen` with how many and `seen` with the paper, then `load(i)` for each (`i` counted from 0 among the `count`), `None`
 /// for an image that cannot be read. With `stop` given up before the file is handed over, nothing
 /// is. Blocking: called on a thread of its own, inside the runtime's (`spawn_blocking`).
-pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usize), load: impl FnMut(usize) -> Option<Picture>, stop: &Stop) -> Outcome {
+pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usize), seen: impl FnOnce(Paper), load: impl FnMut(usize) -> Option<Picture>, stop: &Stop) -> Outcome {
     let own;
     let rt = match tokio::runtime::Handle::try_current() {
         Ok(h) => h,
@@ -66,6 +66,7 @@ pub(crate) fn print_pages(doc_name: &str, count: usize, chosen: impl FnOnce(usiz
     log!("print: {} of {count} chosen, settings {:?}, paper {:?}", pages.len(), window.settings, window.page_setup);
     chosen(pages.len());
     let paper = paper(&window.settings, &window.page_setup, |queue| cups::ppd(cups::LOCAL, queue));
+    seen(Paper::of(&paper));
     sheets(&pages, &paper, load, stop, |file| rt.block_on(print(&conn, doc_name, file, window.token)))
 }
 
@@ -270,7 +271,7 @@ mod tests {
     /// sheets left are not read; handed over, it is too late (#385, Piero, 12/12).
     #[test]
     fn print_given_up_hands_nothing_over() {
-        let picture = || Picture { pixels: image::RgbaImage::new(20, 30), density: None, scaling: crate::settings::PrintScaling::Shrink };
+        let picture = || Picture { pixels: image::RgbaImage::new(20, 30), density: None, layout: crate::print_layout::Layout::plain(crate::settings::PrintScaling::Shrink) };
         let a4 = paper_of(None, None, [None; 4]);
         for (give_up_at, read) in [(0, 1), (2, 3), (4, 5)] {
             let (stop, mut loaded, mut handed) = (Stop::default(), 0, false);
@@ -364,8 +365,8 @@ mod tests {
     /// An A4 page at 300 dpi, `Shrink`, on `sheet`.
     fn a4_page_on(sheet: &Sheet) -> crate::print_layout::Rect {
         use crate::encode::density::{Density, Unit};
-        let page = Picture { pixels: image::RgbaImage::new(2480, 3508), density: Some(Density { unit: Unit::Inch, x: (300, 1), y: (300, 1) }), scaling: crate::settings::PrintScaling::Shrink };
-        super::super::page_for(&page, sheet).unwrap().image
+        let page = Picture { pixels: image::RgbaImage::new(2480, 3508), density: Some(Density { unit: Unit::Inch, x: (300, 1), y: (300, 1) }), layout: crate::print_layout::Layout::plain(crate::settings::PrintScaling::Shrink) };
+        super::super::page_for(&page, sheet).unwrap().1.image
     }
 
     /// An A4 page with Shrink is reduced to the area the printer prints on, from its PPD (95 %),

@@ -2,23 +2,27 @@
 //! Print… and Ctrl + P print, and what the print of each system shares. The image open in the
 //! viewer (as shown: its turn, the frame or the page in front) or the images chosen in the grid
 //! (an animation's first frame), one a sheet, laid out by `print_layout`; the pages of a TIFF
-//! chosen in the grid one a sheet (`tiff_pages`), and a PDF's, drawn by the PDF engine as images
-//! (`pdf_pages`), in the order of `sheets`. The system's part shows its print window and prints: on
+//! one a sheet (`tiff_pages`), and a PDF's, drawn by the PDF engine as images (`pdf_pages`), in the
+//! order of `sheets`. EyeCanSee's print window comes first (PS4: `window`, its preview from
+//! `preview`, its choices `options`); then the system's part shows its own and prints: on
 //! Linux the desktop's print portal with a PDF (`linux`), the printer's margins from CUPS
 //! (`cups`), on Windows the classic print window (`print_win`). Those parts have one signature,
-//! `print_pages`; the commands, the question and the messages are in `app`.
+//! `print_pages`; the commands and the messages are in `app`.
 
 mod app;
 #[cfg(target_os = "linux")]
 mod cups;
 #[cfg(target_os = "linux")]
 mod linux;
+mod options;
 #[cfg(target_os = "linux")]
 mod pdf;
 #[cfg(feature = "pdf")]
 mod pdf_pages;
+mod preview;
 mod sheets;
 mod tiff_pages;
+mod window;
 
 pub(crate) use app::{Job, State, Stop};
 #[cfg(all(test, feature = "pdf"))]
@@ -31,9 +35,8 @@ pub(crate) use crate::print_win::print_pages;
 use image::{Rgb, RgbImage, RgbaImage};
 
 use crate::encode::density::Density;
-use crate::print_layout::{Item, POINTS_PER_INCH, Page, Rect, Sheet};
+use crate::print_layout::{Item, Layout, POINTS_PER_INCH, Placed, Rect, Sheet, WHOLE};
 use crate::selection::{Kind, kind};
-use crate::settings::PrintScaling;
 
 /// The texts that say what prints: where PDFs print too (feature `pdf`) they name them, otherwise
 /// they stay those of the images only (PST, `bozze/stampa-pdf-testi.md` in the notes).
@@ -43,7 +46,6 @@ pub(crate) mod text {
     pub(crate) const OFF: &str = "print-off-pdf";
     pub(crate) const NOTHING: &str = "print-nothing-pdf";
     pub(crate) const SKIPPED: &str = "print-skipped-pdf";
-    pub(crate) const MANY: &str = "print-many-confirm-pdf";
     pub(crate) const UNREADABLE: &str = "print-unreadable-pdf";
     /// A PDF without the PDF engine: the viewer's own text.
     pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
@@ -68,7 +70,6 @@ pub(crate) mod text {
     pub(crate) const OFF: &str = "print-off";
     pub(crate) const NOTHING: &str = "print-nothing";
     pub(crate) const SKIPPED: &str = "print-skipped";
-    pub(crate) const MANY: &str = "print-many-confirm";
     pub(crate) const UNREADABLE: &str = "print-unreadable";
     pub(crate) const NO_ENGINE: &str = "pdf-engine-missing";
     pub(crate) const DENIED: &str = "print-off-denied";
@@ -87,9 +88,9 @@ pub(crate) mod text {
 pub struct Picture {
     pub pixels: RgbaImage,
     pub density: Option<Density>,
-    /// How it is scaled on the sheet (`print_layout::place_scaled`): an image always `Shrink`, a
-    /// PDF's page as chosen in Options > PDF (Print scaling).
-    pub scaling: PrintScaling,
+    /// How it goes on the sheet (`print_layout::place_at`): its scaling, an image's or a PDF
+    /// page's, its position and the margin, as last chosen (`options::Choices::layout`).
+    pub layout: Layout,
 }
 
 /// How a print went (`print_pages`).
@@ -109,12 +110,8 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Above this many sheets (images and pages of TIFFs and PDFs) a question comes first: the print window does
-/// not say how many sheets.
-pub(crate) const MANY: usize = 20;
-
-/// Above this many sheets the question is the one of a long print (`print-long-confirm`, Piero,
-/// 9/12): 615 pages made a PDF of 762 MB and up to 2.6 GB of memory.
+/// Above this many sheets (images and pages of TIFFs and PDFs) the print window says that the print
+/// is a long one (`print-win-long`): 615 pages made a PDF of 762 MB and up to 2.6 GB of memory.
 pub(crate) const LONG: usize = 200;
 
 /// The dots per inch a sheet gets at most: beyond them a photo print shows no more detail, and the
@@ -128,24 +125,30 @@ pub(crate) fn printable(path: &str) -> bool {
     kind(path) == Kind::Picture && !path.to_ascii_lowercase().ends_with(".pdf")
 }
 
-/// The question before printing `n` sheets (a Fluent id): none up to `MANY`, the one of many
-/// sheets up to `LONG`, the one of a long print above; never both (Piero, 9/12).
-pub(crate) fn question(n: usize) -> Option<&'static str> {
-    match n {
-        _ if n > LONG => Some("print-long-confirm"),
-        _ if n > MANY => Some(text::MANY),
-        _ => None,
-    }
-}
-
 /// The sheet of `picture` on paper `sheet`, turned like it, and where the picture goes on it
-/// (`print_layout::page`, with the picture's scaling); `None` for an image with no pixels or a
+/// (`print_layout::page_at`, with the picture's layout); `None` for an image with no pixels or a
 /// sheet with no printable area.
 /// Linux only: Windows places the image on the sheet the printer gives after turning it.
 #[cfg_attr(windows, allow(dead_code))]
-pub(crate) fn page_for(picture: &Picture, sheet: &Sheet) -> Option<Page> {
+pub(crate) fn page_for(picture: &Picture, sheet: &Sheet) -> Option<(Sheet, Placed)> {
     let (width, height) = picture.pixels.dimensions();
-    crate::print_layout::page(0, &Item { width, height, density: picture.density }, sheet, picture.scaling)
+    crate::print_layout::page_at(&Item { width, height, density: picture.density }, sheet, &picture.layout)
+}
+
+/// The part `keep` of `pixels` (`Placed::keep`), to the nearest pixel and at least one: what goes
+/// past the sheet with `Fill` is cut off before the picture is reduced and handed to the system.
+pub(crate) fn cut(pixels: RgbaImage, keep: &Rect) -> RgbaImage {
+    let (width, height) = pixels.dimensions();
+    if *keep == WHOLE || width == 0 || height == 0 {
+        return pixels;
+    }
+    let span = |start: f64, len: f64, px: u32| {
+        let at = |v: f64| (v * f64::from(px)).round() as u32;
+        let from = at(start).min(px - 1);
+        (from, at(start + len).clamp(from + 1, px) - from)
+    };
+    let ((x, w), (y, h)) = (span(keep.x, keep.width, width), span(keep.y, keep.height, height));
+    image::imageops::crop_imm(&pixels, x, y, w, h).to_image()
 }
 
 /// `pixels` no larger than `PRINT_DPI` on `rect` (points on the sheet, the image's proportions):
@@ -196,14 +199,6 @@ mod tests {
         }
     }
 
-    /// The question comes above 20 sheets, not at 20; above 200 the one of a long print only.
-    #[test]
-    fn many_images_ask_first() {
-        assert_eq!((question(1), question(20)), (None, None));
-        assert_eq!((question(21), question(200)), (Some(text::MANY), Some(text::MANY)));
-        assert_eq!((question(201), question(615)), (Some("print-long-confirm"), Some("print-long-confirm")));
-    }
-
     /// A photo larger than 300 dpi on its rectangle is reduced to it; a small one keeps its pixels.
     #[test]
     fn reduced_to_300_dpi() {
@@ -235,19 +230,36 @@ mod tests {
     #[test]
     fn page_of_a_picture() {
         use crate::print_layout::{Orientation, mm};
+        use crate::settings::PrintScaling;
         let a4 = Sheet::with_margins(mm(210.0), mm(297.0), mm(5.0), mm(5.0), mm(5.0), mm(5.0));
-        let wide = Picture { pixels: RgbaImage::new(4000, 3000), density: None, scaling: PrintScaling::Shrink };
-        let page = page_for(&wide, &a4).unwrap();
-        assert_eq!(page.sheet.orientation(), Some(Orientation::Landscape));
-        assert!(page.image.width > page.image.height);
-        let tall = Picture { pixels: RgbaImage::new(3000, 4000), density: None, scaling: PrintScaling::Shrink };
-        assert_eq!(page_for(&tall, &a4).unwrap().sheet, a4);
-        assert_eq!(page_for(&Picture { pixels: RgbaImage::new(0, 0), density: None, scaling: PrintScaling::Shrink }, &a4), None);
+        let wide = Picture { pixels: RgbaImage::new(4000, 3000), density: None, layout: Layout::plain(PrintScaling::Shrink) };
+        let (sheet, placed) = page_for(&wide, &a4).unwrap();
+        assert_eq!(sheet.orientation(), Some(Orientation::Landscape));
+        assert!(placed.image.width > placed.image.height);
+        let tall = Picture { pixels: RgbaImage::new(3000, 4000), density: None, layout: Layout::plain(PrintScaling::Shrink) };
+        assert_eq!(page_for(&tall, &a4).unwrap().0, a4);
+        assert_eq!(page_for(&Picture { pixels: RgbaImage::new(0, 0), density: None, layout: Layout::plain(PrintScaling::Shrink) }, &a4), None);
     }
 
     #[test]
     fn name_in_the_queue() {
         assert_eq!(doc_name(&s(&["photos/beach.jpg"])), "beach.jpg");
         assert_eq!(doc_name(&s(&["a.jpg", "b.jpg"])), "EyeCanSee");
+    }
+
+    /// What `Fill` leaves out is cut off to the nearest pixel, from the side the position says; the
+    /// whole picture is not touched, and a part thinner than a pixel is one.
+    #[test]
+    fn cut_to_what_goes_on_the_sheet() {
+        let px = RgbaImage::from_fn(10, 4, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        let keep = |x, width| Rect { x, y: 0.0, width, height: 1.0 };
+        assert_eq!(cut(px.clone(), &WHOLE), px);
+        for (part, first) in [(keep(0.0, 0.4), 0), (keep(0.3, 0.4), 3), (keep(0.6, 0.4), 6)] {
+            let got = cut(px.clone(), &part);
+            assert_eq!((got.dimensions(), got.get_pixel(0, 3)), ((4, 4), &image::Rgba([first, 3, 0, 255])));
+        }
+        assert_eq!(cut(px.clone(), &keep(1.0, 0.0001)).dimensions(), (1, 4));
+        assert_eq!(cut(px.clone(), &Rect { x: 0.0, y: 0.5, width: 1.0, height: 0.5 }).get_pixel(0, 0), &image::Rgba([0, 2, 0, 255]));
+        assert_eq!(cut(RgbaImage::new(0, 0), &keep(0.0, 0.5)).dimensions(), (0, 0));
     }
 }
