@@ -1147,8 +1147,11 @@ mod tests {
         }
     }
 
+    // For the tests with FFmpeg, not made for Windows.
+    #[cfg(unix)]
     use super::videos::{CameraPreview, run_ffmpeg};
     use super::*;
+    #[cfg(unix)]
     use crate::mp4_data::DataTracks;
 
     /// A PSD turned in its own format without ImageMagick to write it (#389): said as missing, not
