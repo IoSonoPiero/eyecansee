@@ -258,11 +258,14 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::N)) && !ctx.egui_wants_keyboard_input() && self.can_new_image() {
             self.new_image = Some(crate::new_image::Form::new());
         }
-        // Ctrl+E, as Photos on Windows: Edit image, and Edit pages on a PDF.
+        // Ctrl+E, as Photos on Windows: Edit image, and Edit pages on a PDF, or in the status bar why
+        // not. `chosen_now`: in the grid of a trash its PDFs too, which `files_chosen_now` leaves out.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E)) && !ctx.egui_wants_keyboard_input() {
             match self.edit_entry(None) {
                 #[cfg(feature = "pdf")]
                 (_, act @ Act::PdfPages(_), None) => self.run(ctx, act),
+                #[cfg(feature = "pdf")]
+                (_, _, Some(why)) if self.pdf_pages_offered(&self.chosen_now()) => self.pdf_note(ctx, why, crate::watch::NOTE_SECS),
                 (_, Act::Edit(_), _) if self.can_edit(None) && !self.chosen_in_trash() => self.open_editor(None, crate::edit_page::Tool::Select),
                 _ => {}
             }

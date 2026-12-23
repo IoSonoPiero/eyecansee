@@ -2219,9 +2219,9 @@ pdfpages-backup-engine = Questo PDF si apre solo col motore di scorta: le sue pa
 pdfpages-old-engine = Il motore PDF che hai non sa modificare le pagine: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
 pdfpages-choose-one = Seleziona un solo PDF.
 pdfpages-password = Questo PDF ha una password: prima aprilo e scrivi la password.
-hint-pages-choose = Frecce, Inizio, Fine, Pag↑, Pag↓: spostarsi | Spazio: mette o toglie la spunta | Maiusc + Spazio: mette o toglie la spunta fino alla pagina | Ctrl + A: le spunta tutte
+hint-pages-choose = Frecce, Inizio, Fine, Pag↑, Pag↓: spostarsi | Spazio: mette o toglie la spunta | Maiusc + Spazio: mette o toglie la spunta fino a questa | Ctrl + A: le spunta tutte
 hint-pages-edit = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + ←, Ctrl + →: sposta le pagine spuntate indietro, avanti | Canc: le toglie | Ctrl + Z: annulla | Ctrl + Y, Ctrl + Maiusc + Z: ripete
-hint-pages-file = Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude
+hint-pages-file = Ctrl + S, Ctrl + Maiusc + S: salva, salva come | Tab, Maiusc + Tab: i pulsanti della schermata | F1: guida | Esc: chiude
 keys-edit-pages = modifica pagine
 # F1 lì apre la guida alla sezione con questo titolo: com'è scritto in docs/help/it/pdf.md.
 pdfpages-help-section = Modificare le pagine

@@ -9,7 +9,7 @@ use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2};
 use super::view::{Offs, cell_id};
 use super::{KEYS, Page, keys, pretend_on, view};
 use crate::App;
-use crate::audit_family_1::{Harness, folder, own_folder_with};
+use crate::audit_family_1::{Harness, folder, guard, own_folder, own_folder_with};
 use crate::i18n::I18n;
 use crate::pdf::fake;
 
@@ -478,12 +478,69 @@ fn a_pdf_with_a_password() {
     assert_eq!(h.app.error.take(), Some(said.clone()));
     h.app.thumbs.insert(1, thumb);
     assert_eq!(h.app.edit_entry(None).2, Some(said));
-    h.key_with(Key::E, CTRL);
-    assert!(!h.app.pdf_pages_shown() && h.app.error.is_none());
+    assert_eq!(not_opened(&mut h), Some(h.app.i18n.t("pdfpages-password")));
     let place = (h.app.base.clone(), h.app.files()[1].path.clone());
     crate::pdf_password::give(place, crate::pdf_engine::Password::new("made-up"));
     open(&mut h);
     assert_eq!(state(&h).0, "0-2");
+}
+
+/// Ctrl + E that opens nothing: what the status bar says, taken away.
+#[track_caller]
+fn not_opened(h: &mut Harness) -> Option<String> {
+    h.app.status.status_note = None;
+    h.key_with(Key::E, CTRL);
+    let a = &h.app;
+    assert_eq!((a.pdf_pages_shown(), a.editor.is_some(), a.error.as_deref()), (false, false, None));
+    h.app.status.status_note.take()
+}
+
+/// Ctrl + E on PDFs whose pages it cannot open says why in the status bar, as the menu's entry:
+/// several of them, one in a trash (in the grid and in the viewer). Nothing is said with nothing
+/// chosen, without the switch, nor with a picture among the PDFs: it opens in the editor, as before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_e_says_why_not() {
+    if own("ctrl_e_says_why_not") {
+        return;
+    }
+    let mut h = on_pdf("pages-why", &fake::file(3, None));
+    let pdf = h.app.files()[1].path.clone();
+    std::fs::write(guard().join("pages-why/two.pdf"), fake::file(2, None)).unwrap();
+    h.app.refresh();
+    h.until(|a| a.files().len() == 3 && a.listing_pending.is_empty(), "the second PDF listed");
+    select(&mut h, 1);
+    let two = h.app.files()[2].path.clone();
+    h.app.marked = [pdf.clone(), two].into_iter().collect();
+    assert_eq!(not_opened(&mut h), None, "without the switch");
+    let _on = pretend_on();
+    assert_eq!(not_opened(&mut h), Some(h.app.i18n.t("pdfpages-choose-one")));
+    h.app.marked.clear();
+    h.app.cursor = false;
+    assert_eq!(not_opened(&mut h), None, "nothing chosen");
+    h.app.select_all();
+    h.key_with(Key::E, CTRL);
+    assert!(h.app.editor.is_some() && h.app.status.status_note.is_none(), "the picture among PDFs not in the editor");
+
+    let mut h = on_pdf(crate::source::TRASH_DIR, &fake::file(3, None));
+    let said = h.app.i18n.t("off-trash-change");
+    assert_eq!(not_opened(&mut h), Some(said.clone()), "in the grid of a trash");
+    h.app.activate(1);
+    h.until(|a| a.pdf_open().is_some(), "the PDF in the viewer");
+    assert_eq!(not_opened(&mut h), Some(said), "in the viewer");
+}
+
+/// Without the PDF engine Ctrl + E says that it is missing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_e_without_the_engine() {
+    if own_folder("pdf_pages::app_tests::ctrl_e_without_the_engine") {
+        return;
+    }
+    let _on = pretend_on();
+    let mut h = on_pdf("pages-no-engine", &fake::file(3, None));
+    assert!(!crate::pdf::engine_there(), "a PDF engine in the test");
+    assert_eq!(not_opened(&mut h), Some(h.app.i18n.t("pdf-engine-missing")));
 }
 
 /// The errors of the engine (`id\u{1}detail`) are said in the user's language, never as they come: the

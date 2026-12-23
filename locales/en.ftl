@@ -2206,9 +2206,9 @@ pdfpages-backup-engine = This PDF opens only with the backup engine: its pages c
 pdfpages-old-engine = The PDF engine you have cannot change pages: update it from Tools > Options… > Add-ons.
 pdfpages-choose-one = Select a single PDF.
 pdfpages-password = This PDF has a password: open it first and type the password.
-hint-pages-choose = Arrows, Home, End, Page Up, Page Down: move | Space: tick or untick the page | Shift + Space: tick or untick up to the page | Ctrl + A: tick all
+hint-pages-choose = Arrows, Home, End, Page Up, Page Down: move | Space: tick or untick the page | Shift + Space: tick or untick up to this one | Ctrl + A: tick all
 hint-pages-edit = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + ←, Ctrl + →: move the ticked pages back, forward | Del: remove | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo
-hint-pages-file = Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close
+hint-pages-file = Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of this screen | F1: guide | Esc: close
 keys-edit-pages = edit pages
 # F1 there opens the guide at the section with this title: as written in docs/help/en/pdf.md.
 pdfpages-help-section = Editing the pages
