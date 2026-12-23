@@ -136,6 +136,11 @@ impl App {
                     None => ui.label(on_disk),
                 };
             }
+            // Said with the name of the PDF, as Convert… says it.
+            Some(Err(e)) if e == crate::encode::pdf::PAST_LIMIT => {
+                let file = crate::batch::typed_name(&w.name, w.options.format);
+                crate::error_bar::inline(ui, &i18n.t_plain(e, &[("detail", &file)]));
+            }
             Some(Err(e)) => {
                 // Never a library's English (Piero, 7/12, 17:42): logged by `convert_encoded`.
                 crate::error_bar::inline(ui, &i18n.told_plainly("convert-error", e, "convert-error-other"));

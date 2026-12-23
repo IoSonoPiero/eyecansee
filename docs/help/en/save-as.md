@@ -95,6 +95,7 @@ The choice starts again on **All** each time the page opens.
 - An animated image (GIF, WebP, APNG, AVIF) is saved as a single image: opened from the viewer, the frame shown there, at its full quality; from the grid, the first. Where the viewer shows only the first (see [Known limits](limits.md)), that one is saved. The page says so.
 - A glTF model that places one of its parts more than once in its hierarchy, which the format does not allow, shows that part once: the new file has it once, and the page says so.
 - An image longer than 65500 pixels on a side goes in a PDF only with **Lossless**: otherwise the page says that it is too large.
+- A PDF can be 1 GB at most. If it would be larger it is not made, and the page says so: choose a lower quality, or save fewer pages.
 - An image that would need more than half of the computer's memory once read whole is not opened at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee). The choice holds for that file until EyeCanSee is closed. **Cancel** is the default (also with **Enter** and **Esc**) and closes the page.
 - EyeCanSee cannot write JPEG XL, and writes HEIC only through FFmpeg: see [Supported formats](formats.md).
 - Only JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF, QOI and PSD files (flattened) can also be written back over the original after a turn (see [Rotating and flipping](rotate.md)); the other formats only through this page.

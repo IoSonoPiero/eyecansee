@@ -109,7 +109,7 @@ fn all_the_pages_in_a_pdf() {
 fn a_sheet_for_every_page_the_turn_on_one() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     let options = Options { format: Format::Pdf, turn: Turn::default().then(Op::Cw), ..Options::default() };
-    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default() };
+    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT };
     for pdf_lossless in [false, true] {
         let made = all_pages(&bytes, "scan.tif", &work(Options { pdf_lossless, ..options })).unwrap();
         assert_eq!(pictures(&made), [(40.0, 20.0), (30.0, 60.0), (80.0, 40.0)]);
@@ -121,13 +121,35 @@ fn a_sheet_for_every_page_the_turn_on_one() {
     assert_eq!(all_pages(&bytes, "scan.tif", &stopped), Err((STOPPED, String::new())));
 }
 
+/// A PDF past the limit is not made, and it is said as in Convert…, not as a page that cannot be
+/// read: at the page that goes past it, those after it not even read, or at the end of the file.
+#[test]
+fn past_the_limit_no_file() {
+    let bytes = tiff(&[(40, 10), (6000, 20), (80, 30)]);
+    let options = Options { format: Format::Pdf, ..Options::default() };
+    let of = |bytes: &[u8], limit| all_pages(bytes, "scan.tif", &Work { options, shown: 0, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit });
+    let whole = of(&bytes, pdf::LIMIT).unwrap().len();
+    let refused = Err((crate::batch::pdf::TOO_LARGE, "scan.pdf".to_string()));
+    assert_eq!(of(&bytes, whole).map(|pdf| pdf.len()), Ok(whole));
+    assert_eq!(of(&bytes, whole - 1), refused);
+    // Room for a PDF of the first page alone.
+    let one = of(&tiff(&[(40, 10)]), pdf::LIMIT).unwrap().len();
+    let last_broken = broken(bytes, 2);
+    assert_eq!(of(&last_broken, one), refused, "the third page was read");
+    assert_eq!(of(&last_broken, whole), Err((PAGE_FAILED, "3".to_string())));
+    for (lang, words) in [("en", "larger than 1 GB"), ("it", "più grande di 1 GB")] {
+        let said = crate::i18n::I18n::new(lang).error(crate::batch::pdf::TOO_LARGE, "scan.pdf");
+        assert!(said.contains(words) && said.contains("PDF scan.pdf ") && !said.contains('*'), "{said}");
+    }
+}
+
 /// The turn of the viewer is of the page shown; the options of the page, the metadata too, are
 /// of all of them. Stopped, or with a page too large for the memory: no file.
 #[test]
 fn options_on_every_page_the_turn_on_one() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     let options = Options { format: Format::Tiff, turn: Turn::default().then(Op::Cw), ..Options::default() };
-    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default() };
+    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT };
     let size = |file: &[u8], n| crate::decode::decode_full(&rewrite::alone(file, n), "a.tif").map(|i| (i.width(), i.height())).unwrap();
     let camera = |file: &[u8], n| crate::meta::read_file(&rewrite::alone(file, n), "a.tif").unwrap().fields.iter().find(|f| f.1 == "meta-model").map(|f| f.2.clone());
     let made = all_pages(&bytes, "scan.tif", &work(options)).unwrap();

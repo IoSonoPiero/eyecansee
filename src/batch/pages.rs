@@ -163,13 +163,9 @@ impl Paged {
     pub(super) fn pdf_of(&self, job: &Job, step: impl Fn(usize) -> bool) -> Result<Made, Error> {
         let name = with_ext(&self.name, Format::Pdf);
         let mut doc = Document::new();
-        let (left, resized) = self.for_pdf(job, step, |page| {
-            if doc.len() + page.len() > pdf::LIMIT {
-                return Err((pdf::TOO_LARGE, name.clone()));
-            }
-            doc.add(page).map_err(|e| crate::ffmpeg_files::failed(&self.name, e))
-        })?;
-        let data = pdf::whole(doc, &name, pdf::LIMIT)?;
+        let refused = |e| pdf::refused(&name, &self.name, e);
+        let (left, resized) = self.for_pdf(job, step, |page| doc.add(page).map_err(refused))?;
+        let data = doc.finish().map_err(refused)?;
         Ok((job.named(name, resized), data, left))
     }
 

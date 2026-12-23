@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::{Job, Progress, away, meta_too_large, prepared, read_picture};
-use crate::encode::pdf::{Document, Page};
+use crate::encode::pdf::{self, Document, Page};
 use crate::encode::{Format, Options, Original};
 use crate::encoders::LeftOut;
 use crate::ffmpeg_files::failed;
@@ -17,15 +17,12 @@ use crate::save_stop::{STOPPED, Stop, write_free};
 use crate::source::{self, Error, Store};
 use crate::transform::Turn;
 
-/// The PDF would be past `LIMIT`, so it was not made; with its name.
-pub const TOO_LARGE: &str = "batch-pdf-too-large";
+/// The PDF would be past `pdf::LIMIT`, so it was not made; with its name.
+pub const TOO_LARGE: &str = pdf::PAST_LIMIT;
 /// None of the pictures could be read, so there is no PDF; with its name.
 pub const NOTHING: &str = "batch-pdf-nothing";
 /// The PDF could not be written, with why.
 pub const NOT_MADE: &str = "batch-pdf-not-made";
-
-/// The largest PDF made, 1 GB: the PDF engine opens none larger (`pdf_engine::MAX_FILE`).
-pub(super) const LIMIT: usize = 1 << 30;
 
 /// A picture made into a page.
 pub(super) struct Made {
@@ -44,10 +41,9 @@ pub(super) fn page_of(bytes: &[u8], name: &str, job: &Job, sibling: crate::model
     Ok(Made { page, left: original.left_out(&options), resized: ready.resized })
 }
 
-/// The file `doc` called `name`, unless it is past `limit`.
-pub(super) fn whole(doc: Document, name: &str, limit: usize) -> Result<Vec<u8>, Error> {
-    let data = doc.finish().map_err(|e| failed(name, e))?;
-    if data.len() > limit { Err((TOO_LARGE, name.to_string())) } else { Ok(data) }
+/// Why the PDF `pdf`, made of the file `name`, was not made.
+pub(super) fn refused(pdf: &str, name: &str, e: String) -> Error {
+    if e == TOO_LARGE { (TOO_LARGE, pdf.to_string()) } else { failed(name, e) }
 }
 
 /// The name of the file for the one `typed`, with or without ".pdf"; `None` when it is empty. A dot
@@ -69,7 +65,6 @@ pub(super) struct One {
     before: u64,
     /// Those with a part of their metadata left out, said if the PDF is made.
     left_out_meta: Vec<(&'static str, String)>,
-    limit: usize,
 }
 
 impl One {
@@ -79,7 +74,7 @@ impl One {
         if let Err(e) = p.fits(&name) {
             end(p, Err(e));
         }
-        Some(One { name, doc: Document::new(), images: 0, before: 0, left_out_meta: Vec::new(), limit: LIMIT })
+        Some(One { name, doc: Document::new(), images: 0, before: 0, left_out_meta: Vec::new() })
     }
 
     /// The picture at `path` (named `name`) after `job` as the next page; a TIFF, all its pages or
@@ -89,7 +84,7 @@ impl One {
             return Ok(());
         }
         let (read, before) = read_picture(op, path, name, job).await?;
-        let (room, n, q) = (self.limit.saturating_sub(self.doc.len()), name.to_string(), p.clone());
+        let (room, n, q) = (self.doc.room(), name.to_string(), p.clone());
         let made = match read {
             Ok(paged) => away(op, path, job, p, move |j, _| {
                 let (mut pages, mut weight) = (Vec::new(), 0);
@@ -105,7 +100,13 @@ impl One {
                 if made.page.len() > room { Err((TOO_LARGE, n)) } else { Ok((vec![made.page], made.left)) }
             }).await,
         };
-        let (pages, left) = match made {
+        // Weighed again with what describes each page: past the limit nothing is made, so a part of
+        // a TIFF never stays in.
+        let made = made.and_then(|(pages, left)| {
+            pages.into_iter().try_for_each(|page| self.doc.add(page)).map_err(|e| refused(&self.name, name, e))?;
+            Ok(left)
+        });
+        let left = match made {
             Err((TOO_LARGE, _)) => {
                 log!("batch: the PDF {:?} is past its limit with {name:?}, after {} pictures", self.name, self.images);
                 end(p, Err((TOO_LARGE, self.name.clone())));
@@ -114,10 +115,6 @@ impl One {
             }
             made => made?,
         };
-        for page in pages {
-            // Refused only past 2 GB, over the limit already: never with a part of a TIFF in it.
-            self.doc.add(page).map_err(|e| failed(name, e))?;
-        }
         self.images += 1;
         self.before += before;
         self.left_out_meta.extend(meta_too_large(name, left));
@@ -130,7 +127,7 @@ impl One {
         if p.one_pdf.lock().unwrap().is_some() {
             return;
         }
-        let One { name, doc, images, before, left_out_meta, limit } = self;
+        let One { name, doc, images, before, left_out_meta } = self;
         if p.cancel.load(Ordering::Relaxed) {
             p.done.fetch_sub(images, Ordering::Relaxed);
             return;
@@ -140,9 +137,9 @@ impl One {
         }
         *p.current.lock().unwrap() = name.clone();
         p.part.store(0, Ordering::Relaxed);
-        let data = match whole(doc, &name, limit) {
+        let data = match doc.finish() {
             Ok(data) => data,
-            Err(e) => return end(p, Err(e)),
+            Err(e) => return end(p, Err(refused(&name, &name, e))),
         };
         let after = data.len() as u64;
         match stopped_by(p, |stop| async move { write_free(out, &format!("{dest}{name}"), data, &stop).await }).await {

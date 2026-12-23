@@ -20,8 +20,14 @@ use super::{Blocks, Chroma, Format, Options, Original, pixels, profile_fits};
 use crate::print_layout::{self, Item, Sheet, mm};
 use crate::settings::PrintScaling;
 
-/// Refused (Fluent id): the picture is more than a JPEG or a stream of a PDF holds.
+/// Refused (Fluent id): the picture is more than a JPEG holds.
 pub(crate) const TOO_LARGE: &str = "pdf-save-too-large";
+/// Refused (Fluent id), said with the name of the file: the PDF would be past `LIMIT`.
+pub(crate) const PAST_LIMIT: &str = "batch-pdf-too-large";
+
+/// The largest PDF made, 1 GB: the PDF engine opens none larger (`pdf_engine::MAX_FILE`). Well
+/// under the 2 GB of a stream, past which `pdf-writer` panics.
+pub(crate) const LIMIT: usize = 1 << 30;
 
 /// The longest side libjpeg-turbo writes.
 pub(crate) const JPEG_SIDE: u32 = 65_500;
@@ -114,11 +120,6 @@ impl Page {
     }
 }
 
-/// A stream of `len` bytes fits: `pdf-writer` panics past that.
-fn stream_fits(len: usize) -> Result<(), String> {
-    i32::try_from(len).map(|_| ()).map_err(|_| TOO_LARGE.to_string())
-}
-
 /// A PDF being written, one page after the other.
 pub(crate) struct Document {
     pdf: Pdf,
@@ -127,6 +128,8 @@ pub(crate) struct Document {
     pages: Vec<Ref>,
     /// The XMP of the last picture.
     xmp: Option<Ref>,
+    /// The most bytes the file may have.
+    limit: usize,
 }
 
 const CATALOG: Ref = Ref::new(1);
@@ -135,12 +138,19 @@ const PICTURE: Name = Name(b"Im");
 
 impl Document {
     pub(crate) fn new() -> Self {
-        Document { pdf: Pdf::with_settings(pdf_writer::Settings { pretty: false }), next: Ref::new(3), pages: Vec::new(), xmp: None }
+        Self::within(LIMIT)
     }
 
-    /// `page` after the others. An error leaves the document as it was.
+    /// `new`, for a file of `limit` bytes at most.
+    pub(crate) fn within(limit: usize) -> Self {
+        Document { pdf: Pdf::with_settings(pdf_writer::Settings { pretty: false }), next: Ref::new(3), pages: Vec::new(), xmp: None, limit }
+    }
+
+    /// `page` after the others, or `PAST_LIMIT`, which leaves the document as it was.
     pub(crate) fn add(&mut self, page: Page) -> Result<(), String> {
-        page.streams().try_for_each(|s| stream_fits(s.len()))?;
+        if page.len() > self.room() {
+            return Err(PAST_LIMIT.to_string());
+        }
         let icc = page.icc.as_ref().map(|icc| {
             let id = self.next.bump();
             let mut p = self.pdf.icc_profile(id, icc);
@@ -205,12 +215,18 @@ impl Document {
     }
 
     /// Its weight so far.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.pdf.len()
     }
 
+    /// The bytes left for other pages.
+    pub(crate) fn room(&self) -> usize {
+        self.limit.saturating_sub(self.pdf.len())
+    }
+
     /// The file. The XMP of a picture alone is the document's too, where the readers look for
-    /// the title and the author. An error for a document without pages.
+    /// the title and the author. An error for a document without pages, or `PAST_LIMIT`.
     pub(crate) fn finish(mut self) -> Result<Vec<u8>, String> {
         if self.pages() == 0 {
             return Err("a PDF without pages".to_string());
@@ -223,7 +239,8 @@ impl Document {
             catalog.metadata(xmp);
         }
         catalog.finish();
-        Ok(self.pdf.finish())
+        let file = self.pdf.finish();
+        if file.len() > self.limit { Err(PAST_LIMIT.to_string()) } else { Ok(file) }
     }
 }
 

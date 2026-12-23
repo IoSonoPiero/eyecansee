@@ -212,16 +212,16 @@ fn past_the_limit_no_pdf() {
     let weight = {
         let p = Arc::new(Progress::default());
         let mut pdf = One::of(&job, &p).unwrap();
-        assert_eq!(pdf.limit, 1 << 30);
         rt.block_on(pdf.add(&op, "a.png", "a.png", &job, &p)).unwrap();
         let one = pdf.doc.len();
         rt.block_on(pdf.add(&op, "b.tif", "b.tif", &job, &p)).unwrap();
         (one, pdf.doc.len())
     };
-    // Not even the first; the first and not the TIFF; all of them but for the end of the file.
-    for (limit, images) in [(10, 0), (weight.0 + 10, 1), (weight.1, 2)] {
+    // Not even the first; the first and not the TIFF, nor when only what describes its last page
+    // has no room; all of them but for the end of the file.
+    for (limit, images) in [(10, 0), (weight.0 + 10, 1), (weight.1 - 600, 1), (weight.1, 2)] {
         let p = Arc::new(Progress::default());
-        let mut pdf = One { limit, ..One::of(&job, &p).unwrap() };
+        let mut pdf = One { doc: Document::within(limit), ..One::of(&job, &p).unwrap() };
         for path in ["a.png", "b.tif", "missing.png"].iter().take(if images == 2 { 2 } else { 3 }) {
             rt.block_on(pdf.add(&op, path, path, &job, &p)).unwrap();
         }
@@ -233,11 +233,21 @@ fn past_the_limit_no_pdf() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A PDF for each file past the limit is said with the name of the PDF, another error with that of
+/// the file it is made of.
+#[test]
+fn why_a_pdf_of_its_own_was_not_made() {
+    assert_eq!(refused("a.pdf", "a.png", pdf::PAST_LIMIT.to_string()), (TOO_LARGE, "a.pdf".to_string()));
+    let (id, detail) = refused("a.pdf", "a.png", pdf::TOO_LARGE.to_string());
+    let said = crate::i18n::I18n::new("en").error(id, &detail);
+    assert!(said.starts_with("a.png") && said.contains("too large for a PDF"), "{said}");
+}
+
 /// The limit is the largest PDF the program opens.
 #[test]
 #[cfg(feature = "pdf")]
 fn the_limit_is_what_the_engine_opens() {
-    assert_eq!(LIMIT as u64, crate::pdf_engine::MAX_FILE);
+    assert_eq!(pdf::LIMIT as u64, crate::pdf_engine::MAX_FILE);
 }
 
 /// A folder that cannot be written: no PDF, with why.

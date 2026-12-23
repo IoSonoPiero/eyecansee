@@ -32,6 +32,9 @@ struct Work {
     /// Large pages decoded all the same (`view_memory::anyway`).
     anyway: bool,
     stop: Stop,
+    /// The name of the new file, and the most bytes it may have as a PDF.
+    file: String,
+    limit: usize,
 }
 
 impl App {
@@ -72,12 +75,13 @@ impl App {
         let Some(loader) = &self.loader else { return false };
         let (from, original) = (loader.store(), w.path.clone());
         let (options, shown, anyway) = (w.options, w.at.unwrap_or(0), crate::view_memory::anyway(&self.base, &w.path, false));
+        let file = crate::source::name(&path).to_string();
         let (tx, ctx, mark) = (self.tx.clone(), ctx.clone(), w.original.as_ref().and_then(|r| r.as_ref().ok()).and_then(|(o, ..)| o.mark));
         self.rt.spawn(async move {
             let made = async {
                 let bytes = from.read(&original).await?;
                 let sidecar = crate::sidecar::read(&from, &original).await.map(|s| s.xmp);
-                let work = Work { options, shown, mark, sidecar, anyway, stop: stop.clone() };
+                let work = Work { options, shown, mark, sidecar, anyway, stop: stop.clone(), file, limit: pdf::LIMIT };
                 let name = original.clone();
                 tokio::task::spawn_blocking(move || all_pages(&bytes, &name, &work)).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(crate::source::name(&original), e.to_string())))
             };
@@ -92,7 +96,8 @@ impl App {
     }
 }
 
-/// The new file of every page of the TIFF `bytes` called `name`: all of them, or an error.
+/// The new file of every page of the TIFF `bytes` called `name`: all of them, or an error. A PDF
+/// past its limit stops at the page that goes past it.
 fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
     let count = rewrite::whole(bytes).map_err(|e| e.source())?;
     let shown = match work.mark {
@@ -100,7 +105,8 @@ fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
         _ => work.shown,
     };
     let ram = crate::thumb_memory::ram();
-    let (mut made, mut document) = (Vec::new(), pdf::Document::new());
+    let (mut made, mut document) = (Vec::new(), pdf::Document::within(work.limit));
+    let past_limit = || (pdf::PAST_LIMIT, work.file.clone());
     for n in 0..count {
         if work.stop.raised() {
             return Err((STOPPED, String::new()));
@@ -111,12 +117,12 @@ fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
         });
         page.map_err(|e| {
             log!("save as: page {} of {name:?} not made: {e}", n + 1);
-            (PAGE_FAILED, (n + 1).to_string())
+            if e == pdf::PAST_LIMIT { past_limit() } else { (PAGE_FAILED, (n + 1).to_string()) }
         })?;
     }
     match work.options.format {
-        // Refused only without pages, or with more than a PDF counts.
-        Format::Pdf => document.finish().map_err(|e| ("convert-error-other", e)),
+        // Else refused only without pages, or with more than a PDF counts.
+        Format::Pdf => document.finish().map_err(|e| if e == pdf::PAST_LIMIT { past_limit() } else { ("convert-error-other", e) }),
         _ => rewrite::join(&made).map_err(|e| e.source()),
     }
 }

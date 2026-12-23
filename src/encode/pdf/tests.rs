@@ -432,23 +432,31 @@ fn several_pages() {
     assert_eq!(wide, [true, false, false]);
 }
 
-/// Past 2 GB `pdf-writer` panics, and a JPEG has at most 65500 pixels a side: an error the user
+/// Past the limit of the file, and a side longer than the 65500 pixels of a JPEG: an error the user
 /// can read, and a document still good.
 #[test]
 fn too_large_is_an_error() {
-    let max = i32::MAX as usize;
-    assert_eq!((stream_fits(max), stream_fits(max + 1)), (Ok(()), Err(TOO_LARGE.to_string())));
+    let page = || plain(colours(200, 200)).pdf_page(&options()).unwrap();
     // Zeros the system gives without using memory: never read.
     #[cfg(target_os = "linux")]
     {
         let mut d = Document::new();
-        let mut page = plain(colours(8, 8)).pdf_page(&options()).unwrap();
-        page.mask = Some(vec![0; max + 1]);
-        assert_eq!(d.add(page), Err(TOO_LARGE.to_string()));
+        assert_eq!(d.add(Page { mask: Some(vec![0; LIMIT]), ..page() }), Err(PAST_LIMIT.to_string()));
         assert_eq!(d.pages(), 0);
-        d.add(plain(colours(8, 8)).pdf_page(&options()).unwrap()).unwrap();
+        d.add(page()).unwrap();
         assert_eq!(pictures(&d.finish().unwrap()).len(), 1);
     }
+    // The second page has no room; then a page that has it, but not the end of the file.
+    let of = |limit| {
+        let mut d = Document::within(limit);
+        let added = [d.add(page()), d.add(page())].map(|r| r.is_ok());
+        (added, d.len(), d.finish().map(|pdf| pdf.len()))
+    };
+    let (_, both, Ok(whole)) = of(LIMIT) else { panic!("within 1 GB") };
+    assert_eq!(of(whole), ([true, true], both, Ok(whole)));
+    assert_eq!(of(whole - 1), ([true, true], both, Err(PAST_LIMIT.to_string())));
+    let ([true, false], one, Ok(_)) = of(both - page().len()) else { panic!("the second page has no room") };
+    assert!(one < both);
     let long = plain(colours(JPEG_SIDE + 1, 1));
     assert_eq!(long.encode(&options()), Err(TOO_LARGE.to_string()));
     assert_eq!(number(&picture(&long.encode(&lossless()).unwrap()).dict, "/Width"), i64::from(JPEG_SIDE) + 1);

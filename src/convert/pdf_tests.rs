@@ -144,6 +144,29 @@ fn too_long_for_a_jpeg_said_on_the_page() {
     assert_eq!(pictures(&save(&mut h).1), [(f64::from(pdf_side() + 1), 1.0)]);
 }
 
+/// A picture whose PDF would be past 1 GB: the page says it as Convert… does, with the name of the
+/// PDF, and Save writes nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn past_the_limit_said_on_the_page() {
+    if own_folder("convert::pdf_tests::past_the_limit_said_on_the_page") {
+        return;
+    }
+    let dir = folder("pdf-limit", &["a.png"]);
+    let mut h = Harness::new(&dir);
+    h.keep_painted = true;
+    open(&mut h, "a.png");
+    as_pdf(&mut h, "the picture");
+    // As a picture of more than 1 GB ends (`encode::pdf`, whose tests refuse one).
+    h.app.convert.as_mut().unwrap().result = Some(Err(crate::encode::pdf::PAST_LIMIT.to_string()));
+    h.frame(Vec::new());
+    let why = h.app.i18n.t_plain(crate::batch::pdf::TOO_LARGE, &[("detail", "a.pdf")]);
+    assert!(why.contains("1 GB") && h.painted.iter().any(|(t, _)| t.contains(&why)), "{:?}", h.painted);
+    press_save(&mut h);
+    h.frame(Vec::new());
+    assert!(!h.app.convert.as_ref().unwrap().saving && !dir.join("a.pdf").exists());
+}
+
 fn pdf_side() -> u32 {
     crate::encode::pdf::JPEG_SIDE
 }

@@ -377,7 +377,8 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
     let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).alone().turned(job.turn);
-    Ok((out, crate::save_back::with_samsung_tail_as(original.encode(&options).map_err(failed)?, bytes, &options), original.left_out(&options)))
+    let data = original.encode(&options).map_err(|e| pdf::refused(&out, name, e))?;
+    Ok((out, crate::save_back::with_samsung_tail_as(data, bytes, &options), original.left_out(&options)))
 }
 
 /// Why a picture turned in its own format was not written: what it holds would be lost, or, for a
