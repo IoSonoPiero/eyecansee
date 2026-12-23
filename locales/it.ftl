@@ -2200,6 +2200,12 @@ pages-off-kind = Solo per un TIFF con più pagine.
 pages-off-one = Questo file ha una pagina sola.
 pages-off-temp = Questa è una copia temporanea fatta da Windows: prima copia il file in una cartella del computer.
 pages-off-here = Qui un file non si può sostituire senza rischi. Usa Estrai pagine… e spunta le pagine da tenere.
+## Pagine di un PDF: la schermata con tutte (src/pdf_pages.rs)
+
+## Pagine di un PDF: Salva, Salva come, Estrai (src/pdf_pages/save.rs)
+
+## Pagine di un PDF: errori del motore (src/pdf_engine/write.rs)
+
 ## Pagine di un TIFF (src/tiff_file.rs, #439)
 tiff-error-not-tiff = Il file non è un TIFF.
 tiff-error-cut = Il file è incompleto o danneggiato: non si riescono a leggere tutte le pagine.

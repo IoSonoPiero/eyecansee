@@ -69,6 +69,23 @@ fn not_copied(e: std::io::Error) -> String {
     said(("pdf-error-read".into(), e.to_string()))
 }
 
+/// What the engine says of changing a PDF's pages (`OnDisk::writable`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Writable {
+    /// PDFium opens it: only the reader kept in reserve does not write.
+    pub(crate) pdfium: bool,
+    /// Its owner allows changing its pages.
+    pub(crate) change: bool,
+    /// How many digital signatures it has.
+    pub(crate) signatures: u32,
+    pub(crate) pages: u32,
+}
+
+/// What a file of this computer was like (`OnDisk::seen`): its length and time, `None` when they
+/// could not be read, never the same as another then.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Seen(Option<(u64, std::time::SystemTime)>);
+
 impl OnDisk {
     /// The file on this computer (`occt::local`), read where it is.
     pub(crate) fn local(path: PathBuf) -> Self {
@@ -120,6 +137,67 @@ impl OnDisk {
                 true
             }
         }
+    }
+
+    /// What can be done with its pages; `None` from an engine before 1.5, which does not know the
+    /// request.
+    pub(crate) fn writable(&self) -> Result<Option<Writable>, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::writable(&self.path).map_err(said);
+        }
+        // Until EyeCanSee asks the engine: as one before 1.5.
+        Ok(None)
+    }
+
+    /// The bytes of a new PDF with the pages `plan` says of this one, which has `pages`
+    /// (`pdf_pages::order`); `None` from an engine before 1.5.
+    pub(crate) fn rebuild(&self, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::rebuild(&self.path, pages, plan).map_err(said);
+        }
+        // As `writable`.
+        log!("pdf: not asked for a new file of {pages} pages, {plan:?}");
+        Ok(None)
+    }
+
+    /// A copy of a file of a phone or a server.
+    pub(crate) fn is_copy(&self) -> bool {
+        self.copy
+    }
+
+    /// What the file is like now.
+    pub(crate) fn seen(&self) -> Seen {
+        let meta = std::fs::metadata(&self.path);
+        Seen(meta.and_then(|m| Ok((m.len(), m.modified()?))).ok())
+    }
+
+    /// Whether the file is as it was when `seen`.
+    pub(crate) fn unchanged(&self, seen: &Seen) -> bool {
+        seen.0.is_some() && self.seen().0 == seen.0
+    }
+
+    /// Whether `bytes`, those of the phone's or the server's file just read, are those of the copy:
+    /// compared a piece at a time, not read whole in the memory once more.
+    pub(crate) fn is(&self, bytes: &[u8]) -> bool {
+        let same = || -> std::io::Result<bool> {
+            let mut file = std::fs::File::open(&self.path)?;
+            if file.metadata()?.len() != bytes.len() as u64 {
+                return Ok(false);
+            }
+            let mut piece = vec![0; 64 * 1024];
+            for part in bytes.chunks(piece.len()) {
+                std::io::Read::read_exact(&mut file, &mut piece[..part.len()])?;
+                if piece[..part.len()] != *part {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        same().unwrap_or(false)
     }
 
     /// Page `page` (from 0), its long side `side` at most.
@@ -382,7 +460,82 @@ pub(crate) mod fake {
         bytes
     }
 
-    /// The file has the mark `word` (`with_layers`, `no_print`, `no_copy`).
+    /// `bytes` of `file` with one more mark for `writable`: `+signed` (a digital signature),
+    /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
+    /// engine before 1.5).
+    pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
+        bytes.extend_from_slice(format!(" {mark}").as_bytes());
+        bytes
+    }
+
+    pub(crate) fn writable(path: &Path) -> Result<Option<super::Writable>, (String, String)> {
+        let f = read(path)?;
+        if before_1_5(path, &f) {
+            return Ok(None);
+        }
+        Ok(Some(super::Writable { pdfium: !marked(path, "+hayro"), change: !marked(path, "+nochange"), signatures: marked(path, "+signed").into(), pages: f.pages }))
+    }
+
+    fn before_1_5(path: &Path, f: &Fake) -> bool {
+        f.sizes.is_none() || marked(path, "+old") || marked(path, "+old-engine")
+    }
+
+    /// The new file, a fake one too: the pages of `plan` with their sizes, those turned on their side
+    /// with the other shape, the marks it had and `+plan:` with the plan (`plan_in`). Their colours
+    /// are by their place (`colour`), not those they had.
+    pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, (String, String)> {
+        let f = read(path)?;
+        let Some(sizes) = f.sizes.as_ref().filter(|_| !before_1_5(path, &f)) else { return Ok(None) };
+        if marked(path, "+hayro") {
+            return Err(("pdf-error-write".to_string(), "no pdfium".to_string()));
+        }
+        let sheets = sheets(plan).ok_or_else(|| ("pdf-engine-failed".to_string(), format!("request: bad plan {plan}")))?;
+        if pages != f.pages || sheets.iter().any(|s| s.0 >= pages) {
+            return Err(("pdf-error-page".to_string(), format!("{} pages", f.pages)));
+        }
+        let broken = sheets.iter().position(|s| Some(s.0) == f.broken).map(|n| n as u32);
+        let size = |&(from, turn): &(u32, u8)| {
+            let [w, h] = sizes[from as usize];
+            if turn % 2 == 1 { format!("{h}x{w}") } else { format!("{w}x{h}") }
+        };
+        let made = file_sized(sheets.len() as u32, broken, &sheets.iter().map(size).collect::<Vec<_>>().join(","));
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let marks = text.split(' ').filter(|w| w.starts_with('+') && !w.starts_with(PLAN));
+        let made = marks.fold(made, with_mark);
+        Ok(Some(with_mark(made, &format!("{PLAN}{}", plan.replace(' ', ",")))))
+    }
+
+    /// The mark of a file made by `rebuild`: its plan, commas for the spaces, as marks have none.
+    const PLAN: &str = "+plan:";
+
+    /// The plan the fake PDF `bytes` was made with (`rebuild`), as it was asked.
+    pub(crate) fn plan_in(bytes: &[u8]) -> Option<String> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        text.split(' ').find_map(|w| w.strip_prefix(PLAN)).map(|p| p.replace(',', " "))
+    }
+
+    /// The pages of a plan and their quarters; `None` for one the engine refuses: not written as it
+    /// should be, empty, a page twice.
+    fn sheets(plan: &str) -> Option<Vec<(u32, u8)>> {
+        let mut sheets: Vec<(u32, u8)> = Vec::new();
+        for item in plan.split(' ') {
+            let (pages, turn) = match item.split_once('r') {
+                Some((pages, turn)) => (pages, turn.parse().ok().filter(|t| (1..=3).contains(t))?),
+                None => (item, 0),
+            };
+            let (a, b): (u32, u32) = match pages.split_once('-') {
+                Some((a, b)) => (a.parse().ok()?, b.parse().ok()?),
+                None => (pages.parse().ok()?, pages.parse().ok()?),
+            };
+            if a > b || (a == b && pages.contains('-')) || sheets.iter().any(|s| (a..=b).contains(&s.0)) {
+                return None;
+            }
+            sheets.extend((a..=b).map(|n| (n, turn)));
+        }
+        Some(sheets)
+    }
+
+    /// The file has the mark `word` (`with_layers`, `no_print`, `no_copy`, `with_mark`).
     pub(crate) fn marked(path: &Path, word: &str) -> bool {
         std::fs::read_to_string(path).is_ok_and(|t| t.split(' ').any(|w| w == word))
     }
@@ -657,6 +810,66 @@ mod tests {
         drop(OnDisk::local(own.clone()).opened().unwrap());
         assert!(own.exists(), "the user's file deleted");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What the stand-in says of a PDF's pages and the new file it makes, itself a stand-in PDF.
+    #[test]
+    fn the_pages_changed_by_the_stand_in() {
+        let _engine = pretend_engine();
+        let on = |bytes: &[u8]| OnDisk::copy(bytes).unwrap();
+        let plain = fake::file_sized(4, Some(2), "100x200,300x400");
+        let can = |mark: &str| on(&fake::with_mark(plain.clone(), mark)).writable().unwrap();
+        let all = Writable { pdfium: true, change: true, signatures: 0, pages: 4 };
+        assert_eq!(on(&plain).writable(), Ok(Some(all)));
+        assert_eq!(can("+signed"), Some(Writable { signatures: 1, ..all }));
+        assert_eq!(can("+nochange"), Some(Writable { change: false, ..all }));
+        assert_eq!(can("+hayro"), Some(Writable { pdfium: false, ..all }));
+        assert_eq!(can("+old"), None);
+
+        // Page 1 out, 3 and 4 first, the first page turned.
+        let made = on(&fake::with_mark(plain.clone(), "+nocopy")).rebuild(4, "2-3 0r1").unwrap().unwrap();
+        assert_eq!(fake::plan_in(&made).as_deref(), Some("2-3 0r1"));
+        let new = on(&made);
+        assert_eq!((new.pages(), new.sizes()), (Ok(3), Ok(Some(vec![[300.0, 400.0], [300.0, 400.0], [200.0, 100.0]]))));
+        assert!(new.page(0, 50).is_err() && new.page(1, 50).is_ok() && fake::marked(&new.path, "+nocopy"));
+        let again = new.rebuild(3, "1").unwrap().unwrap();
+        assert_eq!(fake::plan_in(&again).as_deref(), Some("1"), "the plan of the one before");
+
+        for (pages, plan, id) in [(4, "", "pdf-engine-failed"), (4, "0 0", "pdf-engine-failed"), (4, "0-2 1", "pdf-engine-failed"), (4, "0r4", "pdf-engine-failed"), (4, "2-1", "pdf-engine-failed"), (4, "3-4", "pdf-error-page"), (5, "0", "pdf-error-page")] {
+            assert!(on(&plain).rebuild(pages, plan).unwrap_err().starts_with(id), "{pages} {plan:?}");
+        }
+        assert!(on(&fake::with_mark(plain.clone(), "+hayro")).rebuild(4, "0").unwrap_err().starts_with("pdf-error-write"));
+        assert_eq!(on(&fake::with_mark(plain, "+old")).rebuild(4, "0"), Ok(None));
+    }
+
+    /// A file of this computer changed since: its length, its time, gone. A copy of a phone's or a
+    /// server's: only the same bytes are its file.
+    #[test]
+    fn a_file_changed_since_is_known() {
+        let dir = folder("seen");
+        let path = dir.join("a.pdf");
+        std::fs::write(&path, fake::file(2, None)).unwrap();
+        let file = OnDisk::local(path.clone());
+        let seen = file.seen();
+        assert!(file.unchanged(&seen) && !file.is_copy());
+        let time = |secs| std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        time(1_000);
+        assert!(!file.unchanged(&seen), "another time");
+        let seen = file.seen();
+        std::fs::write(&path, fake::file(20, None)).unwrap();
+        time(1_000);
+        assert!(!file.unchanged(&seen), "another length");
+        std::fs::remove_file(&path).unwrap();
+        let gone = file.seen();
+        assert!(!file.unchanged(&seen) && !file.unchanged(&gone), "gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Longer than a piece, the last byte in the second one.
+        let bytes: Vec<u8> = (0..70_000u32).map(|n| n as u8).collect();
+        let copy = OnDisk::copy(&bytes).unwrap();
+        let mut other = bytes.clone();
+        *other.last_mut().unwrap() ^= 1;
+        assert!(copy.is_copy() && copy.is(&bytes) && !copy.is(&other) && !copy.is(&bytes[..69_999]) && !copy.is(&[]));
     }
 
     /// Without the engine the viewer is told so, not asked of it (`pdf_engine::MISSING`); a page

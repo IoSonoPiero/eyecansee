@@ -246,6 +246,8 @@ mod pdf_options;
 #[cfg(feature = "pdf")]
 mod pdf_page;
 #[cfg(feature = "pdf")]
+mod pdf_pages;
+#[cfg(feature = "pdf")]
 mod pdf_password;
 #[cfg(feature = "pdf")]
 mod pdf_password_view;
@@ -704,6 +706,9 @@ struct App {
     model_export: Option<model_export_page::Form>,
     /// Extract pages… and Remove pages… of a TIFF (#439).
     page_choice: pages_page::State,
+    /// Edit pages… of a PDF.
+    #[cfg(feature = "pdf")]
+    pdf_pages: pdf_pages::State,
     /// The format of the last export of a 3D model, proposed again.
     model_export_kind: model_export::Kind,
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)
