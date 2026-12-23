@@ -1004,6 +1004,14 @@ mod tests {
         for d in mtp_rs::mtp::MtpDevice::list_devices().unwrap() {
             println!("USB MTP: {:?} {:?} serial {:?}", d.manufacturer, d.product, d.serial_number);
         }
-        println!("{:#?}", scan());
+        let start = std::time::Instant::now();
+        let devices = scan();
+        println!("{devices:#?}\nin {:?}", start.elapsed());
+        #[cfg(target_os = "linux")]
+        {
+            let (start, mounts) = (std::time::Instant::now(), std::fs::read_to_string("/proc/self/mounts").unwrap());
+            let disks = internal::mounted(&mounts, &labels());
+            println!("internal disks: {} in {:?}", disks.len(), start.elapsed());
+        }
     }
 }

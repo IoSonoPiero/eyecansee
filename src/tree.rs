@@ -994,7 +994,7 @@ mod tests {
         h.until(|app| !app.reveal, "the folder open shown in the tree");
         settle(&mut h);
         let below = |h: &Harness| h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&path)).collect::<Vec<_>>();
-        assert_eq!(below(&h), [path.clone()], "its row, closed");
+        assert_eq!(below(&h), [path.as_str()], "its row, closed");
         // Its row comes after the whole tree of "/", open here down to the test's folder: as many
         // rows above it as this computer has folders on the way, and the tree scrolled across to
         // the folder open, its first rows cut on the left (the middle of the disk's name was out of

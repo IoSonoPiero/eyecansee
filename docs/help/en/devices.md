@@ -5,7 +5,7 @@ External disks, USB sticks and memory cards appear in the panel on the left as s
 ## Where they appear
 
 - When you connect a disk, a USB stick, a memory card or a phone, the **Devices** block appears at the top left, with folders you can expand, as in the tree. Disks have the ![Disk](icon://color-disk) icon, phones ![Phone](icon://color-phone).
-- Under **This computer** is the computer's folder tree, with its internal disks (![Internal disk](icon://color-internal-disk)): on Windows its drives, on Linux the disks mounted besides the system's own.
+- Under **This computer** are the computer's folders and its internal disks: on Windows the drives, on Linux the system disk and the other mounted disks.
 - Click a device to open it on the right. When you disconnect it, it disappears; if you were looking at it, EyeCanSee goes back to your home folder.
 
 ![Disks and USB sticks](../img/devices.webp)
