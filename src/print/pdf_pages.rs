@@ -7,11 +7,13 @@
 
 use std::sync::Arc;
 
+use image::RgbaImage;
+
 use super::Picture;
 use super::sheets::Counted;
 use crate::encode::density::{Density, Unit};
 use crate::pdf::{Doc, OnDisk};
-use crate::print_layout::{Layout, POINTS_PER_INCH};
+use crate::print_layout::{Item, Layout, POINTS_PER_INCH};
 use crate::settings::PrintScaling;
 
 /// The longest side of a page drawn for a print, in pixels: an A3 sheet's long side at 300 dpi
@@ -83,23 +85,52 @@ pub(crate) fn sheets(doc: &Result<Arc<Doc>, String>, respect: bool) -> Counted {
 /// (PDF38; `None`: as the file has them); `None` when the engine cannot draw it.
 pub(crate) fn page(doc: &Doc, page: u32, hidden: Option<&[u32]>, layout: Layout) -> Option<Picture> {
     let size = doc.sizes.get(page as usize).copied().unwrap_or([0.0, 0.0]);
-    let pixels = match doc.file.page_hiding(page, side(size, layout.scaling), hidden) {
-        Ok(p) => p,
-        Err(e) => {
-            log!("print: PDF page {page} not drawn: {e}");
-            return None;
-        }
-    };
-    // A size not known: the shape of the page drawn, as long as an A4 page.
-    let size = if size[0] > 0.0 && size[1] > 0.0 {
-        size
-    } else {
-        let (w, h) = (pixels.width() as f32, pixels.height() as f32);
-        let long = w.max(h).max(1.0);
-        [w / long * A4_LONG, h / long * A4_LONG]
-    };
-    let density = density(pixels.width().max(pixels.height()), size);
+    let pixels = drawn(doc, page, side(size, layout.scaling), hidden)?;
+    let density = density(pixels.width().max(pixels.height()), sized(size, &pixels));
     Some(Picture { pixels, density, layout })
+}
+
+/// Page `page` (from 0) of `doc` for the print window's preview, drawn as small as `side` says for
+/// its size in the print, and what it is printed with there: worked out, as drawing it that large
+/// only to know it would take up to 98 MB. At its true size (`PrintScaling::None`) whatever is
+/// chosen: `Fit` and `Fill` draw it larger, in the same place on the sheet, which only its shape
+/// decides, while a small page drawn at `MOST` says nothing of its true size (`natural_dpi` stops
+/// at 300 dpi). `None` when the engine cannot draw it.
+pub(crate) fn shown(doc: &Doc, page: u32, hidden: Option<&[u32]>, side: impl Fn(u32, u32) -> u32) -> Option<(RgbaImage, Item)> {
+    let size = doc.sizes.get(page as usize).copied().unwrap_or([0.0, 0.0]);
+    let [w, h] = printed(size, size);
+    let pixels = drawn(doc, page, side(w, h), hidden)?;
+    let size = sized(size, &pixels);
+    // Of a size guessed only the length counts: the page is printed with the shape it is drawn with.
+    let guessed = doc.guessed.get(page as usize).copied().unwrap_or(true);
+    let [width, height] = printed(size, if guessed { [pixels.width() as f32, pixels.height() as f32] } else { size });
+    Some((pixels, Item { width, height, density: density(width.max(height), size) }))
+}
+
+/// The pixels a page of `size` is printed with at its true size, with the shape of `shape`: as the
+/// engine rounds them (its `pages::fit`).
+fn printed(size: [f32; 2], shape: [f32; 2]) -> [u32; 2] {
+    let (side, long) = (side(size, PrintScaling::None), shape[0].max(shape[1]));
+    if !long.is_finite() || long <= 0.0 {
+        return [side, side];
+    }
+    let scale = side as f32 / long;
+    shape.map(|v| ((v * scale).round() as u32).clamp(1, side))
+}
+
+/// Page `page` drawn by the engine, `side` pixels long; `None` when it cannot.
+fn drawn(doc: &Doc, page: u32, side: u32, hidden: Option<&[u32]>) -> Option<RgbaImage> {
+    doc.file.page_hiding(page, side, hidden).map_err(|e| log!("print: PDF page {page} not drawn: {e}")).ok()
+}
+
+/// `size`, or for one not known the shape of the page as drawn, as long as an A4 page.
+fn sized(size: [f32; 2], drawn: &RgbaImage) -> [f32; 2] {
+    if size[0] > 0.0 && size[1] > 0.0 {
+        return size;
+    }
+    let (w, h) = (drawn.width() as f32, drawn.height() as f32);
+    let long = w.max(h).max(1.0);
+    [w / long * A4_LONG, h / long * A4_LONG]
 }
 
 #[cfg(test)]
@@ -230,5 +261,81 @@ mod tests {
             assert_eq!(p.density, density(80, [631.5, 842.0]));
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// What the preview says a page is printed with (PS4) without drawing it so large: an A4 page is
+    /// asked of the engine at the preview's side only, and keeps the size of the print.
+    #[test]
+    fn a_page_shown_small_with_the_size_it_is_printed_with() {
+        assert_eq!(printed([595.0, 842.0], [595.0, 842.0]), [2480, 3509]);
+        assert_eq!(printed([842.0, 595.0], [842.0, 595.0]), [3509, 2480]);
+        assert_eq!(printed([2384.0, 3370.0], [2384.0, 3370.0]), [3510, 4961], "A0");
+        assert_eq!(printed([600.0, 0.5], [600.0, 0.5]), [2500, 2], "a very thin page");
+        assert_eq!(printed([595.0, 842.0], [80.0, 40.0]), [3509, 1755], "guessed upright, drawn on its side");
+        let _engine = pretend_engine();
+        let dir = std::env::temp_dir().join(format!("eyecansee-print-pdf-shown-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = |name: &str, sizes: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, fake::file_sized(2, Some(1), sizes)).unwrap();
+            counted(OnDisk::local(path)).unwrap()
+        };
+        let asked = std::cell::Cell::new((0, 0));
+        let side = |w, h| {
+            asked.set((w, h));
+            40
+        };
+        let a4_doc = doc("a4.pdf", "595x842");
+        let (pixels, item) = shown(&a4_doc, 0, Some(&[0]), side).unwrap();
+        assert_eq!((asked.get(), pixels.dimensions()), ((2480, 3509), (28, 40)), "drawn small");
+        assert_eq!(pixels.get_pixel(0, 0).0[1], fake::colour(0)[1] - 10, "the layers hidden in the viewer");
+        assert_eq!((item.width, item.height, item.density), (2480, 3509, density(3509, [595.0, 842.0])));
+        assert!(shown(&a4_doc, 1, None, side).is_none(), "broken page");
+        assert!(shown(&a4_doc, 9, None, side).is_none(), "past the last");
+        // No size from an old engine: the shape as drawn (300 × 400), as long as an A4 page; the
+        // same when the viewer guessed the size of the page before for it.
+        let old = doc("old.pdf", "old");
+        let wrong = Doc { file: old.file.clone(), pages: 2, sizes: vec![[842.0, 595.0]; 2], guessed: vec![true; 2], print: true };
+        for doc in [&*old, &wrong] {
+            let (_, item) = shown(doc, 0, None, side).unwrap();
+            assert_eq!((item.width, item.height, item.density), (2632, 3509, density(3509, [631.5, 842.0])));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same with the real engine, which draws at the size asked for: the pixels and the density of
+    /// the print are those the preview works out.
+    #[test]
+    #[ignore = "needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE=<its program>"]
+    fn shown_as_printed_live() {
+        if std::env::var_os("EYECANSEE_PDF_ENGINE").is_none() {
+            crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
+            return;
+        }
+        let boxes = [("595.28 841.89", 0), ("595.28 841.89", 90), ("612 792", 0), ("72 25", 0), ("6 12", 0), ("2384 3370", 0), ("5000 700", 0), ("600.4 1.3", 0)];
+        let kids: Vec<String> = (0..boxes.len()).map(|i| format!("{} 0 R", i + 3)).collect();
+        let mut pdf = format!("%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Count {}/Kids[{}]>>\nendobj\n", boxes.len(), kids.join(" "));
+        for (i, (size, turn)) in boxes.iter().enumerate() {
+            pdf += &format!("{} 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 {size}]/Rotate {turn}>>\nendobj\n", i + 3);
+        }
+        pdf += "trailer\n<</Root 1 0 R>>\n%%EOF\n";
+        let path = std::env::temp_dir().join(format!("eyecansee-print-pdf-live-{}.pdf", std::process::id()));
+        std::fs::write(&path, pdf).unwrap();
+        let doc = counted(OnDisk::local(path.clone())).unwrap();
+        assert_eq!((doc.pages as usize, &doc.guessed), (boxes.len(), &vec![false; boxes.len()]));
+        for i in 0..doc.pages {
+            let (small, item) = shown(&doc, i, None, |_, _| 1000).unwrap();
+            assert_eq!(small.width().max(small.height()), 1000);
+            for scaling in [PrintScaling::None, PrintScaling::Shrink] {
+                let p = page(&doc, i, None, Layout::plain(scaling)).unwrap();
+                assert_eq!((item.width, item.height, item.density), (p.pixels.width(), p.pixels.height(), p.density), "{:?}, {scaling:?}", boxes[i as usize]);
+            }
+            // Drawn larger, in the same place but for the rounding to whole pixels of a small page.
+            let p = page(&doc, i, None, Layout::plain(PrintScaling::Fit)).unwrap();
+            let printed = super::super::page_for(&p, &a4()).unwrap().1.image;
+            let got = crate::print_layout::page_at(&item, &a4(), &p.layout).unwrap().1.image;
+            println!("{:?}: {got:?}, printed {printed:?}", boxes[i as usize]);
+            assert!((got.width - printed.width).abs() < mm(1.0) && (got.height - printed.height).abs() < mm(1.0), "{:?}: {got:?}, printed {printed:?}", boxes[i as usize]);
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 }
