@@ -249,6 +249,11 @@ fn a_file_changed_under_the_question_is_not_written() {
 #[test]
 fn a_save_that_fails_leaves_the_file_and_the_turn() {
     use std::os::unix::fs::PermissionsExt;
+    // Not as root, who writes anyway (the CI's container).
+    // SAFETY: geteuid has no failure and no side effects.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     if own_folder("frames_view::saved::tests::a_save_that_fails_leaves_the_file_and_the_turn") {
         return;
     }
