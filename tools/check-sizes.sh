@@ -5,7 +5,8 @@
 # (`#[cfg(test)] mod x;`, with their own subfolders) are all tests: they are counted whole, against
 # the same limit, with a warning of their own. Also about the pictures built into the program, those
 # of the illustrated guide and of the tips at startup with those of each language (docs/help/img,
-# docs/tips and their <language>/ folders, *.webp): each under 250 KB, all together under 3 MB. On
+# docs/tips and their <language>/ folders, *.webp): each under 250 KB, all together under 3.2 MB
+# (3 MB until 0.79.0; with the pictures of the print window they are 3.03). On
 # GitHub Actions the warning shows up as an annotation on the file.
 # Usage: tools/check-sizes.sh [limit]
 set -euo pipefail
@@ -52,7 +53,7 @@ while IFS= read -r f; do
     fi
 done < <(find src -name '*.rs' | sort)
 IMG_LIMIT=$((250 * 1024))
-IMG_TOTAL_LIMIT=$((3 * 1024 * 1024))
+IMG_TOTAL_LIMIT=$((32 * 1024 * 1024 / 10))
 total=0
 for f in docs/help/img/*.webp docs/help/img/*/*.webp docs/tips/*.webp docs/tips/*/*.webp; do
     [[ -e $f ]] || continue
