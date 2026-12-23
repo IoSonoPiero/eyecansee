@@ -297,7 +297,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             },
             "RNFR" | "RNTO" => if renamed(seen, command, path, &mut renaming, &mut say)? { return Ok(()) },
             "DELE" => say(dele(seen, path))?,
-            "RMD" => say(if seen.delete(path, true) { "250 deleted" } else { "550 not deleted" })?,
+            "RMD" => say(if seen.delete(path, true) { "250 deleted" } else { "550 Directory not empty" })?,
             _ => say("500 unknown command")?,
         }
     }

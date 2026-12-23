@@ -89,6 +89,8 @@
 //!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead,
 //!   and every folder once a test sets `Seen::tells` (B2C, 19/12: where the listings tell no link
 //!   from a folder, nothing is deleted, and a test of something else needs a server that tells);
+//! - for the links that lead nowhere, in a trash and out of it (FTPRB, 23/12): `/rb/` and
+//!   `/rb-off/` (`fake/broken.rs`);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -106,6 +108,7 @@
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
+mod broken;
 mod followed;
 mod glob;
 mod odd;
@@ -392,6 +395,31 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("pf", "locked", Kind::Dir),
     ("pf/locked", "a.jpg", Kind::File(PHOTO)),
     ("pf/locked", "link", Kind::Link("pf/keep")),
+    ("", "rb", Kind::Dir),
+    ("rb", "keep", Kind::Dir),
+    ("rb/keep", "k.jpg", Kind::File(PHOTO)),
+    ("rb", "out", Kind::Dir),
+    ("rb/out", "gone", Kind::Link("nowhere")),
+    ("rb/out", "o.jpg", Kind::File(PHOTO)),
+    ("rb", ".EyeCanSee-trash", Kind::Dir),
+    ("rb/.EyeCanSee-trash", "tr", Kind::Dir),
+    ("rb/.EyeCanSee-trash/tr", "t.jpg", Kind::File(PHOTO)),
+    ("rb/.EyeCanSee-trash/tr", "gone", Kind::Link("nowhere")),
+    ("rb/.EyeCanSee-trash/tr", "live", Kind::Link("rb/keep")),
+    ("rb/.EyeCanSee-trash", "dead.jpg", Kind::FileLink("nowhere", "x.jpg")),
+    ("rb/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
+    ("", "rb-off", Kind::Dir),
+    ("rb-off", "keep", Kind::Dir),
+    ("rb-off/keep", "k.jpg", Kind::File(PHOTO)),
+    ("rb-off", "out", Kind::Dir),
+    ("rb-off/out", "gone", Kind::Link("nowhere")),
+    ("rb-off/out", "o.jpg", Kind::File(PHOTO)),
+    ("rb-off", ".EyeCanSee-trash", Kind::Dir),
+    ("rb-off/.EyeCanSee-trash", "tr", Kind::Dir),
+    ("rb-off/.EyeCanSee-trash/tr", "t.jpg", Kind::File(PHOTO)),
+    ("rb-off/.EyeCanSee-trash/tr", "gone", Kind::Link("nowhere")),
+    ("rb-off/.EyeCanSee-trash/tr", "live", Kind::Link("rb-off/keep")),
+    ("rb-off/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
     ("", "vs-trash", Kind::Dir),
@@ -603,7 +631,7 @@ impl Seen {
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
         let dotless = DOTLESS.contains(&dir.as_str());
-        let lines = self.children(&dir).into_iter().filter(|(name, _)| !(dotless && name.starts_with('.'))).map(|(name, kind)| line(&dir, &name, kind));
+        let lines = self.children(&dir).into_iter().filter(|(name, kind)| !(dotless && name.starts_with('.') || broken::off(&dir) && self.dangling(kind))).map(|(name, kind)| line(&dir, &name, kind));
         Some(lines.collect())
     }
 
@@ -729,7 +757,7 @@ impl Seen {
             return true;
         }
         let Some((dir, name)) = self.split(path) else { return false };
-        let empty = || self.listing(path).is_some_and(|l| l.is_empty());
+        let empty = || self.folder(path).is_some_and(|real| self.children(&real).is_empty());
         let Some((kind, original)) = self.found(&dir, name) else { return false };
         let deletable = match kind {
             Kind::Dir => folder && empty(),
@@ -821,7 +849,7 @@ fn line(dir: &str, name: &str, kind: &Kind) -> String {
     if let Some(line) = followed::line(dir, name, kind) {
         return line;
     }
-    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || proftpd::faithful(dir));
+    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || (proftpd::faithful(dir) && !broken::on(dir)));
     match kind {
         Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
         Kind::Link(_) if off => format!("drwxr-xr-x    1 me       users          16 Oct 30 09:10 {name}\r\n"),

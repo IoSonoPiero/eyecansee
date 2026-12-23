@@ -75,7 +75,7 @@ fn proftpd_patterns_live() {
     });
 }
 
-fn live_server() -> std::sync::Arc<crate::ftp::Server> {
+pub(super) fn live_server() -> std::sync::Arc<crate::ftp::Server> {
     let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
     crate::ftp::Server::shared(crate::ftp::Target {
         host: var("EYECANSEE_FTP_HOST"),

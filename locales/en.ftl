@@ -165,6 +165,9 @@ sftp-rsa-key = **{ $host }** opened with an RSA key.
 error-trash-failed = The original could not be moved to the trash: it is unchanged.
 # Emptying the trash stopped by an error (why, on the line under it) or by a phone unplugged.
 trash-emptying-stopped = Emptying the trash has stopped: the files that were not deleted are still in the trash.
+# Empty the trash on FTP: a folder the server does not let go, or only the trash itself.
+error-trash-folder-stays = **{ $detail }** stayed in the trash: it holds something the server does not show, perhaps a broken link.
+error-trash-stays = The trash still holds something the server does not show, perhaps a broken link.
 error-replaced-trash = **"{ $name }"** was already there and could not be moved to the trash: it was not replaced and is unchanged.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.

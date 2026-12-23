@@ -12,7 +12,7 @@ impl Seen {
             return Err("501 options not understood");
         }
         let dots = [".", ".."].map(|name| line(&dir, name, &Kind::Dir));
-        let items = self.children(&dir).into_iter().map(|(name, kind)| line(&dir, &name, kind));
+        let items = self.children(&dir).into_iter().filter(|(_, kind)| !(super::broken::off(&dir) && self.dangling(kind))).map(|(name, kind)| line(&dir, &name, kind));
         Ok(dots.into_iter().chain(items).collect())
     }
 }
