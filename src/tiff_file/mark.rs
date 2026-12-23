@@ -48,16 +48,16 @@ impl Mark {
 }
 
 /// Whether the TIFFs `a` and `b` have as many pages, and the page `at` of both the same picture,
-/// whichever way up each has it. For a file turned (`b`): is it the page seen? `None` when the
-/// picture of one of them does not tell (`Reader::picture`). Only that page is read, not those
-/// that share its data.
+/// the same way up: in a file read again (`b`), is it the page seen? `None` when the picture of
+/// one of them does not tell (`Reader::picture`). Only that page is read, not those that share
+/// its data.
 pub(crate) fn same_page(a: &[u8], b: &[u8], at: usize) -> Option<bool> {
     let ((mut a, in_a), (mut b, in_b)) = (Reader::of(a)?, Reader::of(b)?);
     if in_a.len() != in_b.len() {
         return Some(false);
     }
     let (Some(in_a), Some(in_b)) = (in_a.get(at), in_b.get(at)) else { return Some(false) };
-    Some(a.picture(in_a.at, false)? == b.picture(in_b.at, false)?)
+    Some(a.picture(in_a.at)? == b.picture(in_b.at)?)
 }
 
 pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
@@ -105,25 +105,22 @@ impl<'a> Reader<'a> {
     /// of another.
     fn pictures(&mut self, list: &[Page]) -> Option<Vec<Option<[u8; 32]>>> {
         let one = |page: &Page| {
-            let picture = self.picture(page.at, true);
+            let picture = self.picture(page.at);
             (self.left > 0).then_some(picture)
         };
         list.iter().map(one).collect()
     }
 
-    /// The picture of the page whose directory is at `at`, `upright` with its orientation; `None`
-    /// when its data are not all there, or not said by their lengths, or the work is too much.
-    fn picture(&mut self, at: u64, upright: bool) -> Option<[u8; 32]> {
+    /// The picture of the page whose directory is at `at`, with its orientation; `None` when its data are not all there, or not said by their lengths, or the work is too much.
+    fn picture(&mut self, at: u64) -> Option<[u8; 32]> {
         let (bytes, kind, entries) = (self.bytes, self.kind, self.entries(at)?);
         let value = |tag: u16| entries.iter().find(|e| e.0 == tag).map(|(_, ty, v)| (*ty, *v));
         let mut sha = Context::new(&SHA256);
         // The order of the bytes is that of the values and of the pixels.
         sha.update(&[u8::from(kind.little)]);
-        if upright {
-            // Without the tag, as it is.
-            let own = value(ORIENTATION).and_then(|(ty, v)| numbers(kind, ty, v)?.next());
-            sha.update(&own.unwrap_or(1).to_le_bytes());
-        }
+        // Without the tag, as it is.
+        let own = value(ORIENTATION).and_then(|(ty, v)| numbers(kind, ty, v)?.next());
+        sha.update(&own.unwrap_or(1).to_le_bytes());
         for (tag, ty, v) in HOW.iter().filter_map(|tag| value(*tag).map(|(ty, v)| (*tag, ty, v))) {
             self.spend(v.len())?;
             sha.update(&[tag.to_le_bytes(), ty.to_le_bytes()].concat());
@@ -215,10 +212,11 @@ pub(crate) mod tests {
                 assert_eq!(mark.find(&rewrite::one(&before, at).unwrap()), Some(0));
                 let turn = |only| rewrite::turn(&before, Turn::default().then(Op::Cw), Some(only)).unwrap();
                 assert_eq!(mark.find(&turn(at)), None, "page {at} turned");
-                assert_eq!(same_page(&before, &turn(at), at), Some(true));
+                assert_eq!(same_page(&before, &turn(at), at), Some(false));
                 if count > 1 {
                     let other = (at + 1) % count;
                     assert_eq!(mark.find(&turn(other)), Some(at), "page {other} turned");
+                    assert_eq!(same_page(&before, &turn(other), at), Some(true));
                     assert_eq!(same_page(&before, &rewrite::keep(&before, &back[1..]).unwrap(), at), Some(false));
                     let rest: Vec<usize> = (0..count).filter(|n| *n != at).collect();
                     assert_eq!(mark.find(&rewrite::keep(&before, &rest).unwrap()), None, "page {at} gone");
@@ -314,7 +312,7 @@ pub(crate) mod tests {
             for at in [0, 150, 299] {
                 assert_eq!(Mark::of(&bytes, at).unwrap().find(&bytes), Some(at), "{kind:?}");
                 let turned = rewrite::turn(&bytes, Turn::default().then(Op::Cw), Some(at)).unwrap();
-                assert_eq!(same_page(&bytes, &turned, at), Some(true), "{kind:?}, page {at}");
+                assert_eq!((same_page(&bytes, &bytes, at), same_page(&bytes, &turned, at)), (Some(true), Some(false)), "{kind:?}, page {at}");
                 // Another file, and pages alike in it: none is taken for the one opened.
                 let fewer = rewrite::keep(&bytes, &(1..300).collect::<Vec<_>>()).unwrap();
                 assert!(Mark::of(&bytes, at).unwrap().find(&fewer).is_none_or(|n| n + 1 == at && at == 299), "{kind:?}, page {at}");

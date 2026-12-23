@@ -243,6 +243,28 @@ fn a_file_changed_under_the_question_is_not_written() {
     assert_turned(&before, &std::fs::read(&file).unwrap(), cw(), Some(2));
 }
 
+/// Another program turned the page on screen since it was read, and the viewer does not know yet
+/// (TIFROT): Save adds no second turn to it. Nothing is written, it is said, and the turn stays.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_page_turned_by_another_program_is_not_turned_twice() {
+    if own_folder("frames_view::saved::tests::a_page_turned_by_another_program_is_not_turned_twice") {
+        return;
+    }
+    let before = document(true);
+    let (file, mut h) = on_page("turn-page-twice", "scan.tif", &before, 2);
+    h.app.watcher = None;
+    let other = crate::tiff_file::rewrite::turn(&before, cw(), Some(2)).unwrap();
+    std::fs::write(&file, &other).unwrap();
+    h.app.turn = cw();
+    h.app.ask_save();
+    h.until(|a| a.save_ready.is_some() || a.error.is_some(), "Save ready, or why not");
+    let says = h.app.i18n.save_failed(&("save-file-changed", "scan.tif".into()));
+    assert_eq!(h.app.error.take(), Some(says));
+    assert!(h.app.save_ready.is_none() && shown(&h) == 2 && h.app.turn == cw());
+    assert!(std::fs::read(&file).unwrap() == other, "the file of the other program written over");
+}
+
 /// The folder closed to writing between the question and Yes: the error is said, the file and the
 /// turn on screen stay.
 #[cfg(unix)]

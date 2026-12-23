@@ -337,5 +337,9 @@ fn a_turn_is_never_of_another_page() {
     // Another page changed, this one where it was.
     let made = crate::tiff_file::rewrite::turn(&before, turn, Some(0)).unwrap();
     std::fs::write(&file, made).unwrap();
-    assert_eq!(prepared(1, seen), Ok(()));
+    assert_eq!(prepared(1, seen.clone()), Ok(()));
+    // This very page turned there: turned again here, it would be so twice (TIFROT).
+    let made = crate::tiff_file::rewrite::turn(&before, turn, Some(1)).unwrap();
+    std::fs::write(&file, made).unwrap();
+    assert_eq!(prepared(1, seen), Err("save-file-changed"), "the page turned twice");
 }
