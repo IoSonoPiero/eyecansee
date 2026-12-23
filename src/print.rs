@@ -13,12 +13,18 @@ mod app;
 mod cups;
 #[cfg(target_os = "linux")]
 mod linux;
+#[allow(dead_code)] // Used by the preview and the print window (PS4, parts A, B and C).
+mod options;
 #[cfg(target_os = "linux")]
 mod pdf;
 #[cfg(feature = "pdf")]
 mod pdf_pages;
+#[allow(dead_code)] // Not opened yet (PS4, part C).
+mod preview;
 mod sheets;
 mod tiff_pages;
+#[allow(dead_code)] // Not opened yet (PS4, part C).
+mod window;
 
 pub(crate) use app::{Job, State, Stop};
 #[cfg(all(test, feature = "pdf"))]
@@ -31,9 +37,8 @@ pub(crate) use crate::print_win::print_pages;
 use image::{Rgb, RgbImage, RgbaImage};
 
 use crate::encode::density::Density;
-use crate::print_layout::{Item, POINTS_PER_INCH, Page, Rect, Sheet};
+use crate::print_layout::{Item, Layout, POINTS_PER_INCH, Placed, Rect, Sheet, WHOLE};
 use crate::selection::{Kind, kind};
-use crate::settings::PrintScaling;
 
 /// The texts that say what prints: where PDFs print too (feature `pdf`) they name them, otherwise
 /// they stay those of the images only (PST, `bozze/stampa-pdf-testi.md` in the notes).
@@ -87,9 +92,9 @@ pub(crate) mod text {
 pub struct Picture {
     pub pixels: RgbaImage,
     pub density: Option<Density>,
-    /// How it is scaled on the sheet (`print_layout::place_scaled`): an image always `Shrink`, a
-    /// PDF's page as chosen in Options > PDF (Print scaling).
-    pub scaling: PrintScaling,
+    /// How it goes on the sheet (`print_layout::place_at`): its scaling, an image's or a PDF
+    /// page's, its position and the margin, as last chosen (`options::Choices::layout`).
+    pub layout: Layout,
 }
 
 /// How a print went (`print_pages`).
@@ -139,13 +144,29 @@ pub(crate) fn question(n: usize) -> Option<&'static str> {
 }
 
 /// The sheet of `picture` on paper `sheet`, turned like it, and where the picture goes on it
-/// (`print_layout::page`, with the picture's scaling); `None` for an image with no pixels or a
+/// (`print_layout::page_at`, with the picture's layout); `None` for an image with no pixels or a
 /// sheet with no printable area.
 /// Linux only: Windows places the image on the sheet the printer gives after turning it.
 #[cfg_attr(windows, allow(dead_code))]
-pub(crate) fn page_for(picture: &Picture, sheet: &Sheet) -> Option<Page> {
+pub(crate) fn page_for(picture: &Picture, sheet: &Sheet) -> Option<(Sheet, Placed)> {
     let (width, height) = picture.pixels.dimensions();
-    crate::print_layout::page(0, &Item { width, height, density: picture.density }, sheet, picture.scaling)
+    crate::print_layout::page_at(&Item { width, height, density: picture.density }, sheet, &picture.layout)
+}
+
+/// The part `keep` of `pixels` (`Placed::keep`), to the nearest pixel and at least one: what goes
+/// past the sheet with `Fill` is cut off before the picture is reduced and handed to the system.
+pub(crate) fn cut(pixels: RgbaImage, keep: &Rect) -> RgbaImage {
+    let (width, height) = pixels.dimensions();
+    if *keep == WHOLE || width == 0 || height == 0 {
+        return pixels;
+    }
+    let span = |start: f64, len: f64, px: u32| {
+        let at = |v: f64| (v * f64::from(px)).round() as u32;
+        let from = at(start).min(px - 1);
+        (from, at(start + len).clamp(from + 1, px) - from)
+    };
+    let ((x, w), (y, h)) = (span(keep.x, keep.width, width), span(keep.y, keep.height, height));
+    image::imageops::crop_imm(&pixels, x, y, w, h).to_image()
 }
 
 /// `pixels` no larger than `PRINT_DPI` on `rect` (points on the sheet, the image's proportions):
@@ -235,14 +256,15 @@ mod tests {
     #[test]
     fn page_of_a_picture() {
         use crate::print_layout::{Orientation, mm};
+        use crate::settings::PrintScaling;
         let a4 = Sheet::with_margins(mm(210.0), mm(297.0), mm(5.0), mm(5.0), mm(5.0), mm(5.0));
-        let wide = Picture { pixels: RgbaImage::new(4000, 3000), density: None, scaling: PrintScaling::Shrink };
-        let page = page_for(&wide, &a4).unwrap();
-        assert_eq!(page.sheet.orientation(), Some(Orientation::Landscape));
-        assert!(page.image.width > page.image.height);
-        let tall = Picture { pixels: RgbaImage::new(3000, 4000), density: None, scaling: PrintScaling::Shrink };
-        assert_eq!(page_for(&tall, &a4).unwrap().sheet, a4);
-        assert_eq!(page_for(&Picture { pixels: RgbaImage::new(0, 0), density: None, scaling: PrintScaling::Shrink }, &a4), None);
+        let wide = Picture { pixels: RgbaImage::new(4000, 3000), density: None, layout: Layout::plain(PrintScaling::Shrink) };
+        let (sheet, placed) = page_for(&wide, &a4).unwrap();
+        assert_eq!(sheet.orientation(), Some(Orientation::Landscape));
+        assert!(placed.image.width > placed.image.height);
+        let tall = Picture { pixels: RgbaImage::new(3000, 4000), density: None, layout: Layout::plain(PrintScaling::Shrink) };
+        assert_eq!(page_for(&tall, &a4).unwrap().0, a4);
+        assert_eq!(page_for(&Picture { pixels: RgbaImage::new(0, 0), density: None, layout: Layout::plain(PrintScaling::Shrink) }, &a4), None);
     }
 
     #[test]

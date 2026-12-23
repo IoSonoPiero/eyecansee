@@ -3,7 +3,9 @@
 //! (the print portal) and of Windows. The "simple print": one image a sheet, the sheet turned like
 //! the image, the whole image inside the area the printer can print on, never cut and never
 //! enlarged past its natural size, centred. A PDF's pages are scaled as Options > PDF says
-//! (`place_scaled`): at their true size at first, on the paper rather than in that area.
+//! (`place_scaled`): at their true size at first, on the paper rather than in that area. The print
+//! window (PS4) chooses more for both (`Layout`, `place_at`): the scaling, one of nine positions, a
+//! margin beyond the printer's.
 //!
 //! Lengths in points, 1/72 of an inch, the unit of PDF; the origin is the top left corner of the
 //! sheet, y downwards. On Windows a printer draws from the corner of its printable area instead:
@@ -17,6 +19,8 @@
 // print portal's, on Linux; Windows reads the sheet from the printer after turning it (print_win).
 // Without `print` only what a saved PDF needs is used.
 #![cfg_attr(any(windows, not(feature = "print")), allow(dead_code))]
+
+use serde::{Deserialize, Serialize};
 
 use crate::encode::density::{Density, Unit};
 use crate::settings::PrintScaling;
@@ -36,6 +40,12 @@ pub const MAX_DPI: f64 = 300.0;
 /// Points from millimetres (the print portal gives the paper and its margins in millimetres).
 pub fn mm(v: f64) -> f64 {
     v / MM_PER_INCH * POINTS_PER_INCH
+}
+
+/// Millimetres from points, to a hundredth: what the system gives in points or in a printer's
+/// pixels comes back as the paper's own numbers.
+fn in_mm(points: f64) -> f64 {
+    (points / POINTS_PER_INCH * MM_PER_INCH * 100.0).round() / 100.0
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -148,6 +158,129 @@ impl Sheet {
     }
 }
 
+/// A paper upright, in millimetres, with the margins its printer cannot print on (top, right,
+/// bottom, left): the one of the last print, which the print window's preview shows (PS4). A4 with
+/// margins as wide as most printers need until something was printed. Here, not with the print
+/// window's choices (`print::options`): the settings keep it also without the feature `print`.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Paper {
+    pub width: f64,
+    pub height: f64,
+    pub margins: [f64; 4],
+}
+
+impl Default for Paper {
+    fn default() -> Paper {
+        Paper { width: 210.0, height: 297.0, margins: [5.0; 4] }
+    }
+}
+
+impl Paper {
+    /// The paper of `sheet`, as the system gave it; turned upright by `Sheet::turned`, so with
+    /// margins that can be wider than the printer's own.
+    pub fn of(sheet: &Sheet) -> Paper {
+        let s = if sheet.orientation() == Some(Orientation::Landscape) { sheet.turned() } else { *sheet };
+        let p = &s.printable;
+        let margins = [p.y, s.width - p.right(), s.height - p.bottom(), p.x].map(|m| in_mm(m).max(0.0));
+        Paper { width: in_mm(s.width), height: in_mm(s.height), margins }
+    }
+
+    /// The sheet to lay a preview out on. Numbers that make no paper (a settings.json changed by
+    /// hand): the paper of the first time.
+    #[allow(dead_code)] // The preview (PS4, parts A and B).
+    pub fn sheet(&self) -> Sheet {
+        let made = |p: &Paper| {
+            let [top, right, bottom, left] = p.margins.map(mm);
+            Sheet::with_margins(mm(p.width), mm(p.height), top, right, bottom, left)
+        };
+        let sheet = made(self);
+        let fine = self.width > 0.0 && self.height > 0.0 && self.margins.iter().all(|m| *m >= 0.0) && sheet.area().is_some();
+        if fine { sheet } else { made(&Paper::default()) }
+    }
+}
+
+/// Where a picture goes on the sheet (PS4): in the middle at first.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    #[default]
+    Centre,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+/// One of the three places along a side of the sheet.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Place {
+    Start,
+    Middle,
+    End,
+}
+
+impl Position {
+    /// The nine, row by row from the top left corner.
+    #[allow(dead_code)] // The print window (PS4, part B).
+    pub const ALL: [Position; 9] = {
+        use Position::*;
+        [TopLeft, Top, TopRight, Left, Centre, Right, BottomLeft, Bottom, BottomRight]
+    };
+
+    /// Across and down the sheet.
+    fn places(self) -> (Place, Place) {
+        use Place::*;
+        match self {
+            Position::TopLeft => (Start, Start),
+            Position::Top => (Middle, Start),
+            Position::TopRight => (End, Start),
+            Position::Left => (Start, Middle),
+            Position::Centre => (Middle, Middle),
+            Position::Right => (End, Middle),
+            Position::BottomLeft => (Start, End),
+            Position::Bottom => (Middle, End),
+            Position::BottomRight => (End, End),
+        }
+    }
+}
+
+/// How a picture is laid on its sheet, as the print window chooses it (PS4).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Layout {
+    pub scaling: PrintScaling,
+    pub position: Position,
+    /// Points left free on each side, more than the printer's own margins.
+    pub margin: f64,
+}
+
+impl Layout {
+    /// `scaling` alone: in the centre, without a margin.
+    pub fn plain(scaling: PrintScaling) -> Layout {
+        Layout { scaling, position: Position::Centre, margin: 0.0 }
+    }
+}
+
+/// A picture on its sheet.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Placed {
+    /// Where what is printed of it goes, in points.
+    pub image: Rect,
+    /// The part of the picture that is printed, from 0 to 1 across and down: all of it (`WHOLE`),
+    /// but for `Fill`.
+    pub keep: Rect,
+}
+
+/// All of a picture (`Placed::keep`).
+pub const WHOLE: Rect = Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+
+/// The most a margin (`Layout::margin`) takes on each side, of the shorter side of the printable
+/// area: a paper smaller than the one of the preview, chosen afterwards, still prints something.
+const MOST_MARGIN: f64 = 0.45;
+
 /// Where an image of `width` × `height` pixels goes on `sheet`, printed at `dpi` (see
 /// `natural_dpi`): at its natural size, or smaller to fit the printable area whole; centred on
 /// the sheet, then moved just as far as it takes to be inside the printable area, so that with
@@ -167,30 +300,85 @@ pub fn place(width: u32, height: u32, dpi: f64, sheet: &Sheet) -> Option<Rect> {
 /// made smaller, to the paper), centred on the paper even where that crosses the printer's
 /// margins: what falls on them may not come out.
 pub fn place_scaled(width: u32, height: u32, dpi: f64, sheet: &Sheet, scaling: PrintScaling) -> Option<Rect> {
-    let area = sheet.area()?;
+    place_at(width, height, dpi, sheet, &Layout::plain(scaling)).map(|p| p.image)
+}
+
+/// As `place_scaled`, with the position and the margin too (PS4); in the `Centre` and without a
+/// margin it is `place_scaled`. The margin makes the printable area smaller, all round. A position
+/// on a side puts the image against that edge of the area.
+///
+/// `None` keeps the true size whatever the margin, which then only moves the image; one that does
+/// not fit in the area goes past it by as little as it can, never past the paper. `Fill` covers the
+/// area whole, larger or smaller, and leaves out of the image what goes past it: the position says
+/// which part stays.
+pub fn place_at(width: u32, height: u32, dpi: f64, sheet: &Sheet, layout: &Layout) -> Option<Placed> {
+    let area = inset(sheet.area()?, layout.margin);
     if width == 0 || height == 0 || !dpi.is_finite() || dpi <= 0.0 {
         return None;
     }
     let natural = |px: u32| px as f64 / dpi * POINTS_PER_INCH;
     let (w, h) = (natural(width), natural(height));
+    let (across, down) = layout.position.places();
     let fit = |across: f64, down: f64| (across / w).min(down / h);
-    let scale = match scaling {
+    let scale = match layout.scaling {
         PrintScaling::None => fit(sheet.width, sheet.height).min(1.0),
         PrintScaling::Shrink => fit(area.width, area.height).min(1.0),
         PrintScaling::Fit => fit(area.width, area.height),
+        PrintScaling::Fill => {
+            let scale = (area.width / w).max(area.height / h);
+            let (x, width) = kept(across, area.width / (w * scale));
+            let (y, height) = kept(down, area.height / (h * scale));
+            return Some(Placed { image: area, keep: Rect { x, y, width, height } });
+        }
     };
     let (w, h) = (w * scale, h * scale);
-    if scaling == PrintScaling::None {
-        return Some(Rect { x: (sheet.width - w) / 2.0, y: (sheet.height - h) / 2.0, width: w, height: h });
-    }
+    let (x, y) = if layout.scaling == PrintScaling::None {
+        (true_size(across, w, sheet.width, area.x, area.right()), true_size(down, h, sheet.height, area.y, area.bottom()))
+    } else {
+        (inside(across, w, sheet.width, area.x, area.right()), inside(down, h, sheet.height, area.y, area.bottom()))
+    };
+    Some(Placed { image: Rect { x, y, width: w, height: h }, keep: WHOLE })
+}
+
+/// `area` smaller by `margin` on each side, at most `MOST_MARGIN` of its shorter side.
+fn inset(area: Rect, margin: f64) -> Rect {
+    let most = area.width.min(area.height) * MOST_MARGIN;
+    let m = if margin.is_finite() { margin.clamp(0.0, most) } else { 0.0 };
+    Rect { x: area.x + m, y: area.y + m, width: area.width - 2.0 * m, height: area.height - 2.0 * m }
+}
+
+/// The start and the length of the part that stays of a side, `part` of it (from 0 to 1).
+fn kept(place: Place, part: f64) -> (f64, f64) {
+    let part = part.min(1.0);
+    let start = match place {
+        Place::Start => 0.0,
+        Place::Middle => (1.0 - part) / 2.0,
+        Place::End => 1.0 - part,
+    };
+    (start, part)
+}
+
+/// Where a side `len` long starts on a sheet `paper` long, inside the area from `start` to `end`:
+/// the middle is the paper's.
+fn inside(place: Place, len: f64, paper: f64, start: f64, end: f64) -> f64 {
+    let at = match place {
+        Place::Start => start,
+        Place::Middle => (paper - len) / 2.0,
+        Place::End => end - len,
+    };
     // The rounding of the scale can leave the image a hair larger than the area: the clamp
     // takes the area's edge first.
-    let centre = |sheet_len: f64, len: f64, start: f64, end: f64| {
-        ((sheet_len - len) / 2.0).min(end - len).max(start)
-    };
-    let x = centre(sheet.width, w, area.x, area.right());
-    let y = centre(sheet.height, h, area.y, area.bottom());
-    Some(Rect { x, y, width: w, height: h })
+    at.min(end - len).max(start)
+}
+
+/// As `inside`, of an image at its true size, which can be longer than the area: against the edge
+/// asked for as long as the paper has room for it.
+fn true_size(place: Place, len: f64, paper: f64, start: f64, end: f64) -> f64 {
+    match place {
+        Place::Start => start.min(paper - len).max(0.0),
+        Place::Middle => (paper - len) / 2.0,
+        Place::End => (end - len).max(0.0),
+    }
 }
 
 /// An image to print: its size in pixels as shown and its density, if the file has one.
@@ -221,11 +409,22 @@ pub fn pages(items: &[Item], sheet: &Sheet) -> Option<Vec<Page>> {
 /// The sheet of `it`, the `item`-th, turned like it, and its place there with `scaling` (see
 /// `place_scaled`): images always `Shrink`, a PDF's pages as chosen in Options > PDF.
 pub fn page(item: usize, it: &Item, sheet: &Sheet, scaling: PrintScaling) -> Option<Page> {
-    let want = orientation(it.width, it.height);
-    let turn = want.is_some() && sheet.orientation().is_some() && want != sheet.orientation();
-    let sheet = if turn { sheet.turned() } else { *sheet };
+    let sheet = turned_like(it, sheet);
     let image = place_scaled(it.width, it.height, natural_dpi(it.density.as_ref()), &sheet, scaling)?;
     Some(Page { item, sheet, image })
+}
+
+/// As `page`, laid out as the print window says (PS4, `place_at`).
+pub fn page_at(item: &Item, sheet: &Sheet, layout: &Layout) -> Option<(Sheet, Placed)> {
+    let sheet = turned_like(item, sheet);
+    Some((sheet, place_at(item.width, item.height, natural_dpi(item.density.as_ref()), &sheet, layout)?))
+}
+
+/// `sheet` turned like `it`; as it is for a square image.
+fn turned_like(it: &Item, sheet: &Sheet) -> Sheet {
+    let want = orientation(it.width, it.height);
+    let turn = want.is_some() && sheet.orientation().is_some() && want != sheet.orientation();
+    if turn { sheet.turned() } else { *sheet }
 }
 
 #[cfg(test)]

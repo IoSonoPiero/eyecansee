@@ -2,8 +2,8 @@
 //! (`PrintDlgExW`), then each chosen image drawn with GDI on the printer it returns, one a sheet,
 //! the sheet turned like the image (`ResetDCW` with the orientation in the printer's settings
 //! before each page), the image whole and centred in the area the printer prints on
-//! (`print_layout::place_scaled`, with the area read back from the printer after the turn); a
-//! PDF's page as Options > PDF says, at its true size at first, past that area if it is larger.
+//! or as chosen (`print_layout::place_at`, with the area read back from the printer after the turn); a
+//! PDF's page at its true size at first, past that area if it is larger.
 //! Copies and collation are the driver's (`PD_USEDEVMODECOPIESANDCOLLATE`). The arithmetic without
 //! the system's calls is in `print_win_page`, with its tests.
 //!
@@ -21,23 +21,23 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Controls::Dialogs::{
-    CommDlgExtendedError, PD_NOCURRENTPAGE, PD_NOSELECTION, PD_PAGENUMS, PD_RESULT_PRINT, PD_RETURNDC, PD_USEDEVMODECOPIESANDCOLLATE,
+    CommDlgExtendedError, PD_NOCURRENTPAGE, PD_NOPAGENUMS, PD_NOSELECTION, PD_PAGENUMS, PD_RESULT_PRINT, PD_RETURNDC, PD_USEDEVMODECOPIESANDCOLLATE,
     PDERR_NODEFAULTPRN, PRINTDLGEXW, PRINTPAGERANGE, PrintDlgExW, START_PAGE_GENERAL,
 };
 
 use crate::print::{Outcome, Picture, Stop};
-use crate::print_layout::{Orientation, Rect, natural_dpi, orientation, place_scaled};
+use crate::print_layout::{Orientation, Paper, Placed, natural_dpi, orientation, place_at};
 use crate::print_win_page::{Caps, Target, bitmap_rows, chosen, sheet, target_scaled};
 
 /// The most ranges of pages the window takes ("1-3, 5, 7-9" is three).
 const MAX_RANGES: usize = 32;
 
 /// The print window for `count` images, then the chosen ones printed: `chosen_pages` is told how
-/// many, once, right after the window; `load(i)` gives the image `i` (from 0), only for the chosen
+/// many and `seen` the paper, once, right after the window; `load(i)` gives the image `i` (from 0), only for the chosen
 /// ones, one at a time, `None` when it cannot be read (counted in `unreadable`, no sheet for it).
 /// `doc_name` is the name of the job in the printer's queue, and the file name "Microsoft Print to
 /// PDF" suggests. `_stop` is not looked at: the sheets are on their way one by one.
-pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize), load: impl FnMut(usize) -> Option<Picture>, _stop: &Stop) -> Outcome {
+pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize), seen: impl FnOnce(Paper), load: impl FnMut(usize) -> Option<Picture>, _stop: &Stop) -> Outcome {
     if count == 0 {
         chosen_pages(0);
         return Outcome::Printed { pages: 0, unreadable: 0 };
@@ -48,7 +48,9 @@ pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize
     let mut pd = PRINTDLGEXW {
         lStructSize: size_of::<PRINTDLGEXW>() as u32,
         hwndOwner: crate::system_theme::caption::handle(),
-        Flags: PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION | PD_NOCURRENTPAGE,
+        // The pages are chosen in EyeCanSee's window, before this one (PS4): the field for them is
+        // off here. The ranges are read all the same, should a window offer them.
+        Flags: PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION | PD_NOCURRENTPAGE | PD_NOPAGENUMS,
         nMaxPageRanges: MAX_RANGES as u32,
         lpPageRanges: ranges.as_mut_ptr(),
         nMinPage: 1,
@@ -82,6 +84,9 @@ pub fn print_pages(doc_name: &str, count: usize, chosen_pages: impl FnOnce(usize
     let typed: Vec<(u32, u32)> = ranges[..(pd.nPageRanges as usize).min(MAX_RANGES)].iter().map(|r| (r.nFromPage, r.nToPage)).collect();
     let pages = chosen((pd.Flags & PD_PAGENUMS != 0).then_some(&typed[..]), count);
     chosen_pages(pages.len());
+    if let Some(sheet) = sheet(&caps(handles.dc)) {
+        seen(Paper::of(&sheet));
+    }
     let printer = crate::print_win_queue::printer(handles.dev_names);
     let mut job = Job { dc: handles.dc, name: doc_name, printer, id: 0, printed: 0, unreadable: 0 };
     let r = job.print(handles.dev_mode, &pages, load);
@@ -190,37 +195,26 @@ impl Job<'_> {
                 };
                 check(ok, "ResetDC")?;
             }
-            let Some((r, t)) = self.target(w, h, &picture) else {
+            let Some((placed, t)) = self.target(w, h, &picture) else {
                 log!("print: image {i}, {w} × {h}, has no place on the sheet");
                 self.unreadable += 1;
                 continue;
             };
             self.start()?;
-            self.page(picture.pixels, &r, &t)?;
+            self.page(picture.pixels, &placed, &t)?;
             self.printed += 1;
         }
         Ok(())
     }
 
     /// Where the image goes on the sheet as the printer has it now: in points, and in its pixels.
-    fn target(&self, w: u32, h: u32, picture: &Picture) -> Option<(Rect, Target)> {
-        // SAFETY: the printer's device context, alive until `Handles` is dropped.
-        let cap = |i: u32| unsafe { GetDeviceCaps(self.dc, i as i32) };
-        let caps = Caps {
-            paper_width: cap(PHYSICALWIDTH),
-            paper_height: cap(PHYSICALHEIGHT),
-            offset_x: cap(PHYSICALOFFSETX),
-            offset_y: cap(PHYSICALOFFSETY),
-            printable_width: cap(HORZRES),
-            printable_height: cap(VERTRES),
-            dpi_x: cap(LOGPIXELSX),
-            dpi_y: cap(LOGPIXELSY),
-        };
+    fn target(&self, w: u32, h: u32, picture: &Picture) -> Option<(Placed, Target)> {
+        let caps = caps(self.dc);
         let sheet = sheet(&caps)?;
-        let r = place_scaled(w, h, natural_dpi(picture.density.as_ref()), &sheet, picture.scaling)?;
-        let t = target_scaled(&r, &caps, picture.scaling);
+        let placed = place_at(w, h, natural_dpi(picture.density.as_ref()), &sheet, &picture.layout)?;
+        let t = target_scaled(&placed.image, &caps, picture.layout.scaling);
         log!("print: {w} × {h} on {caps:?}: {t:?}");
-        Some((r, t))
+        Some((placed, t))
     }
 
     /// The document, before the first page.
@@ -238,9 +232,10 @@ impl Job<'_> {
         Ok(())
     }
 
-    /// One sheet: the image drawn on `t` (`r` on the sheet), reduced first to what paper shows.
-    fn page(&self, pixels: image::RgbaImage, r: &Rect, t: &Target) -> Result<(), Fault> {
-        let pixels = crate::print::on_white(&crate::print::reduced(pixels, r));
+    /// One sheet: the image drawn on `t` (`placed` on the sheet), cut to what goes there and
+    /// reduced first to what paper shows.
+    fn page(&self, pixels: image::RgbaImage, placed: &Placed, t: &Target) -> Result<(), Fault> {
+        let pixels = crate::print::on_white(&crate::print::reduced(crate::print::cut(pixels, &placed.keep), &placed.image));
         let (w, h) = pixels.dimensions();
         let bits = bitmap_rows(pixels.as_raw(), w as usize);
         let info = BITMAPINFO {
@@ -295,6 +290,22 @@ impl Job<'_> {
                 }
             }
         }
+    }
+}
+
+/// The sheet of the printer's device context as it is now.
+fn caps(dc: HDC) -> Caps {
+    // SAFETY: a printer's device context, alive until `Handles` is dropped.
+    let cap = |i: u32| unsafe { GetDeviceCaps(dc, i as i32) };
+    Caps {
+        paper_width: cap(PHYSICALWIDTH),
+        paper_height: cap(PHYSICALHEIGHT),
+        offset_x: cap(PHYSICALOFFSETX),
+        offset_y: cap(PHYSICALOFFSETY),
+        printable_width: cap(HORZRES),
+        printable_height: cap(VERTRES),
+        dpi_x: cap(LOGPIXELSX),
+        dpi_y: cap(LOGPIXELSY),
     }
 }
 

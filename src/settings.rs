@@ -41,6 +41,14 @@ pub struct Settings {
     /// How a PDF's pages are scaled on the sheet when printed (Options > PDF, Print scaling, as
     /// Papers): at their true size at first. Images are not concerned (`print_layout::place`).
     pub pdf_print_scaling: PrintScaling,
+    /// The last choices of the print window (PS4, `print::options`), each a key of its own, so that
+    /// one a version does not know leaves the others: the scaling of images (that of PDFs is
+    /// `pdf_print_scaling`), where the picture goes, the margin in millimetres beyond the printer's.
+    pub print_scaling: PrintScaling,
+    pub print_position: crate::print_layout::Position,
+    pub print_margin_mm: f32,
+    /// The paper of the last print, which the print window's preview shows.
+    pub print_paper: crate::print_layout::Paper,
     /// Largest zoom in the viewer, in percent of the image's pixels.
     pub max_zoom: u32,
     /// Pictures shown smaller than 100% are filtered (`mipmap`, `smooth_gpu`, #151); off: the
@@ -306,8 +314,9 @@ impl SpaceUnit {
 }
 
 /// How the window opens: one choice at a time.
-/// How a PDF's pages are scaled on the sheet when printed (`Settings::pdf_print_scaling`; Piero,
-/// 11/12, after an A4 form came out at 94 %): the three choices of Papers.
+/// How a PDF's pages and the images are scaled on the sheet when printed
+/// (`Settings::pdf_print_scaling`, Piero, 11/12, after an A4 form came out at 94 %;
+/// `Settings::print_scaling`, PS4): the three choices of Papers, and `Fill`.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PrintScaling {
@@ -319,6 +328,8 @@ pub enum PrintScaling {
     Shrink,
     /// Every page made larger or smaller to the size of the printable area.
     Fit,
+    /// The printable area covered whole: what goes past it is left out (PS4).
+    Fill,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -348,6 +359,10 @@ impl Default for Settings {
             pdf_print_rule: true,
             pdf_copy_rule: true,
             pdf_print_scaling: PrintScaling::None,
+            print_scaling: PrintScaling::Shrink,
+            print_position: Default::default(),
+            print_margin_mm: 0.0,
+            print_paper: Default::default(),
             // As GNOME's image viewer (Loupe).
             max_zoom: 2000,
             smooth: true,
@@ -791,7 +806,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");

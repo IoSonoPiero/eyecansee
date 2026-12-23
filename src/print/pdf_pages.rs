@@ -3,7 +3,7 @@
 //! time, about `print::PRINT_DPI` on paper, and printed as an image is (`print::Picture`): the same
 //! on Linux and Windows, and as the viewer shows it (the engine's drawing, without the search's
 //! marks or the selection). Its density is that of its size in the PDF: a page prints at its own
-//! size, or as Options > PDF says (Print scaling, `print_layout::place_scaled`).
+//! size, or as last chosen (`print_layout::place_at`).
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use super::Picture;
 use super::sheets::Counted;
 use crate::encode::density::{Density, Unit};
 use crate::pdf::{Doc, OnDisk};
-use crate::print_layout::POINTS_PER_INCH;
+use crate::print_layout::{Layout, POINTS_PER_INCH};
 use crate::settings::PrintScaling;
 
 /// The longest side of a page drawn for a print, in pixels: an A3 sheet's long side at 300 dpi
@@ -23,12 +23,12 @@ pub(crate) const MOST: u32 = 4961;
 const A4_LONG: f32 = 842.0;
 
 /// The long side in pixels a page of `size` (PDF points, 1/72 inch) is drawn at: its own size at
-/// `PRINT_DPI`, at most `MOST`; a page with no size as an A4 one. With `Fit` (Options > PDF) a page
+/// `PRINT_DPI`, at most `MOST`; a page with no size as an A4 one. With `Fit` or `Fill` a page
 /// can end up larger than its own size, on a sheet not known yet: drawn at `MOST`, `PRINT_DPI` on
 /// any sheet up to A3, then reduced to `PRINT_DPI` where it goes (`print::reduced`), so a small
 /// page comes out as sharp as with the other choices.
 pub(crate) fn side(size: [f32; 2], scaling: PrintScaling) -> u32 {
-    if scaling == PrintScaling::Fit {
+    if matches!(scaling, PrintScaling::Fit | PrintScaling::Fill) {
         return MOST;
     }
     let long = f64::from(size[0].max(size[1]));
@@ -81,9 +81,9 @@ pub(crate) fn sheets(doc: &Result<Arc<Doc>, String>, respect: bool) -> Counted {
 
 /// Page `page` (from 0) of `doc` as an image to print, the layers `hidden` off as in the viewer
 /// (PDF38; `None`: as the file has them); `None` when the engine cannot draw it.
-pub(crate) fn page(doc: &Doc, page: u32, hidden: Option<&[u32]>, scaling: PrintScaling) -> Option<Picture> {
+pub(crate) fn page(doc: &Doc, page: u32, hidden: Option<&[u32]>, layout: Layout) -> Option<Picture> {
     let size = doc.sizes.get(page as usize).copied().unwrap_or([0.0, 0.0]);
-    let pixels = match doc.file.page_hiding(page, side(size, scaling), hidden) {
+    let pixels = match doc.file.page_hiding(page, side(size, layout.scaling), hidden) {
         Ok(p) => p,
         Err(e) => {
             log!("print: PDF page {page} not drawn: {e}");
@@ -99,7 +99,7 @@ pub(crate) fn page(doc: &Doc, page: u32, hidden: Option<&[u32]>, scaling: PrintS
         [w / long * A4_LONG, h / long * A4_LONG]
     };
     let density = density(pixels.width().max(pixels.height()), size);
-    Some(Picture { pixels, density, scaling })
+    Some(Picture { pixels, density, layout })
 }
 
 #[cfg(test)]
@@ -154,13 +154,13 @@ mod tests {
         // On an A4 sheet with 5 mm margins an A4 page prints at its true size, as wide as the
         // paper (Print scaling None, at first: Piero, 11/12); with Shrink it is reduced just enough
         // to fit the printable area (its width, the narrower side for its shape), centred.
-        let a4_page = Picture { pixels: image::RgbaImage::new(2481, 3508), density: Some(d), scaling: PrintScaling::None };
-        let page = super::super::page_for(&a4_page, &a4()).unwrap();
+        let a4_page = Picture { pixels: image::RgbaImage::new(2481, 3508), density: Some(d), layout: Layout::plain(PrintScaling::None) };
+        let (sheet, page) = super::super::page_for(&a4_page, &a4()).unwrap();
         assert!((page.image.width - mm(210.0)).abs() < 0.2, "{:?}", page.image);
-        assert!((page.image.y + page.image.height / 2.0 - page.sheet.height / 2.0).abs() < 1e-6);
-        let page = super::super::page_for(&Picture { scaling: PrintScaling::Shrink, ..a4_page }, &a4()).unwrap();
+        assert!((page.image.y + page.image.height / 2.0 - sheet.height / 2.0).abs() < 1e-6);
+        let (sheet, page) = super::super::page_for(&Picture { layout: Layout::plain(PrintScaling::Shrink), ..a4_page }, &a4()).unwrap();
         assert!((page.image.width - mm(200.0)).abs() < 1e-6, "{:?}", page.image);
-        assert!((page.image.y + page.image.height / 2.0 - page.sheet.height / 2.0).abs() < 1e-6);
+        assert!((page.image.y + page.image.height / 2.0 - sheet.height / 2.0).abs() < 1e-6);
         // A small page (2 × 1 inches) is not enlarged to the sheet.
         let small = pages(&[Item { width: 600, height: 300, density: density(600, [144.0, 72.0]) }], &a4()).unwrap();
         assert!((small[0].image.width - 144.0).abs() < 0.5, "{:?}", small[0].image);
@@ -184,19 +184,19 @@ mod tests {
         let doc = counted(OnDisk::local(path));
         assert_eq!(sheets(&doc, true), Counted::Pages(3));
         let doc = doc.unwrap();
-        let first = page(&doc, 0, None, PrintScaling::None).unwrap();
-        assert_eq!(first.scaling, PrintScaling::None);
-        assert_eq!(page(&doc, 0, None, PrintScaling::Fit).unwrap().scaling, PrintScaling::Fit, "as chosen in Options > PDF");
+        let first = page(&doc, 0, None, Layout::plain(PrintScaling::None)).unwrap();
+        assert_eq!(first.layout.scaling, PrintScaling::None);
+        assert_eq!(page(&doc, 0, None, Layout::plain(PrintScaling::Fit)).unwrap().layout.scaling, PrintScaling::Fit, "as chosen in Options > PDF");
         assert_eq!(first.pixels.get_pixel(0, 0).0, fake::colour(0));
         assert!(first.pixels.height() > first.pixels.width());
-        let second = page(&doc, 1, None, PrintScaling::None).unwrap();
+        let second = page(&doc, 1, None, Layout::plain(PrintScaling::None)).unwrap();
         assert!(second.pixels.width() > second.pixels.height(), "landscape page");
         // The fake engine draws 80 pixels at most: 80 over 800 points is 7.2 dpi, its own size.
         assert_eq!(second.density, Density::new(Unit::Inch, (720, 100), (720, 100)));
-        assert!(page(&doc, 2, None, PrintScaling::None).is_none(), "broken page");
+        assert!(page(&doc, 2, None, Layout::plain(PrintScaling::None)).is_none(), "broken page");
         // With layers hidden as in the viewer (PDF38): the stand-in's green less by 10 for each.
-        assert_eq!(page(&doc, 0, Some(&[0, 3]), PrintScaling::None).unwrap().pixels.get_pixel(0, 0).0[1], fake::colour(0)[1] - 20);
-        assert!(page(&doc, 9, None, PrintScaling::None).is_none(), "past the last");
+        assert_eq!(page(&doc, 0, Some(&[0, 3]), Layout::plain(PrintScaling::None)).unwrap().pixels.get_pixel(0, 0).0[1], fake::colour(0)[1] - 20);
+        assert!(page(&doc, 9, None, Layout::plain(PrintScaling::None)).is_none(), "past the last");
 
         let broken = dir.join("broken.pdf");
         std::fs::write(&broken, b"not a PDF").unwrap();
@@ -223,7 +223,7 @@ mod tests {
         let doc = counted(OnDisk::local(path)).unwrap();
         assert_eq!(doc.guessed, [true, true]);
         for i in 0..2 {
-            let p = page(&doc, i, None, PrintScaling::None).unwrap();
+            let p = page(&doc, i, None, Layout::plain(PrintScaling::None)).unwrap();
             // 60 × 80 pixels as 631.5 × 842 points: 80 / 842 × 72 dpi.
             assert_eq!(p.pixels.dimensions(), (60, 80));
             assert_eq!(p.density, density(80, [631.5, 842.0]));

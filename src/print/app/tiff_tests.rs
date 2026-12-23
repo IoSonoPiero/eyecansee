@@ -129,9 +129,9 @@ fn print_every_page_of_a_tiff_as_it_is() {
     let f = Folder::new("pages", &[("scan.tif", tiff(&pages))]);
     let job = f.counted();
     assert_eq!(job.parts, (0..5).map(|p| Part::Page(0, p)).collect::<Vec<_>>());
-    let got = f.print(&job, |p| p.map(|p| (p.pixels.get_pixel(0, 0)[0], p.pixels.dimensions(), natural_dpi(p.density.as_ref()).round() as u32, p.scaling)));
+    let got = f.print(&job, |p| p.map(|p| (p.pixels.get_pixel(0, 0)[0], p.pixels.dimensions(), natural_dpi(p.density.as_ref()).round() as u32, p.layout.scaling)));
     let want = [(10, (40, 60), 150), (60, (60, 40), 150), (110, (40, 60), 300), (160, (80, 30), 150), (210, (40, 60), 150)];
-    assert_eq!(got, want.map(|(g, s, d)| Some((g, s, d, PrintScaling::Shrink))));
+    assert_eq!(got, want.map(|(g, s, d)| Some((g, s, d, crate::settings::PrintScaling::Shrink))));
 }
 
 /// A fax has twice the dots across: its page turned on its side by its Orientation (as a page

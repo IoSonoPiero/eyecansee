@@ -3,22 +3,24 @@
 //! sheets, the print on a thread of its own (`print::print_pages`, one for each system) and what is
 //! said at its end.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui::{self, ColorImage};
 use image::DynamicImage;
 
 pub(crate) use self::stop::Stop;
+use super::options::Choices;
 use super::sheets::{Counted, Part};
 use super::tiff_pages::{self, Pages};
 use super::{Outcome, Picture, text};
 use crate::App;
 use crate::loader::Msg;
-use crate::settings::PrintScaling;
+use crate::print_layout::Paper;
 use crate::source::{File, Store};
 use crate::transform::Turn;
 
 /// A print asked for.
+#[derive(Clone)]
 pub(crate) struct Job {
     /// Esc while it is prepared.
     stop: Stop,
@@ -39,16 +41,15 @@ pub(crate) struct Job {
     /// The PDFs among `paths`, by their place, once read: the one open in the viewer as it is
     /// there, the others when counted (`count`); an error for one the engine cannot open.
     #[cfg(feature = "pdf")]
-    docs: Vec<Option<Result<Arc<crate::pdf::Doc>, String>>>,
+    pub(super) docs: Vec<Option<Result<Arc<crate::pdf::Doc>, String>>>,
     /// The layers hidden in the PDF shown in the viewer (PDF38): its pages print as they are seen.
     #[cfg(feature = "pdf")]
-    hidden: Option<Vec<u32>>,
+    pub(super) hidden: Option<Vec<u32>>,
     /// A PDF whose owner forbids printing stays out (Options > PDF, on at first).
     #[cfg(feature = "pdf")]
     respect: bool,
-    /// How the PDFs' pages are scaled on the sheet (Options > PDF, Print scaling).
-    #[cfg(feature = "pdf")]
-    scaling: PrintScaling,
+    /// How the images and the PDFs' pages go on their sheets.
+    pub(super) choices: Choices,
     /// PDFs left out because their owners forbid printing, once counted.
     denied: usize,
     /// PDFs left out because they ask a password, once counted.
@@ -58,7 +59,7 @@ pub(crate) struct Job {
     /// From the viewer: what it shows, alone.
     viewer: bool,
     /// The sheets, in their order, once counted.
-    parts: Vec<Part>,
+    pub(super) parts: Vec<Part>,
 }
 
 impl Job {
@@ -66,9 +67,9 @@ impl Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
         #[cfg(feature = "pdf")]
-        return Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, scaling: PrintScaling::None, denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() };
+        return Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, docs, hidden: None, respect: true, choices: Choices::default(), denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() };
         #[cfg(not(feature = "pdf"))]
-        Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() }
+        Job { stop: Stop::default(), paths, turn, frame, page: None, tiffs: None, left_out, no_engine, choices: Choices::default(), denied: 0, locked: 0, empty: 0, viewer: false, parts: Vec::new() }
     }
 
     /// One of the viewer: what it shows alone, no page to look for.
@@ -123,6 +124,9 @@ pub(crate) struct State {
     sending: bool,
     /// The print with the system's window open, or past it.
     stop: Stop,
+    /// The paper the system's print window chose, once known (`print_pages`), for the preview of the
+    /// next print (`keep_paper`).
+    paper: Arc<Mutex<Option<Paper>>>,
     /// The Esc that gave up a print is still held down.
     esc_held: bool,
     /// The files left out of the print under way, the PDFs for want of the engine, and those
@@ -155,7 +159,7 @@ impl App {
             let path = self.files().get(i).map(|f| f.path.clone()).ok_or(text::OFF)?;
             if super::printable(&path) {
                 let (frame, page) = (self.frame_shown(&path), self.page_shown(&path));
-                return Ok(Job::shown(path, self.turn, frame, page));
+                return Ok(Job { choices: self.settings.print_choices(), ..Job::shown(path, self.turn, frame, page) });
             }
             return self.print_pdf_shown(path);
         }
@@ -163,12 +167,12 @@ impl App {
         if chosen.files.is_empty() {
             return Err(if chosen.no_engine > 0 { no_engine_id() } else { text::NOTHING });
         }
-        #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
         let mut job = Job::new(chosen.files, Turn::default(), None, chosen.left_out, chosen.no_engine);
         #[cfg(feature = "pdf")]
         {
-            (job.respect, job.scaling) = (self.settings.pdf_print_rule, self.settings.pdf_print_scaling);
+            job.respect = self.settings.pdf_print_rule;
         }
+        job.choices = self.settings.print_choices();
         Ok(job)
     }
 
@@ -192,7 +196,7 @@ impl App {
         }
         let (doc, hidden) = (open.map(|o| Ok(o.doc.clone())), open.and_then(|o| o.hidden()));
         let mut job = Job::shown(path, Turn::default(), None, None);
-        (job.docs[0], job.hidden, job.respect, job.scaling) = (doc, hidden, self.settings.pdf_print_rule, self.settings.pdf_print_scaling);
+        (job.docs[0], job.hidden, job.respect, job.choices) = (doc, hidden, self.settings.pdf_print_rule, self.settings.print_choices());
         Ok(job)
     }
 
@@ -319,6 +323,7 @@ impl App {
         log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
         (self.print.running, self.print.stop) = (true, job.stop.clone());
         self.keep_left_out(&job);
+        let paper = self.print.paper.clone();
         let (tx, ctx, rt, stop) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone(), job.stop.clone());
         self.rt.spawn_blocking(move || {
             let name = super::doc_name(&job.paths);
@@ -326,11 +331,12 @@ impl App {
                 let _ = tx.send(Msg::PrintPreparing(n));
                 ctx.request_repaint();
             };
+            let seen = |p: Paper| *paper.lock().unwrap_or_else(PoisonError::into_inner) = Some(p);
             let mut open = None;
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
                 fault_tests::fault(&job.paths, fault_tests::PRINTING);
-                super::print_pages(&name, job.parts.len(), said, |i| sheet(&rt, &store, &job, &listed, i, &mut open), &job.stop)
+                super::print_pages(&name, job.parts.len(), said, seen, |i| sheet(&rt, &store, &job, &listed, i, &mut open), &job.stop)
             }))
             .unwrap_or_else(|payload| fault(&*payload));
             log!("print: {outcome:?}");
@@ -340,6 +346,16 @@ impl App {
                 ctx.request_repaint();
             }
         });
+    }
+
+    /// The paper of the print just ended, if the system's print window chose one, kept in the
+    /// settings for the preview of the next print.
+    fn keep_paper(&mut self) {
+        let seen = self.print.paper.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(paper) = seen.filter(|p| *p != self.settings.print_paper) {
+            self.settings.print_paper = paper;
+            self.settings.save();
+        }
     }
 
     /// What `job` leaves out, said when its print ends.
@@ -382,6 +398,7 @@ impl App {
     /// in the error bar.
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
         (self.print.running, self.print.waiting, self.print.sending) = (false, None, false);
+        self.keep_paper();
         let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
         let (locked, empty) = (std::mem::take(&mut self.print.locked), std::mem::take(&mut self.print.empty));
         let n = |v: usize| v.to_string();
@@ -465,19 +482,19 @@ fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Opt
 /// Sheet `i` of `job` as it is to be printed: an image or a page of a TIFF read, a page of a PDF
 /// drawn; `None` when it cannot be. `open`: the TIFF of the sheet before, read once for all its
 /// pages. On the print's thread.
-fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize, open: &mut tiff_pages::Open) -> Option<Picture> {
+pub(super) fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize, open: &mut tiff_pages::Open) -> Option<Picture> {
     let part = *job.parts.get(i)?;
     if let Part::Page(f, page) = part
         && let Some(pages) = job.tiff(f)
     {
-        return tiff_pages::page(rt, store, (job.paths.get(f)?, listed.get(f).and_then(Option::as_ref)), pages, (f, page), open);
+        return tiff_pages::page(rt, store, (job.paths.get(f)?, listed.get(f).and_then(Option::as_ref)), pages, (f, page), job.choices.layout(false), open);
     }
     *open = None;
     match part {
         Part::Image(f) => picture(rt, store, job, listed.get(f).cloned().flatten(), f),
         #[cfg(feature = "pdf")]
         Part::Page(f, page) => match job.docs.get(f)? {
-            Some(Ok(doc)) => super::pdf_pages::page(doc, page, job.hidden.as_deref(), job.scaling),
+            Some(Ok(doc)) => super::pdf_pages::page(doc, page, job.hidden.as_deref(), job.choices.layout(true)),
             _ => None,
         },
         #[cfg(not(feature = "pdf"))]
@@ -504,7 +521,7 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
     };
     if let Some(page) = job.page {
         let shown = crate::tiff_file::pages(&mut std::io::Cursor::new(&bytes)).map_err(|e| format!("{e:?}")).and_then(|p| p.list.get(page).map(|p| p.at).ok_or_else(|| "no such page".into()));
-        return match shown.and_then(|at| tiff_pages::picture(&mut bytes, at)) {
+        return match shown.and_then(|at| tiff_pages::picture(&mut bytes, at, job.choices.layout(false))) {
             Ok(picture) => Some(turned(picture, job.turn)),
             Err(e) => {
                 log!("print: {path}, page {page}: {e}");
@@ -526,7 +543,7 @@ fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option
     let density = original.density();
     let mut image = original.image;
     job.turn.apply(&mut image);
-    Some(Picture { pixels: image.into_rgba8(), density, scaling: PrintScaling::Shrink })
+    Some(Picture { pixels: image.into_rgba8(), density, layout: job.choices.layout(false) })
 }
 
 /// `picture` turned by `turn`, as the viewer shows it.
@@ -642,10 +659,10 @@ pub(crate) mod tests {
         let first = super::sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap();
         assert_eq!(first.pixels.get_pixel(0, 0).0[1], 70, "the hidden layers printed");
         // Print scaling (Options > PDF): the true size at first, then as chosen.
-        assert_eq!(first.scaling, PrintScaling::None);
+        assert_eq!(first.layout.scaling, PrintScaling::None);
         h.app.settings.pdf_print_scaling = PrintScaling::Fit;
         let job = h.app.print_job().unwrap().counted();
-        assert_eq!(super::sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap().scaling, PrintScaling::Fit);
+        assert_eq!(super::sheet(&rt, &store, &job, &[None], 0, &mut None).unwrap().layout.scaling, PrintScaling::Fit);
 
         h.app.close_viewer();
         h.frame(Vec::new());
@@ -666,7 +683,7 @@ pub(crate) mod tests {
         assert_eq!(drawn, [true, true, true, false, true, false], "the broken page and the file not read");
         assert_eq!(sheet(1).unwrap().pixels.get_pixel(0, 0).0, fake::colour(0));
         // The PDF's pages as chosen in Options > PDF; the images as always.
-        assert_eq!((sheet(0).unwrap().scaling, sheet(1).unwrap().scaling), (PrintScaling::Shrink, PrintScaling::Fit));
+        assert_eq!((sheet(0).unwrap().layout.scaling, sheet(1).unwrap().layout.scaling), (PrintScaling::Shrink, PrintScaling::Fit));
     }
 
     /// While the pages of the PDFs chosen are counted (a PDF of a phone or a server is copied
