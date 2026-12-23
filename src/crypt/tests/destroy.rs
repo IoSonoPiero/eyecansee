@@ -12,7 +12,6 @@ fn checked(items: &[PathBuf], wanted: &Path) -> Checked {
 }
 
 /// What an open file holds now, its name gone or not.
-#[cfg(unix)]
 fn held(file: &mut std::fs::File) -> Vec<u8> {
     let mut data = Vec::new();
     file.rewind().unwrap();
@@ -39,7 +38,6 @@ fn a_folder_goes_once_checked() {
 }
 
 /// Written over where it is, all of it, before it goes; or only deleted.
-#[cfg(unix)]
 #[test]
 fn written_over_in_place() {
     let d = Dir::new("over");
@@ -78,16 +76,21 @@ fn what_changed_since_stays() {
 #[test]
 fn nothing_goes_without_the_encrypted_file() {
     let d = Dir::new("no-copy");
-    for replaced in [false, true] {
+    for replaced in ["", "by another", "by a copy of itself"] {
         let src = d.put("a", b"the only copy");
         let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
-        let sealed = d.at("a.age");
+        let (sealed, copy) = (d.at("a.age"), d.at("copy"));
+        std::fs::copy(&sealed, &copy).unwrap();
+        std::fs::File::options().write(true).open(&copy).unwrap().set_modified(sealed.metadata().unwrap().modified().unwrap()).unwrap();
         std::fs::remove_file(&sealed).unwrap();
-        if replaced {
-            std::fs::write(&sealed, b"another file").unwrap();
+        match replaced {
+            "by another" => std::fs::write(&sealed, b"another file").unwrap(),
+            // As long, with the same date: not the file that was read again.
+            "by a copy of itself" => std::fs::rename(&copy, &sealed).unwrap(),
+            _ => {}
         }
         let done = destroy_with(ok, &Progress::default(), |_| OVER);
-        assert_eq!((done.gone.len(), done.left), (0, vec![(src.clone(), Left::NoCopy)]));
+        assert_eq!((done.gone.len(), done.left), (0, vec![(src.clone(), Left::NoCopy)]), "replaced {replaced}");
         assert_eq!(std::fs::read(&src).unwrap(), b"the only copy");
         let _ = std::fs::remove_file(&sealed);
     }

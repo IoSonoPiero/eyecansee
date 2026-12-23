@@ -424,7 +424,8 @@ pub fn forget(source: &str, paths: Vec<String>, done: impl FnOnce() + Send + 'st
 
 /// `forget`, for files encrypted (#19): their thumbnails, metadata (the place where a photo was
 /// taken) and details leave no bytes in the cache file either. `done`: whether it went so; a busy
-/// or missing cache says no. What the disk keeps of the old pages is as for the files themselves.
+/// or missing cache says no. Once for a job, with all its files: it writes the whole cache file
+/// again. What the disk keeps of the old pages is as for the files themselves.
 #[cfg_attr(not(test), expect(dead_code, reason = "#19: its windows come later"))]
 pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 'static) {
     {

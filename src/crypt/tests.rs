@@ -562,3 +562,5 @@ fn the_password_is_not_in_an_error() {
 mod destroy;
 #[cfg(unix)]
 mod unix;
+#[cfg(windows)]
+mod win;

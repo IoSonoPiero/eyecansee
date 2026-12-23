@@ -40,7 +40,8 @@ fn folder(dir: &Path) -> &Path {
 }
 
 /// The file system that holds `dir`, in lower case, as the system names it: "btrfs", "ext4", "ntfs3" on
-/// Linux, "ntfs", "fat32" on Windows. `None` when it does not say.
+/// Linux, "ntfs", "fat32" on Windows. `None` when it does not say, and, on Windows, for a place on the
+/// network: it says "ntfs" too, whatever the disk of the other computer is (Linux says "cifs", "nfs4").
 #[cfg(not(windows))]
 pub(super) fn file_system(dir: &Path) -> Option<String> {
     let real = folder(dir).canonicalize().ok()?;
@@ -52,8 +53,13 @@ pub(super) fn file_system(dir: &Path) -> Option<String> {
 pub(super) fn file_system(dir: &Path) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
-    let wide: Vec<u16> = std::path::absolute(folder(dir)).ok()?.as_os_str().encode_wide().chain([0]).collect();
-    let mut root = [0u16; 512];
+    let whole = std::path::absolute(folder(dir)).ok()?;
+    if crate::devices::on_network(&whole) {
+        return None;
+    }
+    let wide: Vec<u16> = whole.as_os_str().encode_wide().chain([0]).collect();
+    // Never longer than the path; Windows refuses one shorter, even for "C:\\".
+    let mut root = vec![0u16; wide.len().max(512)];
     let mut name = [0u16; 64];
     // SAFETY: wide strings ending in a zero, alive for the calls; each buffer is written within the
     // length given (in characters); the values not wanted are null.
@@ -185,9 +191,19 @@ pub(super) fn has_platters(_: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 pub(super) fn has_platters(dir: &Path) -> bool {
+    if virtual_machine(&std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default()) {
+        return false;
+    }
     let Ok(meta) = std::fs::metadata(folder(dir)) else { return false };
     let dev = std::os::unix::fs::MetadataExt::dev(&meta);
     Path::new(&format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev))).canonicalize().is_ok_and(|d| platters(&d))
+}
+
+/// Whether the processor, as `/proc/cpuinfo` tells it, is one of a virtual machine, whose disks say
+/// what they like: a file on an SSD says it has platters.
+#[cfg(target_os = "linux")]
+fn virtual_machine(cpuinfo: &str) -> bool {
+    cpuinfo.lines().filter_map(|l| l.split_once(':')).any(|(name, value)| name.trim() == "flags" && value.split_whitespace().any(|f| f == "hypervisor"))
 }
 
 /// `has_platters` of the disk, or the part of one, that the system shows as the folder `disk`.
@@ -226,6 +242,17 @@ mod tests {
         assert!(is_fat(Some("vfat")) && is_fat(Some("fat32")) && is_fat(Some("fat")));
         assert!(!is_fat(Some("exfat")) && !is_fat(Some("ntfs")) && !is_fat(None));
         assert!(file_system(&std::env::temp_dir()).is_some_and(|k| !k.is_empty()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_virtual_machine_known_by_its_processor() {
+        // Shortened, and not of a real computer.
+        let cpu = |flags: &str| format!("processor\t: 0\nmodel name\t: Made up CPU\nflags\t\t: {flags}\nbugs\t\t:\n\n");
+        assert!(virtual_machine(&cpu("fpu sse2 hypervisor lahf_lm")));
+        assert!(virtual_machine(&format!("{}{}", cpu("fpu"), cpu("hypervisor"))));
+        assert!(!virtual_machine(&cpu("fpu sse2 vmx")) && !virtual_machine(""));
+        assert!(!virtual_machine("model name\t: hypervisor\n") && !virtual_machine(&cpu("nohypervisor")));
     }
 
     /// As the system shows them in /sys: a disk, a part of it, one on USB, one encrypted above others.

@@ -252,29 +252,53 @@ pub(super) fn delete(path: &Path, file: &File) -> Result<(), Left> {
 /// once it is closed. Its name that says nothing is refused by some disks: deleted with its own.
 #[cfg(windows)]
 pub(super) fn delete(path: &Path, file: &File) -> Result<(), Left> {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FILE_RENAME_INFO, FileDispositionInfo, FileRenameInfo, SetFileInformationByHandle};
-    if let Ok(to) = std::path::absolute(hidden(path)?) {
-        let name: Vec<u16> = to.as_os_str().encode_wide().collect();
-        let at = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
-        // The name at the end of the structure, with a zero after it. In u64, for its alignment.
-        let size = (at + (name.len() + 1) * 2).max(size_of::<FILE_RENAME_INFO>());
-        let mut info = vec![0u64; size.div_ceil(8)];
-        // SAFETY: `info` is large and aligned enough for the structure and the name after it, and
-        // alive for the call; all zeros is a good value of it (no folder, nothing replaced).
-        let named = unsafe {
-            let info = info.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-            (*info).FileNameLength = (name.len() * 2) as u32;
-            std::ptr::copy_nonoverlapping(name.as_ptr(), info.cast::<u8>().add(at).cast::<u16>(), name.len());
-            SetFileInformationByHandle(file.as_raw_handle(), FileRenameInfo, info.cast_const().cast(), size as u32) != 0
-        };
-        if !named {
-            log!("crypt: a file deleted under its own name: {}", std::io::Error::last_os_error());
-        }
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
+    // Windows lets a read-only file change its name, and only then refuses to delete it.
+    if file.metadata().map_err(refused)?.permissions().readonly() {
+        return Err(refused(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32)));
+    }
+    let hidden = hidden(path)?;
+    let named = give_name(file, &hidden);
+    if let Err(e) = &named {
+        log!("crypt: a file deleted under its own name: {e}");
     }
     let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: a plain structure, alive for the call, of the size said.
-    let ok = unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&raw const gone).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) != 0 };
-    if ok { Ok(()) } else { Err(refused(std::io::Error::last_os_error())) }
+    if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&raw const gone).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) != 0 } {
+        return Ok(());
+    }
+    let why = std::io::Error::last_os_error();
+    match named.and_then(|()| give_name(file, path)) {
+        Ok(()) => Err(refused(why)),
+        // Never given the other name: it has its own.
+        Err(_) if disk::is_at(file, path) => Err(refused(why)),
+        Err(e) => {
+            log!("crypt: {path:?} is now {hidden:?}: {e}");
+            Err(Left::Refused(format!("{}: {why}", hidden.display())))
+        }
+    }
+}
+
+/// The name `to`, never over another item, given to the open `file`, whatever is at its path now.
+#[cfg(windows)]
+fn give_name(file: &File, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+    let name: Vec<u16> = std::path::absolute(to)?.as_os_str().encode_wide().collect();
+    let at = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // The name at the end of the structure, with a zero after it. In u64, for its alignment.
+    let size = (at + (name.len() + 1) * 2).max(size_of::<FILE_RENAME_INFO>());
+    let mut info = vec![0u64; size.div_ceil(8)];
+    // SAFETY: `info` is large and aligned enough for the structure and the name after it, and
+    // alive for the call; all zeros is a good value of it (no folder, nothing replaced).
+    let named = unsafe {
+        let info = info.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        (*info).FileNameLength = (name.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(name.as_ptr(), info.cast::<u8>().add(at).cast::<u16>(), name.len());
+        SetFileInformationByHandle(file.as_raw_handle(), FileRenameInfo, info.cast_const().cast(), size as u32) != 0
+    };
+    if named { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
