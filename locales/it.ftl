@@ -339,9 +339,9 @@ transfer-files-kept = { $n ->
 }
 transfer-kept-name = { $space ->
     [yes] Motivo: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
-        Su questo server si può scambiare con un altro nome, quindi lì EyeCanSee non elimina niente.
+        Su questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente.
    *[no] Motivo: in **{ $folder }** c'è **«{ $name }»**.
-        Su questo server il nome si può scambiare con un altro, quindi lì EyeCanSee non elimina niente.
+        Su questo server il nome si può confondere con un altro, quindi lì EyeCanSee non elimina niente.
 }
 transfer-kept-folder = Motivo: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella, quindi EyeCanSee non la elimina.
 transfer-folders-moved = { $n ->
@@ -1034,9 +1034,9 @@ delete-unseen-found = { $n ->
 delete-unseen-failed = Non è stato possibile controllare la cartella: potrebbe contenere file o cartelle che EyeCanSee non mostra.
 delete-name-unsure = { $space ->
     [yes] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
-        Su questo server si può scambiare con un altro nome: c'è il rischio di eliminare qualcos'altro.
+        Su questo server si può confondere con un altro nome: c'è il rischio di eliminare qualcos'altro.
    *[no] Eliminazione fermata: in **{ $folder }** c'è **«{ $name }»**.
-        Su questo server il nome si può scambiare con un altro: c'è il rischio di eliminare qualcos'altro.
+        Su questo server il nome si può confondere con un altro: c'è il rischio di eliminare qualcos'altro.
 }
 delete-folder-or-link = Eliminazione fermata: il server non dice se **{ $name }** è una cartella o un collegamento a un'altra cartella.
     Se fosse un collegamento, si eliminerebbero i file di quell'altra cartella.
@@ -1435,8 +1435,8 @@ model-export-surfaces-heading = { $n ->
    *[other] { $n } modelli esportati senza tutti i loro materiali:
 }
 model-export-surfaces-why = { $n ->
-    [one] Il suo nuovo formato non sa contenere tutto dei suoi materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.
-   *[other] Il loro nuovo formato non sa contenere tutto dei loro materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.
+    [one] Il suo nuovo formato non sa contenere tutti i dettagli dei suoi materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.
+   *[other] Il loro nuovo formato non sa contenere tutti i dettagli dei loro materiali (quanto sono lisci o metallici, il rilievo, le ombre nelle pieghe, la luce propria). glTF (GLB) tiene tutto.
 }
 model-export-smaller-heading = { $n ->
     [one] 1 modello esportato con immagini più piccole:
@@ -1635,7 +1635,7 @@ first-start-failed = Scaricamento non riuscito: { $names }. Puoi riprovare da St
 # The count of the copies in use (#443, copy_count.rs), only of who says yes: the last page of the
 # first-start window, then the box in Options > General.
 count-copy-title = Una sola richiesta
-count-copy-text = EyeCanSee è gratuito e open source: nessuna versione a pagamento, nessuna pubblicità, nessun account. L'unica cosa che ti chiedo è farmi sapere che lo usi: mi spinge ad andare avanti. Se dici sì, una volta al giorno il programma legge un piccolo file su GitHub (ce n'è uno per ogni versione e tipo di copia: Microsoft Store, AppImage, Flatpak…). Io vedo solo quante volte è stato letto in tutto, non chi sei. GitHub vede il tuo indirizzo IP, come per ogni download. Puoi spegnerlo quando vuoi nelle Opzioni.
+count-copy-text = EyeCanSee è gratuito e open source: nessuna versione a pagamento, nessuna pubblicità, nessun account. L'unica cosa che ti chiedo è farmi sapere che lo usi: mi spinge ad andare avanti. Se dici sì, una volta al giorno il programma legge un piccolo file su GitHub (ce n'è uno per ogni versione e tipo di copia: Microsoft Store, AppImage, Flatpak…). Io vedo solo quante volte è stato letto in tutto, non chi sei. GitHub vede il tuo indirizzo IP, come per ogni download. Puoi spegnere il conteggio quando vuoi nelle Opzioni.
 count-copy-yes = Sì, conta questa copia
 count-copy-privacy = Informativa sulla privacy (in inglese)
 opt-count-copy = Conta questa copia tra quelle in uso
@@ -1990,7 +1990,7 @@ edit-filters = Filtri
 edit-tools-grip = Trascina per spostare gli strumenti; lasciali sul bordo sinistro per riattaccarli
 edit-tools-detach = Stacca gli strumenti
 edit-tools-attach = Riattacca gli strumenti al bordo sinistro
-edit-tools-no-room = Non c'è posto per staccarlo: ingrandisci la finestra
+edit-tools-no-room = Non c'è posto per staccarli: ingrandisci la finestra
 edit-filters-part = Sulla zona scelta:
 edit-filters-whole = Su tutta l'immagine (per una zona sola, sceglila prima con Zona):
 edit-filter-blur = Sfoca
@@ -2240,7 +2240,7 @@ pdfpages-moving = { $n ->
    *[other] Sposta { $n } pagine
 }
 pdfpages-signed = Questo PDF ha una firma digitale, che una modifica renderebbe non valida. Con Salva come… ed Estrai pagine… le modifiche vanno in un file nuovo.
-pdfpages-denied = Chi ha fatto questo documento non permette di modificarlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+pdfpages-denied = Chi ha fatto questo documento non permette di modificarlo. Per farlo lo stesso: Strumenti > Opzioni… > PDF.
 pdfpages-backup-engine = Questo PDF si apre solo col motore di scorta: le sue pagine si possono guardare e stampare, non modificare.
 pdfpages-old-engine = Il motore PDF che hai non sa modificare le pagine: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
 pdfpages-choose-one = Seleziona un solo PDF.
@@ -3444,7 +3444,7 @@ pdf-strip-hide = Nascondi le miniature delle pagine (F9)
 menu-pdf-strip = Miniature delle pagine
 pdf-no-text = In questo documento non c'è testo da selezionare o cercare: forse è una scansione.
 pdf-text-old-engine = Il motore PDF che hai non sa leggere il testo: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
-pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo. Per farlo lo stesso: Strumenti > Opzioni… > PDF.
 pdf-copied = Testo copiato
 pdf-copy-failed = Testo non copiato: il motore PDF non ha risposto.
 pdf-ctx-copy-text = Copia il testo
@@ -3474,10 +3474,10 @@ print-skipped-no-engine = { $n ->
     [one] 1 documento PDF lasciato fuori: manca il motore PDF.
    *[other] { $n } documenti PDF lasciati fuori: manca il motore PDF.
 }
-print-off-denied = Chi ha fatto questo documento non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
+print-off-denied = Chi ha fatto questo documento non permette di stamparlo. Per farlo lo stesso: Strumenti > Opzioni… > PDF.
 print-skipped-denied = { $n ->
-    [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per cambiarlo: Strumenti > Opzioni… > PDF.
-   *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per cambiarlo: Strumenti > Opzioni… > PDF.
+    [one] 1 documento PDF lasciato fuori: chi l'ha fatto non permette di stamparlo. Per farlo lo stesso: Strumenti > Opzioni… > PDF.
+   *[other] { $n } documenti PDF lasciati fuori: chi li ha fatti non permette di stamparli. Per farlo lo stesso: Strumenti > Opzioni… > PDF.
 }
 print-skipped-locked = { $n ->
     [one] 1 PDF è protetto da una password e non è stato stampato. Aprilo nel visore e stampalo da lì.
