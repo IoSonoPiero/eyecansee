@@ -72,7 +72,8 @@ impl App {
         let path = if i < ndirs { listing.dirs[i].clone() } else { listing.files[i - ndirs].path.clone() };
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection (#362).
-        let mut response = ui.interact(rect, ui.scope_id().with(("cell", i)), Sense::click_and_drag());
+        // Known by its path (`cell_clicks`).
+        let mut response = ui.interact(rect, ui.scope_id().with(("cell", &path)), Sense::click_and_drag());
         if i < ndirs {
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }
@@ -136,10 +137,10 @@ impl App {
             }
         }
 
-        self.cell_clicks(ui, &response, i, &path);
+        let opened = self.cell_clicks(ui, &response, i, &path);
         let grip = Rect::from_x_y_ranges(thumb_rect.expand(4.0).x_range(), thumb_rect.top() - 4.0..=rect.bottom());
         self.cell_drag(ui, &response, grip, i, &path);
-        response.double_clicked()
+        opened
     }
 
     /// Whether item `i` (`path`) is shown selected: the marked items, if any, are the selection;
@@ -272,9 +273,16 @@ impl App {
         }
     }
 
-    /// Click (with Shift or Ctrl), right click and right-click menu of the cell of item `i`.
-    pub(crate) fn cell_clicks(&mut self, ui: &mut Ui, response: &egui::Response, i: usize, path: &String) {
+    /// Click (with Shift or Ctrl), right click and right-click menu of the cell of item `i`; returns
+    /// `true` if it was double-clicked. The items move while the mouse is busy with one (a folder
+    /// read again, the order by resolution): `response` is of `path`, not of the position, so the
+    /// menu open and the button held stay with it, and of a double click both must be on it. By
+    /// position, Delete went to the file that had taken its place.
+    pub(crate) fn cell_clicks(&mut self, ui: &mut Ui, response: &egui::Response, i: usize, path: &String) -> bool {
+        let mut opened = false;
         if response.clicked() {
+            let before = self.grid_shown.clicked.replace(path.clone());
+            opened = response.double_clicked() && before.as_ref() == Some(path);
             let mods = ui.input(|i| i.modifiers);
             if mods.shift {
                 self.mark_range(i);
@@ -316,5 +324,6 @@ impl App {
                 self.act = Some(a);
             }
         });
+        opened
     }
 }

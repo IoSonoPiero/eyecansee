@@ -483,3 +483,72 @@ fn rows_for_a_screen_reader() {
     let button = |label: &str| nodes.iter().any(|n| n.role() == accesskit::Role::Button && n.label() == Some(label));
     assert!(button("Nome, Ordine crescente") && button("Dimensione") && button("Risoluzione"));
 }
+
+/// The rows (or the cells) move while the mouse is busy with one: a file that comes first, read by
+/// itself. What was begun stays with its file, never with the one that took its place: Delete of
+/// the right-click menu open, a press released after, the second click of a double one.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_mouse_stays_with_its_file() {
+    if own_folder("grid_list::tests::the_mouse_stays_with_its_file") {
+        return;
+    }
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for view in [View::Details, View::Grid] {
+        let dir = folder(&format!("mouse-{view:?}"), &["m.png", "n.png", "o.png", "p.png"]);
+        let mut h = details(&dir);
+        h.app.set_view(view);
+        settle(&mut h);
+        let grid = h.app.grid_rect.unwrap();
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(t, r)| t == text && grid.contains_rect(*r)).unwrap_or_else(|| panic!("{view:?}: no {text}")).1.center();
+        let comes = |h: &mut Harness, name: &str| {
+            let n = h.app.files().len();
+            std::fs::copy(dir.join("p.png"), dir.join(name)).unwrap();
+            h.app.relist(h.app.dir.clone());
+            h.until(|a| a.files().len() == n + 1 && a.listing_pending.is_empty(), "the file that comes first");
+            h.frame(Vec::new());
+        };
+        let name = |p: Option<String>| p.map(|p| p.rsplit('/').next().unwrap().to_string());
+
+        // The menu.
+        let n = at(&h, "n.png");
+        h.click_with(n, PointerButton::Secondary);
+        comes(&mut h, "c.png");
+        assert_ne!(at(&h, "n.png"), n, "{view:?}: nothing moved");
+        let delete = h.painted.iter().find(|(t, _)| t == "Elimina…").expect("the menu closed").1.center();
+        h.click(delete);
+        let asked = h.app.delete_restore.delete_confirm.take().expect("no deletion asked");
+        assert_eq!(asked.paths.iter().map(|p| name(Some(p.clone())).unwrap()).collect::<Vec<_>>(), ["n.png"], "{view:?}: another file to delete");
+        settle(&mut h);
+
+        // A press, released once the rows moved: n.png is clicked.
+        h.click(at(&h, "p.png"));
+        settle(&mut h);
+        let n = at(&h, "n.png");
+        h.frame(vec![Event::PointerMoved(n)]);
+        h.frame(vec![button(n, true)]);
+        comes(&mut h, "b.png");
+        h.frame(vec![button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(name(h.app.item_path(h.app.selected)).as_deref(), Some("n.png"), "{view:?}: another file clicked");
+        settle(&mut h);
+
+        // The second click falls on another file: a click on it, it does not open.
+        let n = at(&h, "n.png");
+        h.clock = Some(h.ctx.input(|i| i.time));
+        h.frame(vec![button(n, true), button(n, false)]);
+        comes(&mut h, "a.png");
+        h.frame(vec![button(n, true), button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(h.app.viewing, None, "{view:?}: the file that came under the mouse opened");
+        assert_eq!(name(h.app.item_path(h.app.selected)).as_deref(), Some("m.png"), "{view:?}");
+        // Two on the same one open it.
+        h.clock = Some(h.ctx.input(|i| i.time) + 2.0);
+        let n = at(&h, "n.png");
+        h.frame(vec![Event::PointerMoved(n)]);
+        h.frame(vec![button(n, true), button(n, false)]);
+        h.frame(vec![button(n, true), button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(name(h.app.viewing.map(|i| h.app.files()[i].path.clone())).as_deref(), Some("n.png"), "{view:?}: a double click");
+    }
+}

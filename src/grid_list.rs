@@ -61,6 +61,8 @@ pub(crate) struct Shown {
     pub(crate) seen: std::ops::Range<usize>,
     /// The view was changed: the item to put at the top.
     pub(crate) top: Option<usize>,
+    /// The item clicked last: a double click is two on the same one (`App::cell_clicks`).
+    pub(crate) clicked: Option<String>,
     /// The open folder is in order of resolution (#449), not of the order chosen.
     pub(crate) by_pixels: Option<crate::pixel_order::ByPixels>,
 }
@@ -208,7 +210,8 @@ impl App {
         };
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection, as a cell (#362).
-        let mut response = ui.interact(rect, ui.scope_id().with(("row", i)), Sense::click_and_drag());
+        // Known by its path, as a cell (`cell_clicks`).
+        let mut response = ui.interact(rect, ui.scope_id().with(("row", &path)), Sense::click_and_drag());
         if file.is_none() {
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }
@@ -230,10 +233,10 @@ impl App {
         }
         self.clip_badge(&painter, ui.visuals(), thumb, &path);
         let named = row_texts(ui, &painter, rect, (&name, &texts), shown, selected);
-        self.cell_clicks(ui, &response, i, &path);
+        let opened = self.cell_clicks(ui, &response, i, &path);
         let grip = Rect::from_x_y_ranges(rect.left()..=named.right(), rect.y_range());
         self.cell_drag(ui, &response, grip, i, &path);
-        response.double_clicked()
+        opened
     }
 
     /// What a file's row says under the pointer: its details, as over its cell, and why it has no
