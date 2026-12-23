@@ -14,6 +14,8 @@ mod by_phone;
 #[cfg(test)]
 mod dated_phone;
 #[cfg(test)]
+mod end_space;
+#[cfg(test)]
 mod free_taken;
 #[cfg(test)]
 mod kept_inside;
