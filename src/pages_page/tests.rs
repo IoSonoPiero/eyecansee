@@ -260,6 +260,32 @@ fn small_pictures_of_the_pages_on_screen() {
     assert!(h.visible(&last), "the last page not on screen");
 }
 
+/// As tall as what is in it (Piero, 23/12, P196): opened tall while the file is read, the window
+/// stayed so with a few pages, the buttons in the middle of the empty room.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn as_tall_as_its_pages() {
+    if own_folder("pages_page::tests::as_tall_as_its_pages") {
+        return;
+    }
+    let mut h = on("pages-tall", &[("few.tif", scan(5)), ("many.tif", scan(20))]);
+    let mut tall = Vec::new();
+    // The one of many pages between the two of a few: its height is not kept either.
+    for file in [0, 1, 0] {
+        (h.app.cursor, h.app.selected) = (true, file);
+        open(&mut h, Op::Extract);
+        let bottom = |text: &str| h.painted.iter().rev().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text:?} not drawn")).1;
+        let (hint, cancel) = (bottom(&h.app.i18n.t("pages-shift-hint")), bottom(&h.app.i18n.t("delete-no")));
+        let window = h.ctx.memory(|m| m.area_rect(eframe::egui::Id::unique(ID))).expect("the window drawn");
+        assert!(cancel.top() - hint.bottom() < 40.0, "file {file}: {} points over the buttons", cancel.top() - hint.bottom());
+        assert!(window.bottom() - cancel.bottom() < 40.0, "file {file}: {} points under the buttons", window.bottom() - cancel.bottom());
+        tall.push(window.height());
+        h.app.page_choice.window = None;
+        h.frame(Vec::new());
+    }
+    assert!(tall[0] == tall[2] && tall[0] < tall[1], "{tall:?}");
+}
+
 /// Page 1 taken out from the grid of a TIFF closed on page 3: the number on the thumbnail, and in
 /// the panel the details of that same page, the second now. Extract changes neither.
 #[test]
