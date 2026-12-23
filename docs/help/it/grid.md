@@ -37,7 +37,8 @@ Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando 
 
 ![Vista a dettagli](icon://list) accanto al pulsante dell'ordine, **Visualizza > Dettagli** o **Ctrl + 2** mostrano una riga per ogni cartella e file, con una miniatura piccola e cinque colonne: **Nome**, **Tipo**, **Dimensione**, **Risoluzione** (le dimensioni in pixel di foto e video) e **Data di modifica**. ![Vista a griglia](icon://layout-grid), **Visualizza > Griglia** o **Ctrl + 1** tornano alle miniature. La scelta vale per tutte le cartelle, anche al prossimo avvio.
 
-- Un clic sul titolo di una colonna mette i file in quell'ordine, crescente; un altro clic lo inverte. La freccia accanto al titolo dice quale ordine c'è: è lo stesso della tendina, e vale anche per il visore. Per **Risoluzione** non si può ordinare.
+- Un clic sul titolo di una colonna mette i file in quell'ordine, crescente; un altro clic lo inverte. La freccia accanto al titolo dice quale ordine c'è: è lo stesso della tendina, e vale anche per il visore.
+- **Risoluzione** ordina i file per numero di pixel, con quelli senza risoluzione in fondo nei due versi e le cartelle per nome. Quest'ordine non è nella tendina: vale per la cartella aperta, finché non ne scegli un altro o non cambi cartella. In una cartella grande i file non ancora letti restano in fondo: le righe non si spostano da sole, fai un altro clic o premi **F5** per metterli al loro posto.
 - La risoluzione compare man mano che i file vengono letti. Resta vuota quando un file non ne ha una, e quando per saperla bisognerebbe leggere il file intero.
 - In una finestra stretta il nome tiene il suo posto e le colonne spariscono una alla volta: prima **Tipo**, poi **Risoluzione**, **Data di modifica** e **Dimensione**.
 - Selezione, trascinamento, menu del clic destro, filtro e tasti sono gli stessi della griglia. Per trascinare dei file, parti dalla miniatura o dal nome; dal resto della riga si disegna il rettangolo che seleziona.

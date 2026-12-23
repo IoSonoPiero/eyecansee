@@ -18,6 +18,7 @@ use crate::video_read::{slow_video, video_input_copied, video_still, SLOW};
 
 mod delete;
 mod meta;
+mod pixels;
 mod msg;
 mod original;
 #[cfg(feature = "pdf")]

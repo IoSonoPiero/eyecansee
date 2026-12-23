@@ -345,7 +345,7 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
-    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) {
+    if without_pixels(path) {
         return Some(Default::default());
     }
     if decode::is_played(path) {
@@ -390,6 +390,12 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
     Some(info)
 }
 
+/// Whether the file called `path` has no size in pixels to read: a model, a drawing, a PDF, or one
+/// that needs an engine not there.
+pub(crate) fn without_pixels(path: &str) -> bool {
+    crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path)
+}
+
 /// Whether the name `path` is that of a TIFF.
 pub(crate) fn tiff_name(path: &str) -> bool {
     crate::encode::Format::of_file(path) == Some(crate::encode::Format::Tiff)
@@ -420,13 +426,13 @@ async fn count_pages(op: &Store, file: &File) -> Option<u32> {
 }
 
 /// How much of a photo is read for its details when its thumbnail is already made.
-const HEAD: u64 = 256 * 1024;
+pub(crate) const HEAD: u64 = 256 * 1024;
 
 /// A video's or a sound's details: from the metadata the panel read already, else read as the
 /// panel does (container and tracks, not the whole file) and kept for both. A phone on Windows
 /// without partial reads would copy the whole video first: nothing then (the viewer reads it
 /// when the video is opened). Without the video engine nothing is read either.
-async fn video_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
+pub(crate) async fn video_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
     let key = crate::video_read::meta_key(op, file).await;
     let (b, k) = (base.to_string(), key.clone());
     let saved = tokio::task::spawn_blocking(move || thumbcache::load_meta(&b, &k)).await.ok().flatten();

@@ -10,7 +10,7 @@ use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::settings::{Settings, SortBy};
 
 /// The app in the details view on `dir`, in Italian, with what is drawn kept.
-fn details(dir: &Path) -> Harness {
+pub(crate) fn details(dir: &Path) -> Harness {
     let mut h = Harness::start_with(&format!("{}/", dir.display()), |s| s.view = View::Details);
     h.until(|a| a.items() > 0 && a.listing_pending.is_empty(), "the folder listed");
     h.app.i18n = crate::i18n::I18n::new("it");
@@ -34,12 +34,12 @@ fn mixed(name: &str) -> std::path::PathBuf {
 }
 
 /// The middle of the row at position `p` (".." is 0), `x` points from the left of the grid.
-fn row(h: &Harness, p: usize, x: f32) -> Pos2 {
+pub(crate) fn row(h: &Harness, p: usize, x: f32) -> Pos2 {
     h.app.grid_rect.unwrap().min + vec2(x, (p as f32 + 0.5) * ROW)
 }
 
 /// The titles drawn, from the left, each with where it is.
-fn titles(h: &Harness) -> Vec<(String, Rect)> {
+pub(crate) fn titles(h: &Harness) -> Vec<(String, Rect)> {
     let top = h.app.grid_rect.unwrap().top();
     let strip = Rect::from_x_y_ranges(h.app.grid_rect.unwrap().x_range(), top - TITLES..=top);
     let mut found: Vec<_> = h.painted.iter().filter(|(_, r)| strip.contains_rect(*r)).cloned().collect();
@@ -47,14 +47,14 @@ fn titles(h: &Harness) -> Vec<(String, Rect)> {
     found
 }
 
-fn click_title(h: &mut Harness, title: &str) {
+pub(crate) fn click_title(h: &mut Harness, title: &str) {
     let at = titles(h).into_iter().find(|(t, _)| t == title).unwrap_or_else(|| panic!("no title {title}")).1.center();
     h.click(at);
     h.until(|a| !a.files().is_empty(), "the folder sorted");
     h.frame(Vec::new());
 }
 
-fn names(app: &App) -> Vec<&str> {
+pub(crate) fn names(app: &App) -> Vec<&str> {
     (0..app.items()).filter_map(|i| app.item_path(i)).map(|p| p.trim_end_matches('/').rsplit('/').next().unwrap().to_string()).map(|n| &*n.leak()).collect()
 }
 
@@ -78,7 +78,7 @@ fn release(h: &mut Harness, at: Pos2) {
 }
 
 /// A click on a title sorts by it, ascending; a second one the other way; the item selected stays
-/// the same file; the folders first and, but by date, A-Z. The resolution is shown and does nothing.
+/// the same file; the folders first and, but by date, A-Z. The resolution: `pixel_order`.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn titles_sort() {
@@ -101,8 +101,6 @@ fn titles_sort() {
             assert_eq!(names(&h.app), wanted, "{title}, descending {desc}");
             assert_eq!(h.app.item_path(h.app.selected), kept, "{title}: another item selected");
         }
-        click_title(&mut h, "Risoluzione");
-        assert_eq!((h.app.settings.sort_by, h.app.settings.sort_desc), (by, false), "the resolution sorted");
     }
     // Another column after a descending one starts ascending; the date is the file's.
     click_title(&mut h, "Nome");
@@ -483,5 +481,5 @@ fn rows_for_a_screen_reader() {
     named("Lake, Cartella, ");
     named("Cartella superiore");
     let button = |label: &str| nodes.iter().any(|n| n.role() == accesskit::Role::Button && n.label() == Some(label));
-    assert!(button("Nome, Ordine crescente") && button("Dimensione") && !button("Risoluzione"));
+    assert!(button("Nome, Ordine crescente") && button("Dimensione") && button("Risoluzione"));
 }

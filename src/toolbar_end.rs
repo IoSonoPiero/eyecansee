@@ -185,8 +185,10 @@ impl App {
         if self.viewing.is_none() {
             let desc = self.settings.sort_desc;
             let (by, flip) = sort_buttons(ui, &self.i18n, (self.settings.sort_by, sort), desc);
-            if by != self.settings.sort_by || flip {
-                self.set_sort(by, desc != flip);
+            // The order already there too, clicked: back to it from that by resolution.
+            let by = by.filter(|by| *by != self.settings.sort_by || self.grid_shown.by_pixels.is_some());
+            if by.is_some() || flip {
+                self.set_sort(by.unwrap_or(self.settings.sort_by), desc != flip);
             }
             if view_button(ui, &self.i18n, self.settings.view) {
                 self.act = Some(Act::View(self.settings.view.other()));
@@ -205,22 +207,25 @@ fn clip_buttons(ui: &mut egui::Ui, i18n: &I18n) -> (bool, bool) {
     (copy, paste)
 }
 
-/// The sort drop-down (`width` wide) and direction: the order chosen and whether the direction
-/// was clicked.
-fn sort_buttons(ui: &mut egui::Ui, i18n: &I18n, (mut by, width): (SortBy, f32), desc: bool) -> (SortBy, bool) {
+/// The sort drop-down (`width` wide) and direction: the order clicked, if any, and whether the
+/// direction was.
+fn sort_buttons(ui: &mut egui::Ui, i18n: &I18n, (mut by, width): (SortBy, f32), desc: bool) -> (Option<SortBy>, bool) {
+    let mut chosen = None;
     egui::ComboBox::from_id_salt("sort")
         .width(width)
         .selected_text(i18n.t(by.label()))
         .show_list(ui, |ui| {
             for b in SortBy::ALL {
-                crate::confirm::choice(ui, &mut by, b, i18n.t(b.label()));
+                if crate::confirm::choice(ui, &mut by, b, i18n.t(b.label())).clicked() {
+                    chosen = Some(b);
+                }
             }
         })
         .response
         .on_hover_text(i18n.t("sort-by"));
     let arrow = icons::button(ui, if desc { icons::Line::SortDesc } else { icons::Line::SortAsc });
     let flip = ui.add(arrow).on_hover_text(i18n.t(if desc { "sort-desc" } else { "sort-asc" })).clicked();
-    (by, flip)
+    (chosen, flip)
 }
 
 /// The other view of the grid (#449), its icon and what it is: whether it was clicked.

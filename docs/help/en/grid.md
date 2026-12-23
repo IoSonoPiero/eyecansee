@@ -37,7 +37,8 @@ Folders always come first. They are sorted by name, or by date when you choose *
 
 ![Details view](icon://list) next to the button of the order, **View > Details** or **Ctrl + 2** shows one row for each folder and file, with a small thumbnail and five columns: **Name**, **Type**, **Size**, **Resolution** (the dimensions in pixels of photos and videos) and **Date modified**. ![Grid view](icon://layout-grid), **View > Grid** or **Ctrl + 1** goes back to the thumbnails. The choice holds for every folder, and at the next start too.
 
-- A click on the title of a column puts the files in that order, ascending; another click reverses it. The arrow next to the title says which order is on: it is the same as in the drop-down list, and the viewer follows it too. **Resolution** cannot be sorted by.
+- A click on the title of a column puts the files in that order, ascending; another click reverses it. The arrow next to the title says which order is on: it is the same as in the drop-down list, and the viewer follows it too.
+- **Resolution** puts the files in order by their number of pixels, those without a resolution last in both directions, and the folders by name. This order is not in the drop-down list: it holds for the open folder, until you choose another one or go to another folder. In a large folder the files not read yet stay last: the rows do not move by themselves, click again or press **F5** to put them in their place.
 - The resolution appears as the files are read. It stays empty when a file has none, and when the whole file would have to be read to know it.
 - In a narrow window the name keeps its room and the columns go one at a time: first **Type**, then **Resolution**, **Date modified** and **Size**.
 - Selection, dragging, the right-click menu, the filter and the keys are the same as in the grid. To drag files, start from the thumbnail or the name; from the rest of the row you draw the rectangle that selects.

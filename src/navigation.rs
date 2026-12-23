@@ -169,6 +169,7 @@ impl App {
     pub(crate) fn leave_source(&mut self) {
         log!("another place: closing the windows of {:?}", without_password(&self.base));
         self.stop_delete_check();
+        self.leave_pixel_order();
         self.delete_restore.delete_confirm = None;
         self.delete_restore.restore_conflict = None;
         self.delete_restore.restore_queue.clear();
@@ -290,6 +291,9 @@ impl App {
         // An opening still on its way is dropped: the user went elsewhere meanwhile.
         self.opening = None;
         self.leave_names(&dir);
+        if dir != self.dir {
+            self.leave_pixel_order();
+        }
         self.reveal = true;
         // On this computer, the last folder of each part (the computer, each external disk) for
         // the left panel, where the parts not in use show it under their name (#314).
@@ -361,6 +365,7 @@ impl App {
     /// the new listing arrives the old one is used, so the grid does not flash for a moment.
     pub(crate) fn refresh(&mut self) {
         log!("refresh");
+        self.pixels_to_read_again();
         let viewing = self.viewing;
         let path = viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
         let view = (self.zoom_of, self.turn, self.zoom);
@@ -464,6 +469,7 @@ impl App {
     /// the viewer, the viewer stays on its image, with its zoom and turns not saved: they went to
     /// the image sorted into its place, and Save wrote that one turned (audit 1.5, #198).
     pub(crate) fn set_sort(&mut self, by: settings::SortBy, desc: bool) {
+        self.grid_shown.by_pixels = None;
         self.settings.sort_by = by;
         self.settings.sort_desc = desc;
         self.settings.save();

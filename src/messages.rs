@@ -53,7 +53,7 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
 /// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
 fn keeps_deletions(app: &App, msg: &Msg) -> bool {
     match msg {
-        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
+        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Pixels { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
         Msg::Devices(d) => !app.open_device_gone(d),
         _ => false,
     }
@@ -78,6 +78,7 @@ impl App {
                 Msg::Loaded { generation, index, thumb, image, halves } if generation == self.generation => self.on_loaded(ctx, index, thumb, image, halves),
                 Msg::Meta { generation, index, meta } if generation == self.generation => self.on_meta(index, meta),
                 Msg::Info { generation, file, info } if generation == self.generation => self.on_info(file, info),
+                Msg::Pixels { of, found, sort } => self.on_pixels(&of, found, sort),
                 Msg::Mesh { generation, index, mesh } if generation == self.generation => self.on_mesh(index, mesh),
                 Msg::Drawing { generation, index, drawing } if generation == self.generation => self.on_drawing(index, drawing),
                 Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } => {} // folder has changed in the meantime
@@ -119,9 +120,7 @@ impl App {
                 #[cfg(feature = "print")]
                 Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
-                Msg::Motion(path, video) => {
-                    self.motion.read.insert(path, video);
-                }
+                Msg::Motion(path, video) => _ = self.motion.read.insert(path, video),
                 Msg::Pano(path, pano) => self.on_pano(path, pano),
                 Msg::EditPrepared(path, r) => self.on_edit_prepared(path, r),
                 Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),
@@ -268,7 +267,7 @@ impl App {
             let show = self.settings.show;
             l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
             l.files.retain(|f| show.allows(&f.path));
-            l.sort_items(self.settings.sort_by, self.settings.sort_desc);
+            self.put_in_order(&dir, l);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
             if self.base.starts_with("mtp://") && !dir.is_empty() {
@@ -307,6 +306,7 @@ impl App {
         // After the files followed: the viewer and the selection already on their file by then.
         if dir == self.dir {
             self.start_found();
+            self.pixels_again();
         }
     }
 

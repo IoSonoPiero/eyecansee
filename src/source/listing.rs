@@ -214,6 +214,22 @@ impl Listing {
         self.files = keyed.into_iter().map(|(_, f)| f).collect();
     }
 
+    /// By the number of pixels of each file (`of`), those without one last in descending order too,
+    /// ties broken by name; the folders by name (#449, the details view's Resolution).
+    pub fn sort_pixels(&mut self, of: impl Fn(&File) -> Option<u64>, desc: bool) {
+        self.dirs.sort_by(|a, b| natural(a, b));
+        let mut keyed: Vec<(Option<u64>, File)> = std::mem::take(&mut self.files).into_iter().map(|f| (of(&f), f)).collect();
+        keyed.sort_by(|(x, a), (y, b)| {
+            let primary = match (x, y) {
+                (Some(x), Some(y)) if desc => y.cmp(x),
+                (Some(x), Some(y)) => x.cmp(y),
+                _ => x.is_none().cmp(&y.is_none()),
+            };
+            primary.then_with(|| natural(&a.path, &b.path))
+        });
+        self.files = keyed.into_iter().map(|(_, f)| f).collect();
+    }
+
     /// The folders by date with `SortBy::Date`, those without one after the others, in
     /// descending order too, and among them by name; by name (ascending) otherwise.
     fn sort_dirs(&mut self, by: SortBy, desc: bool, tz: &jiff::tz::TimeZone) {
@@ -248,6 +264,29 @@ enum Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By pixels: 10 × 10 and 5 × 20 are the same, by name; without a size last both ways, by name;
+    /// the folders A-Z both ways, whatever order they were in.
+    #[test]
+    fn sort_pixels() {
+        let f = |path: &str| File { path: path.into(), size: 1, modified: String::new() };
+        let of = |f: &File| match f.path.as_str() {
+            "big.png" => Some(4_000_000_000 * 3),
+            "same10.png" | "same2.png" => Some(100),
+            "small.png" => Some(1),
+            _ => None,
+        };
+        let files = ["same10.png", "none2.mp3", "big.png", "none1.pdf", "same2.png", "small.png"];
+        for (desc, wanted) in [
+            (false, ["small.png", "same2.png", "same10.png", "big.png", "none1.pdf", "none2.mp3"]),
+            (true, ["big.png", "same2.png", "same10.png", "small.png", "none1.pdf", "none2.mp3"]),
+        ] {
+            let mut l = Listing { dirs: vec!["b/".into(), "a10/".into(), "a2/".into()], files: files.map(f).to_vec(), ..Default::default() };
+            l.sort_pixels(of, desc);
+            assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), wanted, "descending {desc}");
+            assert_eq!(l.dirs, ["a2/", "a10/", "b/"], "descending {desc}");
+        }
+    }
 
     #[test]
     fn sort_items() {

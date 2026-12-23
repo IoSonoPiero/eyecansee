@@ -524,6 +524,23 @@ fn load_info_exact(source: &str, file: &File) -> Option<crate::thumb_details::In
     .and_then(crate::thumb_details::Info::from_json)
 }
 
+/// `load_info` of many files (a folder) at once: one reading of the cache, none of their files.
+pub(crate) fn load_infos(source: &str, files: &[File]) -> Vec<Option<crate::thumb_details::Info>> {
+    let found = read(|conn| {
+        let one = conn.unchecked_transaction().ok()?;
+        let mut query = one.prepare("SELECT data FROM info WHERE source = ?1 AND path = ?2 AND size = ?3 AND modified = ?4").ok()?;
+        let info = |file: &File| query.query_row(params![source, file.path, file.size as i64, file.modified], |r| r.get::<_, String>(0)).ok();
+        Some(files.iter().map(info).collect::<Vec<_>>())
+    });
+    let found = found.unwrap_or_else(|| vec![None; files.len()]);
+    let kept = |(json, file): (Option<String>, &File)| match json {
+        Some(json) => crate::thumb_details::Info::from_json(&json),
+        // A phone's, under the key it had before #335 (`found`).
+        None => old_phone_key(&file.modified).and_then(|_| load_info(source, file)),
+    };
+    found.into_iter().zip(files).map(kept).collect()
+}
+
 pub fn save_info(source: &str, file: &File, info: &crate::thumb_details::Info) {
     send(Write::SaveInfo { source: source.to_string(), file: file.clone(), json: info.to_json() });
 }
