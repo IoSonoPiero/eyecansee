@@ -129,6 +129,7 @@ I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una v
 - Dopo una rotazione, **Salva** riscrive sopra l'originale solo JPEG (anche con estensione `.jfif` o `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF e QOI, e i file PSD (vedi [Ruotare e riflettere](rotate.md)): un ICO contiene più dimensioni, OpenEXR e HDR più di quello che si vede.
 - Le HEIC le scrive FFmpeg, quello del sistema o quello che EyeCanSee scarica una volta sola: il programma non ha un suo codificatore HEVC, per i brevetti (vedi [Salva come](save-as.md)).
 - Una foto salvata da una HEIC a 10 bit o HDR (come le foto HDR dell'iPhone) diventa una foto a 8 bit senza HDR e perde le immagini ausiliarie, come la mappa di guadagno HDR e la mappa di profondità ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
+- In un TIFF un'immagine a 16 bit resta a 16 bit per canale, ma una in grigio con la trasparenza diventa a colori a 8 bit; un PNG la mantiene com'è.
 - EyeCanSee non scrive JPEG XL (nel programma non c'è ancora un codificatore).
 
 ## Metadati nelle immagini salvate

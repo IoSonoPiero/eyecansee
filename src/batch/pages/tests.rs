@@ -107,9 +107,44 @@ fn pages_of_the_other_byte_order() {
     assert_eq!(greys, [0x1234, 0xABCD]);
 }
 
+/// TIFEX: the new TIFFs with transparency say what their fourth channel is (ExtraSamples, 338): not
+/// multiplied into the colours (2), as they are. Of one page or of several (Save as and Convert), in
+/// 8 and in 16 bits, whatever the compression; one without transparency has no such tag. The pixels
+/// are read back as they were.
+#[test]
+fn transparency_said_in_the_tiff() {
+    use crate::encode::TiffCompression as C;
+    use tiff::tags::Tag;
+    // Red, half clear: multiplied into the colours it would be 100.
+    let clear = image::Rgba([200u8, 30, 0, 128]);
+    let clear = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(8, 6, clear));
+    let deep = DynamicImage::ImageRgba16(clear.to_rgba16());
+    let grey = DynamicImage::ImageLumaA16(clear.to_luma_alpha16());
+    let said = |bytes: &[u8]| tiff::decoder::Decoder::new(Cursor::new(bytes)).unwrap().find_tag(Tag::ExtraSamples).unwrap().map(|v| v.into_u16_vec().unwrap());
+    let to = |image: &DynamicImage, tiff| Original::with_meta(image.clone(), &[]).encode(&Options { format: Format::Tiff, tiff, ..Options::default() }).unwrap();
+    for image in [&clear, &deep, &grey] {
+        for tiff in [C::None, C::Lzw, C::Deflate, C::PackBits] {
+            let one = to(image, tiff);
+            assert_eq!(said(&one), Some(vec![2]), "{:?}, {tiff:?}", image.color());
+            assert_eq!(crate::decode::decode_full(&one, "a.tif").unwrap().to_rgba8(), image.to_rgba8(), "{:?}, {tiff:?}", image.color());
+        }
+        let pages = rewrite::join(&[to(image, C::Lzw), to(image, C::None)]).unwrap();
+        let made = all(&pages, "a.tif", &Job { size: Size::Same, ..half(Some(Format::Tiff)) }).unwrap().remove(0).1;
+        assert_eq!((0..2).map(|n| said(&rewrite::one(&made, n).unwrap())).collect::<Vec<_>>(), [Some(vec![2]), Some(vec![2])], "{:?}", image.color());
+    }
+    for image in [DynamicImage::ImageRgb8(clear.to_rgb8()), DynamicImage::ImageRgb16(clear.to_rgb16()), DynamicImage::ImageLuma8(clear.to_luma8()), DynamicImage::ImageLuma16(clear.to_luma16())] {
+        let one = to(&image, C::Lzw);
+        assert_eq!(said(&one), None, "{:?}", image.color());
+        // What the guide says of a TIFF (`formats.md`): 16 bits stay, in greys too...
+        assert_eq!(crate::decode::decode_full(&one, "a.tif").unwrap().color(), image.color());
+    }
+    // ... but greys with transparency become colours of 8 bits.
+    assert_eq!(crate::decode::decode_full(&to(&grey, C::Lzw), "a.tif").unwrap().color(), image::ColorType::Rgba8);
+}
+
 /// `bytes` with a tag of the page `n` made one that cannot go to another file (519, the tables of
 /// an old JPEG), as an empty one: the page is read from the whole file (`rewrite::alone`).
-fn unmovable(mut bytes: Vec<u8>, n: usize) -> Vec<u8> {
+pub(crate) fn unmovable(mut bytes: Vec<u8>, n: usize) -> Vec<u8> {
     assert_eq!(bytes[..4], *b"II*\0");
     let at = tiff_file::pages(&mut Cursor::new(&bytes)).unwrap().list[n].at as usize;
     // Written again at the end, one entry longer, and the header or the page before sent there.
