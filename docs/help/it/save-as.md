@@ -33,7 +33,7 @@ Spunta **100%** per vedere i pixel veri. Poi trascina una delle due immagini per
 3. Controlla la cartella in **Cartella**: all'inizio è quella dell'originale. Per salvare altrove fai clic su **Sfoglia…** e scegli un'altra cartella, anche su un altro dispositivo: un telefono, un disco o un server salvato, come in [Convertire e ridimensionare le immagini](convert.md). **Invio** o **Usa questa cartella** la sceglie, **Esc** o **Annulla** tiene la cartella che avevi.
 4. Controlla il nome in **Nome del file** e fai clic su **Salva**.
 
-Se il nome è già preso in quella cartella, viene aggiunto " (2)" e la pagina lo dice prima che tu salvi. Se il nome viene preso mentre la pagina è aperta (da un altro programma, o da un altro computer su un server o in una cartella condivisa), il file nuovo prende lo stesso « (2)», e il file che c'è già resta com'è. Dopo il salvataggio la pagina si chiude.
+Se il nome è già preso in quella cartella, viene aggiunto " (2)" e la pagina lo dice prima che tu salvi. Se il nome viene preso mentre la pagina è aperta (da un altro programma, o da un altro computer su un server o in una cartella condivisa), il file nuovo prende comunque " (2)", e il file che c'è già resta com'è. Dopo il salvataggio la pagina si chiude.
 
 Se l'avevi aperta dal visore, il visore mostra poi il file nuovo, già ruotato o riflesso come l'avevi lasciato. Per mostrare un PDF gli serve il [motore PDF](components.md), e se non c'è ancora propone di scaricarlo; per salvare il PDF non serve. L'originale resta com'è sul disco: non è più segnato come modificato e la chiusura non chiede niente. Se hai salvato in un'altra cartella, il visore resta sull'originale, che torna a mostrarsi com'è sul disco, e un messaggio dice dov'è il file nuovo. Se chiudi la pagina senza salvare, o il salvataggio non riesce, il visore resta com'era, rotazioni comprese. Lo stesso vale se la apri dall'editor aperto dal visore: appena il file è salvato l'editor si chiude, e il visore fa come qui sopra.
 
@@ -60,7 +60,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima 
 - Un **PDF** ha l'immagine su una pagina girata come l'immagine, al centro, con margini di 1 cm e mai ingrandita; la pagina **Grande come l'immagine** non ha margini. Quanto è grande l'immagine sulla pagina è scritto in [Formati supportati](formats.md).
 - Sotto le opzioni una riga dice quando il file nuovo tiene esattamente gli stessi pixel ("Senza perdita").
 - Codifica aritmetica e JPEG senza perdita fanno file più piccoli o identici, ma molti programmi non li aprono.
-- Le HEIC le scrive FFmpeg, con il suo codificatore HEVC (x265, o kvazaar, che scrive solo a 8 bit): EyeCanSee non ne ha uno suo, per i brevetti di HEVC. Quando sul computer non c'è un FFmpeg che sappia scriverle, l'elenco mostra **HEIC (serve FFmpeg)**, in grigio: sceglierla apre **Serve FFmpeg**, dove **Scarica FFmpeg** lo scarica una volta sola (vedi [Componenti aggiuntivi](components.md)); appena c'è, HEIC viene scelta. Con **Sempre di sistema, qualunque versione sia** in **Strumenti > Opzioni… > Video**, e un FFmpeg di sistema che non sa scrivere HEVC, non si può scegliere; passandoci sopra si legge il perché. **10 bit per colore** è grigia quando quell'FFmpeg scrive solo a 8 bit.
+- Le HEIC le scrive FFmpeg, con il suo codificatore HEVC (x265, o kvazaar, che scrive solo a 8 bit): EyeCanSee non ne ha uno suo, per i brevetti di HEVC. Quando sul computer non c'è un FFmpeg che sappia scriverle, l'elenco mostra **HEIC (serve FFmpeg)**, in grigio: se la scegli si apre **Serve FFmpeg**, dove **Scarica FFmpeg** lo scarica una volta sola (vedi [Componenti aggiuntivi](components.md)); appena c'è, HEIC viene scelta. Con **Sempre di sistema, qualunque versione sia** in **Strumenti > Opzioni… > Video**, e un FFmpeg di sistema che non sa scrivere HEVC, non si può scegliere; passandoci sopra si legge il perché. **10 bit per colore** è grigia quando quell'FFmpeg scrive solo a 8 bit.
 
 ## File con più pagine
 
@@ -74,7 +74,7 @@ Per avere un JPEG o un PNG di ogni pagina usa [Convertire e ridimensionare](conv
 
 ## Metadati
 
-**Metadati** dice cosa tiene il file nuovo dei metadati dell'originale, e parte da **Tutti (EXIF, XMP, IPTC, profilo colore)**: la fotocamera, la data dello scatto, il luogo (GPS), autore, copyright, descrizioni, parole chiave, il profilo colore e la risoluzione (punti per pollice). Le altre due scelte servono per una copia da condividere:
+**Metadati** dice quali metadati dell'originale restano nel file nuovo, e parte da **Tutti (EXIF, XMP, IPTC, profilo colore)**: la fotocamera, la data dello scatto, il luogo (GPS), autore, copyright, descrizioni, parole chiave, il profilo colore e la risoluzione (punti per pollice). Le altre due scelte servono per una copia da condividere:
 
 - **Tutti tranne il luogo (senza posizione GPS)**: gli stessi senza il luogo dello scatto: la posizione GPS (con altitudine e direzione), e città, regione, paese e località scritti nell'XMP o nell'IPTC.
 - **Nessuno (solo il profilo colore)**: solo il profilo colore, che serve all'immagine per mostrare i colori giusti.
@@ -95,7 +95,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 - Un'immagine animata (GIF, WebP, APNG, AVIF) viene salvata come un'immagine sola: dal visore il fotogramma che si sta guardando, a piena qualità; dalla griglia il primo. Se il visore mostra solo il primo (vedi [Limiti noti](limits.md)), viene salvato quello. La pagina lo dice.
 - Un modello glTF che mette una sua parte più volte nella gerarchia, cosa che il formato non permette, mostra quella parte una volta sola: il file nuovo la contiene una volta sola, e la pagina lo dice.
 - Un'immagine più lunga di 65500 pixel su un lato va in un PDF solo con **Senza perdita**: altrimenti la pagina dice che è troppo grande.
-- Un PDF può arrivare a 1 GB. Se fosse più grande non viene creato, e la pagina lo dice: scegli una qualità più bassa, o salva meno pagine.
+- Un PDF può arrivare a 1 GB. Se risulta più grande non viene creato, e la pagina lo dice: scegli una qualità più bassa, o salva meno pagine.
 - Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer non viene aperta subito: una finestra dice quanta memoria le serve e propone **Apri comunque** (il computer può allora rallentare molto, oppure il sistema può chiudere EyeCanSee). La scelta vale per quel file finché EyeCanSee resta aperto. **Annulla** è la scelta predefinita (anche con **Invio** ed **Esc**) e chiude la pagina.
 - EyeCanSee non sa scrivere JPEG XL, e scrive HEIC solo tramite FFmpeg: vedi [Formati supportati](formats.md).
 - Solo JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF, QOI e i file PSD (appiattiti) si possono anche riscrivere sopra l'originale dopo una rotazione (vedi [Ruotare e riflettere](rotate.md)); gli altri formati solo da questa pagina.

@@ -39,7 +39,7 @@ Il resto è nella barra delle proprietà:
 - **Opacità**.
 - ![Porta in primo piano](icon://to-front) **Porta in primo piano** e ![Porta dietro](icon://to-back) **Porta dietro**: sopra tutti gli altri oggetti, o sotto.
 
-Ognuno di questi è un passo di Annulla. Anche se ruoti, rifletti o ridimensioni il pezzo molte volte, viene sempre ridisegnato dai pixel incollati, quindi non perde qualità, e il file salvato è quello che vedi.
+Ognuno di questi è un passo di Annulla. Anche se ruoti, rifletti o ridimensioni il pezzo molte volte, viene sempre ridisegnato a partire dai pixel incollati, quindi non perde qualità, e il file salvato è quello che vedi.
 
 ## Filtri su una zona
 
