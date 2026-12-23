@@ -60,9 +60,8 @@ pub(crate) fn run() -> eframe::Result {
     let mut settings = Settings::load();
     let backends = gpu_start::before_window(&mut settings);
     engine::set_choice(settings.video_engine);
-    // The window is matched to its .desktop file by this id (in Flatpak, the id of the app).
-    let app_id = flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into());
-    let viewport = window_options::started(window_options::viewport(app_id), &settings);
+    let app_id = window_options::app_id(flatpak_id);
+    let viewport = window_options::started(window_options::viewport(app_id.clone()), &settings);
     // Not maximized: on Windows moved inside the screen's free area once made (#109).
     #[cfg(windows)]
     let fit_window = window_options::fits(&settings);
@@ -80,6 +79,7 @@ pub(crate) fn run() -> eframe::Result {
             {
                 window_front::remember(cc);
                 crate::window_parent::remember(cc);
+                window_options::x11_class::set(&app_id);
             }
             #[cfg(windows)]
             system_theme::caption::remember(cc, match settings.theme {

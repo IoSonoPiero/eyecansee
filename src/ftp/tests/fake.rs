@@ -83,6 +83,8 @@
 //!   for an item and for one reached through a link (as ProFTPD, 16/12: the device and inode);
 //!   the same in `/dup-untold/`, on a server that tells nothing (FTPDUP, 23/12; `UNTOLD`), and
 //!   `/dup-file/`: `x.jpg` and `l.jpg`, a link to it, which LIST shows as a link;
+//! - for a link to a file shown as the file it leads to (FTPFC, 23/12): `/dup-apache/`,
+//!   `/dup-apache-two/`, `/dup-big/` and `/dup-big-two/` (`fake/followed.rs`);
 //! - `/pf/`, listed as ProFTPD with `ShowSymlinks off` lists a folder, the folders "." and ".."
 //!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead,
 //!   and every folder once a test sets `Seen::tells` (B2C, 19/12: where the listings tell no link
@@ -104,6 +106,7 @@
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
+mod followed;
 mod glob;
 mod odd;
 mod proftpd;
@@ -306,6 +309,20 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "dup-file", Kind::Dir),
     ("dup-file", "x.jpg", Kind::File(PHOTO)),
     ("dup-file", "l.jpg", Kind::FileLink("dup-file", "x.jpg")),
+    ("", "dup-apache", Kind::Dir),
+    ("dup-apache", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-apache", "link.jpg", Kind::FileLink("dup-apache", "photo.jpg")),
+    ("dup-apache", "copy.jpg", Kind::File(followed::BIG)),
+    ("", "dup-apache-two", Kind::Dir),
+    ("dup-apache-two", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-apache-two", "link.jpg", Kind::FileLink("dup-apache-two", "photo.jpg")),
+    ("", "dup-big", Kind::Dir),
+    ("dup-big", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-big", "link.jpg", Kind::FileLink("dup-big", "photo.jpg")),
+    ("dup-big", "twin.jpg", Kind::File(followed::BIG)),
+    ("", "dup-big-two", Kind::Dir),
+    ("dup-big-two", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-big-two", "link.jpg", Kind::FileLink("dup-big-two", "photo.jpg")),
     ("", "refuse", Kind::Dir),
     ("refuse", "free.jpg", Kind::File(PHOTO)),
     ("refuse", "taken.jpg", Kind::File(PHOTO)),
@@ -612,6 +629,9 @@ impl Seen {
         if proftpd::faithful(&dir) || self.tells.load(Ordering::SeqCst) {
             return Some(self.mlsd_proftpd(&dir));
         }
+        if followed::here(&dir) {
+            return Some(self.mlsd_followed(&dir));
+        }
         if let Some((_, link)) = DIALECTS.iter().find(|(d, _)| *d == dir) {
             return Some(self.mlsd_as(&dir, link));
         }
@@ -645,6 +665,11 @@ impl Seen {
         let (dir, name) = self.split(path)?;
         if !self.has_mlst(path) {
             return None;
+        }
+        if followed::here(&dir) {
+            let lines = self.mlsd_followed(&dir);
+            let facts = lines.lines().find(|l| l.ends_with(&format!("; {name}")))?;
+            return Some(format!("250-Start of list for {path}\r\n {facts}\r\n250 End of list"));
         }
         let unique = match self.folder(path) {
             Some(real) => format!("d{real}"),
@@ -784,6 +809,9 @@ impl Seen {
 
 /// A line of LIST for the item `name` of the real folder `dir` (`Seen::listing`).
 fn line(dir: &str, name: &str, kind: &Kind) -> String {
+    if let Some(line) = followed::line(dir, name, kind) {
+        return line;
+    }
     let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || proftpd::faithful(dir));
     match kind {
         Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
