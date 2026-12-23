@@ -863,7 +863,7 @@ mod tests {
         let _ = p.kept_why.set((crate::ftp::stopped::NAME, "sposta\u{1} prova".into()));
         let _ = p.begun.set(std::time::Instant::now().checked_sub(std::time::Duration::from_secs(2)).unwrap());
         for (lang, title, first, kept) in [
-            ("it", "Spostato in parte", "1 file spostato in /to/.\n\n2,0 MB in 2 s, ", ".\n\n1 file non spostato:\nÈ stato copiato, ma l'originale è rimasto dove era.\nMotivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può scambiare con un altro nome, quindi lì EyeCanSee non elimina niente."),
+            ("it", "Spostato in parte", "1 file spostato in /to/.\n\n2,0 MB in 2 s, ", ".\n\n1 file non spostato:\nÈ stato copiato, ma l'originale è rimasto dove era.\nMotivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente."),
             ("en", "Partly moved", "1 file moved to /to/.\n\n2.0 MB in 2 s, ", ".\n\n1 file not moved:\nIt was copied, but the original stayed where it was.\nReason: sposta contains “ prova”, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there."),
         ] {
             let part = super::quiet_copy(&crate::i18n::I18n::new(lang), true, "/to/", &Ok(()), &p);
