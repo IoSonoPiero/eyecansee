@@ -2250,7 +2250,7 @@ pdfpages-form = Questo PDF contiene un modulo che EyeCanSee non riesce a ripulir
 pdfpages-copy-word = modificato
 # Nella barra di stato.
 pdfpages-saved = { $name } salvato.
-pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z lo annulla.
+pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z annulla il salvataggio.
 # Perché Salva e Salva come sono spenti.
 pdfpages-nothing = Non è cambiato niente.
 pdfpages-too-many = Troppe modifiche in una volta sola per il motore PDF. Annulla le ultime finché Salva non funziona, salva, poi fai le altre.
