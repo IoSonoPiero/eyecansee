@@ -244,6 +244,10 @@ fn an_error_leaves_on_the_image() {
         let allow = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
         if gone {
             std::fs::rename(dir.join("a.png"), dir.join("moved.png")).unwrap();
+            // Only the save is tried here: as if the folder were being read again already, or the
+            // file found gone closes the viewer too, before or after this looks (`notice_gone`).
+            let open = h.app.dir.clone();
+            h.app.relisting.insert(open);
         } else {
             allow(0o555);
         }
