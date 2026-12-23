@@ -116,11 +116,16 @@ impl App {
     /// window, and the keys must not reach the grid under them. Nor those of a window that asks:
     /// typed in its field, F5 and F11 went past it (#311).
     pub(crate) fn keys_free(&self) -> bool {
+        self.convert.is_none() && self.editor.is_none() && self.show.is_none() && !self.page_over() && !self.asking()
+    }
+
+    /// A page of its own over the grid or the viewer: the duplicates, or the pages of a PDF.
+    pub(crate) fn page_over(&self) -> bool {
         #[cfg(feature = "pdf")]
         if self.pdf_pages_shown() {
-            return false;
+            return true;
         }
-        self.convert.is_none() && self.editor.is_none() && self.show.is_none() && !self.dup_page_shown() && !self.asking()
+        self.dup_page_shown()
     }
 
     /// The panels of the window: the "Save in another format" page, or the bars with the viewer

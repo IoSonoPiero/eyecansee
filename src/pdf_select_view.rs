@@ -196,7 +196,7 @@ impl App {
     /// viewer: the guide, the Options or a window that asks (`asking`), Measure's results (the same
     /// as `input_hook` asks before it copies the files).
     pub(crate) fn pdf_select_has_keys(&self, ctx: &egui::Context) -> bool {
-        let over = self.convert.is_some() || self.dup_page_shown() || self.show.is_some() || self.editor.is_some() || self.rename.is_some() || self.new_folder.is_some();
+        let over = self.convert.is_some() || self.page_over() || self.show.is_some() || self.editor.is_some() || self.rename.is_some() || self.new_folder.is_some();
         let windows = self.help.open || self.asking() || self.measure_copies();
         let egui = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
         let label = ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();

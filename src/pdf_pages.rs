@@ -1,31 +1,41 @@
 //! "Edit pages…" of a PDF: a page of the window of its own with all its pages, small, to turn, take
 //! out, move and copy into a new file. Nothing here touches the file: what changes is a list in the
 //! memory (`order`), drawn by `view`; Save, Save as and Extract (`save`) ask the PDF engine for the
-//! new file with a plan of it (`Order::plan`). On in the test copy only (`on`).
+//! new file with a plan of it (`Order::plan`). `open`: on which file, and the PDF read; `keys`: the
+//! keyboard. On in the test copy only (`on`).
 
-// The pieces are written apart, on this skeleton: to be taken out once the menus and Ctrl + E open
-// the page and Save writes.
-#![allow(dead_code)]
-
+mod keys;
+mod open;
 mod order;
+// Written apart: to be taken out once Save writes.
+#[allow(dead_code)]
 pub(crate) mod save;
 mod view;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use eframe::egui;
 
 use crate::App;
+use crate::i18n::I18n;
 use crate::pages_jobs::Choice;
 use crate::pdf::{Doc, Seen, Writable};
+use crate::save_dialogs::After;
 
 use order::Order;
+use save::Ask;
+
+/// The lists of the Keys button of the page.
+pub(crate) const KEYS: &[&str] = &["hint-pages-choose", "hint-pages-edit", "hint-pages-file"];
 
 /// The part of `App` about it.
 #[derive(Default)]
 pub(crate) struct State {
     /// The page open, over the viewer or the grid it was opened from.
     page: Option<Page>,
+    /// The PDF being read for it.
+    opening: Option<open::Opening>,
     save: save::State,
 }
 
@@ -35,12 +45,38 @@ pub(crate) struct Page {
     /// The one of the viewer, or read for this.
     doc: Arc<Doc>,
     /// What its file was like when the page was opened: another one is not written over.
+    #[allow(dead_code, reason = "read by Save (`Page::still`)")]
     seen: Seen,
     /// What can be done with it, as the engine says; `None` inside: an engine before 1.5, to update.
     can: Result<Option<Writable>, String>,
     order: Order,
     /// The pages chosen, by their place in `order`.
     choice: Choice,
+    look: view::Look,
+    /// Why the last key did nothing (a Fluent id), until the next one that does something.
+    note: Option<&'static str>,
+}
+
+/// What the keys, the buttons and the pointer ask: done once the page is drawn, never while it is.
+#[derive(Clone, Debug)]
+enum Do {
+    /// The pages chosen turned, by quarters clockwise.
+    Turn(u8),
+    Remove,
+    /// The pages chosen one place on (`true`) or back.
+    Shift(bool),
+    /// The page `held` let go before the one at `before`: with the others chosen if it is, or alone.
+    Drop { held: usize, before: usize },
+    Undo,
+    Redo,
+    /// All the pages chosen, or none.
+    All(bool),
+    /// The page `at` in or out of the choice; with `shift` all those up to it (`Choice::click`).
+    Tick { at: usize, shift: bool },
+    /// The keyboard on the page at this place.
+    Go(usize),
+    Ask(Ask),
+    Close,
 }
 
 impl Page {
@@ -49,7 +85,103 @@ impl Page {
     pub(crate) fn read(path: String, doc: Arc<Doc>) -> Self {
         let (seen, can) = (doc.file.seen(), doc.file.writable());
         let (order, choice) = (Order::new(doc.pages), Choice::new(doc.pages as usize, None));
-        Page { path, doc, seen, can, order, choice }
+        Page { path, doc, seen, can, order, choice, look: view::Look::default(), note: None }
+    }
+
+    /// The page `shown` in the viewer (from 0) chosen, with the keyboard on it.
+    fn start_at(&mut self, shown: Option<usize>) {
+        let shown = shown.filter(|n| *n < self.order.sheets().len());
+        self.choice = Choice::new(self.order.sheets().len(), shown);
+        self.look.go(shown.unwrap_or(0));
+    }
+
+    /// Why nothing can be changed, said at the top of the page with the tools off. `rule`: the
+    /// owner's ban on changing it is respected (`App::pdf_change_rule`).
+    fn barred(&self, i18n: &I18n, rule: bool) -> Option<String> {
+        let id = match &self.can {
+            Err(e) => return Some(i18n.told(e)),
+            Ok(None) => "pdfpages-old-engine",
+            Ok(Some(can)) if !can.pdfium => "pdfpages-backup-engine",
+            Ok(Some(can)) if !can.change && rule => "pdfpages-denied",
+            Ok(Some(_)) => return None,
+        };
+        Some(i18n.t(id))
+    }
+
+    /// It has a digital signature, which a change breaks.
+    fn signed(&self) -> bool {
+        matches!(&self.can, Ok(Some(can)) if can.signatures > 0)
+    }
+
+    /// Why `what` would do nothing now (a Fluent id).
+    fn off(&self, what: &Do) -> Option<&'static str> {
+        let chosen = || self.choice.pages(true).len();
+        match what {
+            Do::Turn(_) | Do::Shift(_) | Do::Remove | Do::Ask(Ask::Extract) if chosen() == 0 => Some("pages-none-chosen"),
+            Do::Remove if chosen() == self.order.sheets().len() => Some("tiff-error-no-pages"),
+            Do::Undo if !self.order.steps().0 => Some("edit-off-undo"),
+            Do::Redo if !self.order.steps().1 => Some("edit-off-redo"),
+            _ => None,
+        }
+    }
+
+    /// What `what` changes here: the order, the choice, the place of the keyboard.
+    fn make(&mut self, what: &Do) {
+        match *what {
+            Do::Turn(quarters) => self.change(|order, chosen| order.turn(chosen, quarters)),
+            Do::Remove => self.change(|order, chosen| _ = order.remove(chosen)),
+            Do::Shift(on) => self.change(|order, chosen| {
+                if let (Some(first), Some(last)) = (chosen.first(), chosen.last()) {
+                    order.move_to(chosen, if on { last + 2 } else { first.saturating_sub(1) });
+                }
+            }),
+            Do::Drop { held, before } => {
+                if !self.choice.has(held) {
+                    self.choice = Choice::new(self.order.sheets().len(), Some(held));
+                }
+                self.look.cursor = held;
+                self.change(|order, chosen| order.move_to(chosen, before));
+            }
+            Do::Undo => self.change(|order, _| _ = order.undo()),
+            Do::Redo => self.change(|order, _| _ = order.redo()),
+            Do::All(on) => self.choice.all(on),
+            Do::Tick { at, shift } if at < self.order.sheets().len() => {
+                self.choice.click(at, shift);
+                self.look.cursor = at;
+            }
+            Do::Go(at) => self.look.go(at.min(self.order.sheets().len().saturating_sub(1))),
+            Do::Tick { .. } | Do::Ask(_) | Do::Close => {}
+        }
+    }
+
+    /// The order changed by `change`, given the places chosen. The choice and the keyboard stay on
+    /// their pages wherever they go; pages that come back (undone) are chosen, to be seen.
+    fn change(&mut self, change: impl FnOnce(&mut Order, &[usize])) {
+        let chosen = self.choice.pages(true);
+        let before = self.order.sheets().to_vec();
+        change(&mut self.order, &chosen);
+        let after = self.order.sheets();
+        if before == after {
+            return;
+        }
+        let on: HashSet<u32> = chosen.iter().map(|&n| before[n].from).collect();
+        let there: HashSet<u32> = before.iter().map(|s| s.from).collect();
+        let mut choice = Choice::new(after.len(), None);
+        let mut back = None;
+        for (n, sheet) in after.iter().enumerate() {
+            let new = !there.contains(&sheet.from);
+            back = back.or(new.then_some(n));
+            if new || on.contains(&sheet.from) {
+                choice.click(n, false);
+            }
+        }
+        self.choice = choice;
+        // On the first that came back; its page taken out: the one that came after it.
+        let was = self.look.cursor;
+        let place = back.or_else(|| before.get(was).and_then(|s| after.iter().position(|a| a.from == s.from)));
+        let gone = chosen.iter().filter(|n| **n < was).count();
+        self.look.cursor = place.unwrap_or(was.saturating_sub(gone)).min(after.len() - 1);
+        self.look.held = None;
     }
 }
 
@@ -80,35 +212,115 @@ pub(crate) fn pretend_on() -> impl Drop {
 }
 
 impl App {
-    /// Why "Edit pages…" is off for the file chosen (`path`: the one under the pointer).
-    pub(crate) fn pdf_pages_off(&self, _path: Option<String>) -> Option<String> {
-        // Off until it is written.
-        Some(String::new())
-    }
-
-    /// "Edit pages…", from the menus and Ctrl + E.
-    pub(crate) fn open_pdf_pages(&mut self, _ctx: &egui::Context, path: Option<String>) {
-        if on() && self.pdf_pages_off(path).is_none() {
-            // To write: the PDF read and `Page::read` on a thread of its own, then `pdf_pages.page`.
-            log!("pdf pages: asked");
-        }
-    }
-
     pub(crate) fn pdf_pages_shown(&self) -> bool {
-        self.pdf_pages.page.is_some()
+        self.pdf_pages.page.is_some() || self.pdf_pages.opening.is_some()
+    }
+
+    /// Whether the ban on changing it that a PDF's owner wrote in it is respected.
+    pub(crate) fn pdf_change_rule(&self) -> bool {
+        // To write: the box of the Options, under those of printing and copying.
+        true
+    }
+
+    /// The PDF of the page open cannot be changed: the Keys list leaves out the keys that would.
+    pub(crate) fn pdf_pages_barred(&self) -> bool {
+        self.pdf_pages.page.as_ref().is_some_and(|p| p.barred(&self.i18n, self.pdf_change_rule()).is_some())
     }
 
     pub(crate) fn pdf_pages_page(&mut self, ui: &mut egui::Ui) {
-        if let Some(page) = &mut self.pdf_pages.page {
-            view::page(ui, page, &self.i18n);
+        let ctx = ui.ctx().clone();
+        self.pdf_pages_come();
+        let keys = self.pdf_pages_keys(&ctx);
+        let offs = self.pdf_pages_offs();
+        let Some(page) = &mut self.pdf_pages.page else {
+            egui::CentralPanel::default().show(ui, |ui| crate::theme::loading(ui, self.i18n.t("loading-file"), None));
+            if keys.iter().any(|k| matches!(k, Do::Close)) {
+                self.close_pdf_pages();
+            }
+            return;
+        };
+        let drawn = view::page(ui, page, &self.i18n, &offs);
+        if drawn.keys.clicked() {
+            self.keys_open = !self.keys_open;
+        }
+        if self.keys_open || drawn.keys.hovered() {
+            self.keys_window(&ctx, KEYS, drawn.bar_top);
+        }
+        for what in keys {
+            // Over the pages, or on nothing: the keyboard follows them.
+            if let Some(page) = &mut self.pdf_pages.page {
+                page.look.follow |= page.look.has_keys(&ctx, &page.order);
+            }
+            self.pdf_pages_do(&what, &offs, true);
+        }
+        for what in drawn.asked {
+            self.pdf_pages_do(&what, &offs, false);
+        }
+        if self.pdf_pages.page.as_ref().is_some_and(|p| p.look.follow) {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The keys of the page, unless a window over it, a menu or a field has them, or the new file
+    /// is being written.
+    fn pdf_pages_keys(&self, ctx: &egui::Context) -> Vec<Do> {
+        let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
+        if self.asking() || self.pdf_pages_busy() || modal || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+            return Vec::new();
+        }
+        keys::read(ctx, self.pdf_pages.page.as_ref())
+    }
+
+    /// Why the buttons are off, asked before the page is drawn.
+    fn pdf_pages_offs(&self) -> view::Offs {
+        let Some(page) = &self.pdf_pages.page else { return view::Offs::default() };
+        let barred = page.barred(&self.i18n, self.pdf_change_rule());
+        let save = [Ask::Save, Ask::SaveAs, Ask::Extract].map(|ask| {
+            let why = page.off(&Do::Ask(ask.clone())).map(|id| self.i18n.t(id));
+            barred.clone().or(why).or_else(|| self.pdf_pages_save_off(&ask))
+        });
+        view::Offs { barred, save, busy: self.pdf_pages_busy() }
+    }
+
+    /// `what` done, or, asked with a key (`key`) while it is off, why it is not.
+    fn pdf_pages_do(&mut self, what: &Do, offs: &view::Offs, key: bool) {
+        let Some(page) = &mut self.pdf_pages.page else { return };
+        let changes = matches!(what, Do::Turn(_) | Do::Remove | Do::Shift(_) | Do::Drop { .. } | Do::Undo | Do::Redo);
+        // Said at the top already.
+        if changes && (offs.barred.is_some() || offs.busy) {
+            return;
+        }
+        let off = page.off(what);
+        page.note = off.filter(|_| key);
+        if off.is_some() {
+            return;
+        }
+        log!("pdf pages: {what:?}");
+        page.make(what);
+        match what {
+            Do::Ask(ask) if offs.barred.is_none() => self.pdf_pages_ask(ask.clone()),
+            Do::Close => self.leave_pdf_pages(),
+            _ => {}
+        }
+    }
+
+    /// Esc and Close: back to where it was opened from; changes not saved are asked about first.
+    fn leave_pdf_pages(&mut self) {
+        if self.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()) {
+            self.pdf_pages_ask(Ask::Leave(After::Close));
+        } else {
+            self.close_pdf_pages();
         }
     }
 
     /// Back to where it was opened from, without asking.
     pub(crate) fn close_pdf_pages(&mut self) {
-        self.pdf_pages.page = None;
+        (self.pdf_pages.page, self.pdf_pages.opening) = (None, None);
     }
 }
+
+#[cfg(test)]
+mod app_tests;
 
 #[cfg(test)]
 mod tests {

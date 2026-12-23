@@ -1,6 +1,6 @@
 # Scorciatoie da tastiera
 
-Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor e in Trova duplicati il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo. In cima, sotto **Adesso**, ci sono i tasti di ciò che è aperto in quel momento, finché è aperto: una finestra sopra la pagina o il riquadro di un lavoro in corso, la barra degli indirizzi mentre ci scrivi, la casella di ricerca di un PDF o il suo testo selezionato, una stampa in preparazione, la Misura quando è accesa e, nell'editor, lo strumento in uso; gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**. Questa pagina li ha tutti.
+Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto accanto a ogni voce, e passando sopra un pulsante della barra degli strumenti compaiono il nome e il tasto. Nella griglia, nel visore, nell'editor, in Trova duplicati e in Modifica pagine di un PDF il pulsante **Tasti** in basso a destra elenca i tasti di ciò che stai facendo. In cima, sotto **Adesso**, ci sono i tasti di ciò che è aperto in quel momento, finché è aperto: una finestra sopra la pagina o il riquadro di un lavoro in corso, la barra degli indirizzi mentre ci scrivi, la casella di ricerca di un PDF o il suo testo selezionato, una stampa in preparazione, la Misura quando è accesa e, nell'editor, lo strumento in uso; gli altri stanno sotto i loro titoli, come **Altri file** o **Strumenti**. Questa pagina li ha tutti.
 
 ## Ovunque
 
@@ -74,7 +74,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | Canc | Elimina (vedi [Eliminare e cestino](delete.md)) |
 | **Maiusc + Canc** | Elimina definitivamente |
 | **Ctrl + N** | Nuova immagine (vedi [Nuova immagine](new-image.md)) |
-| **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)) |
+| **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)); su un PDF, modifica le pagine (vedi [Documenti PDF](pdf.md)) |
 | **Ctrl + B** | Converti… (vedi [Convertire e ridimensionare le immagini](convert.md)) |
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
 | **Ctrl + P** | Stampa le immagini e i documenti PDF selezionati (vedi [Stampare](print.md)) |
@@ -214,6 +214,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | **Ctrl + P** | Stampa (vedi [Stampare](print.md)) |
 | F9 | Mostra o nasconde le miniature delle pagine (PDF di più pagine) |
 | **Ctrl + L** | Riquadro dei livelli (PDF con livelli) |
+| **Ctrl + E** | Modifica le pagine |
 | Doppio clic fuori dal testo | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 | Esc | Con del testo selezionato toglie la selezione; altrimenti torna alla griglia, o chiude EyeCanSee come sopra |
 | Invio | Torna alla griglia |
@@ -268,3 +269,4 @@ Vedi [Modificare un'immagine](editor.md).
 
 - **Salva come**: **Tab** e **Maiusc + Tab** passano tra i suoi controlli, le frecce passano dall'uno all'altro, **Invio** o **Spazio** premono quello evidenziato; **Esc** chiude la pagina senza salvare.
 - **Trova duplicati**: **↑** e **↓** passano tra le copie, **Spazio** mette o toglie la spunta, **Esc** chiude. Invio non elimina. **Tab** va ai controlli della pagina; lì le frecce passano dall'uno all'altro.
+- **Modifica pagine** di un PDF: le frecce passano tra le pagine, **Spazio** mette la spunta, **Ctrl + ←** e **Ctrl + →** spostano le pagine spuntate, **Canc** le toglie, **Esc** chiude. Tutti i suoi tasti sono in [Documenti PDF](pdf.md).

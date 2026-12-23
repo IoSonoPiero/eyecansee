@@ -332,11 +332,12 @@ impl App {
     }
 
     /// The View menu's entries of a PDF: its first and last page (`Act::Page`, PDF35), its strip
-    /// of thumbnails (`Act::PdfStrip`, PDF36).
+    /// of thumbnails (`Act::PdfStrip`, PDF36). And "Edit pages…" of the menus (`Act::PdfPages`).
     pub(crate) fn pdf_act(&mut self, ctx: &egui::Context, act: crate::actions::Act) {
         match act {
             crate::actions::Act::Page(mv) => self.pdf_move(ctx, vec![mv]),
             crate::actions::Act::PdfStrip => self.pdf_strip_toggle(ctx),
+            crate::actions::Act::PdfPages(path) => self.open_pdf_pages(ctx, path),
             _ => {}
         }
     }

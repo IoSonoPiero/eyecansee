@@ -2188,6 +2188,26 @@ pages-off-one = This file has only one page.
 pages-off-temp = This is a temporary copy made by Windows: first copy the file to a folder of the computer.
 pages-off-here = Here a file cannot be replaced safely. Use Extract pages… and tick the pages to keep.
 ## Pages of a PDF: the page with all of them (src/pdf_pages.rs)
+menu-edit-pages = Edit pages…
+pdfpages-title = Pages of { $name }
+pdfpages-remove = Remove the ticked pages
+pdfpages-was = was page { $n }
+pdfpages-turned = turned { $degrees }° clockwise
+pdfpages-number-was = { $n } (was { $was })
+pdfpages-moving = { $n ->
+    [one] Move { $n } page
+   *[other] Move { $n } pages
+}
+pdfpages-signed = This PDF has a digital signature, and a change would break it. Save as… and Extract pages… put your changes in a new file.
+pdfpages-denied = The author of this document does not allow changing it. To change this: Tools > Options… > PDF.
+pdfpages-backup-engine = This PDF opens only with the backup engine: its pages can be viewed and printed, not changed.
+pdfpages-old-engine = The PDF engine you have cannot change pages: update it from Tools > Options… > Add-ons.
+pdfpages-choose-one = Select a single PDF.
+pdfpages-password = This PDF has a password: open it first and type the password.
+hint-pages-choose = Arrows, Home, End, Page Up, Page Down: move | Space: tick or untick the page | Shift + Space: tick or untick up to the page | Ctrl + A: tick all
+hint-pages-edit = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + ←, Ctrl + →: move the ticked pages back, forward | Del: remove | Ctrl + Z: undo | Ctrl + Y, Ctrl + Shift + Z: redo
+hint-pages-file = Ctrl + S, Ctrl + Shift + S: save, save as | Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close
+keys-edit-pages = edit pages
 
 ## Pages of a PDF: Save, Save as, Extract (src/pdf_pages/save.rs)
 
@@ -3189,6 +3209,7 @@ letter-tf-rotate-cw = C
 letter-tf-rotate-ccw = A
 letter-tf-rotate-180 = R
 letter-menu-edit-image = E
+letter-menu-edit-pages = E
 letter-menu-rotate-crop = P
 letter-menu-open-selected = O
 letter-menu-back-to-grid = G

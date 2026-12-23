@@ -283,7 +283,7 @@ impl App {
     /// has it (another field, a menu, a window that asks, the guide).
     pub(crate) fn pdf_find_has_keys(&self, ctx: &egui::Context) -> bool {
         let focused = ctx.memory(|m| m.has_focus(field_id()));
-        let others = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) || self.help.open || self.asking();
+        let others = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) || self.help.open || self.asking() || self.page_over();
         focused || !others
     }
 

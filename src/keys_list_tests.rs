@@ -82,6 +82,8 @@ fn viewer_keys_in_groups() {
 fn every_keys_button_in_groups() {
     let mut shown: Vec<(String, Vec<&str>)> = crate::edit_page::every_tool_keys().into_iter().map(|ids| (format!("editor {}", ids[0]), ids)).collect();
     shown.push(("duplicates".into(), super::DUP_LISTS.to_vec()));
+    #[cfg(feature = "pdf")]
+    shown.push(("pages of a PDF".into(), crate::pdf_pages::KEYS.to_vec()));
     shown.extend(SCREENS.iter().map(|s| (s.to_string(), super::viewer_lists(s).to_vec())));
     shown.extend(every_grid_lists().into_iter().map(|ids| (format!("grid {}", ids[0]), ids)));
     for lang in ["en", "it"] {
