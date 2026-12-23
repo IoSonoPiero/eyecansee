@@ -27,6 +27,7 @@ mod window_log;
 
 use rows::form_ui;
 pub(crate) use rows::size_fields;
+pub(crate) use window_log::encoder_line;
 
 /// Where the new files go.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -542,9 +543,10 @@ impl App {
         // The subfolder goes into the images' folder: whether it tells capitals apart (#435).
         self.ask_folds(ctx, &w.dir, false);
         let names = (windows, self.names.folds.of(&self.base, &w.dir));
-        let (mut answer, mut picked) = (None, None);
+        let (mut answer, mut picked, mut measuring) = (None, None, false);
         let shown = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(680.0);
+            measuring = ui.is_sizing_pass();
             if let Some(p) = &mut form.picker {
                 picked = pick_ui(ui, p, &places, &self.i18n, &rt, keys, &mut self.key_answer);
                 return;
@@ -557,7 +559,7 @@ impl App {
         if self.heic_needs_ffmpeg(before, form.format) {
             form.format = before;
         }
-        window_log::log_size(ctx, shown.response.rect);
+        window_log::log_size(ctx, shown.response.rect, measuring);
         if form.picker.is_some() {
             if let Some(choice) = picked {
                 form.other = choice.unwrap_or(form.other);

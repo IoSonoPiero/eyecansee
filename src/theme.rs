@@ -484,17 +484,20 @@ pub fn hint_width(ui: &egui::Ui, hint: &str) -> f32 {
 /// and the contents with a copy of them taken as the area begins: the contents get the colours of
 /// before back, so the controls inside stay as everywhere else.
 pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    solid_bars_shown(ui, area, add).inner
+}
+
+/// `solid_bars`, with what egui tells of the area it showed.
+pub(crate) fn solid_bars_shown<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
     let before = ui.style().clone();
     crate::grid_bar::bar_style(ui, egui::style::ScrollStyle::solid());
     let widgets = before.visuals.widgets.clone();
-    let r = area
-        .show(ui, |ui| {
-            ui.visuals_mut().widgets = widgets;
-            add(ui)
-        })
-        .inner;
+    let shown = area.show(ui, |ui| {
+        ui.visuals_mut().widgets = widgets;
+        add(ui)
+    });
     ui.set_style(before);
-    r
+    shown
 }
 
 #[cfg(test)]
