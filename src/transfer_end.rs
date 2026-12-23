@@ -147,12 +147,14 @@ const LONG_JOB: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What a copy that worked did, for its end message (`ended_lines`).
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Done {
+pub(crate) struct Done<'a> {
     pub(crate) cut: bool,
     /// Files copied or moved; not the folders moved whole, nor those of `kept`.
     pub(crate) files: usize,
     /// Files a move copied without moving them: their folder stayed whole (`Progress::kept`).
     pub(crate) kept: usize,
+    /// Why, when the server's listings were it (`Progress::kept_why`).
+    pub(crate) why: Option<&'a source::Error>,
     /// Folders a move took whole, as a change of place (`transfer::renames`).
     pub(crate) folders: usize,
     /// Items answered Skip, their name already there.
@@ -164,14 +166,15 @@ pub(crate) struct Done {
     pub(crate) secs: f64,
 }
 
-impl Done {
-    pub(crate) fn of(p: &transfer::Progress, cut: bool) -> Self {
+impl<'a> Done<'a> {
+    pub(crate) fn of(p: &'a transfer::Progress, cut: bool) -> Self {
         let n = |a: &std::sync::atomic::AtomicUsize| a.load(Ordering::Relaxed);
         let (folders, kept) = (n(&p.folders_moved), if cut { n(&p.kept) } else { 0 });
         Done {
             cut,
             files: n(&p.files).saturating_sub(folders).saturating_sub(kept),
             kept,
+            why: p.kept_why.get(),
             folders,
             skipped: n(&p.skipped),
             trash: p.trash_left.lock().unwrap().len(),
@@ -183,9 +186,9 @@ impl Done {
 
 /// The end of a copy that worked into `dir` (Markdown already), a line each: how many files and
 /// folders went there ("To" and the folder when none was counted); the files of a move copied
-/// but not moved (audit F.8 of 27/11); how much in how long, how fast on average (Piero, 25/11),
-/// from a second and a byte on; the items skipped, when some were; the trash folders a copy left
-/// out (CTN), when there were some.
+/// but not moved (audit F.8 of 27/11), and why on FTP (NOMSP); how much in how long, how fast on
+/// average (Piero, 25/11), from a second and a byte on; the items skipped, when some were; the
+/// trash folders a copy left out (CTN), when there were some.
 pub(crate) fn ended_lines(i18n: &crate::i18n::I18n, d: &Done, dir: &str) -> String {
     let n = |v: usize| v.to_string();
     let kept = (d.kept > 0).then(|| i18n.t_args("transfer-files-kept", &[("n", &n(d.kept)), ("dir", dir)]));
@@ -197,7 +200,9 @@ pub(crate) fn ended_lines(i18n: &crate::i18n::I18n, d: &Done, dir: &str) -> Stri
         (f, g) => i18n.t_args("transfer-files-folders-moved", &[("files", &n(f)), ("folders", &n(g)), ("dir", dir)]),
     }];
     lines.retain(|l| !l.is_empty());
+    let why = kept.as_ref().and(d.why).and_then(|e| crate::ftp::stopped::kept(i18n, e));
     lines.extend(kept);
+    lines.extend(why);
     if d.bytes > 0 && d.secs >= 1.0 {
         lines.push(i18n.t_args("transfer-summary", &[
             ("size", &crate::human::size(i18n, d.bytes)),

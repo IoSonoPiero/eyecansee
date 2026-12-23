@@ -21,6 +21,7 @@ use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod data;
 mod listing;
+pub(crate) mod stopped;
 mod tls;
 use data::{Data, abort, close_data, open_data, resync};
 #[cfg(test)]
@@ -770,6 +771,7 @@ pub(crate) mod tests {
     mod pool;
     mod proftpd_live;
     mod slow;
+    mod why_told;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
     /// said in the user's language, with the server's name, as one that does not answer the
@@ -978,7 +980,7 @@ pub(crate) mod tests {
                 let r = server.delete(&format!("{dir}/")).await;
                 println!("delete of {dir}/: {r:?}; listed {:?}", seen.listed.lock().unwrap());
                 assert!(!seen.deleted("target", "precious.jpg"), "{dir}: the file where the link leads was deleted");
-                assert_eq!(r.map_err(|e| e.0), Err("delete-unseen-failed"), "{dir}");
+                assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"), "{dir}");
                 assert!(!seen.deleted(dir, "link") && !seen.deleted("", dir), "{dir}: deleted, not told");
             }
         });
@@ -1018,7 +1020,7 @@ pub(crate) mod tests {
                 let r = server.delete(&format!("{dir}/")).await;
                 println!("delete of {dir}/: {r:?}");
                 assert!(!seen.deleted("target", "precious.jpg"), "{dir}: the file where the link leads was deleted");
-                assert_eq!(r.map_err(|e| e.0), Err("delete-unseen-failed"), "{dir}");
+                assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"), "{dir}");
                 assert!(!seen.deleted(dir, "a.jpg") && !seen.deleted(dir, "link") && !seen.deleted("", dir), "{dir}: deleted, not told");
             }
             assert!(!seen.deleted("", "target"), "the folder where the links lead was deleted");
@@ -1101,7 +1103,7 @@ pub(crate) mod tests {
             let r = server.delete("list-unread/").await;
             println!("delete of list-unread/: {r:?}; listed {:?}", seen.listed.lock().unwrap());
             assert!(!seen.deleted("target", "precious.jpg"), "the file where the link leads was deleted");
-            assert_eq!(r.map_err(|e| e.0), Err("delete-unseen-failed"));
+            assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"));
             assert!(!seen.deleted("list-unread/sub", "b.jpg") && !seen.deleted("list-unread", "link") && !seen.deleted("", "list-unread"));
         });
     }

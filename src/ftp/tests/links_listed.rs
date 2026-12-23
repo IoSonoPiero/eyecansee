@@ -22,7 +22,7 @@ fn server(greeting: &'static str) -> (crate::ftp::Target, std::sync::Arc<fake::S
 /// whose `2024` is a link to `f2-from/album/2024/`, then `f2-from/album/` itself; on pyftpdlib
 /// (MLSD calls `link` a folder, LIST a link) `pyftpdlib/`; on SFTPGo (MLSD calls a link a file)
 /// `links/`. Each folder goes; where a link leads stays. With B2C every one stopped with
-/// "delete-unseen-failed", nothing deleted.
+/// "delete-folder-or-link", nothing deleted.
 #[test]
 fn b2c_delete_where_list_shows_every_link() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -55,7 +55,7 @@ fn b2c_delete_where_list_shows_every_link() {
 
 /// A link to a folder that MLSD shows as a folder and LIST leaves out (a hidden name, `/py-dotless/`
 /// with `.hidden`, to `/target/`): LIST does not say what it is, so even on pyftpdlib it is not
-/// gone down; the deletion stops there, saying the folder could not be checked, and what the link
+/// gone down; the deletion stops there, saying that folder may be a link, and what the link
 /// leads to stays.
 #[test]
 fn b2c_delete_of_a_link_list_leaves_out_stops() {
@@ -64,7 +64,7 @@ fn b2c_delete_of_a_link_list_leaves_out_stops() {
         let r = Server::shared(target).delete("py-dotless/").await;
         println!("delete of py-dotless/: {r:?}; DELE: {:?}", seen.deles.lock().unwrap());
         assert!(!seen.deleted("target", "precious.jpg"), "the file where the link leads was deleted");
-        assert_eq!(r.map_err(|e| e.0), Err("delete-unseen-failed"));
+        assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"));
     });
 }
 
@@ -195,7 +195,7 @@ fn links_live() {
 /// `precious.txt`) beside a folder named `x` with a space (with `in.txt`): ` x` in `a`, `c`, `e`,
 /// `h`, `x ` in the others. Delete for good of the link `a/x/` and `b/x/`, of the folder `c/ x/`
 /// and `d/x /`, of `e/` and `f/`; `g/` and `h/` cut and pasted to this computer. Each must end
-/// or stop with "delete-unseen-failed" (at a name with a space in front, on every server), and
+/// or stop with "delete-name-unsure" (at a name with a space in front, on every server), and
 /// nothing where a link leads may go; what went, and the folder `x` that arrived, are printed,
 /// to compare with the server's own files. Then `i/`, with `a.jpg` and the folder ` x` (with
 /// `in.txt`) and no `x`: its Delete for good stops on every server, `a.jpg` still there (review
@@ -215,7 +215,7 @@ fn spaces_live() {
         for (case, path) in [("a", "a/x/"), ("b", "b/x/"), ("c", "c/ x/"), ("d", "d/x /"), ("e", "e/"), ("f", "f/")] {
             let r = op.delete(&at(path), Deletion::Permanent).await;
             println!("SPACES {case}: delete {:?}: {r:?}; left in {case}/: {:?}", at(path), server.names(&at(&format!("{case}/"))).await);
-            if r.as_ref().is_err_and(|e| e.0 != "delete-unseen-failed") {
+            if r.as_ref().is_err_and(|e| e.0 != "delete-name-unsure") {
                 wrong.push(format!("{path}: {r:?}"));
             }
         }
@@ -238,7 +238,7 @@ fn spaces_live() {
         let r = op.delete(&at("i/"), Deletion::Permanent).await;
         let left = server.names(&at("i/")).await;
         println!("SPACES i: delete {:?}: {r:?}; left in i/: {left:?}", at("i/"));
-        if !r.as_ref().is_err_and(|e| e.0 == "delete-unseen-failed") || !left.unwrap_or_default().contains("a.jpg") {
+        if !r.as_ref().is_err_and(|e| e.0 == "delete-name-unsure") || !left.unwrap_or_default().contains("a.jpg") {
             wrong.push(format!("i/: {r:?}, a.jpg gone or not stopped"));
         }
         for case in ["a", "b", "c", "d", "e", "f", "g", "h"] {

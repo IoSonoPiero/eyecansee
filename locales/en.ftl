@@ -338,6 +338,13 @@ transfer-files-kept = { $n ->
     [one] **1 file** copied to **{ $dir }** but not moved: the original stayed where it was.
    *[other] **{ $n } files** copied to **{ $dir }** but not moved: the originals stayed where they were.
 }
+transfer-kept-name = { $space ->
+    [yes] Reason: **{ $folder }** contains **“{ $name }”**, a name that begins with a space.
+        On this server it could be mistaken for another name, so EyeCanSee deletes nothing there.
+   *[no] Reason: **{ $folder }** contains **“{ $name }”**.
+        On this server the name could be mistaken for another, so EyeCanSee deletes nothing there.
+}
+transfer-kept-folder = Reason: the server does not say whether **{ $name }** is a folder or a link to another folder, so EyeCanSee does not delete it.
 transfer-folders-moved = { $n ->
     [one] **1 folder** moved to **{ $dir }**.
    *[other] **{ $n } folders** moved to **{ $dir }**.
@@ -1024,6 +1031,14 @@ delete-unseen-found = { $n ->
        *[trash] They will be moved to the trash too
     }: check it with your file manager if you are not sure.
 delete-unseen-failed = The folder could not be checked: it may contain files or folders that EyeCanSee does not show.
+delete-name-unsure = { $space ->
+    [yes] Deletion stopped: **{ $folder }** contains **“{ $name }”**, a name that begins with a space.
+        On this server it could be mistaken for another name, and the wrong item could be deleted.
+   *[no] Deletion stopped: **{ $folder }** contains **“{ $name }”**.
+        On this server the name could be mistaken for another, and the wrong item could be deleted.
+}
+delete-folder-or-link = Deletion stopped: the server does not say whether **{ $name }** is a folder or a link to another folder.
+    If it were a link, the files of that other folder would be deleted.
 delete-move-to-trash = Move to trash
 delete-yes = Delete
 delete-no = Cancel
