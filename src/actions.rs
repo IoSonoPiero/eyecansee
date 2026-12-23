@@ -352,6 +352,10 @@ impl App {
             // Also from the keys: only pictures turn, not in a trash (`turns_fit`).
             if self.turn_fits(op).is_some() {
                 self.turn_keeps_to_its_file();
+                // Left while it is saved, and gone back to: the turn would go with the file written.
+                if self.target().is_some_and(|p| self.told_being_saved(&p)) {
+                    return;
+                }
                 let before = self.turn;
                 self.turn = self.turn.then(op);
                 if let Some(path) = self.target() {

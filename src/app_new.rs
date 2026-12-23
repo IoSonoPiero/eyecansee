@@ -87,6 +87,7 @@ impl App {
             held: None,
             after_turn: None,
             after_save: None,
+            left_saves: Vec::new(),
             notice: None,
             kiod_ask: false,
             host_ask: false,

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::Key;
 
-use super::{After, Leaving, md, plain};
+use super::{After, md, plain};
 use crate::actions::Act;
 use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::navigation::Go;
@@ -14,13 +14,13 @@ use crate::source::Deletion;
 use crate::transform::Op;
 
 /// The viewer on a.png of a folder `name` (with b.png after it), turned, its original to the trash.
-fn turned(name: &str) -> (PathBuf, Harness) {
+pub(super) fn turned(name: &str) -> (PathBuf, Harness) {
     let dir = folder(name, &["a.png", "b.png"]);
     (dir.clone(), turned_in(&dir))
 }
 
 /// The viewer on the first file of `dir`, turned, its original to the trash of the test.
-fn turned_in(dir: &Path) -> Harness {
+pub(super) fn turned_in(dir: &Path) -> Harness {
     let mut h = Harness::new(dir);
     h.app.settings.local_permanent = false;
     h.keep_painted = true;
@@ -32,12 +32,12 @@ fn turned_in(dir: &Path) -> Harness {
     h
 }
 
-fn viewed(h: &Harness) -> Option<String> {
+pub(super) fn viewed(h: &Harness) -> Option<String> {
     h.app.viewing.map(|i| crate::source::name(&h.app.files()[i].path).to_string())
 }
 
 /// The next image asked for, the question open and drawn.
-fn next(h: &mut Harness) {
+pub(super) fn next(h: &mut Harness) {
     h.app.go(Go::Next);
     assert!(h.app.after_turn.is_some(), "not asked");
     for _ in 0..3 {
@@ -46,7 +46,7 @@ fn next(h: &mut Harness) {
 }
 
 /// Save pressed in the question.
-fn press_save(h: &mut Harness) {
+pub(super) fn press_save(h: &mut Harness) {
     let save = h.app.i18n.t("rc-save");
     let at = h.painted.iter().rev().find(|(t, _)| *t == save).unwrap_or_else(|| panic!("no Save: {:?}", h.painted)).1.center();
     h.click(at);
@@ -79,7 +79,7 @@ fn asked_again(h: &mut Harness, says: &str) {
     assert_eq!(viewed(h).as_deref().map(|n| n.starts_with('a')), Some(true));
 }
 
-fn size(file: &Path) -> (u32, u32) {
+pub(super) fn size(file: &Path) -> (u32, u32) {
     image::image_dimensions(file).unwrap()
 }
 
@@ -181,7 +181,7 @@ fn asked_twice_when_something_is_lost() {
     let mut h = turned_in(&folder("leave-psd", &["a.psd"]));
     let path = h.app.files()[0].path.clone();
     let told = h.app.original_goes(&path).unwrap();
-    h.app.after_save = Some(Leaving { after: After::Close, path: path.clone(), told, writing: false });
+    h.app.after_save = Some(h.app.leaving(After::Close, path.clone(), told));
     h.app.save_ready = Some((path.clone(), h.app.turn, crate::loader::Made { data: Default::default(), lossy: true, seen: None }));
     let says = h.app.save_confirm_text(&path, told, true);
     asked_again(&mut h, says.lines().last().unwrap());
@@ -217,7 +217,7 @@ fn press_save_then(h: &mut Harness, change: impl FnOnce(&mut Harness)) {
     let after = h.app.after_turn.take().unwrap();
     let path = h.app.files()[h.app.viewing.unwrap()].path.clone();
     let told = h.app.original_goes(&path).unwrap();
-    h.app.after_save = Some(Leaving { after, path, told, writing: false });
+    h.app.after_save = Some(h.app.leaving(after, path, told));
     h.app.prepare_save();
     change(h);
 }
@@ -267,7 +267,7 @@ fn an_error_leaves_on_the_image() {
 }
 
 /// The answers of the loader from now on, held here until `pass` gives them to the app.
-fn held_answers(h: &mut Harness) -> std::sync::mpsc::Receiver<crate::loader::Msg> {
+pub(super) fn held_answers(h: &mut Harness) -> std::sync::mpsc::Receiver<crate::loader::Msg> {
     let (tx, answers) = std::sync::mpsc::channel();
     let store = h.app.loader.as_ref().unwrap().store();
     h.app.loader = Some(crate::loader::Loader::new(h.app.rt.handle().clone(), store, h.app.base.clone(), tx, h.ctx.clone()));
@@ -275,14 +275,15 @@ fn held_answers(h: &mut Harness) -> std::sync::mpsc::Receiver<crate::loader::Msg
 }
 
 /// The answers held so far that `which` lets through, given to the app; the others are lost.
-fn pass(h: &Harness, answers: &std::sync::mpsc::Receiver<crate::loader::Msg>, which: impl Fn(&crate::loader::Msg) -> bool) {
+pub(super) fn pass(h: &Harness, answers: &std::sync::mpsc::Receiver<crate::loader::Msg>, which: impl Fn(&crate::loader::Msg) -> bool) {
     answers.try_iter().filter(which).for_each(|m| h.app.tx.send(m).unwrap());
 }
 
 /// a.png turned, its file taken away by another program, the next file asked for and Save pressed:
 /// it cannot be saved, and the viewer goes to the file beside, `beside`, `drawn` or not yet. If a
-/// question is still open there, Save is pressed in it too, and waited for.
-fn gone_then_saved(name: &str, beside: &str, drawn: bool) {
+/// question is still open there, Save is pressed in it too, and waited for. `closed`: the file is
+/// seen gone before the save's answer comes, which closes the viewer (`notice_gone`).
+fn gone_then_saved(name: &str, beside: &str, drawn: bool, closed: bool) {
     let dir = folder(name, &["a.png"]);
     if beside.ends_with(".mp4") {
         std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join(beside)).unwrap();
@@ -312,9 +313,21 @@ fn gone_then_saved(name: &str, beside: &str, drawn: bool) {
     };
     std::fs::remove_file(dir.join("a.png")).unwrap();
     next(&mut h);
+    let folder = h.app.dir.clone();
+    if !closed {
+        // As if the folder were being read again already: `notice_gone` leaves the viewer alone.
+        h.app.relisting.insert(folder.clone());
+    }
     press_save(&mut h);
-    frames_until(&mut h, &|a| a.files().len() == 1 && a.listing_pending.is_empty(), "the folder read again");
-    assert_eq!(viewed(&h).as_deref(), Some(beside));
+    if closed {
+        h.until(|a| a.viewing.is_none(), "the viewer closed, its file gone");
+    } else {
+        frames_until(&mut h, &|a| a.error.is_some(), "the save refused");
+        h.app.relisting.clear();
+        h.app.relist(folder);
+    }
+    frames_until(&mut h, &|a| a.files().len() == 1 && a.listing_pending.is_empty() && a.error.is_some(), "the folder read again");
+    assert_eq!(viewed(&h).as_deref(), (!closed).then_some(beside));
     assert!(h.app.error.as_ref().is_some_and(|e| e.starts_with(h.app.i18n.t_args("save-failed", &[("detail", "")]).trim())), "not said: {:?}", h.app.error);
     // "File removed", over the question: read and closed.
     h.app.notice = None;
@@ -338,8 +351,9 @@ fn a_turn_never_goes_to_the_picture_beside() {
     if own_folder("save_dialogs::leave_tests::a_turn_never_goes_to_the_picture_beside") {
         return;
     }
-    gone_then_saved("leave-beside-waiting", "b.png", false);
-    gone_then_saved("leave-beside-drawn", "b.png", true);
+    gone_then_saved("leave-beside-waiting", "b.png", false, false);
+    gone_then_saved("leave-beside-drawn", "b.png", true, false);
+    gone_then_saved("leave-beside-closed", "b.png", true, true);
 }
 
 /// The same with a video beside, which has no first drawing to drop the turn.
@@ -357,7 +371,8 @@ fn a_turn_never_goes_to_the_video_beside() {
     if own_folder("save_dialogs::leave_tests::a_turn_never_goes_to_the_video_beside") {
         return;
     }
-    gone_then_saved("leave-beside-video", "b.mp4", false);
+    gone_then_saved("leave-beside-video", "b.mp4", false, false);
+    gone_then_saved("leave-beside-video-closed", "b.mp4", false, true);
 }
 
 /// A picture left while its turn is written: the video after it is not turned, nor the picture
@@ -382,29 +397,6 @@ fn a_turn_being_written_stays_with_its_file() {
         h.frame(Vec::new());
         assert!(viewed(&h).as_deref() == Some("b.mp4") && h.app.turn.is_none(), "close {close}: b.mp4 shown turned");
     }
-}
-
-/// Something else asked for while the file is prepared: that is done once it is saved, the ✕ too;
-/// left at once, nothing was saved. While it is written, left at once.
-#[test]
-#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn left_while_it_is_prepared() {
-    if own_folder("save_dialogs::leave_tests::left_while_it_is_prepared") {
-        return;
-    }
-    let (_, mut h) = turned("leave-wait");
-    let path = h.app.files()[0].path.clone();
-    let leaving = |writing| Some(Leaving { after: After::Go(Go::Next), path: path.clone(), told: Deletion::SystemTrash, writing });
-    h.app.saving.insert(path.clone());
-    h.app.after_save = leaving(false);
-    h.app.go(Go::Last);
-    assert!(viewed(&h).as_deref() == Some("a.png") && matches!(h.app.after_save, Some(Leaving { after: After::Go(Go::Last), .. })));
-    h.app.settings.close_to_grid = false;
-    assert!(!h.close(), "closed, and nothing saved");
-    assert!(matches!(h.app.after_save, Some(Leaving { after: After::Quit, .. })) && h.app.after_turn.is_none());
-    h.app.after_save = leaving(true);
-    h.app.go(Go::Next);
-    assert!(viewed(&h).as_deref() == Some("b.png") && h.app.after_save.is_none());
 }
 
 /// Turned again while the file is prepared: nothing is written nor left, and the next Ctrl+S asks.
@@ -493,7 +485,7 @@ fn a_video_without_ffmpeg_stays() {
     h.app.viewing = Some(0);
     h.app.turn = crate::transform::Turn::default().then(Op::Cw);
     let told = h.app.original_goes(&path).unwrap();
-    h.app.after_save = Some(Leaving { after: After::Go(Go::Next), path, told, writing: false });
+    h.app.after_save = Some(h.app.leaving(After::Go(Go::Next), path, told));
     h.app.prepare_save();
     assert!(h.app.ffmpeg_ask.is_some() && h.app.after_save.is_some() && h.app.saving.is_empty());
     h.frame(Vec::new());

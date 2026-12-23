@@ -6,6 +6,8 @@ use crate::actions::{Act, transform_items};
 use crate::navigation::Go;
 use crate::{App, BOLD, confirm, encode, source, transform};
 
+pub(crate) mod left;
+
 /// What a "Save" on the grid left out or saved, for the message once every save is done: part
 /// of `App` (moved out of `main.rs` on 2026-12-15, audit A.3).
 #[derive(Default)]
@@ -48,6 +50,8 @@ pub(crate) struct Leaving {
     path: String,
     /// Where the question said that the original goes: there without asking again (SAL2).
     told: source::Deletion,
+    /// What of it is saved.
+    of: left::Of,
     /// The file is being written, no more prepared.
     pub(crate) writing: bool,
 }
@@ -73,8 +77,7 @@ impl App {
         self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
     }
 
-    /// Save was chosen on leaving the image, and its file is still being prepared: leaving now
-    /// would save nothing.
+    /// Save was chosen on leaving the image, and its file is still being prepared.
     pub(crate) fn turn_leaving(&self) -> bool {
         self.after_save.as_ref().is_some_and(|l| !l.writing && self.saving.contains(&l.path) && self.viewed(&l.path))
     }
@@ -82,13 +85,20 @@ impl App {
     /// Leaving the image would lose its changes: `after` waits and the question opens (`true`).
     /// Changes are never dropped without asking, as in Rotate and crop (asked by the user).
     pub(crate) fn hold_for_turn(&mut self, after: After) -> bool {
-        if self.turn_leaving() {
+        // Being prepared, and turned again since: that save is of no use, asked again below.
+        if self.turn_leaving() && self.after_save.as_ref().is_some_and(|l| !l.of.turned(self.turn)) {
+            self.drop_the_save();
+        }
+        // The pages of the file are for once it is saved: the picture is not left.
+        if self.turn_leaving() && matches!(after, After::Pages(_)) {
             log!("changes being saved: then {after:?}");
             self.after_save.iter_mut().for_each(|l| l.after = after.clone());
             return true;
         }
-        // The file being written: left at once, as after Ctrl+S.
-        self.after_save.take_if(|l| l.writing);
+        // Being prepared or written: left at once, the save goes on by itself.
+        if self.turn_leaving() || self.after_save.as_ref().is_some_and(|l| l.writing) {
+            self.leave_the_save();
+        }
         let hold = self.turn_unsaved() && self.save_ready.is_none();
         if hold {
             log!("changes not saved: asking before {after:?}");
@@ -143,7 +153,7 @@ impl App {
         self.after_turn = None;
         match answer {
             Some(Leave::Save) => {
-                self.after_save = Some(Leaving { after, path, told: how, writing: false });
+                self.after_save = Some(self.leaving(after, path, how));
                 self.prepare_save();
             }
             Some(Leave::SaveAs) => self.act = Some(Act::Convert(None)),
@@ -309,9 +319,10 @@ impl App {
         }
     }
 
-    /// What was prepared of `path` is no more what the viewer shows: a Save on leaving it is dropped.
-    pub(crate) fn leaving_gone(&mut self, path: &str) {
-        self.after_save.take_if(|l| !l.writing && l.path == path);
+    /// What was prepared of `path`, its turn and page `of`, is no more what the viewer shows: the
+    /// Save on leaving it that asked for it is dropped, not one asked for since.
+    pub(crate) fn leaving_gone(&mut self, path: &str, of: (transform::Turn, usize)) {
+        self.after_save.take_if(|l| !l.writing && l.path == path && l.of.is(of));
     }
 
     /// `ask_save`, also for the Save chosen on leaving the image (`after_save`).
@@ -357,19 +368,21 @@ impl App {
             (self.save_ready, self.after_save) = (None, None);
             return;
         }
+        // The same question about a picture left comes first.
+        if self.left_asking() {
+            return;
+        }
         let Some(how) = self.original_goes(&path) else { return };
         // Looked at again: the trash may have gone, or the Options changed, since the question.
         let told = how != source::Deletion::Permanent && !made.lossy && self.after_save.as_ref().is_some_and(|l| l.path == path && l.told == how);
-        let answer = if told { Some(true) } else { self.save_question(ctx, &path, how, made.lossy) };
+        let answer = if told { Some(true) } else { self.save_question(ctx, &path, how, (made.lossy, &self.only_this_page(&path))) };
         let Some(loader) = &self.loader else { return };
         match answer {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
-                // A video: its rotation written when it is saved, nothing prepared (#125).
-                if crate::decode::is_video(&path) && made.data.is_empty() {
-                    loader.replace(vec![path.clone()], turn, how);
-                } else {
-                    loader.replace_with(path.clone(), made, how);
+                let video = made.data.is_empty();
+                loader.write_prepared(path.clone(), turn, made, how);
+                if !video {
                     // Drawn as it is now until the file written is read (RF).
                     self.held = crate::held::shown(&self.full, self.viewing, &path, turn);
                 }
@@ -383,9 +396,9 @@ impl App {
         }
     }
 
-    /// The confirmation of `save_window`, and its answer.
-    fn save_question(&mut self, ctx: &egui::Context, path: &str, how: source::Deletion, lossy: bool) -> Option<bool> {
-        let text = format!("{}{}", self.save_confirm_text(path, how, lossy), self.only_this_page(path));
+    /// The confirmation of `save_window`, and its answer. `page`: which page changes (`only_this_page`).
+    fn save_question(&mut self, ctx: &egui::Context, path: &str, how: source::Deletion, (lossy, page): (bool, &str)) -> Option<bool> {
+        let text = format!("{}{page}", self.save_confirm_text(path, how, lossy));
         let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
         // Enter and Esc arrive as `answer` (`raw_input_hook`).
         let answer = crate::confirm::answer(ctx, &mut self.key_answer, "save");
@@ -695,6 +708,8 @@ pub(crate) fn md(s: &str) -> String {
 
 #[cfg(test)]
 mod leave_tests;
+#[cfg(test)]
+mod left_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

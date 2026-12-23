@@ -521,7 +521,7 @@ pub(crate) mod tests {
         let mut h = Harness::new(&folder("jobs-tell", &["a.png"]));
         h.app.notice = Some(message("First message"));
         h.app.tx.send(Msg::KeptSaved(Ok("/kept/a.jpg".into()))).unwrap();
-        h.app.tx.send(Msg::Prepared("a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
+        h.app.tx.send(Msg::Prepared(h.app.base.clone(), "a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());
         assert_eq!(shown(&h).as_deref(), Some("First message"), "a message from the background took the place of the one open");

@@ -29,6 +29,9 @@ const CLOSE_AT_MOST: f64 = 40.0;
 pub(crate) enum Job {
     Export,
     SaveAs,
+    /// A picture turned, Save chosen on leaving it, its file still being prepared: nothing of it
+    /// written yet, so it stops with EyeCanSee.
+    Save,
     Delete,
     /// Emptying a trash: a deletion said as such.
     Empty,
@@ -56,6 +59,7 @@ impl Job {
         match self {
             Job::Export => ("quit-export-ask", "quit-export-no", "help:model-export"),
             Job::SaveAs => ("quit-save-as-ask", "quit-save-as-no", "help:save-as"),
+            Job::Save => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::Delete => ("quit-delete-ask", "quit-delete-no", "help:delete"),
             Job::Empty => ("quit-empty-ask", "quit-empty-no", "help:delete"),
             Job::Restore => ("quit-restore-ask", "quit-restore-no", "help:delete"),
@@ -124,6 +128,7 @@ impl App {
         [
             (Job::Export, self.export_said.running()),
             (Job::SaveAs, !self.ending.quit_jobs.saves.is_empty()),
+            (Job::Save, self.save_being_prepared()),
             (Job::Empty, self.deleting.left > 0 && emptying),
             (Job::Delete, self.deleting.left > 0 && !emptying),
             (Job::Restore, self.delete_restore.restore_busy || !self.delete_restore.restore_queue.is_empty()),
@@ -209,6 +214,8 @@ impl App {
     /// (the editor's drawing) is lost; the reviewer, 19/12, point 1.
     pub(crate) fn save_as_failed(&mut self) {
         if self.ending.quit_jobs.answered.take().is_some() {
+            // The turn of the picture shown is asked about again (`drop_saves_prepared`).
+            self.ending.quit_dropped_turn = false;
             log!("close during a job: a Save as… failed, EyeCanSee stays open");
         }
     }
@@ -257,7 +264,7 @@ impl App {
 
     /// "Close EyeCanSee": an export cancelled, as by its Cancel; a print being prepared given up,
     /// as by Esc, so that it does not reach the printer while EyeCanSee ends; a search for
-    /// duplicates cancelled; a Save as… stopped, its file cut short removed (`save_stop`), but to a
+    /// duplicates cancelled; a Save being prepared dropped; a Save as… stopped, its file cut short removed (`save_stop`), but to a
     /// phone, where it goes on to its end. A deletion, a restore, a download, an
     /// update's download and a print going to the printer sheet by sheet stop with EyeCanSee.
     fn stop_jobs_for_close(&mut self) {
@@ -267,6 +274,7 @@ impl App {
         for save in self.ending.quit_jobs.saves.iter().filter(|s| !s.phone) {
             save.stop.raise();
         }
+        self.drop_saves_prepared();
         #[cfg(feature = "print")]
         self.give_up_print_for_close();
         if let Some(w) = &self.duplicates {
