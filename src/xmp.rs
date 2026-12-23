@@ -57,6 +57,8 @@ struct How {
     pano: crate::xmp_pano::PanoFix,
     /// Only the Photo Sphere tags dropped, nothing else changed (`without_pano`).
     only_pano: bool,
+    /// Without what says which kind of file it is (`without_format`).
+    no_format: bool,
 }
 
 /// A property that says where the photo was taken: the GPS of the EXIF, the place of Photoshop
@@ -90,6 +92,7 @@ fn fix(ns: &str, local: &str, w: u32, h: u32, how: How) -> Option<Fix> {
         _ if how.no_place && place(ns, local) => Some(Fix::Drop),
         (crate::pano::GPANO, l) => how.pano.of(l),
         _ if how.only_pano => None,
+        (DC, "format") if how.no_format => Some(Fix::Drop),
         (XMP_NOTE, "HasExtendedXMP") if how.merged => Some(Fix::Drop),
         // Only the lossless turn of an Ultra HDR Motion Photo keeps the video (`how.video`).
         (GCAMERA, l) if !how.video && (l.starts_with("MotionPhoto") || l.starts_with("MicroVideo")) => Some(Fix::Drop),
@@ -245,6 +248,16 @@ pub fn without_pano(xmp: &[u8]) -> Vec<u8> {
     }
     let how = How { pano: crate::xmp_pano::PanoFix::Drop, only_pano: true, ..How::default() };
     rewrite(xmp, 0, 0, &[], how).unwrap_or_else(|| xmp.to_vec())
+}
+
+/// `xmp`, already made to fit `w` × `h` (`fit`), without its `dc:format`: in a PDF (#22) neither the
+/// document nor the pixels of a page are the kind of file the original was ("image/jpeg"). A packet
+/// that is not well-formed XML is returned as it was.
+pub fn without_format(xmp: Vec<u8>, w: u32, h: u32) -> Vec<u8> {
+    if find(&xmp, b"format").is_none() {
+        return xmp;
+    }
+    rewrite(&xmp, w, h, &[], How { no_format: true, ..How::default() }).unwrap_or(xmp)
 }
 
 /// `xmp` without what describes the parts after the picture in the file (Motion Photo video,

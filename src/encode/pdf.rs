@@ -278,7 +278,8 @@ impl Original {
         let bits = only_black_and_white(image).then(|| in_bits(image)).transpose()?;
         if bits.is_none() && !o.pdf_lossless {
             let (data, b, grey) = self.pdf_jpeg(image, o)?;
-            return Ok(Page { size, coding: Coding::Jpeg, grey, bits: 8, data, mask: None, icc: b.icc, xmp: b.xmp, layout });
+            let xmp = b.xmp.map(|x| crate::xmp::without_format(x, width, height));
+            return Ok(Page { size, coding: Coding::Jpeg, grey, bits: 8, data, mask: None, icc: b.icc, xmp, layout });
         }
         let b = self.blocks_turned(Format::Pdf, width, height, o);
         let xmp = described(&b, width, height);
@@ -316,10 +317,11 @@ impl Original {
 /// IPTC is already in it (`Format::iptc_in_xmp`), and what the EXIF says joins it here. Both are
 /// already without the place, or empty, as "Metadata" asks (`Original::blocks`).
 fn described(b: &Blocks, w: u32, h: u32) -> Option<Vec<u8>> {
-    match &b.exif {
+    let xmp = match &b.exif {
         Some(exif) => crate::xmp::with_exif(b.xmp.as_deref(), exif, w, h),
         None => b.xmp.clone(),
-    }
+    };
+    xmp.map(|x| crate::xmp::without_format(x, w, h))
 }
 
 /// Every pixel is pure black or pure white, and opaque.

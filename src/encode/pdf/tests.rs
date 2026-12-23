@@ -398,6 +398,28 @@ fn the_position_of_the_exif() {
     assert_eq!((traces(&made(Keep::Nothing)), xmp(&made(Keep::Nothing)).is_none()), (Vec::new(), true));
 }
 
+/// The XMP of a page, which for a page alone is the document's, does not say it is a JPEG or a PNG
+/// file: with a quality, without loss and in black and white, written as an attribute or as an
+/// element; the rest of it stays.
+#[test]
+fn no_kind_of_file_in_the_xmp() {
+    let bits = DynamicImage::ImageLuma8(GrayImage::from_fn(16, 16, |x, _| Luma([if x < 8 { 0 } else { 255 }])));
+    for (image, o) in [(colours(32, 16), options()), (colours(32, 16), lossless()), (bits, options())] {
+        for (attribute, element) in [(" dc:format=\"image/jpeg\"", ""), ("", "<dc:format>image/png</dc:format>")] {
+            let xmp = format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"{attribute}>{element}<dc:creator><rdf:Seq><rdf:li>MadeUpAuthor</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>"#
+            );
+            let original = Original { xmp: Some(xmp.into_bytes()), irb: None, ..with_a_place(image.clone()) };
+            for meta in [Keep::All, Keep::NoPlace] {
+                let pdf = original.encode(&Options { meta, ..o }).unwrap();
+                let said = objects(&pdf).into_iter().find(|o| o.dict.contains("/Subtype/XML")).unwrap().data;
+                let said = String::from_utf8(said).unwrap();
+                assert!(!said.contains("dc:format") && !said.contains("image/") && said.contains("MadeUpAuthor"), "{said}");
+            }
+        }
+    }
+}
+
 /// What a page says it leaves out: as a JPEG file with a quality, but not the XMP, whole beside
 /// the JPEG; nothing without loss.
 #[test]
