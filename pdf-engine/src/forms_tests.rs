@@ -458,7 +458,10 @@ fn only_what_was_there_alone_goes() {
     let mut m = Maker::new();
     assert_eq!(cleaned(&Maker::new().pdf(), 1), Taken::default());
     let field = m.text(0, "Kept", "Value", "");
-    m.fields = vec![field];
+    // One that says its page, which does not list it.
+    let unlisted = m.text(0, "Unlisted", "Value", "");
+    m.notes[0].retain(|n| *n != unlisted);
+    m.fields = vec![field, unlisted];
     let pdf = m.pdf();
     assert_eq!(cleaned(&pdf, 1), Taken::default());
     let changed = |from: &str, to: &str| {
@@ -467,7 +470,9 @@ fn only_what_was_there_alone_goes() {
     };
     let twice = changed("[3 0 R 4 0 R 5 0 R]", "[3 0 R 3 0 R 5 0 R]");
     assert_eq!(cleaned(&twice, 1), Taken::default());
-    assert!(cleaned(&twice, 2) == Taken::default() && cleaned(&pdf, 0).went);
+    assert!(cleaned(&twice, 2) == Taken::default());
+    let taken = cleaned(&pdf, 0);
+    assert!(taken.went && taken.fields.is_empty(), "{:?}", taken.fields);
     let miscounted = changed("/Count 3", "/Count 4");
     assert_eq!(cleaned(&miscounted, 0), Taken { stuck: true, ..Taken::default() });
     // What the page calls a note and is not one stays: here its own font.
