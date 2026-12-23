@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui;
 
-use super::{Page, on};
+use super::Page;
 use crate::App;
 use crate::pdf_password::locked;
 
@@ -17,11 +17,16 @@ pub(super) struct Opening {
     pub(super) come: Receiver<Result<Page, String>>,
 }
 
+/// Without the engine this EyeCanSee uses: none downloaded, or an older one, to update (a Fluent id).
+fn no_engine() -> &'static str {
+    crate::component::PDF.map_or("pdf-engine-missing", |c| crate::component::button_id(&c, "pdf-engine-missing", "pdfpages-old-engine"))
+}
+
 impl App {
     /// Whether Ctrl + E and the menus have "Edit pages…" for `files`, in place of "Edit image…":
     /// PDFs only.
     pub(crate) fn pdf_pages_offered(&self, files: &[String]) -> bool {
-        on() && !files.is_empty() && files.iter().all(|p| crate::decode::is_pdf(p))
+        !files.is_empty() && files.iter().all(|p| crate::decode::is_pdf(p))
     }
 
     /// The files "Edit pages…" weighs, the marked list made once inside `weighing` (audit 1.1).
@@ -47,7 +52,7 @@ impl App {
         let temp = || self.loader.as_ref().and_then(|l| l.no_overwrite(path)) == Some("save-temp-copy");
         match () {
             _ if crate::source::in_trash(path) => Some("off-trash-change"),
-            _ if !crate::pdf::engine_there() => Some("pdf-engine-missing"),
+            _ if !crate::pdf::engine_there() => Some(no_engine()),
             _ if crate::pdf_engine::known_unsafe() => Some("pdf-engine-unsafe"),
             // A new file next to a temporary copy of Windows would be lost with it.
             _ if temp() => Some("pages-off-temp"),

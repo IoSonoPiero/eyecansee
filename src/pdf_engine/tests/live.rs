@@ -144,7 +144,7 @@ fn pdf_engine_password_live() {
 /// sizes; the file asked about as it was. An engine before 1.5 (`EYECANSEE_PDF_ENGINE_OLD`) says it
 /// does not know the requests and goes on.
 #[test]
-#[ignore = "needs the PDF engine 1.5 built from pdf-engine/: EYECANSEE_PDF_ENGINE=<its program>; and one before it: EYECANSEE_PDF_ENGINE_OLD"]
+#[ignore = "needs the PDF engine 1.5: EYECANSEE_PDF_ENGINE=<its program>; and one before it: EYECANSEE_PDF_ENGINE_OLD"]
 fn pdf_engine_write_live() {
     let dir = scratch("write-live");
     let pdf = dir.join("four pages.pdf");

@@ -129,42 +129,43 @@ pub const OCCT: Option<Component> = Some(Component {
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is 8206-2: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
-/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.4 with protocol 2: it takes the PDFs as
-/// bytes and shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`); Korean not in
-/// the PDF is drawn (`pdf-engine/src/fonts_linux.rs`). Built on 23/12 from 855bec7a, which its
-/// LICENSES-PDF.txt names, as Windows' one. 8206-1 stays in the release for 0.79.0. Shown as 1.0 in
-/// the first version with the PDFs (Piero, 8/12): an update is told by the folder's name, not by
-/// this number.
+/// is 8206-3: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
+/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.5 with protocol 2: it takes the PDFs as
+/// bytes, shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`) and writes a PDF anew
+/// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453). Built on 23/12 from
+/// 3a3cb086, which its LICENSES-PDF.txt names. 8206-1 stays in the release for 0.79.0, which showed
+/// it as 1.0; an update is told by the folder's name, not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-2",
+    version: "8206-3",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-3.tar.gz",
     archive: true,
-    sha256: "67cbcfa8e40d4e5f45dc40382aa44737140e33febd0af9141e56b71aa656c3c0",
-    size: 7_234_014,
-    shown: "1.0",
+    sha256: "b307da9bbc524f04ada20e662fa7d7a25fb46f9757c932c662aff47c53927418",
+    size: 7_280_575,
+    shown: "1.1",
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built in winvm by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-2, PDFium chromium/8206 as 8206-1 (the fix
-/// of CVE-2026-153142), engine 1.4 with protocol 2: it takes the PDFs as bytes, so it works in its
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-3, PDFium chromium/8206 as 8206-1 (the fix
+/// of CVE-2026-153142), engine 1.5 with protocol 2: it takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 22/12 in winvm from 855bec7a, which its
-/// LICENSES-PDF.txt names. Shown as 1.0, like Linux's.
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built in winvm from 3a3cb086, which its
+/// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-2",
+    version: "8206-3",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-3.tar.gz",
     archive: true,
-    sha256: "98fefa276bb76b121cbcd3aacf8be36767c8917c7c3a1d51e396c2d9bfdaad05",
-    size: 7_340_040,
-    shown: "1.0",
+    // To be filled in with what tools/build-pdf-engine-windows.ps1 prints: until then the test
+    // `every_archive_has_its_size_and_sha256` fails on Windows and nothing is installed.
+    sha256: "",
+    size: 0,
+    shown: "1.1",
 });
 
 /// Without the feature `pdf` there is no PDF engine to offer.
@@ -794,7 +795,17 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The PDF engine with the same number shown ("1.0"): a copy with
+    /// An add-on is downloaded only when its archive is the one named here: a size and a SHA-256
+    /// left to be filled in would be found out by the user.
+    #[test]
+    fn every_archive_has_its_size_and_sha256() {
+        for c in addons_with(Some(MAGICK_WINDOWS)).iter().map(|a| a.component) {
+            assert!(c.size > 0 && c.sha256.len() == 64 && c.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{}: {} bytes, SHA-256 {:?}", folder(&c), c.size, c.sha256);
+            assert!(c.url.contains(c.version), "{}: {}", folder(&c), c.url);
+        }
+    }
+
+    /// The PDF engine with the same number shown: a copy with
     /// an engine of before still gets the update, told by the folder's name.
     #[cfg(feature = "pdf")]
     #[test]
@@ -802,7 +813,7 @@ mod tests {
         let c = PDF.unwrap();
         // An engine of before with the same number shown (a copy may still have 8193-1 or 8193-4).
         let old = Component { version: "8193-0", ..c };
-        assert_eq!((c.shown, old.shown), ("1.0", "1.0"));
+        assert_eq!((c.shown, old.shown), ("1.1", "1.1"));
         assert_ne!(c.version, old.version);
         let dir = scratch("pdf-update");
         std::fs::create_dir_all(dir.as_path().join(folder(&old))).unwrap();

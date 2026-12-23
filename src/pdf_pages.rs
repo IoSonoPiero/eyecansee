@@ -2,7 +2,7 @@
 //! out, move and copy into a new file. Nothing here touches the file: what changes is a list in the
 //! memory (`order`), drawn by `view`; Save, Save as and Extract (`save`) ask the PDF engine for the
 //! new file with a plan of it (`Order::plan`). `open`: on which file, and the PDF read; `keys`: the
-//! keyboard. On in the test copy only (`on`).
+//! keyboard.
 
 mod keys;
 mod open;
@@ -195,32 +195,6 @@ impl Page {
     }
 }
 
-/// Whether EyeCanSee has it: the menus, the keys and their lists, the options ask this.
-pub(crate) fn on() -> bool {
-    #[cfg(test)]
-    if PRETEND.get() {
-        return true;
-    }
-    cfg!(feature = "test-copy")
-}
-
-#[cfg(test)]
-thread_local! {
-    static PRETEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// On for the test's thread until the guard is dropped, whatever the build.
-#[cfg(test)]
-pub(crate) fn pretend_on() -> impl Drop {
-    struct Back(bool);
-    impl Drop for Back {
-        fn drop(&mut self) {
-            PRETEND.set(self.0);
-        }
-    }
-    Back(PRETEND.replace(true))
-}
-
 impl App {
     pub(crate) fn pdf_pages_shown(&self) -> bool {
         self.pdf_pages.page.is_some() || self.pdf_pages.opening.is_some()
@@ -334,18 +308,6 @@ mod app_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// On in the test copy only; a test turns it on for its thread, until its guard goes.
-    #[test]
-    fn on_in_the_test_copy_only() {
-        let built = cfg!(feature = "test-copy");
-        assert_eq!(on(), built);
-        let guard = pretend_on();
-        assert!(on());
-        assert_eq!(std::thread::spawn(on).join().unwrap(), built, "another thread");
-        drop(guard);
-        assert_eq!(on(), built);
-    }
 
     /// The page over the grid: drawn in its place, the grid without its keys until it is closed.
     #[test]

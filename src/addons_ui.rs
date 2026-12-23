@@ -316,9 +316,9 @@ pub(crate) mod tests {
         if cfg!(all(windows, feature = "magick")) {
             want.push("Formati aggiuntivi 1.0");
         }
-        // The PDF engine (#396): "1.0" in the first version with the PDFs (Piero, 8/12).
+        // The PDF engine (#396): "1.0" in 0.79.0, the first version with the PDFs.
         if cfg!(feature = "pdf") {
-            want.push("Motore PDF 1.0");
+            want.push("Motore PDF 1.1");
         }
         assert_eq!(titles, want);
     }

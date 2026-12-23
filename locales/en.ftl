@@ -777,8 +777,7 @@ opt-pdf-rules-title = Document restrictions
 opt-pdf-print-rule = Respect the PDF's restriction on printing
 opt-pdf-copy-rule = Respect the PDF's restriction on copying its text
 opt-pdf-change-rule = Respect the PDF's restriction on changing it
-opt-pdf-rules-about-change = Some PDFs ask not to be printed, changed, or have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
-opt-pdf-rules-about = Some PDFs ask not to be printed or not to have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
+opt-pdf-rules-about = Some PDFs ask not to be printed, changed, or have their text copied. With the box off, EyeCanSee does it anyway. The password to open a PDF is always needed.
 # The scaling of a picture on its sheet, in the print window (`print::window`).
 opt-pdf-print-scaling-none = None
 opt-pdf-print-scaling-shrink = Shrink to printable area

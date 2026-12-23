@@ -30,11 +30,8 @@ pub(crate) fn tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) -> Option<bo
     titled_card(ui, width, &t("opt-pdf-rules-title"), |ui| {
         ui.checkbox(&mut s.pdf_print_rule, t("opt-pdf-print-rule"));
         ui.checkbox(&mut s.pdf_copy_rule, t("opt-pdf-copy-rule"));
-        let change = crate::pdf_pages::on();
-        if change {
-            ui.checkbox(&mut s.pdf_change_rule, t("opt-pdf-change-rule"));
-        }
-        ui.indent("pdf-rules-about", |ui| ui.weak(t(if change { "opt-pdf-rules-about-change" } else { "opt-pdf-rules-about" })));
+        ui.checkbox(&mut s.pdf_change_rule, t("opt-pdf-change-rule"));
+        ui.indent("pdf-rules-about", |ui| ui.weak(t("opt-pdf-rules-about")));
     });
     ui.add_space(BETWEEN - ui.spacing().item_spacing.y);
     // The wheel always scrolls a PDF's pages (PDF35, choice 9): nothing to choose, so it is last.
@@ -70,28 +67,25 @@ mod tests {
             crate::pdf_default::forget();
             for lang in ["it", "en"] {
                 h.app.i18n = crate::i18n::I18n::new(lang);
-                the_cards(&mut h, engine, false);
-                let _on = crate::pdf_pages::pretend_on();
-                the_cards(&mut h, engine, true);
+                the_cards(&mut h, engine);
             }
         }
     }
 
-    /// The tab as shown now: with the box of the default app or not, with the rule on changing or not.
-    fn the_cards(h: &mut Harness, default_app: bool, change: bool) {
+    /// The tab as shown now: with the box of the default app or not.
+    fn the_cards(h: &mut Harness, default_app: bool) {
         for _ in 0..3 {
             h.frame(Vec::new());
         }
-        let state = format!("box {default_app}, change {change}");
+        let state = format!("box {default_app}");
         let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique("options"))).expect("no Options window");
-        let about = if change { "opt-pdf-rules-about-change" } else { "opt-pdf-rules-about" };
-        let mut all = vec![vec!["opt-pdf-rules-title", "opt-pdf-print-rule", "opt-pdf-copy-rule"], vec!["opt-pdf-wheel-title", "opt-wheel-pdf"]];
-        all[0].extend(change.then_some("opt-pdf-change-rule").into_iter().chain([about]));
+        let about = "opt-pdf-rules-about";
+        let mut all = vec![vec!["opt-pdf-rules-title", "opt-pdf-print-rule", "opt-pdf-copy-rule", "opt-pdf-change-rule", about], vec!["opt-pdf-wheel-title", "opt-wheel-pdf"]];
         if default_app {
             all.insert(0, vec!["default-app-title", "default-app-pdf"]);
         }
         let at = |id: &str| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t(id)).map(|(_, r)| *r);
-        for (id, there) in [("default-app-title", default_app), ("default-app-pdf", default_app), ("opt-pdf-change-rule", change)] {
+        for (id, there) in [("default-app-title", default_app), ("default-app-pdf", default_app)] {
             assert_eq!(at(id).is_some(), there, "{state}: {id}");
         }
         let fill = crate::theme::card(&h.ctx.global_style().visuals).fill;

@@ -775,8 +775,7 @@ opt-pdf-rules-title = Divieti del documento
 opt-pdf-print-rule = Rispetta il divieto di stampa, quando il PDF lo chiede
 opt-pdf-copy-rule = Rispetta il divieto di copiare il testo, quando il PDF lo chiede
 opt-pdf-change-rule = Rispetta il divieto di modifica, quando il PDF lo chiede
-opt-pdf-rules-about-change = Alcuni PDF chiedono di non essere stampati, di non essere modificati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
-opt-pdf-rules-about = Alcuni PDF chiedono di non essere stampati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
+opt-pdf-rules-about = Alcuni PDF chiedono di non essere stampati, di non essere modificati o di non copiarne il testo. Con la casella spenta EyeCanSee lo fa lo stesso. La password per aprire un PDF serve sempre.
 # The scaling of a picture on its sheet, in the print window (`print::window`).
 opt-pdf-print-scaling-none = Nessuna
 opt-pdf-print-scaling-shrink = Riduci alla zona stampabile
