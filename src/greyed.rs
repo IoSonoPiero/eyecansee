@@ -293,7 +293,7 @@ impl App {
     /// "Edit image…", or "Edit pages…" on a PDF. The label, what it does, and why it is off.
     pub(crate) fn edit_entry(&self, path: Option<String>) -> (&'static str, Act, Option<String>) {
         #[cfg(feature = "pdf")]
-        if self.pdf_pages_offered(&self.files_chosen(path.clone())) {
+        if self.pdf_pages_offered(&self.pdf_pages_chosen(path.clone())) {
             return ("menu-edit-pages", Act::PdfPages(path.clone()), self.pdf_pages_off(path));
         }
         let off = if path.is_none() { self.editor_off() } else { self.edit_off(path.clone()) };

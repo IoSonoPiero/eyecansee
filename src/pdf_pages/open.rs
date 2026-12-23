@@ -24,9 +24,17 @@ impl App {
         on() && !files.is_empty() && files.iter().all(|p| crate::decode::is_pdf(p))
     }
 
+    /// The files "Edit pages…" weighs, the marked list made once inside `weighing` (audit 1.1).
+    pub(crate) fn pdf_pages_chosen(&self, path: Option<String>) -> std::rc::Rc<Vec<String>> {
+        match path {
+            None => self.files_chosen_now(),
+            path => std::rc::Rc::new(self.files_chosen(path)),
+        }
+    }
+
     /// Why "Edit pages…" is off for the file chosen (`path`: the one under the pointer).
     pub(crate) fn pdf_pages_off(&self, path: Option<String>) -> Option<String> {
-        let files = self.files_chosen(path);
+        let files = self.pdf_pages_chosen(path);
         let id = match &files[..] {
             [path] if self.pdf_pages_offered(&files) => self.pdf_file_off(path),
             _ => Some("pdfpages-choose-one"),
