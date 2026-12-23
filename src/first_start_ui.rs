@@ -546,16 +546,10 @@ fn welcome(ui: &mut egui::Ui, logo: egui::TextureId, s: &mut crate::settings::Se
 /// A card of the welcome page, `width` wide: its name in bold and its choices, which scroll when
 /// they are more than `CHOICES` (a language more).
 fn card(ui: &mut egui::Ui, width: f32, name: &str, choices: impl FnOnce(&mut egui::Ui)) {
-    let frame = crate::theme::card(ui.visuals());
-    frame.show(ui, |ui| {
-        ui.set_width(width - frame.total_margin().sum().x);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
-            ui.add_space(6.0);
-            let height = CHOICES * CHOICE + (CHOICES - 1.0) * 2.0;
-            egui::ScrollArea::vertical().id_salt(name).max_height(height).auto_shrink([false, false]).show_follow(ui, choices);
-        });
+    crate::theme::titled_card(ui, width, name, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let height = CHOICES * CHOICE + (CHOICES - 1.0) * 2.0;
+        egui::ScrollArea::vertical().id_salt(name).max_height(height).auto_shrink([false, false]).show_follow(ui, choices);
     });
 }
 
