@@ -40,7 +40,7 @@ mod job;
 
 pub(crate) use ahead::{after_viewer, for_viewer};
 pub(crate) use said::read_line;
-pub(crate) use write::{Writable, rebuild, writable};
+pub(crate) use write::{NewPdf, Writable, rebuild, writable};
 
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
@@ -292,8 +292,8 @@ enum Answer {
     Permissions { print: bool },
     /// From engine 1.5 (`write`).
     Writable(Writable),
-    /// A new PDF: its pages, counted by the engine in it, and its bytes.
-    Pdf { pages: u32, bytes: Vec<u8> },
+    /// A new PDF, and its pages, counted by the engine in it.
+    Pdf { pages: u32, new: NewPdf },
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
     /// The version of the protocol it speaks (`given::speaks_2`), and whether its PDFium is loaded

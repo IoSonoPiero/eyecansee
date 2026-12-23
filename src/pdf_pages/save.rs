@@ -16,7 +16,7 @@ use eframe::egui;
 use super::Page;
 use crate::App;
 use crate::file_undo::Last;
-use crate::pdf::{Doc, OnDisk, Seen};
+use crate::pdf::{Doc, NewPdf, OnDisk, Seen};
 use crate::save_dialogs::After;
 use crate::save_stop::Stop;
 use crate::source::{self, Error, Store};
@@ -97,8 +97,8 @@ pub(super) struct Making {
 #[derive(Clone)]
 pub(super) struct Made {
     bytes: Bytes,
-    /// The PDF has a form: what is written in the fields of the pages left out stays in the file.
-    pub(super) form: bool,
+    /// What is written in the form fields of the pages left out stays in the file (`NewPdf::stuck`).
+    pub(super) stuck: bool,
 }
 
 /// One save, whole: it does not need the page any more.
@@ -150,22 +150,15 @@ fn make(job: &Job) -> Result<Made, String> {
     let made = crate::pdf_engine::for_viewer(|| file.rebuild(job.doc.pages, &job.plan));
     // First: a file changed while it was read is why the engine did not find its pages.
     same()?;
-    let bytes = made?.ok_or("pdf-error-write\u{1}")?;
+    let NewPdf { bytes, stuck } = made?.ok_or("pdf-error-write\u{1}")?;
     if !bytes.starts_with(b"%PDF-") {
         return Err("pdf-error-write\u{1}".into());
     }
-    Ok(Made { form: has_form(&bytes), bytes: bytes.into() })
+    Ok(Made { stuck, bytes: bytes.into() })
 }
 
 /// The file is no longer the one the page was opened on.
 const CHANGED: &str = "save-file-changed";
-
-/// A PDF as the engine writes it has its form named in clear: PDFium writes no objects packed
-/// together, and names are not encrypted.
-fn has_form(bytes: &[u8]) -> bool {
-    const MARK: &[u8] = b"/AcroForm";
-    bytes.windows(MARK.len()).any(|w| w == MARK)
-}
 
 impl App {
     pub(crate) fn pdf_pages_ask(&mut self, what: Ask) {
@@ -359,7 +352,7 @@ impl App {
         };
         let job = making.job;
         match made {
-            Ok(made) if job.what == What::Save || (made.form && job.out > 0) => self.pdf_pages.save.step = Step::Asking(job, made),
+            Ok(made) if job.what == What::Save || made.stuck => self.pdf_pages.save.step = Step::Asking(job, made),
             Ok(made) => self.pdf_pages_write(ctx, job, made),
             Err(e) => {
                 log!("pdf pages: {:?} not made: ERROR {e}", job.to);

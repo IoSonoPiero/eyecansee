@@ -3,38 +3,38 @@
 //! `EYECANSEE_PDFIUM_DIR`: one test at a time, as pdfium-render loads it once in a program.
 
 use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::object::Object;
+use hayro::hayro_syntax::object::{MaybeRef, Object};
 
 use super::*;
 use crate::protocol::{self, Request};
 use crate::tests::{one_page, pdf_of, three_pages};
 
 /// The engine with PDFium, the files given to it (protocol 2): nothing here is on the disk.
-fn engine() -> Pages {
+pub(crate) fn engine() -> Pages {
     let lib = std::env::var_os("EYECANSEE_PDFIUM_DIR").expect("EYECANSEE_PDFIUM_DIR");
     let mut pages = Pages::new(Some(Path::new(&lib)));
     assert_eq!(pages.speak(2), Answer::Protocol(2, true));
     pages
 }
 
-fn give(pages: &mut Pages, name: &str, bytes: &[u8]) {
+pub(crate) fn give(pages: &mut Pages, name: &str, bytes: &[u8]) {
     assert_eq!(pages.give(name.into(), bytes.len() as u64, &mut &*bytes), Some(Answer::Given(bytes.len() as u64)));
 }
 
-fn rebuild(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Answer {
+pub(crate) fn rebuild(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Answer {
     pages.rebuild(Path::new(name), n, &super::plan(plan.as_bytes()).unwrap())
 }
 
 /// The new file, its pages as many as the answer says, given to the engine as `new.pdf`.
-fn made(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Vec<u8> {
-    let Answer::Pdf { pages: count, bytes } = rebuild(pages, name, n, plan) else { panic!("{plan}: {:?}", rebuild(pages, name, n, plan)) };
+pub(crate) fn made(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Vec<u8> {
+    let Answer::Pdf { pages: count, bytes, stuck: false } = rebuild(pages, name, n, plan) else { panic!("{plan}: {:?}", rebuild(pages, name, n, plan)) };
     give(pages, "new.pdf", &bytes);
     assert_eq!(pages.count(Path::new("new.pdf")), Answer::Pages(count));
     bytes
 }
 
 /// The text of each page of the file, its line ends as spaces.
-fn texts(pages: &mut Pages, name: &str) -> Vec<String> {
+pub(crate) fn texts(pages: &mut Pages, name: &str) -> Vec<String> {
     let Answer::Text { pages, .. } = pages.text(Path::new(name), (0, 0), (u32::MAX, u32::MAX)) else { panic!("no text") };
     pages.into_iter().map(|(_, t)| t.replace('\n', " ")).collect()
 }
@@ -48,43 +48,67 @@ fn hex(s: &str) -> String {
     s.bytes().map(|b| format!("{b:02X}")).collect()
 }
 
-fn stream(dict: &str, data: &str) -> String {
+pub(crate) fn stream(dict: &str, data: &str) -> String {
     format!("<< {dict} /Length {} >>\nstream\n{data}\nendstream", data.len())
 }
 
 /// The content of a page that shows `words`, written in hexadecimal in the file (PDFium copies a
 /// stream with a filter as it is: its bytes are found again in the new file by a plain search).
-fn shown(words: &str) -> String {
+pub(crate) fn shown(words: &str) -> String {
     stream("/Filter /ASCIIHexDecode", &(hex(&format!("BT /F 12 Tf 20 100 Td ({words}) Tj ET")) + ">"))
 }
 
 /// Everything there is to read in a PDF: its bytes as they are, those of every hexadecimal run of
-/// it, and every stream decoded; and how many objects are in it which its table does not list.
-struct Everything {
+/// it, every stream decoded, and every text of its objects, whatever way it is written; and how many
+/// objects are in it which its table does not list.
+pub(crate) struct Everything {
     bytes: Vec<u8>,
     streams: Vec<Vec<u8>>,
-    unlisted: usize,
+    strings: Vec<Vec<u8>>,
+    pub(crate) unlisted: usize,
 }
 
 impl Everything {
-    fn of(bytes: &[u8]) -> Self {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
         let pdf = Pdf::new(bytes.to_vec()).unwrap();
-        let mut streams = Vec::new();
+        let mut all = Everything { bytes: bytes.to_vec(), streams: Vec::new(), strings: Vec::new(), unlisted: 0 };
         let mut objects = 0;
         for o in pdf.objects() {
             objects += 1;
-            if let Object::Stream(s) = o {
-                streams.push(s.decoded().map(|d| d.to_vec()).unwrap_or_else(|_| s.raw_data().to_vec()));
-            }
+            all.read(&o);
         }
         // Those of these files have no « obj» inside a stream or a text.
         let written = bytes.windows(5).filter(|w| w[0].is_ascii_digit() && &w[1..] == b" obj").count();
-        Everything { bytes: bytes.to_vec(), streams, unlisted: written.saturating_sub(objects) }
+        all.unlisted = written.saturating_sub(objects);
+        all
     }
 
-    fn has(&self, words: &str) -> bool {
+    fn read(&mut self, o: &Object) {
+        let own = |o: MaybeRef<Object<'_>>, all: &mut Self| {
+            if let MaybeRef::NotRef(o) = o {
+                all.read(&o);
+            }
+        };
+        match o {
+            Object::String(s) => self.strings.push(s.as_bytes().to_vec()),
+            Object::Dict(d) => d.entries().for_each(|(_, o)| own(o, self)),
+            Object::Array(a) => a.raw_iter().for_each(|o| own(o, self)),
+            Object::Stream(s) => {
+                s.dict().entries().for_each(|(_, o)| own(o, self));
+                self.streams.push(s.decoded().map(|d| d.to_vec()).unwrap_or_else(|_| s.raw_data().to_vec()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `words` are anywhere, a byte or two for each letter.
+    pub(crate) fn has(&self, words: &str) -> bool {
         let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle));
-        find(&self.bytes, words.as_bytes()) || find(&self.bytes, hex(words).as_bytes()) || self.streams.iter().any(|s| find(s, words.as_bytes()))
+        let wide: Vec<u8> = words.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        [words.as_bytes(), &wide].into_iter().any(|w| {
+            let hex: String = w.iter().map(|b| format!("{b:02X}")).collect();
+            find(&self.bytes, w) || find(&self.bytes, hex.as_bytes()) || self.streams.iter().chain(&self.strings).any(|s| find(s, w))
+        })
     }
 }
 
@@ -235,24 +259,24 @@ fn bookmarks_forms_and_layers_stay() {
     }
 }
 
-/// What is left of a page taken out, today: nothing of what is in the page (its words, a comment),
-/// and all that the catalog holds about it, which stays with the forms, the bookmarks and the tags:
-/// a field with the value written in it and its look, the title of a bookmark, the words that stand
-/// for a picture. No page shows them, the bytes have them. Known, and so written here one by one.
+/// What is left of a page taken out: nothing of what is in the page (its words, a comment), nor its
+/// field of the form with the value written in it and its look, nor the words that stand for a
+/// picture (`forms`, `tags`); the title of its bookmark is, as the bookmarks stay (decided for
+/// #453). Known, and so written here.
 #[test]
 #[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
 fn what_is_left_of_a_page_taken_out() {
     let mut pages = engine();
     let original = furnished();
     give(&mut pages, "a.pdf", &original);
-    let (gone, left) = (["CHARLIE", "CommentThree"], ["FieldThree", "ValueThree", "(ValueThree) Tj", "Bookmark three", "AltThree"]);
+    let (gone, left) = (["CHARLIE", "CommentThree", "FieldThree", "ValueThree", "(ValueThree) Tj", "AltThree"], ["Bookmark three"]);
     let all = Everything::of(&original);
     assert!(gone.iter().chain(&left).all(|w| all.has(w)), "the search finds what is there");
     let new = made(&mut pages, "a.pdf", 4, "0-1 3");
     let all = Everything::of(&new);
     assert_eq!(all.unlisted, 0);
-    assert_eq!(gone.map(|w| all.has(w)), [false; 2], "{gone:?}");
-    assert_eq!(left.map(|w| all.has(w)), [true; 5], "{left:?}");
+    assert_eq!(gone.map(|w| all.has(w)), [false; 6], "{gone:?}");
+    assert_eq!(left.map(|w| all.has(w)), [true; 1], "{left:?}");
 }
 
 /// Four pages in groups that give them what they have not got: the first two their turn and their
@@ -355,12 +379,12 @@ fn requests_and_answers_of_the_new_file() {
     let mut out = Vec::new();
     for a in [
         Answer::Writable { pdfium: true, change: false, signatures: 2, pages: 7 },
-        Answer::Pdf { pages: 3, bytes: b"%PDF\n".to_vec() },
+        Answer::Pdf { pages: 3, bytes: b"%PDF\n".to_vec(), stuck: true },
         Answer::Error(Code::Write, "why".into()),
     ] {
         protocol::write_answer(&mut out, &a).unwrap();
     }
-    assert_eq!(String::from_utf8(out).unwrap(), "writable 1 0 2 7\npdf 3 5\n%PDF\nerror write why\n");
+    assert_eq!(String::from_utf8(out).unwrap(), "writable 1 0 2 7\npdf 3 5 1\n%PDF\nerror write why\n");
 }
 
 /// Longer for a file written anew alone: its limit is not the other requests'.
@@ -369,6 +393,14 @@ fn a_new_file_has_more_time() {
     assert_eq!(crate::limit(&Ok(Request::Rebuild { path: "a".into(), pages: 1, plan: Vec::new() })).as_secs(), 120);
     assert_eq!(crate::limit(&Ok(Request::Writable("a".into()))).as_secs(), 20);
     assert_eq!(crate::limit(&Err(String::new())).as_secs(), 20);
+}
+
+/// A new file whose form is not the one meant is not taken.
+#[test]
+fn a_form_that_is_not_as_meant_is_seen() {
+    assert_eq!(as_meant(three_pages(), &[]), Some(three_pages()));
+    assert_eq!(as_meant(three_pages(), &[(b"Field".to_vec(), b"Value".to_vec())]), None);
+    assert_eq!(as_meant(b"not a PDF".to_vec(), &[]), None);
 }
 
 /// The new file stops at its limit, and PDFium is told to.
@@ -419,7 +451,7 @@ fn a_locked_file_stays_locked() {
     for by in ["pässwörd€", "owner"] {
         give(&mut pages, "a.pdf", LOCKED);
         assert_eq!(pages.unlock(Path::new("a.pdf"), &pw(by)), Answer::Pages(2));
-        let Answer::Pdf { pages: 2, bytes } = rebuild(&mut pages, "a.pdf", 2, "1 0r1") else { panic!("{by}: not written") };
+        let Answer::Pdf { pages: 2, bytes, stuck: false } = rebuild(&mut pages, "a.pdf", 2, "1 0r1") else { panic!("{by}: not written") };
         // A name of its own each time: the engine keeps a password with the path.
         let name = format!("new {by}.pdf");
         give(&mut pages, &name, &bytes);
@@ -556,7 +588,7 @@ fn the_largest_file_is_written_in_time() {
         let t = std::time::Instant::now();
         let a = rebuild(&mut pages, "a.pdf", 1224, plan);
         let took = t.elapsed();
-        let Answer::Pdf { pages: n, bytes } = a else { panic!("{what}: {a:?}") };
+        let Answer::Pdf { pages: n, bytes, .. } = a else { panic!("{what}: {a:?}") };
         eprintln!("{what}: {n} pages in {took:?}, {} bytes, {} % of {}", bytes.len(), bytes.len() * 100 / data.len(), data.len());
         assert!(took < crate::REBUILD_LIMIT / 4, "{what}: {took:?}");
     }

@@ -28,16 +28,25 @@ pub(crate) struct Writable {
     pub(crate) pages: u32,
 }
 
+/// A new PDF (`rebuild`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NewPdf {
+    pub(crate) bytes: Vec<u8>,
+    /// Fields of its form that were only on pages left out are still in it, with what is written in
+    /// them: the engine takes them out, but not from every PDF (an encrypted one, some XFA forms).
+    pub(crate) stuck: bool,
+}
+
 /// What can be done to the pages of the PDF at `path`. `Ok(None)`: an engine before 1.5.
 pub(crate) fn writable(path: &Path) -> Result<Option<Writable>, (String, String)> {
     let program = program().ok_or_else(missing)?;
     engine().writable(&program, path)
 }
 
-/// The PDF at `path`, of `pages` pages, with the pages of `plan`: the bytes of the new PDF, its pages
-/// counted. `Ok(None)`: an engine before 1.5. It may take `REBUILD_WAIT`, and the engine answers
-/// nobody else meanwhile.
-pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, (String, String)> {
+/// The PDF at `path`, of `pages` pages, with the pages of `plan`: the new PDF, its pages counted.
+/// `Ok(None)`: an engine before 1.5. It may take `REBUILD_WAIT`, and the engine answers nobody else
+/// meanwhile.
+pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<NewPdf>, (String, String)> {
     let program = program().ok_or_else(missing)?;
     engine().rebuild(&program, path, pages, plan)
 }
@@ -51,7 +60,7 @@ impl Engine {
         }
     }
 
-    pub(super) fn rebuild(&'static self, program: &Path, path: &Path, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, (String, String)> {
+    pub(super) fn rebuild(&'static self, program: &Path, path: &Path, pages: u32, plan: &str) -> Result<Option<NewPdf>, (String, String)> {
         let not_made = |why: String| {
             log!("pdf engine: no new PDF: {why}");
             (NOT_MADE.to_string(), why)
@@ -63,7 +72,7 @@ impl Engine {
             return Err(not_made("plan or path too long".into()));
         }
         match self.ask_with(program, &format!("rebuild {pages} {}", plan.len()), plan.as_bytes(), path)? {
-            Answer::Pdf { pages, bytes } if pages == wanted => Ok(Some(bytes)),
+            Answer::Pdf { pages, new } if pages == wanted => Ok(Some(new)),
             Answer::Pdf { pages, .. } => Err(not_made(format!("{pages} pages, not the {wanted} of the plan"))),
             Answer::Unknown => Ok(None),
             _ => Err(failed("not a PDF")),
@@ -99,7 +108,9 @@ pub(super) fn answer(kind: &str, rest: &str, output: &mut impl BufRead) -> Resul
         ("writable", &[pdfium @ 0..=1, change @ 0..=1, signatures, pages @ 0..=MAX_PAGES]) => {
             Ok(Answer::Writable(Writable { pdfium: pdfium == 1, change: change == 1, signatures, pages }))
         }
-        ("pdf", &[pages @ 1..=MAX_PAGES, len @ 1..=u32::MAX]) if u64::from(len) <= MAX_FILE => Ok(Answer::Pdf { pages, bytes: read(output, len as usize)? }),
+        ("pdf", &[pages @ 1..=MAX_PAGES, len @ 1..=u32::MAX, stuck @ 0..=1]) if u64::from(len) <= MAX_FILE => {
+            Ok(Answer::Pdf { pages, new: NewPdf { bytes: read(output, len as usize)?, stuck: stuck == 1 } })
+        }
         _ => Err(bad()),
     }
 }

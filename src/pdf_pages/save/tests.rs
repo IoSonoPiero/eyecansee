@@ -316,16 +316,17 @@ fn extract_makes_a_new_file() {
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
-/// What is written in the form of the pages left out stays in the new file: said by Save when pages
-/// are taken out, asked by Extract, and not when all of them stay.
+/// The fields of the pages left out that the engine cannot take out of the new file: said by Save
+/// and asked by Extract before anything is written, and not when all the pages stay; nothing is said
+/// of a form whose fields went.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn a_form_is_said_when_pages_are_left_out() {
-    if own("a_form_is_said_when_pages_are_left_out") {
+fn fields_that_stay_are_said() {
+    if own("fields_that_stay_are_said") {
         return;
     }
     let _on = pretend_on();
-    let (mut h, file) = opened("pages-form", &fake::with_mark(fake::file(3, None), "+/AcroForm"));
+    let (mut h, file) = opened("pages-form", &fake::with_mark(fake::file(3, None), "+stuck"));
     const LINE: &str = "stays inside the new file";
     change(&mut h, |o| o.turn(&[0], 1));
     ask(&mut h, Ask::Save);
@@ -581,47 +582,4 @@ fn still_the_same_file() {
     let after = still(&here, &seen, None);
     std::fs::remove_file(&path).unwrap();
     assert_eq!((same, after, still(&here, &seen, None)), ([true, false], false, false));
-}
-
-/// `has_form` on what the real engine writes: as `pdfinfo` says of it, with every page and with one
-/// left out, also of files whose own form is packed with other objects.
-#[test]
-#[ignore = "needs the PDF engine with PDFium beside it, pdfinfo and the collection: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES"]
-fn a_form_is_found_in_what_the_engine_writes_live() {
-    let Some(files) = std::env::var_os("EYECANSEE_TEST_FILES").map(PathBuf::from).filter(|_| std::env::var_os("EYECANSEE_PDF_ENGINE").is_some()) else {
-        crate::test_skip::skip("no EYECANSEE_TEST_FILES or EYECANSEE_PDF_ENGINE");
-        return;
-    };
-    let new = std::env::temp_dir().join(format!("eyecansee-pages-form-{}.pdf", std::process::id()));
-    let (mut with, mut without, mut wrong) = (0, 0, Vec::new());
-    for dir in ["pdf", "online/pdf"] {
-        for path in std::fs::read_dir(files.join(dir)).into_iter().flatten().flatten().map(|e| e.path()) {
-            let file = OnDisk::local(path.clone());
-            let can = file.writable();
-            let Ok(Some(can)) = can else {
-                eprintln!("{path:?}: {can:?}");
-                continue;
-            };
-            let all = (can.pages > 1).then(|| format!("0-{}", can.pages - 1));
-            for plan in std::iter::once("0".to_string()).chain(all) {
-                let made = file.rebuild(can.pages, &plan);
-                let Ok(Some(made)) = made else {
-                    eprintln!("{path:?} {plan}: {:?}", made.map(|m| m.is_some()));
-                    continue;
-                };
-                std::fs::write(&new, &made).unwrap();
-                let info = std::process::Command::new("pdfinfo").arg(&new).output().unwrap();
-                let info = String::from_utf8_lossy(&info.stdout).into_owned();
-                let Some(form) = info.lines().find_map(|l| l.strip_prefix("Form:")).map(str::trim) else { continue };
-                match (form != "none", has_form(&made)) {
-                    (true, true) => with += 1,
-                    (false, false) => without += 1,
-                    (_, ours) => wrong.push(format!("{path:?} {plan}: pdfinfo {form}, ours {ours}")),
-                }
-            }
-        }
-    }
-    let _ = std::fs::remove_file(&new);
-    eprintln!("{with} with a form, {without} without; not alike: {wrong:#?}");
-    assert!(with > 0 && !wrong.iter().any(|w| w.ends_with("ours false")));
 }

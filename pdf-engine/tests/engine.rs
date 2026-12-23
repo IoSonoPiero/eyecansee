@@ -226,7 +226,7 @@ fn a_new_file_comes_back() {
     assert_eq!(line(&mut out), "writable 1 1 0 2\n");
     ask(&mut input, "rebuild 2 5", Path::new("1 0r1two.pdf"));
     let said = line(&mut out);
-    let len = said.trim().strip_prefix("pdf 2 ").unwrap_or_else(|| panic!("{said}")).parse().unwrap();
+    let len = said.trim().strip_prefix("pdf 2 ").and_then(|s| s.strip_suffix(" 0")).unwrap_or_else(|| panic!("{said}")).parse().unwrap();
     let mut new = vec![0; len];
     std::io::Read::read_exact(&mut out, &mut new).unwrap();
     assert!(new.starts_with(b"%PDF-") && new.trim_ascii_end().ends_with(b"%%EOF"));

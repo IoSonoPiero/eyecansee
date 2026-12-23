@@ -164,19 +164,20 @@ fn pdf_engine_write_live() {
     let e = real(WAIT, IDLE);
     assert_eq!(e.writable(&program, &pdf), Ok(Some(Writable { pdfium: true, change: true, signatures: 0, pages: 4 })));
     let made = e.rebuild(&program, &pdf, 4, "2-3 0r1").unwrap().expect("engine 1.5");
+    assert!(!made.stuck, "it has no form");
     let new = dir.join("new.pdf");
-    std::fs::write(&new, made).unwrap();
+    std::fs::write(&new, made.bytes).unwrap();
     let size = |width, height| PageSize { width, height };
     assert_eq!(e.sizes(&program, &new).unwrap().unwrap(), [size(420.0, 320.0), size(330.0, 430.0), size(400.0, 300.0)]);
     // A turn is added to the page's own.
-    std::fs::write(&new, e.rebuild(&program, &pdf, 4, "2r3").unwrap().unwrap()).unwrap();
+    std::fs::write(&new, e.rebuild(&program, &pdf, 4, "2r3").unwrap().unwrap().bytes).unwrap();
     assert_eq!(e.sizes(&program, &new).unwrap().unwrap(), [size(320.0, 420.0)]);
     assert_eq!(e.rebuild(&program, &pdf, 5, "4").unwrap_err().0, "pdf-error-page", "a file of other pages");
     assert_eq!(e.rebuild(&program, &pdf, 4, "4").unwrap_err().0, "pdf-error-page", "a page not in the file");
     // As the page grid asks.
     let file = crate::pdf::OnDisk::local(pdf.clone());
     assert_eq!(file.writable().unwrap().map(|w| w.pages), Some(4));
-    assert!(file.rebuild(4, "3 1").unwrap().is_some_and(|new| new.starts_with(b"%PDF")));
+    assert!(file.rebuild(4, "3 1").unwrap().is_some_and(|new| new.bytes.starts_with(b"%PDF")));
     assert_eq!(e.count(&program, &pdf), Ok(4), "the file is still the one asked about");
     assert_eq!(std::fs::read(&pdf).unwrap(), before);
     assert!(started_once(e), "started again");

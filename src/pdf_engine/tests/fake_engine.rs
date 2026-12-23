@@ -218,10 +218,11 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
     }
 }
 
-/// The answer to `rebuild`: a "PDF" said to have `pages` pages, whose bytes are what was asked.
+/// The answer to `rebuild`: a "PDF" said to have `pages` pages, whose bytes are what was asked, with
+/// fields that stay when the plan begins with page 0 alone.
 fn new_pdf(pages: &str, asked: &Asked) -> Vec<u8> {
     let bytes = [format!("[{} {} ", asked.first, asked.second).as_bytes(), asked.payload, b"]"].concat();
-    [format!("pdf {pages} {}\n", bytes.len()).as_bytes(), &bytes].concat()
+    [format!("pdf {pages} {} {}\n", bytes.len(), u8::from(asked.payload.starts_with(b"0 "))).as_bytes(), &bytes].concat()
 }
 
 /// Whether this engine can start a program: itself, which ends at once (`PROBED`); on Windows

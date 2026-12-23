@@ -32,10 +32,20 @@ struct Tree<'a> {
     pages: Vec<(ObjRef, Dict<'a>, Given)>,
     /// A group under the first has something of `KEYS`.
     groups_give: bool,
+    /// Every group has as many pages as it says.
+    counted: bool,
     visits: usize,
 }
 
 impl<'a> Tree<'a> {
+    /// The pages of `pdf`, in their order; `None` when its groups cannot be followed.
+    fn of(pdf: &'a Pdf) -> Option<Self> {
+        let mut tree = Tree { pdf, pages: Vec::new(), groups_give: false, counted: true, visits: 0 };
+        let root: Dict = pdf.xref().get(pdf.xref().root_id())?;
+        tree.walk(root.get_ref(b"Pages")?, &Given::default(), 0)?;
+        Some(tree)
+    }
+
     /// Goes through the page or group `at`, `depth` steps under the first group; `None` when it
     /// cannot be followed.
     fn walk(&mut self, at: ObjRef, above: &Given, depth: usize) -> Option<()> {
@@ -54,11 +64,21 @@ impl<'a> Tree<'a> {
         for (g, o) in given.iter_mut().zip(own) {
             *g = o.or(g.take());
         }
+        let before = self.pages.len();
         for kid in kids.raw_iter() {
             self.walk(kid.as_obj_ref()?, &given, depth + 1)?;
         }
+        self.counted &= dict.get::<u32>(b"Count") == u32::try_from(self.pages.len() - before).ok();
         Some(())
     }
+}
+
+/// The pages of `pdf` in their order, each with its dictionary; `None` when they cannot be followed,
+/// or a group has not as many as it says: PDFium goes by that number, and would take another page
+/// for the one meant.
+pub fn pages(pdf: &Pdf) -> Option<Vec<(ObjRef, Dict<'_>)>> {
+    let tree = Tree::of(pdf).filter(|t| t.counted)?;
+    Some(tree.pages.into_iter().map(|(at, dict, _)| (at, dict)).collect())
 }
 
 /// `data`, a PDF that `password` opens, with every page holding all it takes from the groups above
@@ -67,10 +87,7 @@ impl<'a> Tree<'a> {
 pub fn own(data: &Bytes, password: Option<&Password>) -> Result<Option<Vec<u8>>, &'static str> {
     const UNKNOWN: &str = "its groups of pages cannot be followed";
     let pdf = Pdf::new_with_password(data.clone(), password.map_or("", Password::as_str)).map_err(|_| UNKNOWN)?;
-    let mut tree = Tree { pdf: &pdf, pages: Vec::new(), groups_give: false, visits: 0 };
-    let root: Option<Dict> = pdf.xref().get(pdf.xref().root_id());
-    let first = root.and_then(|r| r.get_ref(b"Pages")).ok_or(UNKNOWN)?;
-    tree.walk(first, &Given::default(), 0).ok_or(UNKNOWN)?;
+    let tree = Tree::of(&pdf).ok_or(UNKNOWN)?;
     if !tree.groups_give {
         return Ok(None);
     }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Weak};
 
 use eframe::egui::ColorImage;
 
-pub(crate) use crate::pdf_engine::Writable;
+pub(crate) use crate::pdf_engine::{NewPdf, Writable};
 use crate::pdf_text::{TextAnswer, TextAsk};
 
 /// Long side of a page in the viewer (an A4 page 2172 × 3072, about 27 MB): sharp on a 4K
@@ -146,9 +146,9 @@ impl OnDisk {
         crate::pdf_engine::writable(&self.path).map_err(said)
     }
 
-    /// The bytes of a new PDF with the pages `plan` says of this one, which has `pages`
+    /// A new PDF with the pages `plan` says of this one, which has `pages`
     /// (`pdf_pages::order`); `None` from an engine before 1.5.
-    pub(crate) fn rebuild(&self, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn rebuild(&self, pages: u32, plan: &str) -> Result<Option<NewPdf>, String> {
         ready()?;
         #[cfg(test)]
         if fake::on() {
@@ -456,7 +456,8 @@ pub(crate) mod fake {
     /// `bytes` of `file` with one more mark for `writable`: `+signed` (a digital signature),
     /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
     /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+garbage` (what comes is no
-    /// PDF), `+slow` (it takes 0.9 s).
+    /// PDF), `+slow` (it takes 0.9 s), `+stuck` (it has a form, whose fields the engine cannot take
+    /// out).
     pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
         bytes.extend_from_slice(format!(" {mark}").as_bytes());
         bytes
@@ -477,7 +478,7 @@ pub(crate) mod fake {
     /// The new file, a fake one too: the pages of `plan` with their sizes, those turned on their side
     /// with the other shape, the marks it had and `+plan:` with the plan (`plan_in`). Their colours
     /// are by their place (`colour`), not those they had.
-    pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<Vec<u8>>, (String, String)> {
+    pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<super::NewPdf>, (String, String)> {
         let f = read(path)?;
         let Some(sizes) = f.sizes.as_ref().filter(|_| !before_1_5(path, &f)) else { return Ok(None) };
         if marked(path, "+slow") {
@@ -487,7 +488,7 @@ pub(crate) mod fake {
             return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
         }
         if marked(path, "+garbage") {
-            return Ok(Some(b"not a PDF".to_vec()));
+            return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false }));
         }
         if marked(path, "+hayro") {
             return Err(("pdf-error-write".to_string(), "no pdfium".to_string()));
@@ -505,7 +506,8 @@ pub(crate) mod fake {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let marks = text.split(' ').filter(|w| w.starts_with('+') && !w.starts_with(PLAN));
         let made = marks.fold(made, with_mark);
-        Ok(Some(with_mark(made, &format!("{PLAN}{}", plan.replace(' ', ",")))))
+        let bytes = with_mark(made, &format!("{PLAN}{}", plan.replace(' ', ",")));
+        Ok(Some(super::NewPdf { bytes, stuck: marked(path, "+stuck") && sheets.len() < pages as usize }))
     }
 
     /// The mark of a file made by `rebuild`: its plan, commas for the spaces, as marks have none.
@@ -830,18 +832,20 @@ mod tests {
         assert_eq!(can("+old"), None);
 
         // Page 1 out, 3 and 4 first, the first page turned.
-        let made = on(&fake::with_mark(plain.clone(), "+nocopy")).rebuild(4, "2-3 0r1").unwrap().unwrap();
+        let made = on(&fake::with_mark(plain.clone(), "+nocopy")).rebuild(4, "2-3 0r1").unwrap().unwrap().bytes;
         assert_eq!(fake::plan_in(&made).as_deref(), Some("2-3 0r1"));
         let new = on(&made);
         assert_eq!((new.pages(), new.sizes()), (Ok(3), Ok(Some(vec![[300.0, 400.0], [300.0, 400.0], [200.0, 100.0]]))));
         assert!(new.page(0, 50).is_err() && new.page(1, 50).is_ok() && fake::marked(&new.path, "+nocopy"));
-        let again = new.rebuild(3, "1").unwrap().unwrap();
+        let again = new.rebuild(3, "1").unwrap().unwrap().bytes;
         assert_eq!(fake::plan_in(&again).as_deref(), Some("1"), "the plan of the one before");
 
         for (pages, plan, id) in [(4, "", "pdf-engine-failed"), (4, "0 0", "pdf-engine-failed"), (4, "0-2 1", "pdf-engine-failed"), (4, "0r4", "pdf-engine-failed"), (4, "2-1", "pdf-engine-failed"), (4, "3-4", "pdf-error-page"), (5, "0", "pdf-error-page")] {
             assert!(on(&plain).rebuild(pages, plan).unwrap_err().starts_with(id), "{pages} {plan:?}");
         }
         assert!(on(&fake::with_mark(plain.clone(), "+hayro")).rebuild(4, "0").unwrap_err().starts_with("pdf-error-write"));
+        let stuck = |plan: &str| on(&fake::with_mark(plain.clone(), "+stuck")).rebuild(4, plan).unwrap().unwrap().stuck;
+        assert_eq!([stuck("0 2-3"), stuck("3 0-2")], [true, false]);
         assert_eq!(on(&fake::with_mark(plain, "+old")).rebuild(4, "0"), Ok(None));
     }
 

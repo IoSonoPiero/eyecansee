@@ -18,31 +18,33 @@ fn patient(wait: Duration, rebuild_wait: Duration) -> &'static Engine {
 
 #[test]
 fn the_answers_of_engine_1_5_are_read() {
-    let said = heard(b"writable 1 0 2 200\nwritable 0 1 0 1\npdf 3 5\n%P\nF\xffpages 4\n");
+    let said = heard(b"writable 1 0 2 200\nwritable 0 1 0 1\npdf 3 5 0\n%P\nF\xffpdf 1 1 1\nxpages 4\n");
     assert!(matches!(said[0], Said::Answer(Answer::Writable(Writable { pdfium: true, change: false, signatures: 2, pages: 200 }))));
     assert!(matches!(said[1], Said::Answer(Answer::Writable(Writable { pdfium: false, change: true, signatures: 0, pages: 1 }))));
-    assert!(matches!(&said[2], Said::Answer(Answer::Pdf { pages: 3, bytes }) if bytes == b"%P\nF\xff"));
+    assert!(matches!(&said[2], Said::Answer(Answer::Pdf { pages: 3, new: NewPdf { bytes, stuck: false } }) if bytes == b"%P\nF\xff"));
+    assert!(matches!(&said[3], Said::Answer(Answer::Pdf { pages: 1, new: NewPdf { bytes, stuck: true } }) if bytes == b"x"));
+    assert!(matches!(said[4], Said::Answer(Answer::Pages(4))));
 }
 
 /// What is not in the protocol ends the engine: cut short, too large, numbers missing, wrong or
 /// too many. Of a PDF too large nothing is read.
 #[test]
 fn wrong_answers_of_engine_1_5_end_the_engine() {
-    let large = format!("pdf 3 {}\nabc", MAX_FILE + 1);
-    let many = format!("pdf {} 3\nabc", MAX_PAGES + 1);
+    let large = format!("pdf 3 {} 0\nabc", MAX_FILE + 1);
+    let many = format!("pdf {} 3 0\nabc", MAX_PAGES + 1);
     let many_there = format!("writable 1 1 0 {}\n", MAX_PAGES + 1);
     let wrong = [
-        "pdf 3 5\nabcd", "pdf 3 5\n", "pdf 0 3\nabc", "pdf 3 0\n", "pdf 3\nabc", "pdf 3 -3\nabc", "pdf 3 3 3\nabc", "pdf x 3\nabc", "pdf\n",
-        &large, "pdf 3 99999999999\nabc", &many, "writable 1 1 0\n", "writable 1 1 0 3 4\n", "writable 2 1 0 3\n", "writable 1 2 0 3\n", "writable 1 1 -1 3\n", "writable\n", &many_there,
+        "pdf 3 5 0\nabcd", "pdf 3 5 0\n", "pdf 0 3 0\nabc", "pdf 3 0 0\n", "pdf 3\nabc", "pdf 3 3\nabc", "pdf 3 -3 0\nabc", "pdf 3 3 3\nabc", "pdf 3 3 0 0\nabc", "pdf x 3 0\nabc", "pdf\n",
+        &large, "pdf 3 99999999999 0\nabc", &many, "writable 1 1 0\n", "writable 1 1 0 3 4\n", "writable 2 1 0 3\n", "writable 1 2 0 3\n", "writable 1 1 -1 3\n", "writable\n", &many_there,
     ];
     for w in wrong {
         let said = heard(w.as_bytes());
         assert!(matches!(said[..], [Said::Gone(_)]), "{w:?}");
     }
-    assert!(gone(heard(b"pdf 3 5\nabcd").first()).unwrap().contains("4 bytes of 5"));
+    assert!(gone(heard(b"pdf 3 5 0\nabcd").first()).unwrap().contains("4 bytes of 5"));
     assert!(gone(heard(large.as_bytes()).first()).unwrap().starts_with("bad answer"), "read before it is refused");
     // The largest is not refused for its size (here it is cut short).
-    assert!(gone(heard(format!("pdf 3 {MAX_FILE}\nabc").as_bytes()).first()).unwrap().contains("cut short"));
+    assert!(gone(heard(format!("pdf 3 {MAX_FILE} 0\nabc").as_bytes()).first()).unwrap().contains("cut short"));
 }
 
 /// The plan goes before the path, counted in the length; the bytes come back as they are.
@@ -53,7 +55,7 @@ fn a_new_pdf_comes_back() {
     let file = Path::new("/a b/è.pdf");
     assert_eq!(e.writable(&program, file), Ok(Some(Writable { pdfium: true, change: true, signatures: 0, pages: 201 })));
     let made = e.rebuild(&program, file, 201, "0-9 12r1 11 13-200").unwrap().unwrap();
-    assert_eq!(String::from_utf8(made).unwrap(), "[201 18 0-9 12r1 11 13-200/a b/è.pdf]");
+    assert_eq!((String::from_utf8(made.bytes).unwrap().as_str(), made.stuck), ("[201 18 0-9 12r1 11 13-200/a b/è.pdf]", false));
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
@@ -67,7 +69,7 @@ fn a_new_pdf_of_other_pages_is_refused() {
         assert_eq!(e.rebuild(&program, file, 5, plan).unwrap_err().0, NOT_MADE, "{plan}");
     }
     for plan in ["0 1", "3-4r2", "4 0r1"] {
-        assert!(e.rebuild(&program, file, 5, plan).unwrap().is_some(), "{plan}");
+        assert!(e.rebuild(&program, file, 5, plan).unwrap().is_some_and(|new| new.stuck == (plan == "0 1")), "{plan}");
     }
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

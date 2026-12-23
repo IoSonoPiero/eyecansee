@@ -90,7 +90,6 @@ On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 - `pdf_engine_text_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_engine_password_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_write_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.5 built from pdf-engine/, for a new PDF with some pages of another, moved and turned, and one before it, which says it does not know the request: EYECANSEE_PDF_ENGINE, EYECANSEE_PDF_ENGINE_OLD=<8206-1 or 8206-2>, each on its own too
-- `a_form_is_found_in_what_the_engine_writes_live` (src/pdf_pages/save/tests.rs): needs the PDF engine 1.5 with PDFium beside it, pdfinfo and the collection: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 
 On Windows, in the session of the Windows test machine (not through SSH), with the test executable built there with `--no-default-features --features heif,magick,pdf,print`:
 
@@ -269,3 +268,10 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `signatures_and_what_the_owner_allows` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_file_open_stays_as_it_was` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_largest_file_is_written_in_time` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
+- `the_fields_of_a_page_taken_out_go` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_group_of_buttons_divided_is_written` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_signature_on_a_page_taken_out_goes` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_words_of_the_tags_go` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `what_cannot_be_taken_out_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_doubtful_file_is_made_again` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_collection_without_a_page` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium and the private collection, or another folder of PDFs, each made without a page: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES; EYECANSEE_FORMS_OUT=<folder> keeps the new files that lost a field, for other programs to open
