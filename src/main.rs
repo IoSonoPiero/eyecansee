@@ -104,6 +104,7 @@ mod gps_track;
 mod gpu_start;
 mod grid;
 mod grid_bar;
+mod grid_cell;
 mod grid_keys;
 #[cfg(feature = "heif")]
 mod heic_plugin;
