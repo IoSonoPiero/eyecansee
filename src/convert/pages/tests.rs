@@ -41,6 +41,43 @@ fn shows(h: &Harness, id: &str, args: &[(&str, &str)]) -> bool {
     h.painted.iter().any(|(t, _)| t.trim() == text)
 }
 
+/// Under the new file its size is that of the page shown alone, so beside it that all the pages are
+/// saved ("Only page 1: 200 KB on disk" read as if only that one were, 23/12): as TIFF and as PDF,
+/// on one line in the narrowest window too, or the previews would move (SL2). Without the box, or
+/// in another format, the size of the new file as always.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_size_is_of_the_page_shown() {
+    if own_folder("convert::pages::tests::the_size_is_of_the_page_shown") {
+        return;
+    }
+    let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
+    let mut h = opened("save-pages-size", &bytes, 1, Format::Tiff);
+    h.size.x = crate::frame::LEAST_WINDOW[0];
+    for (lang, page, all, alone) in [("en", "Page 2 of 3: ", "on disk. All the pages are saved.", "on disk"), ("it", "Pagina 2 di 3: ", "su disco. Vengono salvate tutte.", "su disco")] {
+        h.app.i18n = crate::i18n::I18n::new(lang);
+        for format in [Format::Tiff, Format::Pdf, Format::Png] {
+            for whole in [true, false] {
+                let w = h.app.convert.as_mut().unwrap();
+                w.choose(format);
+                w.all_pages = whole;
+                h.until(|a| a.convert.as_ref().is_some_and(Window::result_ready), "the new file made");
+                h.frame(Vec::new());
+                let said: Vec<_> = h.painted.iter().filter(|(t, _)| t.starts_with(page)).collect();
+                if whole && many(format) {
+                    let [(text, at)] = said[..] else { panic!("{lang} {format:?}: {:?}", h.painted) };
+                    assert!(text.ends_with(all), "{text}");
+                    let line = h.painted.iter().find(|(t, _)| t.starts_with(&format!("{} · ", format.label()))).unwrap().1.height();
+                    assert!(at.height() < line * 1.5, "{text:?} on more lines: {at:?}");
+                } else {
+                    assert!(said.is_empty() && !h.painted.iter().any(|(t, _)| t.ends_with(all)), "{lang} {format:?} {whole}: {said:?}");
+                    assert!(h.painted.iter().filter(|(t, _)| t.ends_with(alone)).count() >= 2, "{lang} {format:?} {whole}: {:?}", h.painted);
+                }
+            }
+        }
+    }
+}
+
 /// In a TIFF all the pages, the box ticked at first; without it, or in another format, only the
 /// page shown, said by its number.
 #[test]

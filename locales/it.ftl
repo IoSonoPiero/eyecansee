@@ -1687,7 +1687,8 @@ convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo se la salvi in
 convert-first-only = Questa immagine è animata: viene salvato solo il fotogramma mostrato.
 convert-one-page = Questo file ha { $total } pagine: viene salvata solo la pagina { $n }.
 convert-all-pages = Tutte le pagine ({ $total })
-convert-page-size = Solo la pagina { $n }: { $size } su disco
+# «Tutte le pagine» spuntata: prima di Salva si fa solo quella mostrata, quindi il peso è il suo.
+convert-page-size = Pagina { $n } di { $total }: { $size } su disco. Vengono salvate tutte.
 convert-page-failed = La pagina { $detail } non si può convertire, quindi non è stato salvato niente. Togli la spunta a Tutte le pagine per salvare solo la pagina mostrata.
 convert-no-meta = L'originale non ha metadati.
 convert-meta-unsupported = Questo formato non può contenere metadati.

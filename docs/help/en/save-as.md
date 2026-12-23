@@ -66,7 +66,7 @@ If you close EyeCanSee (the window's ✕) while the file is being written, it as
 
 For a TIFF with several pages the page shows the one you were looking at in the viewer, or the first when you open it from the grid. The new file can have all of them or only that one:
 
-- With **TIFF** or **PDF** as the format there is a box, **All the pages**, with their number, ticked at first: the new file has every page, each saved with the options and the metadata you chose; in a PDF each one is on a page of its own, turned like it. The turn made in the viewer is only of the page shown. The size on the right is that of the page shown alone.
+- With **TIFF** or **PDF** as the format there is a box, **All the pages**, with their number, ticked at first: the new file has every page, each saved with the options and the metadata you chose; in a PDF each one is on a page of its own, turned like it. The turn made in the viewer is only of the page shown. The size on the right is that of the page shown alone, and says so: "Page 1 of 3: 200 KB on disk. All the pages are saved."
 - Without the tick, or with another format, only the page shown is saved, at its full quality, and the page says which.
 - If a page cannot be read, or needs more memory than an image may take, no file is saved, and the page says which one it is: a file never comes out with fewer pages without telling you. Untick **All the pages** to save the page shown.
 
