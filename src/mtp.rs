@@ -318,9 +318,17 @@ impl Phone {
             listing.dirs = self.storages().await?.iter().map(|(name, _)| format!("{name}/")).collect();
             return Ok(listing);
         }
+        let began = std::time::Instant::now();
         let (storage, handle) = self.locate(dir).await?;
+        let located = began.elapsed().as_secs_f32();
         cache::read(dir);
-        let objects = self.queued("list", dir, storage.list_objects(handle)).await.map_err(error)?;
+        let objects = self.queued("list", dir, storage.list_objects(handle)).await;
+        // Every listing, not only the slow calls of `queued`: DCIM once took 40 s and the log
+        // told nothing of it (TD6). The answer has the wait for the phone's turn in it.
+        let took = began.elapsed().as_secs_f32();
+        let what = objects.as_ref().map_or_else(|e| format!("ERROR {e}"), |o| format!("{} items", o.len()));
+        log!("phone {}: list {dir}: {what} in {took:.2} s (folder found in {located:.2} s, answer in {:.2} s)", self.serial, took - located);
+        let objects = objects.map_err(error)?;
         let mut found = Vec::new();
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
@@ -1484,5 +1492,34 @@ mod tests {
         assert_eq!(left, ["W", "W (2)", "X"], "Z gone, X and W back, nothing hidden");
         assert_eq!(texts.each_ref().map(Option::as_deref), [Some("x"), Some("w new"), Some("w aside")]);
         assert_eq!(dirs, ["Internal storage/W (2)/", "Internal storage/W/", "Internal storage/X/"], "the listing shows them as they are now");
+    }
+
+    /// TD6: DCIM once took 40 s to list and the log told nothing of it. Every listing of a phone
+    /// leaves one line: the folder, how many items, the seconds, those spent finding the folder
+    /// apart; no name of a file. In a process of its own: the log is chosen once for each.
+    #[test]
+    fn td6_a_listing_tells_its_time_in_the_log() {
+        let log = std::env::temp_dir().join("eyecansee-td6.log");
+        let log = std::env::var_os("EYECANSEE_LOG").map_or(log.with_extension(format!("{}.log", std::process::id())), Into::into);
+        if crate::audit_family_1::own_folder_with("mtp::tests::td6_a_listing_tells_its_time_in_the_log", &[("EYECANSEE_LOG", log.as_os_str())]) {
+            let _ = std::fs::remove_file(&log);
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("eyecansee-td6-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("DCIM")).unwrap();
+        for name in ["made-up-1.jpg", "made-up-2.jpg"] {
+            std::fs::write(root.join("DCIM").join(name), "made up for the tests").unwrap();
+        }
+        let (location, op) = virtual_phone(&root, "td6");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let listed = rt.block_on(op.list("Internal storage/DCIM/"));
+        drop((op, rt));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(listed.unwrap().files.len(), 2);
+        let text = std::fs::read_to_string(&log).unwrap();
+        let line = text.lines().find(|l| l.contains(": list Internal storage/DCIM/: ")).unwrap_or_else(|| panic!("no line for the listing:\n{text}"));
+        assert!(line.contains(": 2 items in ") && line.contains(" s (folder found in "), "{line}");
+        assert!(!text.contains("made-up"), "a file's name in the log:\n{text}");
     }
 }
