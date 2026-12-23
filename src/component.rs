@@ -161,10 +161,8 @@ pub const PDF: Option<Component> = Some(Component {
     file: "eyecansee-pdf-engine.exe",
     url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-3.tar.gz",
     archive: true,
-    // To be filled in with what tools/build-pdf-engine-windows.ps1 prints: until then the test
-    // `every_archive_has_its_size_and_sha256` fails on Windows and nothing is installed.
-    sha256: "",
-    size: 0,
+    sha256: "62326ac389b683b9923bba6abeb9a880bfb46d1d463800d753037b005c0a9583",
+    size: 7_389_879,
     shown: "1.1",
 });
 
