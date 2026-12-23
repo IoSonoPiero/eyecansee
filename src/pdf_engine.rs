@@ -34,11 +34,15 @@ mod given;
 mod said;
 mod start;
 mod text;
+mod write;
 #[cfg(windows)]
 mod job;
 
 pub(crate) use ahead::{after_viewer, for_viewer};
 pub(crate) use said::read_line;
+// Asked by `pdf::OnDisk` for the page grid.
+#[allow(unused_imports)]
+pub(crate) use write::{Writable, rebuild, writable};
 
 /// The error without the engine: the grid and the viewer offer the download.
 pub(crate) const MISSING: &str = "pdf-engine-missing";
@@ -78,13 +82,15 @@ const MAX_LINE: u64 = 1 << 20;
 /// A PDF that asks a password to be opened.
 const PASSWORD: &str = "pdf-error-password";
 /// The errors about the file itself: the engine is fine and stays open.
-const FILE_ERRORS: [&str; 5] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page", "pdf-error-size"];
+const FILE_ERRORS: [&str; 6] = ["pdf-error-read", "pdf-error-open", "pdf-error-password", "pdf-error-page", "pdf-error-size", write::NOT_MADE];
 
 /// The longest password the engine takes (its `protocol::MAX_PASSWORD`).
 const MAX_PASSWORD: usize = 1024;
 
 /// How long a request may take: the engine gives up on a page after 20 s, this is the margin.
 const WAIT: Duration = Duration::from_secs(30);
+/// The same for a new PDF (`write::rebuild`): the engine gives up on it after 120 s.
+const REBUILD_WAIT: Duration = Duration::from_secs(130);
 /// How long the engine stays open without requests.
 const IDLE: Duration = Duration::from_secs(60);
 /// How long the engine has to say it is there, and then what it speaks.
@@ -286,6 +292,10 @@ enum Answer {
     Layers(crate::pdf_layers::Layers),
     /// From engine 1.4 (PST): whether the owner allows printing (copying comes with the text).
     Permissions { print: bool },
+    /// From engine 1.5 (`write`).
+    Writable(Writable),
+    /// A new PDF: its pages, counted by the engine in it, and its bytes.
+    Pdf { pages: u32, bytes: Vec<u8> },
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
     /// The version of the protocol it speaks (`given::speaks_2`), and whether its PDFium is loaded
@@ -333,6 +343,8 @@ pub(crate) struct Engine {
     place: fn(&mut Command) -> container::Boxed,
     starts: std::sync::atomic::AtomicU64,
     wait: Duration,
+    /// `REBUILD_WAIT`.
+    rebuild_wait: Duration,
     idle: Duration,
     /// `FIRST_START` and `START`.
     first_start: Duration,
@@ -341,7 +353,7 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn new(wait: Duration, idle: Duration) -> Self {
-        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), known: Mutex::new(None), place: container::boxed, starts: std::sync::atomic::AtomicU64::new(0), wait, idle, first_start: FIRST_START, later_start: START }
+        Engine { running: Mutex::new(None), passwords: Mutex::new(HashMap::new()), unsafe_program: Mutex::new(None), known: Mutex::new(None), place: container::boxed, starts: std::sync::atomic::AtomicU64::new(0), wait, rebuild_wait: REBUILD_WAIT, idle, first_start: FIRST_START, later_start: START }
     }
 
     fn passwords(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Password>> {
@@ -506,7 +518,7 @@ impl Engine {
             Ok(Said::Error(code, detail)) => Err(error_id(&code, detail)),
             Ok(Said::Ready) => Err(failed("said hello twice")),
             Ok(Said::Gone(why)) => Err(failed(why)),
-            Err(RecvTimeoutError::Timeout) => Err(("pdf-error-timeout".to_string(), self.wait.as_secs().to_string())),
+            Err(RecvTimeoutError::Timeout) => Err(("pdf-error-timeout".to_string(), self.wait_for(words).as_secs().to_string())),
             Err(RecvTimeoutError::Disconnected) => Err(failed("the engine ended")),
         };
         // After anything but an error about the file (a timeout, an engine gone), a new engine.
@@ -527,12 +539,17 @@ impl Engine {
                 given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
             }
             send(&mut r.input, words, raw).map_err(|_| given::NotGiven::Gone)?;
-            let said = r.said.recv_timeout(self.wait);
+            let said = r.said.recv_timeout(self.wait_for(words));
             if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
                 return Ok(said);
             }
             again = true;
         }
+    }
+
+    /// How long the answer to `words` may take.
+    fn wait_for(&self, words: &str) -> Duration {
+        if words.starts_with("rebuild ") { self.rebuild_wait } else { self.wait }
     }
 
     /// `program` is the one that would not start unprotected (`unsafe_program`).
@@ -557,6 +574,7 @@ fn error_id(code: &str, detail: String) -> (String, String) {
         "page" => "pdf-error-page",
         // Past the engine's largest file (1 GB), said apart: not "damaged" (PM.4, audit 8/12).
         "size" => "pdf-error-size",
+        "write" => write::NOT_MADE,
         "timeout" => "pdf-error-timeout",
         // The engine did not understand: what follows may be out of step, a new engine next time.
         "request" => return failed(format!("request: {detail}")),

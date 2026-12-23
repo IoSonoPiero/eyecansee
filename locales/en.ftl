@@ -3282,6 +3282,7 @@ pdf-password-wrong = Wrong password.
 pdf-error-page = This page is not in the PDF.
 pdf-error-timeout = The PDF took too long to answer.
 pdf-error-size = The PDF is larger than 1 GB: the PDF engine does not open files this large.
+pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
 pdf-find-hint = Search the document
 pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }

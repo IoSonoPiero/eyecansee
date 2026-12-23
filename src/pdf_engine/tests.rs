@@ -9,6 +9,7 @@ mod fake_engine;
 mod first_start;
 mod protocol_2;
 mod live;
+mod write;
 
 /// A folder of the test's own, in the temporary folder, removed at the end of the test (TD24).
 fn scratch(name: &str) -> crate::test_folders::Scratch {
