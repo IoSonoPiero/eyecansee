@@ -469,7 +469,7 @@ impl App {
                 }
                 if fits {
                     ui.separator();
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(job).truncate()).on_hover_text(crate::measure_view::joined(&parts)));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| crate::theme::one_line(ui, job, crate::measure_view::joined(&parts)));
                 }
             }
             (([keys, layers, copy], zoom.flatten()), need)

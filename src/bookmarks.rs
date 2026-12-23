@@ -377,7 +377,7 @@ impl App {
                             }
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(b.label()).strong().size(15.0)).truncate());
-                                ui.add(egui::Label::new(egui::RichText::new(&b.address).weak()).truncate()).on_hover_text(&b.address);
+                                crate::theme::one_line(ui, egui::RichText::new(&b.address).weak(), &b.address);
                             });
                         });
                     });

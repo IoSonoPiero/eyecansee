@@ -238,7 +238,7 @@ impl App {
                 ui.set_width(360.0);
                 // The app's bold font: `strong()` is only a darker colour (Piero, 25/11: "bold?").
                 ui.add(egui::Label::new(egui::RichText::new(current).family(egui::FontFamily::Name(crate::BOLD.into()))).truncate());
-                ui.add(egui::Label::new(to).truncate()).on_hover_text(whole);
+                theme::one_line(ui, to, whole);
                 ui.label(counts);
                 // Even empty, so the window keeps its height.
                 ui.label(left);
