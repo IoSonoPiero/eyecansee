@@ -6,6 +6,7 @@
 pub mod density;
 pub mod jfif;
 pub mod jpeg_quality;
+pub(crate) mod pdf;
 pub(crate) mod png_chunks;
 pub mod texts;
 use std::borrow::Cow;
@@ -39,10 +40,12 @@ pub enum Format {
     Exr,
     Hdr,
     Farbfeld,
+    /// One picture on a page (#22), written by `pdf`.
+    Pdf,
 }
 
 impl Format {
-    pub const ALL: [Format; 15] = [
+    pub const ALL: [Format; 16] = [
         Format::Jpeg,
         Format::Png,
         Format::Webp,
@@ -58,6 +61,7 @@ impl Format {
         Format::Exr,
         Format::Hdr,
         Format::Farbfeld,
+        Format::Pdf,
     ];
     /// The formats "Save" writes back over an original. The others only as "Save as…": an ICO
     /// holds several sizes, OpenEXR and HDR more than what is shown.
@@ -80,6 +84,7 @@ impl Format {
             Format::Exr => "exr",
             Format::Hdr => "hdr",
             Format::Farbfeld => "ff",
+            Format::Pdf => "pdf",
         }
     }
 
@@ -100,18 +105,21 @@ impl Format {
             Format::Exr => "OpenEXR",
             Format::Hdr => "Radiance HDR",
             Format::Farbfeld => "Farbfeld",
+            Format::Pdf => "PDF",
         }
     }
 
-    /// Can keep the metadata (the others drop it): EXIF, colour profile and XMP in all six, IPTC
-    /// in JPEG, PNG and TIFF (in WebP, AVIF and HEIC its fields go into the XMP).
+    /// Can keep the metadata (the others drop it): EXIF, colour profile and XMP in all of them, IPTC
+    /// in JPEG, PNG and TIFF (in WebP, AVIF and HEIC its fields go into the XMP). A PDF keeps them
+    /// with each picture (`pdf`).
     pub fn holds_meta(self) -> bool {
-        matches!(self, Format::Jpeg | Format::Png | Format::Webp | Format::Avif | Format::Heic | Format::Tiff)
+        matches!(self, Format::Jpeg | Format::Png | Format::Webp | Format::Avif | Format::Heic | Format::Tiff | Format::Pdf)
     }
 
-    /// No place for IPTC, nor for a density outside the EXIF.
+    /// No place for IPTC, nor for a density outside the EXIF. A PDF: its pages without loss (the
+    /// JPEG of the others is written as a JPEG).
     fn iptc_in_xmp(self) -> bool {
-        matches!(self, Format::Webp | Format::Avif | Format::Heic)
+        matches!(self, Format::Webp | Format::Avif | Format::Heic | Format::Pdf)
     }
 
     /// Of the metadata, keeps only the pixel density (with a unit), in its header: BMP. The
@@ -213,6 +221,9 @@ pub struct Options {
     pub gif_quality: u8,
     /// TGA with run-length compression (smaller; a few old programs read only uncompressed).
     pub tga_rle: bool,
+    /// PDF: with a quality its pictures are JPEG, by `jpeg_quality` and `chroma`.
+    pub pdf_paper: pdf::Paper,
+    pub pdf_lossless: bool,
     /// Flips and quarter turns made in the viewer.
     pub turn: Turn,
 }
@@ -246,6 +257,8 @@ impl Default for Options {
             tiff_predictor: true,
             gif_quality: 21,
             tga_rle: true,
+            pdf_paper: pdf::Paper::A4,
+            pdf_lossless: false,
             turn: Turn::default(),
         }
     }
@@ -503,12 +516,15 @@ impl Original {
     /// JPEG's segments (#217); nothing for the other formats. Known before encoding: the
     /// metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
-        if o.format != Format::Jpeg || o.meta == Keep::Nothing {
+        // The pictures of a PDF with a quality are JPEG files; their XMP is whole beside them.
+        let pdf = o.format == Format::Pdf && !o.pdf_lossless;
+        if !(o.format == Format::Jpeg || pdf) || o.meta == Keep::Nothing {
             return encoders::LeftOut::default();
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (w, h) = if o.turn.sideways() { (h, w) } else { (w, h) };
-        encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o))
+        let left = encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o));
+        encoders::LeftOut { xmp: left.xmp && !pdf, ..left }
     }
 
     /// The file as it would be saved.
@@ -528,6 +544,7 @@ impl Original {
             Format::Webp => return encoders::webp(&img, o, &b),
             Format::Avif => return encoders::avif(&img, o, &b),
             Format::Heic => return crate::heic_write::encode(&img, o, &b),
+            Format::Pdf => return self.pdf_file(image, o),
             Format::Tiff => encoders::tiff(&img, o, &b, &mut out).map_err(|e| e.to_string())?,
             Format::Png => {
                 let level = if o.png_level == 0 { png::CompressionType::Uncompressed } else { png::CompressionType::Level(o.png_level) };
@@ -618,6 +635,8 @@ fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage> {
         }
         Format::Png | Format::Tiff if deep || matches!(img, ImageLuma8(_)) => Cow::Borrowed(img),
         Format::Heic if deep => Cow::Borrowed(img),
+        // Chosen by `pdf`, page by page.
+        Format::Pdf => Cow::Borrowed(img),
         Format::Png if matches!(img, ImageLumaA8(_) | ImageLumaA16(_)) => Cow::Borrowed(img),
         _ if alpha && format != Format::Jpeg => made(matches!(img, ImageRgba8(_)), &|| ImageRgba8(img.to_rgba8())),
         _ => made(matches!(img, ImageRgb8(_)), &|| ImageRgb8(img.to_rgb8())),

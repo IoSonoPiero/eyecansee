@@ -39,7 +39,25 @@ With a size and a rotation, the name says only the size. An image left at its si
 
 - **Same as the original**: each image keeps its own format (a JPEG stays a JPEG, at the quality it had). Images in a format Save cannot write (HEIC, RAW…) are left out.
 - One of the formats of [Save as](save-as.md), HEIC included when FFmpeg can write it. Its options are under **JPEG options** (with the name of the format you chose): click the title to open them. **Metadata** is there too: all, all but the place, or none but the colour profile, as in [Save as](save-as.md).
+- **PDF** makes one PDF for each image, or a single one for all of them (see "A single PDF" below).
 - **Ultra HDR** phone photos stay HDR only in JPEG. When JPEG photos are among the files and you choose another format, the window warns you.
+
+## A single PDF
+
+To put several images in one PDF, a page each:
+
+1. Select the images in the grid. They go in the PDF in the order of the grid, whatever the order you select them in: to change it, sort the grid first (see [The grid](grid.md)).
+2. In **Convert…** choose the format **PDF** and tick **All in a single PDF** (not ticked at first; it is there with more than one image).
+3. **Name of the PDF** is the name of the folder: change it if you want. ".pdf" is added by itself.
+4. Choose the page and the quality under **PDF options**, as in [Save as](save-as.md), then where the PDF goes, and click **Convert**.
+
+Good to know:
+
+- A **TIFF with several pages** puts all its pages in the PDF, one after the other. If one of them cannot be read none of that TIFF goes in, and the summary says which page it is.
+- An image that cannot be read, or is animated, is left out: the PDF is made with the others, and the summary names the ones missing.
+- Videos and audio files chosen with the images do not go in the PDF: each is converted into its own file. PDFs chosen with them are left out, and the summary names them.
+- The PDF is written at the end, once all its pages are ready: if you cancel, there is no PDF.
+- The PDF can be 1 GB at most. If it would be larger it is not made, and the summary says so: choose fewer images, a smaller size or a lower quality.
 
 ## Rotate and flip
 
@@ -75,10 +93,11 @@ The window remembers the choices you confirm until EyeCanSee is closed. **Cancel
 
 A box at the bottom right shows how many files are done, a bar and the file being worked on, with **Cancel**. You can go on using EyeCanSee meanwhile. Cancel stops after the current image.
 
-If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep converting** (highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: the files already finished stay, no file is left half written, and EyeCanSee closes as soon as the work has stopped. For videos see [Converting videos](convert-video.md).
+If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep converting** (highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: the files already finished stay, no file is left half written, and EyeCanSee closes as soon as the work has stopped. While it makes a single PDF of all the images, the PDF is not made. For videos see [Converting videos](convert-video.md).
 
 At the end a summary, titled with the command, says:
 
+- with **All in a single PDF**, how many images are in it, its name and where it is, or why it was not made;
 - how many files were saved, and where; how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were left out; how many were not done, when you stopped the work (a count of zero is not shown);
 - for TIFF files with several pages, how many pages were saved each in a file of its own, and which pages could not be, with the reason: the count of the files is always that of the originals;
 - how long it took and, when files were saved, their size on disk before and after, with the percentage;
@@ -93,6 +112,7 @@ When a copy or a move ends while this summary is open, or ends with something to
 
 - Animated images are left out: the new file would keep only the first image.
 - A **TIFF with several pages** saved as TIFF, or only resized or turned, makes one file with all its pages, each with its own metadata; only turned, nothing is compressed again. Resized by a side, the pages already within that size stay as they are. If a page cannot be read the new TIFF is not made, and the summary says which page it is.
+- Saved as **PDF** it makes one file with all its pages too, or none if a page cannot be read.
 - In any other format each page makes a file of its own, with its number in the name: "scan.tif" makes "scan (page 1).jpg", "scan (page 2).jpg" and so on. A page that cannot be read is named in the summary, and the others are saved. If you stop the work halfway, the pages already saved stay.
 - An image that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is left out, without asking: the summary lists it. An image you chose to open anyway since EyeCanSee started (in the viewer, the editor, Save as or when saving a rotation) is not left out, nor is a JPEG only rotated or flipped without losing quality, which is not decoded. For a file larger than 32 MB, only the start is read, when the size of the image is written there.
 - A phone's motion photo keeps its video only when it is just rotated and stays a JPEG; otherwise the new file is the photo alone, and the video stays in the original.

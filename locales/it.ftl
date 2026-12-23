@@ -614,6 +614,10 @@ quit-convert-ask = **Una conversione è ancora in corso.**
     Se chiudi adesso, la conversione **viene interrotta**:
     - i file già convertiti **restano**
     - nessun file **resta a metà**
+# La stessa, mentre tutte le immagini vanno in un solo PDF (#22): non ne resta niente.
+quit-convert-ask-pdf = **Una conversione è ancora in corso.**
+
+    Se chiudi adesso, la conversione **viene interrotta**: il PDF **non viene creato**
 quit-convert-ask-copy = **Una copia è ancora in corso.**
 
     Se chiudi adesso, la copia **viene interrotta**:
@@ -1734,6 +1738,11 @@ convert-gif-quality = Qualità della riduzione dei colori
 convert-tga-rle = Compresso (RLE; qualche vecchio programma non lo apre)
 convert-ico-reduced = Un'icona contiene al massimo 256 × 256 pixel: l'immagine viene ridotta.
 convert-on-white = Questo formato non ha la trasparenza: le parti trasparenti diventano bianche.
+convert-pdf-on-white = Con perdita le parti trasparenti diventano bianche. Senza perdita restano trasparenti.
+# A picture saved as PDF (#22): the page it goes on; A4, A3 and Letter are written so.
+convert-pdf-page = Pagina
+convert-pdf-paper-image = Grande come l'immagine
+pdf-save-too-large = Questa immagine è troppo grande per un PDF con queste opzioni.
 menu-image = Immagine
 menu-transform = Trasforma
 tf-flip-h = Rifletti orizzontalmente
@@ -2635,6 +2644,9 @@ batch-images = { $n ->
 batch-same-format = Uguale all'originale
 batch-same-format-hint = Ogni immagine resta nel suo formato (un JPEG resta JPEG, con la qualità che aveva). I formati che EyeCanSee non sa scrivere (HEIC, RAW…) vengono esclusi.
 batch-ultra-hdr-lost = Se tra le foto ce ne sono in Ultra HDR, in questo formato perdono l'HDR: solo JPEG lo tiene.
+# In PDF, con più di un'immagine (#22): tutte in un file, e il campo del suo nome.
+batch-one-pdf = Tutte in un solo PDF
+batch-one-pdf-name = Nome del PDF
 batch-size = Dimensioni
 batch-size-same = Invariate
 batch-size-percent = Percentuale dell'originale
@@ -2673,6 +2685,11 @@ batch-left-out-kind = { $n ->
 summary-saved = { $n ->
     [one] **1 file** salvato in **{ $folder }**.
    *[other] **{ $n } file** salvati in **{ $folder }**.
+}
+# Tutte le immagini in un solo PDF (#22).
+summary-pdf = { $n ->
+    [one] **1 immagine** nel PDF **{ $name }**, salvato in **{ $folder }**.
+   *[other] **{ $n } immagini** nel PDF **{ $name }**, salvato in **{ $folder }**.
 }
 summary-pages = { $n ->
     [one] **1 pagina** salvata in un file suo.
@@ -2796,6 +2813,13 @@ batch-page-not-made = { $detail } non si può convertire: il nuovo TIFF non è s
 batch-pages-cut = { $detail }: il file è incompleto o danneggiato e non si riescono a leggere tutte le pagine. Il nuovo TIFF non è stato creato.
 batch-pages-cut-some = { $detail }: il file è incompleto o danneggiato. Sono state salvate solo le pagine che si riescono a leggere.
 batch-pages-not-joined = { $detail }: le sue pagine non si possono riunire in un nuovo TIFF.
+# Le stesse due per un PDF (#22). $detail: la pagina, o il file.
+batch-page-not-in-pdf = { $detail } non si riesce a leggere, quindi il suo file non è in nessun PDF: mancherebbe una pagina.
+batch-pages-cut-pdf = { $detail }: il file è incompleto o danneggiato e non si riescono a leggere tutte le pagine. Nessuna è in un PDF.
+# Il PDF unico di tutte le immagini non è stato creato (#22). $detail: il suo nome; nell'ultima, il perché.
+batch-pdf-too-large = Il PDF **{ $detail }** non è stato creato: sarebbe più grande di 1 GB. Scegli meno immagini, dimensioni più piccole o una qualità più bassa.
+batch-pdf-nothing = Il PDF **{ $detail }** non è stato creato: non è stato possibile metterci nessuna immagine.
+batch-pdf-not-made = Il PDF non è stato creato. { $detail }
 batch-failed = { $detail }
 batch-failed-other = errore imprevisto
 batch-failed-unreadable = il file è rovinato o non si legge

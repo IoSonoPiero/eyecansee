@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::confirm::FollowList;
-use crate::confirm::FollowArea;
 
 /// The choices of the window; `Some(true)` Convert, `Some(false)` Cancel.
 /// `names`: the subfolder's place is a folder of Windows, and takes a name with other capitals for
@@ -16,46 +15,16 @@ pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads
     // Where it opens (`Form::part`): the top, or the size; not in the pass that measures the window.
     let scroll = f.scroll && !ui.is_sizing_pass();
     f.scroll &= !scroll;
-    let mut area = egui::ScrollArea::vertical().max_height(max);
+    // All that height when they need it: a window starts as tall as `default_area_size` and never
+    // grows for a list that scrolls, so the choices had 430 points on any screen.
+    let mut area = egui::ScrollArea::vertical().max_height(max).min_scrolled_height(max);
     if scroll && f.part != Part::Resize {
         area = area.vertical_scroll_offset(0.0);
     }
-    area.show_follow(ui, |ui| {
-        if let Some(job) = f.audio {
-            section(ui, t("batch-video"), |ui| audio_rows(ui, dl, job, i18n));
-            section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
-            return;
-        }
-        if f.drawing {
-            section(ui, t("convert-format"), |ui| drawing_rows(ui, f, i18n));
-            section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
-            return;
-        }
-        if f.images {
-            section(ui, t("convert-format"), |ui| format_rows(ui, f, i18n));
-        }
-        if f.videos {
-            section(ui, t("batch-video"), |ui| video_rows(ui, &mut f.video, dl, i18n));
-        }
-        if f.audios {
-            section(ui, t("batch-sound"), |ui| sound_rows(ui, &mut f.sound, dl, i18n));
-        }
-        // Audio files have no picture to turn or resize.
-        if !f.images && !f.videos {
-            section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
-            return;
-        }
-        // Copied streams keep their turn and size: with videos only there is nothing to choose.
-        let fixed = f.videos && !f.images && f.video.codec == Codec::Copy;
-        ui.add_enabled_ui(!fixed, |ui| {
-            // The size, with the turn above it (a picture's shape, after the format).
-            if scroll && f.part == Part::Resize {
-                ui.scroll_to_cursor(Some(egui::Align::TOP));
-            }
-            section(ui, t("batch-turn"), |ui| turn_rows(ui, f, i18n));
-            section(ui, t("batch-size"), |ui| size_rows(ui, f, i18n));
-        });
-        section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
+    // A bar seen without the pointer over it, as in Options: what is under the edge was not known.
+    crate::theme::solid_bars(ui, area, |ui| {
+        choices(ui, f, dl, i18n, scroll);
+        crate::confirm::follow_focus(ui);
     });
     ui.add_space(14.0);
     let why_not = f.why_not(names);
@@ -74,6 +43,46 @@ pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads
         }
     });
     answer
+}
+
+/// The parts of the window, one under the other; `scroll`: it opens now, on its own part.
+fn choices(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads::Slot, i18n: &I18n, scroll: bool) {
+    let t = |id| i18n.t(id);
+    if let Some(job) = f.audio {
+        section(ui, t("batch-video"), |ui| audio_rows(ui, dl, job, i18n));
+        section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
+        return;
+    }
+    if f.drawing {
+        section(ui, t("convert-format"), |ui| drawing_rows(ui, f, i18n));
+        section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
+        return;
+    }
+    if f.images {
+        section(ui, t("convert-format"), |ui| format_rows(ui, f, i18n));
+    }
+    if f.videos {
+        section(ui, t("batch-video"), |ui| video_rows(ui, &mut f.video, dl, i18n));
+    }
+    if f.audios {
+        section(ui, t("batch-sound"), |ui| sound_rows(ui, &mut f.sound, dl, i18n));
+    }
+    // Audio files have no picture to turn or resize.
+    if !f.images && !f.videos {
+        section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
+        return;
+    }
+    // Copied streams keep their turn and size: with videos only there is nothing to choose.
+    let fixed = f.videos && !f.images && f.video.codec == Codec::Copy;
+    ui.add_enabled_ui(!fixed, |ui| {
+        // The size, with the turn above it (a picture's shape, after the format).
+        if scroll && f.part == Part::Resize {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
+        section(ui, t("batch-turn"), |ui| turn_rows(ui, f, i18n));
+        section(ui, t("batch-size"), |ui| size_rows(ui, f, i18n));
+    });
+    section(ui, t("batch-where"), |ui| where_rows(ui, f, i18n));
 }
 
 /// A part of the window: its title, then what is in it, set in a little.
@@ -101,8 +110,23 @@ fn format_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
             if format != Format::Jpeg && f.jpegs {
                 ui.label(crate::theme::alert(t("batch-ultra-hdr-lost")));
             }
+            if f.joins() {
+                one_pdf_rows(ui, f, i18n);
+            }
             format_options(ui, f, format, i18n);
         }
+    }
+}
+
+/// All the pictures in one PDF, a page each, and its name (#22).
+fn one_pdf_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
+    ui.checkbox(&mut f.one_pdf, i18n.t("batch-one-pdf"));
+    if f.one_pdf {
+        ui.horizontal(|ui| {
+            let label = ui.label(i18n.t("batch-one-pdf-name"));
+            ui.add(egui::TextEdit::singleline(&mut f.pdf_name).desired_width(300.0)).labelled_by(label.id);
+            ui.weak(".pdf");
+        });
     }
 }
 
@@ -128,12 +152,12 @@ fn format_options(ui: &mut egui::Ui, f: &mut Form, format: Format, i18n: &I18n) 
 /// "Export drawing": a picture format and its width, SVG, or the other AutoCAD format.
 fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    // "Same as the original" stays chosen for Convert and resize: PNG here (`batch::drawing`).
-    let format = f.format.unwrap_or(Format::Png);
+    // "Same as the original" and PDF stay chosen for Convert and resize: PNG here (`Form::format`).
+    let format = f.format().unwrap_or(Format::Png);
     let others = [(Drawn::Svg, "SVG"), (Drawn::Cad(Target::Dwg), "DWG"), (Drawn::Cad(Target::Dxf), "DXF")];
     let label = others.iter().find(|(d, _)| f.kept == Some(*d)).map_or(format.label(), |(_, l)| l);
     egui::ComboBox::from_id_salt("drawing-format").selected_text(label).show_list(ui, |ui| {
-        for k in Format::ALL {
+        for k in drawn_formats() {
             // The list's own choice is the format with nothing kept: `f.format` stays when SVG,
             // DWG or DXF is chosen, so it is not what tells which entry is on.
             let mut chosen = (f.kept.is_none() && k == format).then_some(k);
@@ -156,6 +180,12 @@ fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     });
     ui.weak(t("drawing-side-hint"));
     format_options(ui, f, format, i18n);
+}
+
+/// The picture formats of "Export drawing": not PDF, whose drawing would be pixels and not lines
+/// (Piero, 23/12; #140).
+fn drawn_formats() -> impl Iterator<Item = Format> {
+    Format::ALL.into_iter().filter(|k| *k != Format::Pdf)
 }
 
 /// The long side of an exported drawing: 16384² pixels in RGBA are 1 GB.
@@ -252,4 +282,47 @@ fn where_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     });
     ui.add_space(4.0);
     ui.weak(t("batch-keep"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With choices under the edge, a bar beside them says so without the pointer over it: at a
+    /// height of 800 in every format, with the options of a PDF or without; none when the window is tall
+    /// enough for them all.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_bar_when_there_is_more() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("batch_page::rows::tests::a_bar_when_there_is_more") {
+            return;
+        }
+        for (format, one, height, more) in [(Format::Jpeg, false, 800.0, true), (Format::Pdf, true, 800.0, true), (Format::Pdf, true, 1080.0, false)] {
+            let mut h = Harness::new(&folder(&format!("batch-bar-{format:?}-{height}"), &["a.png", "b.png"]));
+            h.keep_painted = true;
+            h.size.y = height;
+            h.app.select_all();
+            h.app.open_batch(None);
+            h.app.batch_form.as_mut().unwrap().as_pdf(one);
+            h.app.batch_form.as_mut().unwrap().format = Some(format);
+            for _ in 0..4 {
+                h.frame(Vec::new());
+            }
+            let last = h.app.i18n.t("batch-keep");
+            let inside = egui::Rect::from_center_size(egui::pos2(h.size.x / 2.0, height / 2.0), egui::vec2(700.0, height));
+            // The bar and its handle, of any colour: the window may still be fading in.
+            let bar = h.shapes.iter().filter(|s| matches!(s, egui::Shape::Rect(r) if r.fill.a() > 0 && r.rect.height() > 100.0 && r.rect.width() < 20.0 && inside.contains_rect(r.rect))).count();
+            assert_eq!((h.visible(&last), bar), (!more, 2 * usize::from(more)), "{format:?}, {height}");
+            // The buttons under the choices stay on the screen.
+            assert!(h.visible(&h.app.i18n.t("delete-no")), "{format:?}, {height}");
+        }
+    }
+
+    /// A drawing is exported in every format but PDF.
+    #[test]
+    fn no_pdf_of_a_drawing() {
+        let formats: Vec<_> = drawn_formats().collect();
+        assert!(!formats.contains(&Format::Pdf) && formats.len() == Format::ALL.len() - 1);
+    }
 }

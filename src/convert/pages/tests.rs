@@ -1,6 +1,7 @@
 use super::*;
 use crate::audit_family_1::{Harness, folder, guard, own_folder};
 use crate::batch::pages::tests::{broken, tiff};
+use crate::convert::pdf_tests::{numbers, pictures};
 use crate::transform::Op;
 
 /// The Save as… page on the TIFF `bytes`, alone in the folder `name`, opened from the viewer on
@@ -75,13 +76,80 @@ fn all_the_pages_or_the_one_shown() {
     assert!(!shows(&h, "convert-all-pages", &[("total", "1")]) && !shows(&h, "convert-one-page", &[("n", "1"), ("total", "1")]));
 }
 
+/// In a PDF (#22) too all the pages, the box ticked at first, each on a page of its own; without
+/// it the one shown. A page that cannot be read: nothing written, the page says which.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn all_the_pages_in_a_pdf() {
+    if own_folder("convert::pages::tests::all_the_pages_in_a_pdf") {
+        return;
+    }
+    let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
+    let read = |name: &str| std::fs::read(guard().join(name).join("scan.pdf")).unwrap();
+    let mut h = opened("save-pdf-all", &bytes, 1, Format::Pdf);
+    assert!(shows(&h, "convert-all-pages", &[("total", "3")]) && !shows(&h, "convert-one-page", &[("n", "2"), ("total", "3")]));
+    assert_eq!(save(&mut h, "save-pdf-all"), ["scan.pdf", "scan.tif"]);
+    assert_eq!(pictures(&read("save-pdf-all")), [(40.0, 20.0), (60.0, 30.0), (80.0, 40.0)]);
+
+    let mut h = opened("save-pdf-one", &bytes, 0, Format::Pdf);
+    h.app.convert.as_mut().unwrap().all_pages = false;
+    h.frame(Vec::new());
+    assert!(shows(&h, "convert-one-page", &[("n", "1"), ("total", "3")]));
+    save(&mut h, "save-pdf-one");
+    assert_eq!(pictures(&read("save-pdf-one")), [(40.0, 20.0)]);
+
+    let mut h = opened("save-pdf-broken", &broken(bytes, 2), 0, Format::Pdf);
+    assert_eq!(save(&mut h, "save-pdf-broken"), ["scan.tif"]);
+    assert_eq!(h.app.convert.as_ref().unwrap().error_shown(), Some(h.app.i18n.t_args(PAGE_FAILED, &[("detail", "3")]).as_str()));
+}
+
+/// In a PDF every page has its sheet, turned as its picture; the turn of the viewer is of the page
+/// shown. Stopped: no file.
+#[test]
+fn a_sheet_for_every_page_the_turn_on_one() {
+    let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
+    let options = Options { format: Format::Pdf, turn: Turn::default().then(Op::Cw), ..Options::default() };
+    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT };
+    for pdf_lossless in [false, true] {
+        let made = all_pages(&bytes, "scan.tif", &work(Options { pdf_lossless, ..options })).unwrap();
+        assert_eq!(pictures(&made), [(40.0, 20.0), (30.0, 60.0), (80.0, 40.0)]);
+        let wide: Vec<bool> = numbers(&made, "/MediaBox").iter().map(|b| b[2] > b[3]).collect();
+        assert_eq!(wide, [true, false, true]);
+    }
+    let stopped = work(options);
+    stopped.stop.raise();
+    assert_eq!(all_pages(&bytes, "scan.tif", &stopped), Err((STOPPED, String::new())));
+}
+
+/// A PDF past the limit is not made, and it is said as in Convert…, not as a page that cannot be
+/// read: at the page that goes past it, those after it not even read, or at the end of the file.
+#[test]
+fn past_the_limit_no_file() {
+    let bytes = tiff(&[(40, 10), (6000, 20), (80, 30)]);
+    let options = Options { format: Format::Pdf, ..Options::default() };
+    let of = |bytes: &[u8], limit| all_pages(bytes, "scan.tif", &Work { options, shown: 0, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit });
+    let whole = of(&bytes, pdf::LIMIT).unwrap().len();
+    let refused = Err((crate::batch::pdf::TOO_LARGE, "scan.pdf".to_string()));
+    assert_eq!(of(&bytes, whole).map(|pdf| pdf.len()), Ok(whole));
+    assert_eq!(of(&bytes, whole - 1), refused);
+    // Room for a PDF of the first page alone.
+    let one = of(&tiff(&[(40, 10)]), pdf::LIMIT).unwrap().len();
+    let last_broken = broken(bytes, 2);
+    assert_eq!(of(&last_broken, one), refused, "the third page was read");
+    assert_eq!(of(&last_broken, whole), Err((PAGE_FAILED, "3".to_string())));
+    for (lang, words) in [("en", "larger than 1 GB"), ("it", "più grande di 1 GB")] {
+        let said = crate::i18n::I18n::new(lang).error(crate::batch::pdf::TOO_LARGE, "scan.pdf");
+        assert!(said.contains(words) && said.contains("PDF scan.pdf ") && !said.contains('*'), "{said}");
+    }
+}
+
 /// The turn of the viewer is of the page shown; the options of the page, the metadata too, are
 /// of all of them. Stopped, or with a page too large for the memory: no file.
 #[test]
 fn options_on_every_page_the_turn_on_one() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     let options = Options { format: Format::Tiff, turn: Turn::default().then(Op::Cw), ..Options::default() };
-    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default() };
+    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT };
     let size = |file: &[u8], n| crate::decode::decode_full(&rewrite::alone(file, n), "a.tif").map(|i| (i.width(), i.height())).unwrap();
     let camera = |file: &[u8], n| crate::meta::read_file(&rewrite::alone(file, n), "a.tif").unwrap().fields.iter().find(|f| f.1 == "meta-model").map(|f| f.2.clone());
     let made = all_pages(&bytes, "scan.tif", &work(options)).unwrap();
@@ -98,6 +166,6 @@ fn options_on_every_page_the_turn_on_one() {
     stopped.stop.raise();
     assert_eq!(all_pages(&bytes, "scan.tif", &stopped), Err((STOPPED, String::new())));
     let one = rewrite::alone(&bytes, 2);
-    assert!(page(&one, "scan.tif", false, &work(options), 1000).unwrap_err().starts_with("too large"));
+    assert!(page(&one, "scan.tif", false, &work(options), 1000).err().unwrap().starts_with("too large"));
     assert!(page(&one, "scan.tif", false, &Work { anyway: true, ..work(options) }, 1000).is_ok());
 }

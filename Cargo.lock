@@ -2182,6 +2182,7 @@ dependencies = [
  "mtp-rs",
  "notify",
  "opendal",
+ "pdf-writer",
  "percent-encoding",
  "ply-rs-bw",
  "psd",

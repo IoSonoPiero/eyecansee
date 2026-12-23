@@ -89,6 +89,7 @@ On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 - `pdf_engine_live` (src/pdf_engine/tests/live.rs): needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE
 - `pdf_engine_text_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_engine_password_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
+- `a_pdf_saved_seen_by_the_engine_live` (src/convert/pdf_tests.rs): a TIFF of three pages saved as PDF from the viewer (#22), which then shows it with the engine: EYECANSEE_PDF_ENGINE
 
 On Windows, in the session of the Windows test machine (not through SSH), with the test executable built there with `--no-default-features --features heif,magick,pdf,print`:
 
@@ -103,6 +104,9 @@ On Windows, in the session of the Windows test machine (not through SSH), with t
 ## By hand, when their part changes
 
 Measures (in `--release`), files of one's own or of the private collection, devices other than the test phone. The private collection is the developer's (`notes/test-files`): its tests are left out on purpose, and the public zips of the [`test-files` release](https://github.com/IoSonoPiero/eyecansee/releases/tag/test-files) hold other files.
+- `pdf_read_by_poppler_live` (src/encode/pdf/tests.rs): the PDFs of Save as… and Convert… (#22) read by other programs: needs poppler (pdfinfo, pdfimages, pdftoppm) and exiftool
+- `one_pdf_read_by_poppler_live` (src/batch/pdf/tests.rs): the single PDF of several pictures of Convert… (#22), its pages counted and in order: needs poppler (pdfinfo, pdfimages, pdftoppm)
+- `a_disk_full_leaves_nothing_live` (src/batch/pdf/tests.rs): Linux: the single PDF of Convert… (#22) on a made-up disk of 64 KB that fills up: `unshare --user --map-root-user --mount <test program> --ignored --exact batch::pdf::tests::a_disk_full_leaves_nothing_live`
 - `ds2n_system_svgs_same_pixels_as_before` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share, drawn now and as before DS2N: in --release
 
 - `ds2n_system_svgs_within_the_limit` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share: a long check, by hand

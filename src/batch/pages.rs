@@ -1,14 +1,17 @@
 //! Converting and resizing a TIFF of several pages (#439): one page at a time in memory, each read
 //! as the TIFF of that page alone (`rewrite::one`), so with its own metadata. Into a TIFF they
-//! go in one file, all of them or no file; into another format each has a file of its own, with
-//! the number of the page in its name, and a page that cannot be read does not stop the others.
+//! go in one file, all of them or no file, and into a PDF too (#22); into another format each has a
+//! file of its own, with the number of the page in its name, and a page that cannot be read does
+//! not stop the others.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::{Job, Made, Progress, SKIP_SAME_SIZE, SKIP_TOO_LARGE, Size, decodes, picture_made, saved_picture, tagged, too_large, with_ext};
+use super::{Job, Made, Progress, SKIP_SAME_SIZE, SKIP_TOO_LARGE, Size, decodes, pdf, picture_made, saved_picture, tagged, too_large, with_ext};
 use crate::encode::Format;
+use crate::encode::pdf::{Document, Page};
+use crate::encoders::LeftOut;
 use crate::source::{Error, Store};
 use crate::tiff_file::{self, Pages, rewrite};
 use crate::transform::Turn;
@@ -21,6 +24,9 @@ pub const PAGES_CUT: &str = "batch-pages-cut";
 pub const PAGES_CUT_SOME: &str = "batch-pages-cut-some";
 /// The pages could not be put together in one TIFF; with the file.
 pub const PAGES_NOT_JOINED: &str = "batch-pages-not-joined";
+/// `PAGE_NOT_MADE` and `PAGES_CUT` for a PDF: none of the pages of the TIFF is in one.
+pub const PAGE_NOT_IN_PDF: &str = "batch-page-not-in-pdf";
+pub const PAGES_CUT_PDF: &str = "batch-pages-cut-pdf";
 
 /// A TIFF converted page by page.
 pub(super) struct Paged {
@@ -46,7 +52,7 @@ impl Paged {
 
     /// All the pages go in one new file.
     pub(super) fn one_file(job: &Job) -> bool {
-        job.format.is_none_or(|f| f == Format::Tiff)
+        job.format.is_none_or(|f| matches!(f, Format::Tiff | Format::Pdf))
     }
 
     /// The name of the page `n` (from 0), as its new file has it: "scan (page 3).tif".
@@ -54,12 +60,18 @@ impl Paged {
         if self.pages.list.len() == 1 && !self.pages.cut { self.name.clone() } else { tagged(&self.name, &format!(" ({} {})", job.page, n + 1)) }
     }
 
-    /// The page `n` after `job`, its name without the tags of the job, and whether it was resized.
-    fn made(&self, n: usize, job: &Job) -> Result<(Made, bool), Error> {
+    /// The page `n` as a file of its own with its name, unless too large for the memory.
+    fn alone(&self, n: usize, job: &Job) -> Result<(Vec<u8>, String), Error> {
         let (page, name) = (rewrite::alone(&self.bytes, n), self.page_name(n, job));
         if !self.anyway && too_large(job, (&page, page.len() as u64, &name), self.ram).is_some() {
             return Err((SKIP_TOO_LARGE, name));
         }
+        Ok((page, name))
+    }
+
+    /// The page `n` after `job`, its name without the tags of the job, and whether it was resized.
+    fn made(&self, n: usize, job: &Job) -> Result<(Made, bool), Error> {
+        let (page, name) = self.alone(n, job)?;
         picture_made(&page, &name, job, &|_| None, (self.sidecar.as_deref(), true))
     }
 
@@ -123,6 +135,49 @@ impl Paged {
         }
     }
 
+    /// Every page after `job` given to `take` as a page of a PDF, one at a time, or an error: a page
+    /// less would go unsaid. `step` as in `tiff_of`. What the JPEGs of the pages leave out, and
+    /// whether some were resized.
+    pub(super) fn for_pdf(&self, job: &Job, step: impl Fn(usize) -> bool, mut take: impl FnMut(Page) -> Result<(), Error>) -> Result<(LeftOut, bool), Error> {
+        if self.pages.cut {
+            return Err((PAGES_CUT_PDF, self.name.clone()));
+        }
+        let (mut left, mut any_resized) = (LeftOut::default(), false);
+        for n in 0..self.pages.list.len() {
+            if !step(n) {
+                return Err((crate::save_stop::STOPPED, String::new()));
+            }
+            let made = self.alone(n, job).and_then(|(page, name)| pdf::page_of(&page, &name, job, &|_| None, (self.sidecar.as_deref(), true)));
+            let made = made.map_err(|(id, detail)| {
+                log!("page {} of {:?} not in the PDF: {id} {detail:?}", n + 1, self.name);
+                (PAGE_NOT_IN_PDF, self.page_name(n, job))
+            })?;
+            left = LeftOut { exif: left.exif || made.left.exif, xmp: left.xmp || made.left.xmp, iptc: left.iptc || made.left.iptc, ..left };
+            any_resized |= made.resized;
+            take(made.page)?;
+        }
+        Ok((left, any_resized))
+    }
+
+    /// The new PDF of all the pages, or none.
+    pub(super) fn pdf_of(&self, job: &Job, step: impl Fn(usize) -> bool) -> Result<Made, Error> {
+        let name = with_ext(&self.name, Format::Pdf);
+        let mut doc = Document::new();
+        let refused = |e| pdf::refused(&name, &self.name, e);
+        let (left, resized) = self.for_pdf(job, step, |page| doc.add(page).map_err(refused))?;
+        let data = doc.finish().map_err(refused)?;
+        Ok((job.named(name, resized), data, left))
+    }
+
+    /// How far the work on the pages is, told to `p` before each; `false` once cancelled.
+    pub(super) fn step(&self, p: &Arc<Progress>) -> impl Fn(usize) -> bool + use<> {
+        let (count, p) = (self.pages.list.len(), p.clone());
+        move |n| {
+            p.part.store((n * 1000 / count) as u32, Ordering::Relaxed);
+            !p.cancel.load(Ordering::Relaxed)
+        }
+    }
+
     /// The TIFF of the pages `made`, those of the file itself where there is none.
     fn joined(&self, made: &[Option<Vec<u8>>]) -> Result<Vec<u8>, tiff_file::Error> {
         let pieces: Vec<_> = made.iter().enumerate().map(|(n, new)| match new {
@@ -139,12 +194,9 @@ pub(super) async fn run(paged: Paged, job: &Arc<Job>, p: &Arc<Progress>, (out, d
     let paged = Arc::new(paged);
     let (count, before) = (paged.pages.list.len(), paged.bytes.len() as u64);
     if Paged::one_file(job) {
-        let (this, j, q) = (paged.clone(), job.clone(), p.clone());
-        let step = move |n: usize| {
-            q.part.store((n * 1000 / count) as u32, Ordering::Relaxed);
-            !q.cancel.load(Ordering::Relaxed)
-        };
-        let (name, data, left) = blocking(p, &paged.name, move || this.tiff_of(&j, step)).await?;
+        let (this, j, step) = (paged.clone(), job.clone(), paged.step(p));
+        let work = move || if j.format == Some(Format::Pdf) { this.pdf_of(&j, step) } else { this.tiff_of(&j, step) };
+        let (name, data, left) = blocking(p, &paged.name, work).await?;
         saved_picture(p, (out, dest, taken), &paged.name, (name, data, before, left)).await;
         return Ok(());
     }
