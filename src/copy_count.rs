@@ -1,8 +1,9 @@
-//! The count of the copies in use (#443), only of who says yes: at the start, at most once a day,
-//! a copy reads a file of a few bytes from the project's releases on GitHub, one file for each
-//! version and kind of copy, and GitHub counts the downloads. Nothing in the request tells one copy
-//! from another. Only our own packages are counted (feature `count`): a copy built from the sources,
-//! the test copy and the tests have no address, no question and no box. Without the interface.
+//! The count of the copies in use (#443), only of who says yes: as soon as they say it and then at
+//! the start, at most once a day, a copy reads a file of a few bytes from the project's releases on
+//! GitHub, one file for each version and kind of copy, and GitHub counts the downloads. Nothing in
+//! the request tells one copy from another. Only our own packages are counted (feature `count`): a
+//! copy built from the sources, the test copy and the tests have no address, no question and no
+//! box. Without the interface.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -141,15 +142,21 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// Larger than any of the files, which are a few bytes: a page in its place is not one of them.
 const MAX_FILE: u64 = 4096;
 
-/// At the start, the only moment it reads: an answer given while EyeCanSee runs counts from the
-/// next start. Nothing waits for it and nothing is said, whatever happens: one line in the log.
-pub(crate) fn at_start(s: &Settings) {
+/// At the start, and as soon as the answer is yes (the first-start window, the box in the Options),
+/// once it is saved: the thread that reads asks the file (`due`), so a yes taken back at once, or
+/// on a day already counted, reads nothing. Nothing waits for it and nothing is said, whatever
+/// happens: one line in the log.
+pub(crate) fn read_now(s: &Settings) {
     if let Some(path) = crate::settings::config_path("settings.json") {
+        #[cfg(test)]
+        if tests::read_here(s, &path) {
+            return;
+        }
         start(s, BASE, this_copy, &path, LIMIT, crate::tips::today());
     }
 }
 
-/// `at_start` reading from `base`, with the settings in `path`: the thread that reads, whose answer
+/// `read_now` reading from `base`, with the settings in `path`: the thread that reads, whose answer
 /// is whether it did; `None` when there is nothing to read (the answer is not yes, `base` or the
 /// kind is missing).
 fn start(s: &Settings, base: Option<&str>, kind: impl FnOnce() -> Option<Kind>, path: &Path, limit: Duration, today: u64) -> Option<JoinHandle<bool>> {
@@ -169,7 +176,7 @@ fn start(s: &Settings, base: Option<&str>, kind: impl FnOnce() -> Option<Kind>, 
 /// reading, or the folder cannot be written, where the day could not be saved either): nothing.
 fn read_today(path: &Path, url: &str, limit: Duration, today: u64) -> bool {
     let Some(_alone) = crate::proc_lock::hold_now(&path.with_extension("count.lock")) else {
-        log!("copy count: another window is reading it, or {path:?} cannot be written: not read");
+        log!("copy count: being read already, maybe by another window, or {path:?} cannot be written: not read");
         return false;
     };
     if !due(path, today) {
@@ -245,12 +252,43 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::path::PathBuf;
     use std::sync::mpsc::{Receiver, channel};
     use std::sync::{Arc, Mutex};
+
+    /// Where `read_now` reads from in a test of the whole app, which runs in a process of its own
+    /// (`own_folder`), and the threads it started there; not set, it reads nothing (`BASE`).
+    static HERE: OnceLock<(String, Mutex<Vec<JoinHandle<bool>>>)> = OnceLock::new();
+
+    /// `read_now` reads from a made-up server that has the file, or (`answers` false) from an
+    /// address where nobody answers: the requests it gets.
+    pub(crate) fn from_here(answers: bool) -> Arc<Mutex<Vec<String>>> {
+        let (base, seen) = if answers { server(good(), None) } else { (nobody(), Arc::default()) };
+        assert!(HERE.set((base, Mutex::default())).is_ok(), "set once");
+        seen
+    }
+
+    /// `read_now` in a test with `from_here`, on the day `TODAY`: false without it.
+    pub(super) fn read_here(s: &Settings, path: &Path) -> bool {
+        let Some((base, threads)) = HERE.get() else { return false };
+        threads.lock().unwrap().extend(start(s, Some(base), || Some(Kind::AppImage), path, LONG, TODAY));
+        true
+    }
+
+    /// The threads `read_now` started since the last call, each ended: whether it read.
+    pub(crate) fn reads() -> Vec<bool> {
+        let threads = std::mem::take(&mut *HERE.get().unwrap().1.lock().unwrap());
+        threads.into_iter().map(ended).collect()
+    }
+
+    /// An address of this computer where nobody answers.
+    fn nobody() -> String {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/", closed.local_addr().unwrap())
+    }
 
     /// A folder of this test alone, empty.
     fn scratch(name: &str) -> PathBuf {
@@ -420,7 +458,7 @@ mod tests {
         ended(std::thread::spawn(move || how(&s, &path)));
     }
 
-    const TODAY: u64 = 20_000;
+    pub(crate) const TODAY: u64 = 20_000;
     /// Long for a server on this computer, also with the machine busy.
     const LONG: Duration = Duration::from_secs(20);
 
@@ -476,10 +514,6 @@ mod tests {
     #[test]
     fn a_read_that_fails_saves_nothing() {
         let dir = scratch("fails");
-        let nobody = {
-            let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            format!("http://{}/", closed.local_addr().unwrap())
-        };
         let held = |a: Answer| Answer { hold: true, ..a };
         let silent = held(Answer { bytes: Vec::new(), hold: true });
         let cases = [
@@ -491,7 +525,7 @@ mod tests {
             ("no answer", silent, Duration::from_millis(300)),
             ("stopped half way", held(answer("200 OK", FILE.len() + 100, FILE)), Duration::from_millis(300)),
         ];
-        let mut servers = vec![("nobody there", nobody, LONG, None)];
+        let mut servers = vec![("nobody there", nobody(), LONG, None)];
         for (what, answer, limit) in cases {
             let (base, seen) = server(answer, None);
             servers.push((what, base, limit, Some(seen)));

@@ -1678,7 +1678,7 @@ count-copy-text = EyeCanSee è gratuito e open source: nessuna versione a pagame
 count-copy-yes = Sì, conta questa copia
 count-copy-privacy = Informativa sulla privacy (in inglese)
 opt-count-copy = Conta questa copia tra quelle in uso
-opt-count-copy-hint = All'avvio, al massimo una volta al giorno, EyeCanSee legge un piccolo file su GitHub (ce n'è uno per ogni versione e tipo di copia: Microsoft Store, AppImage, Flatpak…). Noi vediamo solo quante volte ogni file è stato letto in tutto; GitHub vede il tuo indirizzo IP, come per ogni download. Non cambia il controllo degli aggiornamenti.
+opt-count-copy-hint = Quando metti la spunta e poi all'avvio, al massimo una volta al giorno, EyeCanSee legge un piccolo file su GitHub (ce n'è uno per ogni versione e tipo di copia: Microsoft Store, AppImage, Flatpak…). Noi vediamo solo quante volte ogni file è stato letto in tutto; GitHub vede il tuo indirizzo IP, come per ogni download. Non cambia il controllo degli aggiornamenti.
 
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Crea icona sul desktop

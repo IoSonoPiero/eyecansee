@@ -1665,7 +1665,7 @@ count-copy-text = EyeCanSee is free and open source: no paid version, no ads, no
 count-copy-yes = Yes, count this copy
 count-copy-privacy = Privacy policy
 opt-count-copy = Count this copy among those in use
-opt-count-copy-hint = At startup, at most once a day, EyeCanSee reads a small file on GitHub (there is one for each version and kind of copy: Microsoft Store, AppImage, Flatpak…). We only see how many times each file has been read in all; GitHub sees your IP address, as with any download. It does not change the update check.
+opt-count-copy-hint = When you tick this box and then at startup, at most once a day, EyeCanSee reads a small file on GitHub (there is one for each version and kind of copy: Microsoft Store, AppImage, Flatpak…). We only see how many times each file has been read in all; GitHub sees your IP address, as with any download. It does not change the update check.
 
 # The desktop icon on Windows (#210): Tools menu, first-start window, messages.
 menu-desktop-icon = Create desktop icon
