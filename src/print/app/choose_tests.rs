@@ -290,29 +290,32 @@ fn it_closes_when_another_place_opens_and_with_the_app() {
     assert!(!h.app.print.running, "printed by the ✕");
 }
 
-/// The pages counted while another folder is opened: the window has the files it was asked for,
-/// from where they were, not those of the same name in the folder open now.
+/// The pages counted while another place is opened, with another file at the same path (#197): the
+/// window has the file it was asked for, from where it was.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn the_files_are_those_asked_for() {
     if outer("the_files_are_those_asked_for") {
         return;
     }
-    let dir = folder("print-window-asked", &["a.png"]);
-    let other = folder("print-window-asked-other", &["a.png"]);
-    image::RgbImage::from_pixel(30, 90, image::Rgb([9, 9, 9])).save(dir.join("a.png")).unwrap();
+    let dir = folder("print-window-asked", &[]);
+    let photo = |at: &Path, w, h| image::RgbImage::from_pixel(w, h, image::Rgb([9, 9, 9])).save(at.join("a.png")).unwrap();
+    photo(&dir, 30, 90);
     let mut h = Harness::new(&dir);
     h.app.select_all();
+    let path = h.app.files()[0].path.clone();
+    // Another place, whose root is a folder here.
+    let root = folder("print-window-other-place", &[]);
+    let there = root.join(Path::new(&path).parent().unwrap());
+    std::fs::create_dir_all(&there).unwrap();
+    photo(&there, 80, 20);
+    let other = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(root.to_str().unwrap())).unwrap());
     let ctx = h.ctx.clone();
     let held = super::stop_tests::HOLD.lock().unwrap();
     h.app.ask_print(&ctx);
-    let origin = h.app.loader.as_ref().unwrap().store();
-    h.app.open_outside(&ctx, &format!("{}/", other.display()));
-    let there = other.display().to_string();
-    h.until(|a| there.trim_start_matches('/').starts_with(a.dir.trim_end_matches('/')) || a.dir.contains("asked-other"), "the other folder");
+    h.app.loader = Some(h.app.loader.as_ref().unwrap().with_store(other));
     drop(held);
-    drop(origin);
     h.until(|a| a.print.asking.as_ref().is_some_and(|o| o.window.preview.is_some()), "the window");
     let item = window(&mut h).preview.as_ref().unwrap().item;
-    assert_eq!((item.width, item.height), (30, 90), "the other folder's file");
+    assert_eq!((item.width, item.height), (30, 90), "the other place's file");
 }
