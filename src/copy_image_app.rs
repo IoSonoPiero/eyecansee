@@ -37,11 +37,13 @@ pub(crate) struct State {
     /// Whether that image is on the clipboard still, asked without reading it
     /// (`copy_image::still_ours`; the tests put their own answer).
     pub(crate) still: fn() -> bool,
+    /// The clipboard read for Ctrl + V (`clip_keys`; the tests put their own).
+    pub(crate) clipboard: crate::clip_keys::Read,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours }
+        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours, clipboard: crate::clip_keys::no_clipboard() }
     }
 }
 

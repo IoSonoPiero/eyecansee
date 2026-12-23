@@ -42,6 +42,9 @@ bytes = "1.12.1"
 eframe = "0.38.1"
 # 🗀 and 🖴 icons from the bundled fonts: without it egui looks for them in system fonts (Windows lacks them).
 egui = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
+# The clipboard read at Ctrl + V (clip_keys.rs) as eframe reads it; already built for eframe, with the
+# same feature. Always the version of eframe.
+egui-winit = { version = "0.38.1", default-features = false, features = ["clipboard"] }
 egui_commonmark = "0.27.0"
 fluent-bundle = "0.16.0"
 # Stream of chunks for uploads to phones (copy and move).
