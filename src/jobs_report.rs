@@ -29,7 +29,7 @@ impl Part {
     }
 
     pub(crate) fn of_summary(s: &Summary) -> Self {
-        Part { title: s.title.clone(), text: s.text.clone(), groups: s.groups.clone(), copy: s.copy.clone(), warning: false, help: Some("help:convert"), folder: None }
+        Part { title: s.title.clone(), text: s.text.clone(), groups: s.groups.clone(), copy: s.copy.clone(), warning: s.warning, help: Some("help:convert"), folder: None }
     }
 }
 
@@ -41,9 +41,10 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    /// What Copy takes: each part under its title, every name included.
+    /// What Copy takes: each part under its title, every name included, a line between the jobs as
+    /// in the window (empty lines are inside each of them too).
     pub(crate) fn copied(&self) -> String {
-        self.parts.iter().map(|p| format!("{}\n{}", p.title, p.copy)).collect::<Vec<_>>().join("\n\n")
+        self.parts.iter().map(|p| format!("{}\n{}", p.title, p.copy)).collect::<Vec<_>>().join("\n\n----------\n\n")
     }
 
     /// Where Open the folder goes: Convert's folder, else the last copy's into a folder not open
@@ -185,24 +186,20 @@ impl App {
         // As every message window (`save_dialogs::message`).
         let sign = Head { title: &title, warning }.sign();
         crate::ask_look::modal(ctx, id, |ui| {
-            crate::ask_look::top(ui, sign, &title, "", false, &mut |ui| {
-                let max = ctx.content_rect().height() * 0.55;
-                use crate::confirm::FollowArea;
-                egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show_follow(ui, |ui| {
-                    for (i, p) in r.parts.iter().enumerate() {
-                        // A line between the parts, and each title in bold as the headings of the
-                        // lists (Piero, 24/11: `strong` only darkened it).
-                        if i > 0 {
-                            ui.add_space(6.0);
-                            ui.separator();
-                            ui.add_space(6.0);
-                        }
-                        notice_text(ui, &format!("**{}**", md(&p.title)));
-                        ui.add_space(2.0);
-                        notice_text(ui, &p.text);
-                        p.groups.iter().for_each(|g| group_ui(ui, g, None));
+            crate::ask_look::told(ui, sign, &title, "", crate::ask_look::LISTS, &mut |ui| {
+                for (i, p) in r.parts.iter().enumerate() {
+                    // A line between the parts, and each title in bold as the headings of the
+                    // lists (Piero, 24/11: `strong` only darkened it).
+                    if i > 0 {
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(6.0);
                     }
-                });
+                    notice_text(ui, &format!("**{}**", md(&p.title)));
+                    ui.add_space(2.0);
+                    notice_text(ui, &p.text);
+                    p.groups.iter().for_each(|g| group_ui(ui, g, None));
+                }
             });
             let mut labels = vec![(close_label.clone(), true)];
             if r.folder().is_some() {
@@ -345,8 +342,8 @@ pub(crate) mod tests {
             convert_ends(&mut h, &p);
             let r = h.app.jobs_report.clone().unwrap_or_else(|| panic!("failed {failed}: no report of the two jobs"));
             assert_eq!(r.parts.len(), 2, "failed {failed}");
-            let title = h.app.i18n.t("model-export-done-title");
-            assert!(r.parts.iter().any(|p| p.title == title), "failed {failed}: no part of the export");
+            let title = h.app.i18n.t(if failed { "model-export-partly-title" } else { "model-export-done-title" });
+            assert!(r.parts.iter().any(|p| p.title == title && p.warning == failed), "failed {failed}: no part of the export");
             assert!(h.app.notice.is_none() && h.app.batch_summary.is_none(), "failed {failed}: a window besides the report");
         }
     }
@@ -366,7 +363,8 @@ pub(crate) mod tests {
         let r = h.app.jobs_report.clone().expect("no jobs report");
         let titles: Vec<&str> = r.parts.iter().map(|p| p.title.as_str()).collect();
         let t = |id| h.app.i18n.t(id);
-        assert_eq!(titles, [t("batch-title"), t("transfer-copied")], "the parts and their order");
+        assert_eq!(titles, [t("batch-title"), t("transfer-copied-partly")], "the parts and their order");
+        assert!(r.copied().contains("\n\n----------\n\n"), "no line between the jobs: {}", r.copied());
         assert!(r.copied().contains(&format!("{}\n", t("batch-title"))) && r.copied().contains("collegamenti/self"), "{}", r.copied());
         assert_eq!(h.app.help_spot(&h.ctx), "help:copy-move", "F1: the copy's page, which a part names");
         crate::window_keys::tab_goes_through(&mut h, crate::window_keys::modal("jobs-report"), |a| a.jobs_report.is_some(), 1, true);
@@ -428,7 +426,7 @@ pub(crate) mod tests {
         h.key(egui::Key::Enter);
         h.frame(Vec::new());
         copy_ends(&mut h, true, Ok(()));
-        assert!(h.app.notice.as_ref().is_some_and(|n| n.title == h.app.i18n.t("transfer-copied")) && h.app.jobs_report.is_none(), "the copy's message alone");
+        assert!(h.app.notice.as_ref().is_some_and(|n| n.title == h.app.i18n.t("transfer-copied-partly")) && h.app.jobs_report.is_none(), "the copy's message alone");
         h.key(egui::Key::Enter);
         h.frame(Vec::new());
         copy_ends(&mut h, false, Ok(()));
@@ -445,13 +443,15 @@ pub(crate) mod tests {
             Waiting::Notice(n) => Part::of_notice(&n),
             _ => unreachable!(),
         };
-        let convert = |open: Option<&str>| crate::batch_summary::Summary { title: "Convert".into(), text: String::new(), groups: Vec::new(), open: open.map(String::from), copy: String::new() };
+        let convert = |open: Option<&str>| crate::batch_summary::Summary { title: "Convert".into(), text: String::new(), warning: false, groups: Vec::new(), open: open.map(String::from), copy: String::new() };
         let joined = |mut w: Waiting, part: Part, open: Option<&str>| {
             assert!(w.join(part, open.map(String::from)));
             let Waiting::Report(r) = w else { panic!("not a report") };
             r.folder()
         };
         let convert_part = |open| Part::of_summary(&convert(open));
+        // The triangle of a Convert that left files out stays in the report (FINOP).
+        assert!(!convert_part(None).warning && Part::of_summary(&crate::batch_summary::Summary { warning: true, ..convert(None) }).warning);
         assert_eq!(joined(copy(), convert_part(Some("/converted/")), Some("/converted/")).as_deref(), Some("/converted/"), "copy first");
         assert_eq!(joined(Waiting::Summary(convert(Some("/converted/"))), copy_part(), None).as_deref(), Some("/converted/"), "Convert first");
         assert_eq!(joined(Waiting::Summary(convert(None)), copy_part(), None).as_deref(), Some("/copied/"), "Convert saved in the folder open");
@@ -473,7 +473,7 @@ pub(crate) mod tests {
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());
         assert_eq!(shown(&h).as_deref(), Some("First message"));
-        for next in [h.app.i18n.t("transfer-copied"), "Third message".to_string()] {
+        for next in [h.app.i18n.t("transfer-copied-partly"), "Third message".to_string()] {
             h.key(egui::Key::Enter);
             h.frame(Vec::new());
             assert_eq!(shown(&h).as_deref(), Some(next.as_str()), "after Enter");
@@ -526,5 +526,6 @@ pub(crate) mod tests {
             h.frame(Vec::new());
             assert_eq!(shown(&h).as_deref(), Some(next.as_str()), "after Enter");
         }
+        assert!(h.app.notice.as_ref().is_some_and(|n| n.warning), "a Save not possible without the triangle");
     }
 }

@@ -615,7 +615,7 @@ struct App {
     /// New version downloaded at startup, waiting for "Install and restart".
     update: Option<update::Ready>,
     /// Help > Check for updates: what to show (`None` = window closed).
-    update_note: Option<String>,
+    update_note: Option<app_dialogs::UpdateNote>,
     /// "Save in another format" window.
     convert: Option<convert::Window>,
     /// The format of the last Save as…, proposed by the next one while the program is open.

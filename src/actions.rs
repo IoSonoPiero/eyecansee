@@ -499,13 +499,13 @@ impl App {
     fn check_updates_now(&mut self, ctx: &egui::Context) {
         if let Some(r) = &self.update {
             let found = if r.in_store() { "update-found-store" } else { "update-found" };
-            self.update_note = Some(self.i18n.t_args(found, &[("version", &r.version)]));
+            self.update_note = Some(self.i18n.t_args(found, &[("version", &r.version)]).into());
             return;
         }
         // A normal check: one look again after a refused update is allowed anew (S8).
         update::normal_check();
         let id = if self.check_updates(ctx, true) { "update-checking" } else { crate::update::not_updated_note() };
-        self.update_note = Some(self.i18n.t(id));
+        self.update_note = Some(self.i18n.t(id).into());
     }
 
     /// Tools > Create desktop icon (#210): made, already there, or why not, in a message.

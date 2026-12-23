@@ -480,7 +480,12 @@ pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, stopped: Opti
         Part::named(i18n, "model-export-left-out-heading", "model-export-left-out-why", &said.left_out),
         Part::named(i18n, "model-export-solids-heading", "model-export-solids-why", &said.solids),
     ];
-    let title = i18n.t(if stopped.is_some() { "model-export-cancelled" } else { "model-export-done-title" });
+    // "Finished" only when every model was exported (FINOP).
+    let title = i18n.t(match stopped {
+        Some(_) => "model-export-cancelled",
+        None if !said.failed.is_empty() => "model-export-partly-title",
+        None => "model-export-done-title",
+    });
     (*said != Said::default()).then(|| crate::notice_list::told(i18n, title, stopped.unwrap_or_default(), parts))
 }
 
@@ -753,7 +758,7 @@ mod tests {
         let four = [("senza-bin.gltf", format!("{MISSING_BIN}\u{1}senza-bin.bin")), ("dati-rovinati.gltf", format!("{DAMAGED_INSIDE}\u{1}")), ("fuori.gltf", format!("{OUTSIDE_BIN}\u{1}../dati.bin")), ("incompleto.glb", format!("{INCOMPLETE}\u{1}"))];
         let n = export_notice(&it, &said(&four), None).unwrap();
         assert!(n.warning);
-        assert_eq!(n.title, "Esportazione finita");
+        assert_eq!(n.title, "Esportato in parte");
         assert_eq!(plain(&n.text), "4 modelli non esportati:\n- dati-rovinati.gltf: i dati scritti dentro il file sono rovinati\n- fuori.gltf: i dati sono fuori dalla cartella del modello (../dati.bin)\n- incompleto.glb: manca il blocco con i dati\n- senza-bin.gltf: manca il file senza-bin.bin");
         assert!(n.text.starts_with("**4 modelli non esportati\\:**\n- dati\\-rovinati"), "{}", n.text);
         assert_eq!(n.copy.as_deref(), Some("4 modelli non esportati:\n- Impossibile aprire dati-rovinati.gltf: I dati del modello scritti dentro il file sono rovinati\n- Impossibile aprire fuori.gltf: Il file con i dati del modello non viene letto: EyeCanSee non legge file fuori dalla cartella del modello né da internet. ../dati.bin\n- Impossibile aprire incompleto.glb: Il file è incompleto: manca il blocco con i dati del modello\n- Impossibile aprire senza-bin.gltf: Manca il file con i dati del modello: senza-bin.bin"));
@@ -769,7 +774,8 @@ mod tests {
         assert!(copy.contains("\n- Cannot open b.glb (unexpected end of file)\n") && copy.contains("c.stl") && !copy.contains("PermissionDenied") && copy.ends_with(&format!("\n- Cannot open d.step: {}", en.t("cad-engine-missing"))), "{copy}");
         let many: Vec<(String, String)> = (1..=12).map(|i| (format!("m{i}.glb"), "cut".to_string())).collect();
         let both = export_notice(&en, &Said { failed: many, again: vec!["a.gltf".into()], ..Default::default() }, None).unwrap();
-        assert_eq!(both.title, "Export finished");
+        assert_eq!(both.title, "Partly exported");
+        assert_eq!(export_notice(&en, &said(&four), Some("x")).unwrap().title, "Export cancelled");
         assert!(plain(&both.text).contains("\n- m10.glb\n- and 2 more\n\n1 model exported with a change:\nIt repeated one of its parts") && !both.text.contains("m11"), "{}", both.text);
         let copy = both.copy.unwrap();
         assert!(copy.contains("\n- Cannot open m12.glb (cut)\n\n1 model exported with a change:\n") && copy.ends_with("\n- a.gltf"), "{copy}");

@@ -322,6 +322,9 @@ transfer-removed = { $n } di { $total } originali tolti
 transfer-summary = { $size } in { $time }, in media { $speed }/s.
 transfer-copied = Copia finita
 transfer-moved = Spostamento finito
+# Titoli di una copia o di uno spostamento che non ha fatto tutto: qualcosa è rimasto fuori, o gli originali sono rimasti dove erano.
+transfer-copied-partly = Copiato in parte
+transfer-moved-partly = Spostato in parte
 jobs-report-title = Lavori finiti
 transfer-copy-cancelled = Copia annullata
 transfer-move-cancelled = Spostamento annullato
@@ -333,9 +336,13 @@ transfer-files-moved = { $n ->
     [one] **1 file** spostato in **{ $dir }**.
    *[other] **{ $n } file** spostati in **{ $dir }**.
 }
-transfer-files-kept = { $n ->
-    [one] **1 file** copiato in **{ $dir }** ma non spostato: l'originale è rimasto dove era.
-   *[other] **{ $n } file** copiati in **{ $dir }** ma non spostati: gli originali sono rimasti dove erano.
+transfer-kept-heading = { $n ->
+    [one] 1 file non spostato:
+   *[other] { $n } file non spostati:
+}
+transfer-kept-why = { $n ->
+    [one] È stato copiato, ma l'originale è rimasto dove era.
+   *[other] Sono stati copiati, ma gli originali sono rimasti dove erano.
 }
 transfer-kept-name = { $space ->
     [yes] Motivo: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
@@ -1419,6 +1426,7 @@ model-export-format = Formato:
 model-export-where = Ogni copia va accanto al suo modello, con lo stesso nome; un nome già presente prende " (2)".
 model-export-ok = Esporta
 model-export-done-title = Esportazione finita
+model-export-partly-title = Esportato in parte
 model-export-cancelled = Esportazione annullata
 model-export-pictures-heading = { $n ->
     [one] 1 modello esportato senza le sue immagini:
@@ -2493,14 +2501,17 @@ batch-done-title = { $what ->
     [mixed] Immagini e video ruotati
    *[other] { $op ->
         [tf-flip-h] { $n ->
+            [0] Nessuna immagine salvata
             [one] Immagine riflessa
            *[other] Immagini riflesse
         }
         [tf-flip-v] { $n ->
+            [0] Nessuna immagine salvata
             [one] Immagine riflessa
            *[other] Immagini riflesse
         }
        *[other] { $n ->
+            [0] Nessuna immagine salvata
             [one] Immagine ruotata
            *[other] Immagini ruotate
         }

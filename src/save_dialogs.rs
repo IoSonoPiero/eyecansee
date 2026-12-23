@@ -268,7 +268,7 @@ impl App {
             if let Some(text) = text {
                 // Not on a video, whose Save as… saves its frame (#16).
                 let save_as = (!self.viewing_video()).then_some(Act::Convert(None));
-                self.tell_notice(Notice { save_as, ..Notice::new(self.i18n.t("save-not-possible"), text) });
+                self.tell_notice(Notice { save_as, warning: true, ..Notice::new(self.i18n.t("save-not-possible"), text) });
             }
             return;
         }
@@ -489,7 +489,8 @@ impl<'a> Head<'a> {
 /// A message window, as all of them look (issue #11; FD, 5/12: as the windows that ask,
 /// `ask_look`): modal at the one width, the triangle at the left on a warning, the title, the text
 /// (`notice_text`; its first paragraph in bold when an explanation follows, `message_lead`), then
-/// what `below` adds (its buttons, `ask_look::row`). At the left of the last row of buttons, a
+/// what `below` adds (its buttons, `ask_look::row`). A text too long for the screen scrolls, between
+/// the title and the buttons, which stay (`ask_look::told`). At the left of the last row of buttons, a
 /// small Copy: the text without its Markdown (it could not be copied, Piero 20/11).
 /// `tip`: Copy's tooltip ("notice-copy").
 pub(crate) fn message(ctx: &egui::Context, id: &str, head: Head, text: &str, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
@@ -505,7 +506,7 @@ pub(crate) fn message_copying(ctx: &egui::Context, id: &str, head: Head, text: &
 /// something (FFmpeg to download).
 pub(crate) fn message_signed(ctx: &egui::Context, id: &str, (sign, title): (Option<crate::ask_look::Sign>, &str), text: &str, whole: Option<&str>, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
     crate::ask_look::modal(ctx, id, |ui| {
-        crate::ask_look::top(ui, sign, title, text, crate::ask_look::message_lead(text), &mut |_| {});
+        crate::ask_look::told(ui, sign, title, text, 1.0, &mut |ui| crate::ask_look::words(ui, text, crate::ask_look::message_lead(text)));
         below(ui);
         copy_button(ui, id, tip, || whole.map_or_else(|| plain(text), str::to_string));
     });
@@ -636,6 +637,10 @@ pub(crate) mod tests {
         assert_eq!(say("it", 2, 2, "tf-rotate-cw").1, "**2 video** sono stati ruotati di 90° in senso orario e salvati sopra gli originali.");
         assert_eq!(say("it", 3, 1, "tf-rotate-cw").0, "Immagini e video ruotati");
         assert_eq!(say("it", 0, 0, "tf-rotate-cw").1, "Nessuna immagine è stata salvata.");
+        // FINOP: the title too, whatever was asked ("Images rotated" stood over "No image was saved").
+        for op in ["tf-rotate-cw", "tf-flip-h", "tf-flip-v"] {
+            assert_eq!((say("it", 0, 0, op).0.as_str(), say("en", 0, 0, op).0.as_str()), ("Nessuna immagine salvata", "No image saved"), "{op}");
+        }
     }
 
     /// R25 (as #376): a turn from the grid of images all still being saved said that none of

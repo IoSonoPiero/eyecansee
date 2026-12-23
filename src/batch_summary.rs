@@ -13,8 +13,7 @@ use crate::audio_convert::SKIP_AUDIO;
 use crate::batch::{META_TOO_LARGE, SKIP_FORMAT, SKIP_INSIDE, SKIP_NOT_AUTOCAD, SKIP_SAME_SIZE, SKIP_TOO_LARGE, SKIP_VIDEO, SKIP_WOULD_LOSE};
 use crate::fault::NOT_OPENED;
 use crate::i18n::I18n;
-use crate::save_dialogs::{copy_button, md, notice_text};
-use crate::confirm::FollowArea;
+use crate::save_dialogs::{Head, copy_button, md, notice_text};
 
 /// What the work did, as it ends.
 pub(crate) struct Outcome<'a> {
@@ -67,8 +66,11 @@ pub(crate) struct Outcome<'a> {
 #[derive(Clone)]
 pub(crate) struct Summary {
     pub(crate) title: String,
-    /// The outcomes, then the time and the sizes: lines of a message (`notice_text`).
+    /// What was saved, the time and the sizes, what was not done: paragraphs of a message
+    /// (`notice_text`).
     pub(crate) text: String,
+    /// Something was left out, or nothing was saved: the triangle. Not for a work the user stopped.
+    pub(crate) warning: bool,
     pub(crate) groups: Vec<Group>,
     /// Where Open the folder goes (an address); `None` when nothing was saved.
     pub(crate) open: Option<String>,
@@ -165,7 +167,9 @@ pub(crate) fn item(i18n: &I18n, id: &str, detail: &str, names: bool) -> (String,
 /// destination's address.
 pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Summary {
     let n = |n: usize| n.to_string();
+    // What was done, then (`left`) what was not: the time and the sizes go between them (FINOP).
     let mut lines: Vec<String> = o.one_pdf.map(|r| one_pdf(i18n, r, o)).into_iter().collect();
+    let mut left: Vec<String> = Vec::new();
     let pdf = matches!(o.one_pdf, Some(Ok(_)));
     if o.saved > 0 {
         lines.push(i18n.t_args("summary-saved", &[("n", &n(o.saved)), ("folder", &md(o.folder))]));
@@ -174,23 +178,24 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
         lines.push(i18n.t_args("summary-pages", &[("n", &n(o.pages))]));
     }
     if !o.pages_left_out.is_empty() {
-        lines.push(i18n.t_args("summary-pages-left-out", &[("n", &n(o.pages_left_out.len()))]));
+        left.push(i18n.t_args("summary-pages-left-out", &[("n", &n(o.pages_left_out.len()))]));
     }
     if !o.left_out_meta.is_empty() {
-        lines.push(i18n.t_args("summary-meta-left-out", &[("n", &n(o.left_out_meta.len()))]));
+        left.push(i18n.t_args("summary-meta-left-out", &[("n", &n(o.left_out_meta.len()))]));
     }
     if !o.frames_only.is_empty() {
-        lines.push(i18n.t_args("summary-frames-left-out", &[("n", &n(o.frames_only.len()))]));
+        left.push(i18n.t_args("summary-frames-left-out", &[("n", &n(o.frames_only.len()))]));
     }
     // With one PDF the groups below count them: "1 file left out" over "1 error" read as two.
     if !o.failed.is_empty() && !o.joined {
-        lines.push(i18n.t_args("summary-left-out", &[("n", &n(o.failed.len()))]));
+        left.push(i18n.t_args("summary-left-out", &[("n", &n(o.failed.len()))]));
     }
     if o.done < o.total {
-        lines.push(i18n.t_args("summary-not-done", &[("n", &n(o.total - o.done))]));
+        left.push(i18n.t_args("summary-not-done", &[("n", &n(o.total - o.done))]));
     }
+    let nothing = lines.is_empty() && left.is_empty();
     if lines.is_empty() {
-        lines.push(i18n.t("summary-nothing"));
+        lines.push(if nothing { i18n.t("summary-nothing") } else { left.remove(0) });
     }
     let mut after = vec![i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, o.took.as_secs()))])];
     if let Some((before, now)) = o.sizes.filter(|&(before, _)| (o.saved > 0 || pdf) && before > 0) {
@@ -198,7 +203,9 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
         let percent = (now as f64 * 100.0 / before as f64).round().to_string();
         after.push(i18n.t_args("summary-sizes", &[("before", &size(before)), ("after", &size(now)), ("percent", &percent)]));
     }
-    let text = format!("{}\n\n{}", lines.join("\n"), after.join("\n"));
+    // The first line alone in its paragraph, drawn in bold.
+    let first = lines.remove(0);
+    let text = [vec![first], lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n");
     // The files saved first, then those left out, then the copies without the preview.
     let mut all: Vec<Group> = groups(i18n, o.left_out_meta, o.preset);
     all.extend(named(i18n, "summary-frames-group", o.frames_only));
@@ -212,7 +219,8 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&text, &lists);
-    Summary { title: i18n.t(title), text, groups: all, open: (o.saved + o.pages > 0 || pdf).then_some(open), copy }
+    let warning = nothing || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
+    Summary { title: i18n.t(title), text, warning, groups: all, open: (o.saved + o.pages > 0 || pdf).then_some(open), copy }
 }
 
 /// The line of the one PDF of the pictures: how many it has, its pages when they are more, and
@@ -258,14 +266,12 @@ impl App {
         let (open_label, covered_hint, close_label) = (t("summary-open-folder"), t("summary-open-covered"), t("notice-close"));
         let tip = t("notice-copy");
         // As every message window (`save_dialogs::message`).
+        let sign = Head { title: &s.title, warning: s.warning }.sign();
         crate::ask_look::modal(ctx, id, |ui| {
-            crate::ask_look::top(ui, None, &s.title, &s.text, crate::ask_look::message_lead(&s.text), &mut |ui| {
-                if !s.groups.is_empty() {
-                    ui.add_space(8.0);
-                    // Hundreds of files left out: the window stays within the screen.
-                    let max = ctx.content_rect().height() * 0.45;
-                    egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show_follow(ui, |ui| s.groups.iter().for_each(|g| group_ui(ui, g, None)));
-                }
+            // Hundreds of files left out: the window stays within the screen.
+            crate::ask_look::told(ui, sign, &s.title, &s.text, crate::ask_look::LISTS, &mut |ui| {
+                crate::ask_look::words(ui, &s.text, crate::ask_look::message_lead(&s.text));
+                s.groups.iter().for_each(|g| group_ui(ui, g, None));
             });
             // Close highlighted, then Open the folder when there is one (#311).
             let mut labels = vec![(close_label.clone(), true)];
@@ -310,8 +316,10 @@ impl App {
 
 /// A group: its heading in bold, as the headings of the other messages (`notice_list`), and the
 /// files; folded when long, its files then in line with those of the other groups. `open`: a
-/// folded group held open or closed, whatever was clicked (`None` in the window: as clicked).
+/// folded group held open or closed, whatever was clicked (`None` in the window: as clicked). As far
+/// from what is above it as a paragraph of the messages (`notice_text`).
 pub(crate) fn group_ui(ui: &mut egui::Ui, g: &Group, open: Option<bool>) {
+    ui.add_space(6.0);
     let items: String = g.items.iter().map(|i| format!("- {i}\n")).collect();
     let heading = egui::RichText::new(&g.heading).family(egui::FontFamily::Name(crate::BOLD.into()));
     if g.items.len() > FOLD {
@@ -320,7 +328,6 @@ pub(crate) fn group_ui(ui: &mut egui::Ui, g: &Group, open: Option<bool>) {
         ui.add(egui::Label::new(heading).wrap());
         notice_text(ui, &items);
     }
-    ui.add_space(4.0);
 }
 
 #[cfg(test)]
@@ -344,7 +351,7 @@ mod tests {
         assert!(s.open.is_some() && s.text.contains("File size:") && s.copy.contains("a.png"), "{}", s.copy);
         // A video beside it.
         let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 1, joined: true, ..outcome(&[], 1, 2, 2) }, String::new());
-        assert!(s.text.starts_with("**1 immagine** nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **\\/p\\/converted**.\n**1 file** salvato in"), "{}", s.text);
+        assert!(s.text.starts_with("**1 immagine** nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **\\/p\\/converted**.\n\n**1 file** salvato in **\\/p\\/converted**.\n\nCi sono voluti") && !s.warning, "{}", s.text);
         // Not made: why, in both languages, never an id nor the library's text.
         #[cfg(unix)]
         let full = ("error-detail", "Unexpected (permanent) at write, context: { path: Fiori.pdf } => No space left on device (os error 28)".to_string());
@@ -360,7 +367,7 @@ mod tests {
                 let r = Err(e.clone());
                 let s = summary(i18n, "batch-title", &Outcome { one_pdf: Some(&r), ..outcome(&[], 0, 3, 3) }, "/p".into());
                 assert!(words.iter().all(|w| s.copy.contains(w)) && !s.copy.contains("batch-pdf") && !s.copy.contains("os error"), "{}", s.copy);
-                assert!(s.open.is_none());
+                assert!(s.open.is_none() && s.warning);
                 println!("{}", s.copy.lines().next().unwrap());
             }
         }
@@ -392,22 +399,27 @@ mod tests {
         }
     }
 
-    /// One line per outcome with its count, none for a count of zero; the time and the sizes.
+    /// One line per outcome with its count, none for a count of zero: what was saved, the time and
+    /// the sizes, then what was not done. The triangle when files were left out or none was saved,
+    /// not when the user stopped the work (FINOP).
     #[test]
     fn a_line_per_outcome() {
         let i18n = I18n::new("en");
         let s = summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), "/p/converted".into());
-        assert_eq!(s.title, "Convert");
+        assert_eq!((s.title.as_str(), s.warning), ("Convert", false));
         assert_eq!(s.text, "**3 files** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         assert_eq!(s.open.as_deref(), Some("/p/converted"));
         let failed = [("skip-not-picture", "a.txt".to_string())];
         let s = summary(&i18n, "batch-title", &outcome(&failed, 1, 5, 9), String::new());
-        assert!(s.text.starts_with("**1 file** saved in **\\/p\\/converted**.\n**1 file** left out.\n**4 files** not done: the work was stopped.\n\n"), "{}", s.text);
+        assert_eq!(s.text, "**1 file** saved in **\\/p\\/converted**.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).\n\n**1 file** left out.\n**4 files** not done: the work was stopped.");
+        assert!(s.warning);
+        let stopped = summary(&i18n, "batch-title", &outcome(&[], 1, 5, 9), String::new());
+        assert!(!stopped.warning && stopped.text.ends_with("\n\n**4 files** not done: the work was stopped."), "{}", stopped.text);
         // Nothing saved: no folder to open, no sizes.
         let s = summary(&i18n, "batch-title-resize", &outcome(&failed, 0, 1, 1), String::new());
         assert_eq!((s.open, s.text.as_str()), (None, "**1 file** left out.\n\nIt took 1 min 15 s."));
         let s = summary(&i18n, "batch-title", &outcome(&[], 0, 0, 0), String::new());
-        assert!(s.text.starts_with("No file was saved.\n\n"), "{}", s.text);
+        assert!(s.warning && s.text.starts_with("No file was saved.\n\n"), "{}", s.text);
         // Nothing left out: Copy takes the text as it reads.
         assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         let it = summary(&I18n::new("it"), "batch-title", &outcome(&[], 2, 2, 2), String::new());
@@ -500,7 +512,7 @@ mod tests {
         assert!(s.groups[0].items.len() > FOLD);
         let files: Vec<String> = (1..=15).map(|i| format!("- foto_{i}.heic")).collect();
         let want = format!("\n\n15 file in un formato che EyeCanSee non sa scrivere; scegli un altro formato:\n{}\n\n1 file di un tipo su cui questa voce non lavora:\n- nota.txt", files.join("\n"));
-        assert!(s.copy.starts_with("2 file salvati in /p/converted.\n16 file esclusi.\n\nCi sono voluti 1 min 15 s."), "{}", s.copy);
+        assert!(s.copy.starts_with("2 file salvati in /p/converted.\n\nCi sono voluti 1 min 15 s.") && s.copy.contains("\n\n16 file esclusi.\n\n15 file in un formato"), "{}", s.copy);
         assert!(s.copy.ends_with(&want), "{}", s.copy);
     }
 
@@ -611,7 +623,7 @@ mod tests {
         let thin = [(META_TOO_LARGE, "b.png (EXIF)".to_string()), (META_TOO_LARGE, format!("a.tif (EXIF {} XMP)", crate::encoders::AND))];
         let failed = [("skip-not-picture", "c.txt".to_string())];
         let s = summary(&i18n, "batch-title", &Outcome { left_out_meta: &thin, ..outcome(&failed, 2, 3, 3) }, String::new());
-        assert!(s.text.starts_with("**2 files** saved in **\\/p\\/converted**.\n**2 files** saved without part of their metadata, because it is too large for a JPEG file.\n**1 file** left out."), "{}", s.text);
+        assert!(s.text.starts_with("**2 files** saved in **\\/p\\/converted**.\n\nIt took") && s.text.ends_with("\n\n**2 files** saved without part of their metadata, because it is too large for a JPEG file.\n**1 file** left out."), "{}", s.text);
         assert_eq!(s.groups[0].heading, "2 files saved without the metadata named in brackets, too large for a JPEG file:");
         assert_eq!(s.groups[0].items, ["a\\.tif \\(EXIF and XMP\\)", "b\\.png \\(EXIF\\)"]);
         let it = summary(&I18n::new("it"), "batch-title", &Outcome { left_out_meta: &thin[..1], ..outcome(&[], 1, 1, 1) }, String::new());
@@ -647,7 +659,7 @@ mod tests {
     fn pages_of_tiffs() {
         let left = [crate::fault::not_opened("scan (page 2).tif", "cut")];
         let s = summary(&I18n::new("en"), "batch-title", &Outcome { pages: 4, pages_left_out: &left, ..outcome(&[], 2, 2, 2) }, String::new());
-        assert!(s.text.starts_with("**2 files**") && s.text.contains("\n**4 pages** saved, each in a file of its own.\n**1 page** left out."), "{}", s.text);
+        assert!(s.text.starts_with("**2 files**") && s.text.contains("\n\n**4 pages** saved, each in a file of its own.\n\nIt took") && s.text.ends_with("\n\n**1 page** left out."), "{}", s.text);
         assert_eq!(s.groups.len(), 1);
         assert!(s.copy.contains("scan (page 2).tif"), "{}", s.copy);
         // Stopped halfway through the first: its pages saved are said, and their folder opens.
