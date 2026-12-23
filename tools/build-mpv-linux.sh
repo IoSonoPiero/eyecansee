@@ -39,8 +39,16 @@ apt-get install -y -qq build-essential nasm curl git pkg-config ninja-build pyth
     libass-dev libpulse-dev libasound2-dev zlib1g-dev >/dev/null
 source tools/fetch.sh
 
-B=$(mktemp -d -p /cache)  # not /tmp: meson copies its per-container SELinux label
+# Always the same folder: its path ends up inside libmpv (the configure options that mpv and FFmpeg
+# keep, their data folders), and a random one made every build a different file. One build at a time
+# in it: a second one waits; what a killed build left there goes away first.
+# Not /tmp: meson copies its per-container SELinux label.
+B=/cache/build-mpv-linux
+exec 9> "$B.lock"
+flock -n 9 || { echo "Another build is using $B: waiting for it." >&2; flock 9; }
+rm -rf "$B"
 trap 'rm -rf "$B"' EXIT
+mkdir "$B"
 # mpv 0.42 and libplacebo want meson >= 1.3; Ubuntu 22.04 has 0.61.
 echo "meson==$MESON ${MESON_SHA256[*]/#/--hash=sha256:}" > "$B/meson.txt"
 pip3 install -q --no-cache-dir --require-hashes -r "$B/meson.txt"
