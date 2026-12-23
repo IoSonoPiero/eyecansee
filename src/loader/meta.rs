@@ -14,8 +14,8 @@ impl Loader {
     /// through the same queue as the viewer images.
     /// The details of `files` (the thumbnails on screen) for the lines under them, one after the
     /// other: from the cache, or read from the file once (`thumb_queue::file_info`).
-    /// `shown`: the lines are there; otherwise only what costs no reading of whole files.
-    pub fn load_infos(&self, generation: u64, files: Vec<File>, shown: bool) {
+    /// `read`: how much of a file whose details are not kept may be read for them.
+    pub fn load_infos(&self, generation: u64, files: Vec<File>, read: crate::thumb_details::Read) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let current = self.generation.clone();
         self.rt.spawn(async move {
@@ -28,7 +28,7 @@ impl Loader {
                 if current.load(Ordering::Relaxed) != generation {
                     return;
                 }
-                let info = crate::thumb_queue::file_info(&op, &base, &file, shown).await;
+                let info = crate::thumb_queue::file_info(&op, &base, &file, read).await;
                 let _ = tx.send(Msg::Info { generation, file, info });
                 ctx.request_repaint();
             }

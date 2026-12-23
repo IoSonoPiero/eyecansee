@@ -973,6 +973,10 @@ filter-nothing = Niente in questa cartella corrisponde a "{ $text }"
 status-filter = Filtro "{ $text }": { $n } su { $total }
 jump-box = Vai a:
 sort-asc = Ordine crescente
+# The details view (#449): the titles of its columns are those of "Sort by", but for this one.
+column-resolution = Risoluzione
+# The type of a folder, in the column Type.
+column-folder = Cartella
 
 menu-delete = Elimina…
 key-delete = Canc

@@ -975,6 +975,10 @@ filter-nothing = Nothing in this folder matches "{ $text }"
 status-filter = Filter "{ $text }": { $n } of { $total }
 jump-box = Go to:
 sort-asc = Ascending order
+# The details view (#449): the titles of its columns are those of "Sort by", but for this one.
+column-resolution = Resolution
+# The type of a folder, in the column Type.
+column-folder = Folder
 
 menu-delete = Delete…
 key-delete = Del

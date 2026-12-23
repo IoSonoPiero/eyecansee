@@ -8,7 +8,7 @@ use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::batch::pages::tests::tiff;
 use crate::meta::Meta;
 use crate::source::Store;
-use crate::thumb_details::Info;
+use crate::thumb_details::{Info, Read};
 
 fn camera(m: &Meta) -> &str {
     m.fields.iter().find(|f| f.1 == "meta-model").map_or("", |f| f.2.as_str())
@@ -96,7 +96,7 @@ fn pages_counted_without_reading_the_file() {
                 assert!(thumbcache::written(WRITTEN_WITHIN));
                 crate::source::BYTES_READ.with(|n| n.set(0));
                 let store = Store::Dal(op.clone());
-                let info = crate::thumb_queue::file_info(&store, &base, &file, false).await;
+                let info = crate::thumb_queue::file_info(&store, &base, &file, Read::No).await;
                 assert_eq!(info, Some(Info { pages: wanted, ..old }), "{name}, {place}");
                 assert!(crate::source::BYTES_READ.with(std::cell::Cell::get) <= 256 * 1024, "{name}, {place}: read whole");
                 assert!(thumbcache::written(WRITTEN_WITHIN));
@@ -106,7 +106,43 @@ fn pages_counted_without_reading_the_file() {
         // Nothing kept, and no line to write: nothing read.
         let file = File { path: "none.tif".into(), size: 1, modified: String::new() };
         let store = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
-        assert_eq!(crate::thumb_queue::file_info(&store, &base, &file, false).await, None);
+        assert_eq!(crate::thumb_queue::file_info(&store, &base, &file, Read::No).await, None);
+    });
+}
+
+/// The details view (#449) never reads a file whole for its size in pixels: not one whose thumbnail
+/// is there and its details are not, when its start does not say; under the thumbnails it is read.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn details_view_never_reads_a_file_whole() {
+    if own_folder("loader::meta::tests::details_view_never_reads_a_file_whole") {
+        return;
+    }
+    // Its first directory, with the size, after the start read.
+    let mut far = tiff(&[(40, 10)]);
+    let first = u32::from_le_bytes(far[4..8].try_into().unwrap()) as usize;
+    let directory = far[first..].to_vec();
+    far.resize(600_000, 0);
+    far[4..8].copy_from_slice(&600_000u32.to_le_bytes());
+    far.extend_from_slice(&directory);
+    let near = tiff(&[(40, 10)]);
+    let base = format!("test-details-view-{}/", std::process::id());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        for (name, bytes, start) in [("far.tif", &far, false), ("near.tif", &near, true)] {
+            op.write(name, bytes.clone()).await.unwrap();
+            let file = File { path: name.into(), size: bytes.len() as u64, modified: String::new() };
+            thumbcache::save(&base, &file, &image::DynamicImage::new_rgb8(40, 20));
+            assert!(thumbcache::written(WRITTEN_WITHIN));
+            let store = Store::Dal(op.clone());
+            crate::source::BYTES_READ.with(|n| n.set(0));
+            let info = crate::thumb_queue::file_info(&store, &base, &file, Read::Start).await;
+            assert_eq!(info.and_then(|i| i.pixels).is_some(), start, "{name}");
+            assert!(crate::source::BYTES_READ.with(std::cell::Cell::get) <= 256 * 1024, "{name}: read whole");
+            let info = crate::thumb_queue::file_info(&store, &base, &file, Read::Whole).await;
+            assert!(info.and_then(|i| i.pixels).is_some(), "{name}: not read under the thumbnails");
+        }
     });
 }
 

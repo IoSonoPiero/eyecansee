@@ -48,6 +48,8 @@ mod cad_svg;
 mod cad_text;
 mod cad_units;
 mod cad_view;
+#[cfg_attr(not(test), allow(dead_code, reason = "drawn by the details view, #449"))]
+mod columns;
 mod component;
 mod download_fault;
 mod downloads;
