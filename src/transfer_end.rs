@@ -397,6 +397,8 @@ mod tests {
         let told = |lang: &str, cut: bool, names: &[&str], kept: usize| {
             let p = crate::transfer::Progress::default();
             *p.kept_empty.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
+            // Made here, as the paste writes it down.
+            p.did.lock().unwrap().extend(names.iter().map(|n| arrived(n)));
             p.files.store(kept, Ordering::Relaxed);
             p.kept.store(kept, Ordering::Relaxed);
             p.kept_why.set((crate::ftp::stopped::FOLDER, "empty".into())).unwrap();

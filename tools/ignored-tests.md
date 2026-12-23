@@ -65,6 +65,8 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `sidecars_live` (src/sidecar_follow.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `edit_server_live` (src/kept.rs): needs a real server or the phone: EYECANSEE_SFTP, EYECANSEE_FTP or EYECANSEE_MTP
 - `pages_on_a_server_live` (src/pages_jobs/tests.rs): needs a server: EYECANSEE_SFTP or EYECANSEE_FTP
+- `leave_server_live` (src/save_dialogs/leave_tests.rs): needs a real server: EYECANSEE_SFTP or EYECANSEE_FTP
+- `unused_folder_server_live` (src/batch/made_dir.rs): needs a real server: EYECANSEE_SFTP or EYECANSEE_FTP
 
 ## Every release, on Windows
 
@@ -153,6 +155,8 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `ftl_link_to_a_folder_on_the_virtual_phone` (src/mtp.rs): what mtp-rs's virtual phone does with a link to a folder, printed only
 - `abort_live` (src/ftp/tests/aborts.rs): a real FTP server with big.bin (8 MiB of made-up bytes; vsftpd, pyftpdlib, ProFTPD in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `ftl_proftpd_live` (src/ftp/tests/links_off.rs): needs the ProFTPD of a test container, with ShowSymlinks off and on: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
+- `ftprb_proftpd_live` (src/ftp/tests/broken_links.rs): needs the ProFTPD of a test container with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, _SYMLINKS
+- `ftplf_proftpd_live` (src/ftp/tests/file_links.rs): needs the ProFTPD of a test container with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `links_live` (src/ftp/tests/links_listed.rs): a real FTP server with made-up data (vsftpd, pyftpdlib, ProFTPD with ShowSymlinks on and off in throwaway containers, a Storage Box's test account): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
 - `spaces_live` (src/ftp/tests/links_listed.rs): names with a space at an end beside a link, on a real FTP server with made-up data (the servers of `links_live`); prints what went, to compare with the server's own files: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
 - `ftpfc_live` (src/ftp/tests/files_told.rs): a link to a file beside the file, in the duplicates, on a real FTP server with made-up data (the Apache FtpServer, pyftpdlib and others in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD

@@ -287,8 +287,13 @@ fn pictures_called_as_videos() {
     let mut h = chosen("turn-videos", &files);
     asked(&mut h);
     confirmed(&mut h);
-    for (name, _, format) in &turned {
-        assert_eq!(size(&dir, name), (Some(*format), 16, 32), "{name}");
+    for (name, before, format) in &turned {
+        // A TIFF keeps its data, turned by its Orientation tag (TIFF1).
+        if *format == ImageFormat::Tiff {
+            assert_turned(before, &std::fs::read(dir.join(name)).unwrap(), Turn::default().then(Op::Cw), None);
+        } else {
+            assert_eq!(size(&dir, name), (Some(*format), 16, 32), "{name}");
+        }
     }
     for (name, bytes) in &left {
         assert!(std::fs::read(dir.join(name)).unwrap() == *bytes, "{name} written");
@@ -330,8 +335,8 @@ fn pictures_called_as_videos_in_the_viewer() {
                 let at = h.painted.iter().find(|(t, _)| *t == yes).expect("Yes").1.center();
                 h.click(at);
                 h.until(|a| a.saving.is_empty() && a.save_ready.is_none(), "saved");
-                // Of several pages: the one shown.
-                if bytes == pages {
+                // A TIFF by its Orientation tag; of several pages, the one shown.
+                if format == ImageFormat::Tiff {
                     assert_turned(bytes, &std::fs::read(file.join(name)).unwrap(), Turn::default().then(Op::Cw), Some(0));
                     continue;
                 }

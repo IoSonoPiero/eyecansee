@@ -225,6 +225,12 @@ fn ftpvuo_empty_folders_that_stay_are_named() {
         assert_eq!(*p.kept_empty.lock().unwrap(), ["ve/empty", "ve/more"]);
         assert_eq!(kept, 1);
         assert_eq!(p.kept_why.get().map(|e| e.1.as_str()), Some("empty"));
+        // One empty folder alone: it arrived, so not "No file moved" (#454).
+        std::fs::remove_dir(dir.join("empty")).unwrap();
+        let (p, clip) = (Progress::default(), Clip { paths: ["ve/empty/"].map(String::from).into(), ..clip });
+        run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await.1.unwrap();
+        let told = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), true, "/in/", &Ok(()), &p).unwrap();
+        assert_eq!(told.title, "Partly moved");
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
