@@ -125,4 +125,30 @@ mod tests {
         drop(guard);
         assert_eq!(on(), built);
     }
+
+    /// The page over the grid: drawn in its place, the grid without its keys until it is closed.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_page_covers_the_grid() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("pdf_pages::tests::the_page_covers_the_grid") {
+            return;
+        }
+        let _engine = crate::pdf::pretend_engine();
+        let mut h = Harness::new(&folder("pdf-pages", &["a.png"]));
+        h.keep_painted = true;
+        h.until(|a| a.files().len() == 1, "the picture listed");
+        h.frame(Vec::new());
+        assert!(h.visible("a.png") && h.app.keys_free());
+        // A made-up PDF of three pages.
+        let (_, doc) = crate::pdf::OnDisk::copy(&crate::pdf::fake::file(3, None)).unwrap().opened().unwrap();
+        let page = Page::read("made-up.pdf".into(), Arc::new(doc));
+        assert!(matches!(&page.can, Ok(Some(w)) if w.pages == 3) && page.order.sheets().len() == 3);
+        h.app.pdf_pages.page = Some(page);
+        h.frame(Vec::new());
+        assert!(h.app.pdf_pages_shown() && !h.visible("a.png") && !h.app.keys_free());
+        h.app.close_pdf_pages();
+        h.frame(Vec::new());
+        assert!(h.visible("a.png") && h.app.keys_free());
+    }
 }
