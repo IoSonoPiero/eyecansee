@@ -495,7 +495,14 @@ pub(crate) fn follow_focus(ui: &egui::Ui) {
     if ctx.data(|d| d.get_temp::<egui::Id>(seen)) == Some(id) {
         return;
     }
-    let Some(r) = ctx.read_response(id) else { return };
+    let read = ctx.read_response(id);
+    // Reading it takes the keyboard from it in the pass of a click elsewhere, as the one that opened
+    // a list on its entry: given back (a widget left by the click has lost it when drawn). The
+    // window's button got it, and Enter on the open list pressed that one (PS4).
+    if ctx.memory(|m| m.focused().is_none()) {
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+    let Some(r) = read else { return };
     // A widget of this list is cut by its clip: its sensitive part is inside it, or nothing when
     // out of sight. A button under the list that its contents reach past, as Download under the
     // five add-ons of the first start, is not of the list (IMN: the list ran to its bottom).

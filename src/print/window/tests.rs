@@ -329,3 +329,20 @@ fn sizes_and_papers() {
     assert_eq!((name(101.6, 152.4, true), name(0.0, f64::NAN, false)), ("4 × 6 in".into(), "A4".into()));
     assert_eq!(["en-US", "en_US.UTF-8", "en-GB", "it-IT"].map(american), [true, true, false, false]);
 }
+
+/// In a list opened with the mouse the arrows go on from the entry chosen, and Enter chooses one: it
+/// printed, with the list still open.
+#[test]
+fn a_list_opened_by_the_mouse() {
+    let mut b = Bench::new("en", [1200.0, 800.0], 1, None, (true, false));
+    b.w.came(0, Some(made((3000, 2000), false)));
+    b.click_on("opt-pdf-print-scaling-shrink");
+    (0..20).for_each(|_| assert_eq!(b.pass(Vec::new()), Answer::None));
+    assert!(egui::Popup::is_any_open(&b.ctx), "the list is not open");
+    for _ in 0..2 {
+        assert_eq!(b.key(Key::ArrowDown), Answer::None);
+        (0..3).for_each(|_| assert_eq!(b.pass(Vec::new()), Answer::None));
+    }
+    assert_eq!(b.key(Key::Enter), Answer::None, "Enter in the list printed");
+    assert_eq!(b.w.choices.images, PrintScaling::Fill);
+}
