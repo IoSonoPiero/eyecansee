@@ -114,8 +114,10 @@ pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
 }
 
 /// What tells the file open as `file` from any other after a restart too: its number, and that of its
-/// disk as the disk itself has it, where `node` has one that depends on what was connected first.
-/// `None` when either is not there: FAT and exFAT, some disks of other programs (FUSE).
+/// disk as the disk itself has it (ext4, btrfs), where `node` has one that depends on what was
+/// connected first. XFS and F2FS give here too the number of the device: if it is another after a
+/// restart, the file is not recognised, and is left. `None` when either is not there: FAT and
+/// exFAT, some disks of other programs (FUSE).
 pub(super) fn lasting(file: &File) -> Option<(u64, u64)> {
     let (disk, number, ..) = node(file).ok()??;
     #[cfg(unix)]
