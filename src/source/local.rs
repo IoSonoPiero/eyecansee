@@ -240,7 +240,7 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     let e = std::io::Error::last_os_error();
     match e.raw_os_error() {
         // A disk that does not take the flag (NFS, disks through FUSE [Unverified]).
-        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_looked(from, to),
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_unflagged(from, to),
         _ => Err(e),
     }
 }
@@ -261,10 +261,43 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
-    rename_looked(from, to)
+    rename_unflagged(from, to)
+}
+
+/// `rename_free` on a disk that cannot be asked not to replace. A file never takes the place of
+/// another here either: it gets `to` as a second name, which the disk refuses when it is taken, and
+/// then loses the first one; where files have one name only (FAT), `to` is taken with an empty
+/// file of ours, refused in the same way (`create_new`), and the rename replaces that one.
+#[cfg(not(windows))]
+fn rename_unflagged(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.symlink_metadata()?.is_file() {
+        return rename_looked(from, to);
+    }
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            if let Err(e) = std::fs::remove_file(from) {
+                log!("rename {from:?}: whole under its new name, the first one stays: {e}");
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => rename_onto_ours(from, to),
+    }
+}
+
+/// `from` renamed over an empty file made as `to`, only if nothing is there.
+#[cfg(not(windows))]
+fn rename_onto_ours(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::File::options().write(true).create_new(true).open(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        if to.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = std::fs::remove_file(to);
+        }
+    })
 }
 
 /// A rename after a look that finds `to` free: an item made between the two would be replaced.
+/// For folders and links only.
 #[cfg(not(windows))]
 fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
     if to.symlink_metadata().is_ok() {
@@ -643,5 +676,31 @@ mod tests {
         rename_free(&dir.join("b/d"), &dir.join("free")).unwrap();
         assert!(dir.join("free/in").is_dir() && !dir.join("b/d").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D16D: where the disk does not take the flag (NFS), a file is never renamed over another
+    /// either, by its second name or, on disks without them, over an empty file of ours; a rename
+    /// that fails leaves no empty file. Made-up names and contents.
+    #[cfg(not(windows))]
+    #[test]
+    fn d16d_rename_without_the_flag_never_over_a_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-unflagged-{}", std::process::id()));
+        for rename in [rename_unflagged, rename_onto_ours] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("folder/in")).unwrap();
+            std::fs::write(dir.join("new"), b"new, made up").unwrap();
+            std::fs::write(dir.join("there"), b"there, made up").unwrap();
+            for to in ["there", "folder"] {
+                let e = rename(&dir.join("new"), &dir.join(to)).unwrap_err();
+                assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{to}: {e}");
+            }
+            assert_eq!(std::fs::read(dir.join("there")).unwrap(), b"there, made up");
+            rename(&dir.join("new"), &dir.join("free")).unwrap();
+            assert_eq!(std::fs::read(dir.join("free")).unwrap(), b"new, made up");
+            assert!(!dir.join("new").exists() && dir.join("folder/in").is_dir());
+            assert!(rename(&dir.join("gone"), &dir.join("left")).is_err());
+            assert!(dir.join("left").symlink_metadata().is_err(), "an empty file left");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
