@@ -311,10 +311,12 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `what_is_left_of_a_page_taken_out` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `pages_moved_keep_what_their_group_gave` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_locked_file_stays_locked` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_new_file_with_one_page_wrong_is_refused` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `signatures_and_what_the_owner_allows` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_file_open_stays_as_it_was` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `an_encrypted_file_can_be_read_written_anew` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_new_file_that_cannot_be_read_is_refused` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `odd_pages_of_an_encrypted_file_are_not_refused` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_words_go_from_harder_files` (pdf-engine/src/words_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_words_that_stay_are_said` (pdf-engine/src/words_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_largest_file_is_written_in_time` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES

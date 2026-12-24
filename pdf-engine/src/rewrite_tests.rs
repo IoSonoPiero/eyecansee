@@ -471,6 +471,37 @@ fn a_locked_file_stays_locked() {
     }
 }
 
+/// A new file of which one page came out wrong is refused, whichever page it is: blank, with half of
+/// what is drawn on it, or not a page. What is blank in the original too is no reason.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_new_file_with_one_page_wrong_is_refused() {
+    use crate::locked_tests::{Encrypt, locked, three_and_one_more};
+    let lib = engine().pdfium.unwrap();
+    let file = |changes: &[(usize, &str)]| {
+        let mut objects = three_and_one_more();
+        changes.iter().for_each(|(n, to)| objects[n - 1] = to.to_string());
+        locked(&objects, false, Encrypt::Apart)
+    };
+    let blank = stream("", "");
+    let was = |pdf: &[u8]| Raw::open(lib, pdf, None).unwrap().locked(0..3);
+    let good = file(&[]);
+    assert_eq!(was(&good), Some((2, vec![1; 3])));
+    assert!(checked(lib, &good, None, 3, &was(&good)).is_ok());
+    let refused = |new: &[u8], was: &Locked| matches!(checked(lib, new, None, 3, was), Err(Answer::Error(Code::Write, why)) if why == "the new file cannot be read");
+    // The contents of the pages are the objects 6 to 8; the pages, 3 to 5.
+    for page in 0..3 {
+        assert!(refused(&file(&[(6 + page, &blank)]), &was(&good)), "page {page} blank");
+        // The first page blank in the original: the others are looked at all the same.
+        let first = file(&[(6, &blank)]);
+        assert!(checked(lib, &first, None, 3, &was(&first)).is_ok());
+        assert_eq!(refused(&file(&[(6, &blank), (6 + page, &blank)]), &was(&first)), page > 0, "page {page} blank after a blank one");
+    }
+    let two = stream("", "BT /F 12 Tf 20 100 Td (ALPHA) Tj ET 0 0 9 9 re f");
+    assert!(refused(&good, &was(&file(&[(7, &two)]))), "half of what was drawn");
+    assert!(refused(&file(&[(4, "null")]), &was(&good)), "not a page");
+}
+
 /// What a file says of itself before it is written: signatures made, not fields to sign; what its
 /// owner forbids, by /P of revisions 2 and 3 (RC4, no password to open: /O and /ID made up, /U
 /// computed for them).

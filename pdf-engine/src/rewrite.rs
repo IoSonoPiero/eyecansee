@@ -132,8 +132,10 @@ struct New {
 /// document kept of the others (`forms`). A file without it that does not come out right is not
 /// given: it is made again with it.
 fn rebuilt(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)]) -> Result<New, Answer> {
+    // Closed at once: what PDFium read of its pages goes.
+    let was = Raw::open(lib, data, password).ok_or_else(|| failed("not opened again"))?.locked(sheets.iter().map(|s| s.0));
     if sheets.len() == pages as usize {
-        return Ok(New { bytes: made(lib, data, password, pages, sheets)?, stuck: false, words: false });
+        return Ok(New { bytes: made(lib, data, password, pages, sheets, &was)?, stuck: false, words: false });
     }
     let mended = mended(lib, data, password);
     let data = mended.as_ref().unwrap_or(data);
@@ -145,13 +147,13 @@ fn rebuilt(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, page
     let taken = forms::without(data, password, &kept, form);
     let changed = taken.bytes.is_some();
     if let Some(clean) = taken.bytes
-        && let Ok(new) = made(lib, &Bytes::new(clean), password, pages, sheets)
+        && let Ok(new) = made(lib, &Bytes::new(clean), password, pages, sheets, &was)
         && let Some(bytes) = as_meant(new, password, &taken.fields)
     {
         let words = taken.words && has_tags(&bytes);
         return Ok(New { bytes, stuck: taken.stuck, words });
     }
-    let bytes = made(lib, data, password, pages, sheets)?;
+    let bytes = made(lib, data, password, pages, sheets, &was)?;
     let words = (taken.words || changed) && has_tags(&bytes);
     Ok(New { bytes, stuck: taken.stuck || taken.went, words })
 }
@@ -163,7 +165,7 @@ fn mended(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>) -> Op
     if layers::last_trailer(data).is_some() {
         return None;
     }
-    let raw = Raw::open(lib, data, password).filter(|raw| raw.locked(0).is_none())?;
+    let raw = Raw::open(lib, data, password).filter(|raw| raw.locked(std::iter::empty()).is_none())?;
     raw.save(MAX_FILE).ok().map(Bytes::new)
 }
 
@@ -184,9 +186,8 @@ fn as_meant(new: Vec<u8>, password: Option<&Password>, fields: &[forms::Field]) 
 }
 
 /// `data`, a PDF of `pages` pages that `password` opens, with `sheets` alone; the bytes made are
-/// opened again, their pages counted, and an encrypted file must be so still and its first page
-/// have all that is drawn on it: what cannot be read is not given for a new file.
-fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)]) -> Result<Vec<u8>, Answer> {
+/// opened again (`checked`), with `was` what the original has on `sheets`.
+fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)], was: &Locked) -> Result<Vec<u8>, Answer> {
     let moved = !sheets.is_sorted_by_key(|s| s.0);
     let own = if moved { inherit::own(data, password).map_err(failed)? } else { None };
     let data = own.as_deref().unwrap_or(data);
@@ -198,22 +199,31 @@ fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: 
     for &(page, turn) in sheets.iter().filter(|(_, turn)| *turn != 0) {
         raw.turn(page, turn)?;
     }
-    let locked = raw.locked(sheets[0].0);
     raw.keep(pages, sheets)?;
     let bytes = raw.save(MAX_FILE)?;
     drop(raw);
-    let again = Raw::open(lib, &bytes, password).ok_or_else(|| failed("the new file does not open"))?;
-    let n = again.pages();
-    let as_before = again.locked(0) == locked;
-    drop(again);
-    if n as usize != sheets.len() {
-        return Err(failed(&format!("{n} pages in the new file, not {}", sheets.len())));
-    }
-    if !as_before {
-        return Err(failed("the new file cannot be read"));
-    }
+    checked(lib, &bytes, password, sheets.len(), was)?;
     Ok(bytes)
 }
+
+/// Whether `new` opens with `pages` pages and, for an encrypted file, is so still and has on each
+/// page all that is drawn on that page of the original (`was`): what cannot be read is not given for
+/// a new file.
+fn checked(lib: &'static Pdfium, new: &[u8], password: Option<&Password>, pages: usize, was: &Locked) -> Result<(), Answer> {
+    let again = Raw::open(lib, new, password).ok_or_else(|| failed("the new file does not open"))?;
+    let n = again.pages();
+    if n as usize != pages {
+        return Err(failed(&format!("{n} pages in the new file, not {pages}")));
+    }
+    if again.locked(0..n) != *was {
+        return Err(failed("the new file cannot be read"));
+    }
+    Ok(())
+}
+
+/// The revision of a file's encryption, and how many things are drawn on each of the pages asked
+/// (-1: not opened); `None` when it is not encrypted.
+type Locked = Option<(c_int, Vec<c_int>)>;
 
 /// A PDF opened by PDFium's own functions, closed at the end: pdfium-render keeps the handle of its
 /// documents to itself, and has nothing for signatures, moving pages or saving behind a limit.
@@ -273,23 +283,25 @@ impl<'a> Raw<'a> {
         unsafe { may_change(self.b.FPDF_GetSecurityHandlerRevision(self.handle.cast()), self.b.FPDF_GetDocUserPermissions(self.handle.cast())) }
     }
 
-    /// The revision of its encryption, and how many things are drawn on `page` (-1: not opened);
-    /// `None` when it is not encrypted.
-    fn locked(&self, page: u32) -> Option<(c_int, c_int)> {
+    /// `Locked` of `pages`, opened one at a time.
+    fn locked(&self, pages: impl Iterator<Item = u32>) -> Locked {
+        // SAFETY: the document is open.
+        let revision = unsafe { self.b.FPDF_GetSecurityHandlerRevision(self.handle.cast()) };
+        (revision >= 0).then(|| (revision, pages.map(|p| self.drawn(p)).collect()))
+    }
+
+    /// How many things are drawn on `page`; -1 when it does not open.
+    fn drawn(&self, page: u32) -> c_int {
         // SAFETY: the document is open; a page not opened (null) is not used, and the page is closed
         // before the document.
         unsafe {
-            let revision = self.b.FPDF_GetSecurityHandlerRevision(self.handle.cast());
-            if revision < 0 {
-                return None;
-            }
             let p = self.b.FPDF_LoadPage(self.handle.cast(), page as c_int);
             if p.is_null() {
-                return Some((revision, -1));
+                return -1;
             }
             let drawn = self.b.FPDFPage_CountObjects(p);
             self.b.FPDF_ClosePage(p);
-            Some((revision, drawn))
+            drawn
         }
     }
 
