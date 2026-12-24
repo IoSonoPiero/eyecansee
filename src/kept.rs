@@ -346,9 +346,11 @@ impl App {
             }
             Some(Some(Choice::Retry)) => {
                 self.kept.remove(0);
+                if self.loader.is_some() {
+                    self.save_begins(&k.base, k.path.clone());
+                }
                 if let Some(loader) = &self.loader {
                     log!("save {:?}: again from {:?}", k.path, k.file);
-                    self.saving.insert(k.path.clone());
                     // The editor's copy: shown once it is there, as after a Save that went well.
                     if matches!(k.send, Send::Create | Send::Again) {
                         self.select_after = Some(k.path.clone());

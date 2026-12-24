@@ -190,9 +190,9 @@ impl App {
         let rules = Rules { word, remote: self.settings.remote_delete };
         log!("kept copy {:?}: to {:?} {:?}, {way:?}", left.file, crate::address::without_password(&left.note.base), left.note.path);
         let (tx, come) = std::sync::mpsc::channel();
-        // The window is not closed under it (`window_close`), and the status bar says it.
-        self.saving.insert(left.note.path.clone());
         run.now = Some((left.clone(), come));
+        // The window is not closed under it (`window_close`), and the status bar says it.
+        self.save_begins(&left.note.base, left.note.path.clone());
         let ctx = ctx.clone();
         self.rt.spawn(async move {
             let _ = tx.send(start::go(root, left, way, rules).await);
