@@ -265,6 +265,9 @@ impl App {
                 rows.insert(at, (self.i18n.t(label), self.meta_value("meta-taken", taken)));
             }
         }
+        if crate::decode::is_encrypted(&f.path) {
+            ui.label(self.i18n.t("crypt-tip"));
+        }
         let font = egui::FontId::new(egui::TextStyle::Body.resolve(ui.style()).size, egui::FontFamily::Name(crate::fonts::BOLD.into()));
         let color = ui.visuals().text_color();
         // The labels' column as wide as the longest label, each one right-aligned in it.

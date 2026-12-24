@@ -314,7 +314,7 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                 }
                 Write::Erase { source, paths, done: d } => {
                     // What is deleted from here on is written over with zeros.
-                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| paths.iter().try_fold(0, |n, path| forget_row(&tx, &source, path).map(|m| n + m)));
+                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| forget_everywhere(&tx, &source, &paths));
                     erases.push((d, gone.is_ok()));
                     gone
                 }
@@ -383,6 +383,25 @@ fn forget_row(conn: &Connection, source: &str, path: &str) -> rusqlite::Result<u
     Ok(n + m + conn.execute("DELETE FROM info WHERE source = ?1 AND path = ?2", params![source, path])?)
 }
 
+/// `forget_row` of `paths`, files of this computer, under every source that has them: "/" and
+/// "/media/stick/" both can.
+fn forget_everywhere(conn: &Connection, source: &str, paths: &[String]) -> rusqlite::Result<usize> {
+    let mut all = conn.prepare("SELECT source FROM thumbs UNION SELECT source FROM meta UNION SELECT source FROM info")?;
+    let mut sources = all.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    sources.retain(|s| s != source && !s.is_empty() && !s.contains("://"));
+    let mut n = 0;
+    for path in paths {
+        n += forget_row(conn, source, path)?;
+        let whole = format!("{source}{path}");
+        for other in &sources {
+            if let Some(rest) = whole.strip_prefix(other.as_str()) {
+                n += forget_row(conn, other, rest)?;
+            }
+        }
+    }
+    Ok(n)
+}
+
 fn send(w: Write) {
     if let Some(tx) = writer() {
         let _ = tx.send(w);
@@ -426,11 +445,17 @@ pub fn forget(source: &str, paths: Vec<String>, done: impl FnOnce() + Send + 'st
 /// taken) and details leave no bytes in the cache file either. `done`: whether it went so; a busy
 /// or missing cache says no. Once for a job, with all its files: it writes the whole cache file
 /// again. What the disk keeps of the old pages is as for the files themselves.
-#[cfg_attr(not(test), expect(dead_code, reason = "#19: its windows come later"))]
+/// Under every place of this computer the files were seen through: a stick from its own entry and
+/// from the root of the disk are two sources.
 pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 'static) {
     {
         let mut pending = PENDING.lock().unwrap();
         paths.iter().for_each(|path| drop(pending.remove(path)));
+    }
+    {
+        let mut late = ERASED.lock().unwrap();
+        late.retain(|_, at| at.elapsed() < LATE);
+        late.extend(paths.iter().map(|path| (format!("{source}{path}"), Instant::now())));
     }
     match writer() {
         Some(tx) => {
@@ -441,6 +466,21 @@ pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 
             }
         }
         None => done(false),
+    }
+}
+
+/// The files erased a moment ago, by their whole path, and when: a thumbnail begun before (a slow
+/// video) would be saved after the erase.
+static ERASED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+// ponytail: a minute, longer than a thumbnail takes; a file decrypted back sooner is kept in the
+// cache only when its folder is opened again later.
+const LATE: Duration = Duration::from_secs(60);
+
+/// `w`, saved for `path` of `source`: sent, unless that file was just erased.
+fn send_of(source: &str, path: &str, w: Write) {
+    let late = ERASED.lock().unwrap();
+    if !late.get(&format!("{source}{path}")).is_some_and(|at| at.elapsed() < LATE) {
+        send(w);
     }
 }
 
@@ -576,11 +616,11 @@ fn load_info_exact(source: &str, file: &File) -> Option<crate::thumb_details::In
 }
 
 pub fn save_info(source: &str, file: &File, info: &crate::thumb_details::Info) {
-    send(Write::SaveInfo { source: source.to_string(), file: file.clone(), json: info.to_json() });
+    send_of(source, &file.path, Write::SaveInfo { source: source.to_string(), file: file.clone(), json: info.to_json() });
 }
 
 pub fn save_meta(source: &str, file: &File, json: String) {
-    send(Write::SaveMeta { source: source.to_string(), file: file.clone(), json });
+    send_of(source, &file.path, Write::SaveMeta { source: source.to_string(), file: file.clone(), json });
 }
 
 /// Thumbnails waiting for the listing of a file just written (a converted video, a copied or
@@ -644,7 +684,7 @@ pub fn save(source: &str, file: &File, img: &DynamicImage) {
 
 /// A thumbnail as the cache stores it (`encode`, `stored`, `take`).
 pub fn save_data(source: &str, file: &File, data: Vec<u8>) {
-    send(Write::Save { source: source.to_string(), file: file.clone(), data });
+    send_of(source, &file.path, Write::Save { source: source.to_string(), file: file.clone(), data });
 }
 
 pub fn encode(img: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
@@ -1141,6 +1181,27 @@ mod tests {
         // Whether no other test was reading at that moment is not looked at.
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("erase", &file.path).is_none() && take(&file.path, 7).is_none());
+    }
+
+    /// #19: a file seen from the root of the disk and from its stick's own entry leaves nothing
+    /// under either; a thumbnail begun before the erase and saved after it is dropped.
+    #[test]
+    fn erase_every_place_and_what_comes_late() {
+        let file = |path: &str| File { path: path.into(), size: 7, modified: "m".into() };
+        let (whole, own, beside) = (file("made-up/stick/a.jpg"), file("a.jpg"), file("b.jpg"));
+        save_data("/", &whole, vec![1]);
+        save_data("/made-up/stick/", &own, vec![2]);
+        save_data("/made-up/stick/", &beside, vec![3]);
+        let (tx, rx) = channel();
+        erase("/", vec![whole.path.clone()], move |ok| tx.send(ok).unwrap());
+        rx.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(stored("/", &whole.path).is_none(), "left under the disk");
+        assert!(stored("/made-up/stick/", &own.path).is_none(), "left under the stick");
+        assert!(stored("/made-up/stick/", &beside.path).is_some(), "another file's gone");
+        save_data("/made-up/stick/", &own, vec![4]);
+        save_meta("/", &whole, "{}".into());
+        assert!(written(Duration::from_secs(60)));
+        assert!(stored("/made-up/stick/", &own.path).is_none() && load_meta("/", &whole).is_none(), "saved after the erase");
     }
 
     /// WL: the app keeps the cache in WAL (`open`), where a VACUUM writes the new file into

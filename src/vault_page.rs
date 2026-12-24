@@ -52,14 +52,14 @@ pub(crate) enum Change {
 }
 
 /// The strength a new master password needs ("strong" for zxcvbn).
-const STRONG: u8 = 3;
+pub(crate) const STRONG: u8 = 3;
 
 /// Is it an address of a server (the master password may hold its password and key)?
 pub(crate) fn remote(address: &str) -> bool {
     ["ftp://", "ftps://", "sftp://"].iter().any(|s| address.trim().to_ascii_lowercase().starts_with(s))
 }
 
-fn strength_color(score: u8) -> Color32 {
+pub(crate) fn strength_color(score: u8) -> Color32 {
     match score {
         0 | 1 => Color32::from_rgb(0xd3, 0x2f, 0x2f),
         2 => Color32::from_rgb(0xf5, 0x7c, 0x00),
@@ -188,10 +188,10 @@ impl App {
         let Change::New { mut first, mut again } = f.master.clone() else { return };
         egui::Grid::new("vault-new").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label(t("vault-new"));
-            ui.add(egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0));
+            crate::password_form::secret_field(ui, true, egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0));
             ui.end_row();
             ui.label(t("vault-again"));
-            ui.add(egui::TextEdit::singleline(&mut again).password(true).desired_width(260.0));
+            crate::password_form::secret_field(ui, true, egui::TextEdit::singleline(&mut again).password(true).desired_width(260.0));
             ui.end_row();
         });
         let score = if first.is_empty() { 0 } else { servers::vault::strength(&first) };

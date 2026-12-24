@@ -53,6 +53,7 @@
 - [Deleting and the trash](delete.md)
 - [New image](new-image.md)
 - [Finding duplicates](duplicates.md)
+- [Encrypting files and folders](encrypt.md)
 
 ## Devices and servers
 

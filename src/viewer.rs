@@ -323,8 +323,16 @@ impl App {
     }
 
     fn viewer_first_marked(&self) -> Option<usize> {
-        let marked: Vec<usize> = self.files().iter().enumerate().filter(|(_, f)| self.marked.contains(&f.path)).map(|(i, _)| i).collect();
-        (marked.len() > 1).then(|| marked[0])
+        let marked: Vec<(usize, bool)> = self.files().iter().enumerate().filter(|(_, f)| self.marked.contains(&f.path)).map(|(i, f)| (i, crate::decode::is_encrypted(&f.path))).collect();
+        marked.iter().find(|(_, sealed)| marked.len() > 1 && !sealed).map(|(i, _)| *i)
+    }
+
+    /// The viewer never shows an encrypted file (#19): one that took the place of the file shown
+    /// (deleted, a page left) gives it to the next file that can be seen, or the one before.
+    pub(crate) fn leave_encrypted(&mut self) {
+        let Some(at) = self.viewing.filter(|i| self.files().get(*i).is_some_and(|f| crate::decode::is_encrypted(&f.path))) else { return };
+        let seen = |i: &usize| !crate::decode::is_encrypted(&self.files()[*i].path);
+        self.viewing = (at..self.files().len()).find(seen).or_else(|| (0..at).rev().find(seen));
     }
 
     /// The images the viewer moves among, as positions in `files()`: the marked ones when it
@@ -337,11 +345,22 @@ impl App {
             && self.viewing.and_then(|v| files.get(v)).is_some_and(|f| self.marked.contains(&f.path))
         {
             let marked = self.marked.positions(files, self.generation);
+            let marked = self.without_encrypted(marked);
             if marked.len() > 1 {
                 return Among::Marked(marked);
             }
         }
-        Among::Folder(files.len())
+        // Only in a folder that has some: the positions of the others are gathered at each call.
+        match self.listings.get(&self.dir) {
+            Some(Ok(l)) if l.kinds().encrypted > 0 => Among::Marked(self.without_encrypted((0..files.len()).collect())),
+            _ => Among::Folder(files.len()),
+        }
+    }
+
+    /// The positions `of` files but those of the encrypted ones (#19), which the viewer goes past.
+    fn without_encrypted(&self, of: Arc<[usize]>) -> Arc<[usize]> {
+        let sealed = |i: &usize| crate::decode::is_encrypted(&self.files()[*i].path);
+        if of.iter().any(sealed) { of.iter().copied().filter(|i| !sealed(i)).collect() } else { of }
     }
 
     /// Requests the open image and its neighbours (among those it moves through), frees the

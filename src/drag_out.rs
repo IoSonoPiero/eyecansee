@@ -306,11 +306,12 @@ impl App {
         if d.out_failed || !self.out_ready() {
             return Out::Inside;
         }
-        let Some(files) = self.loader.as_ref().and_then(|l| local_files(&l.store(), &d.paths)) else {
+        let Some(files) = self.loader.as_ref().and_then(|l| local_files(&l.store(), &d.paths)).filter(|_| !self.originals_in_use()) else {
             if !d.told {
                 d.told = true;
-                log!("drag out: not on this computer, nothing handed over");
-                self.status.status_note = Some(crate::save_dialogs::plain(&self.i18n.t("drag-out-local")));
+                let id = self.out_refused_id();
+                log!("drag out: {id}, nothing handed over");
+                self.status.status_note = Some(crate::save_dialogs::plain(&self.i18n.t(id)));
                 self.status.note_until = Some(now + NOTE_SECS);
             }
             return Out::Refused;
@@ -331,6 +332,12 @@ impl App {
                 Out::Inside
             }
         }
+    }
+
+    /// Why nothing goes out of the window (`Out::Refused`): the originals being destroyed, which the
+    /// other program would read, or items not on this computer.
+    pub(crate) fn out_refused_id(&self) -> &'static str {
+        if self.originals_in_use() { "tb-off-busy" } else { "drag-out-local" }
     }
 
     fn out_ready(&self) -> bool {

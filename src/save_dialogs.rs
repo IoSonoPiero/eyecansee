@@ -193,6 +193,11 @@ impl App {
     /// Once saved, their thumbnails are made again.
     pub(crate) fn batch_turn_window(&mut self, ctx: &egui::Context) {
         let Some((paths, op)) = self.batch_turn.clone() else { return };
+        // Asked before an encryption that destroys the originals started (FFmpeg, or the files, looked at).
+        if self.told_waits(ctx, &Act::Transform(op, None)) {
+            self.batch_turn = None;
+            return;
+        }
         let Some(loader) = &self.loader else { return };
         // Images still being saved stay out: they would be turned twice.
         let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.contains(p));
@@ -337,6 +342,11 @@ impl App {
 
     /// `ask_save`, also for the Save chosen on leaving the image (`after_save`).
     pub(crate) fn prepare_save(&mut self) {
+        if let Some(why) = self.waits(&Act::Save) {
+            self.forget_leaving();
+            self.tell_notice(Notice { warning: true, ..Notice::new(self.i18n.t("save-not-possible"), why) });
+            return;
+        }
         if !self.can_save() {
             self.forget_leaving();
             // Changed but not saveable over itself: say why and offer "Save as…".

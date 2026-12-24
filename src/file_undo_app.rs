@@ -109,7 +109,7 @@ impl App {
         if elsewhere || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             return;
         }
-        match self.undo_files_off() {
+        match self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles)) {
             Some(why) => {
                 // One line: the status bar keeps its height.
                 self.status.status_note = Some(crate::save_dialogs::plain(&why).replace('\n', " "));
@@ -389,7 +389,7 @@ fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &[String; 2], repor
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::i18n::I18n;
     use crate::save_dialogs::plain;
@@ -406,7 +406,7 @@ mod tests {
         held && !h.commands.contains(&egui::ViewportCommand::Close)
     }
 
-    fn record(cut: bool) -> Last {
+    pub(crate) fn record(cut: bool) -> Last {
         let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
         Last::Local(Record { cut, saved: false, to: op, to_base: "/".into(), from_base: "/".into(), entries: Vec::new() })
     }
