@@ -11,7 +11,7 @@ use std::path::Path;
 
 use pdfium_render::prelude::*;
 
-use crate::{forms, inherit};
+use crate::{forms, inherit, layers};
 use crate::pages::{Bytes, MAX_FILE, Pages, Password};
 use crate::protocol::{Answer, Code};
 
@@ -149,26 +149,34 @@ fn as_meant(new: Vec<u8>, fields: &[forms::Field]) -> Option<Vec<u8>> {
     Bytes::into_inner(new)
 }
 
-/// `data`, a PDF of `pages` pages that `password` opens, with `sheets` alone; its pages counted
-/// again in the bytes made.
+/// `data`, a PDF of `pages` pages that `password` opens, with `sheets` alone; the bytes made are
+/// opened again, their pages counted, and an encrypted file must be so still and its first page
+/// have all that is drawn on it: what cannot be read is not given for a new file.
 fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)]) -> Result<Vec<u8>, Answer> {
     let moved = !sheets.is_sorted_by_key(|s| s.0);
     let own = if moved { inherit::own(data, password).map_err(failed)? } else { None };
-    let raw = Raw::open(lib, own.as_deref().unwrap_or(data), password).ok_or_else(|| failed("not opened again"))?;
+    let data = own.as_deref().unwrap_or(data);
+    let apart = layers::encrypt_apart(data);
+    let raw = Raw::open(lib, apart.as_deref().unwrap_or(data), password).ok_or_else(|| failed("not opened again"))?;
     if raw.pages() != pages {
         return Err(failed("other pages when opened again"));
     }
     for &(page, turn) in sheets.iter().filter(|(_, turn)| *turn != 0) {
         raw.turn(page, turn)?;
     }
+    let locked = raw.locked(sheets[0].0);
     raw.keep(pages, sheets)?;
     let bytes = raw.save(MAX_FILE)?;
     drop(raw);
     let again = Raw::open(lib, &bytes, password).ok_or_else(|| failed("the new file does not open"))?;
     let n = again.pages();
+    let as_before = again.locked(0) == locked;
     drop(again);
     if n as usize != sheets.len() {
         return Err(failed(&format!("{n} pages in the new file, not {}", sheets.len())));
+    }
+    if !as_before {
+        return Err(failed("the new file cannot be read"));
     }
     Ok(bytes)
 }
@@ -229,6 +237,26 @@ impl<'a> Raw<'a> {
     fn change_allowed(&self) -> bool {
         // SAFETY: the document is open.
         unsafe { may_change(self.b.FPDF_GetSecurityHandlerRevision(self.handle.cast()), self.b.FPDF_GetDocUserPermissions(self.handle.cast())) }
+    }
+
+    /// The revision of its encryption, and how many things are drawn on `page` (-1: not opened);
+    /// `None` when it is not encrypted.
+    fn locked(&self, page: u32) -> Option<(c_int, c_int)> {
+        // SAFETY: the document is open; a page not opened (null) is not used, and the page is closed
+        // before the document.
+        unsafe {
+            let revision = self.b.FPDF_GetSecurityHandlerRevision(self.handle.cast());
+            if revision < 0 {
+                return None;
+            }
+            let p = self.b.FPDF_LoadPage(self.handle.cast(), page as c_int);
+            if p.is_null() {
+                return Some((revision, -1));
+            }
+            let drawn = self.b.FPDFPage_CountObjects(p);
+            self.b.FPDF_ClosePage(p);
+            Some((revision, drawn))
+        }
     }
 
     /// Page `page` turned `turn` quarters clockwise more than it is.

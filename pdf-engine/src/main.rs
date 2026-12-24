@@ -187,3 +187,6 @@ mod fence_tests;
 
 #[cfg(all(test, windows))]
 mod fence_windows_tests;
+
+#[cfg(test)]
+mod locked_tests;
