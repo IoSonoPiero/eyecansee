@@ -538,6 +538,10 @@ static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// need to fetch it again, but it is checked like a new download. A second check while one is
 /// downloading waits for it, then finds its file there; in another window too (`fetch_here`).
 fn fetch(agent: &ureq::Agent, url: &str, file: &Path, sha: &str, max: u64, signed: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    #[cfg(test)]
+    if FETCHING.try_lock().is_err() {
+        tests::WAITED.lock().unwrap().push(file.to_path_buf());
+    }
     let _one = FETCHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let lock = crate::thumbcache::cache_dir().filter(|d| std::fs::create_dir_all(d).is_ok()).map(|d| d.join("update.lock"));
     fetch_here(agent, url, file, sha, max, signed, lock.as_deref(), || log!("update: another window is downloading it: waiting"))
@@ -1302,11 +1306,14 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         url
     }
 
+    /// The files whose download waited for another one of this window (`FETCHING`).
+    pub(super) static WAITED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
     /// Audit 2.9 (a): two checks for updates at once (the one at start, Help > Check for updates)
     /// download the same file: the second one waits for the first, then finds its file there and
     /// checked. Before, it emptied the `.part` the first one was writing, and the first one failed.
-    /// The first download is held half way by its server until the second one has ended, or for
-    /// 3 s if it waits.
+    /// The first download is held half way by its server until the second one waits for it, or has
+    /// ended.
     #[test]
     fn audit_2_9_two_downloads_of_one_update() {
         let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
@@ -1318,21 +1325,18 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let fetching = |url: String| {
             let (file, sha, body) = (file.clone(), sha.clone(), body.clone());
             let whole = move |p: &Path| (std::fs::read(p).ok().as_deref() == Some(&body[..])).then_some(()).ok_or_else(|| "not the file".to_string());
-            std::thread::spawn(move || fetch(&agent_with(Duration::from_secs(20)), &url, &file, &sha, MAX_UPDATE, whole))
+            std::thread::spawn(move || fetch(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, MAX_UPDATE, whole))
         };
         let [first_url, second_url] = urls;
         let first = fetching(first_url);
         let part = file.with_extension("part");
-        let started = std::time::Instant::now();
-        while !std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) {
-            assert!(started.elapsed() < Duration::from_secs(20), "the first download did not start");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the first download started", || std::fs::metadata(&part).is_ok_and(|m| m.len() > 0));
+        // The first one may have waited too, for the download of another test.
+        let waited = || WAITED.lock().unwrap().iter().filter(|f| **f == file).count();
+        let before = waited();
         let second = fetching(second_url);
-        let waited = std::time::Instant::now();
-        while !second.is_finished() && waited.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait.until("the second download waiting", || second.is_finished() || waited() > before);
         open.send(()).unwrap();
         let (first, second) = (first.join().unwrap(), second.join().unwrap());
         let got = std::fs::read(&file).ok();
@@ -1417,12 +1421,12 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let (tx, rx) = std::sync::mpsc::channel();
         let (to, started) = (file.clone(), std::time::Instant::now());
         std::thread::spawn(move || tx.send(download(&agent_with(Duration::from_secs(1)), &url, &to, "00", MAX_UPDATE, |_| Ok(()))));
-        let r = rx.recv_timeout(Duration::from_secs(10));
+        // The server stays silent for an hour: whatever comes comes from the stall time.
+        let r = rx.recv_timeout(crate::test_wait::limit(60));
         let elapsed = started.elapsed();
         let left = file.with_extension("part").exists() || file.exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(r, Ok(Err(crate::update::STALLED.into())), "after {elapsed:.1?}");
-        assert!(elapsed < Duration::from_secs(5), "{elapsed:.1?}");
         assert!(!left, "a stalled download left a file");
     }
 

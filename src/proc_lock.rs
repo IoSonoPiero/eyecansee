@@ -28,9 +28,28 @@ impl Drop for Held {
 /// waits while another window holds it. `None` when it cannot be made: the caller goes on without
 /// it, as before #130.
 pub(crate) fn hold(path: &Path) -> Option<Held> {
-    let file = open(path)?;
-    file.lock().ok()?;
-    Some(Held(file))
+    #[cfg(test)]
+    return hold_noting(path, || WAITED.lock().unwrap().push(path.to_path_buf()));
+    #[cfg(not(test))]
+    {
+        let file = open(path)?;
+        file.lock().ok()?;
+        Some(Held(file))
+    }
+}
+
+/// Tests: the locks `hold` found held, and waited for.
+#[cfg(test)]
+static WAITED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests: whether `hold` waited, or is waiting, for `path` (its last names are enough) since last
+/// asked.
+#[cfg(test)]
+pub(crate) fn waited_for(path: &Path) -> bool {
+    let mut waited = WAITED.lock().unwrap();
+    let before = waited.len();
+    waited.retain(|p| !p.ends_with(path));
+    waited.len() < before
 }
 
 /// As `hold`, calling `waiting` first when another window holds it.

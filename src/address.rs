@@ -563,7 +563,8 @@ mod tests {
             f.store();
             f.error
         });
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the save at the lock of the servers", || save.is_finished() || crate::proc_lock::waited_for("servers.lock".as_ref()));
         let early = save.is_finished();
         // What the other window writes before it lets go.
         crate::servers::save(std::slice::from_ref(&other)).unwrap();
