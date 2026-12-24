@@ -505,6 +505,21 @@ pub(crate) fn choice<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V,
     r
 }
 
+/// A drop-down list in place of a row of round buttons for each of many choices: every entry in
+/// view, `current` with the keyboard on it (`choice`). Each of `entries` is its value, its text and,
+/// when it cannot be chosen, why (under the pointer).
+pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &mut V, entries: Vec<(V, String, Option<String>)>) {
+    let shown = entries.iter().find(|(v, ..)| v == current).map(|(_, text, _)| text.clone()).unwrap_or_default();
+    egui::ComboBox::from_id_salt(id).width(150.0).height(300.0).selected_text(shown).show_list(ui, |ui| {
+        for (value, text, off) in entries {
+            let r = ui.add_enabled_ui(off.is_none(), |ui| choice(ui, current, value, text)).inner;
+            if let Some(why) = off {
+                r.on_disabled_hover_text(why);
+            }
+        }
+    });
+}
+
 /// What `choice` does for an entry drawn otherwise (`selectable_label` with its own logic).
 pub(crate) fn list_entry(ui: &egui::Ui, r: &egui::Response, selected: bool) {
     let Some((layer, fresh)) = ui.data(|d| d.get_temp::<(egui::LayerId, bool)>(egui::Id::unique(LIST_ID))) else { return };

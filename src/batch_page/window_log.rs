@@ -61,10 +61,11 @@ fn rect(r: egui::Rect) -> String {
 
 impl Drawn {
     /// What is compared from one pass to the next, and what is only told with it: where things are,
-    /// which changes at every step of a scroll and in the frames in which the bar comes in.
+    /// which changes at every step of a scroll, and how wide the choices are, whose cards narrow in the
+    /// frames in which the bar comes in.
     fn say(&self) -> (String, String) {
         let Some((inner, content)) = self.area else { return ("no choices".to_string(), String::new()) };
-        let (area, at) = (format!("choices {:.0} high of {:.0}×{:.0}", inner.height(), content.x, content.y), format!("; choices at {}", rect(inner)));
+        let (area, at) = (format!("choices {:.0} high of {:.0}", inner.height(), content.y), format!("; choices {:.0} wide at {}", content.x, rect(inner)));
         let Some((text, rows, clip)) = self.encoder else { return (format!("{area}, no encoder line"), at) };
         let line = format!("encoder line {:.0}×{:.0}, rows {rows}, {}", text.width(), text.height(), seen(text, clip.intersect(inner)));
         (format!("{area}, {line}"), format!("{at}, encoder line at {}, clipped to {}", rect(text), rect(clip)))
@@ -144,7 +145,7 @@ mod tests {
         let at = |y: f32| Drawn { area: Some((clip, egui::vec2(600.0, 900.0))), encoder: Some((r(120.0, y, 600.0, y + 30.0), 2, clip)) }.say();
         assert_eq!(at(200.0).0, at(210.0).0);
         assert_ne!(at(200.0).1, at(210.0).1);
-        assert!(at(200.0).0.contains("rows 2") && at(200.0).0.contains("of 600×900"), "{:?}", at(200.0));
+        assert!(at(200.0).0.contains("rows 2") && at(200.0).0.contains("of 900") && at(200.0).1.contains("choices 600 wide"), "{:?}", at(200.0));
     }
 
     /// The same line once; of a burst, ten in a second and the last one after it.
