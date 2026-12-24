@@ -3,12 +3,12 @@
 //! up. Not run by `cargo test` (`#[ignore]`), each by its name, the phone not mounted by the
 //! desktop:
 //!
-//! `EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>] cargo test mt62_part_left_live -- --ignored --nocapture`
+//! `EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>] cargo test mt62_part_left_live -- --ignored --nocapture`
 //!
 //! Each works in a new folder of its own, `EyeCanSee-<test>-test/`, in `EYECANSEE_MTP_DIR` (a
-//! folder of the first storage that is there, with the final "/"; default `DCIM/`), and deletes
-//! only that at the end. `mt62_live_checks_on_the_virtual_phone` runs the same checks on mtp-rs's
-//! virtual phone.
+//! folder that is there, with the final "/"; default `DCIM/`) of the storage
+//! `EYECANSEE_MTP_STORAGE` (0, the first, or 1, the memory card), and deletes only that at the
+//! end. `mt62_live_checks_on_the_virtual_phone` runs the same checks on mtp-rs's virtual phone.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,7 @@ use ring::digest::{Context, SHA256};
 
 use super::paced_tests::{Virtual, redmi, then};
 use super::sd_live::{hex, made, read_back};
-use super::{Error, Phone};
+use super::{Error, NAME_REFUSED, Phone};
 use crate::source::{Deletion, Listing, Store, TRASH_DIR};
 
 const MIB: u64 = 1 << 20;
@@ -31,11 +31,30 @@ fn session<R>(serial: &str, check: impl AsyncFnOnce(&Phone) -> R) -> R {
     tokio::runtime::Runtime::new().unwrap().block_on(async { check(&Phone::new(serial)).await })
 }
 
+/// Where a check works: a phone, one of its storages and a folder of it that is there, with the
+/// final "/"; `real`: not mtp-rs's virtual phone.
+struct At {
+    serial: String,
+    storage: usize,
+    under: String,
+    real: bool,
+}
+
+impl At {
+    /// The real phone `EYECANSEE_MTP`, in `EYECANSEE_MTP_DIR` of its storage `EYECANSEE_MTP_STORAGE`.
+    /// Only the checks on a real phone read them: set for those, they are not for `cargo test`.
+    fn real() -> Self {
+        let storage = std::env::var("EYECANSEE_MTP_STORAGE").map_or(0, |n| n.parse().expect("EYECANSEE_MTP_STORAGE: a number"));
+        let under = std::env::var("EYECANSEE_MTP_DIR").unwrap_or_else(|_| "DCIM/".to_string());
+        At { serial: std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set"), storage, under, real: true }
+    }
+}
+
 /// `check` on a new folder of the phone, deleted at the end, passed or not.
-fn in_a_folder(serial: &str, test: &str, check: impl FnOnce(&str)) {
-    let under = std::env::var("EYECANSEE_MTP_DIR").unwrap_or_else(|_| "DCIM/".to_string());
+fn in_a_folder(at: &At, test: &str, check: impl FnOnce(&str)) {
+    let serial = at.serial.as_str();
     let dir = session(serial, async |phone| {
-        let dir = format!("{}{under}EyeCanSee-{test}-test/", phone.list("").await.unwrap().dirs[0]);
+        let dir = format!("{}{}EyeCanSee-{test}-test/", phone.list("").await.unwrap().dirs[at.storage], at.under);
         assert!(!phone.taken(&dir).await.unwrap(), "{dir} already exists");
         phone.create_dir(&dir).await.unwrap();
         dir
@@ -86,8 +105,9 @@ async fn while_listed<R>(phone: &Phone, dir: &str, work: impl Future<Output = R>
 /// A file copied, without a date (always in windows) and with one (in windows if the phone keeps
 /// it so), its folder listed meanwhile: seen under its name only once whole, then read back the
 /// same, nothing hidden left.
-fn copied(serial: &str) {
-    in_a_folder(serial, "copied", |dir| {
+fn copied(at: &At) {
+    let serial = at.serial.as_str();
+    in_a_folder(at, "copied", |dir| {
         session(serial, async |phone| {
             for (name, date) in [("undated.mp4", None), ("dated.mp4", Some(then()))] {
                 let path = format!("{dir}{name}");
@@ -105,16 +125,21 @@ fn copied(serial: &str) {
     });
 }
 
-/// Names the phone may refuse: one of more bytes than its disk takes (256, in 130 characters),
-/// refused for sure, and one with a character only a memory card refuses. Refused, it is before
-/// the file is sent, and nothing is left; taken, the file is there whole. A file with an ordinary
-/// name goes right after them.
-fn refused(serial: &str) {
-    in_a_folder(serial, "refused", |dir| {
+/// Names the phone may refuse, each for a file of several windows: one of more bytes than a disk
+/// of Android takes (256, in 130 characters), and one with a character Android writes in no
+/// file's name. Refused, it is by its name (`NAME_REFUSED`) before any byte of the file is asked
+/// for, and nothing is left; taken (the virtual phone, a folder of Linux, takes the "?"), the file
+/// is there whole. After each a file with an ordinary name goes: refused with the bytes of the
+/// file on their way, a Redmi Note 9 Pro answered nothing more (24/12). Then a name with a dot at
+/// its end, which a memory card writes over the file named without it: "already exists", and
+/// the file there stays as it was.
+fn refused(at: &At) {
+    let serial = at.serial.as_str();
+    in_a_folder(at, "refused", |dir| {
         session(serial, async |phone| {
             let long = format!("{}.mp4", "\u{e8}".repeat(126));
             let mut there = Vec::new();
-            for name in [&long, "what?.mp4", "ordinary.mp4"] {
+            for name in [&long, "ordinary.mp4", "what?.mp4", "ordinary 2.mp4"] {
                 let t = std::time::Instant::now();
                 let (sent, asked, hash) = send(phone, &format!("{dir}{name}"), None).await;
                 println!("{name}: {sent:?}, {asked} MiB of {} asked for, {:.2} s", BIG / MIB, t.elapsed().as_secs_f32());
@@ -123,22 +148,28 @@ fn refused(serial: &str) {
                         assert_eq!(read_back(phone, &format!("{dir}{name}")).await, (BIG, hash), "{name}: read back");
                         there.push(name.to_string());
                     }
-                    Err(_) => assert!(asked <= 4, "{name}: refused only after {asked} MiB"),
+                    Err(e) => assert_eq!((e, asked), ((NAME_REFUSED, name.to_string()), 0), "{name}: not refused by its name before any byte"),
                 }
                 there.sort();
                 assert_eq!(names(phone, dir).await, there, "after {name}");
             }
-            // The virtual phone on Windows writes to NTFS, which counts characters, not bytes.
-            assert!(cfg!(windows) || !there.contains(&long), "a name of 256 bytes taken");
-            assert!(there.iter().any(|n| n == "ordinary.mp4"), "an ordinary name after them refused");
+            // The virtual phone of Windows is a folder of NTFS, which takes it.
+            assert!(!there.contains(&long) || !(at.real || cfg!(unix)), "a name of 256 bytes taken");
+            assert_eq!(there.iter().filter(|n| n.starts_with("ordinary")).count(), 2, "an ordinary name after them refused");
+            let dotted = phone.upload(&format!("{dir}ordinary.mp4."), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
+            println!("ordinary.mp4.: {dotted:?}");
+            assert_eq!(dotted, Err(("error-exists", "ordinary.mp4".to_string())), "a dot at the end, next to the name without it");
+            assert_eq!(phone.size(&format!("{dir}ordinary.mp4")).await, Ok(BIG), "written over by the name with a dot");
+            assert_eq!(names(phone, dir).await, there, "after the name with a dot");
         });
     });
 }
 
 /// Two saves of one image, the second right after the first, its folder listed meanwhile: the
 /// second version is there, in the listing after it too, and with the trash the first is in it.
-fn saved_twice(serial: &str) {
-    in_a_folder(serial, "saved", |dir| {
+fn saved_twice(at: &At) {
+    let serial = at.serial.as_str();
+    in_a_folder(at, "saved", |dir| {
         let op = Store::Mtp(Arc::new(Phone::new(serial)));
         let Store::Mtp(phone) = &op else { unreachable!() };
         let version = |n: u8| vec![n; (4 - usize::from(n)) << 20];
@@ -167,8 +198,9 @@ fn saved_twice(serial: &str) {
 /// What an EyeCanSee closed by force leaves, put there by the test under names such as it gives
 /// (of a process no Linux has): at the first listing of the next session the one cut short goes
 /// (on Linux), the one as big as its name tells stays, whole maybe (D312).
-fn left(serial: &str) {
-    in_a_folder(serial, "left", |dir| {
+fn left(at: &At) {
+    let serial = at.serial.as_str();
+    in_a_folder(at, "left", |dir| {
         let data: &[u8] = b"made up";
         let [cut, whole] = [(0, 99), (1, data.len())].map(|(n, size)| format!(".EyeCanSee-part-1-{}-{n}-{size}", u32::MAX));
         session(serial, async |phone| {
@@ -187,32 +219,28 @@ fn left(serial: &str) {
     });
 }
 
-fn serial() -> String {
-    std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set")
-}
-
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
 fn mt62_part_left_live() {
-    left(&serial());
+    left(&At::real());
 }
 
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
 fn mt62_saved_twice_live() {
-    saved_twice(&serial());
+    saved_twice(&At::real());
 }
 
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
 fn mt62_name_refused_live() {
-    refused(&serial());
+    refused(&At::real());
 }
 
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
 fn mt62_copied_live() {
-    copied(&serial());
+    copied(&At::real());
 }
 
 /// The checks above hold on mtp-rs's virtual phone, so what fails on a real one is the phone's.
@@ -220,7 +248,7 @@ fn mt62_copied_live() {
 fn mt62_live_checks_on_the_virtual_phone() {
     let v = Virtual::new("live", redmi());
     for check in [left, saved_twice, refused, copied] {
-        check(&v.serial);
+        check(&At { serial: v.serial.clone(), storage: 0, under: "DCIM/".into(), real: false });
     }
     assert!(v.names().is_empty(), "left on the phone: {:?}", v.names());
 }

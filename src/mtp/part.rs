@@ -102,9 +102,11 @@ pub(super) fn keeps_name(name: &str, size: u64) -> bool {
 }
 
 /// Whether a phone may refuse `name`, or write it as another: a character its memory card does
-/// not take, a dot or a blank at its end, more bytes than its own disks take. Such a file goes
-/// in one piece under its own name, as before the hidden names: refused, it is before its first
-/// byte, not once all of it was sent under a hidden name it then could not leave.
+/// not take, a dot or a blank at its end, more bytes than its own disks take. The phone is asked
+/// first, with an empty file of that name (`Phone::takes_name`): refused, it is before the first
+/// byte of the file, not once all of it was sent under a hidden name it then could not leave, nor
+/// with its bytes on their way, which leaves Android answering nothing. Taken, the file goes in
+/// one piece under its own name, as before the hidden names.
 pub(super) fn may_be_refused(name: &str) -> bool {
     name.len() > NAME_BYTES || name.ends_with(['.', ' ']) || name.chars().any(|c| c.is_control() || NOT_ON_CARDS.contains(c))
 }

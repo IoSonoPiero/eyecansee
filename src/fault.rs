@@ -1179,6 +1179,7 @@ mod tests {
                 bold(id, "v*d_1.mp4", "v*d_1.mp4");
             }
             quoted(source::BAD_NAME, "x_y*.jpg", "x_y*.jpg");
+            quoted(crate::mtp::NAME_REFUSED, "x_y*.jpg", "x_y*.jpg");
             quoted(SERVER_CUT, "c*d.jpg\u{1}550 read error", "c*d.jpg");
             // What the system said, with the file's name: inside another error's sentence too.
             quoted("error-detail", denied, "b_c*.jpg");

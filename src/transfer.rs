@@ -290,6 +290,13 @@ fn to_windows(to: &Store) -> bool {
     crate::source::windows_folder(cfg!(windows), to)
 }
 
+/// Whether `e` is a phone refusing the name of a file, before any of it is sent (asked first,
+/// `mtp::NAME_REFUSED`, or longer than MTP holds): the file is left out as the names of `allowed`
+/// are, in `Progress::refused`, its original stays, and the paste goes on with the others.
+fn name_refused(e: &Error) -> bool {
+    matches!(e.0, crate::mtp::NAME_REFUSED | "error-name-too-long")
+}
+
 /// Whether something below the folder `src` was left out (`allowed`): its original stays.
 fn left_below(src: &str, p: &Progress) -> bool {
     src.ends_with('/') && p.refused.lock().unwrap().iter().any(|r| r.starts_with(src))
@@ -480,6 +487,15 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 // The trash refused the file it would replace (#377): left out, said at the end.
                 Err(Fail::Stop(e)) if e.0 == crate::fault::REPLACED_TRASH => {
                     p.not_replaced.lock().unwrap().push((from.clone(), dest.clone(), e));
+                    if i < photos && !sides.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+                // The phone does not take its name (`name_refused`): left out, said at the end.
+                Err(Fail::Stop(e)) if name_refused(&e) => {
+                    log!("paste: {from:?} left out, the phone does not take its name: {e:?}");
+                    p.refused.lock().unwrap().push(from.clone());
                     if i < photos && !sides.is_empty() {
                         break;
                     }

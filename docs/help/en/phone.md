@@ -68,7 +68,7 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 
 - If you unplug the phone while you are in one of its folders, the home folder opens and the bar says the phone can't be reached (see [Disks and USB sticks](devices.md)). If the connection to the phone breaks while it stays plugged in, EyeCanSee connects to it again and reads the folder again by itself; if that fails too, the home folder opens in the same way.
 - Deleting on a phone moves the file into a hidden `.EyeCanSee-trash` folder next to it, unless you chose otherwise in the options (see [Deleting and the trash](delete.md)).
-- A phone accepts file names of at most 254 characters (an emoji counts as two): a longer name is refused, and nothing is copied.
+- A phone does not accept every file name: at most 254 characters (an emoji counts as two), not too long for its storage (usually 255 bytes: an accented letter takes two, an emoji four) and without the characters `" * : < > ? \ |`. Such a name is refused before the file is sent: that file is not copied, the others are.
 - On a phone, videos get their thumbnail after the photos, since a video is often read whole to make it.
 - An image, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the phone: it is not copied from the phone again (see [Disks and USB sticks](devices.md)).
 - A phone can be used by only one program at a time, and by only one EyeCanSee window (see [Getting started](start.md), "More than one window").
