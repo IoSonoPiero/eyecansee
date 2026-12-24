@@ -548,6 +548,105 @@ fn leftovers_removed_at_the_next_start() {
     assert_eq!(tree_names(&d.at("notes")), ["3"], "its disk may come back");
 }
 
+/// The notes of the hidden file `hidden`, moved from the cache into the folder "notes" of `d`, where
+/// `tidy_in` reads no other test's: what they say.
+fn notes_of(d: &Dir, hidden: &Path) -> Vec<String> {
+    std::fs::create_dir_all(d.at("notes")).unwrap();
+    let mut all = Vec::new();
+    for note in std::fs::read_dir(part::notes().unwrap()).into_iter().flatten().flatten().map(|e| e.path()) {
+        // Another test's can go meanwhile.
+        let Ok(text) = std::fs::read_to_string(&note) else { continue };
+        if text.split('\0').next() == hidden.to_str() {
+            std::fs::copy(&note, d.at("notes").join(note.file_name().unwrap())).unwrap();
+            std::fs::remove_file(note).unwrap();
+            all.push(text);
+        }
+    }
+    all
+}
+
+/// The power goes after the originals were destroyed, on a disk that never wrote the new name of the
+/// encrypted file, the only copy left: the next start gives it that name, and does not remove it as
+/// what a job cut short leaves. Never over another file; a note already followed does nothing.
+#[test]
+fn an_encrypted_file_under_its_hidden_name_is_kept() {
+    let d = Dir::new("power");
+    let hidden = crate::trash::part_name(&d.at("a.jpg.age"), 0);
+    for (taken, back) in [(false, "a.jpg.age"), (true, "a (2).jpg.age")] {
+        let src = d.put("a.jpg", b"a made-up photo");
+        part::NOT_SURE.set(true);
+        let made = lock(std::slice::from_ref(&src), &d.at("a.jpg.age")).unwrap().path;
+        part::NOT_SURE.set(false);
+        assert_eq!(made, d.at("a.jpg.age"));
+        std::fs::remove_file(&src).unwrap();
+        std::fs::rename(&made, &hidden).unwrap();
+        if taken {
+            d.put("a.jpg.age", b"another");
+        }
+        assert_eq!(notes_of(&d, &hidden).len(), 1, "no note left on a disk that is not sure");
+        part::tidy_in(&d.at("notes"));
+        assert!(!hidden.exists() && tree_names(&d.at("notes")).is_empty());
+        assert_eq!(std::fs::read(unlock(&d.at(back), &d.0).unwrap()).unwrap(), b"a made-up photo");
+        if taken {
+            assert_eq!(std::fs::read(d.at("a.jpg.age")).unwrap(), b"another");
+        }
+        for name in tree_names(&d.0).into_iter().filter(|n| n != "notes") {
+            std::fs::remove_file(d.at(&name)).unwrap();
+        }
+    }
+    // The name was on the disk after all: nothing to do, the note goes.
+    let made = d.put("a.jpg.age", b"made up");
+    d.put("notes/1", format!("{}\0{}", hidden.display(), made.display()).as_bytes());
+    part::tidy_in(&d.at("notes"));
+    assert_eq!((tree_names(&d.0), std::fs::read(&made).unwrap()), (vec!["a.jpg.age".to_string(), "notes".into()], b"made up".to_vec()));
+    assert!(tree_names(&d.at("notes")).is_empty());
+}
+
+/// On a disk that wrote the name no note stays; and one of a file that had the hidden name before
+/// does not make a good file of the half one that has it now.
+#[test]
+fn no_note_out_of_its_time() {
+    let d = Dir::new("notes");
+    let (wanted, hidden) = (d.at("a.age"), crate::trash::part_name(&d.at("a.age"), 0));
+    std::fs::create_dir_all(part::notes().unwrap()).unwrap();
+    let old = part::notes().unwrap().join(format!("older-{}", std::process::id()));
+    std::fs::write(&old, format!("{}\0{}", hidden.display(), wanted.display())).unwrap();
+    let (half, _) = part::Part::file(&wanted).unwrap();
+    // Closed by force here.
+    std::mem::forget(half);
+    assert_eq!(notes_of(&d, &hidden), [hidden.to_str().unwrap()]);
+    part::tidy_in(&d.at("notes"));
+    assert!(!hidden.exists() && !wanted.exists(), "a half file kept");
+    lock(&[d.put("a", b"a")], &wanted).unwrap();
+    // Windows does not say when the name is written.
+    assert_eq!(notes_of(&d, &hidden).len(), usize::from(cfg!(windows)));
+}
+
+/// A decryption closed by force, stuck while the disk writes (`quit_jobs::CLOSE_AT_MOST`): the file in
+/// clear it was making is written down from its start, and goes at the next one.
+#[test]
+fn a_decryption_cut_short_is_written_down() {
+    let d = Dir::new("cut");
+    std::fs::create_dir(d.at("out")).unwrap();
+    std::fs::File::create(d.at("big")).unwrap().set_len(64 << 20).unwrap();
+    let sealed = lock(&[d.at("big")], &d.at("big.age")).unwrap().path;
+    let (p, hidden) = (Progress::default(), crate::trash::part_name(&d.at("out/big"), 0));
+    let said = std::thread::scope(|s| {
+        let running = s.spawn(|| decrypt(&sealed, &d.at("out"), &good(), &p));
+        while !hidden.exists() && !running.is_finished() {
+            std::thread::yield_now();
+        }
+        let said = notes_of(&d, &hidden);
+        p.cancel.store(true, Ordering::Relaxed);
+        assert!(matches!(running.join().unwrap(), Err(Error::Stopped)));
+        said
+    });
+    assert_eq!(said, [hidden.to_str().unwrap()]);
+    std::fs::write(&hidden, b"half of it, in clear").unwrap();
+    part::tidy_in(&d.at("notes"));
+    assert!(tree(&d.at("out")).is_empty());
+}
+
 #[test]
 fn the_hidden_name_is_not_a_save_to_recover() {
     let part = crate::trash::part_name(Path::new("d/a.jpg.age"), 0);

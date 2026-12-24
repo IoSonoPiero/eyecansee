@@ -167,7 +167,7 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     let needed = aged::sealed_size(if is_archive(items) { list.zip_size() } else { list.size() });
     disk::room(dir, needed)?;
     disk::file_fits(dir, needed)?;
-    let (part, file) = part::Part::file(wanted)?;
+    let (mut part, file) = part::Part::file(wanted)?;
     let out = aged::seal(std::io::BufWriter::new(file), password, work)?;
     let out = if is_archive(items) { archive::write(&mut list, out, p)? } else { list.write_one(out, p)? };
     let file = out.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map_err(Error::Write)?;
@@ -184,6 +184,8 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     let path = part.publish(wanted)?;
     let checked = checked.map(|c| c.named(&path)).transpose()?;
     Ok(Encrypted { path, files, skipped, checked })
+    // From here on it can be the only copy left.
+    part.keep_as(wanted)?;
 }
 
 /// Whether `items` go in an archive: a folder, or more than one. A file alone is encrypted as it is.
