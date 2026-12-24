@@ -914,7 +914,10 @@ meta-file-date = File date
 meta-pixels = Pixels
 meta-pages = Pages
 meta-pages-of = { $total } (data of page { $n })
-meta-bytes = bytes
+meta-bytes = { $n ->
+    [one] byte
+   *[other] bytes
+}
 thousands-separator = ,
 meta-camera = Camera
 meta-shot = Shot

@@ -61,7 +61,7 @@ fn said(i18n: &I18n, files: &[Remaining]) -> String {
 
 /// `human::size`; under 1 KB the bytes, as in the metadata panel: "0 KB" said a file with nothing in it.
 fn size(i18n: &I18n, bytes: u64) -> String {
-    if bytes < 1024 { format!("{bytes}{}{}", crate::human::NBSP, i18n.t("meta-bytes")) } else { crate::human::size(i18n, bytes) }
+    if bytes < 1024 { format!("{bytes}{}{}", crate::human::NBSP, crate::human::bytes_word(i18n, bytes)) } else { crate::human::size(i18n, bytes) }
 }
 
 /// The question before `files` are deleted, the one of every deletion for good; it says again that

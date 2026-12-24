@@ -540,7 +540,7 @@ fn file_rows(i18n: &I18n, f: &source::File, meta: Option<&meta::Meta>) -> Vec<(&
     let t = |id: &str| i18n.t(id);
     let field = |label: &str| meta.and_then(|m| m.fields.iter().find(|(_, l, _)| *l == label).map(|(_, _, v)| v.clone()));
     let pixels = field("meta-width").zip(field("meta-height")).map(|(w, h)| format!("{w} × {h} {}", t("unit-px")));
-    let size = format!("{} ({} {})", human::size(i18n, f.size), grouped(f.size, &t("thousands-separator")), t("meta-bytes"));
+    let size = format!("{} ({} {})", human::size(i18n, f.size), grouped(f.size, &t("thousands-separator")), crate::human::bytes_word(i18n, f.size));
     let pages = meta.and_then(|m| m.page()).filter(|(_, total)| *total > 1);
     let pages = pages.map(|(at, total)| i18n.t_args("meta-pages-of", &[("total", &total.to_string()), ("n", &(at + 1).to_string())]));
     let rows = [
@@ -666,6 +666,9 @@ mod tests {
         let en = I18n::new("en");
         let row = |label: &str, value: &str| (label.to_string(), value.to_string());
         assert_eq!(super::file_hint(&en, &f, None), [row("Name", "a rather long holiday name.jpg"), row("Size", "3.9\u{a0}MB (4,089,123 bytes)")]);
+        let bytes = |i18n: &I18n, size| super::file_hint(i18n, &crate::source::File { size, ..f.clone() }, None).remove(1).1;
+        assert_eq!([0, 1, 2].map(|n| bytes(&en, n)), ["0\u{a0}KB (0 bytes)", "0\u{a0}KB (1 byte)", "0\u{a0}KB (2 bytes)"]);
+        assert_eq!(bytes(&I18n::new("it"), 1), "0\u{a0}KB (1 byte)");
         let meta = Meta { fields: vec![(Group::Image, "meta-width", "4000".into()), (Group::Image, "meta-height", "3000".into())], gps: None };
         let it = I18n::new("it");
         let dated = crate::source::File { modified: "1776333600".into(), ..f };
