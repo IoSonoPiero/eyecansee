@@ -132,7 +132,9 @@ fn copied(at: &At) {
 /// is there whole. After each a file with an ordinary name goes: refused with the bytes of the
 /// file on their way, a Redmi Note 9 Pro answered nothing more (24/12). Then a name with a dot at
 /// its end, which a memory card writes over the file named without it: refused too (`dotted`),
-/// and the file there stays as it was.
+/// and the file there stays as it was. Then an empty file of each name refused, which is its own
+/// question: refused the same way, nothing left; and in a session of its own nothing of those
+/// names is listed, and an ordinary file goes.
 fn refused(at: &At) {
     let serial = at.serial.as_str();
     in_a_folder(at, "refused", |dir| {
@@ -161,6 +163,34 @@ fn refused(at: &At) {
             assert_eq!(dotted, Err((NAME_REFUSED, "ordinary.mp4.".to_string())), "a dot at the end, next to the name without it");
             assert_eq!(phone.size(&format!("{dir}ordinary.mp4")).await, Ok(BIG), "written over by the name with a dot");
             assert_eq!(names(phone, dir).await, there, "after the name with a dot");
+            // An empty file: the question of the name is the file itself (D315). With the name
+            // too long, where it was refused above; then with a character the phone does not
+            // write, which the virtual phone of Unix, a folder of this computer, takes.
+            if !there.contains(&long) {
+                let empty = phone.upload(&format!("{dir}{long}"), 0, None, futures_util::stream::empty()).await;
+                assert_eq!(empty, Err((NAME_REFUSED, long.clone())), "an empty file of a name too long");
+                assert_eq!(names(phone, dir).await, there, "after the empty file of a name too long");
+            }
+            let empty = phone.upload(&format!("{dir}empty?.mp4"), 0, None, futures_util::stream::empty()).await;
+            println!("empty?.mp4, no bytes: {empty:?}");
+            if at.real || cfg!(windows) {
+                assert_eq!(empty, Err((NAME_REFUSED, "empty?.mp4".to_string())), "an empty file of a name refused");
+            } else {
+                assert_eq!(empty, Ok(()));
+                there.push("empty?.mp4".to_string());
+                there.sort();
+            }
+            assert_eq!(names(phone, dir).await, there, "after the empty file");
+        });
+        // As EyeCanSee opened anew: nothing of the names refused is listed, and the phone answers.
+        session(serial, async |phone| {
+            let mut there = names(phone, dir).await;
+            assert!(!there.iter().any(|n| (at.real || cfg!(windows)) && n.contains('?')), "{there:?}");
+            let sent = phone.upload(&format!("{dir}after.mp4"), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
+            assert_eq!((sent, phone.size(&format!("{dir}after.mp4")).await), (Ok(()), Ok(7)), "(sent, its size) an ordinary file after them");
+            there.push("after.mp4".to_string());
+            there.sort();
+            assert_eq!(names(phone, dir).await, there);
         });
     });
 }
