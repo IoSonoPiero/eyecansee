@@ -67,6 +67,8 @@ pub(crate) fn run() -> eframe::Result {
     let fit_window = window_options::fits(&settings);
     let mut options = eframe::NativeOptions {
         viewport,
+        // Copy, cut and paste are read by EyeCanSee itself (`clip_keys`).
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     window_options::gpu(&mut options, settings.graphics, backends);
@@ -91,7 +93,7 @@ pub(crate) fn run() -> eframe::Result {
             if fit_window {
                 window_place::place(cc);
             }
-            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_single(&cc.egui_ctx, inbox);
+            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox);
             app.maximize_at_start();
             Ok(Box::new(app))
         }),

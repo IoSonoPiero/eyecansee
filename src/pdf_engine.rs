@@ -95,7 +95,7 @@ const IDLE: Duration = Duration::from_secs(60);
 const START: Duration = Duration::from_secs(10);
 /// The same for the first start of a program: Windows and the antivirus read a file new to them
 /// before it runs, and on a slow or busy PC that alone took over 10 s: the engine, just started,
-/// was given up and started again outside its box (winvm, 21/12: no hello after 12 s in it).
+/// was given up and started again outside its box (Windows 11, 21/12: no hello after 12 s in it).
 const FIRST_START: Duration = Duration::from_secs(30);
 
 /// The engine's program: `EYECANSEE_PDF_ENGINE` (to try a build), otherwise the add-on.

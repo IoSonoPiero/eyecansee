@@ -47,13 +47,15 @@ impl App {
             self.ending.quit_convert.asking.then(|| self.quit_convert_spot()),
             // The ✕ during the other long jobs (LL3, LL4): the page of the job asked about.
             self.ending.quit_jobs.asking.then(|| self.quit_jobs_spot()),
+            self.crypt.asking().then_some(crate::crypt_said::HELP),
             self.unlock.is_some().then_some("help:passwords"),
             self.bookmarks.configuring.then_some("help:bookmarks"),
             self.server_manager.is_some().then_some("help:server-manager"),
             self.open_address.is_some().then_some("help:address"),
             self.host_ask.then_some("help:servers"),
             self.kiod_ask.then_some("help:phone"),
-            self.kept.first().map(|k| if k.store.is_none() { "help:phone" } else { "help:servers" }),
+            self.kept_start_asking().then_some("help:editor-save"),
+            self.kept.first().map(|k| if crate::kept::on_phone(&k.base) { "help:phone" } else { "help:servers" }),
             // A notice that names a page of the guide (the end of a copy) gives it; the others
             // have no page: F1 gives the one of what is under them.
             self.notice.as_ref().and_then(|n| n.help),

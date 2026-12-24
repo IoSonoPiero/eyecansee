@@ -299,7 +299,7 @@ mod tests {
 
     /// MB2: the question says the size of FFmpeg as the Options and the first-start window do
     /// (`human::size`). Before, whole megabytes of a million bytes: "67 MB" here and "64.2 MB"
-    /// in the Options for the same download (winvm, 6/12/2026).
+    /// in the Options for the same download (Windows 11, 6/12/2026).
     #[test]
     fn size_said_as_in_the_options() {
         let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };

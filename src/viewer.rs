@@ -323,14 +323,23 @@ impl App {
     }
 
     fn viewer_first_marked(&self) -> Option<usize> {
-        let marked: Vec<usize> = self.files().iter().enumerate().filter(|(_, f)| self.marked.contains(&f.path)).map(|(i, _)| i).collect();
-        (marked.len() > 1).then(|| marked[0])
+        let marked: Vec<(usize, bool)> = self.files().iter().enumerate().filter(|(_, f)| self.marked.contains(&f.path)).map(|(i, f)| (i, crate::decode::is_encrypted(&f.path))).collect();
+        marked.iter().find(|(_, sealed)| marked.len() > 1 && !sealed).map(|(i, _)| *i)
+    }
+
+    /// The viewer never shows an encrypted file (#19): one that took the place of the file shown
+    /// (deleted, a page left) gives it to the next file that can be seen, or the one before.
+    pub(crate) fn leave_encrypted(&mut self) {
+        let Some(at) = self.viewing.filter(|i| self.files().get(*i).is_some_and(|f| crate::decode::is_encrypted(&f.path))) else { return };
+        let seen = |i: &usize| !crate::decode::is_encrypted(&self.files()[*i].path);
+        self.viewing = (at..self.files().len()).find(seen).or_else(|| (0..at).rev().find(seen));
     }
 
     /// The images the viewer moves among, as positions in `files()`: the marked ones when it
     /// shows one of them and they are more than one (as the slideshow), otherwise the folder.
     /// Asked at every frame: the marked ones are found again only when the marks or the listing
-    /// change (`selection::Marked`, audit 4.11).
+    /// change (`selection::Marked`, audit 4.11), those of a folder with encrypted files, which the
+    /// viewer goes past (#19), only when its listing does (`Kinds::clear`).
     pub(crate) fn viewer_set(&self) -> Among {
         let files = self.files();
         if self.marked.len() > 1
@@ -341,7 +350,8 @@ impl App {
                 return Among::Marked(marked);
             }
         }
-        Among::Folder(files.len())
+        let clear = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).and_then(|l| l.kinds().clear);
+        clear.map_or(Among::Folder(files.len()), Among::Marked)
     }
 
     /// Requests the open image and its neighbours (among those it moves through), frees the
@@ -365,6 +375,11 @@ impl App {
             // only once it is shown (PV.1).
             #[cfg(feature = "pdf")]
             if i != current && !loader.pdf_ahead(&listing.files[i]) {
+                continue;
+            }
+            // Nor a STEP, IGES or BREP model: the CAD engine may work on one for two minutes, and
+            // the pictures would wait for its place in the loader (audit 24/12 C.4).
+            if i != current && crate::occt::occt_name(&listing.files[i].path) {
                 continue;
             }
             // A drawing whose picture is here without its drawing is read again: its drawing
@@ -506,7 +521,7 @@ impl App {
             Some(Err(e)) if e == crate::decode::MAGICK_MISSING && crate::magick_addon::offered().is_some() => self.magick_card(ui),
             // Not opened by its own reader, without the additional formats: its true error, and
             // their download under it as a last try.
-            Some(Err(e)) if self.files().get(current).is_some_and(|f| crate::magick_addon::may_help(&f.path, e)) => {
+            Some(Err(e)) if self.files().get(current).is_some_and(|f| self.magick_may_help(&f.path, e)) => {
                 let error = self.viewer_error().unwrap_or_default();
                 self.magick_try(ui, &error);
             }
@@ -815,6 +830,67 @@ mod tests {
         assert!(h.app.pending.contains(&1), "the large PDF not asked for when shown");
     }
 
+    /// Audit 24/12 C.4: moving among the pictures around STEP, IGES and BREP models never starts the
+    /// CAD engine (here a pretend one, which works until it is told to end), and the pictures are
+    /// read; a model starts it once it is the file shown, is shown when read, and is not read again
+    /// from the picture next to it.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_cad_model_is_read_only_when_shown() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let scratch = crate::test_folders::Scratch::new("eyecansee-viewer-cad-near");
+        let engine = crate::occt::tests::fake(&scratch);
+        if own_folder_with("viewer::tests::a_cad_model_is_read_only_when_shown", &[("EYECANSEE_OCCT", engine.as_os_str())]) {
+            return;
+        }
+        let names = ["a.png", "b.step", "c.png", "d.igs", "e.brep", "f.png"];
+        let folder = folder("viewer-c4", &["a.png", "c.png", "f.png"]);
+        let mut h = Harness::new(&folder);
+        // The model is what the engine does: it notes its start, waits for `go` (20 s at most), then
+        // gives a triangle. No frame of the window from here on: the grid's thumbnails start it too.
+        let model = "echo started >> \"$2.seen\"\necho 'eyecansee-occt-engine 1'\n\
+            n=0\nwhile [ ! -e \"$2.go\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done\n\
+            printf 'ok 3 1 0\\n'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 4 /dev/zero\n\
+            head -c 4 /dev/zero\nprintf '\\001\\000\\000\\000\\002\\000\\000\\000'\n";
+        for name in ["b.step", "d.igs", "e.brep"] {
+            std::fs::write(folder.join(name), model).unwrap();
+        }
+        let dir = h.app.dir.clone();
+        let files = names.map(|n| crate::source::File { path: format!("{dir}{n}"), size: std::fs::metadata(folder.join(n)).unwrap().len(), modified: String::new() }).to_vec();
+        h.app.listings.insert(dir, Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.full.clear();
+        h.app.pending.clear();
+        let show = |h: &mut Harness, i: usize| {
+            h.app.viewing = Some(i);
+            h.app.prefetch_full(i);
+        };
+        let read = |h: &mut Harness, i: usize| {
+            let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+            while !h.app.full.contains_key(&i) {
+                wait.check(|| format!("{} read, asked for: {:?}", names[i], h.app.pending));
+                h.app.receive(&h.ctx.clone());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(h.app.full[&i].is_ok(), "{}: {:?}", names[i], h.app.full[&i].as_ref().err());
+        };
+        let started = |i: usize| std::fs::read_to_string(folder.join(format!("{}.seen", names[i]))).map_or(0, |s| s.lines().count());
+        for i in [0, 2, 5, 2] {
+            show(&mut h, i);
+            assert!([1, 3, 4].iter().all(|m| !h.app.pending.contains(m)), "a model asked for from {}: {:?}", names[i], h.app.pending);
+            read(&mut h, i);
+        }
+        assert_eq!([started(1), started(3), started(4)], [0; 3], "the engine started for a model nobody opened");
+        show(&mut h, 1);
+        assert!(h.app.pending.contains(&1) && !h.app.pending.contains(&3), "from the model shown: {:?}", h.app.pending);
+        std::fs::write(folder.join("b.step.go"), "").unwrap();
+        read(&mut h, 1);
+        assert!(!h.app.pending.contains(&1) && h.app.viewed_mesh().is_some(), "the model not shown once read");
+        show(&mut h, 2);
+        show(&mut h, 1);
+        assert!(!h.app.pending.contains(&1) && h.app.viewed_mesh().is_some(), "the model read again from the picture next to it");
+        assert_eq!([started(1), started(3), started(4)], [1, 0, 0]);
+    }
+
     /// M15.1B: a drawing near the one shown not prepared in advance (its pictures over the memory
     /// of the drawings held) is never an error for the user: nothing kept for it, no message, not
     /// asked for again while it is a neighbour, asked for once it is shown; the same when the
@@ -902,6 +978,39 @@ mod tests {
         same(&h, "a file renamed");
         h.app.marked.clear();
         same(&h, "no marks");
+    }
+
+    /// Audit V.2 of the 0.80.0: in a folder with encrypted files, the files the viewer moves among
+    /// are found once, not at every frame, marked or not; after every change of the listing they
+    /// are those of now: a file renamed into an encrypted one, the order changed, a file deleted.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_encrypted_files_are_left_out_once() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::the_encrypted_files_are_left_out_once") {
+            return;
+        }
+        let mut h = Harness::new(&folder("among-encrypted", &["a.png", "b.png.age", "c.png", "d.png", "e.png", "f.png.age"]));
+        h.until(|app| app.files().len() == 6 && app.listing_pending.is_empty(), "six files");
+        // The files moved among, by name, and whether two calls give the very same list.
+        let seen = |h: &Harness| {
+            let (Among::Marked(a), Among::Marked(b)) = (h.app.viewer_set(), h.app.viewer_set()) else { panic!("the whole folder") };
+            (a.iter().map(|&i| crate::source::name(&h.app.files()[i].path).to_string()).collect::<Vec<_>>().join(" "), Arc::ptr_eq(&a, &b))
+        };
+        let path = |h: &Harness, name: &str| format!("{}{name}", h.app.dir);
+        h.app.viewing = Some(0);
+        assert_eq!(seen(&h), ("a.png c.png d.png e.png".into(), true));
+        h.app.renamed(&path(&h, "d.png"), &path(&h, "d.png.age"));
+        assert_eq!(seen(&h), ("a.png c.png e.png".into(), true), "renamed into an encrypted one");
+        h.app.set_sort(crate::settings::SortBy::Name, true);
+        assert_eq!(seen(&h), ("e.png c.png a.png".into(), true), "the order the other way");
+        h.app.remove_item(&path(&h, "c.png"), false);
+        assert_eq!(seen(&h), ("e.png a.png".into(), true), "a file deleted");
+        for name in ["a.png", "b.png.age", "e.png"] {
+            h.app.marked.insert(path(&h, name));
+        }
+        h.app.viewing = h.app.files().iter().position(|f| f.path.ends_with("a.png"));
+        assert_eq!(seen(&h), ("e.png a.png".into(), true), "three marked, one encrypted");
     }
 
     fn key(key: Key, pressed: bool, modifiers: Modifiers) -> Event {

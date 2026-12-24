@@ -330,7 +330,7 @@ pub(crate) fn gone(detail: &str) -> bool {
 }
 
 /// Whether an error of a deletion to the Recycle Bin says that it was cancelled: No to Windows'
-/// own question, whether to delete for good a file too big for the Recycle Bin (#432; winvm,
+/// own question, whether to delete for good a file too big for the Recycle Bin (#432; Windows 11,
 /// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001).
 pub(crate) fn cancelled(detail: &str) -> bool {
     matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
@@ -338,7 +338,7 @@ pub(crate) fn cancelled(detail: &str) -> bool {
 
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
 /// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
-/// (53), which io calls "not found", from a NAS switched off (winvm, 9/12); on Linux the network
+/// (53), which io calls "not found", from a NAS switched off (Windows 11, 9/12); on Linux the network
 /// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH), and EIO,
 /// which gvfs gives for a file of a NAS switched off (P93, 10/12); the callers ask it only of a
 /// share of the network, where EIO is not a disk failing.
@@ -412,13 +412,16 @@ const BRIEF: [&str; 7] = [
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
 /// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
-const ALONE: [&str; 13] = [
+const ALONE: [&str; 16] = [
     "error-phone-disconnected",
     "error-phone-timeout",
     "error-phone-name-taken",
     "error-no-device",
     "error-not-ready",
     "error-no-storage",
+    "error-no-device-once",
+    "error-not-ready-once",
+    "error-no-storage-once",
     "error-device-kde",
     "error-device-kde-back",
     "error-use-mount",
@@ -428,6 +431,26 @@ const ALONE: [&str; 13] = [
     "pdf-engine-failed",
     "pdf-error-read",
 ];
+
+/// The id that says the error `id` where nothing tries again by itself (a save that failed,
+/// `kept.rs`): a phone not there without "EyeCanSee retries by itself every 2 seconds", which only the
+/// folder open does.
+pub(crate) fn tried_once(id: &str) -> &str {
+    match id {
+        "error-no-device" => "error-no-device-once",
+        "error-not-ready" => "error-not-ready-once",
+        "error-no-storage" => "error-no-storage-once",
+        id => id,
+    }
+}
+
+/// Whether `I18n::error` says the error as a file or a folder that is not there.
+pub(crate) fn said_not_there((id, detail): &source::Error) -> bool {
+    match recognise(detail) {
+        Some((kind, _)) => kind == Kind::NotFound && WRAPPERS.contains(id),
+        None => *id == NOT_FOUND,
+    }
+}
 
 /// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,
 /// as a window draws its error at every frame.
@@ -1364,7 +1387,7 @@ mod tests {
         assert_eq!((parts.lead, parts.lines, parts.detail), ("Impossibile salvare i server.", Vec::new(), vec!["(cifratura non riuscita)"]));
     }
 
-    /// Defects 4 and 5 of winvm (9/12): a NAS switched off answers on Windows "not found" with
+    /// Defects 4 and 5 seen on Windows 11 (9/12): a NAS switched off answers on Windows "not found" with
     /// ERROR_BAD_NETPATH (53): the share out of reach, not the file gone. On Linux 53 is another
     /// error; there the network down or no route to the computer.
     #[test]

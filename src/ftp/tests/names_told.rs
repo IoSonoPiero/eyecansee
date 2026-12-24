@@ -10,12 +10,12 @@
 use super::super::Server;
 use super::fake;
 
-pub(super) const VSFTPD: &str = "(vsFTPd 3.0.5)";
+pub(crate) const VSFTPD: &str = "(vsFTPd 3.0.5)";
 pub(super) const PYFTPDLIB: &str = "pyftpdlib 1.5.10 ready.";
 pub(super) const SFTPGO: &str = "SFTPGo_2.7.5";
 
 /// The fake server, greeting as `greeting`.
-pub(super) fn server(greeting: &'static str) -> (std::sync::Arc<Server>, std::sync::Arc<fake::Seen>) {
+pub(crate) fn server(greeting: &'static str) -> (std::sync::Arc<Server>, std::sync::Arc<fake::Seen>) {
     let (target, seen) = fake::start();
     *seen.greeting.lock().unwrap() = Some(greeting);
     (Server::shared(target), seen)

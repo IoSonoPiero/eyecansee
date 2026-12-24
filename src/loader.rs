@@ -57,6 +57,13 @@ fn with_id((id, detail): crate::source::Error) -> String {
 /// its requests still waiting stop at once (`load_full`).
 static GENERATION: std::sync::LazyLock<Arc<AtomicU64>> = std::sync::LazyLock::new(Arc::default);
 
+#[cfg(test)]
+thread_local! {
+    /// The folders whose reading started from this thread (`Loader::list`), answered or not: the
+    /// answer of a quick disk may be taken in within the frame that asked for it.
+    pub(crate) static LISTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub struct Loader {
     rt: Handle,
     op: Store,
@@ -123,6 +130,8 @@ impl Loader {
     }
 
     pub fn list(&self, dir: String) {
+        #[cfg(test)]
+        LISTED.with(|l| l.borrow_mut().push(dir.clone()));
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let task = {
             let dir = dir.clone();
@@ -201,6 +210,13 @@ impl Loader {
 
     pub fn store(&self) -> Store {
         self.op.clone()
+    }
+
+    /// Reads the sidecars that go with the `photos` of this computer, each time it is called: not
+    /// from the window's thread, which thousands of them would stop.
+    pub fn sidecars(&self, photos: Vec<String>) -> crate::crypt_job::ReadSides {
+        let (rt, op) = (self.rt.clone(), self.op.clone());
+        std::sync::Arc::new(move || crate::crypt_job::Sides::of(rt.block_on(crate::sidecar_follow::along(&op, &photos)), &photos, |p| op.local_file(p)))
     }
 
     /// The same place through `op`: a phone opened anew (#40, `phone_session`).
@@ -587,6 +603,8 @@ mod tests {
     /// the original back; a source that cannot rename gets nothing written.
     #[test]
     fn replace_steps() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-replace-{}", std::process::id()));
         let (p, trash) = (dir.join("p"), dir.join("p").join(TRASH_DIR));
         std::fs::create_dir_all(&trash).unwrap();
@@ -627,12 +645,9 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o555)).unwrap();
-            // Not as root, who writes anyway.
-            if std::fs::write(p.join("probe"), b"").is_err() {
-                assert!(rt.block_on(replace(&op, "p/a.png", b"x".to_vec(), Deletion::Permanent)).is_err());
-                assert_eq!(std::fs::read(p.join("a.png")).unwrap(), b"newer");
-                assert!(hidden().is_empty());
-            }
+            assert!(rt.block_on(replace(&op, "p/a.png", b"x".to_vec(), Deletion::Permanent)).is_err());
+            assert_eq!(std::fs::read(p.join("a.png")).unwrap(), b"newer");
+            assert!(hidden().is_empty());
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
@@ -1374,7 +1389,7 @@ mod tests {
         // The viewer's request polled here, not by a task of the runtime: in SLOW's line before the
         // held places come back, and given one, or not, at that moment. With a task, the count was
         // read after it woke up, and in the whole suite on Windows (no video engine in the tests:
-        // each video fails at once) the worker's one place had made all 8 by then (winvm, 9/12).
+        // each video fails at once) the worker's one place had made all 8 by then (Windows 11, 9/12).
         let mut viewer = std::pin::pin!(SLOW.acquire());
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(viewer.as_mut().poll(&mut cx).is_pending(), "a SLOW place free while both were held");

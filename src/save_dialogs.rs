@@ -7,6 +7,7 @@ use crate::navigation::Go;
 use crate::{App, BOLD, confirm, encode, source, transform};
 
 pub(crate) mod left;
+mod under_way;
 
 /// What a "Save" on the grid left out or saved, for the message once every save is done: part
 /// of `App` (moved out of `main.rs` on 2026-12-15, audit A.3).
@@ -20,6 +21,8 @@ pub(crate) struct GridSave {
     pub(crate) not_turned: Vec<(String, source::Error)>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     pub(crate) batch_saved: Option<(transform::Op, usize, usize)>,
+    /// Of the paths in `App::saving`, from the viewer too, those of another place than the one open, and which.
+    pub(crate) elsewhere: std::collections::HashMap<String, String>,
 }
 
 /// What was asked while the image in the viewer had flips or turns not saved: done once the
@@ -43,12 +46,14 @@ pub(crate) enum After {
     Pages(crate::pages_jobs::Op),
 }
 
-/// Save chosen on leaving the image `path` (`App::turn_leave_window`): `after` is done once the
-/// file is written. If it is not, the image stays, with its changes.
+/// The Save of the image `path` under way, from its file being prepared to written: chosen on
+/// leaving it (`App::turn_leave_window`), `after` is done once the file is written; of Ctrl+S,
+/// `None`. If it is not written, the image stays, with its changes.
 pub(crate) struct Leaving {
-    pub(crate) after: After,
+    pub(crate) after: Option<After>,
     path: String,
     /// Where the question said that the original goes: there without asking again (SAL2).
+    /// `Permanent`, never without asking: of Ctrl+S, which has asked nothing yet.
     told: source::Deletion,
     /// What of it is saved.
     of: left::Of,
@@ -77,9 +82,16 @@ impl App {
         self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
     }
 
-    /// Save was chosen on leaving the image, and its file is still being prepared.
+    /// The image in the viewer is being saved, on leaving it or with Ctrl+S, and nothing is written
+    /// yet: its file is still being prepared, or asked about.
     pub(crate) fn turn_leaving(&self) -> bool {
-        self.after_save.as_ref().is_some_and(|l| !l.writing && self.saving.contains(&l.path) && self.viewed(&l.path))
+        self.after_save.as_ref().is_some_and(|l| !l.writing && (self.saving.contains(&l.path) || self.save_asked(&l.path)) && self.viewed(&l.path))
+    }
+
+    /// A question about the file prepared of `path` is open: "Save over the original", or the
+    /// memory it needs.
+    fn save_asked(&self, path: &str) -> bool {
+        self.save_ready.as_ref().is_some_and(|r| r.0 == path) || self.save_big.as_ref().is_some_and(|b| b.0 == path)
     }
 
     /// Leaving the image would lose its changes: `after` waits and the question opens (`true`).
@@ -92,14 +104,14 @@ impl App {
         // The pages of the file are for once it is saved: the picture is not left.
         if self.turn_leaving() && matches!(after, After::Pages(_)) {
             log!("changes being saved: then {after:?}");
-            self.after_save.iter_mut().for_each(|l| l.after = after.clone());
+            self.after_save.iter_mut().for_each(|l| l.after = Some(after.clone()));
             return true;
         }
-        // Being prepared or written: left at once, the save goes on by itself.
+        // Being prepared, asked about or written: left at once, the save goes on by itself.
         if self.turn_leaving() || self.after_save.as_ref().is_some_and(|l| l.writing) {
             self.leave_the_save();
         }
-        let hold = self.turn_unsaved() && self.save_ready.is_none();
+        let hold = self.turn_unsaved();
         if hold {
             log!("changes not saved: asking before {after:?}");
             self.after_turn = Some(after);
@@ -184,6 +196,11 @@ impl App {
     /// Once saved, their thumbnails are made again.
     pub(crate) fn batch_turn_window(&mut self, ctx: &egui::Context) {
         let Some((paths, op)) = self.batch_turn.clone() else { return };
+        // Asked before an encryption that destroys the originals started (FFmpeg, or the files, looked at).
+        if self.told_waits(ctx, &Act::Transform(op, None)) {
+            self.batch_turn = None;
+            return;
+        }
         let Some(loader) = &self.loader else { return };
         // Images still being saved stay out: they would be turned twice.
         let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.contains(p));
@@ -235,6 +252,7 @@ impl App {
             Some(true) => {
                 log!("transform {op:?} on {} images, {how:?}", ok.len());
                 self.saving.extend(ok.iter().cloned());
+                ok.iter().for_each(|p| self.note_original(&self.base, p));
                 loader.replace(ok, transform::Turn::default().then(op), how);
                 self.grid_save.batch_saved.get_or_insert((op, 0, 0));
                 self.batch_turn = None;
@@ -327,6 +345,11 @@ impl App {
 
     /// `ask_save`, also for the Save chosen on leaving the image (`after_save`).
     pub(crate) fn prepare_save(&mut self) {
+        if let Some(why) = self.waits(&Act::Save) {
+            self.forget_leaving();
+            self.tell_notice(Notice { warning: true, ..Notice::new(self.i18n.t("save-not-possible"), why) });
+            return;
+        }
         if !self.can_save() {
             self.forget_leaving();
             // Changed but not saveable over itself: say why and offer "Save as…".
@@ -351,6 +374,10 @@ impl App {
         // A turned video is saved by FFmpeg: without one, offered first (#169).
         if crate::decode::is_video(&path) && self.ffmpeg_missing(crate::ffmpeg_ask::Then::Save) {
             return;
+        }
+        // Ctrl+S: left before its question, the save goes on as the one chosen on leaving.
+        if self.after_save.is_none() {
+            self.after_save = Some(self.leaving(None, path.clone(), source::Deletion::Permanent));
         }
         let Some(loader) = &self.loader else { return };
         log!("prepare {path:?} {:?}", self.turn);
@@ -381,6 +408,7 @@ impl App {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
                 let video = made.data.is_empty();
+                self.note_original(&self.base, &path);
                 loader.write_prepared(path.clone(), turn, made, how);
                 if !video {
                     // Drawn as it is now until the file written is read (RF).
@@ -412,8 +440,11 @@ impl App {
     /// (`ok`), the image stays.
     pub(crate) fn leave_saved(&mut self, ctx: &egui::Context, path: &str, ok: bool) {
         let Some(l) = self.after_save.take_if(|l| l.writing && l.path == path) else { return };
-        if ok && self.viewed(path) {
-            self.run_after(ctx, l.after);
+        if ok
+            && self.viewed(path)
+            && let Some(after) = l.after
+        {
+            self.run_after(ctx, after);
         }
     }
 
@@ -549,11 +580,14 @@ pub(crate) struct Notice {
     /// How a work ended (`notice_list::told`, a copy): drawn as `ended_text`, its first sentence
     /// as the others.
     pub(crate) ended: bool,
+    /// What a report of more jobs says over the text, and over what Copy takes; not in the window
+    /// alone (a move cancelled, `App::tell_transfer`).
+    pub(crate) counted: Option<[String; 2]>,
 }
 
 impl Notice {
     pub(crate) fn new(title: String, text: String) -> Self {
-        Notice { title, text, save_as: None, warning: false, copy: None, help: None, job: false, open: None, ended: false }
+        Notice { title, text, save_as: None, warning: false, copy: None, help: None, job: false, open: None, ended: false, counted: None }
     }
 }
 
@@ -698,6 +732,17 @@ pub(crate) fn paragraphs(ui: &mut egui::Ui, text: &str, gap: f32, heads: bool) {
     }
 }
 
+/// `text` with its `**bold**` in the bold font, for a label or a hint of its own.
+pub(crate) fn rich(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (run, look) in spans(text) {
+        let family = if look == Look::Bold { egui::FontFamily::Name(BOLD.into()) } else { font.family.clone() };
+        job.append(&run, 0.0, egui::TextFormat::simple(egui::FontId::new(font.size, family), ui.visuals().text_color()));
+    }
+    job
+}
+
 /// How a run of a message is shown.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Look {
@@ -741,9 +786,13 @@ pub(crate) fn md(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod ctrl_s_tests;
+#[cfg(test)]
 mod leave_tests;
 #[cfg(test)]
 mod left_tests;
+#[cfg(test)]
+mod under_way_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

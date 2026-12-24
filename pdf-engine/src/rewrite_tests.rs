@@ -9,11 +9,11 @@ use super::*;
 use crate::protocol::{self, Request};
 use crate::tests::{one_page, pdf_of, three_pages};
 
-/// The engine with PDFium, the files given to it (protocol 2): nothing here is on the disk.
+/// The engine with PDFium, the files given to it (protocol 3): nothing here is on the disk.
 pub(crate) fn engine() -> Pages {
     let lib = std::env::var_os("EYECANSEE_PDFIUM_DIR").expect("EYECANSEE_PDFIUM_DIR");
     let mut pages = Pages::new(Some(Path::new(&lib)));
-    assert_eq!(pages.speak(2), Answer::Protocol(2, true));
+    assert_eq!(pages.speak(3), Answer::Protocol(3, true));
     pages
 }
 
@@ -27,7 +27,7 @@ pub(crate) fn rebuild(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Answ
 
 /// The new file, its pages as many as the answer says, given to the engine as `new.pdf`.
 pub(crate) fn made(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Vec<u8> {
-    let Answer::Pdf { pages: count, bytes, stuck: false } = rebuild(pages, name, n, plan) else { panic!("{plan}: {:?}", rebuild(pages, name, n, plan)) };
+    let Answer::Pdf { pages: count, bytes, stuck: false, words: false } = rebuild(pages, name, n, plan) else { panic!("{plan}: {:?}", rebuild(pages, name, n, plan)) };
     give(pages, "new.pdf", &bytes);
     assert_eq!(pages.count(Path::new("new.pdf")), Answer::Pages(count));
     bytes
@@ -379,12 +379,14 @@ fn requests_and_answers_of_the_new_file() {
     let mut out = Vec::new();
     for a in [
         Answer::Writable { pdfium: true, change: false, signatures: 2, pages: 7 },
-        Answer::Pdf { pages: 3, bytes: b"%PDF\n".to_vec(), stuck: true },
+        Answer::Pdf { pages: 3, bytes: b"%PDF\n".to_vec(), stuck: true, words: false },
+        Answer::Pdf { pages: 1, bytes: b"x\n".to_vec(), stuck: false, words: true },
+        Answer::Pdf { pages: 1, bytes: b"x\n".to_vec(), stuck: true, words: true },
         Answer::Error(Code::Write, "why".into()),
     ] {
         protocol::write_answer(&mut out, &a).unwrap();
     }
-    assert_eq!(String::from_utf8(out).unwrap(), "writable 1 0 2 7\npdf 3 5 1\n%PDF\nerror write why\n");
+    assert_eq!(String::from_utf8(out).unwrap(), "writable 1 0 2 7\npdf 3 5 1\n%PDF\npdf 1 2 2\nx\npdf 1 2 3\nx\nerror write why\n");
 }
 
 /// Longer for a file written anew alone: its limit is not the other requests'.
@@ -398,9 +400,9 @@ fn a_new_file_has_more_time() {
 /// A new file whose form is not the one meant is not taken.
 #[test]
 fn a_form_that_is_not_as_meant_is_seen() {
-    assert_eq!(as_meant(three_pages(), &[]), Some(three_pages()));
-    assert_eq!(as_meant(three_pages(), &[(b"Field".to_vec(), b"Value".to_vec())]), None);
-    assert_eq!(as_meant(b"not a PDF".to_vec(), &[]), None);
+    assert_eq!(as_meant(three_pages(), None, &[]), Some(three_pages()));
+    assert_eq!(as_meant(three_pages(), None, &[(b"Field".to_vec(), b"Value".to_vec())]), None);
+    assert_eq!(as_meant(b"not a PDF".to_vec(), None, &[]), None);
 }
 
 /// The new file stops at its limit, and PDFium is told to.
@@ -451,7 +453,7 @@ fn a_locked_file_stays_locked() {
     for by in ["pässwörd€", "owner"] {
         give(&mut pages, "a.pdf", LOCKED);
         assert_eq!(pages.unlock(Path::new("a.pdf"), &pw(by)), Answer::Pages(2));
-        let Answer::Pdf { pages: 2, bytes, stuck: false } = rebuild(&mut pages, "a.pdf", 2, "1 0r1") else { panic!("{by}: not written") };
+        let Answer::Pdf { pages: 2, bytes, stuck: false, words: false } = rebuild(&mut pages, "a.pdf", 2, "1 0r1") else { panic!("{by}: not written") };
         // A name of its own each time: the engine keeps a password with the path.
         let name = format!("new {by}.pdf");
         give(&mut pages, &name, &bytes);

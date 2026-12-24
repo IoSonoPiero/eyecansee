@@ -14,7 +14,7 @@ use crate::source::{Deletion, Store};
 pub(crate) fn last(op: &Store, base: &str, path: &str, away: Option<Away>) -> Last {
     let Some(to) = on_disk(op, path) else { return Last::Saved("off-undo-save-remote") };
     let (Some(away), Some(stamp)) = (away, stamp(&to)) else { return Last::Saved("off-undo-save-gone") };
-    let entry = Entry { from: to.clone(), to, to_path: path.to_string(), from_path: path.to_string(), stamp: Some(stamp), replaced: Some(away) };
+    let entry = Entry { from: to.clone(), to, to_path: path.to_string(), from_path: path.to_string(), stamp: Some(stamp), replaced: Some(away), original: None };
     Last::Local(Record { cut: false, saved: true, to: op.clone(), to_base: base.to_string(), from_base: base.to_string(), entries: vec![entry] })
 }
 
@@ -60,7 +60,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.pdf"), b"%PDF- the original").unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
-        let still: crate::replace::Still = Arc::new(|_| true);
+        let still: crate::replace::Still = Arc::new(|_| Ok(()));
         let away = rt().block_on(crate::replace::replace_pdf(&op, "a.pdf", b"%PDF- saved".to_vec().into(), Deletion::TrashFolder, still)).unwrap();
         assert!(matches!(&away, Some(Away::Folder { held, .. }) if std::fs::read(held).unwrap() == b"%PDF- the original"), "{away:?}");
         let Last::Local(rec) = last(&op, "/", "a.pdf", away) else { panic!("nothing to undo") };

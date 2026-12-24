@@ -15,7 +15,7 @@ use crate::navigation::Go;
 use crate::source::Deletion;
 use crate::transform::Op;
 
-type Answers = std::sync::mpsc::Receiver<Msg>;
+pub(super) type Answers = std::sync::mpsc::Receiver<Msg>;
 
 /// a.png of a new folder `name` turned, left with Save, its file not read yet: the loader's
 /// answers are held (`held_answers`).
@@ -29,7 +29,7 @@ fn left_reading(name: &str) -> (PathBuf, Harness, Answers) {
 }
 
 /// The answers held given to the app until nothing is being saved, no question in any frame.
-fn saved_at_last(h: &mut Harness, answers: &Answers) {
+pub(super) fn saved_at_last(h: &mut Harness, answers: &Answers) {
     let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
     while !h.app.saving.is_empty() {
         wait.check(|| format!("saving {:?}, error {:?}", h.app.saving, h.app.error));
@@ -210,7 +210,7 @@ fn turned_again_then_left_asks_again() {
 
 /// Frames, the answers held given to the app, until `done`.
 #[track_caller]
-fn answered_until(h: &mut Harness, answers: &Answers, what: &str, done: impl Fn(&crate::App) -> bool) {
+pub(super) fn answered_until(h: &mut Harness, answers: &Answers, what: &str, done: impl Fn(&crate::App) -> bool) {
     let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
     while !done(&h.app) {
         wait.check(|| format!("{what}: saving {:?}, error {:?}, asked {}", h.app.saving, h.app.error, h.app.left_asking()));
@@ -222,7 +222,7 @@ fn answered_until(h: &mut Harness, answers: &Answers, what: &str, done: impl Fn(
 
 /// The picture made, its answer still held: from now on the file may change.
 #[track_caller]
-fn made(answers: &Answers) -> Msg {
+pub(super) fn made(answers: &Answers) -> Msg {
     let wait = std::time::Duration::from_secs(crate::test_wait::SECS);
     loop {
         let m = answers.recv_timeout(wait).expect("not prepared");
@@ -232,15 +232,23 @@ fn made(answers: &Answers) -> Msg {
     }
 }
 
-fn bytes(file: &Path) -> Vec<u8> {
+pub(super) fn bytes(file: &Path) -> Vec<u8> {
     std::fs::read(file).unwrap()
 }
 
 /// The files of `dir`, its trash and what a save cut short leaves included.
-fn names(dir: &Path) -> Vec<String> {
+pub(super) fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
     names
+}
+
+/// What is said of the photo `name` changed meanwhile: nothing about pages, which it has not.
+fn photo_changed(h: &Harness, name: &str) -> String {
+    let said = h.app.i18n.save_failed(&("save-changed-meanwhile", name.into()));
+    let words = [" has changed in the meantime: nothing was saved.", " nel frattempo è cambiato: non è stato salvato niente."];
+    assert!(said.contains(name) && words.iter().any(|w| said.contains(w)), "{said}");
+    said
 }
 
 /// The file changed, gone, or another one under its name by the time it would be written, its
@@ -267,7 +275,8 @@ fn never_over_another_file() {
         let left = names(&dir);
         h.app.tx.send(ready).unwrap();
         answered_until(&mut h, &answers, what, |a| a.saving.is_empty());
-        assert!(h.app.error.is_some() && h.app.left_saves.is_empty(), "{what}: not said");
+        let said = h.app.error.take().unwrap_or_else(|| panic!("{what}: not said"));
+        assert!(h.app.left_saves.is_empty() && (what == "gone" || said == photo_changed(&h, "a.png")), "{what}: {said}");
         assert_eq!(names(&dir), left, "{what}");
         assert!(left.iter().all(|n| bytes(&dir.join(n)) == other), "{what}: written over");
     }
@@ -291,7 +300,8 @@ fn never_over_a_file_changed_under_the_question() {
     h.key(crate::audit_family_1::enter());
     h.until(|a| a.saving.is_empty() && a.save_ready.is_none(), "the save ended");
     assert!(bytes(&dir.join("a.png")) == other && names(&dir) == ["a.png", "b.png"], "written over");
-    assert!(h.app.error.is_some() && h.app.turn_unsaved(), "not said, or the turn lost");
+    assert_eq!(h.app.error.take(), Some(photo_changed(&h, "a.png")));
+    assert!(h.app.turn_unsaved(), "the turn lost");
 }
 
 /// Not written (the folder closed to writing), its picture left: said, the original as it was.
@@ -299,8 +309,8 @@ fn never_over_a_file_changed_under_the_question() {
 #[cfg(unix)]
 fn not_written_after_it_was_left_is_said() {
     use std::os::unix::fs::PermissionsExt;
-    // SAFETY: geteuid has no failure and no side effects. Root writes anyway (the CI's container).
-    if unsafe { libc::geteuid() } == 0 || own_folder("save_dialogs::left_tests::not_written_after_it_was_left_is_said") {
+    crate::test_skip::as_a_user();
+    if own_folder("save_dialogs::left_tests::not_written_after_it_was_left_is_said") {
         return;
     }
     let (dir, mut h, answers) = left_reading("left-not-written");

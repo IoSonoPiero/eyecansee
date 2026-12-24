@@ -50,11 +50,12 @@ pictures![
     [
         "welcome", "help", "right-click", "phone", "servers", "viewer", "video", "editor", "cover", "resize", "convert-video",
         "bookmarks", "metadata", "models", "duplicates", "trash", "details", "slideshow", "addons", "pano", "filter", "drag", "player",
-        "subtitles", "new-window", "copy-image", "pdf", "print", "rows",
+        "subtitles", "new-window", "copy-image", "pdf", "print", "rows", "encrypt",
     ],
     "it": [
         "welcome", "help", "right-click", "phone", "servers", "resize", "convert-video", "bookmarks", "metadata", "duplicates",
         "trash", "details", "addons", "pano", "filter", "drag", "video", "player", "subtitles", "new-window", "copy-image", "print", "rows",
+        "encrypt",
     ],
 ];
 
@@ -95,6 +96,7 @@ pub(crate) const TIPS: &[Tip] = &[
     tip("pdf", "pdf"),
     tip("print", "print"),
     tip("rows", "grid"),
+    tip("encrypt", "encrypt"),
 ];
 
 /// Today, as days since 1970 in UTC.
@@ -206,8 +208,9 @@ impl App {
         #[cfg(feature = "shots")]
         let opened_with_address = opened_with_address && !crate::shots::active();
         let day = today();
-        // At the start the update is not there yet (`may_open`): it comes once downloaded.
-        let i = at_start(&self.settings, day, opened_with_address).filter(|_| may_open(self.update.is_some()));
+        // At the start the update is not there yet (`may_open`): it comes once downloaded. With
+        // changed versions left on this computer their window comes, and the tip another time.
+        let i = at_start(&self.settings, day, opened_with_address).filter(|_| may_open(self.update.is_some()) && !self.kept_start.to_come());
         self.tip = i.map(Open::new);
         if let Some(i) = i {
             log!("tips: showing {}", TIPS[i].key);
@@ -711,7 +714,7 @@ mod tests {
         assert_eq!(after_hook(&mut h), 2, "once the tip is on top, egui keeps the click from what is behind");
     }
 
-    /// UP1 (Piero, 7/12, winvm after 0.78.0): the update arrives a few seconds after the start,
+    /// UP1 (Piero, 7/12, Windows 11 after 0.78.0): the update arrives a few seconds after the start,
     /// with the tip already open; the tip is modal, and the red button "Install … and restart"
     /// under it did nothing however often clicked. The tip closes by itself when the update
     /// arrives, and the first click on the button installs (here a file refused: the refusal says

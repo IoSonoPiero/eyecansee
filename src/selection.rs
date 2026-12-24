@@ -50,14 +50,15 @@ impl Marked {
         self.set.retain(keep);
     }
 
-    /// The positions in `files` (a listing of `generation`) of the marked ones, in order.
+    /// The positions in `files` (a listing of `generation`) of the marked ones, in order, but
+    /// those of the encrypted ones (#19), which the viewer goes past.
     pub(crate) fn positions(&self, files: &[File], generation: u64) -> Arc<[usize]> {
         let key = (generation, files.len());
         let mut found = self.found.borrow_mut();
         match &*found {
             Some((k, p)) if *k == key => p.clone(),
             _ => {
-                let p: Arc<[usize]> = files.iter().enumerate().filter(|(_, f)| self.set.contains(&f.path)).map(|(i, _)| i).collect();
+                let p: Arc<[usize]> = files.iter().enumerate().filter(|(_, f)| self.set.contains(&f.path) && !crate::decode::is_encrypted(&f.path)).map(|(i, _)| i).collect();
                 *found = Some((key, p.clone()));
                 p
             }
@@ -127,6 +128,8 @@ pub(crate) enum Kind {
     /// A PDF (`decode::is_pdf`, #396): only seen for now, with its thumbnail; no entry works on it
     /// yet (no slideshow, turn, edit, convert or Save as…).
     Document,
+    /// A file encrypted with a password (#19): only decrypted, no entry looks inside it.
+    Encrypted,
     /// Chosen together with files: no entry for files works on it, it is left out as the other
     /// kinds are ("*", and named in the message at the end).
     Folder,
@@ -145,6 +148,8 @@ pub(crate) fn kind(path: &str) -> Kind {
         Kind::Drawing
     } else if crate::decode::is_pdf(path) {
         Kind::Document
+    } else if crate::decode::is_encrypted(path) {
+        Kind::Encrypted
     } else {
         Kind::Picture
     }
@@ -154,7 +159,7 @@ pub(crate) fn kind(path: &str) -> Kind {
 pub(crate) const PLAYED: &[Kind] = &[Kind::Picture, Kind::Video];
 /// Convert…: audio files too (#120).
 pub(crate) const CONVERTED: &[Kind] = &[Kind::Picture, Kind::Video, Kind::Audio];
-/// Every kind has a thumbnail: an audio file its cover (or the note).
+/// Every kind has a thumbnail, an audio file its cover (or the note), but the encrypted files.
 pub(crate) const THUMBED: &[Kind] = &[Kind::Picture, Kind::Video, Kind::Audio, Kind::Model, Kind::Drawing, Kind::Document];
 
 /// Copy with the metadata…: videos only, a picture already keeps its metadata in its own file.

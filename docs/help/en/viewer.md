@@ -20,7 +20,7 @@ With several files selected, Enter opens the first of them, and the viewer moves
 | ←, Backspace, Page Up | Previous photo |
 | Home, End | First, last photo |
 
-The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server.
+The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server. STEP, IGES and BREP models are read only when you get to them, so that a slow one does not hold up the photos near it.
 
 ## Very large images
 
@@ -73,7 +73,7 @@ A photo opens fitted to the window, and a small photo at its real size, not enla
 
 ## The status bar of the viewer
 
-At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
+At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**; while the file is being saved, also from the grid, **Saving…**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
 
 The **Keys** button on the right lists the keys of what you are looking at (a photo, a video, a 3D model or a CAD drawing), and those to move to another file and to leave, in groups with a title (**Zoom and move**, **Other files**, **View and exit**…); with a window open over it (a job under way, the guide, the Options), that window's keys too, at the top under **Now**, where Measure's keys also go while it is on. The keys for files (copy, rename, delete…) work in the viewer as well and are in [Keyboard shortcuts](keyboard.md). The list shows while the mouse is on the button, or until you click it again.
 

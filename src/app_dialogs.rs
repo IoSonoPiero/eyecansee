@@ -156,6 +156,10 @@ impl App {
         }
         if self.settings != *before {
             self.settings.save();
+            if self.settings.count_copy != before.count_copy {
+                // Only a yes reads, and once a day.
+                crate::copy_count::read_now(&self.settings);
+            }
             self.maintain();
         }
     }
@@ -414,7 +418,8 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
     }
     shown.default_app && {
         ui.add_space(10.0);
-        ui.button(t("default-app-button")).on_hover_text(t("default-app-hint")).clicked()
+        let hint = crate::save_dialogs::rich(ui, &t(crate::default_app::hint(crate::default_app::general_page())));
+        ui.button(t("default-app-button")).on_hover_text(hint).clicked()
     }
 }
 
@@ -842,7 +847,7 @@ mod tests {
     }
 
     /// #389: on Windows the Add-ons page has four rows and the last one went under the window's
-    /// bottom (a window of 1200 × 835 points in winvm, 6/12): the list scrolled, but egui's
+    /// bottom (a window of 1200 × 835 points on Windows 11, 6/12): the list scrolled, but egui's
     /// floating bar is not drawn until the pointer is over it, so nothing showed there was more.
     /// With the four rows of Windows (the additional formats too) the bar is there with the
     /// pointer away, and the wheel brings the whole last row inside the page, in both languages.

@@ -23,9 +23,11 @@ use crate::selection::{CONVERTED, Kind, META_COPIED, PLAYED, left_out_id, split}
 use crate::{App, source};
 
 mod rows;
+mod window_log;
 
 use rows::form_ui;
 pub(crate) use rows::size_fields;
+pub(crate) use window_log::encoder_line;
 
 /// Where the new files go.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -56,6 +58,8 @@ pub struct Form {
     flip_v: bool,
     /// Clockwise quarter turns, 0 to 3.
     quarter: u8,
+    /// The turn and the flips are shown, not only told: closed whenever the window opens.
+    turn_open: bool,
     place: Place,
     sub_name: String,
     /// Address of the other folder, as the address bar takes it.
@@ -128,6 +132,7 @@ impl Form {
             flip_h: false,
             flip_v: false,
             quarter: 0,
+            turn_open: false,
             place: Place::Sub,
             sub_name,
             other: String::new(),
@@ -163,7 +168,7 @@ impl Form {
             Part::Resize => self.resize = (self.size, self.sizes, (self.quarter, self.flip_h, self.flip_v)),
             Part::CopyMeta | Part::Audio => {}
         }
-        (self.part, self.scroll) = (to, true);
+        (self.part, self.scroll, self.turn_open) = (to, true, false);
         (self.format, self.place) = self.convert;
         if to == Part::Resize {
             (self.size, self.sizes, (self.quarter, self.flip_h, self.flip_v)) = self.resize;
@@ -337,20 +342,6 @@ pub struct Window {
     started: Option<std::time::Instant>,
     /// The work puts all the pictures in one PDF (`Job::one_pdf`).
     one_pdf: bool,
-}
-
-/// For the diagnosis of issue #136 (the window narrow the first time on Windows, while FFmpeg
-/// tries the encoders): its size in the log whenever it changes, with the screen, the scale and
-/// whether the encoders are tried yet.
-fn log_size(ctx: &egui::Context, rect: egui::Rect) {
-    let id = egui::Id::unique("batch-ask-size");
-    let size = rect.size().round();
-    if ctx.data(|d| d.get_temp::<egui::Vec2>(id)) != Some(size) {
-        ctx.data_mut(|d| d.insert_temp(id, size));
-        let screen = ctx.content_rect().size();
-        let tried = (crate::ffmpeg::probed().is_some(), crate::ffmpeg::copy_probed().is_some());
-        log!("batch: window {}×{} points, screen {}×{}, scale {}, encoders tried {tried:?}", size.x, size.y, screen.x, screen.y, ctx.pixels_per_point());
-    }
 }
 
 /// The Fluent ids of the title of the window (and of the message at the end), of its button that
@@ -555,9 +546,10 @@ impl App {
         // The subfolder goes into the images' folder: whether it tells capitals apart (#435).
         self.ask_folds(ctx, &w.dir, false);
         let names = (windows, self.names.folds.of(&self.base, &w.dir));
-        let (mut answer, mut picked) = (None, None);
+        let (mut answer, mut picked, mut measuring) = (None, None, false);
         let shown = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(680.0);
+            measuring = ui.is_sizing_pass();
             if let Some(p) = &mut form.picker {
                 picked = pick_ui(ui, p, &places, &self.i18n, &rt, keys, &mut self.key_answer);
                 return;
@@ -570,7 +562,7 @@ impl App {
         if self.heic_needs_ffmpeg(before, form.format) {
             form.format = before;
         }
-        log_size(ctx, shown.response.rect);
+        window_log::log_size(ctx, shown.response.rect, measuring);
         if form.picker.is_some() {
             if let Some(choice) = picked {
                 form.other = choice.unwrap_or(form.other);
@@ -1179,7 +1171,7 @@ mod tests {
     }
 
     /// Convert… and Copy with the metadata never start turned or flipped, whatever the last
-    /// Custom… did (#119, seen in winvm: photos copied mirrored); Custom… keeps its own.
+    /// Custom… did (#119, seen on Windows 11: photos copied mirrored); Custom… keeps its own.
     #[test]
     fn convert_and_copy_start_not_turned() {
         let mut f = Form::new("converted".into());
@@ -1197,7 +1189,7 @@ mod tests {
     }
 
     /// Custom… opens again on its own size, with its measure, and its turn after Copy with the
-    /// metadata of a video and a Convert… that changed the measures (#119, seen on IronManL:
+    /// metadata of a video and a Convert… that changed the measures (#119, seen on Linux:
     /// Unchanged with the turn kept). Convert… and Copy with the metadata still start unturned.
     #[test]
     fn custom_keeps_its_size_after_a_video() {

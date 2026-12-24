@@ -73,7 +73,7 @@ impl Loader {
             // No EXIF in videos, and they are not read whole.
             let meta = if decode::is_played(&path) {
                 video_meta(&op, &path).await
-            } else if decode::is_pdf(&path) {
+            } else if decode::is_pdf(&path) || decode::is_encrypted(&path) {
                 // Not a photo: its details are not looked for in it (#396).
                 Ok(None)
             } else {

@@ -4,7 +4,7 @@ Converte i video in un altro formato o in un'altra misura, li ruota, li fa più 
 
 ## Avviare la conversione
 
-Seleziona i video nella griglia (si possono selezionare anche immagini) e scegli ![Converti…](icon://scaling) **Converti…** dalla barra strumenti, dal menu **Strumenti** (**Ctrl + B**) o dal clic destro. Se tra i file ci sono video, la finestra ha una parte **Video**. La rotazione, le riflessioni e la destinazione funzionano come per le immagini; tra le dimensioni si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: vedi [Convertire e ridimensionare le immagini](convert.md).
+Seleziona i video nella griglia (si possono selezionare anche immagini) e scegli ![Converti…](icon://scaling) **Converti…** dalla barra strumenti, dal menu **Strumenti** (**Ctrl + B**) o dal clic destro. Se tra i file ci sono video, la finestra ha un riquadro **Video**. La rotazione, le riflessioni e la destinazione funzionano come per le immagini; tra le dimensioni si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: vedi [Convertire e ridimensionare le immagini](convert.md).
 
 ## FFmpeg
 
@@ -24,7 +24,7 @@ I video li converte FFmpeg.
 - **Uguale all'originale (senza ricodifica)**: video e audio vengono copiati così come sono, in pochi secondi e senza nessuna perdita, con i metadati. Qui non si può ruotare né ridimensionare. All'inizio il formato del file è quello degli originali (un WebM resta WebM), e l'elenco mostra solo i formati che possono contenerne le tracce. Video di formati diversi scelti insieme vengono copiati in MKV, che li contiene tutti. Se poi il formato scelto non può contenere le tracce di un video, quel video viene copiato in MKV, così la copia non fallisce per questo.
 - **Codificatore**: prima quelli della scheda video, in verde (NVIDIA, Intel Quick Sync, AMD, VA-API su Linux), poi quello di Windows e quelli del processore. La scheda video è molto più veloce e lascia libero il computer; il processore fa file un po' più piccoli a parità di qualità. Una riga dice a che cosa serve il codificatore scelto.
 - **Qualità**: **Alta**, **Media** (quella predefinita) o **File piccolo**.
-- **Mantieni l'audio** e **Mantieni i metadati (data, posizione, fotocamera)**, tutte e due accese in modo predefinito.
+- **Mantieni l'audio** e **Mantieni i metadati (data, posizione, fotocamera)**, tutte e due accese in modo predefinito. In un MP4 o in un MOV, Esplora file di Windows mostra anche il titolo, il commento e l'artista.
 - Nel file nuovo passano il video, tutte le tracce audio e i sottotitoli, anche con **Uguale all'originale**. Una traccia audio che FFmpeg non sa leggere resta fuori, e il riepilogo alla fine nomina quei video. AVI e GIF non possono contenere sottotitoli; MP4, MOV e WebM solo quelli scritti come testo, non quelli fatti di immagini (come nei DVD e nei Blu-ray), che passano solo in MKV. Se dei sottotitoli restano fuori, il riepilogo alla fine nomina quei video. Passano anche le tracce di dati scritte da alcune fotocamere (per esempio la posizione GPS di una GoPro o di un drone), ma solo da un MP4 o un MOV a un MP4 o un MOV: gli altri formati non possono contenerle, e il riepilogo alla fine nomina quei video. Con **Mantieni i metadati (data, posizione, fotocamera)** spenta restano fuori anche le tracce di dati, che portano la posizione, e il riepilogo non lo segnala. L'originale resta com'è.
 
 Con un codificatore NVIDIA, Intel Quick Sync o VA-API la scheda video, dove può, provvede anche a leggere, ruotare e ridimensionare il video. Se la scheda non sa leggere un video, il video viene riconvertito automaticamente con il processore.
@@ -56,7 +56,7 @@ Un video senza audio resta fuori e alla fine viene elencato.
 
 ## Convertire i file audio
 
-**Converti…** lavora anche sui file audio, anche su molti insieme: se tra i file selezionati ci sono file audio, la finestra ha una parte **File audio**. Scegli il **Formato** (MP3, AAC (M4A), Opus, FLAC, WAV od Ogg Vorbis; compaiono solo quelli che l'FFmpeg in uso sa scrivere) e, tranne per FLAC e WAV che non perdono niente, la **Qualità**. Poi la destinazione, come per le immagini, e **Converti**. Gli originali non vengono toccati: ogni file nuovo ha il nome dell'originale con la nuova estensione, per esempio `canzone.mp3` da `canzone.flac`.
+**Converti…** lavora anche sui file audio, anche su molti insieme: se tra i file selezionati ci sono file audio, la finestra ha un riquadro **File audio**. Scegli il **Formato** (MP3, AAC (M4A), Opus, FLAC, WAV od Ogg Vorbis; compaiono solo quelli che l'FFmpeg in uso sa scrivere) e, tranne per FLAC e WAV che non perdono niente, la **Qualità**. Poi la destinazione, come per le immagini, e **Converti**. Gli originali non vengono toccati: ogni file nuovo ha il nome dell'originale con la nuova estensione, per esempio `canzone.mp3` da `canzone.flac`.
 
 I tag (titolo, artista, album, traccia…) restano. Resta anche la copertina in MP3, M4A e FLAC; Opus, Ogg Vorbis e WAV non hanno posto per la copertina. Come per i video serve FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
 

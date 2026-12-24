@@ -18,6 +18,8 @@ impl App {
         // The window left: an image on the clipboard may be newer than an object copied in the
         // editor (`edit::dup`).
         self.note_window_left(&raw_input.events);
+        // Ctrl + C, X and V, and their like, before anything reads the events (`clip_keys`).
+        let own_paste = self.clip_keys(raw_input);
         // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
         input_log::write(ctx, raw_input);
         // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a
@@ -33,7 +35,7 @@ impl App {
         // Windows not in the next one: it went into the folder open, 2026-11-08), or never
         // (nothing on the clipboard: forgotten after a second, `paste_target`).
         let own = self.copy_image.own;
-        let pasting = raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_)) || crate::clip_edit::own_image(own, e));
+        let pasting = own_paste || raw_input.events.iter().any(|e| matches!(e, egui::Event::Paste(_)) || crate::clip_edit::own_image(own, e));
         let paste_to = crate::clip_edit::paste_target(&mut self.paste_to, pasting, std::time::Instant::now());
         // The clipboard just read holds something else: the copy and its marks go (#384), wherever
         // the paste goes.
@@ -86,6 +88,10 @@ impl App {
         let act = &mut self.act;
         let copied = self.clip.as_ref().map(|c| c.text.as_str());
         let viewing = self.viewing.is_some();
+        // Ctrl + V with the image copied in the viewer on the clipboard: as its `PasteImage` below.
+        if own_paste && !viewing && copied.is_some() {
+            *act = Some(Act::PasteNow(paste_to.clone()));
+        }
         raw_input.events.retain(|e| {
             *act = match e {
                 egui::Event::Copy if selected => return true,

@@ -34,8 +34,15 @@ pub(crate) fn plain_turned(bytes: &[u8], name: &str, turn: Turn) -> Option<Vec<u
     turned(bytes, turn, None).inspect_err(|e| log!("a TIFF turned by encoding it again: {e:?}")).ok()
 }
 
+/// What is said when the file is no longer the one a save was made from, and nothing is written (the
+/// text id). Its pages are named only when it has `several`: a photo has none.
+pub(crate) fn changed(several: bool) -> &'static str {
+    if several { "save-file-changed" } else { "save-changed-meanwhile" }
+}
+
 /// Whether the file `path` is still the one whose SHA-256 is `seen`: asked after the question of a
-/// save, before writing.
+/// save, before writing. The copy kept of it answers while the file has its size and its date
+/// (`open_copy::kept`).
 pub(crate) async fn still(op: &Store, path: &str, seen: [u8; 32]) -> Result<bool, source::Error> {
     Ok(sha256(&crate::open_copy::read(op, path).await?) == seen)
 }

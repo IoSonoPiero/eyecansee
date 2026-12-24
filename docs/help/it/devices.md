@@ -5,7 +5,7 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 ## Dove compaiono
 
 - Quando colleghi un disco, una chiavetta USB, una scheda di memoria o un telefono, in alto a sinistra compare il blocco **Dispositivi**, con le sue cartelle da aprire, come nell'albero. I dischi hanno l'icona ![Disco](icon://color-disk), i telefoni ![Telefono](icon://color-phone).
-- Sotto **Questo computer** c'è l'albero delle cartelle del computer; su Windows anche le sue unità (![Disco interno](icon://color-internal-disk)).
+- Sotto **Questo computer** ci sono le cartelle del computer e i suoi dischi interni: su Windows le unità, su Linux il disco del sistema e gli altri dischi montati.
 - Fai clic su un dispositivo per aprirlo a destra. Quando lo scolleghi sparisce; se lo stavi guardando, EyeCanSee torna alla tua cartella home.
 
 ![Dischi e chiavette](../img/devices.webp)
@@ -13,6 +13,7 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 ## Su Linux
 
 - I dischi esterni compaiono ovunque il sistema li monti, anche in `/mnt`.
+- Un altro disco dentro il computer, per esempio montato in `/mnt/dati`, ha la sua riga sotto **Questo computer** finché è montato: un clic lo apre. Le parti del sistema (`/boot`, `/home`) non hanno una riga loro: sono nell'albero delle cartelle.
 - Una partizione che il sistema non ha montato da solo (per esempio perché ha una sua riga in `/etc/fstab`) compare con il nome sbiadito: un clic la monta e la apre. Se serve, il sistema chiede la tua password.
 - Fotocamere e iPhone si aprono tramite il collegamento del desktop.
 

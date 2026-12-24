@@ -122,6 +122,7 @@ impl App {
             lasting_closed: None,
             settings_unread_closed: false,
             kept: Vec::new(),
+            kept_start: crate::kept::start::State::at_start(),
             title: String::new(),
             help: help::Guide::default(),
             tip: None,
@@ -165,6 +166,7 @@ impl App {
             duplicates: None,
             batch: None,
             batch_form: None,
+            crypt: Default::default(),
             show: None,
             maintained: HashSet::new(),
             delete_restore: Default::default(),
@@ -203,7 +205,7 @@ impl App {
         if app.settings.check_updates {
             app.check_updates(ctx, false);
         }
-        crate::copy_count::at_start(&app.settings);
+        crate::copy_count::read_now(&app.settings);
         let home = crate::navigation::home_or("/");
         let last = app.settings.last_location.clone().filter(|_| app.settings.remember_location);
         // The last start with Vulkan never drew, or the driver does not work (`gpu_start`): said

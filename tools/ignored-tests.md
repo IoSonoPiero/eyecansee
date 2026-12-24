@@ -23,6 +23,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `magick_component_unpacked_live` (src/component.rs): downloads the real component
 - `pdf_component_live` (src/component.rs): downloads the real component, and draws with it; EYECANSEE_PDF_ENGINE_FOLDER=<folder of an older engine, pdf-engine-8193-5>: as an update
 - `update_live` (src/update.rs): downloads the real latest release
+- `other_programs_open_it_live` (src/crypt/tests/unix.rs): 20 GB of disk, and `age`, `unzip` and `7z` installed, which open what EyeCanSee encrypts, also over 4 GB; EYECANSEE_CRYPT_LIVE=<folder>, on a real disk: what it makes there is removed
 - `ffmpeg_matrix_live` (src/audio_convert.rs, src/ffmpeg.rs): needs FFmpeg
 - `system_ffmpeg_live` (src/ffmpeg.rs): needs the system's FFmpeg
 - `system_mpv_live` (src/mpv_load.rs): needs the system's libmpv
@@ -39,6 +40,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `text_live` (src/model_text.rs): needs the system's fonts
 - `a_start_in_another_pid_namespace_hands_over` (src/single.rs): needs unshare and user namespaces open to users: cargo test a_start_in_another_pid_namespace -- --ignored
 - `a_disk_unmounted_goes_home_live` (src/folder_gone.rs): needs unshare and user namespaces open to users: cargo test --no-run, then unshare --user --map-root-user --mount <the test program> --ignored --exact folder_gone::tests::a_disk_unmounted_goes_home_live
+- `p1_the_helper_starts_only_as_it_closes_live` (src/update/at_close/live.rs): opens a window for a few seconds, on a Wayland screen of its own: `dbus-run-session -- mutter --headless --no-x11 --virtual-monitor 1920x1080 --wayland-display ecs-test -- env -u DISPLAY WAYLAND_DISPLAY=ecs-test cargo test p1_the_helper_starts -- --ignored --nocapture` (the update of an AppImage, with made-up files: nothing downloaded)
 - `a_million_pages_in_less_than_a_frame` (src/pdf_column/tests.rs): a time, with the feature pdf: cargo test --release --features heif,magick,pdf a_million_pages -- --ignored --nocapture
 
 ## Every release, with the test phone or the test server
@@ -80,7 +82,17 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `mtp_wpd_copy_inside_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `c1_copy_left_removed_live` (src/mtp/left/tests.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Windows only: Linux leaves the copy by closing, c1b_close_eyecansee_live)
 - `magick_component_live` (src/component.rs): downloads the real component
+- `a_folder_past_260_characters_updates_live` (src/watch.rs): a folder past the 260 characters of Windows' old limit, open in the grid, updates by itself (TD12B); it says how the watcher alone fares: --nocapture
+- `ctrl_v_while_the_photo_is_copied_live` (src/clip_keys/live.rs): the real clipboard of Windows, in the session of a VM (it writes over what is copied there): Ctrl + V while a large photo goes on it pastes the files and the photo is copied; the copy broken by a read, then the files pasted all the same (D237): --nocapture, --profile prova or --release
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
+- `crypt_read_only_live` (src/crypt/tests/win.rs): changes attributes of files
+- `crypt_compressed_live` (src/crypt/tests/win.rs): compact
+- `crypt_holes_live` (src/crypt/tests/win.rs): fsutil
+- `crypt_encrypted_by_windows_live` (src/crypt/tests/win.rs): cipher (EFS, not in Windows Home), in the session: through SSH Windows may not open the user's key, and the test says SKIPPED
+- `crypt_open_elsewhere_live` (src/crypt/tests/win.rs): starts PowerShell
+- `crypt_links_put_after_the_check_live` (src/crypt/tests/win.rs): mklink and links to files (administrator, or developer mode)
+- `crypt_long_path_live` (src/crypt/tests/win.rs): needs a disk with NTFS
+- `crypt_network_folder_live` (src/crypt/tests/win.rs): needs the share \\localhost\C$ (administrator)
 
 ## Every release, with the PDF engine of the published add-on
 
@@ -93,6 +105,8 @@ On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 - `pdf_engine_text_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.2 built from pdf-engine/ (#425), for the characters, the text and the search through it: EYECANSEE_PDF_ENGINE
 - `pdf_engine_password_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_write_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.5 (add-on 8206-3 or later, or a build of pdf-engine/), for a new PDF with some pages of another, moved and turned, and one before it, which says it does not know the request: EYECANSEE_PDF_ENGINE, EYECANSEE_PDF_ENGINE_OLD=<8206-1 or 8206-2>, each on its own too
+- `pdf_engine_words_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.6 (add-on 8206-4 or later, or a build of pdf-engine/), for what may stay in a new PDF of the pages left out, said in protocol 3: EYECANSEE_PDF_ENGINE
+- `an_encrypted_pdf_saved_over_itself_live` (src/pdf_pages/save/tests/live.rs): needs the PDF engine of the add-on 8206-4 or later, or a build of pdf-engine/, for an encrypted PDF whose pages are taken out, turned and moved, saved over itself through the whole app (#453): EYECANSEE_PDF_ENGINE
 - `a_pdf_saved_seen_by_the_engine_live` (src/convert/pdf_tests.rs): a TIFF of three pages saved as PDF from the viewer (#22), which then shows it with the engine: EYECANSEE_PDF_ENGINE
 
 On Windows, in the session of the Windows test machine (not through SSH), with the test executable built there with `--no-default-features --features heif,magick,pdf,print`:
@@ -118,6 +132,12 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `td3_phone_thumbnails_live` (src/thumb_queue/td3_live.rs): a measure of TD3 (the thumbnails of a phone's photos), needs the phone, EYECANSEE_MTP=<serial> and TD3_DIR
 - `merge94_live` (src/transfer/merge94_live.rs): a measure of #94 (a merge where every file is replaced), on a real server or the phone: EYECANSEE_SFTP, or EYECANSEE_MTP=<serial> and MERGE94_DIR
+- `d16d_speed_disk` (src/replace/fresh/speed.rs): a measure of D16D (the new files of a paste written under a hidden name first, beside the time under their own names from the start): 1000 files of 8 KB and 60 of 4 MB, TMPDIR on a real disk: by name, in --release, --nocapture
+- `d16d_speed_sftp` (src/replace/fresh/speed.rs): the same measure on the pretend SFTP server of the tests (nothing to plug in), behind a line with a delay of 0, 5 and 20 ms: in --release, --nocapture
+- `d16d_speed_server_live` (src/replace/fresh/speed.rs): the same measure on a real SFTP server (only the test account), in a new folder that is deleted, with a file of 200 MB too: EYECANSEE_SFTP, in --release, --nocapture
+- `d16d_stopped_here_live` (src/transfer/stopped.rs): a paste stopped on this computer (Cancel, an original cut short, a name taken before the last rename) while the disk writes a file of 512 MB, with nothing that makes it wait, leaves nothing of it (D16D): about 5 GB written in all, a file or two at a time, TMPDIR on a real disk
+- `d16d_a_full_disk_live` (src/transfer/stopped.rs): Linux: a paste stopped by a real disk that fills up (a made-up disk of 8 MB, in memory) leaves nothing of the file under way, in every kind of paste (D16D): `unshare --user --map-root-user --mount <test program> --ignored --exact transfer::stopped::d16d_a_full_disk_live`
+- `d16d_stopped_server_live` (src/transfer/stopped.rs): a paste stopped on a real SFTP server (only the test account) leaves nothing of the file under way (D16D): Cancel, an original cut short, a name taken before the last rename, also with the connection dropped, folders too; in a new folder that is deleted, files of 96 MB: EYECANSEE_SFTP, --nocapture
 - `audit_2_1_phone_move_deletes_a_photo_taken_meanwhile` (src/audit_family_1.rs): audit 2.1 (#194): needs the phone, EYECANSEE_MTP=<serial>
 - `audit_5_12_measure_a_pan_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `audit_5_12_measure_the_objects_drawn_again_at_every_pan` (src/edit/render.rs): a measure: by name, in --release
@@ -130,6 +150,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `audit_r6_cost` (src/model_measure/index.rs): only prints the times and the memory, large models: --release --nocapture
 - `audit_s4_headers_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
 - `axes_live` (src/model_export.rs): models of your own: EYECANSEE_AXES
+- `real_cr3_live` (src/decode/magick_cr3.rs): CR3 photos of the private collection: EYECANSEE_CR3
 - `bar_cost` (src/magick_addon.rs): a measure of time, printed with --nocapture
 - `beyond_phone_samples` (src/edit/save/tests.rs): phone photos of the private collection
 - `binary_as_before_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
@@ -137,8 +158,10 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `cad_size_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD_SIZE
 - `copy_jobs_live` (src/audio_job.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
+- `mp4_tags_live` (src/mp4/tags_tests.rs): videos of your own: EYECANSEE_TAGS_IN, EYECANSEE_TAGS_OUT
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
+- `declared_is_the_picture_live` (src/raw_size.rs): the private collection, every RAW under EYECANSEE_SAMPLES (read only): for the CR2, CR3, CRW, MRW and IIQ files the first size read before rawler (the one checked against the limit) is the size of the picture rawler gives; fails if one of the five formats has no file: `EYECANSEE_SAMPLES=<folder> cargo test declared_is_the_picture_live -- --ignored --nocapture`
 - `crw_portrait_live` (src/raw_meta.rs): a RAW of the private collection
 - `cups_margins_live` (src/print/cups.rs): needs CUPS on this computer and a print queue: EYECANSEE_PRINTER (and EYECANSEE_PAPER, EYECANSEE_PAPER_MM for a paper other than A4); reads only, prints nothing
 - `devices_now` (src/devices.rs): prints the devices of this computer
@@ -159,6 +182,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `ftplf_proftpd_live` (src/ftp/tests/file_links.rs): needs the ProFTPD of a test container with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `links_live` (src/ftp/tests/links_listed.rs): a real FTP server with made-up data (vsftpd, pyftpdlib, ProFTPD with ShowSymlinks on and off in throwaway containers, a Storage Box's test account): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
 - `spaces_live` (src/ftp/tests/links_listed.rs): names with a space at an end beside a link, on a real FTP server with made-up data (the servers of `links_live`); prints what went, to compare with the server's own files: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
+- `spaces_vsftpd_live` (src/ftp/tests/spaces.rs): needs the vsftpd of a test container with the data made (names with a space in front, and with a dot): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
+- `hidden_names_ftp_live` (src/ftp/tests/hidden_live.rs): needs a real FTP server that leaves the names with a dot out of its lists (vsftpd as installed, in a throwaway container): every way to write under a name a hidden item has; in a folder of its own, made-up data: EYECANSEE_FTP
+- `hidden_names_sftp_live` (src/ftp/tests/hidden_live.rs): the same on a real SFTP server, to compare (only the test account): EYECANSEE_SFTP
 - `ftpfc_live` (src/ftp/tests/files_told.rs): a link to a file beside the file, in the duplicates, on a real FTP server with made-up data (the Apache FtpServer, pyftpdlib and others in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `the_class_of_the_window_shown` (src/window_options/x11_class.rs): the program itself on an X server without a screen: needs mutter, Xwayland, dbus-run-session and the program built (`cargo build`)
 - `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
@@ -191,10 +217,16 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `occt_engine_cost_live` (src/occt_engine/live_tests.rs): the cost of the CAD engine as a program for each file (#175: its start, then each model read whole, with its bytes): EYECANSEE_OCCT, EYECANSEE_STEP, --nocapture
 - `occt_engine_ends_with_eyecansee_live` (src/occt_engine/win_tests.rs): on Windows, the real CAD engine ends with an EyeCanSee ended from outside, and starts no other program (#175, its job object): EYECANSEE_OCCT, EYECANSEE_STEP_BIG=<a model that takes it some seconds>, --nocapture
 - `occt_engine_low_cap_live` (src/occt_engine/live_tests.rs): the real CAD engine under low memory caps (120-400 MB, on Windows from 4) ends within seconds, never waited for until its time (#175: a thread of Open CASCADE's pool that could not start): EYECANSEE_OCCT, EYECANSEE_STEP_FILE=<nist_ftc_09_asme1_ap242-e1.stp of test-files>, --nocapture
+- `occt_engine_parts_beside_live` (src/occt_engine/parts_live_tests.rs): the real CAD engine reads the parts of a STEP assembly that are in files beside the one opened (all made up by the test): EYECANSEE_OCCT, --nocapture
+- `occt_engine_parts_of_parts_live` (src/occt_engine/parts_live_tests.rs): the same for the parts of a part, and a part that has itself or the file opened among its own: EYECANSEE_OCCT, --nocapture
+- `occt_engine_parts_outside_live` (src/occt_engine/parts_live_tests.rs): a part named anywhere else than beside the file opened is missing, and the rest opens: EYECANSEE_OCCT, --nocapture
+- `occt_engine_parts_windows_paths_live` (src/occt_engine/parts_live_tests.rs): on Windows, the parts of a file opened by a long path and from a network folder: EYECANSEE_OCCT, --nocapture
 - `occt_engine_stopped_live` (src/occt_engine/win_tests.rs): on Windows, the real CAD engine is stopped after its time and none is left (#175): EYECANSEE_OCCT, EYECANSEE_STEP_BIG=<a model that takes it some seconds>, --nocapture
+- `occt_engine_whole_or_nothing_live` (src/occt_engine/live_tests.rs): on Linux, the real CAD engine under memory caps from 262 to 700 MB gives the whole model or says its memory ran out, never a crash nor a part of the model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE=<linkrods.step of test-files>, --nocapture
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `eyecansee_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, in the session: EyeCanSee with a PDF, started where Windows lets its engine in no job, open for 25 s to see what it says (#396): EYECANSEE_EXE, EYECANSEE_TEST_PDF
+- `one_size_live` (src/decode/shown_size/tests.rs): files of your own: EYECANSEE_SAMPLES
 - `open_copy_leaves_the_runtime_free` (src/open_copy.rs): 16/12 OC2, 1 GB of memory and timing (a task of the runtime at most 50 ms late): --release, TMPDIR on a disk, --nocapture
 - `pdf_engine_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, started by a program in no job object (a window of the session, not SSH): the PDF engine where Windows lets it in no job: it works with its own block on other programs, or is not used (#396): EYECANSEE_PDF_ENGINE
 - `pdf_engine_old_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
@@ -211,9 +243,11 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `quebec_city_live` (src/meta.rs): a photo of the private collection
 - `r1_measure_a_large_paste` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `r1_measure_the_frames_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
+- `raf_crop_refused_live` (src/raw_meta.rs): the private collection, the RAF files under EYECANSEE_SAMPLES (read only): with a crop two pixels wider than the sensor written in the copy in memory each is refused before rawler, and still shows a picture (ImageMagick's with `magick`, else the camera's own); prints the two sizes: `EYECANSEE_SAMPLES=<folder> cargo test raf_crop_refused_live -- --ignored --nocapture`
 - `raw_header` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
 - `raw_issue7_live` (src/decode.rs): RAW files of the private collection: EYECANSEE_RAW
 - `raw_photos_by_content_live` (src/inside/tests.rs): RAW files of the private collection: EYECANSEE_RAW
+- `raw_samples_live` (src/raw_size.rs): the private collection, every RAW under EYECANSEE_SAMPLES (read only): no real file is refused for its counts, and one line each (`RAW <name>`: the size of the metadata panel, the picture's size and a sum of its pixels, or its error) to compare before and after a change to `raw_size.rs`, `raw_counts.rs`, `raw_meta.rs` or to rawler's version: `EYECANSEE_SAMPLES=<folder> cargo test --profile prova raw_samples_live -- --ignored --nocapture | grep '^RAW ' > <file>`, then `diff` of the two files
 - `reading_times_live` (src/read_live.rs): a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)
 - `rename_only_case_caseless_live` (src/source.rs): needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR
 - `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release
@@ -278,6 +312,10 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `a_locked_file_stays_locked` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `signatures_and_what_the_owner_allows` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_file_open_stays_as_it_was` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `an_encrypted_file_can_be_read_written_anew` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_new_file_that_cannot_be_read_is_refused` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_words_go_from_harder_files` (pdf-engine/src/words_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_words_that_stay_are_said` (pdf-engine/src/words_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_largest_file_is_written_in_time` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES
 - `the_fields_of_a_page_taken_out_go` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_group_of_buttons_divided_is_written` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
@@ -285,6 +323,6 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `the_words_of_the_tags_go` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `what_cannot_be_taken_out_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_form_only_pdfium_reads_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
-- `a_form_in_a_broken_file_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_fields_of_a_broken_file_go` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_doubtful_file_is_made_again` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_collection_without_a_page` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium and the private collection, or another folder of PDFs, each made without a page: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES; EYECANSEE_FORMS_OUT=<folder> keeps the new files that lost a field, for other programs to open

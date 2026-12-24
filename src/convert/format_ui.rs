@@ -3,22 +3,71 @@
 
 use eframe::egui;
 
+use super::measures::Columns;
 use super::{Window, keeps_hdr};
 use crate::batch::with_ext;
+use crate::confirm::FollowList;
 use crate::encode::pdf::Paper;
 use crate::encode::{Chroma, Format, Options, Original, PngFilter, TiffCompression};
 use crate::i18n::I18n;
 use crate::meta_strip::Keep;
-use crate::confirm::FollowList;
+
+/// Where the name of a control goes: after it, or before it, in a column of its own.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Names {
+    /// The options of Convert….
+    After,
+    /// The panel of Save as….
+    Before(Columns),
+}
+
+/// "Quality:", the name of a control as written before it.
+pub(super) fn before(i18n: &I18n, name: &str) -> String {
+    i18n.t_plain("convert-named", &[("name", name)])
+}
+
+/// The width of `text` on one line.
+pub(super) fn wide(ui: &egui::Ui, text: &str) -> f32 {
+    egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x
+}
+
+/// A control with its name before it, in the column `c` gives it, or above it when it gives none.
+/// `add` draws the control, and is given its label.
+fn named<R>(ui: &mut egui::Ui, c: Columns, name: String, add: impl FnOnce(&mut egui::Ui, &egui::Response) -> R) -> R {
+    if c.names <= 0.0 {
+        let label = ui.label(name);
+        return ui.horizontal(|ui| add(ui, &label)).inner;
+    }
+    // In the middle of the row, as the text of the control; a long name goes on two lines.
+    let tall = egui::WidgetText::from(name.as_str()).into_galley(ui, Some(egui::TextWrapMode::Wrap), c.names, egui::TextStyle::Body).size().y;
+    let above = ((ui.spacing().interact_size.y - tall) / 2.0).max(0.0);
+    ui.horizontal(|ui| {
+        let label = ui.vertical(|ui| {
+            ui.set_width(c.names);
+            ui.add_space(above);
+            ui.add(egui::Label::new(name).wrap())
+        });
+        add(ui, &label.inner)
+    })
+    .inner
+}
+
+/// A list as wide as its column whatever is chosen, its text cut rather than past the edge.
+fn box_in(id: &str, c: Columns, shown: impl Into<egui::WidgetText>) -> egui::ComboBox<'static> {
+    egui::ComboBox::from_id_salt(id).width(c.field).truncate().selected_text(shown)
+}
 
 /// The output format; the name takes its extension.
-pub(super) fn format_choice(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
+pub(super) fn format_choice(ui: &mut egui::Ui, w: &mut Window, c: Columns, i18n: &I18n) {
     let o = &mut w.options;
-    let before = o.format;
-    egui::ComboBox::from_label(i18n.t("convert-format")).selected_text(o.format.label()).show_list(ui, |ui| {
-        format_entries(ui, Format::listed(), |ui, f| _ = format_entry(ui, &mut o.format, f, f, i18n));
+    let was = o.format;
+    named(ui, c, before(i18n, &i18n.t("convert-format")), |ui, label| {
+        let list = box_in("convert-format", c, o.format.label()).show_list(ui, |ui| {
+            format_entries(ui, Format::listed(), |ui, f| _ = format_entry(ui, &mut o.format, f, f, i18n));
+        });
+        list.response.labelled_by(label.id);
     });
-    if o.format != before {
+    if o.format != was {
         w.name = with_ext(&w.name, o.format);
     }
 }
@@ -72,113 +121,146 @@ pub(super) fn heic_when_ready(w: &mut Window, state: crate::heic_write::State) {
     }
 }
 
-/// A slider of whole numbers with its name, its marks and its value.
-fn whole<T: egui::emath::Numeric>(ui: &mut egui::Ui, v: &mut T, range: std::ops::RangeInclusive<T>, label: String) -> egui::Response {
+/// A slider of whole numbers with its name, its marks and its value; `hint` under the pointer.
+fn whole<T: egui::emath::Numeric>(ui: &mut egui::Ui, v: &mut T, range: std::ops::RangeInclusive<T>, names: Names, name: String, hint: Option<&str>, i18n: &I18n) {
     let marks = crate::ticked::Marks::whole(&range);
-    crate::ticked::add(ui, egui::Slider::new(v, range).text(label), &marks)
+    let slider = egui::Slider::new(v, range);
+    let hint = |r: egui::Response| hint.map(|id| r.on_hover_text(i18n.t(id)));
+    match names {
+        Names::After => _ = hint(crate::ticked::add(ui, slider.text(name), &marks)),
+        Names::Before(c) => named(ui, c, before(i18n, &name), |ui, label| {
+            // With the number after it, as wide as a list.
+            ui.spacing_mut().slider_width = c.field - ui.spacing().item_spacing.x - ui.spacing().interact_size.x;
+            let r = crate::ticked::add(ui, slider, &marks).labelled_by(label.id);
+            hint(r);
+            hint(label.clone());
+        }),
+    }
 }
 
-fn quality(ui: &mut egui::Ui, v: &mut u8, label: String) {
-    whole(ui, v, 1..=100, label);
+fn quality(ui: &mut egui::Ui, v: &mut u8, names: Names, i18n: &I18n) {
+    whole(ui, v, 1..=100, names, i18n.t("convert-quality"), None, i18n);
 }
 
-/// The options of the chosen format's encoder, for an image with transparency (`alpha`) or larger
-/// than an icon (`big`); with several images, as if they all were.
+/// A drop-down list with its name, that of the text `id`.
+fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut V, entries: Vec<(V, String)>, names: Names, id: &str, i18n: &I18n) {
+    let shown = entries.iter().find(|(v, _)| v == current).map(|(_, l)| l.clone()).unwrap_or_default();
+    let choices = |ui: &mut egui::Ui| {
+        for (v, label) in entries {
+            crate::confirm::choice(ui, current, v, label);
+        }
+    };
+    match names {
+        Names::After => _ = egui::ComboBox::from_label(i18n.t(id)).selected_text(shown).show_list(ui, choices),
+        Names::Before(c) => named(ui, c, before(i18n, &i18n.t(id)), |ui, label| _ = box_in(id, c, shown).show_list(ui, choices).response.labelled_by(label.id)),
+    }
+}
+
+/// Lossy or lossless, side by side; with the names before the controls, under these.
+fn lossless_choice(ui: &mut egui::Ui, lossless: &mut bool, names: Names, i18n: &I18n) {
+    ui.horizontal(|ui| {
+        if let Names::Before(c) = names
+            && c.names > 0.0
+        {
+            ui.add_space(c.names + ui.spacing().item_spacing.x);
+        }
+        ui.radio_value(lossless, false, i18n.t("convert-lossy"));
+        ui.radio_value(lossless, true, i18n.t("convert-lossless-mode"));
+    });
+}
+
+/// What the format does to an image with transparency (`alpha`) or larger than an icon (`big`).
+pub(super) fn format_note(o: &Options, alpha: bool, big: bool, i18n: &I18n) -> Option<String> {
+    let id = match o.format {
+        Format::Jpeg | Format::Hdr if alpha => "convert-on-white",
+        // A PDF may keep it.
+        Format::Pdf if alpha && !o.pdf_lossless => "convert-pdf-on-white",
+        Format::Ico if big => "convert-ico-reduced",
+        _ => return None,
+    };
+    Some(i18n.t(id))
+}
+
+/// The formats of `options`: the others have nothing to choose but the metadata.
+pub(super) fn has_options(f: Format) -> bool {
+    !matches!(f, Format::Bmp | Format::Qoi | Format::Ico | Format::Pnm | Format::Exr | Format::Hdr | Format::Farbfeld)
+}
+
+/// The options of the chosen format's encoder in Convert…, for an image with transparency (`alpha`)
+/// or larger than an icon (`big`); with several images, as if they all were.
 pub(crate) fn format_options(ui: &mut egui::Ui, o: &mut Options, alpha: bool, big: bool, i18n: &I18n) {
+    if let Some(note) = format_note(o, alpha, big, i18n) {
+        ui.weak(note);
+    }
+    options(ui, o, alpha, Names::After, i18n);
+}
+
+/// The options of the chosen format's encoder, for an image with transparency or not (`alpha`).
+pub(super) fn options(ui: &mut egui::Ui, o: &mut Options, alpha: bool, names: Names, i18n: &I18n) {
     let t = |id| i18n.t(id);
     match o.format {
-        Format::Jpeg | Format::Hdr if alpha => _ = ui.weak(t("convert-on-white")),
-        // A PDF may keep it.
-        Format::Pdf if alpha && !o.pdf_lossless => _ = ui.weak(t("convert-pdf-on-white")),
-        _ => {}
-    }
-    match o.format {
-        Format::Jpeg => jpeg_options(ui, o, i18n),
-        Format::Png => png_options(ui, o, i18n),
-        Format::Webp => webp_options(ui, o, i18n),
+        Format::Jpeg => jpeg_options(ui, o, names, i18n),
+        Format::Png => png_options(ui, o, names, i18n),
+        Format::Webp => webp_options(ui, o, names, i18n),
         Format::Avif => {
-            quality(ui, &mut o.avif_quality, t("convert-quality"));
+            quality(ui, &mut o.avif_quality, names, i18n);
             if alpha {
-                quality(ui, &mut o.avif_alpha_quality, t("convert-alpha-quality"));
+                whole(ui, &mut o.avif_alpha_quality, 1..=100, names, t("convert-alpha-quality"), None, i18n);
             }
-            whole(ui, &mut o.avif_speed, 1..=10, t("convert-speed")).on_hover_text(t("convert-speed-hint"));
+            whole(ui, &mut o.avif_speed, 1..=10, names, t("convert-speed"), Some("convert-speed-hint"), i18n);
             ui.checkbox(&mut o.avif_ten_bit, t("convert-ten-bit"));
             ui.checkbox(&mut o.avif_rgb, t("convert-avif-rgb"));
         }
         Format::Heic => {
-            quality(ui, &mut o.heic_quality, t("convert-quality"));
+            quality(ui, &mut o.heic_quality, names, i18n);
             ui.add_enabled(crate::heic_write::ready().is_some_and(|r| r.ten_bit), egui::Checkbox::new(&mut o.heic_ten_bit, t("convert-ten-bit")));
         }
-        Format::Tiff => tiff_options(ui, o, i18n),
-        Format::Pdf => pdf_options(ui, o, i18n),
-        Format::Gif => {
-            whole(ui, &mut o.gif_quality, 1..=30, t("convert-gif-quality"));
-        }
-        Format::Tga => {
-            ui.checkbox(&mut o.tga_rle, t("convert-tga-rle"));
-        }
-        Format::Ico if big => {
-            ui.weak(t("convert-ico-reduced"));
-        }
+        Format::Tiff => tiff_options(ui, o, names, i18n),
+        Format::Pdf => pdf_options(ui, o, names, i18n),
+        Format::Gif => whole(ui, &mut o.gif_quality, 1..=30, names, t("convert-gif-quality"), None, i18n),
+        Format::Tga => _ = ui.checkbox(&mut o.tga_rle, t("convert-tga-rle")),
         Format::Bmp | Format::Qoi | Format::Ico | Format::Pnm | Format::Exr | Format::Hdr | Format::Farbfeld => {}
     }
 }
 
-/// The quality of a JPEG file, or of the pictures of a PDF.
-fn jpeg_quality(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
+fn jpeg_options(ui: &mut egui::Ui, o: &mut Options, names: Names, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    quality(ui, &mut o.jpeg_quality, t("convert-quality"));
-    egui::ComboBox::from_label(t("convert-chroma"))
-        .selected_text(t(match o.chroma {
-            Chroma::Full => "convert-chroma-full",
-            Chroma::Half => "convert-chroma-half",
-            Chroma::Quarter => "convert-chroma-quarter",
-            Chroma::Grey => "convert-chroma-grey",
-        }))
-        .show_list(ui, |ui| {
-            crate::confirm::choice(ui, &mut o.chroma, Chroma::Full, t("convert-chroma-full"));
-            crate::confirm::choice(ui, &mut o.chroma, Chroma::Half, t("convert-chroma-half"));
-            crate::confirm::choice(ui, &mut o.chroma, Chroma::Quarter, t("convert-chroma-quarter"));
-            crate::confirm::choice(ui, &mut o.chroma, Chroma::Grey, t("convert-chroma-grey"));
-        });
-}
-
-fn jpeg_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
-    let t = |id| i18n.t(id);
-    ui.add_enabled_ui(!o.jpeg_lossless, |ui| jpeg_quality(ui, o, i18n));
+    ui.add_enabled_ui(!o.jpeg_lossless, |ui| {
+        quality(ui, &mut o.jpeg_quality, names, i18n);
+        chroma(ui, o, names, i18n);
+    });
     ui.checkbox(&mut o.progressive, t("convert-progressive"));
     ui.checkbox(&mut o.optimize, t("convert-optimize"));
     ui.checkbox(&mut o.arithmetic, t("convert-arithmetic"));
     ui.checkbox(&mut o.jpeg_lossless, t("convert-jpeg-lossless"));
 }
 
+/// The colour detail of a JPEG file, or of the pictures of a PDF.
+fn chroma(ui: &mut egui::Ui, o: &mut Options, names: Names, i18n: &I18n) {
+    let kinds = [(Chroma::Full, "convert-chroma-full"), (Chroma::Half, "convert-chroma-half"), (Chroma::Quarter, "convert-chroma-quarter"), (Chroma::Grey, "convert-chroma-grey")];
+    list(ui, &mut o.chroma, kinds.map(|(c, id)| (c, i18n.t(id))).into(), names, "convert-chroma", i18n);
+}
+
 /// The page, then as WebP: lossy, as a JPEG, or lossless.
-fn pdf_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
-    let t = |id| i18n.t(id);
+fn pdf_options(ui: &mut egui::Ui, o: &mut Options, names: Names, i18n: &I18n) {
     let label = |p: Paper| match p {
         Paper::A4 => "A4".to_string(),
         Paper::A3 => "A3".to_string(),
         Paper::Letter => "Letter".to_string(),
-        Paper::Image => t("convert-pdf-paper-image"),
+        Paper::Image => i18n.t("convert-pdf-paper-image"),
     };
-    egui::ComboBox::from_label(t("convert-pdf-page")).selected_text(label(o.pdf_paper)).show_list(ui, |ui| {
-        for p in Paper::ALL {
-            crate::confirm::choice(ui, &mut o.pdf_paper, p, label(p));
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.radio_value(&mut o.pdf_lossless, false, t("convert-lossy"));
-        ui.radio_value(&mut o.pdf_lossless, true, t("convert-lossless-mode"));
-    });
+    list(ui, &mut o.pdf_paper, Paper::ALL.into_iter().map(|p| (p, label(p))).collect(), names, "convert-pdf-page", i18n);
+    lossless_choice(ui, &mut o.pdf_lossless, names, i18n);
     if !o.pdf_lossless {
-        jpeg_quality(ui, o, i18n);
+        quality(ui, &mut o.jpeg_quality, names, i18n);
+        chroma(ui, o, names, i18n);
     }
 }
 
-fn png_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
+fn png_options(ui: &mut egui::Ui, o: &mut Options, names: Names, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    whole(ui, &mut o.png_level, 0..=9, t("convert-png-level"));
-    let filters = [
+    whole(ui, &mut o.png_level, 0..=9, names, t("convert-png-level"), None, i18n);
+    let filters = vec![
         (PngFilter::Adaptive, t("convert-filter-adaptive")),
         (PngFilter::None, t("convert-none")),
         (PngFilter::Sub, "Sub".to_string()),
@@ -186,32 +268,24 @@ fn png_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
         (PngFilter::Avg, t("convert-filter-average")),
         (PngFilter::Paeth, "Paeth".to_string()),
     ];
-    let shown = filters.iter().find(|(f, _)| *f == o.png_filter).map(|(_, l)| l.clone()).unwrap_or_default();
-    egui::ComboBox::from_label(t("convert-png-filter")).selected_text(shown).show_list(ui, |ui| {
-        for (f, label) in filters {
-            crate::confirm::choice(ui, &mut o.png_filter, f, label);
-        }
-    });
+    list(ui, &mut o.png_filter, filters, names, "convert-png-filter", i18n);
 }
 
-fn webp_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
+fn webp_options(ui: &mut egui::Ui, o: &mut Options, names: Names, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    ui.horizontal(|ui| {
-        ui.radio_value(&mut o.webp_lossless, false, t("convert-lossy"));
-        ui.radio_value(&mut o.webp_lossless, true, t("convert-lossless-mode"));
-    });
+    lossless_choice(ui, &mut o.webp_lossless, names, i18n);
     if o.webp_lossless {
-        whole(ui, &mut o.near_lossless, 0..=100, t("convert-near-lossless"));
+        whole(ui, &mut o.near_lossless, 0..=100, names, t("convert-near-lossless"), None, i18n);
     } else {
-        quality(ui, &mut o.webp_quality, t("convert-quality"));
+        quality(ui, &mut o.webp_quality, names, i18n);
         ui.checkbox(&mut o.sharp_yuv, t("convert-sharp-yuv"));
     }
-    whole(ui, &mut o.webp_effort, 0..=6, t("convert-effort")).on_hover_text(t("convert-speed-hint"));
+    whole(ui, &mut o.webp_effort, 0..=6, names, t("convert-effort"), Some("convert-speed-hint"), i18n);
 }
 
-fn tiff_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
+fn tiff_options(ui: &mut egui::Ui, o: &mut Options, names: Names, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    let kinds = [
+    let kinds = vec![
         (TiffCompression::None, t("convert-none")),
         (TiffCompression::Lzw, "LZW".to_string()),
         (TiffCompression::DeflateFast, t("convert-deflate-fast")),
@@ -219,18 +293,13 @@ fn tiff_options(ui: &mut egui::Ui, o: &mut Options, i18n: &I18n) {
         (TiffCompression::DeflateBest, t("convert-deflate-best")),
         (TiffCompression::PackBits, "PackBits".to_string()),
     ];
-    let shown = kinds.iter().find(|(k, _)| *k == o.tiff).map(|(_, l)| l.clone()).unwrap_or_default();
-    egui::ComboBox::from_label(t("convert-compression")).selected_text(shown).show_list(ui, |ui| {
-        for (k, label) in kinds {
-            crate::confirm::choice(ui, &mut o.tiff, k, label);
-        }
-    });
+    list(ui, &mut o.tiff, kinds, names, "convert-compression", i18n);
     let predictor = matches!(o.tiff, TiffCompression::Lzw | TiffCompression::DeflateFast | TiffCompression::Deflate | TiffCompression::DeflateBest);
     ui.add_enabled(predictor, egui::Checkbox::new(&mut o.tiff_predictor, t("convert-predictor")));
 }
 
-/// What the new file keeps of the original's metadata (#55), as a list: in Save as, Convert and
-/// the editor's confirmation.
+/// What the new file keeps of the original's metadata (#55), as a list, in Convert and the
+/// editor's confirmation.
 /// In a narrow column the name goes under the list, and the list's text is cut rather than the
 /// list going past the window's edge (G2, 30/11).
 pub(crate) fn meta_choice(ui: &mut egui::Ui, keep: &mut Keep, i18n: &I18n) -> egui::Response {
@@ -257,27 +326,26 @@ pub(crate) fn meta_choice(ui: &mut egui::Ui, keep: &mut Keep, i18n: &I18n) -> eg
     list
 }
 
-/// Whether the format loses quality, and the metadata kept when both the original and the format have some.
-pub(super) fn meta_options(ui: &mut egui::Ui, o: &mut Options, (original, covered): (&Original, bool), i18n: &I18n) {
+/// The metadata kept, in Save as…: the list, or for a format that holds none, or only the
+/// resolution (BMP), a box. Greyed when there is nothing to choose, with why under the pointer.
+pub(super) fn meta_row(ui: &mut egui::Ui, o: &mut Options, original: &Original, c: Columns, i18n: &I18n) {
     let t = |id| i18n.t(id);
-    let lossless = match o.format {
-        Format::Png | Format::Tiff | Format::Bmp | Format::Qoi | Format::Tga | Format::Pnm | Format::Exr | Format::Farbfeld => true,
-        Format::Ico => original.image.width().max(original.image.height()) <= crate::encode::ICO_SIDE,
-        Format::Webp => o.webp_lossless && o.near_lossless == 100,
-        Format::Jpeg => o.jpeg_lossless,
-        Format::Pdf => o.pdf_lossless,
-        _ => false,
-    };
-    if lossless {
-        ui.weak(t("convert-lossless"));
-    } else if o.format == Format::Gif {
-        ui.weak(t("convert-gif"));
-    }
     let (can_meta, hint) = original.meta_box(o.format);
     // A format with metadata: all, all but the place, or only the colour profile (#55). A BMP
     // holds only the resolution: kept or not.
     let r = if o.format.holds_meta() {
-        ui.add_enabled_ui(can_meta, |ui| meta_choice(ui, &mut o.meta, i18n)).response
+        ui.add_enabled_ui(can_meta, |ui| {
+            named(ui, c, before(i18n, &t("meta-keep")), |ui, label| {
+                label.clone().on_hover_text(t("meta-keep-hint"));
+                let list = box_in("meta-keep", c, t(o.meta.label())).show_list(ui, |ui| {
+                    for k in Keep::ALL {
+                        crate::confirm::choice(ui, &mut o.meta, k, t(k.label()));
+                    }
+                });
+                list.response.labelled_by(label.id);
+            });
+        })
+        .response
     } else {
         let mut keep = o.meta != Keep::Nothing;
         let r = ui.add_enabled(can_meta, egui::Checkbox::new(&mut keep, t(o.format.meta_label())));
@@ -289,13 +357,37 @@ pub(super) fn meta_options(ui: &mut egui::Ui, o: &mut Options, (original, covere
     if let Some(hint) = hint {
         r.on_hover_text(t(hint)).on_disabled_hover_text(t(hint));
     }
+}
+
+/// Whether the new file has the very pixels of the original, or how many colours a GIF has.
+pub(super) fn loss_note(o: &Options, original: &Original, i18n: &I18n) -> Option<String> {
+    let lossless = match o.format {
+        Format::Png | Format::Tiff | Format::Bmp | Format::Qoi | Format::Tga | Format::Pnm | Format::Exr | Format::Farbfeld => true,
+        Format::Ico => original.image.width().max(original.image.height()) <= crate::encode::ICO_SIDE,
+        Format::Webp => o.webp_lossless && o.near_lossless == 100,
+        Format::Jpeg => o.jpeg_lossless,
+        Format::Pdf => o.pdf_lossless,
+        _ => false,
+    };
+    match o.format {
+        _ if lossless => Some(i18n.t("convert-lossless")),
+        Format::Gif => Some(i18n.t("convert-gif")),
+        _ => None,
+    }
+}
+
+/// What of the original's metadata the user may not expect: the place still in the new file of a
+/// picture with something covered (`covered`), an Ultra HDR photo that loses its HDR.
+pub(super) fn meta_alerts(o: &Options, original: &Original, covered: bool, i18n: &I18n) -> Vec<String> {
+    let mut out = Vec::new();
     // A cover box of the editor hides pixels, not where the photo was taken (#359).
-    if can_meta && o.format.holds_meta() && crate::meta_strip::warn_place(covered, o.meta, || original.has_place(o.format)) {
-        ui.label(crate::theme::alert(t("edit-place-kept")));
+    if original.meta_box(o.format).0 && o.format.holds_meta() && crate::meta_strip::warn_place(covered, o.meta, || original.has_place(o.format)) {
+        out.push(i18n.t("edit-place-kept"));
     }
     if original.hdr.is_some() && !keeps_hdr(o) {
-        ui.label(crate::theme::alert(t("convert-ultra-hdr-lost")));
+        out.push(i18n.t("convert-ultra-hdr-lost"));
     }
+    out
 }
 
 #[cfg(all(test, unix))]

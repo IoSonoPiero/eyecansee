@@ -265,6 +265,9 @@ impl App {
                 rows.insert(at, (self.i18n.t(label), self.meta_value("meta-taken", taken)));
             }
         }
+        if crate::decode::is_encrypted(&f.path) {
+            ui.label(self.i18n.t("crypt-tip"));
+        }
         let font = egui::FontId::new(egui::TextStyle::Body.resolve(ui.style()).size, egui::FontFamily::Name(crate::fonts::BOLD.into()));
         let color = ui.visuals().text_color();
         // The labels' column as wide as the longest label, each one right-aligned in it.
@@ -359,16 +362,7 @@ impl App {
                 ui.separator();
                 ui.label(self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]));
             }
-            if self.turn_changed() {
-                ui.separator();
-                ui.label(crate::theme::alert(self.i18n.t(if self.preparing.as_ref() == Some(&f.path) {
-                    "status-preparing"
-                } else if self.saving.contains(&f.path) {
-                    "status-saving"
-                } else {
-                    "status-modified"
-                })));
-            }
+            self.save_status(ui, &f.path);
             ui.separator();
             ui.label(self.human_size(f.size));
             let taken = match &self.meta {
@@ -469,7 +463,7 @@ impl App {
                 }
                 if fits {
                     ui.separator();
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(job).truncate()).on_hover_text(crate::measure_view::joined(&parts)));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| crate::theme::one_line(ui, job, crate::measure_view::joined(&parts)));
                 }
             }
             (([keys, layers, copy], zoom.flatten()), need)

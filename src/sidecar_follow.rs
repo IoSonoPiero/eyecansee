@@ -20,19 +20,79 @@ pub async fn following(op: &Store, path: &str, names: &HashSet<String>) -> Vec<S
 /// The sidecars of the photo `path` among `names` (`following`), those shared with another photo
 /// too, each with whether it is (`sidecar::shared`): a copy takes them all.
 pub async fn its_sidecars(op: &Store, path: &str, names: &HashSet<String>) -> Vec<(String, bool)> {
+    found(op, path, names).await.into_iter().filter(|s| s.unread.is_none()).map(|s| (s.path, s.shared)).collect()
+}
+
+/// What `along` found.
+#[derive(Debug, Default, PartialEq)]
+pub struct Along {
+    /// The sidecars that go with the photos.
+    pub with: Vec<String>,
+    /// Those that stay, being also of a photo not among them.
+    pub stay: Vec<String>,
+    /// Those that cannot be read, each with why: they may be of another photo.
+    pub unread: Vec<(String, String)>,
+}
+
+/// The sidecars that go with `photos` when they leave their folders together (encrypted, D263), as
+/// the deletion of one after the other takes them (`delete`): one shared by two photos goes with the
+/// last of them, and stays when one of them does. One that cannot be read, which a deletion leaves
+/// without a word, is told.
+pub async fn along(op: &Store, photos: &[String]) -> Along {
+    let mut folders = Folders::new();
+    let (mut out, mut stay) = (Along::default(), std::collections::BTreeSet::new());
+    for photo in photos.iter().filter(|p| !crate::sidecar::names(p).is_empty()) {
+        let dir = parent(photo);
+        if !folders.contains_key(&dir) {
+            folders.insert(dir.clone(), op.names(&dir).await.unwrap_or_default());
+        }
+        let Some(names) = folders.get_mut(&dir) else { continue };
+        for side in found(op, photo, names).await {
+            if side.unread.is_none() && side.shared {
+                stay.insert(side.path);
+                continue;
+            }
+            names.remove(name(&side.path));
+            stay.remove(&side.path);
+            match side.unread {
+                Some(why) => out.unread.push((side.path, why)),
+                None => out.with.push(side.path),
+            }
+        }
+        names.remove(name(photo));
+    }
+    out.stay = stay.into_iter().collect();
+    out
+}
+
+/// A sidecar of a photo.
+struct Side {
+    path: String,
+    /// Also of another photo (`sidecar::shared`).
+    shared: bool,
+    /// Why it cannot be read: whose it is goes by its name alone, as if it named no extension.
+    unread: Option<String>,
+}
+
+/// The sidecars of the photo `path` among `names`, those that cannot be read too.
+async fn found(op: &Store, path: &str, names: &HashSet<String>) -> Vec<Side> {
     let dir = parent(path);
     let mut out = Vec::new();
     for side in among(name(path), names) {
         let full = format!("{dir}{side}");
-        let its = match crate::sidecar::surely(path, &full) {
-            Some(sure) => sure.then_some(false),
-            None => match op.read(&full).await {
-                Ok(x) => crate::sidecar::is_its(op, path, &full, &x, Some(names)).await.then(|| crate::sidecar::shared(path, &full, &x, names)),
-                Err(_) => None,
-            },
+        if let Some(sure) = crate::sidecar::surely(path, &full) {
+            if sure {
+                out.push(Side { path: full, shared: false, unread: None });
+            }
+            continue;
+        }
+        let (xmp, unread) = match op.read(&full).await {
+            Ok(xmp) => (xmp, None),
+            Err((_, why)) => (Default::default(), Some(why)),
         };
-        if let Some(shared) = its {
-            out.push((full, shared));
+        if crate::sidecar::is_its(op, path, &full, &xmp, Some(names)).await {
+            let shared = crate::sidecar::shared(path, &full, &xmp, names);
+            out.push(Side { path: full, shared, unread });
         }
     }
     out
@@ -261,7 +321,7 @@ async fn free_on_disk(op: &Store, dest: &str, own: &str, side_names: &[String], 
 /// `ftp::Server::exists`), so there the folder is read for each item, as before.
 async fn surely_absent(op: &Store, path: &str) -> bool {
     match op {
-        Store::Dal(dal) => matches!(dal.exists(path).await, Ok(false)),
+        Store::Dal(dal) => matches!(crate::source::dal_is_folder(dal, path).await, Err((crate::source::NOT_FOUND, _))),
         Store::Sftp(server) => server.absent(path).await,
         Store::Mtp(_) | Store::Ftp(_) => false,
     }
@@ -599,6 +659,68 @@ mod tests {
         assert_eq!(names(&f, &t), ["a.NEF", "a.xmp"]);
         f.rt.block_on(restore(&f.op, &format!("{t}/a.NEF"), Conflict::Ask, &mut run)).unwrap();
         assert_eq!(names(&f, "d"), ["a.CR2", "a.NEF", "a.xmp"]);
+    }
+
+    /// D263: the sidecars encrypted with some photos are those a deletion of the same photos takes: the
+    /// photo's own, a shared one with the last of its photos, that of a RAW photo not with the
+    /// "a.JPG" beside it.
+    #[test]
+    fn along_as_a_deletion() {
+        let jpeg = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><r xmlns:p="http://ns.adobe.com/photoshop/1.0/" p:SidecarForExtension="JPG"/></x:xmpmeta>"#;
+        type Names = &'static [&'static str];
+        let cases: [(Names, &str, Names, Names); 9] = [
+            (&["a.CR2"], "", &["a.CR2"], &["a.xmp"]),
+            (&["a.CR2", "a.CR2.xmp"], "", &["a.CR2"], &["a.CR2.xmp", "a.xmp"]),
+            (&["a.CR2", "a.JPG"], "", &["a.CR2"], &["a.xmp"]),
+            (&["a.CR2", "a.JPG"], "", &["a.JPG"], &[]),
+            (&["a.CR2", "a.JPG"], "", &["a.JPG", "a.CR2"], &["a.xmp"]),
+            (&["a.CR2", "a.JPG"], jpeg, &["a.CR2"], &[]),
+            (&["a.CR2", "a.NEF"], "", &["a.CR2"], &[]),
+            (&["a.CR2", "a.NEF"], "", &["a.CR2", "a.NEF"], &["a.xmp"]),
+            (&["b.CR2"], "", &["b.CR2"], &[]),
+        ];
+        for (there, xmp, chosen, wanted) in cases {
+            let f = Folder::new("d263");
+            there.iter().for_each(|n| f.put(&format!("d/{n}"), "made up"));
+            f.put("d/a.xmp", if xmp.is_empty() { "<x:xmpmeta/>" } else { xmp });
+            let chosen: Vec<String> = chosen.iter().map(|n| format!("d/{n}")).collect();
+            let Along { with, stay, unread } = f.rt.block_on(along(&f.op, &chosen));
+            assert!(unread.is_empty());
+            let mut with: Vec<String> = with.iter().map(|p| name(p).to_string()).collect();
+            with.sort();
+            // Said to stay: only one that is also of a photo left behind.
+            let shared = there == ["a.CR2", "a.NEF"] && chosen.len() == 1;
+            assert_eq!(stay, if shared { vec!["d/a.xmp"] } else { Vec::new() }, "{there:?}, {chosen:?}");
+            assert_eq!(with, wanted, "{there:?}, {chosen:?}");
+            let mut cache = Folders::new();
+            chosen.iter().for_each(|p| f.rt.block_on(delete(&f.op, p, Deletion::Permanent, &mut cache)).unwrap());
+            let left = names(&f, "d");
+            assert!(with.iter().all(|n| !left.contains(n)) && left.contains(&"a.xmp".to_string()) == !with.contains(&"a.xmp".to_string()), "a deletion leaves {left:?}");
+        }
+    }
+
+    /// One that cannot be read may be of the "a.JPG" there: it does not go with the RAW photo, and is
+    /// told, once; a deletion leaves it, as before. "a.CR2.xmp" goes by its name.
+    #[cfg(unix)]
+    #[test]
+    fn along_with_one_not_readable() {
+        let f = Folder::new("d263-unread");
+        for name in ["a.CR2", "a.NEF", "a.JPG", "a.xmp", "a.CR2.xmp"] {
+            f.put(&format!("d/{name}"), "<x:xmpmeta/>");
+        }
+        let mode = |name: &str, mode| std::fs::set_permissions(f.root.join("d").join(name), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        mode("a.xmp", 0o000);
+        mode("a.CR2.xmp", 0o000);
+        for chosen in [&["d/a.CR2"][..], &["d/a.CR2", "d/a.NEF"], &["d/a.JPG", "d/a.CR2"]] {
+            let found = f.rt.block_on(along(&f.op, &chosen.iter().map(|p| p.to_string()).collect::<Vec<_>>()));
+            assert_eq!((found.with, found.stay), (vec!["d/a.CR2.xmp".to_string()], Vec::new()), "{chosen:?}");
+            assert_eq!(found.unread.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["d/a.xmp"], "{chosen:?}");
+        }
+        for photo in ["d/a.NEF", "d/a.CR2"] {
+            f.rt.block_on(delete(&f.op, photo, Deletion::Permanent, &mut Folders::new())).unwrap();
+        }
+        mode("a.xmp", 0o600);
+        assert_eq!(names(&f, "d"), ["a.JPG", "a.xmp"]);
     }
 
     /// The same without RAW photos (Piero, 19/12): "a.jpg" and "a.png" share "a.xmp".

@@ -307,7 +307,7 @@ impl App {
         let picking = self.convert.as_ref().is_some_and(crate::convert::Window::picking) || (self.batch.is_some() && self.batch_form.as_ref().is_some_and(crate::batch_page::Form::picking)) || self.pdf_pages_name() == Some(Front::Chooser);
         // Modals with fields and no row of buttons (`keys`): Tab with nothing focused goes to their
         // controls too, as in Server manager (Piero, 24/11).
-        let own_ring = picking || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.pdf_password_open() || self.pdf_pages_name() == Some(Front::Window) || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::resizing);
+        let own_ring = picking || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.pdf_password_open() || self.crypt.asking() || self.pdf_pages_name() == Some(Front::Window) || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::resizing);
         let fields = own_ring || self.forms();
         // A question inside a form has the keys of a question, unless a text field has them (#311);
         // a message over a form too: Esc only took the keyboard from its Close.
@@ -397,7 +397,7 @@ impl App {
     /// (emptying the thumbnail cache, `form_asks`) is answered.
     pub(crate) fn answering(&self) -> bool {
         let pasting = self.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty()));
-        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.left_asking() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open() || self.pdf_pages_question()
+        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.left_asking() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.kept_start_asking() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open() || self.pdf_pages_question() || self.crypt.asking()
     }
 
     /// The window that asks the password of a PDF (PDFPW); never without the PDFs.
@@ -503,6 +503,21 @@ pub(crate) fn choice<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V,
     }
     list_entry(ui, &r, selected);
     r
+}
+
+/// A drop-down list in place of a row of round buttons for each of many choices: every entry in
+/// view, `current` with the keyboard on it (`choice`). Each of `entries` is its value, its text and,
+/// when it cannot be chosen, why (under the pointer).
+pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &mut V, entries: Vec<(V, String, Option<String>)>) {
+    let shown = entries.iter().find(|(v, ..)| v == current).map(|(_, text, _)| text.clone()).unwrap_or_default();
+    egui::ComboBox::from_id_salt(id).width(150.0).height(300.0).selected_text(shown).show_list(ui, |ui| {
+        for (value, text, off) in entries {
+            let r = ui.add_enabled_ui(off.is_none(), |ui| choice(ui, current, value, text)).inner;
+            if let Some(why) = off {
+                r.on_disabled_hover_text(why);
+            }
+        }
+    });
 }
 
 /// What `choice` does for an entry drawn otherwise (`selectable_label` with its own logic).

@@ -177,7 +177,8 @@ impl App {
         if copy {
             ui.ctx().copy_text(crate::address::without_password(&self.address));
         }
-        if paste {
+        // Not while the viewer's image is going on the clipboard (`clipboard_taken`).
+        if paste && !self.clipboard_taken() {
             self.address.clear();
             ui.ctx().memory_mut(|m| m.request_focus(address_id()));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -302,7 +303,7 @@ mod tests {
     /// stand-in as wide as the bar's left part, at 100 % and 110 %, in the viewer and in the grid,
     /// from a 1400 px window down to 400 px: nothing past the right edge, the last item at the
     /// right edge (on the third row too, in a 400 px window at 110 %), the field at least `FIELD_MIN` wide when what follows is on its row, which it
-    /// is in a 1400 px window at 110 % (warmachinew).
+    /// is in a 1400 px window at 110 % (a Windows laptop).
     #[test]
     fn real_window() {
         let ctx = egui::Context::default();

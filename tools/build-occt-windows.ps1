@@ -10,7 +10,7 @@
 $ErrorActionPreference = "Stop"
 # Without its progress bar PowerShell 5.1 downloads many times faster.
 $ProgressPreference = "SilentlyContinue"
-$Occt = "8.0.2"; $Tag = "V8_0_2"; $Build = 2
+$Occt = "8.0.2"; $Tag = "V8_0_2"; $Build = 3
 # SHA-256 of the tag's archive, the same as in build-occt-linux.sh. OCCT publishes no hash of its
 # sources; the commit inside the archive is the tag's. To update: the new one here.
 $OcctSha256 = "4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c"
@@ -77,7 +77,7 @@ Copy-Item "$Src\OCCT_LGPL_EXCEPTION.txt" "$Out\LICENSE.occt-exception"
 @"
 Open CASCADE Technology $Occt, built by EyeCanSee's tools/build-occt-windows.ps1 from
 https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/$Tag.tar.gz
-with tools/occt/ecs_occt.cpp and ecs_occt_main.cpp (https://github.com/IoSonoPiero/eyecansee).
+with ecs_occt_main.cpp, ecs_occt.cpp and ecs_step_pieces.hpp of tools/occt (https://github.com/IoSonoPiero/eyecansee).
 "@ | Out-File -Encoding ascii "$Out\SOURCE.txt"
 $Name = "occt-windows-x64-$Occt-$Build.tar.gz"
 tar -czf "$Root\target\occt-windows\$Name" -C $Out .

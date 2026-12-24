@@ -13,6 +13,8 @@ use crate::loader::Msg;
 use crate::pdf::fake;
 use crate::pdf_pages::order::Order;
 
+mod live;
+
 fn own(name: &str) -> bool {
     own_folder_with(&format!("pdf_pages::save::tests::{name}"), &[(fake::VAR, OsStr::new("1"))])
 }
@@ -97,6 +99,35 @@ fn drawn(h: &Harness) -> String {
 fn trashed() -> Vec<Vec<u8>> {
     let dir = PathBuf::from(std::env::var("XDG_DATA_HOME").unwrap()).join("Trash/files");
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| std::fs::read(e.path()).unwrap()).collect()
+}
+
+/// The same with a PDF of one page, turned: its pages are not named, it has not several.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_file_of_one_page_changed_meanwhile() {
+    if own("a_file_of_one_page_changed_meanwhile") {
+        return;
+    }
+    for (name, pages, id) in [("one-changed", 1, "save-changed-meanwhile"), ("two-changed", 2, "save-file-changed")] {
+        for asked in [false, true] {
+            let (mut h, file) = opened(&format!("pages-{name}-{asked}"), &fake::file(pages, None));
+            change(&mut h, |o| o.turn(&[0], 1));
+            let other = fake::file(3, None);
+            if asked {
+                ask(&mut h, Ask::Save);
+                std::fs::write(&file, &other).unwrap();
+                h.key(Key::Enter);
+            } else {
+                std::fs::write(&file, &other).unwrap();
+                h.app.pdf_pages_ask(Ask::Save);
+            }
+            h.until(|a| a.error.is_some(), "said");
+            ended(&mut h);
+            assert_eq!(h.app.error.take(), Some(h.app.i18n.save_failed(&(id, "doc.pdf".into()))), "{asked}");
+            assert!(!h.app.pdf_pages_shown(), "{name}, {asked}: the page of the old file stays");
+            assert_eq!(std::fs::read(&file).unwrap(), other, "{name}, {asked}");
+        }
+    }
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -213,15 +244,16 @@ fn a_file_changed_meanwhile_is_not_written_over() {
     }
 }
 
-/// The engine stops, makes no PDF, or the folder takes no new file: the original as it was, the
-/// error said, and the page still there with its changes.
+/// The engine stops, refuses the new file it made, makes no PDF, or the folder takes no new file: the
+/// original as it was and not in the trash, nothing beside it, the error said, and the page still
+/// there with its changes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_save_that_fails_keeps_the_page() {
     if own("a_save_that_fails_keeps_the_page") {
         return;
     }
-    for mark in ["+dies", "+garbage"] {
+    for mark in ["+dies", "+refused", "+garbage"] {
         let before = fake::with_mark(fake::file(4, None), mark);
         let (mut h, file) = opened(&format!("pages-fail-{}", &mark[1..]), &before);
         without_2(&mut h);
@@ -237,14 +269,13 @@ fn a_save_that_fails_keeps_the_page() {
             let said = h.app.error.take().unwrap();
             assert!(said.starts_with("Cannot save.") && !said.contains("pdf-e"), "{mark}: {said}");
             assert!(h.app.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()), "{mark}: the changes lost");
-            assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before.clone(), 2), "{mark}");
+            assert_eq!((std::fs::read(&file).unwrap(), trashed().len(), names(file.parent().unwrap()).len()), (before.clone(), 0, 2), "{mark}");
         }
     }
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
     #[cfg(unix)]
-    if unsafe { libc::geteuid() } != 0 {
+    {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let before = fake::file(4, None);
         let (mut h, file) = opened("pages-fail-folder", &before);
         without_2(&mut h);
@@ -372,7 +403,8 @@ fn save_as_into_another_folder() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(drawn(&h).contains(&there) && drawn(&h).contains("saved as doc (edited) (2).pdf"), "{}", drawn(&h));
+    // A long path is cut at its start: the folder chosen is seen.
+    assert!(drawn(&h).contains("pages-folder-other/") && drawn(&h).contains("saved as doc (edited) (2).pdf"), "{}", drawn(&h));
     h.blur();
     h.key(Key::Enter);
     h.until(|a| !a.pdf_pages_shown(), "the page closed");
@@ -424,7 +456,7 @@ fn a_key_in_the_second_frame_of_the_chooser_is_its_own() {
     h.key(Key::Enter);
     assert!(matches!(step(&h.app), Step::Naming(_)) && !picking(&h.app), "Enter not taken by the chooser");
     naming(&mut h);
-    assert!(drawn(&h).contains(&there), "{}", drawn(&h));
+    assert!(drawn(&h).contains("pages-chooser-key-other/"), "{}", drawn(&h));
     assert_eq!((names(file.parent().unwrap()), names(&other).len()), (vec!["a.png".to_string(), "doc.pdf".into()], 0));
 }
 
@@ -579,6 +611,31 @@ fn fields_that_stay_are_said() {
     assert!(drawn(&h).contains(LINE), "{}", drawn(&h));
 }
 
+/// The words for the pictures of the pages left out that may still be in the new file: said as the
+/// fields are, after them when both stay.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn words_that_may_stay_are_said() {
+    if own("words_that_may_stay_are_said") {
+        return;
+    }
+    const LINE: &str = "may stay inside the new file";
+    for (name, marks) in [("pages-words", "+words"), ("pages-words-form", "+words +stuck")] {
+        let (mut h, file) = opened(name, &fake::with_mark(fake::file(3, None), marks));
+        choose(&mut h, &[1]);
+        ask(&mut h, Ask::Extract);
+        assert!(drawn(&h).contains(LINE), "{marks}: {}", drawn(&h));
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert_eq!(names(file.parent().unwrap()), ["a.png", "doc.pdf"], "written without the Yes");
+        without_2(&mut h);
+        ask(&mut h, Ask::Save);
+        let said = drawn(&h);
+        let (fields, words) = (said.find(" stays inside the new file"), said.find(LINE));
+        assert!(words.is_some() && fields.is_some() == marks.contains("+stuck") && fields < words, "{marks}: {said}");
+    }
+}
+
 /// While the engine works it is said, and Esc gives it up; so does the ✕, which then asks about the
 /// changes. The file is never touched, and the page keeps its changes.
 #[test]
@@ -587,19 +644,17 @@ fn the_wait_can_be_given_up() {
     if own("the_wait_can_be_given_up") {
         return;
     }
+    let slow = fake::SLOW.lock().unwrap();
     let before = fake::with_mark(fake::file(4, None), "+slow");
     let (mut h, file) = opened("pages-slow", &before);
     without_2(&mut h);
     let wait = |h: &mut Harness| {
         h.app.pdf_pages_ask(Ask::Save);
-        for _ in 0..200 {
+        let limit = crate::test_wait::Wait::new();
+        while !drawn(h).contains("Making the new PDF") {
+            limit.check(|| format!("the wait shown: {}", drawn(h)));
             h.frame(Vec::new());
-            if drawn(h).contains("Making the new PDF") {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        panic!("the wait not shown: {}", drawn(h));
     };
     wait(&mut h);
     assert!(h.app.asking() && h.app.pdf_pages_busy());
@@ -610,8 +665,12 @@ fn the_wait_can_be_given_up() {
     assert!(!h.close(), "closed over the changes");
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
     // What the engine made of the ones given up comes to nobody.
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    h.frame(Vec::new());
+    drop(slow);
+    h.until(|_| *fake::SLOW.lock().unwrap() == 2, "the engine done with both");
+    for _ in 0..20 {
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
     assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before, 2));
 }
@@ -991,4 +1050,18 @@ fn still_the_same_file() {
     let after = still(&here, &seen, None);
     std::fs::remove_file(&path).unwrap();
     assert_eq!((same, after, still(&here, &seen, None)), ([true, false], false, false));
+}
+
+/// A PDF too large for the memory says so in words of its own, not in those of the TIFF window
+/// ("extracted or removed"): it is the save that cannot be done, whatever was changed.
+#[test]
+fn a_pdf_too_large_for_the_memory_says_so_of_a_pdf() {
+    const GIB: u64 = 1 << 30;
+    assert_eq!(memory_off(GIB, 6 * GIB), None);
+    let id = memory_off(GIB, 6 * GIB - 2).unwrap();
+    for lang in ["en", "it"] {
+        let i18n = I18n::new(lang);
+        let said = i18n.t(id);
+        assert!(said.contains("PDF") && said != i18n.t("pages-too-large"), "{lang}: {said}");
+    }
 }

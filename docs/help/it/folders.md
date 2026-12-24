@@ -10,7 +10,7 @@ Il pannello a sinistra della finestra porta in ogni posto che EyeCanSee sa aprir
 - **Dispositivi**: i dischi, le chiavette, le schede SD ![Disco](icon://color-disk) e i telefoni Android ![Telefono](icon://color-phone) collegati al computer. Questa parte compare solo quando c'è qualcosa di collegato. Vedi [Dischi e chiavette](devices.md) e [Telefoni Android](phone.md).
 - **Rete**: le cartelle condivise della rete (un NAS, un altro computer) che questo computer raggiunge, e su Windows quelle aperte di recente col loro indirizzo ![Server](icon://color-server). Questa parte compare solo quando contiene qualcosa. Vedi [Dischi e chiavette](devices.md).
 - **Server**: i server salvati in **File > Gestione server…** ![Server](icon://color-server). Vedi [Server (FTP e SFTP)](servers.md).
-- **Questo computer**: l'albero delle cartelle di questo computer. Su Windows qui ci sono anche le unità del computer ![Disco interno](icon://color-internal-disk).
+- **Questo computer**: l'albero delle cartelle di questo computer. Qui ci sono anche i dischi interni del computer ![Disco interno](icon://color-internal-disk): vedi [Dischi e chiavette](devices.md).
 
 ## Aprire una cartella
 
@@ -28,7 +28,7 @@ Quando cambi cartella in un altro modo (dalla griglia, dalla barra degli indiriz
 
 ## Il menu del clic destro su una cartella
 
-Il clic destro su una cartella dell'albero offre **Apri**, **Nuova cartella qui dentro…**, **Taglia**, **Copia**, **Incolla in questa cartella** (quando hai copiato qualcosa), **Aggiungi questa cartella ai segnalibri** (vedi [Segnalibri](bookmarks.md)), **Trova duplicati…**, **Rinomina…**, **Elimina…** ed **Elimina definitivamente…**. Vedi [Copiare e spostare](copy-move.md), [Rinominare e nuove cartelle](rename.md), [Eliminare e cestino](delete.md) e [Trovare i duplicati](duplicates.md).
+Il clic destro su una cartella dell'albero offre **Apri**, **Nuova cartella qui dentro…**, **Taglia**, **Copia**, **Incolla in questa cartella** (quando hai copiato qualcosa), **Aggiungi questa cartella ai segnalibri** (vedi [Segnalibri](bookmarks.md)), **Trova duplicati…**, **Cifra con una password…** (vedi [Cifrare file e cartelle](encrypt.md)), **Rinomina…**, **Elimina…** ed **Elimina definitivamente…**. Vedi [Copiare e spostare](copy-move.md), [Rinominare e nuove cartelle](rename.md), [Eliminare e cestino](delete.md) e [Trovare i duplicati](duplicates.md).
 
 La cartella principale di un disco, di un telefono o di un server, e le memorie di un telefono, non si possono rinominare né eliminare; possono diventare segnalibri.
 
@@ -45,4 +45,4 @@ Nell'albero delle cartelle:
 
 Tra i dispositivi: **Giù** e **Su** cambiano dispositivo (Giù su un dispositivo aperto entra nella sua prima cartella), **Destra** e **Sinistra** lo aprono e lo chiudono, **Invio** lo apre nella griglia.
 
-**Tab** fa il giro delle parti della finestra: nella griglia passa all'elemento successivo, e dall'ultimo ai segnalibri, se ci sono, poi ai dispositivi; tra i segnalibri e i dispositivi al successivo, e dall'ultimo all'albero; dall'albero esce in un colpo solo, qualunque cartella sia selezionata (nell'albero ci si muove con le frecce): passa al riquadro di un lavoro in corso, se c'è, altrimenti torna subito alla griglia. **Maiusc + Tab** fa il giro al contrario: dall'albero passa subito all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro. Arrivando nell'albero, è selezionata la cartella aperta nella griglia. La parte che riceve i tasti ha una cornice sottile, e la sua selezione è blu pieno; nelle altre parti la selezione è più tenue.
+**Tab** fa il giro delle parti della finestra: nella griglia passa all'elemento successivo, e dall'ultimo ai segnalibri, se ci sono, poi ai dispositivi e alle cartelle di rete; tra questi al successivo, e dall'ultimo all'albero; dall'albero esce in un colpo solo, qualunque cartella sia selezionata (nell'albero ci si muove con le frecce): passa al riquadro di un lavoro in corso, se c'è, altrimenti torna subito alla griglia. **Maiusc + Tab** fa il giro al contrario: dall'albero passa subito all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro. Arrivando nell'albero, è selezionata la cartella aperta nella griglia. La parte che riceve i tasti ha una cornice sottile, e la sua selezione è blu pieno; nelle altre parti la selezione è più tenue.

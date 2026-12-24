@@ -15,7 +15,7 @@ fn rt() -> tokio::runtime::Runtime {
 }
 
 fn always(yes: bool) -> Still {
-    std::sync::Arc::new(move |_| yes)
+    std::sync::Arc::new(move |_| yes.then_some(()).ok_or("save-file-changed"))
 }
 
 /// The files below `dir`, by their path in it.
@@ -78,7 +78,7 @@ fn a_pdf_not_written_whole_leaves_the_original() {
     for written in [&MADE[..9], b"", b"%PDF- made up: the pages kepT"] {
         let (r, left) = on_disk("short", |_| {}, async |op: &Store| {
             let write = |new: String| async move { op.write_chunks(&new, written.len() as u64, whole(written)).await };
-            swap(op, "a.pdf", write, Some(Reread::pdf(MADE.into(), always(true))), Deletion::TrashFolder, true).await.map_err(|e| e.0)
+            swap(op, "a.pdf", write, Some(Reread::bytes(MADE.into(), Some(always(true)))), Deletion::TrashFolder, true, None).await.map_err(|e| e.0)
         });
         assert_eq!((r, left), (Err("tiff-error-check"), only_the_original()), "{written:?}");
     }
@@ -91,7 +91,7 @@ fn a_pdf_not_written_whole_leaves_the_original() {
             drop(tx);
             op.write_chunks(&new, MADE.len() as u64, rx).await
         };
-        swap(op, "a.pdf", write, Some(Reread::pdf(MADE.into(), always(true))), Deletion::TrashFolder, true).await.is_err()
+        swap(op, "a.pdf", write, Some(Reread::bytes(MADE.into(), Some(always(true)))), Deletion::TrashFolder, true, None).await.is_err()
     });
     assert_eq!((r, left), (true, only_the_original()));
 }
@@ -130,7 +130,7 @@ fn a_pdf_of_a_phone_is_read_before_it_is_replaced() {
     let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
     let rt = rt();
     let path = "Internal storage/Docs/a.pdf";
-    let made_from = |bytes: &'static [u8]| -> Still { std::sync::Arc::new(move |now| now == Some(bytes)) };
+    let made_from = |bytes: &'static [u8]| -> Still { std::sync::Arc::new(move |now| (now == Some(bytes)).then_some(()).ok_or("save-file-changed")) };
     let changed = rt.block_on(replace_pdf(&phone, path, MADE.into(), Deletion::Permanent, made_from(b"%PDF- as it was once")));
     let there = files(&root.join("Docs"));
     let saved = rt.block_on(replace_pdf(&phone, path, MADE.into(), Deletion::Permanent, made_from(BEFORE)));

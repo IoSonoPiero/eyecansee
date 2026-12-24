@@ -207,10 +207,8 @@ impl App {
         if self.first_start_after.grid == crate::first_start::Later::No {
             return;
         }
-        let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.page_over();
-        let grid = !covered && !self.opening() && self.start.is_none();
-        let busy = self.asking() || self.transfer.is_some() || self.undoing_files() || self.help.open || self.duplicates.is_some() || self.batch.is_some() || self.batch_form.is_some();
-        if !self.first_start_after.grid.due(grid, !busy && !egui::Popup::is_any_open(ctx)) {
+        let (grid, busy) = (self.grid_in_front(), self.over_the_grid(ctx));
+        if !self.first_start_after.grid.due(grid, !busy) {
             return;
         }
         log!("first start: the grid after a start with an address");
@@ -219,6 +217,18 @@ impl App {
         self.settings.read_count();
         self.first_start_opens(false);
         ctx.request_repaint();
+    }
+
+    /// The grid is in front, not on its way to a file to open.
+    pub(crate) fn grid_in_front(&self) -> bool {
+        let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.page_over();
+        !covered && !self.opening() && self.start.is_none()
+    }
+
+    /// A window, a menu, the guide or a job is over the grid: not the moment for a window that
+    /// comes by itself.
+    pub(crate) fn over_the_grid(&self, ctx: &egui::Context) -> bool {
+        self.asking() || self.transfer.is_some() || self.undoing_files() || self.help.open || self.duplicates.is_some() || self.batch.is_some() || self.batch_form.is_some() || egui::Popup::is_any_open(ctx)
     }
 
     /// The keys while the pages are open (#311), before egui reads them: the main button of the
@@ -266,10 +276,13 @@ impl App {
     fn first_start_closed(&mut self, how: crate::first_start::How) {
         let Some(open) = self.first_start.take() else { return };
         self.first_start_after.downloads = open.under_way(&self.downloads);
-        self.settings.count_answered(&open.plan, open.count_chosen());
-        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
+        let count = self.settings.count_answered(&open.plan, open.count_chosen());
+        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some() || self.kept_start.to_come());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
+        if count {
+            crate::copy_count::read_now(&self.settings);
+        }
         if open.pdf_chosen() {
             self.pdf_default_chosen();
         }
@@ -301,8 +314,11 @@ impl App {
             After::Stay => {}
             After::Closed => {
                 let pdf = open.pdf_chosen();
-                self.settings.count_answered(&open.plan, open.count_chosen());
+                let count = self.settings.count_answered(&open.plan, open.count_chosen());
                 self.settings.save();
+                if count {
+                    crate::copy_count::read_now(&self.settings);
+                }
                 self.first_start_after.downloads = open.under_way(&self.downloads);
                 self.first_start = None;
                 // The engine here already, another add-on left behind.

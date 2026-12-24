@@ -65,7 +65,9 @@ fn pdf_copy(name: &str) -> bool {
 /// At start (after `single::start`, so no other copy of the app is using them): the copies a
 /// copy of the app closed by force or crashed left in the temporary folder. And what a stopped
 /// download of a component left (`component::remove_parts`), and the lock files of the saves
-/// (`save_lock::tidy`). Not with `EYECANSEE_MULTI`: another instance may be using them.
+/// (`save_lock::tidy`), and what an encryption or a decryption cut short left (`crypt::tidy`, on a
+/// thread of its own: it can be on a share that does not answer). Not with `EYECANSEE_MULTI`: another
+/// instance may be using them.
 pub(crate) fn remove_old_copies() {
     if !crate::single::multi() {
         if let Some(line) = remove_old_in(&std::env::temp_dir()) {
@@ -75,6 +77,7 @@ pub(crate) fn remove_old_copies() {
         crate::transfer::remove_left(false);
         crate::component::remove_parts();
         crate::save_lock::tidy();
+        crate::crypt::tidy();
     }
 }
 
@@ -144,7 +147,7 @@ mod tests {
     }
 
     /// The log says how many went and how many did not, with why: a folder with the name of a copy
-    /// (left by a test) was said removed and stayed (winvm, 14/12). Nothing to remove, no line.
+    /// (left by a test) was said removed and stayed (Windows 11, 14/12). Nothing to remove, no line.
     #[test]
     fn the_log_tells_what_stayed() {
         let dir = std::env::temp_dir().join(format!("eyecansee-temp-said-{}", std::process::id()));

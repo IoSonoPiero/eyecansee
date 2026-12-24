@@ -107,7 +107,7 @@ impl App {
         } else {
             items.extend(self.file_items(path, in_viewer));
         }
-        items
+        self.waiting_items(items)
     }
 
     /// The right-click menu of the viewer (every kind of file): Full screen second, after Back to
@@ -144,6 +144,7 @@ impl App {
         items.push(None);
         items.push(self.bookmark_entry(target, self.chosen(path.clone()).len() > 1));
         items.push(Some((t("menu-duplicates"), String::new(), Act::Duplicates(Some(target.to_string())))));
+        items.extend(self.crypt_entries(path.clone()));
         items.extend(self.rename_delete(path));
         items
     }
@@ -242,7 +243,7 @@ impl App {
             // The frame shown (#16), on its own: a video is not among `SAVED_AS` in the grid.
             items.push(Some((t("menu-save-frame"), t("key-save-copy"), self.save_as_off().map_or(convert, Act::Off))));
         } else {
-            items.push(entry(save_as, "menu-save-copy", if in_viewer { t("key-save-copy") } else { String::new() }, convert));
+            items.push(entry(save_as, "menu-save-copy", t("key-save-copy"), convert));
         }
         // The two exports, each with its window, in the grid and in the viewer (issue #128).
         items.push(entry(&[Kind::Model], "menu-export-3d", String::new(), Act::ExportModel(path.clone())));
@@ -259,6 +260,7 @@ impl App {
         }
         if !in_viewer {
             items.extend(self.tool_items(path.clone(), self.tools_off(), &partial));
+            items.extend(self.crypt_entries(path.clone()));
         }
         items.push(None);
         items.push(Some((t("menu-cut"), t("key-cut"), Act::Cut(path.clone()))));

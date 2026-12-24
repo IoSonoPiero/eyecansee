@@ -4,5 +4,5 @@ open /home/demo/Videos
 width 640
 3 act select-all
 4 act batch
-25 shot convert-video 248 22 704 396
+25 shot convert-video 248 68 704 396
 25.5 end

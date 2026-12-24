@@ -62,7 +62,7 @@ fn enough(free: u64, size: u64, margin: u64) -> bool {
 }
 
 /// The free bytes of the disk holding `dir`, for this user; `None` when not known.
-fn free_space(dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

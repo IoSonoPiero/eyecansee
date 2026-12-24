@@ -42,16 +42,19 @@ impl Settings {
     }
 
     /// The window closed, with the question among the pages of `plan`; `yes`: its box ticked and
-    /// Done.
-    pub(crate) fn count_answered(&mut self, plan: &Plan, yes: bool) {
+    /// Done. True for that yes: once the settings are saved the caller counts this copy
+    /// (`copy_count::read_now`).
+    #[must_use]
+    pub(crate) fn count_answered(&mut self, plan: &Plan, yes: bool) -> bool {
         if !plan.pages.contains(&Page::Count) {
-            return;
+            return false;
         }
         self.count_shown();
         if yes {
             self.count_copy = Some(true);
         }
         log!("first start: this copy counted: {:?}", self.count_copy);
+        yes
     }
 }
 

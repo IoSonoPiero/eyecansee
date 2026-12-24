@@ -22,11 +22,12 @@ impl Store {
     }
 
     /// A read's result, with a file gone noticed (`GONE`) and a local name that cannot be read
-    /// (`bad_name`) said as such. Not one being saved over while it was read (`saves`).
+    /// (`bad_name`) said as such. Not one being saved over while it was read (`saves`), nor one
+    /// EyeCanSee itself has just deleted on a phone (`Phone::just_gone`).
     fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
         match r {
             Err((NOT_FOUND, _)) if matches!(self, Store::Dal(op) if bad_name(op, path)) => Err((BAD_NAME, name(path).to_string())),
-            Err(e) if is_gone(&e) && !saves.saw(self, path) => {
+            Err(e) if is_gone(&e) && !saves.saw(self, path) && !matches!(self, Store::Mtp(phone) if phone.just_gone(path)) => {
                 mark_gone(path.to_string());
                 Err(e)
             }
@@ -235,7 +236,7 @@ impl Store {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
                     match a_file(op, path).await {
-                        Ok(()) => read_told(op, path, ..).await.map_err(dal_error),
+                        Ok(()) => read_told(op, path, ..).await,
                         Err(e) => Err(e),
                     }
                 }
@@ -262,7 +263,7 @@ impl Store {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
                     match a_file(op, path).await {
-                        Ok(()) => read_told(op, path, offset..offset + len).await.map_err(dal_error),
+                        Ok(()) => read_told(op, path, offset..offset + len).await,
                         Err(e) => Err(e),
                     }
                 }
@@ -334,8 +335,8 @@ impl Store {
                 // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
                 Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
                 Store::Dal(op) => {
-                    op.create_dir(to_dir).await.map_err(dal_error)?;
-                    op.rename(path, &to).await.map_err(dal_error)?;
+                    dal::create_dir(op, to_dir).await?;
+                    dal::rename(op, path, &to).await?;
                 }
                 Store::Mtp(phone) => phone.move_into(path, to_dir, new_name).await?,
                 // On the server itself, folders too.
@@ -379,7 +380,7 @@ impl Store {
         DIRS_ASKED.with(|n| n.set(n.get() + 1));
         crate::place_watch::watched(self.place(dir), async {
             Ok::<bool, Error>(match self {
-                Store::Dal(op) => op.stat(dir).await.is_ok_and(|m| m.is_dir()),
+                Store::Dal(op) => dal::is_folder(op, dir).await.unwrap_or(false),
                 Store::Mtp(phone) => phone.check_dir(dir).await.is_ok(),
                 Store::Sftp(server) => server.is_dir(dir).await,
                 Store::Ftp(server) => server.is_dir(dir).await,
@@ -414,10 +415,10 @@ impl Store {
                 // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
                 Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
                 Store::Dal(op) => {
-                    if op.exists(&to).await.unwrap_or(false) {
+                    if dal::is_folder(op, &to).await.is_ok() {
                         return Err(("error-exists", to));
                     }
-                    op.rename(path, &to).await.map_err(dal_error)?;
+                    dal::rename(op, path, &to).await?;
                 }
                 Store::Mtp(phone) => phone.rename(path, new_name).await?,
                 Store::Sftp(server) => {
@@ -467,7 +468,7 @@ impl Store {
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
                 Store::Dal(op) => match a_file(op, path).await {
-                    Ok(()) => op.stat(path).await.map(|m| m.content_length()).map_err(dal_error),
+                    Ok(()) => dal::size(op, path).await,
                     Err(e) => Err(e),
                 },
                 Store::Mtp(phone) => phone.size(path).await,
@@ -521,7 +522,7 @@ impl Store {
             match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, dir).await;
-                    op.create_dir(dir).await.map_err(dal_error)
+                    dal::create_dir(op, dir).await
                 }
                 Store::Mtp(phone) => phone.create_dir(dir).await,
                 Store::Sftp(server) => server.create_dir(dir).await,
@@ -548,7 +549,7 @@ impl Store {
                     .map_err(|e| ("error-detail", e.to_string()))?
                     .map_err(|e| ("error-detail", e.to_string()))
                 }
-                Store::Dal(op) => op.delete(dir).await.map_err(dal_error),
+                Store::Dal(op) => dal::remove_dir(op, dir).await,
                 Store::Mtp(phone) => phone.remove_empty_dir(dir).await,
                 Store::Sftp(server) => server.remove_dir(dir).await,
                 Store::Ftp(server) => server.remove_dir(dir).await,
@@ -616,7 +617,7 @@ impl Store {
             Store::Dal(op) => {
                 let _permit = gvfs_permit(op, path).await;
                 a_file(op, path).await?;
-                let reader = op.reader(path).await.map_err(dal_error)?;
+                let reader = dal::reader(op, path).await?;
                 let mut at = 0;
                 // A file that became shorter meanwhile: nothing more, or a range past its end.
                 let shrank = || (crate::fault::FILE_SHRANK, format!("{}\u{1}", name(path)));
@@ -634,6 +635,10 @@ impl Store {
                     }
                     at += chunk.len() as u64;
                     push(chunk).await?;
+                    #[cfg(test)]
+                    if at >= 2 * CHUNK && at < size {
+                        half_way().await;
+                    }
                 }
             }
             Store::Sftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
@@ -703,11 +708,17 @@ impl Store {
         if path.ends_with('/') { self.is_dir(path).await } else { self.size(path).await.is_ok() }
     }
 
+    /// Whether `path`, which the listing of its folder does not show, is there all the same: asked
+    /// (`there`) on FTP only, the one whose listings may leave names out (#459).
+    pub(crate) async fn unlisted(&self, path: &str) -> bool {
+        matches!(self, Store::Ftp(_)) && self.there(path).await
+    }
+
     /// Is there an item named `path`? An answer that does not come counts as no.
     pub async fn exists(&self, path: &str) -> bool {
         crate::place_watch::watched(self.place(path), async {
             Ok::<bool, Error>(match self {
-                Store::Dal(op) => op.exists(path).await.unwrap_or(false),
+                Store::Dal(op) => dal::is_folder(op, path).await.is_ok(),
                 Store::Mtp(phone) => phone.exists(path).await,
                 Store::Sftp(server) => server.exists(path).await,
                 Store::Ftp(server) => server.exists(path).await,
@@ -728,7 +739,7 @@ impl Store {
                     tokio::task::spawn_blocking(move || std::fs::metadata(top)).await.map_err(|e| ("error-detail", e.to_string()))?.map(|_| ()).map_err(|e| ("error-detail", e.to_string()))
                 }
                 Store::Dal(_) if dir.is_empty() => Ok(()),
-                Store::Dal(op) => op.stat(dir).await.map(|_| ()).map_err(dal_error),
+                Store::Dal(op) => dal::is_folder(op, dir).await.map(drop),
                 Store::Mtp(phone) => phone.check_dir(dir).await,
                 Store::Sftp(server) => server.check_dir(dir).await,
                 Store::Ftp(server) => server.check_dir(dir).await,
@@ -754,11 +765,11 @@ async fn a_file(op: &opendal::Operator, path: &str) -> Result<(), Error> {
 /// `range` of the file `path`, read as `Operator::read` reads it, a piece at a time (2 MiB on a
 /// share), each piece told to `place_watch::arrived`: a share slow that goes on sending answers
 /// (audit 15/12 T.1).
-async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal::BytesRange>) -> opendal::Result<Vec<u8>> {
+async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal::BytesRange>) -> Result<Vec<u8>, Error> {
     use futures_util::TryStreamExt;
-    let mut stream = op.reader(path).await?.into_stream(range).await?;
+    let mut stream = dal::reader(op, path).await?.into_stream(range).await.map_err(dal_error)?;
     let mut pieces = Vec::new();
-    while let Some(piece) = stream.try_next().await? {
+    while let Some(piece) = stream.try_next().await.map_err(dal_error)? {
         crate::place_watch::arrived(piece.len() as u64);
         pieces.push(piece);
     }

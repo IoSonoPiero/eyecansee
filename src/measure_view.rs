@@ -150,7 +150,7 @@ impl App {
         if !m.on {
             return;
         }
-        // Ctrl+C copies the results, not the file, while there are some: egui-winit gives it as
+        // Ctrl+C copies the results, not the file, while there are some: `clip_keys` gives it as
         // `Event::Copy`, not as the C key. Text selected with the mouse keeps its Ctrl+C.
         let selected = ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
         if self.measure_copies() && !selected && ctx.input_mut(|i| take_copy(&mut i.events) | i.consume_key(Modifiers::COMMAND, Key::C)) {
@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(line(&h), None, "M again left the line");
     }
 
-    /// Ctrl+C while measuring copies the results, not the file shown: egui-winit gives Ctrl+C to
+    /// Ctrl+C while measuring copies the results, not the file shown: `clip_keys` gives Ctrl+C to
     /// the app as `Event::Copy`, never as the C key, and that event became "copy the file". On a
     /// drawing with a distance and on a model with its size; with no results it copies the image of
     /// the drawing (#430), no file.

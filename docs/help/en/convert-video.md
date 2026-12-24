@@ -4,7 +4,7 @@ Converts videos into another format or size, rotates them, makes them smaller or
 
 ## Starting
 
-Select the videos in the grid (images can be selected too) and choose ![Convert…](icon://scaling) **Convert…** from the toolbar, the **Tools** menu (**Ctrl + B**) or the right-click menu. When there are videos among the files, the window has a **Videos** section. Rotate and flip and the destination work as they do for images; of the sizes only **Unchanged**, **Percent of the original** and **Inside** can be chosen: see [Converting and resizing images](convert.md).
+Select the videos in the grid (images can be selected too) and choose ![Convert…](icon://scaling) **Convert…** from the toolbar, the **Tools** menu (**Ctrl + B**) or the right-click menu. When there are videos among the files, the window has a **Videos** box. Rotate and flip and the destination work as they do for images; of the sizes only **Unchanged**, **Percent of the original** and **Inside** can be chosen: see [Converting and resizing images](convert.md).
 
 ## FFmpeg
 
@@ -24,7 +24,7 @@ Videos are converted by FFmpeg.
 - **Same as the original (no re-encoding)**: video and audio are copied as they are, in seconds and without any loss, with the metadata. Rotating and resizing are not possible here. At first the file format is the originals' own (a WebM stays WebM), and the list shows only the formats that can hold their streams. Videos of different formats chosen together are copied as MKV, which holds them all. If the chosen format cannot take a video's streams after all, that video is copied as MKV, so the copy does not fail because of that.
 - **Encoder**: first those of the graphics card, in green (NVIDIA, Intel Quick Sync, AMD, VA-API on Linux), then Windows' own and those of the processor. The graphics card is much faster and leaves the computer free; the processor makes slightly smaller files at the same quality. A line says what the chosen encoder is good for.
 - **Quality**: **High**, **Medium** (the default) or **Small file**.
-- **Keep the audio** and **Keep the metadata (date, place, camera)**, both on by default.
+- **Keep the audio** and **Keep the metadata (date, place, camera)**, both on by default. In an MP4 or a MOV, Windows File Explorer shows the title, the comment and the artist too.
 - The new file gets the video, every audio track and the subtitles, also with **Same as the original**. An audio track that FFmpeg cannot read is left out, and the summary at the end names those videos. AVI and GIF cannot hold subtitles; MP4, MOV and WebM only those written as text, not those made of pictures (as on DVDs and Blu-ray discs), which go only into MKV. If some subtitles are left out, the summary at the end names those videos. The data tracks written by some cameras (for example the GPS position of a GoPro or a drone) are kept too, but only from an MP4 or a MOV into an MP4 or a MOV: the other formats cannot hold them, and the summary at the end names those videos. With **Keep the metadata (date, place, camera)** off, the data tracks are left out too, since they carry the place, and the summary does not mention it. The original stays as it is.
 
 With an NVIDIA, Intel Quick Sync or VA-API encoder the graphics card also reads, rotates and resizes the video where it can. If the card cannot read a video, the video is converted again on the processor, automatically.
@@ -56,7 +56,7 @@ A video without audio is left out and listed at the end.
 
 ## Converting audio files
 
-**Convert…** works on audio files too, even many at once: when there are audio files among the selected files, the window has an **Audio files** section. Choose the **Format** (MP3, AAC (M4A), Opus, FLAC, WAV or Ogg Vorbis; only those that the FFmpeg in use can write are listed) and, except for FLAC and WAV, which lose nothing, the **Quality**. Then the destination, as for images, and **Convert**. The originals are not touched: each new file has the original's name with the new extension, for example `song.mp3` from `song.flac`.
+**Convert…** works on audio files too, even many at once: when there are audio files among the selected files, the window has an **Audio files** box. Choose the **Format** (MP3, AAC (M4A), Opus, FLAC, WAV or Ogg Vorbis; only those that the FFmpeg in use can write are listed) and, except for FLAC and WAV, which lose nothing, the **Quality**. Then the destination, as for images, and **Convert**. The originals are not touched: each new file has the original's name with the new extension, for example `song.mp3` from `song.flac`.
 
 The tags (title, artist, album, track…) are kept. The cover is kept too in MP3, M4A and FLAC; Opus, Ogg Vorbis and WAV have no room for it. As with videos, FFmpeg is needed: if the computer does not have it, the window offers to download it.
 

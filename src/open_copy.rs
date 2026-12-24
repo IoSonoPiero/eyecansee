@@ -421,12 +421,14 @@ pub(crate) async fn read(op: &Store, path: &str) -> Result<Vec<u8>, Error> {
 }
 
 /// For the saves: the copy of `path`, if read or checked in this session, still what was written,
-/// and of the size the file has now on its phone or server, which is asked (else dropped).
+/// and of the size the file has now on its phone or server, which is asked (else dropped); nor one
+/// whose file has another date than it was listed with (`Store::redated`: only where that is sure).
+/// One not used is read from there again: a date taken for another costs that, never a question.
 pub(crate) async fn kept(op: &Store, path: &str) -> Option<Vec<u8>> {
     let key = key(op, path)?;
-    let (file, sha, len, gone) = with(|copies| {
+    let (file, sha, len, modified, gone) = with(|copies| {
         let c = copies.list.iter().find(|c| c.entry.key == key && c.checked)?;
-        Some((copies.dir.join(&c.entry.name), c.entry.sha, c.entry.len, c.owner.as_ref().is_some_and(|o| o.strong_count() == 0)))
+        Some((copies.dir.join(&c.entry.name), c.entry.sha, c.entry.len, c.entry.modified.clone(), c.owner.as_ref().is_some_and(|o| o.strong_count() == 0)))
     })
     .flatten()?;
     let now = if gone {
@@ -441,13 +443,14 @@ pub(crate) async fn kept(op: &Store, path: &str) -> Option<Vec<u8>> {
             }
         }
     };
+    let redated = now == Some(len) && op.redated(path, &modified).await;
     match std::fs::read(&file) {
-        Ok(bytes) if now == Some(len) && sha256(&bytes) == sha => {
+        Ok(bytes) if now == Some(len) && !redated && sha256(&bytes) == sha => {
             log!("{path:?} read from its open copy on this computer");
             Some(bytes)
         }
         _ => {
-            log!("open copy of {path:?} not used: the file is not the one read (size {now:?}, was {len})");
+            log!("open copy of {path:?} not used: the file is not the one read (size {now:?}, was {len}; another date: {redated})");
             with(|c| c.forget(&key));
             None
         }
@@ -549,6 +552,73 @@ mod tests {
         crate::source::BYTES_READ.with(|n| n.set(0));
         rt.block_on(view(&op, path, Some(&listed(path, new.len(), "2026-11-30T10:09:00Z")), Use::View, false)).unwrap();
         assert!(crate::source::BYTES_READ.with(std::cell::Cell::get) > 0, "a file with another date not read again");
+    }
+
+    /// Audit 24/12, D286: the file of a phone changed by another program while it is open, its size
+    /// the same: its date tells, and a save is not made over it. One only touched is read again,
+    /// and is the same; one whose date was not known when it was opened goes by its size, as before.
+    /// On mtp-rs's virtual phone.
+    #[test]
+    fn a_phone_file_of_another_date_is_not_its_copy() {
+        use crate::save_back::pages::still;
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (before, other) = (jpeg(64, 48), jpeg(64, 48).into_iter().rev().collect::<Vec<_>>());
+        let root = std::env::temp_dir().join(format!("eyecansee-copies-dated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("DCIM")).unwrap();
+        let put = |bytes: &[u8], secs: u64| {
+            std::fs::write(root.join("DCIM/a.jpg"), bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(root.join("DCIM/a.jpg")).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_601 + secs)).unwrap();
+        };
+        put(&before, 0);
+        let serial = format!("eyecansee-test-dated-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let path = "Internal storage/DCIM/a.jpg";
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let open = |dated: bool| {
+            forget(&op, path);
+            let f = rt.block_on(op.list("Internal storage/DCIM/")).unwrap().files.into_iter().find(|f| f.path == path).unwrap();
+            rt.block_on(view(&op, path, dated.then_some(&f), Use::View, true)).unwrap_or_else(|_| panic!("not opened"));
+            rt.block_on(kept(&op, path)).is_some()
+        };
+        let same = || rt.block_on(still(&op, path, sha256(&before))).unwrap();
+        let mut got = Vec::new();
+        for dated in [true, false] {
+            for (bytes, name) in [(&other, "changed"), (&before, "touched")] {
+                put(&before, 0);
+                let copied = open(dated);
+                put(bytes, 100);
+                got.push((name, dated, copied, same()));
+            }
+        }
+        forget(&op, path);
+        drop((op, rt));
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(got, [("changed", true, true, false), ("touched", true, true, true), ("changed", false, true, true), ("touched", false, true, true)], "(what, dated, its copy read, said to be the same)");
+    }
+
+    /// The same on an FTP server, whose listing (MLSD) and MLST write one date in two ways: the
+    /// copy of a file not touched is read; not with another date; one to the minute, as LIST gives
+    /// it, says nothing. Server: `ftp::tests::fake`, `/dup-big/`.
+    #[test]
+    fn an_ftp_date_is_compared_when_it_can_be() {
+        let (target, _) = crate::ftp::tests::fake::start();
+        let (op, path) = (Store::Ftp(crate::ftp::Server::shared(target)), "dup-big/photo.jpg");
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let f = rt.block_on(op.list("dup-big/")).unwrap().files.into_iter().find(|f| f.path == path).unwrap();
+        let date: i64 = f.modified.parse().unwrap();
+        for (modified, read) in [(date, true), (date + 1, false), (date - date % 60, true)] {
+            let f = listed(path, f.size as usize, &modified.to_string());
+            rt.block_on(view(&op, path, Some(&f), Use::View, true)).unwrap_or_else(|_| panic!("not opened"));
+            assert_eq!(rt.block_on(kept(&op, path)).is_some(), read, "listed as {modified}, {date} now");
+        }
+        forget(&op, path);
     }
 
     /// Copies in a folder of their own (the common one is the other tests'), up to `limit` bytes.
@@ -758,11 +828,7 @@ mod tests {
     #[test]
     fn the_index_is_written_in_a_folder_that_takes_no_new_file() {
         use std::os::unix::fs::PermissionsExt;
-        // Not as root, who writes anyway (the CI's container).
-        // SAFETY: geteuid has no failure and no side effects.
-        if unsafe { libc::geteuid() } == 0 {
-            return;
-        }
+        crate::test_skip::as_a_user();
         let mut c = copies("index-in-place", 1 << 20);
         let (key, f) = file(1);
         c.keep(key.clone(), &[1; 10], Some(&f), None);
@@ -830,7 +896,7 @@ mod tests {
     /// and the viewer's read called them on the program's runtime, which has one worker for each
     /// processor (`Runtime::new`). On a PC with two processors, two files of 200 MB (the picture
     /// and a neighbour, from a phone or a server) held both workers: a task that ticks every
-    /// millisecond on the same runtime was 100-230 ms late on IronManL with `taskset -c 0,1`
+    /// millisecond on the same runtime was 100-230 ms late on a desktop PC with `taskset -c 0,1`
     /// (`notes/rapporti/giorno-2026-12-16/provelinux.md`). Here the runtime has two workers, as
     /// such a PC, and the files are read as the viewer does, kept the first time and from their
     /// copy the second: the ticker is at most 50 ms late. Ignored: 1 GB of memory and timing.

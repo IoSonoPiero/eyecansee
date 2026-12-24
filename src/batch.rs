@@ -834,7 +834,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("out")).unwrap();
         let script = dir.join("ffmpeg");
-        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\ncase \"$*\" in *-progress*) printf '%s\\n' \"$@\" > '{}';; esac\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let probe = crate::ffmpeg::Probe { program: script, video: vec!["mpeg4"], card: Vec::new(), audio: vec!["aac".into()] };
@@ -1124,7 +1124,7 @@ mod tests {
         let Some((dir, op, probe)) = ffmpeg_folder("data-full") else { return };
         gps_clip(&dir);
         /// Writes a few bytes over the new file, then stops: a made-up full disk.
-        fn cut_off(_: &std::path::Path, copy: &std::path::Path) -> std::io::Result<DataTracks> {
+        fn cut_off(_: &std::path::Path, copy: &std::path::Path, _: &AtomicBool) -> std::io::Result<DataTracks> {
             std::fs::write(copy, b"cut off")?;
             Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
         }
@@ -1137,6 +1137,30 @@ mod tests {
             assert!(whole && about.contains("Video: ") && !about.contains("Data: "), "{new}: {about}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit V.1 of the 0.80.0: Cancel while the data tracks are copied into the new file ends the
+    /// work there: FFmpeg does not make the file again without them, and no file is left.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_while_the_data_tracks_are_copied() {
+        use crate::ffmpeg_files::{Input, Output, send};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-cancel") else { return };
+        gps_clip(&dir);
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let job = Job { video: Some(v.clone()), ..Default::default() };
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4").await.unwrap();
+            let put = crate::audio_job::Put { data: crate::mp4_data::tests::cancelled, ..crate::audio_job::PUT };
+            let r = run_ffmpeg(&probe, &v, &job, &input, &output, (&[], &Default::default()), put).await;
+            send(&op, std::slice::from_mut(&mut output), &input.phases, r.map(|_| ()), |e| e).await
+        });
+        let left = dir.join("out/a.mp4").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The copy's own error: that of an FFmpeg run again and stopped would be "cancelled".
+        assert_eq!(r, Err(std::io::Error::from(std::io::ErrorKind::Interrupted).to_string()));
+        assert!(!left, "the new file left");
     }
 
     /// The reviewer, 19/12 (VTR): the `meta` tracks of a phone (the timed metadata of an iPhone
@@ -1162,6 +1186,69 @@ mod tests {
         let camera = crate::mp4_data::has_data_tracks(&dir.join("phone.mp4"));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!camera, "Copy without audio would take it for a camera's data");
+    }
+
+    /// #457: a phone's video converted, or copied with the metadata, had its title where Windows'
+    /// File Explorer does not look. Now the classic tags are there, with the phone's own keys and
+    /// the tags added on the way; with Keep the metadata off, neither. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn classic_tags_and_the_phones() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("tags") else { return };
+        clip(&dir, "plain.mp4", None);
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy", "-metadata", "title=Made-up title", "-metadata", "com.android.version=99", "-movflags", "+use_metadata_tags", "phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("a.mp4", mp4.clone(), true), ("b.mov", Video { container: 3, encoder: "copy", ..mp4.clone() }, true), ("c.mp4", Video { meta: false, ..mp4 }, false)];
+        let mut got = Vec::new();
+        for (new, v, _) in &cases {
+            converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
+            let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
+            let bytes = std::fs::read(dir.join("out").join(new)).unwrap();
+            // The title in the box File Explorer reads: `©nam`, then its `data` box.
+            let classic = bytes.windows(8).enumerate().any(|(i, w)| w[..4] == *b"\xA9nam" && bytes[i + 8..].starts_with(b"data"));
+            got.push((*new, classic, about.contains("com.android.version: 99"), whole));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true)));
+    }
+
+    /// #457 (Piero's rule: the original's metadata always go into the new file): when the classic tags
+    /// cannot be written, here because no file can be made in the folder any more, the video is saved
+    /// as FFmpeg made it, with the phone's keys, the place, the date, the title and the rotation, as
+    /// before them. The first way FFmpeg wrote the classic tags alone, and lost the keys. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn tags_not_written_lose_nothing() {
+        use crate::ffmpeg::{Quality, Video};
+        use std::os::unix::fs::PermissionsExt;
+        let Some((dir, op, mut probe)) = ffmpeg_folder("tags-closed") else { return };
+        clip(&dir, "plain.mp4", None);
+        let tags = ["title=Made-up title", "com.android.version=99", "com.apple.quicktime.make=FakeMake", "location=+01.2345+002.3456/", "creation_time=2001-02-03T04:05:06Z"];
+        let mut make = std::process::Command::new("ffmpeg");
+        make.current_dir(&dir).args(["-v", "error", "-display_rotation:v:0", "-90", "-i", "plain.mp4", "-c", "copy"]);
+        assert!(make.args(tags.iter().flat_map(|t| ["-metadata", t])).args(["-movflags", "+use_metadata_tags", "phone.mp4"]).status().unwrap().success());
+        // FFmpeg, then the folder closed to new files.
+        let closing = dir.join("closing");
+        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\nchmod 555 '{}'\nexit $r\n", dir.join("out").display())).unwrap();
+        std::fs::set_permissions(&closing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("ran"), "").unwrap();
+        probe.program = closing;
+        let mut got = Vec::new();
+        for (new, container) in [("a.mp4", 0), ("b.mov", 3)] {
+            let v = Video { container, encoder: "copy", quality: Quality::Medium, audio: true, meta: true };
+            converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
+            let closed = std::fs::File::create(dir.join("out/other")).is_err();
+            std::fs::set_permissions(dir.join("out"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            let classic = std::fs::read(&file).unwrap().windows(4).any(|w| w == b"\xA9nam");
+            let lost: Vec<&str> = ["Made-up title", "com.android.version: 99", "FakeMake", "+01.234", "2001-02-03T04:05:06", "rotation of -90"].into_iter().filter(|t| !about.contains(t)).collect();
+            got.push((new, closed, whole, classic, lost));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [("a.mp4", true, true, false, Vec::new()), ("b.mov", true, true, false, Vec::new())]);
     }
 
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into

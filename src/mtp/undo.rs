@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use mtp_rs::mtp::Storage;
 
-use super::{Error, Phone, cache, error};
+use super::{Error, Phone, error};
 
 /// The error of a copy cancelled, as everywhere (`transfer`).
 const CANCELLED: &str = "error-cancelled";
@@ -49,6 +49,7 @@ impl Phone {
     /// The name must be free in both folders (`Store::delete`, `restore`).
     pub async fn move_into(&self, path: &str, to_dir: &str, new_name: &str) -> Result<(), Error> {
         super::left::taken(&self.serial, &format!("{to_dir}{new_name}"));
+        self.back(&format!("{to_dir}{new_name}"));
         let renamed = Mutex::new(None::<(Arc<Storage>, mtp_rs::ObjectHandle)>);
         let moved = self.move_renamed(path, to_dir, new_name, &renamed).await;
         let item = renamed.lock().unwrap().take();
@@ -65,9 +66,7 @@ impl Phone {
     pub(super) async fn remove_copy(&self, dir: &str, name: &str, h: ObjectHandle) -> Result<(), Error> {
         let at = format!("{dir}{name}");
         let storage = self.storage_of(dir).await?;
-        self.own.mark(h);
-        self.queued("delete", &at, storage.delete(h)).await.map_err(error)?;
-        cache::forget(&mut self.handles.lock().unwrap(), &at);
+        self.delete_object(&storage, &at, h).await?;
         log!("phone {}: copy {at} removed after Cancel (handle {})", self.serial, h.0);
         Ok(())
     }

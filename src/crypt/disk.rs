@@ -1,0 +1,353 @@
+//! What the disk of a folder can hold (its free space, its largest file), what tells one file on it
+//! from another, and whether it writes a file over in place.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use super::Error;
+
+/// Left free beyond the new file.
+const MARGIN: u64 = 16 << 20;
+/// FAT keeps the size of a file in 32 bits.
+const FAT_MOST: u64 = u32::MAX as u64;
+
+/// Whether the disk of `dir` has room for `size` bytes more; not known counts as yes.
+pub(super) fn room(dir: &Path, size: u64) -> Result<(), Error> {
+    fits(crate::transfer::free_space(folder(dir)), size)
+}
+
+fn fits(free: Option<u64>, size: u64) -> Result<(), Error> {
+    let needed = size.saturating_add(MARGIN);
+    match free {
+        Some(free) if free < needed => Err(Error::NoSpace { needed, free }),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the disk of `dir` takes a file of `size` bytes: asked before starting, not found out
+/// after 4 GB.
+pub(super) fn file_fits(dir: &Path, size: u64) -> Result<(), Error> {
+    if size > FAT_MOST && is_fat(file_system(dir).as_deref()) { Err(Error::TooLargeForDisk) } else { Ok(()) }
+}
+
+fn is_fat(kind: Option<&str>) -> bool {
+    matches!(kind, Some("vfat" | "msdos" | "fat" | "fat32"))
+}
+
+/// "" is the current folder.
+fn folder(dir: &Path) -> &Path {
+    if dir.as_os_str().is_empty() { Path::new(".") } else { dir }
+}
+
+/// The file system that holds `dir`, in lower case, as the system names it: "btrfs", "ext4", "ntfs3" on
+/// Linux, "ntfs", "fat32" on Windows. `None` when it does not say, and, on Windows, for a place on the
+/// network: it says "ntfs" too, whatever the disk of the other computer is (Linux says "cifs", "nfs4").
+#[cfg(not(windows))]
+pub(super) fn file_system(dir: &Path) -> Option<String> {
+    let real = folder(dir).canonicalize().ok()?;
+    let mounts = std::fs::read_to_string("/proc/self/mounts").ok()?;
+    crate::devices::mount_kind(&mounts, &real.to_string_lossy()).map(str::to_ascii_lowercase)
+}
+
+#[cfg(windows)]
+pub(super) fn file_system(dir: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    let whole = std::path::absolute(folder(dir)).ok()?;
+    if crate::devices::on_network(&whole) {
+        return None;
+    }
+    let wide: Vec<u16> = whole.as_os_str().encode_wide().chain([0]).collect();
+    // Never longer than the path; Windows refuses one shorter, even for "C:\\".
+    let mut root = vec![0u16; wide.len().max(512)];
+    let mut name = [0u16; 64];
+    // SAFETY: wide strings ending in a zero, alive for the calls; each buffer is written within the
+    // length given (in characters); the values not wanted are null.
+    let ok = unsafe {
+        GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) != 0
+            && GetVolumeInformationW(root.as_ptr(), std::ptr::null_mut(), 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), name.as_mut_ptr(), name.len() as u32) != 0
+    };
+    let len = name.iter().position(|&c| c == 0)?;
+    ok.then(|| String::from_utf16_lossy(&name[..len]).to_ascii_lowercase())
+}
+
+/// What tells the file open as `file` from any other, and one written again from itself: disk, number,
+/// and when anything of it changed last, which no program can set (Linux; Windows says none).
+/// `None` on FAT and exFAT, which keep no such number: the system makes one up, another each time.
+pub(super) type Node = (u64, u64, i64, i64);
+
+#[cfg(unix)]
+pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: a plain structure filled by the call, on a file that stays open meanwhile.
+        let (ok, fs) = unsafe {
+            let mut fs: libc::statfs = std::mem::zeroed();
+            (libc::fstatfs(std::os::fd::AsRawFd::as_raw_fd(file), &mut fs) == 0, fs)
+        };
+        // MSDOS_SUPER_MAGIC, EXFAT_SUPER_MAGIC.
+        if ok && matches!(fs.f_type, 0x4d44 | 0x2011_bab0) {
+            return Ok(None);
+        }
+    }
+    let meta = file.metadata()?;
+    Ok(Some((meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())))
+}
+
+#[cfg(windows)]
+pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    let mut kind = [0u16; 64];
+    // SAFETY: the buffer is written within the length given (in characters); what is not wanted is null.
+    let ok = unsafe { GetVolumeInformationByHandleW(file.as_raw_handle(), null_mut(), 0, null_mut(), null_mut(), null_mut(), kind.as_mut_ptr(), kind.len() as u32) != 0 };
+    if !ok {
+        return Err(std::io::Error::last_os_error());
+    }
+    if String::from_utf16_lossy(&kind).to_ascii_lowercase().contains("fat") {
+        return Ok(None);
+    }
+    let (disk, number) = place(file)?;
+    Ok(Some((disk, number, 0, 0)))
+}
+
+/// What tells the file open as `file` from any other after a restart too: its number, and that of its
+/// disk as the disk itself has it (ext4, btrfs), where `node` has one that depends on what was
+/// connected first. XFS and F2FS give here too the number of the device: if it is another after a
+/// restart, the file is not recognised, and is left. `None` when either is not there: FAT and
+/// exFAT, some disks of other programs (FUSE).
+pub(super) fn lasting(file: &File) -> Option<(u64, u64)> {
+    let (disk, number, ..) = node(file).ok()??;
+    #[cfg(unix)]
+    let disk = {
+        let _ = disk;
+        // SAFETY: a plain structure filled by the call, on a file that stays open meanwhile.
+        let (ok, fs) = unsafe {
+            let mut fs: libc::statvfs = std::mem::zeroed();
+            (libc::fstatvfs(std::os::fd::AsRawFd::as_raw_fd(file), &mut fs) == 0, fs)
+        };
+        if ok { fs.f_fsid } else { 0 }
+    };
+    (disk != 0).then_some((disk, number))
+}
+
+/// Disk and number of the file open as `file`: they tell it from the others as long as it is open,
+/// on FAT too.
+#[cfg(unix)]
+fn place(file: &File) -> std::io::Result<(u64, u64)> {
+    let meta = file.metadata()?;
+    Ok((std::os::unix::fs::MetadataExt::dev(&meta), std::os::unix::fs::MetadataExt::ino(&meta)))
+}
+
+#[cfg(windows)]
+fn place(file: &File) -> std::io::Result<(u64, u64)> {
+    let info = crate::replace::by_handle(file)?;
+    Ok((info.dwVolumeSerialNumber.into(), u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow)))
+}
+
+/// Whether what is at `path`, itself and not what it leads to, is the file open as `file`.
+pub(super) fn is_at(file: &File, path: &Path) -> bool {
+    #[cfg(unix)]
+    let there = path.symlink_metadata().map(|m| (std::os::unix::fs::MetadataExt::dev(&m), std::os::unix::fs::MetadataExt::ino(&m)));
+    // Opened to be looked at only, which goes with any other use of it; a link is opened itself.
+    #[cfg(windows)]
+    let there = {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+        let mut how = File::options();
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut how, FILE_READ_ATTRIBUTES);
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut how, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+        how.open(path).and_then(|f| place(&f))
+    };
+    matches!((place(file), there), (Ok(a), Ok(b)) if a == b)
+}
+
+/// How many names the file open as `file` has.
+pub(super) fn names(file: &File) -> std::io::Result<u64> {
+    #[cfg(unix)]
+    let names = std::os::unix::fs::MetadataExt::nlink(&file.metadata()?);
+    #[cfg(windows)]
+    let names = crate::replace::by_handle(file)?.nNumberOfLinks.into();
+    Ok(names)
+}
+
+/// Whether the disk writes the file open as `file` elsewhere when it is written over: one that NTFS
+/// keeps compressed, encrypted or with holes, on Linux too; one with holes of any disk, which would
+/// also be filled.
+pub(super) fn elsewhere(file: &File) -> bool {
+    /// FILE_ATTRIBUTE_SPARSE_FILE, _COMPRESSED, _ENCRYPTED.
+    const NTFS: u32 = 0x200 | 0x800 | 0x4000;
+    let Ok(meta) = file.metadata() else { return true };
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::MetadataExt::file_attributes(&meta) & NTFS != 0
+    }
+    #[cfg(unix)]
+    {
+        // What NTFS says of it, on the drivers of Linux (ntfs3, ntfs-3g); no other disk has it.
+        #[cfg(target_os = "linux")]
+        {
+            let mut said = [0u8; 4];
+            // SAFETY: a name ending in a zero, a buffer of the length said, a file open for the call.
+            let n = unsafe { libc::fgetxattr(std::os::fd::AsRawFd::as_raw_fd(file), c"system.ntfs_attrib".as_ptr(), said.as_mut_ptr().cast(), said.len()) };
+            if n == 4 {
+                return u32::from_le_bytes(said) & NTFS != 0;
+            }
+        }
+        // A small file can sit in the tables of the disk, with no blocks of its own.
+        std::os::unix::fs::MetadataExt::blocks(&meta) * 512 + 4096 <= meta.len()
+    }
+}
+
+/// Whether the disk of `dir` has platters, for sure: not one on USB, which says so of sticks too,
+/// nor one of a virtual machine.
+// ponytail: Windows never says yes, and the words for a memory disk hold for one with platters too;
+// IOCTL_STORAGE_QUERY_PROPERTY tells them apart.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn has_platters(_: &Path) -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn has_platters(dir: &Path) -> bool {
+    if virtual_machine(&std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default()) {
+        return false;
+    }
+    let Ok(meta) = std::fs::metadata(folder(dir)) else { return false };
+    let dev = std::os::unix::fs::MetadataExt::dev(&meta);
+    Path::new(&format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev))).canonicalize().is_ok_and(|d| platters(&d))
+}
+
+/// Whether the processor, as `/proc/cpuinfo` tells it, is one of a virtual machine, whose disks say
+/// what they like: a file on an SSD says it has platters.
+#[cfg(target_os = "linux")]
+fn virtual_machine(cpuinfo: &str) -> bool {
+    cpuinfo.lines().filter_map(|l| l.split_once(':')).any(|(name, value)| name.trim() == "flags" && value.split_whitespace().any(|f| f == "hypervisor"))
+}
+
+/// `has_platters` of the disk, or the part of one, that the system shows as the folder `disk`.
+#[cfg(target_os = "linux")]
+fn platters(disk: &Path) -> bool {
+    // An encrypted disk, or one made of several: all of those below it.
+    let mut below = std::fs::read_dir(disk.join("slaves")).into_iter().flatten().flatten().filter_map(|d| d.path().canonicalize().ok()).peekable();
+    if below.peek().is_some() {
+        return below.all(|d| platters(&d));
+    }
+    let shown = disk.to_string_lossy();
+    if ["/usb", "/virtio", "/virtual/"].iter().any(|k| shown.contains(k)) {
+        return false;
+    }
+    let says = |d: &Path| std::fs::read_to_string(d.join("queue/rotational")).ok();
+    // A part has it in its disk.
+    says(disk).or_else(|| says(disk.parent()?)).is_some_and(|s| s.trim() == "1")
+}
+
+/// The mount table of now.
+#[cfg(not(windows))]
+fn mount_table() -> String {
+    #[cfg(test)]
+    if let Some(made_up) = MOUNTS.with_borrow(Clone::clone) {
+        return made_up;
+    }
+    std::fs::read_to_string("/proc/self/mounts").unwrap_or_default()
+}
+
+#[cfg(all(test, not(windows)))]
+thread_local! {
+    /// A mount table made by a test, in place of the system's, for `mounted_in`.
+    pub(crate) static MOUNTS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The disks and the shares mounted at one of `paths` of this computer, or below one: where, and
+/// whether each is of the network (a phone through gvfs too). Only the mount table and the links
+/// above each path are read, never what is mounted; no link at or below a path is followed.
+#[cfg(not(windows))]
+pub(crate) fn mounted_in<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<(PathBuf, bool)> {
+    let table = mount_table();
+    let mounts: Vec<(PathBuf, bool)> = table
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ').skip(1);
+            let (at, kind) = (crate::devices::unescape_mount(f.next()?), f.next()?);
+            Some((at.into(), crate::devices::network_kind(kind) || kind == "autofs"))
+        })
+        .collect();
+    let mut folders = std::collections::HashMap::new();
+    let mut found = Vec::new();
+    for path in paths {
+        let path: PathBuf = path.components().collect();
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
+        let dir = folders.entry(dir.to_path_buf()).or_insert_with(|| crate::devices::lead(&table, dir, |p| std::fs::read_link(p).ok()));
+        let real = dir.join(name);
+        found.extend(mounts.iter().filter(|(at, _)| at.starts_with(&real)).cloned());
+    }
+    found
+}
+
+/// Windows mounts a disk in a folder through a junction, a link as the others, never followed.
+#[cfg(windows)]
+pub(crate) fn mounted_in<'a>(_: impl Iterator<Item = &'a Path>) -> Vec<(PathBuf, bool)> {
+    Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_asked_before_starting() {
+        assert!(fits(Some(MARGIN + 10), 10).is_ok());
+        assert!(matches!(fits(Some(MARGIN + 9), 10), Err(Error::NoSpace { needed, free }) if needed == MARGIN + 10 && free == MARGIN + 9));
+        assert!(fits(None, u64::MAX).is_ok(), "a disk that does not say is tried");
+        assert!(fits(Some(u64::MAX - 1), u64::MAX).is_err());
+        assert!(room(&std::env::temp_dir(), 1).is_ok());
+        assert!(matches!(room(&std::env::temp_dir(), u64::MAX / 2), Err(Error::NoSpace { .. })));
+    }
+
+    #[test]
+    fn fat_known_by_its_name() {
+        assert!(is_fat(Some("vfat")) && is_fat(Some("fat32")) && is_fat(Some("fat")));
+        assert!(!is_fat(Some("exfat")) && !is_fat(Some("ntfs")) && !is_fat(None));
+        assert!(file_system(&std::env::temp_dir()).is_some_and(|k| !k.is_empty()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_virtual_machine_known_by_its_processor() {
+        // Shortened, and not of a real computer.
+        let cpu = |flags: &str| format!("processor\t: 0\nmodel name\t: Made up CPU\nflags\t\t: {flags}\nbugs\t\t:\n\n");
+        assert!(virtual_machine(&cpu("fpu sse2 hypervisor lahf_lm")));
+        assert!(virtual_machine(&format!("{}{}", cpu("fpu"), cpu("hypervisor"))));
+        assert!(!virtual_machine(&cpu("fpu sse2 vmx")) && !virtual_machine(""));
+        assert!(!virtual_machine("model name\t: hypervisor\n") && !virtual_machine(&cpu("nohypervisor")));
+    }
+
+    /// As the system shows them in /sys: a disk, a part of it, one on USB, one encrypted above others.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn platters_only_when_sure() {
+        let root = std::env::temp_dir().join(format!("eyecansee-crypt-sys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let disk = |name: &str, rotational: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(dir.join("queue")).unwrap();
+            std::fs::create_dir_all(dir.join("part1")).unwrap();
+            std::fs::write(dir.join("queue/rotational"), rotational).unwrap();
+            dir
+        };
+        let (hdd, ssd, stick) = (disk("pci/sda", "1\n"), disk("pci/nvme0", "0\n"), disk("usb1/sdb", "1\n"));
+        assert!(platters(&hdd) && platters(&hdd.join("part1")));
+        assert!(!platters(&ssd) && !platters(&ssd.join("part1")) && !platters(&stick) && !platters(&stick.join("part1")));
+        assert!(!platters(&disk("virtio3/vda", "1\n")) && !platters(&disk("virtual/loop0", "1\n")) && !platters(&root.join("none")));
+        let above = |name: &str, below: &[&Path]| {
+            let dir = disk(&format!("virtual/{name}"), "1\n");
+            std::fs::create_dir(dir.join("slaves")).unwrap();
+            below.iter().enumerate().for_each(|(n, b)| std::os::unix::fs::symlink(b, dir.join("slaves").join(n.to_string())).unwrap());
+            dir
+        };
+        assert!(platters(&above("dm-0", &[&hdd.join("part1")])));
+        assert!(!platters(&above("dm-1", &[&stick])) && !platters(&above("dm-2", &[&hdd, &ssd])));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

@@ -2,6 +2,7 @@
 
 use super::*;
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::mp4::tests::mp4_box;
 
 /// A full box: version and flags, then `rest`.
@@ -151,7 +152,7 @@ fn data_track_copied() {
     let copy = ffmpeg_copy();
     let (dir, o, c) = folder("copied", &original(), &copy);
     assert!(has_data_tracks(&o) && !has_data_tracks(&c));
-    assert_eq!(copy_data_tracks(&o, &c).unwrap(), DataTracks::Copied);
+    assert_eq!(copy_data_tracks(&o, &c, &AtomicBool::new(false)).unwrap(), DataTracks::Copied);
     let made = std::fs::read(&c).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let old_moov = copy.len() - moov_of(&mut std::io::Cursor::new(&copy)).unwrap().unwrap().1.len();
@@ -184,7 +185,7 @@ fn copy_left_as_ffmpeg_made_it() {
     let moov_first = [&copy[..20], &copy[m as usize..], &copy[20..m as usize]].concat();
     for (what, o, c, want) in [("plain", &plain, &copy, DataTracks::Nothing), ("fragmented", &fragmented, &copy, DataTracks::NotWritten), ("moov-first", &orig, &moov_first, DataTracks::NotWritten)] {
         let (dir, op, cp) = folder(what, o, c);
-        let r = copy_data_tracks(&op, &cp).unwrap();
+        let r = copy_data_tracks(&op, &cp, &AtomicBool::new(false)).unwrap();
         let after = std::fs::read(&cp).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!((r, &after), (want, c), "{what}");
@@ -234,8 +235,8 @@ impl Rewritten for Filling {
 }
 
 /// `copy_data_tracks` on a disk that is full after 10 more bytes.
-pub(crate) fn full_disk(original: &Path, copy: &Path) -> std::io::Result<DataTracks> {
-    copy_data_tracks_with(original, copy, |path| Ok(Filling { f: std::fs::OpenOptions::new().read(true).write(true).open(path)?, left: 10 }))
+pub(crate) fn full_disk(original: &Path, copy: &Path, cancel: &AtomicBool) -> std::io::Result<DataTracks> {
+    copy_data_tracks_with(original, copy, |path| Ok(Filling { f: std::fs::OpenOptions::new().read(true).write(true).open(path)?, left: 10 }), cancel)
 }
 
 /// The disk fills up while the data tracks are written: the copy is put back whole, as FFmpeg
@@ -244,11 +245,92 @@ pub(crate) fn full_disk(original: &Path, copy: &Path) -> std::io::Result<DataTra
 fn full_disk_puts_the_copy_back() {
     let copy = ffmpeg_copy();
     let (dir, o, c) = folder("full", &original(), &copy);
-    let r = full_disk(&o, &c).unwrap();
+    let r = full_disk(&o, &c, &AtomicBool::new(false)).unwrap();
     let after = std::fs::read(&c).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(r, DataTracks::NotWritten);
     assert_eq!(after, copy);
+}
+
+/// Cancel, pressed with the copy already begun: for the tests of the jobs that copy the tracks.
+#[cfg(unix)]
+pub(crate) fn cancelled(original: &Path, copy: &Path, cancel: &AtomicBool) -> std::io::Result<DataTracks> {
+    cancel.store(true, Ordering::Relaxed);
+    copy_data_tracks(original, copy, cancel)
+}
+
+/// Audit V.1 of the 0.80.0: Cancel pressed while the data tracks are written, after the first
+/// chunk of two: the second is not, and the copy is put back whole.
+#[test]
+fn cancel_stops_the_copy() {
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
+    /// Cancel is pressed at the second write: the header of `mdat`, then the first chunk.
+    struct Pressed(std::fs::File);
+    impl Read for Pressed {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+    impl Seek for Pressed {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+    impl Write for Pressed {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if WRITES.fetch_add(1, Ordering::Relaxed) == 1 {
+                CANCEL.store(true, Ordering::Relaxed);
+            }
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+    impl Rewritten for Pressed {
+        fn set_len(&mut self, len: u64) -> std::io::Result<()> {
+            self.0.set_len(len)
+        }
+    }
+    let copy = ffmpeg_copy();
+    let (dir, o, c) = folder("cancel", &original(), &copy);
+    let r = copy_data_tracks_with(&o, &c, |path| Ok(Pressed(std::fs::OpenOptions::new().read(true).write(true).open(path)?)), &CANCEL);
+    let after = (std::fs::read(&o).unwrap(), std::fs::read(&c).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(r.map_err(|e| e.kind()), Err(std::io::ErrorKind::Interrupted));
+    // The header, the first chunk, then `moov` put back.
+    assert_eq!(WRITES.load(Ordering::Relaxed), 3, "written on after Cancel");
+    assert!(after == (original(), copy), "the original touched, or the copy not put back");
+}
+
+/// Audit V.1 of the 0.80.0: a table made to repeat the same bytes of the original a thousand
+/// times, or whose sizes pass a u64: refused before the copy is even opened.
+#[test]
+fn more_than_the_original_is_not_written() {
+    let gps = |id, chunks| Spec { id, handler: b"meta", entry: b"gpmd", duration: 2000, chunks, extra: vec![] };
+    let repeated = file(&[7; 10_000], mvhd(1000, 3), |_| vec![trak(&gps(2, vec![(0, vec![10_000]); 1000]))]);
+    // One chunk of 2^32 - 1 samples of 2^32 - 1 bytes, twice.
+    let huge = |id| {
+        let mut t = trak(&gps(id, vec![(0, vec![1])]));
+        let mut put = |kind: &[u8; 4], at: usize, v: &[u32]| {
+            let from = t.windows(4).position(|w| w == kind).unwrap() + at;
+            t[from..from + 4 * v.len()].copy_from_slice(&be32(v));
+        };
+        put(b"stsz", 8, &[u32::MAX, u32::MAX]);
+        put(b"stsc", 16, &[u32::MAX]);
+        t
+    };
+    let overflowing = file(b"made up", mvhd(1000, 4), |_| vec![huge(2), huge(3)]);
+    for (what, original) in [("repeated", repeated), ("overflowing", overflowing)] {
+        let (_, moov) = moov_of(&mut std::io::Cursor::new(&original)).unwrap().unwrap();
+        assert!(data_tracks(&moov[8..]).is_some_and(|t| !t.is_empty()), "{what}: refused for its table, not for its sum");
+        let copy = ffmpeg_copy();
+        let (dir, o, c) = folder(what, &original, &copy);
+        let r = copy_data_tracks_with::<std::fs::File>(&o, &c, |_| panic!("the copy opened"), &AtomicBool::new(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r.unwrap(), DataTracks::NotWritten, "{what}");
+    }
 }
 
 /// The sizes of the chunks: samples of one size for all, runs of chunks, tables that do not add up.
