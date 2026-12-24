@@ -201,6 +201,12 @@ impl App {
                 self.close_after_jobs(ctx);
                 return false;
             }
+            // Nothing else may ask for a frame until then. Past the limit it is the end of the job that
+            // asks for one.
+            let left = at + CLOSE_AT_MOST - ctx.input(|i| i.time);
+            if left > 0.0 {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            }
         }
         if jobs.is_empty() {
             q.asking = false;
@@ -266,6 +272,8 @@ impl App {
                 if jobs.iter().any(|j| j.waited()) {
                     log!("close during a job: {jobs:?}, closing at the end of those that write");
                     self.ending.quit_jobs.answered = Some(ctx.input(|i| i.time));
+                    // `close_during_jobs` counts from the next frame.
+                    ctx.request_repaint();
                 } else {
                     log!("close during a job: {jobs:?}, closing now");
                     self.close_after_jobs(ctx);
@@ -599,6 +607,43 @@ mod tests {
         h.clock = Some(1000.0 + CLOSE_AT_MOST + 0.1);
         h.frame(Vec::new());
         assert!(h.commands.contains(&ViewportCommand::Close), "an export that never stops kept EyeCanSee open past the limit");
+    }
+
+    /// The window drawn only when egui asks, as eframe does, nobody moving the mouse: a job stuck after
+    /// "Close EyeCanSee" still lets EyeCanSee close at the limit (audit 24/12, area 9).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_limit_does_not_wait_for_the_mouse() {
+        if own_folder("quit_jobs::tests::the_limit_does_not_wait_for_the_mouse") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-still-window", &["a.png"]));
+        let mut now = 1000.0;
+        h.clock = Some(now);
+        made_up(&mut h, false);
+        // The shortest wait asked for since it was last taken.
+        let asked = Arc::new(std::sync::Mutex::new(None::<f64>));
+        let to = asked.clone();
+        h.ctx.set_request_repaint_callback(move |info| {
+            let mut asked = to.lock().unwrap();
+            let delay = info.delay.as_secs_f64();
+            *asked = Some(asked.map_or(delay, |a| a.min(delay)));
+        });
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
+        h.key(Key::ArrowLeft);
+        asked.lock().unwrap().take();
+        h.key(Key::Enter);
+        assert!(h.app.ending.quit_jobs.answered.is_some(), "Close EyeCanSee not pressed");
+        while !h.commands.contains(&ViewportCommand::Close) {
+            let wait = asked.lock().unwrap().take().filter(|d| *d <= CLOSE_AT_MOST + 1.0);
+            let wait = wait.unwrap_or_else(|| panic!("{:.1} s after Close EyeCanSee no other frame is asked for: open until the mouse moves", now - 1000.0));
+            // A frame asked for at once comes with the next of the screen.
+            now += wait.max(1.0 / 60.0);
+            h.clock = Some(now);
+            h.frame(Vec::new());
+            assert!(now < 1000.0 + CLOSE_AT_MOST + 2.0, "still open past the limit");
+        }
+        assert!(now >= 1000.0 + CLOSE_AT_MOST, "closed before the limit, at {now}");
     }
 
     /// Third pass (Piero, 19/12 evening): the ✕ during a restore from the trash and during the
