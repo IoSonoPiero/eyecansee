@@ -1,0 +1,58 @@
+//! A file written under gvfs is there whole (24/12, SPV). A server that refuses the end of a file
+//! (no space left) says so once it is closed, and gvfs tells nobody: a move deleted the original of
+//! half a copy.
+
+use std::path::Path;
+
+use opendal::Operator;
+
+use super::{Error, local, name};
+
+/// The file `path`, written with `wrote` bytes and closed: an error when it is not there with all
+/// of them, or cannot be asked. Under gvfs only, one question per file.
+pub(super) async fn whole(op: &Operator, path: &str, wrote: u64) -> Result<(), Error> {
+    if !local::fs_gvfs(op, path) {
+        return Ok(());
+    }
+    let file = local::local_path(op, path);
+    #[cfg(test)]
+    if let Some(late) = LATE.lock().unwrap().take_if(|(late, _)| *late == file) {
+        late.1();
+    }
+    let now = tokio::task::spawn_blocking(move || size_there(&file)).await.unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    if now.as_ref().is_ok_and(|now| *now == wrote) {
+        return Ok(());
+    }
+    log!("write {path:?}: {wrote} bytes written and closed, there: {now:?}");
+    Err(("error-copy-not-whole", name(path).to_string()))
+}
+
+/// The size of `file` asked of the server: the system answers with what was written, remembered,
+/// for a second after; gvfs asked anew waits for the server to end the file (seen with gvfs 1.62
+/// and an FTP server that refused it 2 s later).
+#[cfg(target_os = "linux")]
+fn size_there(file: &Path) -> std::io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(file.as_os_str().as_bytes())?;
+    let mut found = std::mem::MaybeUninit::<libc::statx>::zeroed();
+    // SAFETY: a path that ends in NUL and room for the answer, both alive during the call; all
+    // zeros is a valid `statx`.
+    let (r, found) = unsafe {
+        let r = libc::statx(libc::AT_FDCWD, path.as_ptr(), libc::AT_STATX_FORCE_SYNC, libc::STATX_SIZE, found.as_mut_ptr());
+        (r, found.assume_init())
+    };
+    if r == 0 { Ok(found.stx_size) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// gvfs is Linux's.
+#[cfg(not(target_os = "linux"))]
+fn size_there(file: &Path) -> std::io::Result<u64> {
+    file.metadata().map(|m| m.len())
+}
+
+#[cfg(test)]
+type Late = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
+
+/// Tests: what a server does to a file once gvfs closed it.
+#[cfg(test)]
+pub(crate) static LATE: std::sync::Mutex<Option<Late>> = std::sync::Mutex::new(None);

@@ -265,6 +265,37 @@ fn spg_a_size_the_server_gets_wrong_is_not_growth() {
     });
 }
 
+/// Under gvfs a server may keep only a part of a file, or none, and say so once it is closed, to
+/// nobody (24/12, SPV): the original stays, nothing cut is left there, and the message says it;
+/// a file that arrives whole goes with no word. gvfs made of folders of this computer (a path with
+/// `gvfs/ftp:host=`), the server a made-up name.
+#[cfg(unix)]
+#[test]
+fn spv_a_copy_cut_after_its_end_under_gvfs() {
+    let d = Folders::new("late");
+    let there = "to/gvfs/ftp:host=made-up.example/";
+    std::fs::create_dir_all(d.0.join(there)).unwrap();
+    for (name, left) in [("cut.jpg", Some(2)), ("none.jpg", None), ("whole.jpg", Some(5))] {
+        let (from, to) = (format!("from/{name}"), d.0.join(there).join(name));
+        d.write(&from, b"photo");
+        let file = to.clone();
+        let late = move || match left {
+            Some(n) => std::fs::OpenOptions::new().write(true).open(file).unwrap().set_len(n).unwrap(),
+            None => std::fs::remove_file(file).unwrap(),
+        };
+        *crate::source::arrived::LATE.lock().unwrap() = Some((to.clone(), Box::new(late)));
+        let (gone, r, _) = rt().block_on(pasted(d.store("from"), &d.store(there), &[name], true, listed, || {}));
+        assert!(crate::source::arrived::LATE.lock().unwrap().is_none(), "{name}: not looked at once closed");
+        if name == "whole.jpg" {
+            assert_eq!((r, gone, d.read(&from)), (Ok(()), vec![name.to_string()], None));
+            continue;
+        }
+        assert_eq!((r, gone.len()), (Err(("error-copy-not-whole", name.to_string())), 0));
+        assert_eq!(d.text(&from).as_deref(), Some("photo"), "{name}: the original went");
+        assert!(!to.exists(), "{name}: cut there");
+    }
+}
+
 /// Two real file systems: `EYECANSEE_OTHER_DISK=<a folder of another disk>`, TMPDIR on the first
 /// one. The move is asked as the app does, on one source, and its rename fails by itself. A new
 /// folder in each, removed. `cargo test spg_two_disks_live -- --ignored --nocapture`
@@ -337,4 +368,25 @@ fn spg_sftp_live() {
         assert_eq!(here, [("a.jpg".to_string(), 200_000), ("empty.jpg".to_string(), 0)]);
         assert_eq!((r, not_read(&p)), (Ok(()), vec![(format!("{top}b.jpg"), GREW)]));
     });
+}
+
+/// Into a folder mounted by gvfs, whose errors may come only once the file is closed, when nobody
+/// is told: `EYECANSEE_GVFS_DIR=<a folder under /run/user/<uid>/gvfs/>`, of a server that takes
+/// `whole.jpg`, and of `late.jpg` keeps a part and says so only at the end.
+/// `cargo test spv_gvfs_live -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a folder on a gvfs mount whose server refuses late.jpg at its end: EYECANSEE_GVFS_DIR"]
+fn spv_gvfs_live() {
+    let d = Folders::new("gvfs");
+    let to = PathBuf::from(std::env::var("EYECANSEE_GVFS_DIR").expect("EYECANSEE_GVFS_DIR"));
+    let data = vec![7u8; 300_000];
+    let mut stay = Vec::new();
+    for name in ["whole.jpg", "late.jpg"] {
+        d.write(&format!("from/{name}"), &data);
+        let (gone, r, p) = rt().block_on(pasted(d.store("from"), &store(&to), &[name], true, listed, || {}));
+        let there = std::fs::metadata(to.join(name)).map(|m| m.len()).ok();
+        println!("{name}: {r:?}, gone {gone:?}, not read {:?}; there {there:?} bytes of {}, the original here: {}", not_read(&p), data.len(), d.read(&format!("from/{name}")).is_some());
+        stay.push((d.read(&format!("from/{name}")).is_some(), there == Some(data.len() as u64)));
+    }
+    assert_eq!(stay, [(false, true), (true, false)], "(original here, copy whole there)");
 }
