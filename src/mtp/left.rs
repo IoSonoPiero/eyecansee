@@ -18,6 +18,11 @@
 //! - forgotten when a new copy, move or upload of this program goes to that name, and after
 //!   `MAX_AGE`.
 //!
+//! The empty file a name was asked with (`Phone::takes_name`) is written down too (`Left::asked`),
+//! when the phone took it and was not seen to delete it (unplugged in between): it kept the name,
+//! and the next copy of the file answered "already exists". Removed the same way, only while a
+//! file of no bytes is at that name; nothing is said of it.
+//!
 //! A place that cannot be read (the phone busy, its memory card out) keeps the record for the
 //! next time; only a reading that works without the file forgets it, never for a copy Windows
 //! lost (`Left::lost`), which its listings show only once the phone is plugged in again.
@@ -66,6 +71,16 @@ impl Left {
     pub(super) fn new(serial: &str, copy: String, (original, size, date): (&str, u64, String)) -> Self {
         Left { serial: serial.to_string(), copy, size, original: original.to_string(), date, began: now(), lost: false }
     }
+
+    /// The empty file at `path` a name was asked with, left there: no original, no bytes.
+    fn asked(serial: &str, path: &str) -> Self {
+        Left::new(serial, path.to_string(), ("", 0, String::new()))
+    }
+
+    /// Whether it is the empty file of a name asked (`asked`), not a copy.
+    fn is_asked(&self) -> bool {
+        self.original.is_empty()
+    }
 }
 
 /// What the phone shows at a place.
@@ -97,6 +112,14 @@ pub(super) enum Verdict {
 pub(super) fn verdict(l: &Left, copy: &Seen, original: &Seen, now: u64) -> Verdict {
     if now.saturating_sub(l.began) > MAX_AGE {
         return Verdict::Forget;
+    }
+    // Ours only while it is empty: a file with bytes at that name is someone's.
+    if l.is_asked() {
+        return match copy {
+            Seen::Unread => Verdict::Keep,
+            Seen::There(0, _) => Verdict::Remove,
+            _ => Verdict::Forget,
+        };
     }
     let size = match copy {
         Seen::Unread => return Verdict::Keep,
@@ -322,6 +345,15 @@ impl Phone {
         landed(r, flight, cancelled)
     }
 
+    /// The empty file `path`, made to ask its name (`takes_name`) and not seen to go: written
+    /// down, and looked for at the phone's next listings, in this session too.
+    pub(super) fn asked_left(&self, path: &str) {
+        if let Some(file) = file() {
+            remember_in(&file, Left::asked(&self.serial, path));
+            *self.tidy_at.lock().unwrap() = Some(std::time::Instant::now() + AGAIN);
+        }
+    }
+
     /// After a listing of this phone: its copies left looked at, when it is time (`tidy_at`), and
     /// those it is sure of removed (`tidy_in`). What was done, to be said (`phone_left`).
     pub async fn tidy_left(&self) -> Vec<Tidied> {
@@ -387,7 +419,7 @@ impl Phone {
             (Verdict::Forget, _) => Some(None),
             (Verdict::CutShort, _) => Some(Some(Tidied::CutShort(l.copy.clone()))),
             (Verdict::Remove, Some(h)) => match self.remove_left(&l.copy, h).await {
-                Ok(()) => Some(Some(Tidied::Removed(l.copy.clone()))),
+                Ok(()) => Some((!l.is_asked()).then(|| Tidied::Removed(l.copy.clone()))),
                 Err(e) => {
                     log!("phone {}: copy left {} not removed: {e:?}", self.serial, l.copy);
                     None

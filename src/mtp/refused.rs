@@ -105,6 +105,8 @@ impl Phone {
     /// 24/12), on its own storage and on its FAT32 card alike, with a file of 48 MiB named with
     /// more than 255 bytes, or with one of `"*:<>?\|`; a file of a few bytes is refused cleanly,
     /// and so is an empty one, which has no bytes to misread: `NAME_REFUSED`, nothing left there.
+    /// An empty file taken and not seen to go (the phone unplugged right then) is written down
+    /// and removed when the phone is seen again (`asked_left`).
     /// A dot or a blank at the end, which a card drops, writing the file over the one named
     /// without them (seen there), is not asked: refused (`named`).
     pub(super) async fn takes_name(&self, (storage, parent): (&Storage, Option<ObjectHandle>), path: &str) -> Result<(), Error> {
@@ -115,7 +117,17 @@ impl Phone {
             Err(e) => Err(e),
         };
         let (cause, partial) = match asked {
-            Ok(h) => return self.queued("delete", path, storage.delete(h)).await.map_err(error),
+            Ok(h) => {
+                // In the tests: what happens meanwhile (the phone unplugged).
+                #[cfg(test)]
+                super::part::answered(path).await;
+                let gone = self.queued("delete", path, storage.delete(h)).await.map_err(error);
+                // Taken and not seen to go: it would keep the name (`Left::asked`).
+                if gone.is_err() {
+                    self.asked_left(path);
+                }
+                return gone;
+            }
             Err(e) => e,
         };
         // Refused for no named reason: the name, unless the folder has it (`not_uploaded`).
