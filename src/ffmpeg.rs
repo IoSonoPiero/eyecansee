@@ -374,8 +374,8 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
         a.extend(crate::ffmpeg_tracks::languages(c.muxer, tracks, audio.is_some()));
     }
     if matches!(c.muxer, "mp4" | "mov") {
-        // MP4 writes only a few tags unless asked: the phone's place and model are among the others.
-        a.extend(["-movflags".into(), if v.meta { "+faststart+use_metadata_tags" } else { "+faststart" }.into()]);
+        // The classic tags, which File Explorer shows; `mp4::tags` adds the others (#457).
+        a.extend(["-movflags".into(), "+faststart".into()]);
     }
     a.extend(["-f".into(), c.muxer.into(), output.into()]);
     a
@@ -385,12 +385,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
 /// own preview can be added (`mp4::copy_preview`, TD1). Every other argument as it was.
 pub fn without_faststart(mut a: Vec<String>) -> Vec<String> {
     if let Some(at) = a.iter().position(|s| s == "-movflags") {
-        let flags = a[at + 1].replace("+faststart", "");
-        if flags.is_empty() {
-            a.drain(at..at + 2);
-        } else {
-            a[at + 1] = flags;
-        }
+        a.drain(at..at + 2);
     }
     a
 }
@@ -811,7 +806,7 @@ mod tests {
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mp4"), &["aac".into()], (&[], &Tracks::default()));
         let b = without_faststart(a.clone());
-        assert_eq!(b.join(" "), a.join(" ").replace("+faststart+use_metadata_tags", "+use_metadata_tags"));
+        assert_eq!(b.join(" "), a.join(" ").replace(" -movflags +faststart", ""));
         let v = Video { container: 3, meta: false, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mov"), &["aac".into()], (&[], &Tracks::default()));
         assert_eq!(without_faststart(a.clone()).join(" "), a.join(" ").replace(" -movflags +faststart", ""));
@@ -829,7 +824,7 @@ mod tests {
         assert!(a.contains("-i in.mov -map 0:V:0 -map 0:a? -vf"), "{a}");
         assert!(a.contains("-vf hflip,transpose=clock,scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"), "{a}");
         assert!(a.contains("-c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a aac -b:a 128k"), "{a}");
-        assert!(a.ends_with("-map_metadata 0 -movflags +faststart+use_metadata_tags -f mp4 out.mp4"), "{a}");
+        assert!(a.ends_with("-map_metadata 0 -movflags +faststart -f mp4 out.mp4"), "{a}");
         // No audio encoder for WebM here: no sound. No metadata, no filters.
         let v = Video { container: 2, encoder: "libsvtav1", quality: Quality::High, audio: true, meta: false };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[("location".to_string(), "+12.5+067.8/".to_string())], &Tracks::default())).join(" ");
@@ -1001,7 +996,7 @@ mod tests {
                         let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[("location".into(), "+45.0+009.0/".into())], &Tracks::default()));
                         for (a, how) in both_ways(a, c.muxer) {
                             runs += 1;
-                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), c.muxer));
                             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                             let _ = std::fs::remove_file(&out);
                             match r {
@@ -1023,6 +1018,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         println!("{runs} runs, {} failed", failed.len());
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// The step after FFmpeg of a new MP4 or MOV (`mp4::tags`, #457) on `out`, made from `input`,
+    /// with a made-up tag to add: it must be written, and every packet still be at its place.
+    fn tagged(program: &Path, (input, out): (&Path, &Path), muxer: &str) -> Result<(), String> {
+        if !matches!(muxer, "mp4" | "mov") {
+            return Ok(());
+        }
+        let packets = || command(program).args(["-v", "error", "-i"]).arg(out).args(["-map", "0", "-c", "copy", "-f", "streamhash", "-"]).output().map(|o| o.stdout);
+        let before = packets().map_err(|e| e.to_string())?;
+        let added = crate::mp4::tags::keep(program, input, out, &[("made_up".to_string(), "fake".to_string())], &AtomicBool::new(false));
+        match (added, packets()) {
+            (Ok(true), Ok(after)) if !before.is_empty() && before == after => Ok(()),
+            (added, _) => Err(format!("the tags added: {added:?}, or the packets not as before")),
+        }
     }
 
     /// `a` as the matrices run it, and for MP4 and MOV also without `+faststart`, as a video with
@@ -1067,7 +1077,7 @@ mod tests {
                     let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[], &tracks));
                     for (a, how) in both_ways(a, CONTAINERS[container].muxer) {
                         *runs += 1;
-                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), CONTAINERS[container].muxer));
                         let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                         let _ = std::fs::remove_file(&out);
                         let what = format!("copy {name} into {} (as {}) audio={audio}{how}", c.name, CONTAINERS[container].name);

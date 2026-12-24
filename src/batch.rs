@@ -834,7 +834,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("out")).unwrap();
         let script = dir.join("ffmpeg");
-        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\ncase \"$*\" in *-progress*) printf '%s\\n' \"$@\" > '{}';; esac\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let probe = crate::ffmpeg::Probe { program: script, video: vec!["mpeg4"], card: Vec::new(), audio: vec!["aac".into()] };
@@ -1162,6 +1162,32 @@ mod tests {
         let camera = crate::mp4_data::has_data_tracks(&dir.join("phone.mp4"));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!camera, "Copy without audio would take it for a camera's data");
+    }
+
+    /// #457: a phone's video converted, or copied with the metadata, had its title where Windows'
+    /// File Explorer does not look. Now the classic tags are there, with the phone's own keys and
+    /// the tags added on the way; with Keep the metadata off, neither. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn classic_tags_and_the_phones() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("tags") else { return };
+        clip(&dir, "plain.mp4", None);
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy", "-metadata", "title=Made-up title", "-metadata", "com.android.version=99", "-movflags", "+use_metadata_tags", "phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("a.mp4", mp4.clone(), true), ("b.mov", Video { container: 3, encoder: "copy", ..mp4.clone() }, true), ("c.mp4", Video { meta: false, ..mp4 }, false)];
+        let mut got = Vec::new();
+        for (new, v, _) in &cases {
+            converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
+            let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
+            let bytes = std::fs::read(dir.join("out").join(new)).unwrap();
+            // The title in the box File Explorer reads: `©nam`, then its `data` box.
+            let classic = bytes.windows(8).enumerate().any(|(i, w)| w[..4] == *b"\xA9nam" && bytes[i + 8..].starts_with(b"data"));
+            got.push((*new, classic, about.contains("com.android.version: 99"), whole));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true)));
     }
 
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
