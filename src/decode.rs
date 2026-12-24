@@ -20,6 +20,11 @@ use magick::*;
 // The door to ImageMagick tried with it missing (#389).
 #[cfg(test)]
 mod magick_missing;
+// The Canon CR3 files kept from ImageMagick.
+#[cfg(test)]
+mod magick_cr3;
+#[cfg(test)]
+pub(crate) use magick_cr3::cr3_start;
 
 // The layers of an XCF, from its header (audit 27/11, R11, Q11): in `decode/xcf.rs`.
 #[cfg(feature = "magick")]
@@ -47,6 +52,7 @@ use svg_limit::svg_tree;
 pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta, present as magick_present};
 #[cfg(feature = "magick")]
 pub(crate) use magick::magick_init;
+pub(crate) use magick::{is_cr3, is_cr3_name};
 #[cfg(test)]
 pub(crate) use magick::pretend_missing as pretend_magick_missing;
 
@@ -231,6 +237,8 @@ fn sniff(bytes: &[u8]) -> Option<Kind> {
     const HEIF_BRANDS: &[&[u8]] = &[b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis"];
     if bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|b| HEIF_BRANDS.contains(&b)) {
         Some(Kind::Heif)
+    } else if is_cr3(bytes) {
+        Some(Kind::Raw)
     } else if bytes.starts_with(&[0xFF, 0x0A]) || bytes.starts_with(b"\0\0\0\x0CJXL ") {
         Some(Kind::Jxl)
     } else if svg_content(bytes) {
@@ -259,7 +267,8 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
-        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref(), true)),
+        // Not a Canon CR3 (`magick_door`), for which it is not said to be missing either.
+        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name))),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
     }
@@ -1287,7 +1296,7 @@ pub(crate) mod tests {
         let picture = |f: &str| kind(&format!("x.{}", f.to_lowercase())).is_some_and(|k| k != Kind::Svg);
         let others: Vec<&String> = formats.iter().filter(|f| may(PolicyDomain::Coder, PolicyRights::Read, f) && !picture(f)).collect();
         assert!(others.is_empty(), "read by ImageMagick, not pictures EyeCanSee opens: {others:?}");
-        for f in ["MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
+        for f in ["CR3", "CRM", "MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
             assert!(!may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} read");
         }
         for f in ["XCF", "PICT", "MIFF", "MNG", "JNG", "WPG", "PSB", "PSD", "PNG", "JPEG", "TIFF", "WEBP", "DNG", "CR2"] {

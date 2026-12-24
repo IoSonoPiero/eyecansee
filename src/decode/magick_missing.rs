@@ -135,6 +135,7 @@ fn psd_save_needs_it_turning_keeps_the_reader_error() {
 #[test]
 fn every_call_passes_the_door() {
     const DOORS: [&str; 2] = ["src/decode/magick.rs", "src/psd.rs"];
+    let started = |f: &str| ["magick_init()?", "magick_init().is_err()", "magick_door(bytes)?", "magick_door(bytes).is_err()"].iter().any(|d| f.contains(d));
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     let mut dirs = vec![root.join("src")];
@@ -166,12 +167,24 @@ fn every_call_passes_the_door() {
         }
         for f in functions(code).into_iter().filter(|f| calls(f)) {
             let name = f.split('(').next().unwrap_or_default();
-            if !name.ends_with("magick_init") && !f.contains("magick_init()?") && !f.contains("magick_init().is_err()") {
+            if !name.ends_with("magick_init") && !started(f) {
                 wrong.push(format!("{rel}: fn {name}"));
+            }
+            // `psd::encode` hands over a PNG it has just made, not the file.
+            if hands_a_file_unseen(f) && (rel.as_str(), name) != ("src/psd.rs", "encode") {
+                wrong.push(format!("{rel}: fn {name}, a file's bytes without `magick_door`"));
             }
         }
     }
     assert!(wrong.is_empty(), "ImageMagick called without `magick_init` first: {wrong:?}");
+}
+
+/// The function `f` gives a file to ImageMagick, to read or to ping, without `magick_door`, which
+/// keeps the Canon CR3 files from it: by any name `magick_rust` or its bindings have for it.
+fn hands_a_file_unseen(f: &str) -> bool {
+    let gives = ["read_image", "ping_image", "MagickReadImage", "MagickPingImage", "BlobToImage", "PingBlob", "ReadImage(", "PingImage("];
+    let code: String = f.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+    gives.iter().any(|g| code.contains(g)) && !code.contains("magick_door(bytes)")
 }
 
 /// The functions of `code`, each from the name after its `fn ` to the next one (the `use` lines
@@ -191,4 +204,7 @@ fn the_door_check_finds_a_call_without_it() {
     let missing: Vec<&str> = functions(code).into_iter().filter(|f| f.contains("MagickWand::") && !f.contains("magick_init()?")).collect();
     assert_eq!(missing.len(), 1);
     assert!(missing[0].starts_with("bad("));
+    // Started, but the file not looked at.
+    assert!(hands_a_file_unseen("bad(bytes: &[u8]) {\n    magick_init()?;\n    // magick_door(bytes)\n    wand.read_image_blob(bytes)?;\n}"));
+    assert!(!hands_a_file_unseen("good(bytes: &[u8]) {\n    magick_door(bytes)?;\n    wand.ping_image_blob(bytes)?;\n}"));
 }
