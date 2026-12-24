@@ -27,6 +27,16 @@ pub(crate) fn will(i18n: &I18n, p: Promise) -> String {
     })
 }
 
+/// That the sidecars `stay` are not encrypted, with their names (Markdown): the first ones of many.
+pub(crate) fn staying(i18n: &I18n, stay: &[String]) -> String {
+    const NAMED: usize = 3;
+    let mut names: Vec<String> = stay.iter().take(NAMED).map(|p| format!("\"{}\"", md(crate::source::name(p)))).collect();
+    if stay.len() > NAMED {
+        names.push("…".into());
+    }
+    i18n.t_args("crypt-sidecar-stays", &[("n", &stay.len().to_string()), ("names", &names.join(", "))])
+}
+
 /// Why a job stopped (Markdown); never the password. Cancel says nothing: it is not asked here.
 pub(crate) fn error(i18n: &I18n, e: &Error) -> String {
     let size = |bytes: u64| crate::human::size(i18n, bytes);
@@ -88,16 +98,19 @@ pub(crate) fn encrypted(i18n: &I18n, d: &Done) -> Notice {
     if d.traces {
         lines.push(t("crypt-traces"));
     }
+    if !d.stay.is_empty() {
+        lines.push(staying(i18n, &d.stay));
+    }
     let left = d.destroyed.as_ref().map_or(&[][..], |did| &did.left);
     let parts = vec![
         Part::of(i18n, "crypt-skipped", "", entries(d.skipped.iter().map(|(p, why)| (p.as_path(), skip(i18n, why))))),
         Part::of(i18n, "crypt-left", "", entries(left.iter().map(|(p, why)| (p.as_path(), left_why(i18n, why))))),
     ];
-    let partly = !d.skipped.is_empty() || !left.is_empty();
+    let partly = !d.skipped.is_empty() || !d.stay.is_empty() || !left.is_empty();
     let intro = lines.join("\n\n");
     let notice = with_guide(i18n, told(i18n, t(if partly { "crypt-part-title" } else { "crypt-done-title" }), [&intro, &intro], parts), HELP);
     // Something still readable by anyone, though all went as asked.
-    let seen = d.traces || gone.contains(&Promise::Unsure(Why::OtherName));
+    let seen = d.traces || !d.stay.is_empty() || gone.contains(&Promise::Unsure(Why::OtherName));
     Notice { job: true, warning: notice.warning || seen, ..notice }
 }
 
@@ -165,7 +178,7 @@ mod tests {
 
     /// Made-up paths.
     fn done(destroyed: Option<Destroyed>) -> Done {
-        Done { path: "/made/up/a.jpg.age".into(), wanted: "/made/up/a.jpg.age".into(), files: 1, skipped: Vec::new(), checked: true, destroyed, gone: Vec::new(), traces: false }
+        Done { path: "/made/up/a.jpg.age".into(), wanted: "/made/up/a.jpg.age".into(), files: 1, skipped: Vec::new(), stay: Vec::new(), checked: true, destroyed, gone: Vec::new(), traces: false }
     }
 
     fn all(i18n: &I18n, d: &Done) -> (String, bool, String) {
@@ -184,6 +197,9 @@ mod tests {
             assert!(title == whole && !warning && text.contains(&plain(&i18n.t("crypt-checked"))), "{text}");
             let (_, _, text) = all(&i18n, &Done { checked: false, ..done(None) });
             assert!(!text.contains(&plain(&i18n.t("crypt-checked"))) && plain(&text).contains(&plain(&i18n.t("crypt-not-checked"))), "{text}");
+            // A sidecar found to be also of another photo once the job started.
+            let (title, warning, text) = all(&i18n, &Done { stay: vec!["up/a.xmp".into()], ..done(None) });
+            assert!(title == partly && warning && plain(&text).contains(&plain(&staying(&i18n, &["up/a.xmp".into()]))), "{text}");
             // One left out, one ruined.
             let (title, warning, text) = all(&i18n, &Done { skipped: vec![(PathBuf::from("/made/up/T/link"), Skip::Link)], ..done(None) });
             assert!(title == partly && warning && text.contains(&i18n.t("crypt-skip-link")), "{text}");

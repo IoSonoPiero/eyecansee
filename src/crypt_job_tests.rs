@@ -225,3 +225,32 @@ fn a_job_that_breaks_down_ends() {
     start(&Arc::default(), |_| panic!("made up"), move |ended| tx.send(matches!(ended, Ended::Broken)).unwrap());
     assert!(rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap());
 }
+
+/// Of the sidecars the window counted, only those that are of the photo when the job starts go with
+/// it: not one also of another photo by then, nor one that could not be read, though it can again.
+#[test]
+fn sidecars_read_again() {
+    let d = Dir::new("sides");
+    let a = d.put("a.CR2", b"a made-up photo");
+    let sides: Vec<_> = ["a.CR2.xmp", "a.xmp", "b.xmp"].map(|n| (n.to_string(), d.put(n, b"made up"))).into();
+    let gone = ("gone.xmp".to_string(), d.0.join("gone.xmp"));
+    let all = sides.iter().chain([&gone]).cloned().collect();
+    let now = Sides { with: vec![sides[0].clone(), gone.clone()], stay: Vec::new(), unread: vec![(sides[2].0.clone(), sides[2].1.clone(), "made-up reason".into())] };
+    let done = encrypt_with(d.job(&[a], "a.zip.age"), all, || now, &Progress::default()).unwrap();
+    assert_eq!(d.names(), ["a.xmp", "a.zip.age", "b.xmp"], "{done:?}");
+    assert_eq!((done.files, done.stay), (2, vec!["a.xmp".to_string()]));
+    assert!(done.skipped.iter().any(|(p, why)| *p == sides[2].1 && *why == Skip::Unreadable("made-up reason".into())), "{:?}", done.skipped);
+    assert!(done.skipped.iter().any(|(p, _)| *p == gone.1), "{:?}", done.skipped);
+}
+
+/// The one sidecar stays: the photo alone is no archive, and decrypts into the photo.
+#[test]
+fn a_photo_left_alone_is_no_archive() {
+    let d = Dir::new("alone");
+    let a = d.put("a.CR2", b"a made-up photo");
+    let side = ("a.xmp".to_string(), d.put("a.xmp", b"made up"));
+    let done = encrypt_with(d.job(&[a], "b.zip.age"), vec![side], Sides::default, &Progress::default()).unwrap();
+    assert_eq!((d.names(), &done.wanted), (vec!["a.xmp".to_string(), "b.CR2.age".into()], &d.0.join("b.CR2.age")));
+    assert_eq!(std::fs::read(d.open("b.CR2.age").unwrap()).unwrap(), b"a made-up photo");
+    assert_eq!(d.names(), ["a.xmp", "b.CR2", "b.CR2.age"]);
+}

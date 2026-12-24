@@ -13,7 +13,7 @@ const PASSWORD: &str = "Zq9-made-up-pässwörd";
 pub(crate) fn asked(h: &mut Harness, name: &str) {
     let path = format!("{}{name}", h.app.dir);
     h.app.open_encrypt(Some(path));
-    h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.promise.get().is_some()), "the window");
+    h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.settled && w.promise.get().is_some()), "the window");
     let w = h.app.crypt.encrypt.as_mut().unwrap();
     (w.first, w.again) = (PASSWORD.into(), PASSWORD.into());
     h.frame(Vec::new());
@@ -156,6 +156,7 @@ fn ctrl_z_does_not_give_the_password_back() {
     let typed = |h: &Harness| h.app.crypt.encrypt.as_ref().map(|w| format!("{}{}", w.first, w.again)).unwrap();
     for turn in 0..2 {
         h.app.open_encrypt(Some(a.clone()));
+        h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.settled), "the sidecars");
         still(&mut h);
         for field in ["the password", "written again"] {
             assert!(h.ctx.text_edit_focused(), "{field}: no keyboard");
@@ -193,6 +194,7 @@ fn a_photo_takes_its_sidecar() {
         for (name, wanted) in [("b.CR2", "b.CR2.age"), ("c.CR2", "c.CR2.age")] {
             let path = format!("{}{name}", h.app.dir);
             h.app.open_encrypt(Some(path));
+            h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.settled), "the sidecars");
             h.keep_painted = true;
             (0..2).for_each(|_| h.frame(Vec::new()));
             // The one that stays is named before anything is encrypted.
@@ -213,6 +215,31 @@ fn a_photo_takes_its_sidecar() {
             assert_eq!(std::fs::read_to_string(dir.join("a").join(name)).unwrap(), format!("made up, {name}"));
         }
     }
+}
+
+/// Between the window and its button a sidecar can become also of a photo not chosen: it is read again
+/// then, stays, and the report says so.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_sidecar_shared_since_the_window_opened() {
+    if own_folder("crypt_app::tests::a_sidecar_shared_since_the_window_opened") {
+        return;
+    }
+    let dir = folder("crypt-shared-since", &[]);
+    for name in ["a.CR2", "a.xmp", "a.CR2.xmp"] {
+        std::fs::write(dir.join(name), format!("made up, {name}")).unwrap();
+    }
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 1, "the folder");
+    asked(&mut h, "a.CR2");
+    std::fs::write(dir.join("a.NEF"), b"made up").unwrap();
+    press(&mut h, "crypt-go-destroy");
+    h.until(|a| a.crypt.job.is_none() && a.notice.is_some(), "encrypted");
+    assert_eq!(names(&h), ["a.NEF", "a.xmp", "a.zip.age"]);
+    let n = h.app.notice.clone().unwrap();
+    let stays = crypt_said::staying(&h.app.i18n, &["a.xmp".into()]);
+    let said = crate::save_dialogs::plain(&stays);
+    assert!(n.warning && crate::save_dialogs::plain(&n.text).contains(&said), "{}", n.text);
 }
 
 /// An encryption with Destroy, or a decryption, that never ends, no thread behind it.
@@ -276,6 +303,7 @@ fn tab_from_the_password() {
     let mut h = Harness::new(&folder("crypt-tab", &["a.png"]));
     let a = h.app.files()[0].path.clone();
     h.app.open_encrypt(Some(a));
+    h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.settled), "the sidecars");
     (0..3).for_each(|_| h.frame(Vec::new()));
     h.frame(vec![eframe::egui::Event::Text(PASSWORD.into())]);
     h.key(Key::Tab);
@@ -373,7 +401,7 @@ fn cancelled_or_left_behind() {
     let a = h.app.files()[0].path.clone();
     h.app.crypt.job = Some(Job { base: "/made/up/".into(), items: vec![(a, "/made/up/a.png".into())], ..made_up(&h, Phase::Destroying) });
     let gone = vec![PathBuf::from("/made/up/a.png")];
-    let done = crypt_job::Done { path: "/made/up/a.png.age".into(), wanted: "/made/up/a.png.age".into(), files: 1, skipped: Vec::new(), checked: true, destroyed: Some(Default::default()), gone, traces: false };
+    let done = crypt_job::Done { path: "/made/up/a.png.age".into(), wanted: "/made/up/a.png.age".into(), files: 1, skipped: Vec::new(), stay: Vec::new(), checked: true, destroyed: Some(Default::default()), gone, traces: false };
     h.app.tx.send(Msg::Crypt(Box::new(Ended::Encrypted(Ok(done))))).unwrap();
     h.frame(Vec::new());
     assert!(h.app.crypt.job.is_none() && h.app.notice.is_some(), "its end lost");
