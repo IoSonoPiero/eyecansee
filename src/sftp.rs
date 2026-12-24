@@ -16,6 +16,7 @@ use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, StatusCode};
 
+use crate::source::grown::{Span, grew};
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod connect;
@@ -229,21 +230,27 @@ impl Server {
         retry!(self, dir, READ_TRIES, |c| read_dir(c, dir).await)?
     }
 
+    /// The attributes `a` of the entry `path`, those of what it leads to for a symlink: asked, one
+    /// request. The listing has those of the link itself, its size the few bytes of the path it
+    /// holds (24/12, SPL).
+    async fn led_to(&self, path: &str, a: &FileAttributes) -> Result<FileAttributes, Error> {
+        if a.file_type().is_symlink() { self.stat(path).await } else { Ok(a.clone()) }
+    }
+
     /// Is this entry a folder? A symlink is followed.
     async fn entry_is_dir(&self, path: &str, a: &FileAttributes) -> bool {
-        match a.file_type() {
-            t if t.is_symlink() => self.stat(path).await.is_ok_and(|a| a.file_type().is_dir()),
-            t => t.is_dir(),
-        }
+        self.led_to(path, a).await.is_ok_and(|a| a.file_type().is_dir())
     }
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
         let mut listing = Listing::default();
         for (name, a) in self.entries(dir).await? {
-            let is_dir = self.entry_is_dir(&format!("{dir}{name}"), &a).await;
+            let real = self.led_to(&format!("{dir}{name}"), &a).await;
+            let is_dir = real.as_ref().is_ok_and(|r| r.file_type().is_dir());
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
             let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
-            listing.add(path, &name, is_dir, a.size.unwrap_or(0), modified, true);
+            let size = real.map_or(a.size, |r| r.size).unwrap_or(0);
+            listing.add(path, &name, is_dir, size, modified, true);
         }
         listing.sort();
         Ok(listing)
@@ -413,7 +420,18 @@ impl Server {
             *p.current.lock().unwrap() = d.clone();
             for (name, a) in self.entries(&d).await? {
                 let path = format!("{d}{name}");
-                if self.entry_is_dir(&path, &a).await {
+                let real = match self.led_to(&path, &a).await {
+                    Ok(real) => real,
+                    Err(e) if e.0 == SILENT => return Err(e),
+                    // Never copied by the size of the link: cut there without a word, and a move
+                    // would then delete the link (24/12, SPL; on FTP `ftp::tree`).
+                    Err(e) => {
+                        log!("sftp: {path:?} left out of the walk, what it leads to not known: {e:?}");
+                        p.failed.lock().unwrap().push((path, e));
+                        continue;
+                    }
+                };
+                if real.file_type().is_dir() {
                     if a.file_type().is_symlink() && !self.new_root(&path, &mut roots).await {
                         log!("sftp: {path:?} left out of the walk: a link to a folder walked anyway");
                         p.links_skipped.lock().unwrap().push(path.clone());
@@ -422,7 +440,7 @@ impl Server {
                     found.push((format!("{path}/"), 0));
                     todo.push(format!("{path}/"));
                 } else {
-                    found.push((path, a.size.unwrap_or(0)));
+                    found.push((path, real.size.unwrap_or(0)));
                 }
                 p.found.fetch_add(1, Ordering::Relaxed);
             }
@@ -442,17 +460,17 @@ impl Server {
         true
     }
 
-    /// Reads a file of `size` bytes from `from` in chunks of `chunk` bytes, handing each to `push`.
-    pub async fn send<F, Fut>(&self, path: &str, from: u64, size: u64, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
+    /// Reads `span` of a file in chunks of `chunk` bytes, handing each to `push`.
+    pub async fn send<F, Fut>(&self, path: &str, span: Span, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
     where
         F: Fn(Bytes) -> Fut,
         Fut: std::future::Future<Output = Result<(), Error>>,
     {
         let mut f = self.open_file(path, OpenFlags::READ).await?;
-        let (mut at, mut buf, mut left) = (from, Vec::new(), READ_TRIES);
+        let (mut at, mut buf, mut left) = (span.from, Vec::new(), READ_TRIES);
         loop {
             let from = at;
-            match read_ahead(&f, path, size, chunk, cancel, (&mut at, &mut buf), &push).await {
+            match read_ahead(&f, path, span, chunk, cancel, (&mut at, &mut buf), &push).await {
                 Ok(()) => return Ok(()),
                 Err(Err(e)) => return Err(e),
                 // What a dropped connection lost is read again, the file opened on a new one (#75).
@@ -471,8 +489,9 @@ impl Server {
 /// Reads `f` from `at` to `size` with about 4 MiB always asked ahead, whatever the size of the
 /// pieces (asking a chunk at a time and waiting for it slowed downloads), handing `push` `chunk`
 /// bytes at a time. `at` follows the bytes received, `buf` holds those not yet pushed. Errors: the
-/// server's, or ours (cancelled, file shorter, `push`).
-async fn read_ahead<F, Fut>(f: &Opened, path: &str, size: u64, chunk: u64, cancel: &AtomicBool, (at, buf): (&mut u64, &mut Vec<u8>), push: &F) -> Result<(), Result<SftpError, Error>>
+/// server's, or ours (cancelled, file shorter, `push`; longer too, for a `whole` one: the byte
+/// past its end is asked with the last pieces, and only one that comes says so).
+async fn read_ahead<F, Fut>(f: &Opened, path: &str, Span { size, whole, .. }: Span, chunk: u64, cancel: &AtomicBool, (at, buf): (&mut u64, &mut Vec<u8>), push: &F) -> Result<(), Result<SftpError, Error>>
 where
     F: Fn(Bytes) -> Fut,
     Fut: std::future::Future<Output = Result<(), Error>>,
@@ -487,6 +506,9 @@ where
             let n = piece.min(size - next);
             reads.push_back(read_piece(&f.conn, &f.handle, next, n as u32));
             next += n;
+            if whole && next == size {
+                reads.push_back(read_piece(&f.conn, &f.handle, size, 1));
+            }
         }
         let Some(part) = reads.next().await else { break };
         let part = part.map_err(Ok)?;
@@ -501,6 +523,13 @@ where
         if buf.len() as u64 >= chunk || *at == size {
             push(Bytes::from(std::mem::take(buf))).await.map_err(Err)?;
         }
+    }
+    let past = match reads.next().await {
+        None if whole && size == 0 => Some(read_piece(&f.conn, &f.handle, 0, 1).await),
+        past => past,
+    };
+    if past.is_some_and(|p| p.is_ok_and(|p| !p.is_empty())) {
+        return Err(Err(grew(path)));
     }
     Ok(())
 }
@@ -703,11 +732,13 @@ fn within(path: &str, folder: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::source::grown::Span;
     use crate::source::{self, Deletion, Store};
     use bytes::Bytes;
 
     mod failed;
     pub(crate) mod fake;
+    mod file_links;
     mod key_live;
     mod limits;
     mod limits_live;
@@ -907,7 +938,7 @@ pub(crate) mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let (server, _world) = fake::start(&[("short.bin", 100, b"0123456789")]).await;
             let cancel = std::sync::atomic::AtomicBool::new(false);
-            let r = server.send("short.bin", 0, 100, 1 << 20, &cancel, |_| async { Ok(()) }).await;
+            let r = server.send("short.bin", Span { from: 0, size: 100, whole: false }, 1 << 20, &cancel, |_| async { Ok(()) }).await;
             assert_eq!(r, Err((crate::fault::SERVER_CUT, "short.bin\u{1}".to_string())));
         });
     }

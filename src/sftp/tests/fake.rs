@@ -14,6 +14,9 @@
 //!   first time only, then fails (B1C, 19/12: the end of a move asks it once more);
 //! - for a move onto itself a level below (FCU, 19/12, as on FTP): `/f1-from/album/2024/x.jpg`
 //!   and `/f1-to/album/`, a real folder, holding `2024`, a link to `/f1-from/album/2024/`;
+//! - for the links to files (24/12, SPL): `/lf/`, with `a.jpg`, `out` (a link to `/loop/`),
+//!   `long.jpg`, a link to `/lf-real/long.jpg`, and `gone.jpg`, a link to a file that is not there:
+//!   as in every listing of SFTP, each has the attributes of the link itself (`LINK_SIZE`);
 //! - `/album/`, as a hostile server could list it (audit 2.3): `a.jpg` and `../victim.txt`, read
 //!   at the path the client makes with that name;
 //! - the files given to `start`, in "/": a name, the size the server declares for it and its
@@ -59,6 +62,8 @@ use crate::sftp::{Server, Target};
 /// Links the kernel follows in one path.
 const LINKS: usize = 40;
 const PHOTO: &[u8] = b"not a jpeg";
+/// The file `/lf/long.jpg` leads to.
+pub const LONG: &[u8] = b"not a jpeg, and longer than the link that leads to it";
 const HOSTILE: &[u8] = b"written by the server";
 /// The most bytes a read of a file named `short-…` answers.
 pub const SHORT: usize = 1000;
@@ -80,8 +85,12 @@ const NUMB: &str = "/numb/link";
 /// The folder whose `realpath` is answered once only (B1C, 19/12).
 const FLAKY: &str = "/flaky";
 
+/// The size of a link itself, in the listings and to `lstat`.
+const LINK_SIZE: u64 = 1;
+
 /// What the server holds besides the files of `start`: real folder (no slash at its ends, "" for
-/// "/"), name, item (a link holds the real path of its folder).
+/// "/"), name, item (a link holds the real path of its folder, one to a file the folder and the
+/// name of that file).
 const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("", "loop", Item::Dir),
     ("loop", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
@@ -105,6 +114,13 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("", "f1-to", Item::Dir),
     ("f1-to", "album", Item::Dir),
     ("f1-to/album", "2024", Item::Link("f1-from/album/2024")),
+    ("", "lf", Item::Dir),
+    ("lf", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("lf", "gone.jpg", Item::FileLink("lf-real", "gone.jpg")),
+    ("lf", "long.jpg", Item::FileLink("lf-real", "long.jpg")),
+    ("lf", "out", Item::Link("loop")),
+    ("", "lf-real", Item::Dir),
+    ("lf-real", "long.jpg", Item::File(LONG.len() as u64, LONG)),
     ("", "album", Item::Dir),
     ("album", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
@@ -119,6 +135,8 @@ pub struct World {
     files: Vec<(String, u64, Vec<u8>)>,
     /// The folders listed, in order, as the client asked for them.
     pub listed: Mutex<Vec<String>>,
+    /// The paths whose attributes were asked one by one (`stat`), in order.
+    pub asked: Mutex<Vec<String>>,
     /// Real folder and name of each item deleted.
     removed: Mutex<HashSet<(String, String)>>,
     /// The temporary folder in place of `~/.ssh`, removed with the server.
@@ -175,6 +193,7 @@ enum Item<'a> {
     Dir,
     File(u64, &'a [u8]),
     Link(&'a str),
+    FileLink(&'a str, &'a str),
 }
 
 impl World {
@@ -217,6 +236,11 @@ impl World {
                     links += 1;
                     item = Item::Dir;
                     to.to_string()
+                }
+                Item::FileLink(dir, name) => {
+                    links += 1;
+                    item = self.item(dir, name).ok_or(StatusCode::NoSuchFile)?;
+                    format!("{dir}/{name}")
                 }
                 _ if real.is_empty() => part.to_string(),
                 _ => format!("{real}/{part}"),
@@ -285,7 +309,12 @@ impl World {
 
     /// The names in `/up/`, sorted, files made there included.
     pub fn up(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.items("up").into_iter().map(|(n, _)| n.to_string()).collect();
+        self.names("up")
+    }
+
+    /// The names in the real folder `dir`, sorted, without those deleted.
+    pub fn names(&self, dir: &str) -> Vec<String> {
+        let mut names: Vec<String> = self.items(dir).into_iter().map(|(n, _)| n.to_string()).collect();
         names.sort();
         names
     }
@@ -365,6 +394,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+        self.world.asked.lock().unwrap().push(path.clone());
         Ok(Attrs { id, attrs: self.world.attrs(&path)? })
     }
 
@@ -373,9 +403,10 @@ impl russh_sftp::server::Handler for Sftp {
             return Err(StatusCode::Failure);
         }
         let (dir, name) = self.world.split(&path)?;
-        let link = matches!(self.world.item(&dir, name), Some(Item::Link(_)));
-        let a = self.world.attrs(&path)?;
-        Ok(Attrs { id, attrs: if link { attrs(0o120_777, 1) } else { a } })
+        if matches!(self.world.item(&dir, name), Some(Item::Link(_) | Item::FileLink(..))) {
+            return Ok(Attrs { id, attrs: attrs(0o120_777, LINK_SIZE) });
+        }
+        Ok(Attrs { id, attrs: self.world.attrs(&path)? })
     }
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, StatusCode> {
@@ -407,7 +438,7 @@ impl russh_sftp::server::Handler for Sftp {
         let files = items.into_iter().map(|(name, item)| match item {
             Item::Dir => File::new(name, attrs(0o040_755, 4096)),
             Item::File(declared, _) => File::new(name, file_attrs(declared)),
-            Item::Link(_) => File::new(name, attrs(0o120_777, 1)),
+            Item::Link(_) | Item::FileLink(..) => File::new(name, attrs(0o120_777, LINK_SIZE)),
         });
         Ok(Name { id, files: files.collect() })
     }
@@ -602,7 +633,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), limits: Mutex::default() });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), limits: Mutex::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });
