@@ -92,6 +92,12 @@ pub(crate) fn slider_focused(ctx: &egui::Context) -> bool {
     id.is_some() && ctx.memory(|m| m.focused()) == id
 }
 
+/// How tall the group is, by its slider: room for the marks under the rail (in a row of the bar
+/// as tall as the text they were cut). A bar that will have the group is as tall before it does.
+pub(crate) fn height(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y) + 6.0
+}
+
 /// The slider from the smallest zoom to the largest, at `zoom`.
 fn slider(ui: &mut egui::Ui, i18n: &I18n, zoom: f32, range: [f32; 2]) -> Option<f32> {
     if range[1] <= range[0] {
@@ -99,10 +105,8 @@ fn slider(ui: &mut egui::Ui, i18n: &I18n, zoom: f32, range: [f32; 2]) -> Option<
     }
     let mut at = zoom::to_slider(zoom, range);
     ui.spacing_mut().slider_width = SLIDER;
-    // Room for the marks under the rail: in a row of the bar as tall as the text they were cut.
-    let thick = ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y);
     let slider = egui::Slider::new(&mut at, 0.0..=1.0).show_value(false);
-    let r = crate::ticked::styled(ui, |ui| ui.add_sized([SLIDER, thick + 6.0], slider)).on_hover_text(i18n.t("zoom-slider-hint"));
+    let r = crate::ticked::styled(ui, |ui| ui.add_sized([SLIDER, height(ui)], slider)).on_hover_text(i18n.t("zoom-slider-hint"));
     ui.data_mut(|d| d.insert_temp(egui::Id::unique(SLIDER_ID), r.id));
     let marks: Vec<f64> = zoom::slider_marks(range).into_iter().map(|z| f64::from(zoom::to_slider(z, range))).collect();
     crate::ticked::paint(ui, &r, 0.0..=1.0, &marks);
