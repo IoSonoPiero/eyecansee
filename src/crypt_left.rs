@@ -41,14 +41,17 @@ impl State {
     }
 }
 
-/// The text of the window of `files` (Markdown).
+/// The text of the window of `files` (Markdown). That they may be the only copies is said before
+/// where they are: under a long list, or in a small window, it was out of sight as it opened.
 fn said(i18n: &I18n, files: &[Remaining]) -> String {
     let n = files.len().to_string();
     let t = |id| i18n.t_args(id, &[("n", &n)]);
     let paths: Vec<String> = files.iter().map(|f| item(&f.path.to_string_lossy())).collect();
     let paths = if let [one] = paths.as_slice() { one.clone() } else { paths.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n") };
-    let text = format!("{}\n\n{paths}", t("crypt-start-left"));
-    if files.iter().any(Remaining::alone) { format!("{text}\n\n{}", t("crypt-start-alone")) } else { text }
+    let left = t("crypt-start-left");
+    let (what, still) = crate::ask_look::lead(&left);
+    let alone = if files.iter().any(Remaining::alone) { format!("{}\n\n", t("crypt-start-alone")) } else { String::new() };
+    format!("{what}\n\n{alone}{still}\n\n{paths}")
 }
 
 /// The question before `files` are deleted, the one of every deletion for good; it says again that

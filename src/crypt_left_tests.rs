@@ -174,6 +174,18 @@ fn the_only_copy_is_told_apart() {
         let asked = crate::save_dialogs::plain(&asked(&I18n::new(lang), &h.app.crypt.left.windows[0]));
         assert!(asked.contains(&alone.replace(':', ".")), "{asked}");
     }
+    // As it opens in the smallest window, nothing scrolled: that it may be the only copy, whole, and in
+    // the question before deleting too.
+    let i18n = I18n::new("en");
+    let whole = |text: &str| crate::save_dialogs::plain(text.split("\n\n").find(|p| p.contains("only copy")).unwrap());
+    let (told, question) = (whole(&said(&i18n, &h.app.crypt.left.windows[0])), whole(&asked(&i18n, &h.app.crypt.left.windows[0])));
+    (h.size, h.keep_painted) = (crate::frame::LEAST_WINDOW.into(), true);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.visible(&told), "{told:?} not in sight: {:?}", h.painted);
+    press(&mut h, 1);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.app.crypt.left.deleting && h.visible(&question), "{question:?} not in sight: {:?}", h.painted);
+    h.key(egui::Key::Escape);
     // Enter is Later here too.
     press(&mut h, 0);
     assert!(!h.app.crypt_left_asking() && other.join(HIDDEN[1]).exists() && note.exists());
