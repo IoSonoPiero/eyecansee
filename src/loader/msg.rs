@@ -118,6 +118,10 @@ pub enum Msg {
     Exported(Result<(String, String, Vec<&'static str>), (String, String)>),
     /// An encryption or a decryption ended (`crypt_app`, #19), also in a place left meanwhile.
     Crypt(Box<crate::crypt_job::Ended>),
+    /// The originals of a destruction cut short that the start could not delete (`crypt_left`).
+    OriginalsLeft(Vec<crate::crypt::Remaining>),
+    /// Those the user chose to delete that are still there, each with why.
+    OriginalsKept(Vec<(std::path::PathBuf, crate::crypt::Left)>),
     /// Two CAD drawings compared (`Loader::compare_drawings`); or the name of the one that did
     /// not open and why, `name\u{1}raw` (said by `I18n::compare_failed`).
     Compared(Result<crate::cad_compare::Compared, String>),

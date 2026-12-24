@@ -55,6 +55,7 @@ impl App {
             self.host_ask.then_some("help:servers"),
             self.kiod_ask.then_some("help:phone"),
             self.kept_start_asking().then_some("help:editor-save"),
+            self.crypt_left_asking().then_some(crate::crypt_said::HELP),
             self.kept.first().map(|k| if crate::kept::on_phone(&k.base) { "help:phone" } else { "help:servers" }),
             // A notice that names a page of the guide (the end of a copy) gives it; the others
             // have no page: F1 gives the one of what is under them.

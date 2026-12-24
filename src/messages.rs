@@ -134,6 +134,8 @@ impl App {
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
                 Msg::Crypt(ended) => self.on_crypt(*ended),
+                Msg::OriginalsLeft(left) => self.crypt.left.found(left),
+                Msg::OriginalsKept(kept) => self.on_originals_kept(&kept),
                 Msg::Compared(r) => self.on_compared(r),
                 Msg::Prepared(base, path, of, r) => self.on_prepared(&base, path, of, r),
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
@@ -152,9 +154,9 @@ impl App {
         self.on_deleted_ok(deleted);
     }
 
-    /// The thumbnail cache emptied: the thumbnails are made again.
-    fn on_purged(&mut self, said: &str) {
-        log!("{said}");
+    /// The thumbnail cache emptied: the folder open is read again.
+    fn on_purged(&mut self, purged: &str) {
+        log!("{purged}");
         self.refresh();
     }
 
