@@ -69,25 +69,33 @@ pub(crate) fn typed(text: &str, pages: usize) -> Option<usize> {
 
 impl App {
     /// In the viewer's status bar, the page of the PDF at `path` when it is the one open and has
-    /// more than one page (false otherwise: nothing drawn).
+    /// more than one page, else their place alone (false: not a PDF, nothing drawn).
     pub(crate) fn pdf_page_status(&self, ui: &mut egui::Ui, path: &str) -> bool {
-        let Some((id, place)) = self.pdf_status(path) else { return false };
-        let Some(open) = self.pdf.docs.get(path) else { return false };
-        ui.separator();
+        if !crate::decode::is_pdf(path) {
+            return false;
+        }
+        // One page, or not read yet: their place alone, blank, so that the bar has as many rows
+        // before the pages are known as after (D316).
+        let there = self.pdf_status(path).zip(self.pdf.docs.get(path));
+        let ((id, place), open) = there.map_or((("frames-page", (1, 1)), None), |(status, open)| (status, Some(open)));
+        ui.add_visible(open.is_some(), egui::Separator::default());
         // At the left of the page, as the strip at the left of the pages (PDF36).
         let tip = if self.settings.pdf_strip { "pdf-strip-hide" } else { "pdf-strip-show" };
         // White with the icon in the bar's blue, as Keys, Layers and the ✕ of the copy (XB2).
-        let strip = ui.add(crate::icons::bar_icon(ui, Line::Pages, SIDE)).on_hover_text(self.i18n.t(tip));
+        let icon = crate::icons::bar_icon(ui, Line::Pages, SIDE);
+        let strip = ui.add_visible(open.is_some(), icon).on_hover_text(self.i18n.t(tip));
         if strip.clicked() {
             ui.data_mut(|d| d.insert_temp(asked_id(), Asked::Strip));
         }
         #[cfg(test)]
         STRIP_BUTTON.with(|b| b.set(Some(strip.rect)));
-        if let Some(asked) = page_group(ui, &self.i18n, id, place, open.drawing) {
+        if let Some(asked) = page_group(ui, &self.i18n, id, place, open.map(|o| o.drawing)) {
             ui.data_mut(|d| d.insert_temp(asked_id(), asked));
             ui.ctx().request_repaint();
         }
-        if let Some(e) = open.pages.get(&open.shown).and_then(|d| d.failed.as_ref()) {
+        if let Some(open) = open
+            && let Some(e) = open.pages.get(&open.shown).and_then(|d| d.failed.as_ref())
+        {
             ui.separator();
             ui.label(crate::theme::alert(self.i18n.load_error(e)));
         }
@@ -113,12 +121,16 @@ impl App {
 /// The page's controls, kept together on a row of the bar: the arrow back, the text of the page
 /// (`id`, `frames-page`) with page `n` (from 1) of `pages` as a number to click and type over, the
 /// arrow forward, and the spinner's place (taken also when nothing is drawn, so what follows on
-/// the bar stays still).
-fn page_group(ui: &mut egui::Ui, i18n: &I18n, id: &str, (n, pages): (usize, usize), drawing: bool) -> Option<Asked> {
+/// the bar stays still). As wide as with `WIDEST` pages; blank with no document (`drawing` `None`).
+fn page_group(ui: &mut egui::Ui, i18n: &I18n, id: &str, (n, pages): (usize, usize), drawing: Option<bool>) -> Option<Asked> {
     let total = pages.to_string();
     let text = i18n.t_args(id, &[("n", MARK), ("total", &total)]);
     let (before, after) = text.split_once(MARK).unwrap_or(("", &text));
+    let spare = spare_width(ui, i18n, id, total.len());
     ui.horizontal(|ui| {
+        if drawing.is_none() {
+            ui.set_invisible();
+        }
         let ctx = ui.ctx().clone();
         let arrow = |ui: &mut egui::Ui, icon, tip: &str, on: bool| ui.add_enabled(on, crate::icons::on_bar(&ctx, icon, SIDE)).on_hover_text(i18n.t(tip));
         let back = arrow(ui, Line::Back, "frames-page-prev", n > 1);
@@ -137,7 +149,8 @@ fn page_group(ui: &mut egui::Ui, i18n: &I18n, id: &str, (n, pages): (usize, usiz
         }
         let forward = arrow(ui, Line::Forward, "frames-page-next", n < pages);
         let (spot, _) = ui.allocate_exact_size(egui::Vec2::splat(SIDE), egui::Sense::hover());
-        if drawing {
+        ui.add_space(spare);
+        if drawing == Some(true) {
             egui::Spinner::new().color(ui.visuals().text_color()).paint_at(ui, spot);
         }
         #[cfg(test)]
@@ -153,6 +166,20 @@ fn page_group(ui: &mut egui::Ui, i18n: &I18n, id: &str, (n, pages): (usize, usiz
         }
     })
     .inner
+}
+
+/// The pages of a long document: the controls of one of fewer are as wide as its own.
+const WIDEST: usize = 9999;
+
+/// How much narrower than with `WIDEST` pages the controls are with a total of `digits` digits.
+fn spare_width(ui: &egui::Ui, i18n: &I18n, id: &str, digits: usize) -> f32 {
+    let text = |total: String| {
+        let whole = i18n.t_args(id, &[("n", MARK), ("total", &total)]);
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        ui.painter().layout_no_wrap(whole, font, egui::Color32::WHITE).size().x
+    };
+    let most = WIDEST.to_string();
+    (text(most.clone()) - text("9".repeat(digits)) + number_width(ui, most.len()) - number_width(ui, digits)).max(0.0)
 }
 
 /// The width of the number and of its field: the widest number of `digits` digits, and the room

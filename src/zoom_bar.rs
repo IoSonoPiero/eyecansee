@@ -19,9 +19,16 @@ const FIELD: f32 = 52.0;
 
 impl App {
     /// The viewer's zoom group, at the right of its status bar beside Keys: the zoom asked, of
-    /// the file's pixels.
-    pub(crate) fn zoom_group(&self, ui: &mut egui::Ui) -> Option<Ask> {
-        group(ui, &self.i18n, "viewer-zoom", self.zoom_shown, self.zoom_bar.range)
+    /// the file's pixels. Its place alone, blank, until the picture is `there`: the bar is as tall
+    /// before it, on as many rows (D316).
+    pub(crate) fn zoom_group(&self, ui: &mut egui::Ui, there: bool) -> Option<Ask> {
+        ui.scope(|ui| {
+            if !there {
+                ui.set_invisible();
+            }
+            group(ui, &self.i18n, "viewer-zoom", self.zoom_shown, self.zoom_bar.range)
+        })
+        .inner
     }
 }
 
@@ -93,14 +100,16 @@ pub(crate) fn slider_focused(ctx: &egui::Context) -> bool {
 }
 
 /// How tall the group is, by its slider: room for the marks under the rail (in a row of the bar
-/// as tall as the text they were cut). A bar that will have the group is as tall before it does.
-pub(crate) fn height(ui: &egui::Ui) -> f32 {
+/// as tall as the text they were cut).
+fn height(ui: &egui::Ui) -> f32 {
     ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y) + 6.0
 }
 
 /// The slider from the smallest zoom to the largest, at `zoom`.
 fn slider(ui: &mut egui::Ui, i18n: &I18n, zoom: f32, range: [f32; 2]) -> Option<f32> {
     if range[1] <= range[0] {
+        // Before the first pass of the viewer the limits are not known: its place all the same.
+        ui.allocate_exact_size(egui::vec2(SLIDER, height(ui)), egui::Sense::hover());
         return None;
     }
     let mut at = zoom::to_slider(zoom, range);

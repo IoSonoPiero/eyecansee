@@ -53,6 +53,13 @@ pub(crate) fn steady(ui: &mut egui::Ui, text: &str, widest: &str) {
     });
 }
 
+/// A separator and `text` in a place as wide as `widest` (`steady`), blank while the text is not
+/// known (`None`): when it comes, the bar does not take one row more (D316).
+pub(crate) fn kept(ui: &mut egui::Ui, text: Option<&str>, widest: &str) {
+    ui.add_visible(text.is_some(), egui::Separator::default());
+    steady(ui, text.unwrap_or_default(), widest);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
