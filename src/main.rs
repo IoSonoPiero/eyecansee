@@ -1,5 +1,7 @@
 // In release on Windows, no console window next to the program's window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The tests put their files with opendal itself (`source/dal.rs`).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 // First: the modules after it use its `log!`.
 #[macro_use]

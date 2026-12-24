@@ -102,6 +102,9 @@
 //!   (`x.jpg` and ` x.jpg`, another photo), `/fsp-trash/` (the same, with a trash), `/fsp-alone/` (` x.jpg` alone), `/nosize/two/`
 //!   (` x.jpg` and `  x.jpg`); on a server that puts spaces of its own before the names, `/pad/`
 //!   (`x.jpg`, `sub/`), `/pad-two/` (`x.jpg` and ` x.jpg`) and `/pad-years/` (`x.jpg`, `y.jpg`);
+//! - for a name that ends with a space (23/12, `transfer::end_space`): `/end-space/`, listed with
+//!   MLSD as pyftpdlib (`DIALECTS`), and `/end-space-list/`, with LIST only, each with `foto.jpg `;
+//!   `/end-space-two/`, with MLSD too, with `foto.jpg` and `foto.jpg `, another photo;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -173,6 +176,8 @@ const DIALECTS: &[(&str, &str)] = &[
     ("dup-off/real", "dir"),
     ("semi", "dir"),
     ("lsp", "dir"),
+    ("end-space", "dir"),
+    ("end-space-two", "dir"),
 ];
 
 /// The folders whose LIST shows a link to a folder as the folder (`drwxr-xr-x`), as ProFTPD with
@@ -518,6 +523,13 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("nosize", "two", Kind::Dir),
     ("nosize/two", " x.jpg", Kind::File(PHOTO)),
     ("nosize/two", "  x.jpg", Kind::File(UNO)),
+    ("", "end-space", Kind::Dir),
+    ("end-space", "foto.jpg ", Kind::File(UNO)),
+    ("", "end-space-list", Kind::Dir),
+    ("end-space-list", "foto.jpg ", Kind::File(UNO)),
+    ("", "end-space-two", Kind::Dir),
+    ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
+    ("end-space-two", "foto.jpg ", Kind::File(UNO)),
 ];
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).

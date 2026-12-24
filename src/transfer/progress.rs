@@ -109,6 +109,15 @@ impl Progress {
     pub(super) fn made_dir(&self, from: &str, to: &str) {
         self.did.lock().unwrap().push(crate::file_undo::Did::Dir { from: from.to_string(), to: to.to_string() });
     }
+
+    /// The originals of the folder `from` left where they are by a move that copied it
+    /// (`file_undo::Did::Stayed`); nothing when the paste did nothing yet: there is nothing to undo.
+    pub(super) fn stayed(&self, from: &str) {
+        let mut did = self.did.lock().unwrap();
+        if !did.is_empty() {
+            did.push(crate::file_undo::Did::Stayed { from: from.to_string() });
+        }
+    }
 }
 
 /// What the copy box shows (`Progress::phase`).
