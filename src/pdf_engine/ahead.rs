@@ -9,6 +9,9 @@ use std::time::Duration;
 pub(crate) struct Ahead {
     viewer: Mutex<u32>,
     done: std::sync::Condvar,
+    /// How many times a thumbnail found requests of the viewer, and waits for them.
+    #[cfg(test)]
+    pub(super) waiting: std::sync::atomic::AtomicU32,
 }
 
 /// The longest a thumbnail waits for the viewer: a page of the viewer takes 20 s at most.
@@ -16,7 +19,12 @@ const BEHIND: Duration = Duration::from_secs(25);
 
 impl Ahead {
     pub(crate) const fn new() -> Self {
-        Ahead { viewer: Mutex::new(0), done: std::sync::Condvar::new() }
+        Ahead {
+            viewer: Mutex::new(0),
+            done: std::sync::Condvar::new(),
+            #[cfg(test)]
+            waiting: std::sync::atomic::AtomicU32::new(0),
+        }
     }
 
     /// `ask` for the viewer: the thumbnails wait until it has its answer.
@@ -38,6 +46,8 @@ impl Ahead {
     /// Waits while the viewer has requests (at most `wait`).
     pub(crate) fn after(&self, wait: Duration) {
         let n = self.viewer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[cfg(test)]
+        self.waiting.fetch_add(u32::from(*n > 0), std::sync::atomic::Ordering::SeqCst);
         let _ = self.done.wait_timeout_while(n, wait, |n| *n > 0);
     }
 }

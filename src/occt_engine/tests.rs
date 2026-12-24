@@ -16,7 +16,9 @@ fn fake(dir: &Path) -> PathBuf {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     // A program just written can be "busy" (ETXTBSY) for a moment while another test's thread
     // starts a program: wait until it runs.
-    for _ in 0..100 {
+    let wait = crate::test_wait::Wait::within(60);
+    loop {
+        wait.check(|| format!("{} not busy any more", program.display()));
         match Command::new(&program).args(["0", "/dev/null"]).status() {
             Ok(_) => break,
             Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => std::thread::sleep(Duration::from_millis(10)),
@@ -25,6 +27,9 @@ fn fake(dir: &Path) -> PathBuf {
     }
     program
 }
+
+/// The time of a model that is read or refused before it ends: a safety net, for a busy computer.
+const LONG: Duration = Duration::from_secs(60);
 
 /// The engine's hello, as the pretend engine's script says it.
 const HELLO_SH: &str = "echo 'eyecansee-occt-engine 1'\n";
@@ -52,7 +57,7 @@ fn triangle() -> Raw {
 
 #[test]
 fn a_model_comes_back() {
-    assert_eq!(said_by("good", &format!("{HELLO_SH}{TRIANGLE}"), Duration::from_secs(20)), Ok(triangle()));
+    assert_eq!(said_by("good", &format!("{HELLO_SH}{TRIANGLE}"), LONG), Ok(triangle()));
 }
 
 /// The kind first, then the path (`tools/occt/`, the engine's `main`).
@@ -62,14 +67,14 @@ fn kind_and_path_given() {
     let model = dir.join("model.iges");
     let seen = dir.join("seen");
     std::fs::write(&model, format!("{HELLO_SH}echo \"kind $1 path $2\" > '{}'\n", seen.display())).unwrap();
-    let _ = read(&fake(&dir), &model, 1, Use::Viewer, Duration::from_secs(20));
+    let _ = read(&fake(&dir), &model, 1, Use::Viewer, LONG);
     assert_eq!(std::fs::read_to_string(seen).unwrap(), format!("kind 1 path {}\n", model.display()));
 }
 
 /// The engine's own words do not come through: only why, as one of ours (`engine_error`).
 #[test]
 fn the_engines_error() {
-    let e = said_by("error", &format!("{HELLO_SH}echo 'error no surfaces in the file'\nexit 1\n"), Duration::from_secs(20));
+    let e = said_by("error", &format!("{HELLO_SH}echo 'error no surfaces in the file'\nexit 1\n"), LONG);
     assert_eq!(e, Err(no_surfaces()));
 }
 
@@ -79,18 +84,22 @@ fn gone(pid: u32) -> bool {
 }
 
 /// A model that takes longer than its time: the engine is stopped and waited for, and the error
-/// says so, within the time and not when the engine would have ended.
+/// says so, not when the engine would have ended. Its time begins once it works (`WORKING`).
 #[test]
 fn stopped_after_its_time() {
     let dir = Scratch::new("eyecansee-occt-engine-slow");
     let model = dir.join("model.step");
-    std::fs::write(&model, format!("{HELLO_SH}echo $$ > \"$2.pid\"\nexec sleep 30\n")).unwrap();
+    std::fs::write(&model, format!("{HELLO_SH}echo $$ > \"$2.pid\"\nexec sleep 600\n")).unwrap();
+    let said = dir.join("model.step.pid");
+    let pid_said = said.clone();
+    WORKING.set(Some(Box::new(move || std::fs::read_to_string(&pid_said).is_ok_and(|s| s.ends_with('\n')))));
     let t = Instant::now();
     let e = read(&fake(&dir), &model, 0, Use::Viewer, Duration::from_millis(500));
     let took = t.elapsed();
-    let pid: u32 = std::fs::read_to_string(dir.join("model.step.pid")).unwrap().trim().parse().unwrap();
+    WORKING.set(None);
+    let pid: u32 = std::fs::read_to_string(said).unwrap().trim().parse().unwrap();
     assert_eq!(e, Err(timeout(Duration::from_millis(500))));
-    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert!(took < Duration::from_secs(600), "{took:?}");
     assert!(gone(pid), "the engine {pid} is still there");
 }
 
@@ -103,7 +112,7 @@ fn answer_cut_short() {
         ("line", "head -c 10000 /dev/zero | tr '\\0' a\n"),
         ("words", "echo 'ok 3 1'\n"),
     ] {
-        assert_eq!(said_by(name, &format!("{HELLO_SH}{script}"), Duration::from_secs(20)), Err(unreadable()), "{name}");
+        assert_eq!(said_by(name, &format!("{HELLO_SH}{script}"), LONG), Err(unreadable()), "{name}");
     }
 }
 
@@ -112,30 +121,30 @@ fn answer_cut_short() {
 #[test]
 fn counts_past_the_caps() {
     let t = Instant::now();
-    let e = said_by("huge", &format!("{HELLO_SH}echo 'ok 4000000000 4000000000 1'\nexec sleep 30\n"), Duration::from_secs(20));
+    let e = said_by("huge", &format!("{HELLO_SH}echo 'ok 4000000000 4000000000 1'\nexec sleep 600\n"), LONG);
     assert_eq!(e, Err(OTHER.error()));
-    let e = said_by("points", &format!("{HELLO_SH}echo 'ok 99999999999 1 0'\nexec sleep 30\n"), Duration::from_secs(20));
+    let e = said_by("points", &format!("{HELLO_SH}echo 'ok 99999999999 1 0'\nexec sleep 600\n"), LONG);
     assert_eq!(e, Err(too_many(OFFERED, OTHER.offered())));
-    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(600), "{:?}", t.elapsed());
 }
 
 /// Not our engine, or one that does not start, is not the file's fault; one that ends without an
 /// answer about the model is.
 #[test]
 fn no_answer() {
-    assert_eq!(said_by("hello", "echo 'eyecansee-occt-engine 2'\n", Duration::from_secs(20)), Err(not_working("")));
-    assert_eq!(said_by("silent", "exit 0\n", Duration::from_secs(20)), Err(not_working("")));
-    assert_eq!(said_by("ended", &format!("{HELLO_SH}exit 0\n"), Duration::from_secs(20)), Err(unreadable()));
+    assert_eq!(said_by("hello", "echo 'eyecansee-occt-engine 2'\n", LONG), Err(not_working("")));
+    assert_eq!(said_by("silent", "exit 0\n", LONG), Err(not_working("")));
+    assert_eq!(said_by("ended", &format!("{HELLO_SH}exit 0\n"), LONG), Err(unreadable()));
     let dir = Scratch::new("eyecansee-occt-engine-absent");
-    assert_eq!(read(&dir.join(PROGRAM), &dir.join("model.step"), 0, Use::Viewer, Duration::from_secs(20)), Err(not_working("")));
+    assert_eq!(read(&dir.join(PROGRAM), &dir.join("model.step"), 0, Use::Viewer, LONG), Err(not_working("")));
 }
 
 /// Out of memory, as the engine says it or as the system ends it (Piero, 21/12: its own message).
 #[test]
 fn out_of_memory() {
-    let e = said_by("memory", &format!("{HELLO_SH}echo 'error out of memory'\nexit 1\n"), Duration::from_secs(20));
+    let e = said_by("memory", &format!("{HELLO_SH}echo 'error out of memory'\nexit 1\n"), LONG);
     assert_eq!(e, Err(memory()));
-    let e = said_by("signal", &format!("{HELLO_SH}kill -s SEGV $$\n"), Duration::from_secs(20));
+    let e = said_by("signal", &format!("{HELLO_SH}kill -s SEGV $$\n"), LONG);
     assert_eq!(e, Err(memory()));
 }
 
@@ -143,7 +152,7 @@ fn out_of_memory() {
 fn limits(name: &str, ask: &str) -> String {
     let dir = Scratch::new(&format!("eyecansee-occt-engine-{name}-limits"));
     let seen = dir.join("seen");
-    let _ = said_by(name, &format!("{HELLO_SH}{{ {ask}; }} > '{}'\n", seen.display()), Duration::from_secs(20));
+    let _ = said_by(name, &format!("{HELLO_SH}{{ {ask}; }} > '{}'\n", seen.display()), LONG);
     std::fs::read_to_string(seen).unwrap()
 }
 

@@ -362,6 +362,8 @@ impl App {
         let (work, ctx2) = (job.clone(), ctx.clone());
         crate::logging::spawn_named("pdf-pages-make", move || {
             let _ = tx.send(make(&work));
+            #[cfg(test)]
+            tests::MADE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             ctx2.request_repaint();
         });
         self.pdf_pages.save.step = Step::Making(Making { job, come, since: ctx.input(|i| i.time) });

@@ -1141,18 +1141,17 @@ mod tests {
         h.key(crate::audit_family_1::enter());
         h.until(|app| app.saving.is_empty() && !app.turn_unsaved(), "saved");
         assert!(crate::pano::detect(&std::fs::read(&file).unwrap()).is_none(), "the panorama saved upside down kept its tags");
-        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.jpg shown again");
+        // Whether it is a panorama comes with its picture (`Msg::Pano`), in the same reading.
+        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0) && !app.sphere_shown(), "a.jpg shown again, flat");
         for _ in 0..10 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(30));
         }
         assert!(!h.app.sphere_shown(), "the panorama saved upside down shown as a sphere");
         h.app.close_viewer();
         h.app.activate(0);
-        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.jpg opened again");
+        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0) && !app.sphere_shown(), "a.jpg opened again, flat");
         for _ in 0..10 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(30));
         }
         assert!(!h.app.sphere_shown(), "opened again, shown as a sphere");
     }

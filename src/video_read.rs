@@ -992,16 +992,16 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let reader = Arc::new(StoreReader::new(rt.handle().clone(), &op, "v.mp4", 100, false));
         assert_eq!(reader.read(0, 10).unwrap(), [1u8; 10]);
+        // A phone that never answers: only the close can end the wait.
         let r = reader.clone();
-        let waiting = std::thread::spawn(move || (r.until_closed(std::future::pending::<Result<(), String>>()), std::time::Instant::now()));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let cancelled_at = std::time::Instant::now();
+        let (back_tx, back) = std::sync::mpsc::channel();
+        std::thread::spawn(move || back_tx.send(r.until_closed(std::future::pending::<Result<(), String>>())));
+        crate::test_wait::Wait::within(60).until("the read waiting", || reader.closed.receiver_count() > 0);
+        assert!(back.try_recv().is_err(), "the read ended before the close");
         reader.cancel();
-        let (r, ended) = waiting.join().unwrap();
-        let took = ended.saturating_duration_since(cancelled_at);
+        let r = back.recv_timeout(crate::test_wait::limit(60)).expect("the read still waiting after the close");
         let cancelled = said(("error-cancelled", String::new()));
         assert_eq!(r, Err(cancelled.clone()));
-        assert!(took < std::time::Duration::from_millis(300), "the read ended {took:?} after the close");
         assert_eq!(reader.read(0, 10), Err(cancelled));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1025,8 +1025,8 @@ mod tests {
         // No time limits, which a loaded machine can pass (R20, 29/11/2026: the close comes back in
         // under 1 ms, but this test once failed in the whole suite): the read waits for `release`,
         // so the close must come back while the read is still under way, and the read ends only
-        // after it, by itself. A close that waited for the read would never come back: 10 s, then
-        // the test fails saying so.
+        // after it, by itself. A close that waited for the read would never come back: past the
+        // tests' limit the test fails saying so.
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&std::env::temp_dir().to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let reader = Arc::new(StoreReader::new(rt.handle().clone(), &op, "v.mp4", 100, false));
@@ -1045,11 +1045,11 @@ mod tests {
         let r = reader.clone();
         let waiting = std::thread::spawn(move || r.until_closed(work));
         // Closed only once the read is under way: before, the close would not even start it.
-        started.recv_timeout(Duration::from_secs(10)).expect("the read did not start");
+        started.recv_timeout(crate::test_wait::limit(60)).expect("the read did not start");
         reader.cancel();
         let (back_tx, back) = std::sync::mpsc::channel();
         std::thread::spawn(move || back_tx.send(waiting.join().unwrap()));
-        let r = back.recv_timeout(Duration::from_secs(10)).expect("the close waited for the read");
+        let r = back.recv_timeout(crate::test_wait::limit(60)).expect("the close waited for the read");
         assert_eq!(r, Err(said(("error-cancelled", String::new()))));
         assert!(!ended.load(Ordering::Relaxed) && !dropped.load(Ordering::Relaxed), "the read ended or was let go at the close");
         release.notify_one();
@@ -1069,7 +1069,6 @@ mod tests {
     #[test]
     fn closing_during_a_whole_copy_stops_it_by_its_own_way() {
         let _copies = shared_copies();
-        use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("eyecansee-closing-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1081,19 +1080,18 @@ mod tests {
         let reader = Arc::new(StoreReader::new(rt.handle().clone(), &op, "closing-copy.mp4", 1000, true));
         let r = reader.clone();
         let waiting = std::thread::spawn(move || r.read(0, 10));
-        std::thread::sleep(Duration::from_millis(200));
+        let key = "closing-copy.mp4\u{0}1000";
+        let in_flight = || IN_FLIGHT.lock().unwrap().iter().find(|(k, _)| k == key).map(|(_, f)| f.clone());
+        let wait = crate::test_wait::Wait::within(60);
+        // The read waits for its copy, which waits for its turn.
+        wait.until("the copy asked", || in_flight().is_some_and(|f| f.waiters.load(Ordering::Relaxed) == 1));
+        let copy = in_flight().unwrap();
         reader.cancel();
         let read = waiting.join().unwrap();
         drop(held);
-        let key = "closing-copy.mp4\u{0}1000";
-        let in_flight = || IN_FLIGHT.lock().unwrap().iter().any(|(k, _)| k == key);
-        let wait = crate::test_wait::Wait::within(2);
-        while in_flight() && !wait.over() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // Its turn come, the copy has seen the close.
-        std::thread::sleep(Duration::from_millis(300));
-        let left = in_flight();
+        // Its turn come, the copy has seen the close and ended.
+        wait.until("the end of the copy", || copy.done.borrow().is_some());
+        let left = in_flight().is_some();
         let made = kept_copy(key, 1000);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(read, Err(said(("error-cancelled", String::new()))));

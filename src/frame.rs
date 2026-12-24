@@ -535,10 +535,7 @@ mod tests {
                 h.until(|a| a.video_has_chapters(), "the chapters of the video read");
                 h.app.video_speed(1.75);
                 h.app.video_jump(37_800.0);
-                for _ in 0..10 {
-                    h.frame(Vec::new());
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
+                h.until(|a| a.playing().is_some_and(|(_, p)| p.position() >= 37_800.0 && !p.seeking()), "the video at ten hours and a half");
                 nothing_past(&mut h, &format!("{lang}, the viewer on a video"));
             }
         }

@@ -1889,16 +1889,20 @@ mod tests {
         h.app.convert_save(&h.ctx.clone(), &mut w, &other, &name);
         h.app.convert = Some(w);
         h.until(|app| app.convert.is_none(), "saved");
-        let mut seen = Vec::new();
-        for _ in 0..30 {
+        let mut seen: Vec<Vec<_>> = Vec::new();
+        // Until it is drawn as on disk, then ten frames more.
+        let (wait, mut after) = (crate::test_wait::Wait::within(60), 0);
+        while after < 10 {
+            wait.check(|| format!("the original drawn as on disk: {:?}", seen.last()));
             h.frame(Vec::new());
             // Shown again as on disk together with the message: not one frame without it, nor "Loading".
-            if h.large_pictures().as_slice() == [before] && !seen.iter().any(|d: &Vec<_>| d.as_slice() == [before]) {
+            if h.large_pictures().as_slice() == [before] && !seen.iter().any(|d| d.as_slice() == [before]) {
                 assert!(h.visible("Image saved"), "the original as on disk before the message");
             }
             assert_eq!(h.app.viewing.and_then(|i| h.app.files().get(i)).map(|f| f.path.as_str()), Some(a.as_str()), "the viewer left the original");
             assert!(!h.app.turn_unsaved() && !h.visible(" Changed, not saved "), "the original is still changed");
             seen.push(h.large_pictures());
+            after += usize::from(seen.iter().any(|d| d.as_slice() == [before]));
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(seen.iter().all(|d| d.len() == 1), "a frame without the picture: {seen:?}");

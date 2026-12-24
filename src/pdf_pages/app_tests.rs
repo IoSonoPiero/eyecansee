@@ -259,10 +259,7 @@ fn f1_opens_their_section() {
                 open(&mut h);
             }
             h.key(Key::F1);
-            for _ in 0..20 {
-                h.frame(Vec::new());
-                std::thread::sleep(std::time::Duration::from_millis(30));
-            }
+            crate::help::tests::page_at_rest(&mut h);
             let down = h.app.help.scrolled;
             assert!(h.app.help.open && if pages { down > 200.0 } else { down < 1.0 }, "{lang}, pages {pages}: at {down}");
             h.key(Key::F1);
@@ -314,10 +311,8 @@ fn only_the_pages_in_sight_are_drawn() {
     assert!(all < 100, "{all} pages in sight");
     let made = |a: &App| a.pdf_pages.page.as_ref().unwrap().look.pictures.len();
     h.until(|a| made(a) >= 14, "the small pictures of the first pages");
-    for _ in 0..20 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    // Those of the pages out of sight would be asked by then.
+    h.until(|a| a.pdf_pages.page.as_ref().unwrap().look.small.at_rest(), "every small picture asked made");
     assert!(page(&h).look.pictures.keys().all(|n| *n < all), "{:?}", page(&h).look.pictures.keys());
     h.key(Key::End);
     h.frame(Vec::new());

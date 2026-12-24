@@ -374,13 +374,18 @@ fn no_signal_reaches_another_program_through_a_pipe() {
     for how in ["own", "own_ex"] {
         for (fence, reached) in [("none", true), ("seccomp", false), ("whole", false)] {
             let part = format!("signal {fence} {how}");
-            let mut victim = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+            let mut victim = Command::new("/bin/sleep").arg("3600").spawn().unwrap();
             let folder = Folder::new(&part.replace(' ', "-"));
             let o = apart_on(&part, &folder).env(VICTIM, victim.id().to_string()).output().unwrap();
             let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
             assert!(o.status.success() && said.contains("1 passed"), "{part}: {}\n{said}", o.status);
-            // The kernel sends it as the pipe is written; time for the program to end of it.
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            // The kernel sends it as the pipe is written, before `part` ends: the program was
+            // reached by then or never, and the end it was given first is the one it has, whenever
+            // it gets there. One to be reached is left to end by itself, 60 s at most.
+            let start = std::time::Instant::now();
+            while reached && victim.try_wait().unwrap().is_none() && start.elapsed().as_secs() < 60 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             victim.kill().unwrap();
             let end = victim.wait().unwrap().signal();
             if (end == Some(libc::SIGTERM)) != reached {

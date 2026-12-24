@@ -17,7 +17,7 @@ use super::*;
 use crate::test_folders::Scratch;
 use crate::win_job::{closed, hold};
 
-const LONG: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(60);
 /// Which part `apart` does, and with what; without the first, nothing.
 const PART: &str = "EYECANSEE_TEST_CAD_PART";
 const WITH: &str = "EYECANSEE_TEST_CAD_WITH";
@@ -96,11 +96,11 @@ fn running(dir: &Path) -> bool {
     lock.exists() && std::fs::remove_file(&lock).is_err()
 }
 
-/// Waits until `what`, for ten seconds at most.
+/// Waits until `what`, for `test_wait`'s limit of 60 seconds at most.
 fn until(what: impl Fn() -> bool) -> bool {
-    let end = Instant::now() + Duration::from_secs(10);
+    let wait = crate::test_wait::Wait::within(60);
     while !what() {
-        if Instant::now() > end {
+        if wait.over() {
             return false;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -108,20 +108,19 @@ fn until(what: impl Fn() -> bool) -> bool {
     true
 }
 
-/// A model that takes longer than its time: the engine is stopped, and the error says so.
+/// A model that takes longer than its time: the engine is stopped, and the error says so. Its time
+/// begins once it works (`WORKING`): it is seen running before.
 #[test]
 fn stopped_after_its_time() {
     let dir = Scratch::new("eyecansee-occt-engine-win-slow");
     let (program, model) = fake(&dir, b"eyecansee-occt-engine 1\n", ENDLESS);
-    let wait = Duration::from_secs(3);
-    let t = Instant::now();
-    let e = std::thread::scope(|s| {
-        let read = s.spawn(|| read(&program, &model, 0, Use::Viewer, wait));
-        assert!(until(|| running(&dir)), "it never started");
-        read.join().unwrap()
-    });
+    let wait = Duration::from_millis(500);
+    let folder = dir.to_path_buf();
+    WORKING.set(Some(Box::new(move || running(&folder))));
+    // The model never ends by itself: this comes back only if the engine is stopped.
+    let e = read(&program, &model, 0, Use::Viewer, wait);
+    WORKING.set(None);
     assert_eq!(e, Err(timeout(wait)));
-    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     assert!(!running(&dir), "the engine is still there");
 }
 

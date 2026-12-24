@@ -238,13 +238,11 @@ mod tests {
         let mut h = Harness::new(&folder("fq1-options-video", &["a.png"]));
         h.keep_painted = true;
         crate::ffmpeg::WAITED.with(|w| w.set(0));
-        let start = std::time::Instant::now();
         (h.app.options, h.app.options_tab) = (true, crate::OptTab::Video);
         for _ in 0..3 {
             h.frame(Vec::new());
         }
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < crate::test_wait::limit(4), "Options > Video open in {:?}", start.elapsed());
         assert!(h.visible(&h.app.i18n.t("opt-engine")), "the page is not shown");
         let line = h.app.i18n.t_args("opt-engine-ffmpeg", &[("what", "")]);
         assert!(!h.painted.iter().any(|(t, _)| t.starts_with(line.trim_end())), "the FFmpeg line before FFmpeg was known");

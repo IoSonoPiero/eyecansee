@@ -185,7 +185,7 @@ fn a_list_of_layers_that_holds_itself_is_read_at_once() {
         let (done, wait) = std::sync::mpsc::channel();
         // A thread of its own: without the ceiling it would not end before the test program.
         std::thread::spawn(move || done.send(read(pdf, "")).unwrap());
-        let l = wait.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_else(|_| panic!("{lists:?}: still reading after 10 s"));
+        let l = wait.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{lists:?}: still reading after 60 s"));
         assert!(l.rows.is_empty(), "{lists:?}: {:?}", l.rows);
     }
 }

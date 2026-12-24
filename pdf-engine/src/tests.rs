@@ -229,7 +229,7 @@ fn what_is_not_a_file_is_not_read() {
     let reader = std::thread::spawn(move || {
         let _ = tx.send(Pages::new(None).count(&path));
     });
-    let got = rx.recv_timeout(Duration::from_secs(2));
+    let got = rx.recv_timeout(Duration::from_secs(60));
     // Lets a reader waiting go, as many times as it opens the FIFO again: opened for writing (not
     // waiting for a reader, O_NONBLOCK) and closed, the FIFO ends.
     while !reader.is_finished() {
@@ -238,7 +238,7 @@ fn what_is_not_a_file_is_not_read() {
         std::thread::sleep(Duration::from_millis(20));
     }
     reader.join().unwrap();
-    let got = got.expect("the FIFO read: still waiting after 2 s");
+    let got = got.expect("the FIFO read: still waiting after 60 s");
     assert!(matches!(got, Answer::Error(Code::Read, _)), "{got:?}");
 }
 

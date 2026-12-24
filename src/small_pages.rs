@@ -26,6 +26,12 @@ pub(crate) struct Small {
 }
 
 impl Small {
+    /// Nothing wanted, being made or waiting for a frame.
+    #[cfg(all(test, feature = "pdf"))]
+    pub(crate) fn at_rest(&self) -> bool {
+        self.wanted.lock().unwrap().is_empty() && !self.busy.load(Ordering::Acquire) && self.made.lock().unwrap().is_empty()
+    }
+
     /// The small pictures made since the last frame, on the graphics card.
     pub(crate) fn come(&self, ctx: &egui::Context, pictures: &mut Pictures) {
         for (n, made) in std::mem::take(&mut *self.made.lock().unwrap()) {

@@ -135,11 +135,11 @@ fn layers_past_their_time_not_asked_again() {
     assert!(h.app.pdf_layers().is_none());
     // The PDF read again (shown another time): its layers not asked.
     h.app.pdf.docs.get_mut(&b).unwrap().layers_asked = false;
+    let asked = || crate::loader::LAYERS_ASKED.load(std::sync::atomic::Ordering::SeqCst);
+    let before = asked();
     h.until(|a| a.pdf.docs[&b].layers_asked, "the layers' turn");
-    for _ in 0..30 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert_eq!(asked(), before, "asked again");
     assert!(h.app.pdf_layers().is_none(), "asked again");
     // Another error, not a time past: asked again as before.
     let (mut h, b) = open("pdf-layers-error", fake::with_layers(fake::file(2, None), false));

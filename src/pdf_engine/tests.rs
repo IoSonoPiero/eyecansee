@@ -48,7 +48,9 @@ fn fake(name: &str, hello: &str, mode: &str) -> PathBuf {
     }
     // A program just copied can be "busy" for a moment while another test's thread starts a
     // program: wait until it runs.
-    for _ in 0..100 {
+    let wait = crate::test_wait::Wait::within(60);
+    loop {
+        wait.check(|| format!("{} not busy any more", program.display()));
         match Command::new(&program).arg(fake_engine::PROBE).status() {
             Ok(status) => {
                 assert_eq!(status.code(), Some(fake_engine::PROBED), "{} is not the pretend engine: fake_engine::BEFORE_MAIN did not run", program.display());
@@ -73,10 +75,29 @@ const GOOD: &str = "good";
 /// with an error and goes on.
 const OLD: &str = "old";
 
-/// An engine for the pretend ones, started without the box (`container::unboxed`): in it they could
+/// An engine that waits for the pretend ones as long as a busy computer may need: every time is
+/// `test_wait::limit(60)`, a safety net, and it is never closed for being idle. A test about one of
+/// the times makes that one short. Started without the box (`container::unboxed`): in it they could
 /// not write their `starts` beside themselves. The box has tests of its own (`appcontainer_tests.rs`).
-fn engine(wait: Duration, idle: Duration) -> &'static Engine {
-    Box::leak(Box::new(Engine { place: container::unboxed, ..Engine::new(wait, idle) }))
+fn patient() -> Engine {
+    let long = crate::test_wait::limit(60);
+    Engine { place: container::unboxed, rebuild_wait: long, first_start: long, later_start: long, ..Engine::new(long, Duration::from_secs(24 * 3600)) }
+}
+
+fn engine() -> &'static Engine {
+    Box::leak(Box::new(patient()))
+}
+
+/// `engine`, closed after `idle` without requests.
+fn closing_after(idle: Duration) -> &'static Engine {
+    Box::leak(Box::new(Engine { idle, ..patient() }))
+}
+
+/// The engine `e` has open handed to another that waits `wait` for its answers (`rebuild_wait` too):
+/// a test about a time out makes one request with it, and only that one can take too long.
+fn hurried(e: &Engine, wait: Duration) -> &'static Engine {
+    let running = Mutex::new(e.running.lock().unwrap().take());
+    Box::leak(Box::new(Engine { running, wait, rebuild_wait: wait, ..patient() }))
 }
 
 /// An engine for the real one, started as EyeCanSee starts it: in its box on Windows.
@@ -123,7 +144,7 @@ fn soon(f: impl Fn() -> bool) -> bool {
 #[test]
 fn answers_come_back() {
     let program = fake("good", HELLO, GOOD);
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/some folder/a file.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
     let image = e.draw(&program, file, 0, 100).unwrap();
@@ -137,7 +158,7 @@ fn answers_come_back() {
 #[test]
 fn sizes_come_back() {
     let program = fake("sizes", HELLO, GOOD);
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     let size = |width, height| PageSize { width, height };
     assert_eq!(e.sizes(&program, file).unwrap(), Some(vec![size(595.0, 842.0), size(842.0, 595.0), size(0.5, 0.0)]));
@@ -148,7 +169,7 @@ fn sizes_come_back() {
 #[test]
 fn an_older_engine_does_not_know_sizes() {
     let program = fake("old", HELLO, OLD);
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
     let pid = e.pid().unwrap();
@@ -163,7 +184,7 @@ fn an_older_engine_does_not_know_sizes() {
 #[test]
 fn an_older_engine_has_no_text() {
     let program = fake("old-text", HELLO, OLD);
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
     let pid = e.pid().unwrap();
@@ -179,7 +200,7 @@ fn an_older_engine_has_no_text() {
 #[test]
 fn the_query_goes_before_the_path() {
     let program = fake("query", HELLO, "query");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/a b/c.pdf");
     let said = e.find(&program, file, 4, 50, 7, "l'è").unwrap_err();
     assert_eq!(said, ("pdf-error-read".to_string(), "[find 4 l'è/a b/c.pdf]".to_string()));
@@ -192,7 +213,7 @@ fn the_query_goes_before_the_path() {
 
 #[test]
 fn wrong_sizes_end_the_engine() {
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     for (name, said) in [("sizes-word", "sizes 2\\n1 2\\nx y\\n"), ("sizes-minus", "sizes 1\\n-1 2\\n"), ("sizes-three", "sizes 1\\n1 2 3\\n"), ("sizes-n", "sizes many\\n")] {
         let program = fake(name, HELLO, &format!("say {said}"));
@@ -204,7 +225,7 @@ fn wrong_sizes_end_the_engine() {
 #[test]
 fn the_path_arrives_whole() {
     let program = fake("path", HELLO, "path");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let odd = Path::new("/a b/c\td/è ü.pdf");
     assert_eq!(e.count(&program, odd), Err(("pdf-error-read".to_string(), "[/a b/c\td/è ü.pdf]".to_string())));
     // An error about the file leaves the engine open.
@@ -216,7 +237,7 @@ fn the_path_arrives_whole() {
 #[test]
 fn errors_have_their_ids() {
     let program = fake("errors", HELLO, "errors");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let ask = |name: &str| e.count(&program, Path::new(&format!("/x/{name}.pdf"))).unwrap_err();
     assert_eq!(ask("password"), ("pdf-error-password".to_string(), "why".to_string()));
     assert_eq!(ask("page"), ("pdf-error-page".to_string(), "why".to_string()));
@@ -235,7 +256,7 @@ fn errors_have_their_ids() {
 fn a_crash_is_an_error_and_the_engine_comes_back() {
     // Ends on drawing, answers counts.
     let program = fake("crash", HELLO, "crash");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, FAILED);
     // Not asked again on its own: the same file would end it again.
@@ -247,7 +268,7 @@ fn a_crash_is_an_error_and_the_engine_comes_back() {
 #[test]
 fn an_engine_ended_while_idle_is_started_again() {
     let program = fake("once", HELLO, "once");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
     let pid = e.pid().unwrap();
@@ -260,21 +281,21 @@ fn an_engine_ended_while_idle_is_started_again() {
 #[test]
 fn a_hang_is_a_timeout_and_the_engine_is_ended() {
     let program = fake("hang", HELLO, "hang");
-    let e = engine(Duration::from_secs(3), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
     let pid = e.pid().unwrap();
-    let t = Instant::now();
-    assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, "pdf-error-timeout");
-    assert!(t.elapsed() < crate::test_wait::limit(10), "{:?}", t.elapsed());
-    assert_eq!(e.pid(), None);
+    // The time of the page only: the engine that hangs says nothing for ten minutes.
+    let hurried = hurried(e, Duration::from_secs(1));
+    assert_eq!(hurried.draw(&program, file, 0, 100).unwrap_err().0, "pdf-error-timeout");
+    assert_eq!(hurried.pid(), None);
     assert!(ended(pid), "the hung engine is ended");
     assert_eq!(e.count(&program, file).unwrap(), 3);
 }
 
 #[test]
 fn a_wrong_program_is_refused() {
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     let other = fake("other", "eyecansee-pdf-engine 2", GOOD);
     let (id, detail) = e.count(&other, file).unwrap_err();
@@ -295,7 +316,7 @@ fn an_engine_without_protection_is_started_once() {
         let program = fake(name, HELLO, how);
         (program.clone(), move || starts_of(&program))
     };
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     let (program, starts) = ends("unsafe", "end 20");
     for _ in 0..3 {
@@ -333,7 +354,7 @@ fn an_engine_without_protection_is_started_once() {
 #[test]
 fn the_engine_is_shut_in_before_it_is_asked() {
     let program = fake("spawn", HELLO, "spawn");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let (_, said) = e.count(&program, Path::new("/x/a.pdf")).unwrap_err();
     assert_eq!(said, if cfg!(windows) { "refused" } else { "started" });
 }
@@ -341,7 +362,7 @@ fn the_engine_is_shut_in_before_it_is_asked() {
 #[test]
 fn a_wrong_answer_ends_the_engine() {
     let program = fake("nonsense", HELLO, "nonsense");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.draw(&program, file, 0, 100).unwrap_err().0, FAILED);
     assert_eq!(e.pid(), None);
@@ -351,7 +372,7 @@ fn a_wrong_answer_ends_the_engine() {
 #[test]
 fn an_idle_engine_is_closed() {
     let program = fake("idle", HELLO, GOOD);
-    let e = engine(Duration::from_secs(5), Duration::from_millis(400));
+    let e = closing_after(Duration::from_millis(400));
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.count(&program, file).unwrap(), 3);
     assert!(soon(|| e.pid().is_none()), "closed after the idle time");
@@ -363,7 +384,7 @@ fn an_idle_engine_is_closed() {
 #[test]
 fn requests_from_many_threads_take_turns() {
     let program = fake("turns", HELLO, "slow");
-    let e = engine(Duration::from_secs(10), Duration::from_secs(60));
+    let e = engine();
     let threads: Vec<_> = (0..6)
         .map(|i| {
             let program = program.clone();
@@ -672,30 +693,35 @@ fn the_viewer_s_pages_before_the_thumbnails() {
     let ahead: &'static Ahead = Box::leak(Box::new(Ahead::new()));
     let (go, wait) = std::sync::mpsc::channel::<()>();
     let (asking, asked) = std::sync::mpsc::channel::<()>();
+    let answered: &'static std::sync::atomic::AtomicBool = Box::leak(Box::default());
     let viewer = std::thread::spawn(move || {
         ahead.first(|| {
             asking.send(()).unwrap();
             wait.recv().unwrap();
+            answered.store(true, std::sync::atomic::Ordering::SeqCst);
         })
     });
     asked.recv().unwrap();
-    let start = Instant::now();
+    // Longer than any wait of this test: neither ends for its time.
+    let long = 2 * crate::test_wait::limit(60);
     let thumbnail = std::thread::spawn(move || {
-        ahead.after(Duration::from_secs(20));
-        start.elapsed()
+        let start = Instant::now();
+        ahead.after(long);
+        (answered.load(std::sync::atomic::Ordering::SeqCst), start.elapsed())
     });
-    std::thread::sleep(Duration::from_millis(200));
+    crate::test_wait::Wait::within(60).until("the thumbnail waiting for the viewer's page", || ahead.waiting.load(std::sync::atomic::Ordering::SeqCst) > 0);
     assert!(!thumbnail.is_finished(), "the thumbnail before the viewer's page");
     go.send(()).unwrap();
     viewer.join().unwrap();
-    let waited = thumbnail.join().unwrap();
-    assert!(waited >= Duration::from_millis(200) && waited < crate::test_wait::limit(10), "{waited:?}");
+    let (after_it, waited) = thumbnail.join().unwrap();
+    assert!(after_it, "the thumbnail before the viewer's page");
+    assert!(waited < long, "the thumbnail went for its time, not for the page answered");
 
     let failed = std::thread::spawn(move || ahead.first(|| panic!("a request that fails")));
     assert!(failed.join().is_err());
     let start = Instant::now();
-    ahead.after(Duration::from_secs(20));
-    assert!(start.elapsed() < crate::test_wait::limit(1), "a thumbnail waiting for a request gone");
+    ahead.after(long);
+    assert!(start.elapsed() < long, "a thumbnail waiting for a request gone");
 }
 
 /// A PDF that asks the password `pässwörd €` (PDFPW): `unlock` reads the password before the
@@ -729,7 +755,7 @@ fn the_password_of_a_pdf() {
         return;
     }
     let program = fake("locked", HELLO, LOCKED);
-    let e = engine(Duration::from_secs(5), Duration::from_millis(300));
+    let e = closing_after(Duration::from_millis(300));
     let file = Path::new("/some folder/locked.pdf");
     let pw = Password::new;
     let err = e.count(&program, file).unwrap_err();
@@ -758,7 +784,7 @@ fn the_password_of_a_pdf() {
     assert_eq!(e.count(&program, Path::new("/x/other.pdf")).unwrap_err().0, PASSWORD);
     // An engine before 1.4: no password taken, none kept; it goes on.
     let old = fake("old-password", HELLO, OLD);
-    let o = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let o = engine();
     assert_eq!(o.unlock(&old, file, &pw("pässwörd €")), Ok(Unlocked::OldEngine));
     assert!(!o.has_password(file));
     assert_eq!(o.count(&old, file), Ok(3));

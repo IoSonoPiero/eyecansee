@@ -264,6 +264,8 @@ impl App {
     /// the print window, which offers them; then `on_print_counted`. Ctrl + P waits for it.
     fn count_pages(&mut self, ctx: &egui::Context, job: Job) {
         let Some(origin) = job.origin.clone() else { return };
+        #[cfg(test)]
+        stop_tests::COUNTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         (self.print.running, self.print.waiting) = (true, Some(job.stop.clone()));
         // A PDF of a phone or a server is copied first: said until the print window, where
         // nothing was seen and Ctrl + P did nothing (Piero, 9/12).
@@ -284,6 +286,8 @@ impl App {
 
     /// The pages of the files counted (`count_pages`).
     pub(crate) fn on_print_counted(&mut self, ctx: &egui::Context, job: Job) {
+        #[cfg(test)]
+        stop_tests::COUNTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if job.stop.stopped() {
             return;
         }
@@ -724,10 +728,8 @@ pub(crate) mod tests {
         assert_eq!(h.app.print.asking.as_ref().map(|o| o.job.parts.len()), Some(25));
         h.app.print.asking = None;
         // A second count would bring its window back.
-        for _ in 0..10 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        super::stop_tests::settle(&mut h);
+        assert_eq!(super::stop_tests::COUNTS.load(std::sync::atomic::Ordering::SeqCst), 1, "the pages counted twice");
         assert!(h.app.print.asking.is_none(), "a second print started");
     }
 

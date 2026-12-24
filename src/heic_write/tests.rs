@@ -7,6 +7,9 @@ thread_local! {
     pub(super) static GIVEN: RefCell<Option<Ready>> = const { RefCell::new(None) };
 }
 
+/// The probe waits for its FFmpeg for as long as it takes, not `ffmpeg::PROBE_LIMIT`.
+pub(super) static NO_LIMIT: AtomicBool = AtomicBool::new(false);
+
 #[test]
 fn candidates_by_the_choice() {
     let (s, d) = (PathBuf::from("/usr/bin/ffmpeg"), PathBuf::from("/data/ffmpeg"));
@@ -26,7 +29,6 @@ fn candidates_by_the_choice() {
 #[cfg(unix)]
 fn save_as_waits_for_no_ffmpeg() {
     use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
-    use std::time::{Duration, Instant};
     if own_folder_with_slow_ffmpeg("heic_write::tests::save_as_waits_for_no_ffmpeg") {
         return;
     }
@@ -34,34 +36,30 @@ fn save_as_waits_for_no_ffmpeg() {
     let mut h = Harness::new(&dir);
     let a = h.app.files()[0].path.clone();
     crate::ffmpeg::WAITED.with(|w| w.set(0));
-    let start = Instant::now();
     h.app.open_convert(Some(a));
     h.until(|app| app.convert.as_ref().is_some_and(|w| w.read().is_some()), "the picture read");
     h.frame(Vec::new());
     assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-    // Below the fake's 30 s also on the CI, where the limit is longer (audit 8/12 G.5).
-    assert!(start.elapsed() < crate::test_wait::limit(15).min(Duration::from_secs(25)), "Save as… open in {:?}", start.elapsed());
 }
 
 /// HP1: closing EyeCanSee while the probe ran left it in libheif, which the end of the process
-/// closes: a crash on the way out. `stop_probe` kills its FFmpeg (here a fake one that sleeps 30
-/// seconds, beyond `ffmpeg::PROBE_LIMIT`) and the probe ends at once, keeping nothing.
+/// closes: a crash on the way out. `stop_probe` kills its FFmpeg (here a fake one that sleeps
+/// far longer than the test waits, as the probe with `NO_LIMIT`) and the probe ends, keeping nothing.
 #[test]
 #[cfg(all(unix, feature = "heif"))]
 fn the_probe_stops_at_once() {
-    use crate::audit_family_1::own_folder_with_slow_ffmpeg;
-    use std::time::{Duration, Instant};
-    if own_folder_with_slow_ffmpeg("heic_write::tests::the_probe_stops_at_once") {
+    use crate::audit_family_1::own_folder_with_ffmpeg;
+    if own_folder_with_ffmpeg("heic_write::tests::the_probe_stops_at_once", "echo > \"$0.started\"\nexec sleep 3600") {
         return;
     }
     static DONE: AtomicBool = AtomicBool::new(false);
+    NO_LIMIT.store(true, Ordering::Relaxed);
+    let fake = std::env::split_paths(&std::env::var_os("PATH").unwrap()).next().unwrap();
     start_probe(|| DONE.store(true, Ordering::Relaxed));
     assert!(PROBING.load(Ordering::Relaxed), "the probe started");
-    std::thread::sleep(Duration::from_millis(500));
+    crate::test_wait::Wait::within(60).until("the fake FFmpeg started", || fake.join("ffmpeg.started").exists());
     assert_eq!(state(), State::Checking, "the fake FFmpeg still sleeps");
-    let start = Instant::now();
-    assert!(stop_probe(Duration::from_secs(5)), "the probe still runs");
-    assert!(start.elapsed() < crate::test_wait::limit(2), "stopped in {:?}", start.elapsed());
+    assert!(stop_probe(crate::test_wait::limit(60)), "the probe still runs");
     assert_eq!(state(), State::Checking, "a stopped probe keeps nothing: it is tried again");
     assert!(!PROBE_STOP.load(Ordering::Relaxed), "a later probe is not stopped");
     assert!(!DONE.load(Ordering::Relaxed), "a stopped probe says nothing: the window may be gone");

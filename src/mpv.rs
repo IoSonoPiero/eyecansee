@@ -679,27 +679,28 @@ pub(crate) mod tests {
         }
         let good = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap();
         let player = Player::open(stream(good), 0, true, || {}).unwrap();
-        let frames = |secs: f64| {
-            let (t, mut n) = (Instant::now(), 0);
-            while t.elapsed().as_secs_f64() < secs {
+        // Six frames drawn past `from`, however long they take. A test held up while the video ran
+        // to its end goes back to `from` for the rest of them.
+        let plays = |from: f64, what: &str| {
+            let (wait, mut n) = (crate::test_wait::Wait::within(60), 0);
+            while n < 6 {
+                wait.check(|| format!("{what}: {n} frames, {}", mpv_state(&player)));
+                assert_eq!(player.error(), None, "{what}: {}", mpv_state(&player));
                 if let Some(size) = player.video_size() {
                     player.set_size(fit(size, 200));
                 }
-                n += usize::from(player.frame().is_some());
+                n += usize::from(player.frame().is_some() && !player.seeking() && player.position() > from);
+                if player.ended() {
+                    player.seek(from, true);
+                    player.play();
+                    wait.until("back from its end", || !player.ended());
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            n
         };
-        let wait = crate::test_wait::Wait::within(5);
-        while player.video_size().is_none() && !wait.over() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let before = frames(1.0);
+        plays(0.0, "from its start");
         player.seek(5.0, true);
-        let after = frames(1.0);
-        let at = player.position();
-        println!("{before} frames, then {after} after the jump, at {at:.2} s, error {:?}", player.error());
-        assert!(before > 5 && after > 5 && at > 5.0 && player.error().is_none());
+        plays(5.0, "after the jump");
     }
 
     /// #209: a file mpv cannot play says why instead of a spinner forever: one it does not
@@ -1001,7 +1002,7 @@ pub(crate) mod tests {
     }
 
     fn player_size(player: &Player) -> [u32; 2] {
-        let wait = crate::test_wait::Wait::within(5);
+        let wait = crate::test_wait::Wait::within(60);
         while !wait.over() {
             if let Some(s) = player.video_size() {
                 return s;
@@ -1166,7 +1167,7 @@ pub(crate) mod tests {
             seen.push((name, player.error(), player.ended(), player.tracks_ready(), mpv_state(&player)));
         }
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(wait_closed(Duration::from_secs(20)), "a player still closing");
+        assert!(wait_closed(crate::test_wait::limit(60)), "a player still closing");
         for s in &seen {
             println!("{s:?}");
         }
@@ -1181,6 +1182,9 @@ mod info_tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
+    /// What the test itself says to the listener of `audit_4_6_playlist_reference`.
+    const MARK: &[u8] = b"made up: the test itself";
+
     /// Audit 4.6: a file named as a video whose content points at a web address: an M3U playlist
     /// and an mpv EDL (both read by mpv itself; FFmpeg does not take HLS from a ".mp4" name).
     /// Making its thumbnail, reading what it says about itself, or playing it must not call that
@@ -1194,8 +1198,8 @@ mod info_tests {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
         server.set_nonblocking(true).unwrap();
-        let (calls, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
-        let (c, s) = (calls.clone(), stop.clone());
+        let (calls, marks, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (c, m, s) = (calls.clone(), marks.clone(), stop.clone());
         // Every call is counted and closed at once: mpv does not wait for an answer.
         let listener = std::thread::spawn(move || {
             while !s.load(Ordering::Relaxed) {
@@ -1206,16 +1210,24 @@ mod info_tests {
                 use std::io::Read;
                 let mut request = [0u8; 200];
                 socket.set_nonblocking(false).unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                socket.set_read_timeout(Some(crate::test_wait::limit(60))).unwrap();
                 let n = socket.read(&mut request).unwrap_or(0);
+                if request[..n] == *MARK {
+                    m.fetch_add(1, Ordering::SeqCst);
+                    continue;
+                }
                 println!("request: {:?}", String::from_utf8_lossy(&request[..n]));
-                c.fetch_add(1, Ordering::Relaxed);
+                c.fetch_add(1, Ordering::SeqCst);
             }
         });
-        // A call, if any, comes while the file opens; a moment more for the last one to arrive.
-        let new_calls = |wait: Duration| {
-            std::thread::sleep(wait);
-            calls.swap(0, Ordering::Relaxed)
+        // The calls of a file are all made once mpv is closed. They are answered in the order they
+        // came: once a call of the test itself, made after them, is, they have all been counted.
+        let new_calls = || {
+            assert!(super::wait_closed(crate::test_wait::limit(60)), "a player still closing");
+            let before = marks.load(Ordering::SeqCst);
+            std::io::Write::write_all(&mut std::net::TcpStream::connect(("127.0.0.1", port)).unwrap(), MARK).unwrap();
+            crate::test_wait::Wait::within(60).until("the test's own call answered", || marks.load(Ordering::SeqCst) > before);
+            calls.swap(0, Ordering::SeqCst)
         };
         let dir = std::env::temp_dir().join(format!("eyecansee-audit-4-6-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1237,19 +1249,25 @@ mod info_tests {
                 let still = super::still(super::Input::File(file.clone()), 256).map(|i| i.dimensions());
                 println!("still: {still:?}");
             }
-            by_still += new_calls(Duration::from_millis(300));
+            by_still += new_calls();
             for _ in 0..5 {
                 let info = super::info(super::Input::File(file.clone())).map(|i| i.duration);
                 println!("info: {info:?}");
             }
-            by_info += new_calls(Duration::from_millis(300));
+            by_info += new_calls();
         }
         // The viewer: the files opened as videos to play.
         let players: Vec<_> = files.iter().map(|f| super::Player::open(super::Input::File(f.clone()), 0, true, || {})).collect();
-        let by_player = new_calls(Duration::from_secs(2));
         println!("players open: {:?}", players.iter().map(Result::is_ok).collect::<Vec<_>>());
+        // Until mpv has done with each file: it says why it does not play it, or is at its end.
+        for p in players.iter().flatten() {
+            let wait = crate::test_wait::Wait::within(60);
+            wait.until("the file played or refused", || p.error().is_some() || p.ended());
+            println!("player: {:?}, ended {}", p.error(), p.ended());
+        }
         drop(players);
-        stop.store(true, Ordering::Relaxed);
+        let by_player = new_calls();
+        stop.store(true, Ordering::SeqCst);
         listener.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         println!("address called: {by_still} times by the thumbnail, {by_info} by the facts, {by_player} by the player");

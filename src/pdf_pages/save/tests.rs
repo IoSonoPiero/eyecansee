@@ -15,6 +15,9 @@ use crate::pdf_pages::order::Order;
 
 mod live;
 
+/// The new PDFs the engine has made, or failed to, and handed over: also those given up meanwhile.
+pub(super) static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn own(name: &str) -> bool {
     own_folder_with(&format!("pdf_pages::save::tests::{name}"), &[(fake::VAR, OsStr::new("1"))])
 }
@@ -93,6 +96,17 @@ fn ended(h: &mut Harness) {
 /// Everything drawn, as one text.
 fn drawn(h: &Harness) -> String {
     h.painted.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// Frames until `text` is drawn.
+#[track_caller]
+fn until_drawn(h: &mut Harness, text: &str) {
+    let wait = crate::test_wait::Wait::within(60);
+    while !drawn(h).contains(text) {
+        wait.check(|| format!("{text:?} drawn: {}", drawn(h)));
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// The bytes of the files in the trash of the run.
@@ -397,15 +411,10 @@ fn save_as_into_another_folder() {
     h.frame(Vec::new());
     h.blur();
     h.key(Key::Enter);
-    for _ in 0..200 {
-        h.frame(Vec::new());
-        if drawn(&h).contains("saved as doc (edited) (2).pdf") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    // A long path is cut at its start: the folder chosen is seen.
-    assert!(drawn(&h).contains("pages-folder-other/") && drawn(&h).contains("saved as doc (edited) (2).pdf"), "{}", drawn(&h));
+    // The names of the folder are read in the background. A long path is cut at its start: the
+    // folder chosen is seen.
+    until_drawn(&mut h, "saved as doc (edited) (2).pdf");
+    assert!(drawn(&h).contains("pages-folder-other/"), "{}", drawn(&h));
     h.blur();
     h.key(Key::Enter);
     h.until(|a| !a.pdf_pages_shown(), "the page closed");
@@ -651,11 +660,7 @@ fn the_wait_can_be_given_up() {
     without_2(&mut h);
     let wait = |h: &mut Harness| {
         h.app.pdf_pages_ask(Ask::Save);
-        let limit = crate::test_wait::Wait::new();
-        while !drawn(h).contains("Making the new PDF") {
-            limit.check(|| format!("the wait shown: {}", drawn(h)));
-            h.frame(Vec::new());
-        }
+        until_drawn(h, "Making the new PDF");
     };
     wait(&mut h);
     assert!(h.app.asking() && h.app.pdf_pages_busy());
@@ -667,11 +672,9 @@ fn the_wait_can_be_given_up() {
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
     // What the engine made of the ones given up comes to nobody.
     drop(slow);
-    h.until(|_| *fake::SLOW.lock().unwrap() == 2, "the engine done with both");
-    for _ in 0..20 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    h.until(|_| MADE.load(std::sync::atomic::Ordering::SeqCst) == 2, "the engine done with both");
+    assert_eq!(*fake::SLOW.lock().unwrap(), 2, "both asked to the engine");
+    (0..3).for_each(|_| h.frame(Vec::new()));
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
     assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before, 2));
 }
@@ -705,11 +708,7 @@ fn the_wait_is_seen_however_it_was_asked() {
             }
         }
         h.until(|a| matches!(step(a), Step::Making(_)), how);
-        let limit = crate::test_wait::Wait::new();
-        while !drawn(&h).contains("Making the new PDF…") {
-            limit.check(|| format!("{how}: the wait shown: {}", drawn(&h)));
-            h.frame(Vec::new());
-        }
+        until_drawn(&mut h, "Making the new PDF…");
         let said = drawn(&h);
         assert!(said.contains("A large PDF can take up to two minutes, and other PDFs wait in the meantime.") && said.contains("has not been touched."), "{how}: {said}");
         h.key(Key::Escape);
@@ -774,13 +773,17 @@ fn leaving_with_changes_asks() {
     assert_eq!(plan(&file).as_deref(), Some("0 2-3"));
 }
 
-/// Frames until EyeCanSee closes itself, 5 s at most.
+/// Frames until EyeCanSee closes itself; `false`: it did not, within the tests' limit.
 fn closes(h: &mut Harness) -> bool {
-    (0..500).any(|_| {
+    let wait = crate::test_wait::Wait::within(60);
+    while !wait.over() {
         h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        h.commands.contains(&CLOSE)
-    })
+        if h.commands.contains(&CLOSE) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    false
 }
 
 const CLOSE: eframe::egui::ViewportCommand = eframe::egui::ViewportCommand::Close;
