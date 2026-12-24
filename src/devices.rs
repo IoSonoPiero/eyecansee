@@ -405,7 +405,7 @@ const DRIVE_REMOTE: u32 = 4;
 
 /// Whether the root `root` of a path (`Z:\`, `\\server\share\`) is on the network, `GetDriveTypeW`
 /// giving `kind`; `known`: the roots found on the network before, in this run. A share switched
-/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (winvm, 9/12): a root
+/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (Windows 11, 9/12): a root
 /// `\\server\share\` is of the network all the same, a letter if it was before, so that its
 /// folder keeps its timed reading and comes back by itself (`watch::NetworkReread`). A letter
 /// given to another disk is forgotten.
@@ -760,7 +760,7 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 mod tests {
     use super::*;
 
-    /// Winvm, 9/12: with the share switched off, or the network drive Z: disconnected,
+    /// Windows 11, 9/12: with the share switched off, or the network drive Z: disconnected,
     /// `GetDriveTypeW` gives DRIVE_NO_ROOT_DIR (1), not DRIVE_REMOTE (4): its folder, opened or
     /// read again with F5 then, was not taken for one of the network, had no timed reading and
     /// never came back by itself. A root `\\server\share\` is of the network all the same, a

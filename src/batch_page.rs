@@ -1171,7 +1171,7 @@ mod tests {
     }
 
     /// Convert… and Copy with the metadata never start turned or flipped, whatever the last
-    /// Custom… did (#119, seen in winvm: photos copied mirrored); Custom… keeps its own.
+    /// Custom… did (#119, seen on Windows 11: photos copied mirrored); Custom… keeps its own.
     #[test]
     fn convert_and_copy_start_not_turned() {
         let mut f = Form::new("converted".into());
@@ -1189,7 +1189,7 @@ mod tests {
     }
 
     /// Custom… opens again on its own size, with its measure, and its turn after Copy with the
-    /// metadata of a video and a Convert… that changed the measures (#119, seen on IronManL:
+    /// metadata of a video and a Convert… that changed the measures (#119, seen on Linux:
     /// Unchanged with the turn kept). Convert… and Copy with the metadata still start unturned.
     #[test]
     fn custom_keeps_its_size_after_a_video() {

@@ -24,6 +24,8 @@ pub struct Progress {
     /// Destination folders that got something new since the UI last looked: it reads them again,
     /// so a copy shows up while it runs.
     pub touched: Mutex<Vec<String>>,
+    /// Destination folders whose new names are not known to be on the disk yet (`on_disk`).
+    pub unsynced: Mutex<std::collections::BTreeSet<String>>,
     /// Seconds spent looking, for the log.
     pub looked: Mutex<f64>,
     /// When the copy itself started, after looking: the UI works out speed and time left from it.

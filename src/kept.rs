@@ -270,7 +270,8 @@ pub(crate) fn retried(base: &str, path: String, renewed: Option<Store>, r: Resul
 }
 
 /// The text of the window of a kept image (Markdown): its name, the error said plainly, that the
-/// original is as it was, and the folder on this computer that holds the changed image; and that
+/// original is as it was (not when the file or its folder was not found there: EyeCanSee cannot
+/// tell), and the folder on this computer that holds the changed image; and that
 /// folder.
 fn kept_text(i18n: &crate::i18n::I18n, k: &Kept) -> (String, String) {
     let place = match (k.pdf(), on_phone(&k.base)) {
@@ -280,8 +281,13 @@ fn kept_text(i18n: &crate::i18n::I18n, k: &Kept) -> (String, String) {
         (true, false) => "pdfpages-kept-server",
     };
     let (id, detail) = &k.error;
+    let mut error = i18n.error_md_apart(crate::fault::tried_once(id), detail);
+    if !crate::fault::said_not_there(&k.error) {
+        let original = if on_phone(&k.base) { "kept-original-phone" } else { "kept-original-server" };
+        error = format!("{error}\n\n{}", i18n.t(original));
+    }
     let folder = crate::win_root::said(k.file.parent().unwrap_or(&k.file).to_path_buf());
-    let text = i18n.t_args(place, &[("name", &crate::save_dialogs::md(source::name(&k.path))), ("error", &i18n.error_md_apart(id, detail)), ("folder", &format!("**{}**", crate::save_dialogs::md(&folder)))]);
+    let text = i18n.t_args(place, &[("name", &crate::save_dialogs::md(source::name(&k.path))), ("error", &error), ("folder", &format!("**{}**", crate::save_dialogs::md(&folder)))]);
     (text, folder)
 }
 
@@ -491,6 +497,51 @@ pub(crate) mod tests {
         let copy = crate::save_dialogs::plain(&text);
         assert!(copy.starts_with("a*b.jpg non è stato salvato sul telefono.") && copy.contains("(timeout)") && copy.ends_with(&folder), "{copy}");
         assert!(copy.contains("L'originale sul telefono è intatto."), "{copy}");
+    }
+
+    /// A phone not there: neither the window of a save that failed (just now, or of an earlier
+    /// start) nor the list at the end says that EyeCanSee retries by itself, since only Try again or
+    /// the next start does. The folder open, which is tried again, says it still.
+    #[test]
+    fn a_phone_not_there_is_not_said_to_be_retried() {
+        for (lang, retries, asks) in [("en", "EyeCanSee retries by itself every 2 seconds.", "File transfer"), ("it", "EyeCanSee riprova da solo ogni 2 secondi.", "Trasferimento file")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for id in ["error-no-device", "error-not-ready", "error-no-storage"] {
+                let error = (id, "made up".to_string());
+                let window = kept_text(&i18n, &Kept { error: error.clone(), ..not_sent() }).0;
+                let list = start_ui::failures(&i18n, &[("a.jpg".into(), error.clone()), ("b.jpg".into(), error)], 3);
+                for text in [window, list.text, list.copy.unwrap()] {
+                    assert!(text.contains(asks) && !text.contains(retries), "{lang} {id}: {text}");
+                }
+                let grid = i18n.error(id, "made up");
+                assert!(grid.contains(asks) && grid.ends_with(&format!("\n{retries}")), "{lang} {id}: {grid}");
+            }
+        }
+    }
+
+    /// The file or its folder not found on the phone or the server: the window does not say that the
+    /// original there is unchanged, which EyeCanSee cannot tell. With any other error it does; an
+    /// image or a PDF alike.
+    #[test]
+    fn an_original_not_found_is_not_said_unchanged() {
+        const GONE: &str = "NotFound (permanent) at stat, context: { path: p/a.jpg } => made up";
+        const DENIED: &str = "PermissionDenied (permanent) at write, context: { path: p/a.jpg } => made up";
+        for (lang, phone, server) in [("en", "The original on the phone is unchanged.", "The original on the server is unchanged."), ("it", "L'originale sul telefono è intatto.", "L'originale sul server è intatto.")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for (base, unchanged) in [("mtp://phone/", phone), ("sftp://server.invalid/", server)] {
+                for path in ["p/a.jpg", "p/a.pdf"] {
+                    let text = |id, detail: &str| kept_text(&i18n, &Kept { base: base.into(), path: path.into(), error: (id, detail.into()), ..not_sent() }).0;
+                    for (id, detail) in [(source::NOT_FOUND, "p/"), (source::NOT_FOUND, GONE), ("error-detail", GONE)] {
+                        let text = text(id, detail);
+                        assert!(!text.contains(unchanged) && !text.contains("\n\n\n"), "{lang} {base} {path} {id} {detail}: {text}");
+                    }
+                    for (id, detail) in [("error-detail", "timeout"), ("error-detail", DENIED), (source::NOT_FOUND, DENIED), (crate::mtp::DISCONNECTED, "made up"), ("error-no-device", "made up")] {
+                        let text = text(id, detail);
+                        assert!(text.contains(&format!("\n\n{unchanged}\n\n")), "{lang} {base} {path} {id} {detail}: {text}");
+                    }
+                }
+            }
+        }
     }
 
     /// In the app (no screen): the window of a kept image is as wide as the other messages in both

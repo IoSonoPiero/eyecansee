@@ -108,7 +108,7 @@ pub(super) fn rename(from: &Path, wanted: &Path) -> Result<PathBuf, Error> {
     let own = wanted.file_name().unwrap_or_default().to_string_lossy();
     let mut to = wanted.to_path_buf();
     loop {
-        match crate::file_undo::rename_free(from, &to) {
+        match crate::source::rename_free(from, &to) {
             Ok(()) => return Ok(to),
             // Free when looked at, and taken since: looked for again.
             Err(e) if e.kind() == ErrorKind::AlreadyExists => to = wanted.with_file_name(free_name(&own, |n| wanted.with_file_name(n).symlink_metadata().is_ok())),
@@ -129,26 +129,13 @@ fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
-/// The names in the folder `dir` written to the disk: whether they surely are. Windows writes them
-/// in its own time; a disk that cannot (some FUSE and network ones) does not make the job fail.
+/// `source::folder_on_disk`, for the names given here.
 pub(super) fn folder_on_disk(dir: &Path) -> Result<bool, Error> {
     #[cfg(test)]
     if NOT_SURE.get() {
         return Ok(false);
     }
-    #[cfg(unix)]
-    {
-        let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-        match File::open(dir).and_then(|d| d.sync_all()) {
-            Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => Err(Error::Write(e)),
-            done => Ok(done.is_ok()),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        Ok(false)
-    }
+    crate::source::folder_on_disk(dir).map_err(Error::Write)
 }
 
 #[cfg(test)]

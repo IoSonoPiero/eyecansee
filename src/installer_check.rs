@@ -62,7 +62,7 @@ fn in1_old_imagemagick_only_where_our_installer_put_it() {
 /// key); a folder not there yet is ours; after an older installer that recorded nothing, only a
 /// folder with nothing but what EyeCanSee's installers put there; an empty folder already there
 /// is ours too, and administrators own it first, without the rights its maker gave (audit 8/12 C8.7;
-/// winvm 8/12). Never because of eyecansee.exe.
+/// Windows 11 8/12). Never because of eyecansee.exe.
 #[test]
 fn s2_in1_rights_only_on_what_is_ours() {
     let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
@@ -127,7 +127,7 @@ fn rec_the_pdf_engine_box_goes_with_the_program() {
     assert!(step.find("RemoveOwnIcons").is_some_and(|i| i < post), "{step}");
 }
 
-/// Uninstalled with the program open, eyecansee.exe stayed, with exit code 0 (winvm, 21/12): the
+/// Uninstalled with the program open, eyecansee.exe stayed, with exit code 0 (Windows 11, 21/12): the
 /// uninstaller asks first to close it, with Inno Setup's own check and words, before it removes
 /// anything. In the uninstaller only: `AppMutex` stops the installer too, which asks on its own.
 #[test]
@@ -142,11 +142,11 @@ fn the_uninstaller_asks_to_close_the_program() {
 }
 
 /// Installed over an open EyeCanSee nothing was installed, Inno Setup's `CloseApplications` having
-/// failed to close it (winvm, 21/12): the installer asks first to close it, with Inno Setup's own
+/// failed to close it (Windows 11, 21/12): the installer asks first to close it, with Inno Setup's own
 /// words, before it touches anything. It looks at eyecansee.exe in use, not at the mutex, which
 /// 0.79.0 and before do not make; only a sharing violation counts, not a file without rights. An
 /// update starts it as EyeCanSee closes: silent, it waits a moment before giving up, and the message
-/// goes above every window (`MB_TOPMOST`: it came up behind EyeCanSee, winvm, 22/12). Suppressed or
+/// goes above every window (`MB_TOPMOST`: it came up behind EyeCanSee, Windows 11, 22/12). Suppressed or
 /// cancelled, it stops with exit code 7. Never closed by force: a job or a drawing would be lost.
 #[test]
 fn the_installer_asks_to_close_the_program() {

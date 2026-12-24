@@ -186,7 +186,9 @@ error-device-busy =
 error-device-kde-back = KDE ha ripreso il telefono: chiudi Dolphin e premi di nuovo Libera il telefono.
 error-device-kde = KDE sta usando il telefono (con il suo servizio kiod).
     Premi F5 per aprirlo comunque in EyeCanSee.
-error-no-device = Il dispositivo non è stato trovato: se è collegato, sbloccalo e scegli "Trasferimento file".
+# The -once ones: for a save that nothing tries again by itself (fault::tried_once).
+error-no-device-once = Il dispositivo non è stato trovato: se è collegato, sbloccalo e scegli "Trasferimento file".
+error-no-device = { error-no-device-once }
     EyeCanSee riprova da solo ogni 2 secondi.
 error-phone-disconnected = Il telefono è stato scollegato.
 error-phone-busy =
@@ -195,13 +197,15 @@ error-phone-busy =
 error-phone-timeout = Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato.
 error-phone-name-taken = Il telefono ha rifiutato la copia: nella cartella c'è già un file con quel nome.
     Non è cambiato niente.
-error-not-ready = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
+error-not-ready-once = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
+error-not-ready = { error-not-ready-once }
     EyeCanSee riprova da solo ogni 2 secondi.
 error-use-mount = L'accesso diretto al dispositivo non è riuscito.
 settings-unread = Non è stato possibile leggere le tue impostazioni: EyeCanSee è partito con quelle predefinite.
     Il file è rimasto com'era. Le modifiche che fai adesso valgono finché non chiudi EyeCanSee, poi si perdono.
-error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
+error-no-storage-once = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
     Se è già scelto, stacca e riattacca il cavo.
+error-no-storage = { error-no-storage-once }
     EyeCanSee riprova da solo ogni 2 secondi.
 
 menu-file = File
@@ -2346,16 +2350,12 @@ pdfpages-kept-phone = **{ $name }** non è stato salvato sul telefono.
 
     { $error }
 
-    L'originale sul telefono è intatto.
-
     Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul telefono:
 
     { $folder }
 pdfpages-kept-server = **{ $name }** non è stato salvato sul server.
 
     { $error }
-
-    L'originale sul server è intatto.
 
     Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul server:
 
@@ -2453,11 +2453,10 @@ edit-overwrite-title = Sovrascrivi l'originale
 dup-ask-title = Cerca duplicati
 vault-plain-title = Server salvati in chiaro
 vault-rewritten-title = File dei server scritto di nuovo
+# $error: perché, poi kept-original-phone o kept-original-server, tranne quando un file o una cartella lì non si trova.
 kept-failed-phone = **{ $name }** non è stato salvato sul telefono.
 
     { $error }
-
-    L'originale sul telefono è intatto.
 
     L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul telefono:
 
@@ -2466,11 +2465,11 @@ kept-failed-server = **{ $name }** non è stato salvato sul server.
 
     { $error }
 
-    L'originale sul server è intatto.
-
     L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul server:
 
     { $folder }
+kept-original-phone = L'originale sul telefono è intatto.
+kept-original-server = L'originale sul server è intatto.
 kept-retry = Riprova
 kept-open-folder = Apri la cartella
 kept-saved = Salvata come **{ $path }**.

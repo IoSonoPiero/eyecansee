@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 
 # What the zip carried next to eyecansee.exe up to 0.78.0 (release.yml), flat.
 $files = @(Get-ChildItem "$Im\*.dll", "$Im\*.xml", "$Im\sRGB.icc" -File) + @(Get-ChildItem "$Im\modules" -Recurse -File -Filter *.dll)
-# Without mfc140u.dll: no library of ImageMagick imports it (checked in winvm, 6/12/2026).
+# Without mfc140u.dll: no library of ImageMagick imports it (checked on Windows 11, 6/12/2026).
 $files = $files | Where-Object { $_.Name -notlike 'mfc*' }
 $seen = @{}
 foreach ($f in $files) {

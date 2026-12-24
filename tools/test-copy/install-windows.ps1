@@ -50,7 +50,7 @@ function Register([string]$Exe) {
     $open = if ($italian) { "Apri con $name" } else { "Open with $name" }
     # The exe itself, not avvia.ps1 as the desktop icon: Windows names and draws the app of a type
     # from the program of its command (through PowerShell it was "Windows PowerShell" with its
-    # icon, seen in winvm on 30/11). A file opened this way writes the log of Options > Diagnostics
+    # icon, seen on Windows 11 on 30/11). A file opened this way writes the log of Options > Diagnostics
     # only, not the standard error of avvia.ps1.
     $command = "`"$Exe`" `"%1`""
     foreach ($p in $progs.Values) {

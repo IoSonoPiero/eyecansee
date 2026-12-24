@@ -140,9 +140,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// image (folders, images, and paths already gone, which may have been either). A file written
 /// all the time in the open folder, such as the log of `EYECANSEE_LOG=1 … 2> registro.log`,
 /// made it read the folder again every 0.3 s, and each reading wrote to the log. Neither a file
-/// a conversion is writing: it is read again once closed (`batch_progress`).
+/// a conversion is writing: it is read again once closed (`batch_progress`). Nor the hidden name a
+/// file is pasted under, gone as soon as it is whole (`trash::paste_name`).
 fn shown(path: &std::path::Path) -> bool {
-    !crate::batch::writing(path) && (!path.is_file() || path.file_name().is_some_and(|n| crate::decode::is_media(&n.to_string_lossy())))
+    !crate::batch::writing(path) && !path.file_name().is_some_and(|n| crate::trash::is_paste(&n.to_string_lossy())) && (!path.is_file() || path.file_name().is_some_and(|n| crate::decode::is_media(&n.to_string_lossy())))
 }
 
 /// The path of the folder `dir` of this computer's source `base` (`/`, `C:\`, `\\server\share\`)
@@ -448,7 +449,7 @@ impl App {
     /// the folder not found: on Windows ERROR_BAD_NETPATH is NotFound, which `local_items` reads as
     /// empty), a listing is shown, and it was not asked with F5: the grid read before stays, the
     /// viewer too, until the next turn (Piero, 9/12). The timed reading, coming back, the
-    /// watcher's (on Windows a share removed tells it at once, winvm 9/12), and the readings after
+    /// watcher's (on Windows a share removed tells it at once, Windows 11 9/12), and the readings after
     /// a paste, a conversion or a deletion (they emptied the grid, check of 9/12 D5). F5 and a
     /// first opening show what came, as before. Also a folder left while its reading was on its
     /// way, if it was found on a share while open (`NetworkFolders::known`).
@@ -1044,7 +1045,7 @@ mod tests {
         h.until(read_again, "the watcher's reading back");
     }
 
-    /// Winvm, 9/12: a share removed (Remove-SmbShare) told the watcher at once, and its reading,
+    /// Windows 11, 9/12: a share removed (Remove-SmbShare) told the watcher at once, and its reading,
     /// "not found", emptied the grid of the folder open, which the timed readings then kept
     /// empty. Piero, 9/12: the watcher's reading keeps the grid and the viewer as the timed one,
     /// and it is tried again at the next turn.

@@ -112,7 +112,7 @@ impl App {
         self.meta = Some((index, meta));
     }
 
-    /// An error reading the details of the file `index`, as the panel says it (defect 5 of winvm,
+    /// An error reading the details of the file `index`, as the panel says it (defect 5 seen on Windows 11,
     /// 9/12: OpenDAL's text was shown): one of the source, sent with its Fluent id
     /// (`id\u{1}detail`), in the user's words, the share out of reach with its folder
     /// (`fault::unreached`); ours of `TOLD`, and any other text, as they came (`I18n::told`).
@@ -357,7 +357,7 @@ mod phone_info_tests {
 mod meta_tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
 
-    /// Defect 5 of winvm (9/12): with the NAS switched off the boxes of the metadata showed
+    /// Defect 5 seen on Windows 11 (9/12): with the NAS switched off the boxes of the metadata showed
     /// OpenDAL's text, "NotFound (permanent) at read, context: { service: fs … } (os error 53)".
     /// The share out of reach is said with its folder (only of a share: a server's error is its own).
     #[test]

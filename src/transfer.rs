@@ -35,6 +35,9 @@ mod progress;
 mod renames;
 #[cfg(test)]
 mod replaced_moved;
+#[cfg(test)]
+mod stopped;
+mod synced;
 mod through_pc;
 mod trashes;
 #[cfg(test)]
@@ -260,7 +263,9 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
     clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p));
     let r = paste(&clip, to, to_base, to_dir, choices, p, &mut gone).await;
-    (gone, r)
+    // Also of a paste stopped: the files already there stay.
+    let written = p.on_disk(to).await;
+    (gone, r.and(written))
 }
 
 /// Whether the item `path` of `from` may be copied as `rel` (its path below the folder pasted, or
@@ -339,10 +344,19 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
 
     // The names in each destination folder of a merge, read once (`Present`).
     let mut there = Present::new(to_dir, present);
-    let mut to_go = originals::Sides::new(&sides_of, &copies);
+    let mut leaving = synced::Leaving::new(originals::Sides::new(&sides_of, &copies));
     for (item, list) in copies.iter().zip(lists) {
-        let copied = copy_item(clip, to, item, list, &mut there, p).await?;
-        let (src, dest, _, sides) = item;
+        let size = list.iter().map(|(_, _, size)| size).sum();
+        let copied = match copy_item(clip, to, item, list, &mut there, p).await {
+            Ok(copied) => copied,
+            Err(e) => {
+                // Stopped or failed: the originals of the files before it go all the same.
+                let left = leaving.leave(clip, to, p, gone).await;
+                log!("paste stopped at {:?}, the originals before it: {left:?}", item.0);
+                return Err(e);
+            }
+        };
+        let (src, dest, ..) = item;
         if !src.is_empty() && copied.contains(src) {
             p.made.lock().unwrap().push(dest.clone());
             // A folder merged into one there: its files and folders made were told one by one.
@@ -361,17 +375,13 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
             p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {
-            sides.iter().filter(|(s, _, _)| !failed(s, p)).for_each(|(s, _, _)| to_go.copied(s));
-            if !src.is_empty() {
-                if !originals::delete(&clip.op, src, &copied, p).await? {
-                    continue;
-                }
-                gone.push(src.clone());
+            leaving.add(item, copied, size);
+            if leaving.due(to) {
+                leaving.leave(clip, to, p, gone).await?;
             }
-            to_go.photo_went(&clip.op, src, p).await?;
         }
     }
-    Ok(())
+    leaving.leave(clip, to, p, gone).await
 }
 
 /// Everything to copy of one item of the plan: (source, destination, size), as `lists_of` reads it.
@@ -495,6 +505,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
             }
         }
         p.touched.lock().unwrap().push(parent(&dest));
+        p.came_into(parent(&dest));
         if i < photos {
             copied.push(from);
         }
@@ -698,10 +709,6 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     let cancel = if to_phone { &never } else { &p.cancel };
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let writing = writing_guard(to, dest);
-    // Under gvfs, where nothing takes a name for us, the name is only asked first (question 24).
-    if existed == Some(false) {
-        crate::replace::take_name(to, dest).await.map_err(Fail::Stop)?;
-    }
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
     // A phone takes the date only with the file, never after it (`keep_date`).
@@ -934,7 +941,7 @@ mod tests {
 
     /// A copy, a copy over a file there and a move to another disk (copied, then removed) keep the
     /// original's modification date, as File Explorer and GNOME Files: the copy gave it the date of
-    /// now (seen in winvm, 30/11; the same on Linux). Two sources on two folders are two disks to
+    /// now (seen on Windows 11, 30/11; the same on Linux). Two sources on two folders are two disks to
     /// the paste: it copies, it does not rename.
     #[test]
     fn copies_keep_the_date() {
@@ -1235,8 +1242,8 @@ mod tests {
 
     /// A paste that does not fit (`/dev/full` behind the name written, as a full disk answers)
     /// leaves nothing (#90): a new file is gone; a file it was replacing stays as it was, also in
-    /// a move, whose original stays too. (The new file written by `write_file` itself: a paste
-    /// first claims its name, `claim`, and a link there is a name taken.)
+    /// a move, whose original stays too. (The new file written by `write_file` itself, as a save: a
+    /// paste gives the name at the end, `replace::fresh`, and a link there is a name taken.)
     #[cfg(target_os = "linux")]
     #[test]
     fn failed_paste_leaves_nothing() {

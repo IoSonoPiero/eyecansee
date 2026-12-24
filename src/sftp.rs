@@ -6,7 +6,7 @@
 //!
 //! Paths as for the other sources, relative to the server's "/" (folders end in "/").
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -21,6 +21,7 @@ use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 mod connect;
 mod stamp;
 mod watch;
+mod write;
 pub use connect::{Target, Unknown, forget, pending, rsa_login, trust, unknown};
 use watch::{SILENCE, Watch, lost};
 
@@ -296,49 +297,6 @@ impl Server {
 
     pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         retry!(self, path, READ_TRIES, |c| read_from(c, path, offset, len).await)
-    }
-
-    /// Writes a file from the chunks of a copy, replacing one with the same name; removed if the
-    /// chunks end with an error or a write fails. A connection that drops is replaced once per
-    /// piece of progress: the pieces it had not confirmed go again on the new one (`Pending`).
-    /// `new`: a name the caller saw free, created only if still free (`EXCLUDE`); an item there
-    /// stays and the answer is "already exists" (Q42). Servers say only "failure" (SFTP v3):
-    /// asked then whether the name is there.
-    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
-        let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
-        let mut f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
-            Ok(f) => f,
-            Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
-            Err(e) => return Err(e),
-        };
-        crate::save_stop::opened();
-        let mut w = Pending::default();
-        let failed = loop {
-            match write_all(&f, &mut chunks, &mut w).await {
-                Ok(()) => break None,
-                // Opened again without truncating it: what got through stays.
-                Err(Ok(e)) if self.dropped(&f.conn, &e).await && w.again() => match self.open_file(path, OpenFlags::WRITE).await {
-                    Ok(again) => f = again,
-                    Err(e) => break Some(e),
-                },
-                Err(Ok(e)) => break Some(error(e, path)),
-                Err(Err(e)) => break Some(("error-detail", e.to_string())),
-            }
-        };
-        let r = match failed {
-            // The handle is closed in the background: on a connection that stopped, waiting for
-            // the answer would only add the silence again.
-            Some(e) => Err(e),
-            None => {
-                let closed = f.conn.ask(f.conn.raw.close(std::mem::take(&mut f.handle))).await;
-                self.checked(&f.conn, closed, path).await.map(|_| ())
-            }
-        };
-        if r.is_err() {
-            drop(f);
-            let _ = self.delete(path).await;
-        }
-        r
     }
 
     /// Creates a folder whose parent exists; nothing if it is already there.
@@ -713,81 +671,10 @@ async fn read_piece(c: &Conn, handle: &SftpHandle, at: u64, n: u32) -> Result<Ve
     Ok(data)
 }
 
-/// The pieces of a write sent and not yet confirmed, by their place in the file. When the
-/// connection drops they go again on a new one, at the same places, in the file opened without
-/// truncating it: a piece written twice holds the same bytes, so the file cannot come out wrong,
-/// whatever the old connection still delivers (#75).
-#[derive(Default)]
-struct Pending {
-    /// Where the next piece goes.
-    at: u64,
-    parts: BTreeMap<u64, Bytes>,
-    /// A new connection taken, and no piece confirmed since.
-    tried: bool,
-}
-
-impl Pending {
-    /// `part` goes next in the file: its place.
-    fn sent(&mut self, part: Bytes) -> u64 {
-        let at = self.at;
-        self.at += part.len() as u64;
-        self.parts.insert(at, part);
-        at
-    }
-
-    /// The piece at `at` written: its length.
-    fn confirmed(&mut self, at: u64) -> u64 {
-        self.tried = false;
-        self.parts.remove(&at).map_or(0, |p| p.len() as u64)
-    }
-
-    /// Once more on a new connection? Not twice in a row without a piece getting through.
-    fn again(&mut self) -> bool {
-        !std::mem::replace(&mut self.tried, true)
-    }
-}
-
-/// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, about
-/// `IN_FLIGHT` sent and not yet confirmed: the next chunk goes out while the server confirms the
-/// previous one. Errors: the server's, or the one that ended the chunks.
-async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, w: &mut Pending) -> Result<(), Result<SftpError, std::io::Error>> {
-    use futures_util::StreamExt;
-    let mut sent = futures_util::stream::FuturesUnordered::new();
-    for (&at, part) in &w.parts {
-        sent.push(write_part(f, at, part.clone()));
-    }
-    let mut ended = false;
-    while !ended || !sent.is_empty() {
-        tokio::select! {
-            biased;
-            Some((at, r)) = sent.next(), if !sent.is_empty() => {
-                r.map_err(Ok)?;
-                crate::place_watch::arrived(w.confirmed(at));
-            }
-            chunk = chunks.recv(), if !ended && sent.len() < IN_FLIGHT => match chunk {
-                None => ended = true,
-                Some(chunk) => {
-                    let chunk = chunk.map_err(Err)?;
-                    for from in (0..chunk.len()).step_by(f.conn.write_len) {
-                        let part = chunk.slice(from..(from + f.conn.write_len).min(chunk.len()));
-                        sent.push(write_part(f, w.sent(part.clone()), part));
-                    }
-                }
-            },
-        }
-    }
-    Ok(())
-}
-
 /// Whether the absolute path `path` is `folder` or lies below it.
 fn within(path: &str, folder: &str) -> bool {
     let (path, folder) = (path.trim_end_matches('/'), folder.trim_end_matches('/'));
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// One piece at its place, and the place back with the answer.
-async fn write_part(f: &Opened, at: u64, part: Bytes) -> (u64, Result<(), SftpError>) {
-    (at, f.conn.ask(f.conn.raw.write(&f.handle, at, part.to_vec())).await.map(|_| ()))
 }
 
 #[cfg(test)]
@@ -800,31 +687,6 @@ pub(crate) mod tests {
     mod key_live;
     mod reads;
     mod writes;
-
-    /// The pieces a dropped connection did not confirm, sent again at their places over what got
-    /// through, give the whole file; a new connection only after some progress.
-    #[test]
-    fn pending_pieces_sent_again() {
-        let data: Vec<u8> = (0..100u8).collect();
-        let mut w = super::Pending::default();
-        let places: Vec<u64> = data.chunks(30).map(|p| w.sent(Bytes::copy_from_slice(p))).collect();
-        assert_eq!(places, [0, 30, 60, 90]);
-        // The server wrote the pieces at 0 and 60 and confirmed the first; then nothing more.
-        let mut file = vec![0u8; 100];
-        file[..30].copy_from_slice(&data[..30]);
-        file[60..90].copy_from_slice(&data[60..90]);
-        w.confirmed(0);
-        assert!(w.again());
-        assert_eq!(w.parts.keys().copied().collect::<Vec<_>>(), [30, 60, 90]);
-        for (&at, part) in &w.parts {
-            file[at as usize..at as usize + part.len()].copy_from_slice(part);
-        }
-        assert_eq!(file, data);
-        // The new connection drops too before any piece got through: no third one.
-        assert!(!w.again());
-        w.confirmed(30);
-        assert!(w.again());
-    }
 
     #[test]
     fn absolute_paths() {

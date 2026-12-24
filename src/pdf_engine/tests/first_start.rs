@@ -1,5 +1,5 @@
 //! The time the engine has to say its hello (`FIRST_START`, `START`): longer at the first start of
-//! a program, whose file Windows and the antivirus read before it runs (seen in winvm, 21/12).
+//! a program, whose file Windows and the antivirus read before it runs (seen on Windows 11, 21/12).
 
 use super::*;
 

@@ -50,7 +50,7 @@ fn double_click(h: &mut Harness, at: Pos2) -> String {
     made.join(", then ")
 }
 
-/// For the message of the live test when a click does not do its part (SCW, 23/12: in winvm the
+/// For the message of the live test when a click does not do its part (SCW, 23/12: on Windows 11 the
 /// first-start window was over the page and the test said only "the word selected"): what is over
 /// `at`, the windows open, the viewer's picture, and what there is of the PDF at `path`.
 fn seen(h: &Harness, path: &str, at: Pos2) -> String {

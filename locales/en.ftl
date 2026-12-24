@@ -187,7 +187,9 @@ error-device-busy =
 error-device-kde-back = KDE took the phone back: close Dolphin and press Release the phone again.
 error-device-kde = KDE is using the phone (its kiod service).
     Press F5 to open it in EyeCanSee anyway.
-error-no-device = The device was not found: if it is connected, unlock it and choose "File transfer" on it.
+# The -once ones: for a save that nothing tries again by itself (fault::tried_once).
+error-no-device-once = The device was not found: if it is connected, unlock it and choose "File transfer" on it.
+error-no-device = { error-no-device-once }
     EyeCanSee retries by itself every 2 seconds.
 error-phone-disconnected = The phone was disconnected.
 error-phone-busy =
@@ -196,13 +198,15 @@ error-phone-busy =
 error-phone-timeout = The phone stopped answering: it may have been disconnected or locked.
 error-phone-name-taken = The phone refused the copy: the folder already has a file with that name.
     Nothing was changed.
-error-not-ready = The phone does not answer: unlock it and choose "File transfer" in its USB notification.
+error-not-ready-once = The phone does not answer: unlock it and choose "File transfer" in its USB notification.
+error-not-ready = { error-not-ready-once }
     EyeCanSee retries by itself every 2 seconds.
 error-use-mount = Direct access to the device failed.
 settings-unread = Your settings could not be read: EyeCanSee started with the default settings.
     The file was left as it was. The changes you make now last until you close EyeCanSee, then they are lost.
-error-no-storage = The device shows no storage: unlock it and choose "File transfer" on it.
+error-no-storage-once = The device shows no storage: unlock it and choose "File transfer" on it.
     If it is already chosen, unplug the cable and plug it in again.
+error-no-storage = { error-no-storage-once }
     EyeCanSee retries by itself every 2 seconds.
 
 menu-file = File
@@ -2335,16 +2339,12 @@ pdfpages-kept-phone = **{ $name }** was not saved on the phone.
 
     { $error }
 
-    The original on the phone is unchanged.
-
     The new PDF is kept on this computer, in this folder, until it is saved on the phone:
 
     { $folder }
 pdfpages-kept-server = **{ $name }** was not saved on the server.
 
     { $error }
-
-    The original on the server is unchanged.
 
     The new PDF is kept on this computer, in this folder, until it is saved on the server:
 
@@ -2442,11 +2442,10 @@ edit-overwrite-title = Overwrite the original
 dup-ask-title = Find duplicates
 vault-plain-title = Servers saved in plain text
 vault-rewritten-title = Servers file written again
+# $error: why, then kept-original-phone or kept-original-server, but when a file or a folder was not found there.
 kept-failed-phone = **{ $name }** was not saved on the phone.
 
     { $error }
-
-    The original on the phone is unchanged.
 
     The edited image is kept on this computer, in this folder, until it is saved on the phone:
 
@@ -2455,11 +2454,11 @@ kept-failed-server = **{ $name }** was not saved on the server.
 
     { $error }
 
-    The original on the server is unchanged.
-
     The edited image is kept on this computer, in this folder, until it is saved on the server:
 
     { $folder }
+kept-original-phone = The original on the phone is unchanged.
+kept-original-server = The original on the server is unchanged.
 kept-retry = Try again
 kept-open-folder = Open the folder
 kept-saved = Saved as **{ $path }**.

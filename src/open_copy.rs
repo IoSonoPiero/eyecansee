@@ -830,7 +830,7 @@ mod tests {
     /// and the viewer's read called them on the program's runtime, which has one worker for each
     /// processor (`Runtime::new`). On a PC with two processors, two files of 200 MB (the picture
     /// and a neighbour, from a phone or a server) held both workers: a task that ticks every
-    /// millisecond on the same runtime was 100-230 ms late on IronManL with `taskset -c 0,1`
+    /// millisecond on the same runtime was 100-230 ms late on a desktop PC with `taskset -c 0,1`
     /// (`notes/rapporti/giorno-2026-12-16/provelinux.md`). Here the runtime has two workers, as
     /// such a PC, and the files are read as the viewer does, kept the first time and from their
     /// copy the second: the ticker is at most 50 ms late. Ignored: 1 GB of memory and timing.

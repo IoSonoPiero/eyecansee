@@ -974,7 +974,7 @@ pub(crate) mod tests {
     }
 
     /// Audit 2.22 (#338) with PowerShell itself: a script made as the update's (`quote`, `-Command`)
-    /// copies a file in a folder with ’ and ‘ in its name. Run in winvm: `--ignored
+    /// copies a file in a folder with ’ and ‘ in its name. Run on Windows 11: `--ignored
     /// quoted_paths_run_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -1070,7 +1070,7 @@ pub(crate) mod tests {
     }
 
     /// Audit C.1 with PowerShell itself, in folders with `[` and `]`: an update with the exe
-    /// replaces it, one without leaves the old exe in place. Run in winvm: `--ignored
+    /// replaces it, one without leaves the old exe in place. Run on Windows 11: `--ignored
     /// zip_script_runs_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -1092,7 +1092,7 @@ pub(crate) mod tests {
             std::fs::write(&exe, "old").unwrap();
             let zip = temp.join("EyeCanSee.zip");
             // The zip made by .NET: Compress-Archive of PowerShell 5.1 cannot take a folder named
-            // with "[x]" even with -LiteralPath, so the script itself was never reached (winvm, 28/11).
+            // with "[x]" even with -LiteralPath, so the script itself was never reached (Windows 11, 28/11).
             let pack = format!("$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory({}, {})", quote(&new), quote(&zip));
             let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &pack]).output().unwrap();
             assert!(out.status.success(), "{pack}\n{}", String::from_utf8_lossy(&out.stderr));
