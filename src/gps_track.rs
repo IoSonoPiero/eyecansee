@@ -68,7 +68,7 @@ pub fn speeds(points: &[Point]) -> Option<(f64, f64)> {
         }
     }
     let secs = (points.last()?.0 - points.first()?.0) as f64;
-    (secs > 0.0).then(|| (distance / secs * 3.6, top))
+    (secs > 0.0).then_some((distance / secs * 3.6, top))
 }
 
 /// A position as the `location` tag of MP4 and MOV files (ISO 6709, as phones write it):
