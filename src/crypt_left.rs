@@ -59,10 +59,15 @@ fn said(i18n: &I18n, files: &[Remaining]) -> String {
     format!("{what}\n\n{alone}{still}\n\n{paths}")
 }
 
+/// `human::size`; under 1 KB the bytes, as in the metadata panel: "0 KB" said a file with nothing in it.
+fn size(i18n: &I18n, bytes: u64) -> String {
+    if bytes < 1024 { format!("{bytes}{}{}", crate::human::NBSP, i18n.t("meta-bytes")) } else { crate::human::size(i18n, bytes) }
+}
+
 /// The question before `files` are deleted, the one of every deletion for good; it says again that
 /// they may be the only copies.
 fn asked(i18n: &I18n, files: &[Remaining]) -> String {
-    let size = crate::human::size(i18n, files.iter().map(|f| f.len).sum());
+    let size = size(i18n, files.iter().map(|f| f.len).sum());
     let n = files.len().to_string();
     let text = match files {
         [one] => i18n.t_args("delete-confirm-permanent", &[("name", &md(&one.path.file_name().unwrap_or_default().to_string_lossy())), ("size", &size)]),

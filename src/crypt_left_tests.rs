@@ -208,6 +208,14 @@ fn the_title_counts_them() {
     }
 }
 
+/// A file of a few bytes is not one of "0 KB".
+#[test]
+fn a_small_file_has_its_bytes() {
+    for (lang, few, more) in [("en", "15\u{a0}bytes", "2\u{a0}KB"), ("it", "15\u{a0}byte", "2\u{a0}KB")] {
+        assert_eq!([15, 2048].map(|n| size(&I18n::new(lang), n)), [few, more]);
+    }
+}
+
 /// One written over already is not told of, its encrypted file there or not: the file and its note
 /// stay for the next start.
 #[test]
