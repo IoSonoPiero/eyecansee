@@ -185,25 +185,24 @@ pub(super) fn notes() -> Option<PathBuf> {
 
 /// Writes down that `path` is about to be made: the file that says it. Without it the job goes on.
 fn note(path: &Path) -> Option<PathBuf> {
-    new_note("", std::path::absolute(path).ok()?.to_str()?, false)
+    new_note(&notes()?, "", std::path::absolute(path).ok()?.to_str()?, false)
 }
 
-/// A new file in `notes` that says `text`, its name with the ending `end`; `on_disk`: there, and with
+/// A new file in the folder `dir` that says `text`, its name with the ending `end`; `on_disk`: there, and with
 /// its name, when this returns.
-pub(super) fn new_note(end: &str, text: &str, on_disk: bool) -> Option<PathBuf> {
+pub(super) fn new_note(dir: &Path, end: &str, text: &str, on_disk: bool) -> Option<PathBuf> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     // Never a name given before: `forget` of a `Part` whose note is gone would remove another's.
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = notes()?;
-    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::create_dir_all(dir).ok()?;
     loop {
         let note = dir.join(format!("{}-{}", crate::other_windows::id(), NEXT.fetch_add(1, Ordering::Relaxed))).with_extension(end);
         match crate::temp_file::new_private(&note) {
             Ok(mut f) => {
                 let written = f.write_all(text.as_bytes()).and_then(|()| if on_disk { f.sync_all() } else { Ok(()) });
                 drop(f);
-                if written.is_ok() && (!on_disk || folder_on_disk(&dir).is_ok()) {
+                if written.is_ok() && (!on_disk || folder_on_disk(dir).is_ok()) {
                     return Some(note);
                 }
                 forget(Some(&note));
@@ -212,6 +211,22 @@ pub(super) fn new_note(end: &str, text: &str, on_disk: bool) -> Option<PathBuf> 
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(_) => return None,
         }
+    }
+}
+
+/// `note` says `text` from now on, whole at any moment; refused, what it said.
+pub(super) fn note_again(note: &Path, text: &str) {
+    use std::io::Write;
+    // Not a name of a note of originals: left there, a start takes it away.
+    let new = note.with_extension("new");
+    let _ = std::fs::remove_file(&new);
+    let written = crate::temp_file::new_private(&new).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&new, note)) {
+        log!("crypt: {note:?} not written again: {e}");
+        forget(Some(&new));
     }
 }
 
@@ -256,9 +271,8 @@ type Tidying = std::thread::JoinHandle<Vec<Remaining>>;
 
 /// At the start of a window alone (`temp_file::remove_old_copies`): what a job cut short left goes.
 pub(crate) fn tidy() {
-    if let Some(dir) = notes() {
-        *TIDYING.lock().unwrap() = tidy_away(&dir);
-    }
+    let folders: Vec<PathBuf> = [notes(), unfinished::folder()].into_iter().flatten().collect();
+    *TIDYING.lock().unwrap() = tidy_away(&folders);
 }
 
 /// The work of `tidy` under way, once; `None`: there was nothing to do.
@@ -266,20 +280,20 @@ pub(crate) fn tidying() -> Option<Tidying> {
     TIDYING.lock().unwrap().take()
 }
 
-/// The notes there are now in the folder `notes`, listed before this returns and followed on a
+/// The notes there are now in `folders`, listed before this returns and followed on a
 /// thread of their own: the window does not wait for a share that does not answer. Those of the jobs
 /// begun meanwhile are not in the list.
 // ponytail: one thread for all of them: a share that never answers keeps the notes after it for
 // another start. One thread for each folder, if that is ever seen.
-pub(super) fn tidy_away(notes: &Path) -> Option<Tidying> {
-    let (originals, parts): (Vec<PathBuf>, Vec<PathBuf>) = std::fs::read_dir(notes).ok()?.flatten().map(|e| e.path()).partition(|n| unfinished::is_note(n));
+pub(super) fn tidy_away(folders: &[PathBuf]) -> Option<Tidying> {
+    let (originals, parts): (Vec<PathBuf>, Vec<PathBuf>) = folders.iter().filter_map(|dir| std::fs::read_dir(dir).ok()).flatten().flatten().map(|e| e.path()).partition(|n| unfinished::is_note(n));
     let found: Vec<Found> = parts.into_iter().map(|note| { let said = read(&note); (note, said) }).collect();
     (!originals.is_empty() || !found.is_empty()).then(|| {
         crate::logging::spawn_named("crypt-tidy", move || {
             // First, an encrypted file that has to have its name back: the originals ask for it.
             follow(found);
             let mut left = Vec::new();
-            originals.iter().filter(|note| unfinished::finish(note, &mut left)).for_each(|note| forget(Some(note)));
+            originals.iter().for_each(|note| unfinished::finish(note, &mut left));
             left
         })
     })

@@ -33,7 +33,7 @@ mod unfinished;
 mod verify;
 
 pub(crate) use part::{Part, tidy, tidying};
-pub(crate) use unfinished::Remaining;
+pub(crate) use unfinished::{Remaining, keep};
 pub(crate) use verify::Checked;
 
 /// The ending of an encrypted file.

@@ -532,7 +532,7 @@ fn memory_does_not_grow_with_the_file() {
 
 /// What the next start does with the notes of the folder `notes`, to its end: the originals to ask about.
 fn tidy_in(notes: &Path) -> Vec<Remaining> {
-    part::tidy_away(notes).map(|thread| thread.join().unwrap()).unwrap_or_default()
+    part::tidy_away(&[notes.to_path_buf()]).map(|thread| thread.join().unwrap()).unwrap_or_default()
 }
 
 /// What a job cut by force left is removed at the next start; nothing else that a note may say.
@@ -689,7 +689,7 @@ fn the_start_does_not_wait_for_a_folder_that_does_not_answer() {
         let silent = Silent::new(d.at("share"));
         let (tx, rx) = std::sync::mpsc::channel();
         let there = notes.clone();
-        std::thread::spawn(move || tx.send(part::tidy_away(&there)));
+        std::thread::spawn(move || tx.send(part::tidy_away(&[there])));
         let thread = rx.recv_timeout(Duration::from_secs(20)).expect("the start waited for the folder").unwrap();
         let new = begun.then(|| {
             let (new, mut file) = part::Part::file(&wanted).unwrap();

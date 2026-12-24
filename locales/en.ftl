@@ -3806,6 +3806,20 @@ crypt-start-left = { $n ->
 }
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
+# The same window, for those whose turn had not come: under their own names.
+crypt-start-unreached = { $n ->
+    [one] The destruction of the originals was interrupted before it reached this file.
+
+    It is still on the disk, not encrypted, under its own name:
+   *[other] The destruction of the originals was interrupted before it reached these files.
+
+    They are still on the disk, not encrypted, under their own names:
+}
+# The button that leaves them there for good: nothing is asked again.
+crypt-start-keep = { $n ->
+    [one] Keep it
+   *[other] Keep them
+}
 crypt-start-only = { $n ->
     [one] It may be the only copy left
    *[other] They may be the only copies left

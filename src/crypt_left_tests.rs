@@ -13,20 +13,41 @@ const HIDDEN: [&str; 2] = [".0123456789abcdef", ".fedcba9876543210"];
 /// The originals `files` left in `dir` under a hidden name, on a disk that does not tell its files
 /// (FAT), with their encrypted file when `sealed`: the note of them.
 fn cut_short(dir: &Path, files: &[&str], sealed: bool) -> PathBuf {
-    let age = dir.join(format!("{}.age", files[0]));
+    let named = files.iter().map(|f| {
+        std::fs::write(dir.join(f), CONTENT).unwrap();
+        format!("{}\0{}\0\0\0\0", dir.join(f).display(), CONTENT.len())
+    });
+    note_of(dir, files[0], &named.collect::<Vec<_>>(), sealed)
+}
+
+/// The originals `files` of `dir`, whose turn had not come, with their encrypted file: the note of them.
+fn not_reached(dir: &Path, files: &[PathBuf]) -> PathBuf {
+    let named = files.iter().enumerate().map(|(n, file)| {
+        std::fs::write(file, CONTENT).unwrap();
+        let at = file.metadata().unwrap().modified().unwrap().duration_since(std::time::SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let name = sum(&[sum(SEALED).as_bytes(), file.file_name().unwrap().as_encoded_bytes()].concat());
+        format!("{}\0{}\0\0{at}\0{name}\0", dir.join(format!(".{n:016x}")).display(), CONTENT.len())
+    });
+    note_of(dir, "own", &named.collect::<Vec<_>>(), true)
+}
+
+const CONTENT: &[u8] = b"made-up content";
+const SEALED: &[u8] = b"made-up encrypted file";
+
+fn sum(data: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, data).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A note of `files`, as it has each of them, in the encrypted file "<name>.age" of `dir`.
+fn note_of(dir: &Path, name: &str, files: &[String], sealed: bool) -> PathBuf {
+    let age = dir.join(format!("{name}.age"));
     if sealed {
-        std::fs::write(&age, b"made-up encrypted file").unwrap();
+        std::fs::write(&age, SEALED).unwrap();
     }
-    let sum = ring::digest::digest(&ring::digest::SHA256, b"made-up encrypted file");
-    let sum: String = sum.as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    let named: String = files.iter().map(|f| {
-        std::fs::write(dir.join(f), b"made-up content").unwrap();
-        format!("{}\0{}\0\0\0", dir.join(f).display(), b"made-up content".len())
-    }).collect();
-    let notes = crate::thumbcache::cache_dir().unwrap().join("crypt");
+    let notes = crate::component::dir().unwrap().with_file_name("originals");
     std::fs::create_dir_all(&notes).unwrap();
-    let note = notes.join(format!("{}.originals", files[0].trim_start_matches('.')));
-    std::fs::write(&note, format!("EyeCanSee originals 2\0{}\0{}\0{sum}\0{}\0{named}end", age.display(), b"made-up encrypted file".len(), files.len())).unwrap();
+    let note = notes.join(format!("{}.originals", name.trim_start_matches('.')));
+    std::fs::write(&note, format!("EyeCanSee originals 3\0{}\0{}\0{}\0{}\0{}end", age.display(), SEALED.len(), sum(SEALED), files.len(), files.concat())).unwrap();
     note
 }
 
@@ -216,23 +237,70 @@ fn a_small_file_has_its_bytes() {
     }
 }
 
-/// One written over already is not told of, its encrypted file there or not: the file and its note
-/// stay for the next start.
+/// Those whose turn had not come, under their own names: a window of their own, that says so in both
+/// languages. Closed with the ✕, it is not an answer; Keep them, by Enter and by Esc, is asked once and
+/// leaves the files; Delete for good… deletes them.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn nothing_asked_of_one_written_over() {
-    if own_folder("crypt_left::tests::nothing_asked_of_one_written_over") {
+fn the_ones_not_reached_are_kept_or_deleted_once() {
+    if own_folder("crypt_left::tests::the_ones_not_reached_are_kept_or_deleted_once") {
         return;
     }
-    for sealed in [true, false] {
-        let dir = folder(if sealed { "crypt-over" } else { "crypt-over-alone" }, &["a.png"]);
-        let note = cut_short(&dir, &HIDDEN[..1], sealed);
-        let text = std::fs::read_to_string(&note).unwrap();
-        std::fs::write(&note, format!("{}over\0end", text.strip_suffix("\0end").unwrap())).unwrap();
+    let dir = folder("crypt-left-own", &["a.png"]);
+    let own = [dir.join("one.txt"), dir.join("two.txt")];
+    for answer in ["enter", "esc", "delete"] {
+        let note = not_reached(&dir, &own);
+        drop({
+            let mut h = start(&dir);
+            h.until(|a| a.crypt_left_asking(), "the window");
+            h
+        });
+        let mut h = start(&dir);
+        h.until(|a| a.crypt_left_asking() && a.asking(), "the window again, not answered");
+        for (lang, how, button) in [("en", "They are still on the disk, not encrypted, under their own names:", "Keep them"), ("it", "Sono ancora sul disco, non cifrati, col loro nome:", "Tienili")] {
+            let i18n = I18n::new(lang);
+            let text = crate::save_dialogs::plain(&said(&i18n, &h.app.crypt.left.windows[0]));
+            assert!(text.contains(how) && own.iter().all(|p| text.contains(&p.display().to_string())), "{text}");
+            h.app.i18n = i18n;
+            h.keep_painted = true;
+            (0..3).for_each(|_| h.frame(Vec::new()));
+            assert!(h.visible(button), "{button}: {:?}", h.painted);
+        }
+        match answer {
+            "enter" => press(&mut h, 0),
+            "esc" => h.key(egui::Key::Escape),
+            _ => {
+                press(&mut h, 1);
+                assert!(h.app.crypt.left.deleting && own.iter().all(|p| p.exists()));
+                press(&mut h, 1);
+            }
+        }
+        h.until(|a| !a.crypt_left_asking() && !note.exists(), "the answer");
+        assert!(own.iter().all(|p| p.exists() == (answer != "delete")), "{answer}");
         nothing_asked(&mut start(&dir));
-        assert!(dir.join(HIDDEN[0]).exists() && note.exists(), "sealed {sealed}");
-        std::fs::remove_file(&note).unwrap();
     }
+}
+
+/// One under a hidden name and one not reached: a window each, one at a time, that one first.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn hidden_and_not_reached_one_at_a_time() {
+    if own_folder("crypt_left::tests::hidden_and_not_reached_one_at_a_time") {
+        return;
+    }
+    let (dir, other) = (folder("crypt-left-both", &["a.png"]), folder("crypt-left-both-own", &[]));
+    let own = other.join("one.txt");
+    let (note, kept) = (cut_short(&dir, &HIDDEN[..1], true), not_reached(&other, std::slice::from_ref(&own)));
+    let mut h = start(&dir);
+    h.until(|a| a.crypt_left_asking(), "the window");
+    let paths = |h: &Harness| h.app.crypt.left.windows.iter().map(|w| w.iter().map(|f| f.path.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert_eq!(paths(&h), [[dir.join(HIDDEN[0])], [own.clone()]]);
+    h.key(egui::Key::Escape);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.app.crypt_left_asking() && paths(&h) == [[own.clone()]]);
+    press(&mut h, 0);
+    h.until(|a| !a.crypt_left_asking() && !kept.exists(), "kept");
+    assert!(note.exists() && own.exists() && dir.join(HIDDEN[0]).exists());
 }
 
 /// EyeCanSee closed over the window: with the ✕, and with its window not shown (minimized, then the
