@@ -1711,13 +1711,13 @@ default-app-text =
 # …-w10: su Windows 10, dove il pulsante apre la pagina generale App predefinite.
 default-app-text-w10 =
     Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
-    Il pulsante apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee** e i tipi di file che deve aprire.
+    Il pulsante apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**, e infine i tipi di file che deve aprire.
 default-app-button = Rendi EyeCanSee predefinito…
 default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows, dove scegli i tipi di file che apre. Windows lascia fare questa scelta solo a te.
-default-app-hint-w10 = Apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**. Windows lascia fare questa scelta solo a te.
+default-app-hint-w10 = Apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**. Windows lascia fare questa scelta solo a te.
 default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
 default-app-opened = Le Impostazioni di Windows sono aperte su EyeCanSee: scegli lì i tipi, poi torna qui.
-default-app-opened-w10 = Le Impostazioni di Windows sono aperte sulle App predefinite. Scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee** e i tipi. Alla fine torna qui.
+default-app-opened-w10 = Le Impostazioni di Windows sono aperte sulle App predefinite. Scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**, e infine i tipi. Alla fine torna qui.
 default-app-failed = Non è stato possibile aprire le Impostazioni di Windows.
 default-app-pdf = Apri i documenti PDF con EyeCanSee
 default-app-pdf-text = Se vuoi, i PDF si aprono con EyeCanSee quando fai doppio clic.

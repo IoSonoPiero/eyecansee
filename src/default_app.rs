@@ -245,14 +245,15 @@ mod tests {
         assert!(registry::build().is_some_and(|b| b.parse::<u32>().is_ok()), "{:?}", registry::build());
     }
 
-    /// W10P: the texts of Windows 10 name the link of its page, in bold; those of Windows 11 do not.
+    /// W10P: the texts of Windows 10 name the link and the button of its page, in bold; those
+    /// of Windows 11 do not.
     #[test]
     fn the_texts_of_windows_10() {
-        for (lang, link) in [("en", "**Set defaults by app**"), ("it", "**Configura le impostazioni predefinite in base all'app**")] {
+        for (lang, link, manage) in [("en", "**Set defaults by app**", "**Manage**"), ("it", "**Configura le impostazioni predefinite in base all'app**", "**Gestisci**")] {
             let i18n = crate::i18n::I18n::new(lang);
             for id in ["default-app-hint", "default-app-opened", "default-app-text"] {
                 let (now, ten) = (i18n.t(id), i18n.t(&format!("{id}-w10")));
-                assert!(ten.contains(link) && ten.contains("**EyeCanSee**"), "{lang} {id}: {ten}");
+                assert!(ten.contains(link) && ten.contains("**EyeCanSee**") && ten.contains(manage), "{lang} {id}: {ten}");
                 assert!(!now.contains("**"), "{lang} {id}: {now}");
             }
             assert_eq!(i18n.t("default-app-text").lines().next(), i18n.t("default-app-text-w10").lines().next(), "{lang}");
@@ -262,7 +263,7 @@ mod tests {
                 let job = crate::save_dialogs::rich(ui, &i18n.t(hint(true)));
                 let bold = |f: &eframe::egui::text::LayoutSection| f.format.font_id.family == eframe::egui::FontFamily::Name(crate::BOLD.into());
                 let names: Vec<&str> = job.sections.iter().filter(|s| bold(s)).map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0]).collect();
-                assert_eq!(names, [link.trim_matches('*'), "EyeCanSee"], "{lang}");
+                assert_eq!(names, [link.trim_matches('*'), "EyeCanSee", manage.trim_matches('*')], "{lang}");
                 assert!(!job.text.contains('*'), "{lang}: {}", job.text);
             });
         }
