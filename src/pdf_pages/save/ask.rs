@@ -70,10 +70,10 @@ impl App {
     }
 
     /// Before the file is written: over the original always; into a new file when what is written in
-    /// the form fields of the pages left out stays in it.
+    /// the form fields of the pages left out stays in it, or the words of their pictures may.
     pub(super) fn pdf_pages_save_window(&mut self, ctx: &egui::Context, job: Box<Job>, made: Made) {
         let how = job.how(&self.settings);
-        let text = self.pdf_pages_save_text(&job, made.stuck, how);
+        let text = self.pdf_pages_save_text(&job, &made, how);
         let id = "pdf-pages-save";
         let key = confirm::answer(ctx, &mut self.key_answer, id);
         let (title, yes) = match job.what {
@@ -90,7 +90,7 @@ impl App {
         }
     }
 
-    fn pdf_pages_save_text(&self, job: &Job, stuck: bool, how: Deletion) -> String {
+    fn pdf_pages_save_text(&self, job: &Job, made: &Made, how: Deletion) -> String {
         let mut text = match job.what {
             What::Save => self.save_confirm_text(job.path(), how, false),
             _ => self.i18n.t_args("pages-new-file", &[("name", &md(source::name(&job.to.path)))]),
@@ -99,8 +99,10 @@ impl App {
             let out = self.i18n.t_args("pdfpages-save-removed", &[("n", &job.out.to_string())]);
             text = format!("{text}\n\n{out} {}", self.i18n.t_args("pages-remove-left", &[("left", &job.left.to_string())]));
         }
-        if stuck {
-            text = format!("{text}\n\n{}", self.i18n.t("pdfpages-form"));
+        for (stays, id) in [(made.stuck, "pdfpages-form"), (made.words, "pdfpages-words")] {
+            if stays {
+                text = format!("{text}\n\n{}", self.i18n.t(id));
+            }
         }
         text
     }

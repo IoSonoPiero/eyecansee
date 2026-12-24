@@ -28,11 +28,12 @@ pub(super) struct Stamp {
 /// The files given to an engine that speaks protocol 2, as they were then.
 pub(super) type Given = HashMap<PathBuf, Stamp>;
 
-/// Whether the engine speaks protocol 2, asked once after its hello: with it, whether its PDFium is
+/// Whether the engine speaks protocol 2 or later, asked once after its hello: with it, whether its PDFium is
 /// loaded (an engine that does not say has it). `None`: an engine before it, which answers as to a
-/// request it has not got: protocol 1, the paths.
+/// request it has not got: protocol 1, the paths. Protocol 3 only adds to the answer of `rebuild`
+/// (`write::NewPdf::words`): an engine of protocol 2 says 2, and answers as before.
 pub(super) fn speaks_2(input: &mut File, said: &Receiver<Said>, wait: Duration) -> Result<Option<bool>, (String, String)> {
-    input.write_all(b"protocol 2 0\n").and_then(|()| input.flush()).map_err(|e| failed(format!("protocol: {e}")))?;
+    input.write_all(b"protocol 3 0\n").and_then(|()| input.flush()).map_err(|e| failed(format!("protocol: {e}")))?;
     match said.recv_timeout(wait) {
         Ok(Said::Answer(Answer::Protocol(n, pdfium))) if n >= 2 => Ok(Some(pdfium != Some(false))),
         Ok(Said::Answer(Answer::Protocol(..))) => Ok(None),

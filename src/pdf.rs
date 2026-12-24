@@ -457,7 +457,7 @@ pub(crate) mod fake {
     /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
     /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+garbage` (what comes is no
     /// PDF), `+slow` (it takes 0.9 s), `+stuck` (it has a form, whose fields the engine cannot take
-    /// out).
+    /// out), `+words` (nor the words of its tags).
     pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
         bytes.extend_from_slice(format!(" {mark}").as_bytes());
         bytes
@@ -488,7 +488,7 @@ pub(crate) mod fake {
             return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
         }
         if marked(path, "+garbage") {
-            return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false }));
+            return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false, words: false }));
         }
         if marked(path, "+hayro") {
             return Err(("pdf-error-write".to_string(), "no pdfium".to_string()));
@@ -507,7 +507,8 @@ pub(crate) mod fake {
         let marks = text.split(' ').filter(|w| w.starts_with('+') && !w.starts_with(PLAN));
         let made = marks.fold(made, with_mark);
         let bytes = with_mark(made, &format!("{PLAN}{}", plan.replace(' ', ",")));
-        Ok(Some(super::NewPdf { bytes, stuck: marked(path, "+stuck") && sheets.len() < pages as usize }))
+        let stays = |mark| marked(path, mark) && sheets.len() < pages as usize;
+        Ok(Some(super::NewPdf { bytes, stuck: stays("+stuck"), words: stays("+words") }))
     }
 
     /// The mark of a file made by `rebuild`: its plan, commas for the spaces, as marks have none.

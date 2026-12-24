@@ -111,7 +111,9 @@
 //!   (`error size …` past them): the new PDF, `pages` counted by opening it again. The fields of a
 //!   form that were only on pages left out are not in it (`forms`); `stuck` 1 when they are still
 //!   there, with what is written in them: an encrypted file, an XFA form that is the whole document,
-//!   a structure not followed, or a file that did not come out right without them. An encrypted file stays so, with
+//!   a structure not followed, or a file that did not come out right without them. In protocol 3
+//!   `stuck` has 2 more (2, or 3 with the fields) when the words the tags have for the pages left
+//!   out, and the notes they name, may still be there. An encrypted file stays so, with
 //!   its passwords. `error write <why>` when PDFium does not open the file or refuses a step of the
 //!   work. The file given, or open, stays as it was.
 //!
@@ -119,7 +121,7 @@
 //! it cannot read the user's files (Windows' AppContainer). EyeCanSee opens and reads each file and
 //! hands its bytes over; the requests above stay as they are, their path naming the file given.
 //! - `protocol <n> 0\n`: the highest version of this protocol EyeCanSee speaks, asked once after the
-//!   hello. Answered by `protocol <m> <p>\n`: `m` the highest both speak (2 here), `p` 1 when PDFium
+//!   hello. Answered by `protocol <m> <p>\n`: `m` the highest both speak (3 here), `p` 1 when PDFium
 //!   is loaded and 0 when it is not (on Windows an engine in its box whose PDFium would not start
 //!   there: EyeCanSee starts it again outside the box, REC). From 2 on the engine opens
 //!   no file by itself: a request about a path it was not given is answered `error absent`. An
@@ -132,6 +134,9 @@
 //!   dropped, and it is answered `error request …`; a length past `MAX_FILE`, or a path past
 //!   `MAX_PATH`, ends the engine, as its bytes cannot be told from the requests after them. The engine's watchdog does not time
 //!   it: the bytes come as fast as EyeCanSee reads them from its disk.
+//!
+//! Protocol 3 (engine 1.6) is protocol 2 with `rebuild` saying of the words too: an EyeCanSee that
+//! asks for 2 takes no more than 0 and 1 there, and is told of the fields alone, as before.
 //!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
 //! (`Code`). The engine ends when its input ends.
@@ -165,7 +170,7 @@ pub const MAX_PASSWORD: usize = 1024;
 /// The most matches of `find` on one page, and in one answer before it stops.
 pub const MAX_HITS: usize = 10_000;
 /// The highest version of this protocol the engine speaks (`protocol`).
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -258,8 +263,9 @@ pub enum Answer {
     /// Whether PDFium opens the file, whether its owner lets its pages be changed, its digital
     /// signatures and its pages (engine 1.5).
     Writable { pdfium: bool, change: bool, signatures: u32, pages: u32 },
-    /// A new PDF, its pages, and whether it still has the fields of pages left out (engine 1.5).
-    Pdf { pages: u32, bytes: Vec<u8>, stuck: bool },
+    /// A new PDF, its pages, and whether it still has the fields of pages left out (engine 1.5), or
+    /// may have the words of the tags for them (engine 1.6, protocol 3).
+    Pdf { pages: u32, bytes: Vec<u8>, stuck: bool, words: bool },
     /// The version of the protocol spoken from now on, and whether PDFium is loaded.
     Protocol(u32, bool),
     /// A file given (protocol 2), of so many bytes.
@@ -412,8 +418,8 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         Answer::Layers(l) => out.write_all(layers_text(l).as_bytes())?,
         Answer::Permissions { print, copy } => writeln!(out, "permissions {} {}", u8::from(*print), u8::from(*copy))?,
         Answer::Writable { pdfium, change, signatures, pages } => writeln!(out, "writable {} {} {signatures} {pages}", u8::from(*pdfium), u8::from(*change))?,
-        Answer::Pdf { pages, bytes, stuck } => {
-            writeln!(out, "pdf {pages} {} {}", bytes.len(), u8::from(*stuck))?;
+        Answer::Pdf { pages, bytes, stuck, words } => {
+            writeln!(out, "pdf {pages} {} {}", bytes.len(), u8::from(*stuck) + 2 * u8::from(*words))?;
             out.write_all(bytes)?;
         }
         Answer::Protocol(n, pdfium) => writeln!(out, "protocol {n} {}", u8::from(*pdfium))?,

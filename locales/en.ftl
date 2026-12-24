@@ -2325,6 +2325,8 @@ pdfpages-save-removed = { $n ->
 }
 # In the question of Save, Save as and Extract, when the PDF has a form and pages are left out.
 pdfpages-form = This PDF has a form that EyeCanSee cannot clean. What is written in the fields of the pages left out **stays inside the new file**, even though it can no longer be seen.
+# As pdfpages-form, when the pages or the tags (descriptions of the pictures…) of the PDF cannot be followed; after it when both are said.
+pdfpages-words = This PDF is built in a way that EyeCanSee cannot clean up. The descriptions of the pictures and the comments of the pages left out **may stay inside the new file**, even though they can no longer be seen.
 # In the name of the new file of Save as: "scan (edited).pdf".
 pdfpages-copy-word = edited
 # In the status bar.
