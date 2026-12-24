@@ -5,7 +5,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::batch_summary::{Group, Summary, group_ui};
-use crate::save_dialogs::{Head, Notice, copy_button, md, notice_text, plain};
+use crate::save_dialogs::{Head, Notice, copy_button, ended_text, md, notice_text, plain};
 
 /// What a job said at its end, as a part of the report: its title in bold, its text and its
 /// lists, what Copy takes, and the guide's page it names.
@@ -24,12 +24,15 @@ pub(crate) struct Part {
 
 impl Part {
     pub(crate) fn of_notice(n: &Notice) -> Self {
-        let copy = n.copy.clone().unwrap_or_else(|| plain(&n.text));
-        Part { title: n.title.clone(), text: n.text.clone(), groups: Vec::new(), copy, warning: n.warning, help: n.help, folder: n.open.clone() }
+        let (mut text, mut copy) = (n.text.clone(), n.copy.clone().unwrap_or_else(|| plain(&n.text)));
+        if let Some([over, whole]) = &n.counted {
+            (text, copy) = (format!("{over}\n\n{text}"), format!("{whole}\n\n{copy}"));
+        }
+        Part { title: n.title.clone(), text, groups: Vec::new(), copy, warning: n.warning, help: n.help, folder: n.open.clone() }
     }
 
     pub(crate) fn of_summary(s: &Summary) -> Self {
-        Part { title: s.title.clone(), text: s.text.clone(), groups: s.groups.clone(), copy: s.copy.clone(), warning: false, help: Some("help:convert"), folder: None }
+        Part { title: s.title.clone(), text: s.text.clone(), groups: s.groups.clone(), copy: s.copy.clone(), warning: s.warning, help: Some("help:convert"), folder: None }
     }
 }
 
@@ -41,9 +44,10 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    /// What Copy takes: each part under its title, every name included.
+    /// What Copy takes: each part under its title, every name included, a line between the jobs as
+    /// in the window (empty lines are inside each of them too).
     pub(crate) fn copied(&self) -> String {
-        self.parts.iter().map(|p| format!("{}\n{}", p.title, p.copy)).collect::<Vec<_>>().join("\n\n")
+        self.parts.iter().map(|p| format!("{}\n{}", p.title, p.copy)).collect::<Vec<_>>().join("\n\n----------\n\n")
     }
 
     /// Where Open the folder goes: Convert's folder, else the last copy's into a folder not open
@@ -143,7 +147,7 @@ impl App {
             return;
         }
         // Another job still under way: a Convert, a copy or an export (#312).
-        let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running();
+        let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running() || self.crypt.job.is_some();
         if running {
             self.jobs_quiet.push(part);
         } else {
@@ -185,24 +189,20 @@ impl App {
         // As every message window (`save_dialogs::message`).
         let sign = Head { title: &title, warning }.sign();
         crate::ask_look::modal(ctx, id, |ui| {
-            crate::ask_look::top(ui, sign, &title, "", false, &mut |ui| {
-                let max = ctx.content_rect().height() * 0.55;
-                use crate::confirm::FollowArea;
-                egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show_follow(ui, |ui| {
-                    for (i, p) in r.parts.iter().enumerate() {
-                        // A line between the parts, and each title in bold as the headings of the
-                        // lists (Piero, 24/11: `strong` only darkened it).
-                        if i > 0 {
-                            ui.add_space(6.0);
-                            ui.separator();
-                            ui.add_space(6.0);
-                        }
-                        notice_text(ui, &format!("**{}**", md(&p.title)));
-                        ui.add_space(2.0);
-                        notice_text(ui, &p.text);
-                        p.groups.iter().for_each(|g| group_ui(ui, g, None));
+            crate::ask_look::told(ui, sign, &title, "", crate::ask_look::LISTS, &mut |ui| {
+                for (i, p) in r.parts.iter().enumerate() {
+                    // A line between the parts, and each title in bold as the headings of the
+                    // lists (Piero, 24/11: `strong` only darkened it).
+                    if i > 0 {
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(6.0);
                     }
-                });
+                    notice_text(ui, &format!("**{}**", md(&p.title)));
+                    ui.add_space(2.0);
+                    ended_text(ui, &p.text);
+                    p.groups.iter().for_each(|g| group_ui(ui, g, None));
+                }
             });
             let mut labels = vec![(close_label.clone(), true)];
             if r.folder().is_some() {
@@ -230,7 +230,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -246,7 +246,9 @@ mod tests {
     pub(crate) fn copy_ends(h: &mut Harness, say: bool, r: Result<(), crate::source::Error>) -> Arc<crate::transfer::Progress> {
         let p = Arc::new(crate::transfer::Progress::default());
         if say {
+            // Found below a folder, which arrived.
             p.links_skipped.lock().unwrap().push("collegamenti/self".to_string());
+            p.did.lock().unwrap().push(crate::file_undo::Did::Item { from: "collegamenti/".into(), to: "collegamenti/".into() });
         }
         h.app.transfer = Some((p.clone(), false, h.app.base.clone(), h.app.dir.clone()));
         h.frame(Vec::new());
@@ -327,26 +329,28 @@ mod tests {
 
     /// #312: an export that ends while a Convert runs joins its report, as a copy does: with
     /// nothing to say, its line (remembered until the Convert ends); with a model not exported,
-    /// its message as a part.
+    /// its message as a part, whose title says whether another one was (#454).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn an_export_joins_the_report_of_a_convert() {
         if own_folder("jobs_report::tests::an_export_joins_the_report_of_a_convert") {
             return;
         }
-        for failed in [false, true] {
-            let mut h = Harness::new(&folder(if failed { "export-convert-failed" } else { "export-convert-quiet" }, &["a.png"]));
+        for (dir, models, title) in [("quiet", &[true][..], "model-export-done-title"), ("failed", &[false], "model-export-none-title"), ("one-failed", &[true, false], "model-export-partly-title")] {
+            let failed = models.contains(&false);
+            let mut h = Harness::new(&folder(&format!("export-convert-{dir}"), &["a.png"]));
             let p = convert_runs(&mut h);
-            h.app.export_said.start(1);
+            h.app.export_said.start(models.len());
             let dir = h.app.dir.clone();
-            let r = if failed { Err((format!("{dir}a.ply"), "boom".to_string())) } else { Ok((format!("{dir}a.obj"), format!("{dir}a.ply"), Vec::new())) };
-            h.app.tx.send(Msg::Exported(r)).unwrap();
+            for ok in models {
+                let r = if *ok { Ok((format!("{dir}a.obj"), format!("{dir}a.ply"), Vec::new())) } else { Err((format!("{dir}b.ply"), "boom".to_string())) };
+                h.app.tx.send(Msg::Exported(r)).unwrap();
+            }
             h.frame(Vec::new());
             convert_ends(&mut h, &p);
             let r = h.app.jobs_report.clone().unwrap_or_else(|| panic!("failed {failed}: no report of the two jobs"));
             assert_eq!(r.parts.len(), 2, "failed {failed}");
-            let title = h.app.i18n.t("model-export-done-title");
-            assert!(r.parts.iter().any(|p| p.title == title), "failed {failed}: no part of the export");
+            assert!(r.parts.iter().any(|p| p.title == h.app.i18n.t(title) && p.warning == failed), "{title}: no part of the export");
             assert!(h.app.notice.is_none() && h.app.batch_summary.is_none(), "failed {failed}: a window besides the report");
         }
     }
@@ -366,7 +370,8 @@ mod tests {
         let r = h.app.jobs_report.clone().expect("no jobs report");
         let titles: Vec<&str> = r.parts.iter().map(|p| p.title.as_str()).collect();
         let t = |id| h.app.i18n.t(id);
-        assert_eq!(titles, [t("batch-title"), t("transfer-copied")], "the parts and their order");
+        assert_eq!(titles, [t("batch-title"), t("transfer-copied-partly")], "the parts and their order");
+        assert!(r.copied().contains("\n\n----------\n\n"), "no line between the jobs: {}", r.copied());
         assert!(r.copied().contains(&format!("{}\n", t("batch-title"))) && r.copied().contains("collegamenti/self"), "{}", r.copied());
         assert_eq!(h.app.help_spot(&h.ctx), "help:copy-move", "F1: the copy's page, which a part names");
         crate::window_keys::tab_goes_through(&mut h, crate::window_keys::modal("jobs-report"), |a| a.jobs_report.is_some(), 1, true);
@@ -428,7 +433,7 @@ mod tests {
         h.key(egui::Key::Enter);
         h.frame(Vec::new());
         copy_ends(&mut h, true, Ok(()));
-        assert!(h.app.notice.as_ref().is_some_and(|n| n.title == h.app.i18n.t("transfer-copied")) && h.app.jobs_report.is_none(), "the copy's message alone");
+        assert!(h.app.notice.as_ref().is_some_and(|n| n.title == h.app.i18n.t("transfer-copied-partly")) && h.app.jobs_report.is_none(), "the copy's message alone");
         h.key(egui::Key::Enter);
         h.frame(Vec::new());
         copy_ends(&mut h, false, Ok(()));
@@ -445,13 +450,15 @@ mod tests {
             Waiting::Notice(n) => Part::of_notice(&n),
             _ => unreachable!(),
         };
-        let convert = |open: Option<&str>| crate::batch_summary::Summary { title: "Convert".into(), text: String::new(), groups: Vec::new(), open: open.map(String::from), copy: String::new() };
+        let convert = |open: Option<&str>| crate::batch_summary::Summary { title: "Convert".into(), text: String::new(), warning: false, groups: Vec::new(), open: open.map(String::from), copy: String::new() };
         let joined = |mut w: Waiting, part: Part, open: Option<&str>| {
             assert!(w.join(part, open.map(String::from)));
             let Waiting::Report(r) = w else { panic!("not a report") };
             r.folder()
         };
         let convert_part = |open| Part::of_summary(&convert(open));
+        // The triangle of a Convert that left files out stays in the report (FINOP).
+        assert!(!convert_part(None).warning && Part::of_summary(&crate::batch_summary::Summary { warning: true, ..convert(None) }).warning);
         assert_eq!(joined(copy(), convert_part(Some("/converted/")), Some("/converted/")).as_deref(), Some("/converted/"), "copy first");
         assert_eq!(joined(Waiting::Summary(convert(Some("/converted/"))), copy_part(), None).as_deref(), Some("/converted/"), "Convert first");
         assert_eq!(joined(Waiting::Summary(convert(None)), copy_part(), None).as_deref(), Some("/copied/"), "Convert saved in the folder open");
@@ -473,7 +480,7 @@ mod tests {
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());
         assert_eq!(shown(&h).as_deref(), Some("First message"));
-        for next in [h.app.i18n.t("transfer-copied"), "Third message".to_string()] {
+        for next in [h.app.i18n.t("transfer-copied-partly"), "Third message".to_string()] {
             h.key(egui::Key::Enter);
             h.frame(Vec::new());
             assert_eq!(shown(&h).as_deref(), Some(next.as_str()), "after Enter");
@@ -516,8 +523,8 @@ mod tests {
         }
         let mut h = Harness::new(&folder("jobs-tell", &["a.png"]));
         h.app.notice = Some(message("First message"));
-        h.app.tx.send(Msg::KeptSaved(Ok("/kept/a.jpg".into()))).unwrap();
-        h.app.tx.send(Msg::Prepared("a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
+        h.app.tx.send(Msg::KeptSaved("/kept/a.jpg".into(), Ok("/copies/a.jpg".into()))).unwrap();
+        h.app.tx.send(Msg::Prepared(h.app.base.clone(), "a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());
         assert_eq!(shown(&h).as_deref(), Some("First message"), "a message from the background took the place of the one open");
@@ -526,5 +533,6 @@ mod tests {
             h.frame(Vec::new());
             assert_eq!(shown(&h).as_deref(), Some(next.as_str()), "after Enter");
         }
+        assert!(h.app.notice.as_ref().is_some_and(|n| n.warning), "a Save not possible without the triangle");
     }
 }

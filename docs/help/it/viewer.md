@@ -20,7 +20,7 @@ Con più file selezionati, Invio apre il primo, e il visore si muove solo tra qu
 | ←, Backspace, Pag↑ | Foto precedente |
 | Inizio, Fine | Prima, ultima foto |
 
-Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server.
+Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server. I modelli STEP, IGES e BREP si leggono solo quando ci arrivi, così uno lento non fa aspettare le foto vicine.
 
 ## Immagini molto grandi
 
@@ -30,7 +30,14 @@ Un'immagine più grande di 8192 pixel sul lato lungo viene mostrata ridotta a 81
 
 Le immagini animate GIF, WebP e PNG (APNG) si muovono nel visore, ripetendosi. **Spazio** le mette in pausa e le fa ripartire, come il pulsante nella piccola barra in fondo all'immagine, che mostra anche il fotogramma (per esempio Fotogramma 3 / 20, anche nella barra di stato). L'animazione si ferma quando passi a un'altra immagine e riparte dal primo fotogramma quando torni. Un'animazione molto lunga o molto grande (più di 256 MB una volta decodificata) non viene riprodotta: il visore mostra il primo fotogramma e dice perché.
 
-Un TIFF con più pagine (un documento scansionato, un fax) si apre sulla prima pagina. **Pag↓** e **Pag↑** sfogliano le pagine, come le frecce nella barra in fondo, che mostra la pagina (per esempio Pagina 2 / 5, anche nella barra di stato); dopo l'ultima pagina Pag↓ passa al file successivo, e prima della prima Pag↑ al precedente. Ogni pagina viene adattata alla finestra. Un TIFF con più di 1000 pagine, o più grande di 256 MB una volta decodificato, mostra solo la prima pagina, e il visore dice perché.
+Un TIFF con più pagine (un documento scansionato, un fax) si apre sulla prima pagina. **Pag↓** e **Pag↑** sfogliano le pagine, come le frecce nella barra in fondo, che mostra la pagina (per esempio Pagina 2 / 5, anche nella barra di stato); dopo l'ultima pagina Pag↓ passa al file successivo, e prima della prima Pag↑ al precedente. Ogni pagina viene adattata alla finestra. Per quante pagine ci siano, in memoria restano solo quelle vicine alla pagina mostrata: una pagina lontana può metterci un momento ad apparire, e intanto il visore lo dice. Una pagina che non si può leggere lo dice al suo posto, e le altre si aprono; un file tagliato mostra le pagine che ha, e la barra dice che forse ne mancano. Se hai ruotato o riflesso una pagina senza salvare, passando a un'altra pagina viene chiesto prima se salvare (vedi [Ruotare e riflettere](rotate.md)).
+
+**Estrai pagine…** e **Togli pagine…**, nel menu **File** e nel menu del tasto destro di un TIFF con più pagine, nel visore e nella griglia, aprono una finestra con le pagine in piccolo, ognuna con una casella; dal visore la pagina mostrata è già spuntata. Anche un clic sulla pagina la spunta, e **Maiusc** + clic spunta tutte le pagine fino a quella.
+
+- **Estrai pagine…** copia le pagine spuntate, così come sono, in un file nuovo nella stessa cartella, con il nome dell'originale e le pagine (per esempio `scansione (pagine 2-4).tif`). L'originale non cambia, e un file che c'è già non viene mai sostituito.
+- **Togli pagine…** toglie dal file le pagine spuntate, dopo una conferma che dice quante se ne vanno e quante restano. L'originale, con tutte le sue pagine, va dove lo manda **Salva** (di solito nel cestino, vedi [Ruotare e riflettere](rotate.md)). Almeno una pagina deve restare, e da un file danneggiato non si toglie niente.
+
+Le pagine non vengono compresse di nuovo, quindi non perdono qualità. Dove un file non si può sostituire (alcuni server e cartelle condivise), Togli pagine… è spenta e dice perché: usa Estrai pagine… e spunta le pagine da tenere.
 
 ## Foto in movimento
 
@@ -62,11 +69,11 @@ Una foto si apre adattata alla finestra, e una foto piccola alla sua grandezza v
 
 ## Copiare l'immagine
 
-**Ctrl + C** (anche **Modifica > Copia l'immagine** e il menù del tasto destro) mette negli appunti l'immagine intera, alla sua dimensione e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
+**Ctrl + C** (anche **Modifica > Copia l'immagine** e il menu del tasto destro) mette negli appunti l'immagine intera, nelle sue dimensioni reali e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
 
 ## La barra di stato del visore
 
-In fondo: il nome del file, la sua posizione nella cartella (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
+In fondo: il nome del file, la sua posizione nella cartella (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**; mentre il file si salva, anche dalla griglia, **Salvataggio in corso…**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
 
 Il pulsante **Tasti** a destra elenca i tasti di ciò che stai guardando (una foto, un video, un modello 3D o un disegno CAD) e quelli per passare a un altro file e per uscire, divisi in gruppi con un titolo (**Zoom e spostare**, **Altri file**, **Vista e uscire**…); con una finestra aperta sopra (un lavoro in corso, la guida, le Opzioni), anche i tasti di quella finestra, in cima sotto **Adesso**, dove vanno anche i tasti della Misura quando è accesa. I tasti dei file (copia, rinomina, elimina…) funzionano anche nel visore e sono in [Scorciatoie da tastiera](keyboard.md). L'elenco resta finché il mouse sta sul pulsante, o finché non ci fai clic di nuovo.
 

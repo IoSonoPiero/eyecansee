@@ -6,6 +6,9 @@ use crate::actions::{Act, transform_items};
 use crate::navigation::Go;
 use crate::{App, BOLD, confirm, encode, source, transform};
 
+pub(crate) mod left;
+mod under_way;
+
 /// What a "Save" on the grid left out or saved, for the message once every save is done: part
 /// of `App` (moved out of `main.rs` on 2026-12-15, audit A.3).
 #[derive(Default)]
@@ -18,6 +21,8 @@ pub(crate) struct GridSave {
     pub(crate) not_turned: Vec<(String, source::Error)>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     pub(crate) batch_saved: Option<(transform::Op, usize, usize)>,
+    /// Of the paths in `App::saving`, from the viewer too, those of another place than the one open, and which.
+    pub(crate) elsewhere: std::collections::HashMap<String, String>,
 }
 
 /// What was asked while the image in the viewer had flips or turns not saved: done once the
@@ -35,6 +40,25 @@ pub(crate) enum After {
     Open(String),
     /// An address from outside: another start of EyeCanSee, the file manager (`App::open_outside`).
     Outside(String),
+    /// Another page of the same TIFF, from 0 (`App::go_to_page`).
+    Page(usize),
+    /// Extract pages… or Remove pages… on it (`pages_page.rs`).
+    Pages(crate::pages_jobs::Op),
+}
+
+/// The Save of the image `path` under way, from its file being prepared to written: chosen on
+/// leaving it (`App::turn_leave_window`), `after` is done once the file is written; of Ctrl+S,
+/// `None`. If it is not written, the image stays, with its changes.
+pub(crate) struct Leaving {
+    pub(crate) after: Option<After>,
+    path: String,
+    /// Where the question said that the original goes: there without asking again (SAL2).
+    /// `Permanent`, never without asking: of Ctrl+S, which has asked nothing yet.
+    told: source::Deletion,
+    /// What of it is saved.
+    of: left::Of,
+    /// The file is being written, no more prepared.
+    pub(crate) writing: bool,
 }
 
 /// Answers to "save the changes?" before leaving the image.
@@ -50,7 +74,7 @@ impl App {
     /// says is changed and Save writes. Not those already in the new file of a Save as… shown
     /// until the viewer goes to it (`turn_saved_as`).
     pub(crate) fn turn_changed(&self) -> bool {
-        !self.turn.is_none() && !self.turn_saved_as.as_ref().is_some_and(|s| s.turn == self.turn && self.viewed(&s.original))
+        !self.turn.is_none() && self.turn_of_viewed() && !self.turn_saved_as.as_ref().is_some_and(|s| s.turn == self.turn && self.viewed(&s.original))
     }
 
     /// The image in the viewer has flips or turns not saved, and not being saved.
@@ -58,10 +82,36 @@ impl App {
         self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
     }
 
+    /// The image in the viewer is being saved, on leaving it or with Ctrl+S, and nothing is written
+    /// yet: its file is still being prepared, or asked about.
+    pub(crate) fn turn_leaving(&self) -> bool {
+        self.after_save.as_ref().is_some_and(|l| !l.writing && (self.saving.contains(&l.path) || self.save_asked(&l.path)) && self.viewed(&l.path))
+    }
+
+    /// A question about the file prepared of `path` is open: "Save over the original", or the
+    /// memory it needs.
+    fn save_asked(&self, path: &str) -> bool {
+        self.save_ready.as_ref().is_some_and(|r| r.0 == path) || self.save_big.as_ref().is_some_and(|b| b.0 == path)
+    }
+
     /// Leaving the image would lose its changes: `after` waits and the question opens (`true`).
     /// Changes are never dropped without asking, as in Rotate and crop (asked by the user).
     pub(crate) fn hold_for_turn(&mut self, after: After) -> bool {
-        let hold = self.turn_unsaved() && self.save_ready.is_none();
+        // Being prepared, and turned again since: that save is of no use, asked again below.
+        if self.turn_leaving() && self.after_save.as_ref().is_some_and(|l| !l.of.turned(self.turn)) {
+            self.drop_the_save();
+        }
+        // The pages of the file are for once it is saved: the picture is not left.
+        if self.turn_leaving() && matches!(after, After::Pages(_)) {
+            log!("changes being saved: then {after:?}");
+            self.after_save.iter_mut().for_each(|l| l.after = Some(after.clone()));
+            return true;
+        }
+        // Being prepared, asked about or written: left at once, the save goes on by itself.
+        if self.turn_leaving() || self.after_save.as_ref().is_some_and(|l| l.writing) {
+            self.leave_the_save();
+        }
+        let hold = self.turn_unsaved();
         if hold {
             log!("changes not saved: asking before {after:?}");
             self.after_turn = Some(after);
@@ -70,7 +120,7 @@ impl App {
     }
 
     /// What was asked, now that the changes are saved or dropped.
-    fn run_after(&mut self, ctx: &egui::Context, after: After) {
+    pub(crate) fn run_after(&mut self, ctx: &egui::Context, after: After) {
         // Quitting: the turn is left on screen, not taken back for the last frames.
         if matches!(after, After::Quit) {
             self.ending.quit_dropped_turn = true;
@@ -85,20 +135,25 @@ impl App {
             After::Bookmark(i) => self.open_bookmark(ctx, i),
             After::Open(address) => self.open_source(ctx, &address),
             After::Outside(address) => self.open_outside(ctx, &address),
+            After::Page(n) => self.turn_to_page(ctx, n),
+            After::Pages(op) => self.open_pages(op, None),
         }
     }
 
-    /// Save, Save as…, Don't save, or Cancel (stays on the image). Save goes through the usual
-    /// confirmation (`save_window`), which then does what was asked.
+    /// Save, Save as…, Don't save, or Cancel (stays on the image). It says where the original goes,
+    /// so that Save saves, then does what was asked, with no other question (SAL2); `save_window`
+    /// still asks when the original would be deleted for good, or the new file loses something.
     pub(crate) fn turn_leave_window(&mut self, ctx: &egui::Context) {
         let Some(after) = self.after_turn.clone() else { return };
         let Some(path) = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone()) else {
             self.after_turn = None;
             return;
         };
-        let text = self.i18n.t_args("rc-leave", &[("name", &md(source::name(&path)))]);
+        let how = self.original_goes(&path).unwrap_or(source::Deletion::Permanent);
+        let can_save = self.can_save();
+        let text = self.leave_text(&path, how, can_save);
         let choices = vec![
-            (self.i18n.t("rc-save"), self.can_save(), Leave::Save),
+            (self.i18n.t("rc-save"), can_save, Leave::Save),
             (self.i18n.t("menu-save-copy"), true, Leave::SaveAs),
             (self.i18n.t("rc-discard"), true, Leave::Discard),
         ];
@@ -110,8 +165,8 @@ impl App {
         self.after_turn = None;
         match answer {
             Some(Leave::Save) => {
-                self.after_save = Some(after);
-                self.ask_save();
+                self.after_save = Some(self.leaving(after, path, how));
+                self.prepare_save();
             }
             Some(Leave::SaveAs) => self.act = Some(Act::Convert(None)),
             Some(Leave::Discard) => self.run_after(ctx, after),
@@ -119,11 +174,33 @@ impl App {
         }
     }
 
+    /// The question of `turn_leave_window`: with where the original goes (`how`) and the page saved
+    /// of a TIFF, unless it is deleted for good or the image cannot be saved over (`can_save`).
+    fn leave_text(&self, path: &str, how: source::Deletion, can_save: bool) -> String {
+        let id = match how {
+            source::Deletion::SystemTrash if can_save => "rc-leave-trash",
+            source::Deletion::TrashFolder if can_save => "rc-leave-folder",
+            _ => "rc-leave",
+        };
+        let text = self.i18n.t_args(id, &[("name", &md(source::name(path)))]);
+        if id == "rc-leave" { text } else { text + &self.only_this_page(path) }
+    }
+
+    /// Where a save over `path` sends the original.
+    fn original_goes(&self, path: &str) -> Option<source::Deletion> {
+        Some(self.loader.as_ref()?.deletion(path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep))
+    }
+
     /// Confirmation of a transform on images of the grid: they are overwritten (originals where a
     /// deletion sends them), lossy formats may lose a little quality, the others are left out.
     /// Once saved, their thumbnails are made again.
     pub(crate) fn batch_turn_window(&mut self, ctx: &egui::Context) {
         let Some((paths, op)) = self.batch_turn.clone() else { return };
+        // Asked before an encryption that destroys the originals started (FFmpeg, or the files, looked at).
+        if self.told_waits(ctx, &Act::Transform(op, None)) {
+            self.batch_turn = None;
+            return;
+        }
         let Some(loader) = &self.loader else { return };
         // Images still being saved stay out: they would be turned twice.
         let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.contains(p));
@@ -156,6 +233,10 @@ impl App {
         if ok.len() > videos {
             text = format!("{text}\n\n{}", self.i18n.t("batch-animated"));
         }
+        // From the grid no page is shown: all of them.
+        if ok.iter().any(|p| encode::Format::of_file(self.real_name(p)) == Some(encode::Format::Tiff)) {
+            text = format!("{text}\n\n{}", self.i18n.t("batch-pages"));
+        }
         if videos > 0 {
             text = format!("{text}\n\n{}", self.i18n.t("batch-turn-videos"));
         }
@@ -171,6 +252,7 @@ impl App {
             Some(true) => {
                 log!("transform {op:?} on {} images, {how:?}", ok.len());
                 self.saving.extend(ok.iter().cloned());
+                ok.iter().for_each(|p| self.note_original(&self.base, p));
                 loader.replace(ok, transform::Turn::default().then(op), how);
                 self.grid_save.batch_saved.get_or_insert((op, 0, 0));
                 self.batch_turn = None;
@@ -222,7 +304,7 @@ impl App {
 
     /// "Save" overwrites only what changed and what can be written back in its own format, where
     /// renaming is possible, not in a trash, and not while that image is being saved already. What is inside the
-    /// file (animated, several pages…) is looked at by `Loader::prepare`.
+    /// file (animated…) is looked at by `Loader::prepare`.
     pub(crate) fn can_save(&self) -> bool {
         let Some(current) = self.viewing else { return false };
         self.turn_changed()
@@ -243,7 +325,33 @@ impl App {
 
     /// Ctrl+S: the image is turned in the background, then the confirmation opens (`Msg::Prepared`).
     pub(crate) fn ask_save(&mut self) {
+        self.forget_leaving();
+        self.prepare_save();
+    }
+
+    /// A Save on leaving that came to nothing, neither prepared nor written: its question is not
+    /// the one of the next Save.
+    fn forget_leaving(&mut self) {
+        if !self.turn_leaving() {
+            self.after_save.take_if(|l| !l.writing);
+        }
+    }
+
+    /// What was prepared of `path`, its turn and page `of`, is no more what the viewer shows: the
+    /// Save on leaving it that asked for it is dropped, not one asked for since.
+    pub(crate) fn leaving_gone(&mut self, path: &str, of: (transform::Turn, usize)) {
+        self.after_save.take_if(|l| !l.writing && l.path == path && l.of.is(of));
+    }
+
+    /// `ask_save`, also for the Save chosen on leaving the image (`after_save`).
+    pub(crate) fn prepare_save(&mut self) {
+        if let Some(why) = self.waits(&Act::Save) {
+            self.forget_leaving();
+            self.tell_notice(Notice { warning: true, ..Notice::new(self.i18n.t("save-not-possible"), why) });
+            return;
+        }
         if !self.can_save() {
+            self.forget_leaving();
             // Changed but not saveable over itself: say why and offer "Save as…".
             let text = if !self.turn_changed() || self.save_ready.is_some() {
                 None
@@ -258,7 +366,7 @@ impl App {
             if let Some(text) = text {
                 // Not on a video, whose Save as… saves its frame (#16).
                 let save_as = (!self.viewing_video()).then_some(Act::Convert(None));
-                self.tell_notice(Notice { save_as, ..Notice::new(self.i18n.t("save-not-possible"), text) });
+                self.tell_notice(Notice { save_as, warning: true, ..Notice::new(self.i18n.t("save-not-possible"), text) });
             }
             return;
         }
@@ -267,53 +375,76 @@ impl App {
         if crate::decode::is_video(&path) && self.ffmpeg_missing(crate::ffmpeg_ask::Then::Save) {
             return;
         }
+        // Ctrl+S: left before its question, the save goes on as the one chosen on leaving.
+        if self.after_save.is_none() {
+            self.after_save = Some(self.leaving(None, path.clone(), source::Deletion::Permanent));
+        }
         let Some(loader) = &self.loader else { return };
         log!("prepare {path:?} {:?}", self.turn);
-        loader.prepare(path.clone(), self.turn, false);
+        loader.prepare(path.clone(), self.turn, self.page_on_screen(&path), self.pages_seen(&path), false);
         self.saving.insert(path.clone());
         self.preparing = Some(path);
     }
 
     /// Overwrite? The original goes where a deletion would send it (the trash, usually). What is
     /// written is the file prepared for this image and turn; if either changed, it is dropped.
+    /// Not asked when the question on leaving the image said it all (`Leaving::told`).
     pub(crate) fn save_window(&mut self, ctx: &egui::Context) {
-        let Some((path, turn, data, lossy)) = self.save_ready.clone() else { return };
+        let Some((path, turn, made)) = self.save_ready.clone() else { return };
         if !self.viewed(&path) || turn != self.turn {
-            self.save_ready = None;
+            (self.save_ready, self.after_save) = (None, None);
             return;
         }
+        // The same question about a picture left comes first.
+        if self.left_asking() {
+            return;
+        }
+        let Some(how) = self.original_goes(&path) else { return };
+        // Looked at again: the trash may have gone, or the Options changed, since the question.
+        let told = how != source::Deletion::Permanent && !made.lossy && self.after_save.as_ref().is_some_and(|l| l.path == path && l.told == how);
+        let answer = if told { Some(true) } else { self.save_question(ctx, &path, how, (made.lossy, &self.only_this_page(&path))) };
         let Some(loader) = &self.loader else { return };
-        let how = loader.deletion(&path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep);
-        let text = self.save_confirm_text(&path, how, lossy);
-        let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
-        // Enter and Esc arrive as `answer` (`raw_input_hook`).
-        let answer = crate::confirm::answer(ctx, &mut self.key_answer, "save");
-        let safe = how == crate::source::Deletion::Permanent;
-        // The triangle when the original is deleted for good (FD).
-        let ask = confirm::Ask::signed(safe, self.i18n.t("save-title"), text);
-        match confirm::yes_no(ctx, "save", ask, yes, true, no, answer, safe) {
+        match answer {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
-                // A video: its rotation written when it is saved, nothing prepared (#125).
-                if crate::decode::is_video(&path) && data.is_empty() {
-                    loader.replace(vec![path.clone()], turn, how);
-                } else {
-                    loader.replace_with(path.clone(), data, how);
+                let video = made.data.is_empty();
+                self.note_original(&self.base, &path);
+                loader.write_prepared(path.clone(), turn, made, how);
+                if !video {
                     // Drawn as it is now until the file written is read (RF).
                     self.held = crate::held::shown(&self.full, self.viewing, &path, turn);
                 }
+                // Saved on the way out of the image: what was asked once it is written.
+                self.after_save.iter_mut().filter(|l| l.path == path).for_each(|l| l.writing = true);
                 self.saving.insert(path);
                 self.save_ready = None;
-                // Saved on the way out of the image: now what was asked.
-                if let Some(after) = self.after_save.take() {
-                    self.run_after(ctx, after);
-                }
             }
-            Some(false) => {
-                self.save_ready = None;
-                self.after_save = None;
-            }
+            Some(false) => (self.save_ready, self.after_save) = (None, None),
             None => {}
+        }
+    }
+
+    /// The confirmation of `save_window`, and its answer. `page`: which page changes (`only_this_page`).
+    fn save_question(&mut self, ctx: &egui::Context, path: &str, how: source::Deletion, (lossy, page): (bool, &str)) -> Option<bool> {
+        let text = format!("{}{page}", self.save_confirm_text(path, how, lossy));
+        let (yes, no) = (self.i18n.t("save-yes"), self.i18n.t("delete-no"));
+        // Enter and Esc arrive as `answer` (`raw_input_hook`).
+        let answer = crate::confirm::answer(ctx, &mut self.key_answer, "save");
+        let safe = how == source::Deletion::Permanent;
+        // The triangle when the original is deleted for good (FD).
+        let ask = confirm::Ask::signed(safe, self.i18n.t("save-title"), text);
+        confirm::yes_no(ctx, "save", ask, yes, true, no, answer, safe)
+    }
+
+    /// The save over `path` ended: chosen on leaving the image, now what was asked; not written
+    /// (`ok`), the image stays.
+    pub(crate) fn leave_saved(&mut self, ctx: &egui::Context, path: &str, ok: bool) {
+        let Some(l) = self.after_save.take_if(|l| l.writing && l.path == path) else { return };
+        if ok
+            && self.viewed(path)
+            && let Some(after) = l.after
+        {
+            self.run_after(ctx, after);
         }
     }
 
@@ -333,7 +464,7 @@ impl App {
     /// A message that needs reading (Markdown: names in bold, lists), with "Save as…" for the
     /// open image when it helps.
     pub(crate) fn notice_window(&mut self, ctx: &egui::Context) {
-        let Some(Notice { title, mut text, save_as, warning, copy: mut whole, open, .. }) = self.notice.clone() else { return };
+        let Some(Notice { title, mut text, save_as, warning, copy: mut whole, open, ended, .. }) = self.notice.clone() else { return };
         let (copy, close_label) = (self.i18n.t("menu-save-copy"), self.i18n.t("notice-close"));
         let (open_label, covered_hint, covered) = (self.i18n.t("summary-open-folder"), self.i18n.t("summary-open-covered"), self.folder_covered());
         let mut go = None;
@@ -351,7 +482,7 @@ impl App {
         let stalled = self.stall_notice.as_ref() == Some(&text);
         let (why, url) = (self.i18n.t("phone-stalled-why"), self.i18n.t("phone-stalled-url"));
         let tip = self.i18n.t("notice-copy");
-        message_copying(ctx, id, Head { title: &title, warning }, &text, whole.as_deref(), &tip, |ui| {
+        message_signed(ctx, id, (Head { title: &title, warning }.sign(), &title, ended), &text, whole.as_deref(), &tip, |ui| {
             // A stalled phone (`phone_stall`): our page on why, in the app's language.
             if stalled {
                 crate::confirm::join(id, &ui.hyperlink_to(why, url));
@@ -392,6 +523,14 @@ impl App {
             self.notice = None;
             self.next_waiting();
         }
+    }
+
+    /// The message titled with the Fluent id `title` that says (`text`) where an image went, `path`:
+    /// its name and its folder's, the whole path in Copy (Piero, 23/12).
+    pub(crate) fn tell_saved_as(&mut self, title: &str, text: &str, path: &str) {
+        let short = path.rfind(['/', '\\']).map_or_else(|| path.to_string(), |i| format!("{}{}", self.folder_called(&path[..=i]).trim_end_matches(['/', '\\']), &path[i..]));
+        let [text, whole] = [short.as_str(), path].map(|path| self.i18n.t_args(text, &[("path", &md(path))]));
+        self.tell_notice(crate::notice_list::told(&self.i18n, self.i18n.t(title), [&text, &whole], Vec::new()));
     }
 
     /// A message window titled with the Fluent id `title`; behind the message open, if any
@@ -438,11 +577,17 @@ pub(crate) struct Notice {
     /// A folder Open the folder opens, after Close (#356: the end of a copy into a folder that is
     /// not the one open).
     pub(crate) open: Option<String>,
+    /// How a work ended (`notice_list::told`, a copy): drawn as `ended_text`, its first sentence
+    /// as the others.
+    pub(crate) ended: bool,
+    /// What a report of more jobs says over the text, and over what Copy takes; not in the window
+    /// alone (a move cancelled, `App::tell_transfer`).
+    pub(crate) counted: Option<[String; 2]>,
 }
 
 impl Notice {
     pub(crate) fn new(title: String, text: String) -> Self {
-        Notice { title, text, save_as: None, warning: false, copy: None, help: None, job: false, open: None }
+        Notice { title, text, save_as: None, warning: false, copy: None, help: None, job: false, open: None, ended: false, counted: None }
     }
 }
 
@@ -479,23 +624,20 @@ impl<'a> Head<'a> {
 /// A message window, as all of them look (issue #11; FD, 5/12: as the windows that ask,
 /// `ask_look`): modal at the one width, the triangle at the left on a warning, the title, the text
 /// (`notice_text`; its first paragraph in bold when an explanation follows, `message_lead`), then
-/// what `below` adds (its buttons, `ask_look::row`). At the left of the last row of buttons, a
+/// what `below` adds (its buttons, `ask_look::row`). A text too long for the screen scrolls, between
+/// the title and the buttons, which stay (`ask_look::told`). At the left of the last row of buttons, a
 /// small Copy: the text without its Markdown (it could not be copied, Piero 20/11).
 /// `tip`: Copy's tooltip ("notice-copy").
 pub(crate) fn message(ctx: &egui::Context, id: &str, head: Head, text: &str, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
-    message_copying(ctx, id, head, text, None, tip, below);
+    message_signed(ctx, id, (head.sign(), head.title, false), text, None, tip, below);
 }
 
-/// `message`, with Copy taking `whole` instead of the text, when it is given (a list cut short).
-pub(crate) fn message_copying(ctx: &egui::Context, id: &str, head: Head, text: &str, whole: Option<&str>, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
-    message_signed(ctx, id, (head.sign(), head.title), text, whole, tip, below);
-}
-
-/// `message_copying` with any sign (`None`: no sign), the question mark of a message that offers
-/// something (FFmpeg to download).
-pub(crate) fn message_signed(ctx: &egui::Context, id: &str, (sign, title): (Option<crate::ask_look::Sign>, &str), text: &str, whole: Option<&str>, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
+/// `message` with any sign (`None`: no sign), the question mark of a message that offers
+/// something (FFmpeg to download); Copy takes `whole` instead of the text, when it is given (a list
+/// cut short); `ended`: how a work ended (`Notice::ended`).
+pub(crate) fn message_signed(ctx: &egui::Context, id: &str, (sign, title, ended): (Option<crate::ask_look::Sign>, &str, bool), text: &str, whole: Option<&str>, tip: &str, below: impl FnOnce(&mut egui::Ui)) {
     crate::ask_look::modal(ctx, id, |ui| {
-        crate::ask_look::top(ui, sign, title, text, crate::ask_look::message_lead(text), &mut |_| {});
+        crate::ask_look::told(ui, sign, title, text, 1.0, &mut |ui| if ended { ended_text(ui, text) } else { crate::ask_look::words(ui, text, crate::ask_look::message_lead(text), true) });
         below(ui);
         copy_button(ui, id, tip, || whole.map_or_else(|| plain(text), str::to_string));
     });
@@ -526,10 +668,35 @@ pub(crate) fn plain(text: &str) -> String {
 /// bullet and its text at the same place, and the lines of an item that wraps stay under its
 /// first, right of the bullet (Piero, 21/11: two lists in a window did not look alike).
 pub(crate) fn notice_text(ui: &mut egui::Ui, text: &str) {
+    paragraphs(ui, text, 6.0, false);
+}
+
+/// `notice_text` of how a work ended (Piero, 23/12): an empty line between its parts (half a line
+/// did not show), and in bold only the lines all in bold, what was not done: the names and the
+/// folders in a sentence are as the rest of it.
+pub(crate) fn ended_text(ui: &mut egui::Ui, text: &str) {
+    paragraphs(ui, text, empty_line(ui), true);
+}
+
+/// `text` (Markdown) with its first line in bold, all of it: what went wrong, for `ended_text`.
+pub(crate) fn headed(text: &str) -> String {
+    let (first, rest) = text.split_once('\n').map_or((text, None), |(first, rest)| (first, Some(rest)));
+    let first = format!("**{}**", md(&plain(first)));
+    rest.map_or_else(|| first.clone(), |rest| format!("{first}\n{rest}"))
+}
+
+/// What an empty line takes in `ended_text`.
+pub(crate) fn empty_line(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y
+}
+
+/// The paragraphs of `text`, `gap` more than the lines apart; `heads`: in bold only a line all in
+/// bold.
+pub(crate) fn paragraphs(ui: &mut egui::Ui, text: &str, gap: f32, heads: bool) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let bold = egui::FontId::new(font.size, egui::FontFamily::Name(BOLD.into()));
     let mono = egui::FontId::monospace(font.size + 1.0);
-    let (color, code_bg) = (ui.visuals().text_color(), ui.visuals().code_bg_color);
+    let (color, code_bg) = (ui.visuals().text_color(), ui.visuals().code.bg_color);
     let strong_color = ui.visuals().strong_text_color();
     let format = |look: Look| match look {
         Look::Plain => egui::TextFormat::simple(font.clone(), color),
@@ -539,13 +706,15 @@ pub(crate) fn notice_text(ui: &mut egui::Ui, text: &str) {
     };
     for (i, paragraph) in text.split("\n\n").enumerate() {
         if i > 0 {
-            ui.add_space(6.0);
+            ui.add_space(gap);
         }
         for line in paragraph.lines() {
             let mut job = egui::text::LayoutJob::default();
             let item = line.strip_prefix("- ");
-            for (run, look) in spans(item.unwrap_or(line)) {
-                job.append(&run, 0.0, format(look));
+            let runs = spans(item.unwrap_or(line));
+            let head = item.is_none() && runs.len() == 1;
+            for (run, look) in runs {
+                job.append(&run, 0.0, format(if heads && !head && look == Look::Bold { Look::Plain } else { look }));
             }
             if item.is_none() {
                 ui.add(egui::Label::new(job).wrap());
@@ -561,6 +730,17 @@ pub(crate) fn notice_text(ui: &mut egui::Ui, text: &str) {
             });
         }
     }
+}
+
+/// `text` with its `**bold**` in the bold font, for a label or a hint of its own.
+pub(crate) fn rich(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (run, look) in spans(text) {
+        let family = if look == Look::Bold { egui::FontFamily::Name(BOLD.into()) } else { font.family.clone() };
+        job.append(&run, 0.0, egui::TextFormat::simple(egui::FontId::new(font.size, family), ui.visuals().text_color()));
+    }
+    job
 }
 
 /// How a run of a message is shown.
@@ -606,6 +786,15 @@ pub(crate) fn md(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod ctrl_s_tests;
+#[cfg(test)]
+mod leave_tests;
+#[cfg(test)]
+mod left_tests;
+#[cfg(test)]
+mod under_way_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     /// The message at the end says what was turned (#125): pictures, videos or both, in every
     /// language and number.
@@ -618,14 +807,18 @@ pub(crate) mod tests {
             let args = args.each_ref().map(|(k, v)| (*k, v.as_str()));
             (i18n.t_args("batch-done-title", &args), i18n.t_args("batch-done", &args))
         };
-        assert_eq!(say("en", 1, 1, "tf-rotate-cw"), ("Video rotated".into(), "**1 video** was rotated 90° clockwise and saved over its original.".into()));
-        assert_eq!(say("en", 2, 2, "tf-rotate-180").1, "**2 videos** were rotated 180° and saved over their originals.");
-        assert_eq!(say("en", 3, 1, "tf-rotate-ccw"), ("Images and videos rotated".into(), "**3 files** (images and videos) were rotated 90° anticlockwise and saved over their originals.".into()));
-        assert_eq!(say("en", 1, 0, "tf-flip-h"), ("Image flipped".into(), "**1 image** was flipped horizontally and saved over its original.".into()));
-        assert_eq!(say("it", 1, 1, "tf-rotate-cw"), ("Video ruotato".into(), "**1 video** è stato ruotato di 90° in senso orario e salvato sopra l'originale.".into()));
-        assert_eq!(say("it", 2, 2, "tf-rotate-cw").1, "**2 video** sono stati ruotati di 90° in senso orario e salvati sopra gli originali.");
+        assert_eq!(say("en", 1, 1, "tf-rotate-cw"), ("Video rotated".into(), "1 video was rotated 90° clockwise and saved over its original.".into()));
+        assert_eq!(say("en", 2, 2, "tf-rotate-180").1, "2 videos were rotated 180° and saved over their originals.");
+        assert_eq!(say("en", 3, 1, "tf-rotate-ccw"), ("Images and videos rotated".into(), "3 files (images and videos) were rotated 90° anticlockwise and saved over their originals.".into()));
+        assert_eq!(say("en", 1, 0, "tf-flip-h"), ("Image flipped".into(), "1 image was flipped horizontally and saved over its original.".into()));
+        assert_eq!(say("it", 1, 1, "tf-rotate-cw"), ("Video ruotato".into(), "1 video è stato ruotato di 90° in senso orario e salvato sopra l'originale.".into()));
+        assert_eq!(say("it", 2, 2, "tf-rotate-cw").1, "2 video sono stati ruotati di 90° in senso orario e salvati sopra gli originali.");
         assert_eq!(say("it", 3, 1, "tf-rotate-cw").0, "Immagini e video ruotati");
         assert_eq!(say("it", 0, 0, "tf-rotate-cw").1, "Nessuna immagine è stata salvata.");
+        // FINOP: the title too, whatever was asked ("Images rotated" stood over "No image was saved").
+        for op in ["tf-rotate-cw", "tf-flip-h", "tf-flip-v"] {
+            assert_eq!((say("it", 0, 0, op).0.as_str(), say("en", 0, 0, op).0.as_str()), ("Nessuna immagine salvata", "No image saved"), "{op}");
+        }
     }
 
     /// R25 (as #376): a turn from the grid of images all still being saved said that none of
@@ -745,6 +938,48 @@ pub(crate) mod tests {
         assert!(rows.len() > 1 && rows.iter().all(|x| (*x - items[0].1).abs() < 0.5), "the rows of an item that wraps: {rows:?}");
         let (left, heading) = (at("In the folder").1, at("3 models not exported:").1);
         assert!(left < bullets[0] && heading == left && at("1 model changed:").1 == left && at("A sentence under it.").1 == left, "{lines:?}");
+    }
+
+    /// The end of a work drawn (Piero, 23/12: "non si leggevano bene"): an empty line between its
+    /// parts, the same everywhere; in bold only what was not done, not the folder in a sentence nor
+    /// a name in a list. A message that is not the end of a work keeps its names in bold, and has
+    /// the empty line too.
+    #[test]
+    fn the_end_of_a_work_drawn() {
+        use eframe::egui;
+        let text = format!("3 files copied to **Trip**.\n\n5 MB in 2 s.\n\n**1 file not copied**\n- **{}**\n\nIts original stayed where it was.", super::md("trip/b.jpg"));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::fonts());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
+        /// The texts drawn, each with its top and whether it is all in bold.
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, f32, bool)>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos.y, t.galley.job.sections.iter().all(|s| s.format.font_id.family == egui::FontFamily::Name(crate::BOLD.into())))),
+                _ => {}
+            }
+        }
+        let draw = |ended: bool| {
+            let mut drawn = Vec::new();
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| super::message_signed(ui.ctx(), "t", (None, "Partly copied", ended), &text, None, "Copy", |_| {}));
+                out.textures_delta.clear();
+                drawn.clear();
+                out.shapes.iter().for_each(|c| texts(&c.shape, &mut drawn));
+            }
+            drawn
+        };
+        let drawn = draw(true);
+        let body = egui::TextStyle::Body.resolve(&ctx.global_style());
+        let line = ctx.global_style().spacing.item_spacing.y + ctx.fonts_mut(|f| f.row_height(&body));
+        let at = |words: &str| drawn.iter().find(|t| t.0 == words).unwrap_or_else(|| panic!("{words:?} not drawn: {drawn:?}")).clone();
+        let words = ["3 files copied to Trip.", "5 MB in 2 s.", "1 file not copied", "trip/b.jpg", "Its original stayed where it was."];
+        assert_eq!(words.map(|w| at(w).2), [false, false, true, false, false], "in bold: {drawn:?}");
+        let tops = words.map(|w| at(w).1);
+        let gaps = [tops[1] - tops[0], tops[2] - tops[1], tops[3] - tops[2], tops[4] - tops[3]];
+        assert!((gaps[0] - 2.0 * line).abs() < 1.5 && (gaps[2] - line).abs() < 1.5 && [1, 3].iter().all(|i| (gaps[*i] - gaps[0]).abs() < 1.5), "not an empty line between the parts: {gaps:?}, a line {line}");
+        let other = draw(false);
+        assert!(other.iter().any(|t| t.0 == "trip/b.jpg" && t.2), "{other:?}");
     }
 
     /// Copy takes the text as it reads: no `**`, no `\` before a punctuation mark.

@@ -6,7 +6,7 @@
 
 use eframe::egui::Theme;
 use futures_util::StreamExt;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 const NAMESPACE: &str = "org.freedesktop.appearance";
 const KEY: &str = "color-scheme";
@@ -22,10 +22,10 @@ pub fn from_portal(value: Option<u32>) -> Theme {
 
 /// A number inside a D-Bus value, also wrapped in variants: the old `Read` call answers with a
 /// variant inside a variant, `ReadOne` and `SettingChanged` with one.
-fn number(value: &Value) -> Option<u32> {
+fn number(value: &Variant) -> Option<u32> {
     match value {
-        Value::U32(n) => Some(*n),
-        Value::Value(inner) => number(inner),
+        Variant::U32(n) => Some(*n),
+        Variant::Variant(inner) => number(inner),
         _ => None,
     }
 }
@@ -69,7 +69,7 @@ async fn follow() -> zbus::Result<()> {
         }
     };
     while let Some(signal) = changes.next().await {
-        let Ok((namespace, key, value)) = signal.body().deserialize::<(String, String, OwnedValue)>() else {
+        let Ok((namespace, key, value)) = signal.body().deserialize::<(String, String, OwnedVariant)>() else {
             continue;
         };
         if namespace == NAMESPACE && key == KEY {
@@ -81,10 +81,10 @@ async fn follow() -> zbus::Result<()> {
 
 /// `ReadOne` (portal version 2 and later), else the older `Read`; `None` without the setting.
 async fn read(settings: &zbus::Proxy<'_>) -> Option<u32> {
-    if let Ok(value) = settings.call::<_, _, OwnedValue>("ReadOne", &(NAMESPACE, KEY)).await {
+    if let Ok(value) = settings.call::<_, _, OwnedVariant>("ReadOne", &(NAMESPACE, KEY)).await {
         return number(&value);
     }
-    let value: OwnedValue = settings.call("Read", &(NAMESPACE, KEY)).await.ok()?;
+    let value: OwnedVariant = settings.call("Read", &(NAMESPACE, KEY)).await.ok()?;
     number(&value)
 }
 
@@ -104,9 +104,9 @@ mod tests {
 
     #[test]
     fn numbers_inside_variants() {
-        assert_eq!(number(&Value::U32(1)), Some(1));
+        assert_eq!(number(&Variant::U32(1)), Some(1));
         // `Read` answers with a variant inside a variant.
-        assert_eq!(number(&Value::Value(Box::new(Value::Value(Box::new(Value::U32(2)))))), Some(2));
-        assert_eq!(number(&Value::from("dark")), None);
+        assert_eq!(number(&Variant::Variant(Box::new(Variant::Variant(Box::new(Variant::U32(2)))))), Some(2));
+        assert_eq!(number(&Variant::from("dark")), None);
     }
 }

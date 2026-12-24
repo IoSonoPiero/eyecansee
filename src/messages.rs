@@ -8,13 +8,16 @@ use std::sync::atomic::Ordering;
 use eframe::egui;
 
 use crate::address::{AddressForm, without_password};
-use crate::{App, RETRY_SECS, devices, source, update, version};
+use crate::{App, devices, source, update, version};
 use crate::loader::Msg;
 use crate::source::Listing;
 use crate::listing::Arrival;
 
 mod read;
 mod save;
+
+/// Seconds between attempts on a phone that shows no storage (like the device check).
+const RETRY_SECS: f64 = 2.0;
 
 /// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
 /// once they are all told (`relist`, `App::relist_deleted`). On a share of the network, the
@@ -53,7 +56,7 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
 /// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
 fn keeps_deletions(app: &App, msg: &Msg) -> bool {
     match msg {
-        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
+        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Pixels { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
         Msg::Devices(d) => !app.open_device_gone(d),
         _ => false,
     }
@@ -78,6 +81,7 @@ impl App {
                 Msg::Loaded { generation, index, thumb, image, halves } if generation == self.generation => self.on_loaded(ctx, index, thumb, image, halves),
                 Msg::Meta { generation, index, meta } if generation == self.generation => self.on_meta(index, meta),
                 Msg::Info { generation, file, info } if generation == self.generation => self.on_info(file, info),
+                Msg::Pixels { of, found, sort } => self.on_pixels(&of, found, sort),
                 Msg::Mesh { generation, index, mesh } if generation == self.generation => self.on_mesh(index, mesh),
                 Msg::Drawing { generation, index, drawing } if generation == self.generation => self.on_drawing(index, drawing),
                 Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } => {} // folder has changed in the meantime
@@ -101,16 +105,16 @@ impl App {
                 // Shown in a window only when asked from the Help menu (the window is open).
                 // To the page that asked for it, the editor or Save as… (#200).
                 Msg::Original(asked, r) => self.on_original(ctx, asked, r),
+                Msg::EditRead(asked, bytes, seen) => self.on_edit_read(asked, bytes, seen),
                 Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
                 Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),
-                Msg::Animated(path) => {
-                    self.animated.insert(path);
-                }
+                Msg::Animated(path) => _ = self.animated.insert(path),
+                Msg::Paged(path, pages) => self.on_paged(&path, pages),
                 Msg::TurnLooked(number, names) => self.on_turn_looked(number, names),
                 Msg::RealName(path, real) => self.real_names.extend([(path, real)]),
-                Msg::Frames(path, seq) => self.frames.read.extend([(path, seq)]),
+                Msg::Frames(path, seq) => self.on_frames(path, seq),
                 #[cfg(feature = "pdf")]
                 Msg::Pdf(got) => self.on_pdf_read(ctx, got),
                 #[cfg(feature = "print")]
@@ -120,28 +124,27 @@ impl App {
                 #[cfg(feature = "print")]
                 Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
-                Msg::Motion(path, video) => {
-                    self.motion.read.insert(path, video);
-                }
+                Msg::Motion(path, video) => _ = self.motion.read.insert(path, video),
                 Msg::Pano(path, pano) => self.on_pano(path, pano),
                 Msg::EditPrepared(path, r) => self.on_edit_prepared(path, r),
                 Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),
                 Msg::Held(path, halved) => self.on_held(ctx, path, halved),
                 Msg::Encoded(generation, r) => self.convert_encoded(ctx, generation, r),
+                Msg::Saved(asked, r) if self.on_extracted(ctx, &asked, &r) => {}
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
+                Msg::Crypt(ended) => self.on_crypt(*ended),
+                Msg::OriginalsLeft(left) => self.crypt.left.found(left),
+                Msg::OriginalsKept(kept) => self.on_originals_kept(&kept),
                 Msg::Compared(r) => self.on_compared(r),
-                Msg::Prepared(path, turn, r) => self.on_prepared(path, turn, r),
+                Msg::Prepared(base, path, of, r) => self.on_prepared(&base, path, of, r),
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
                 Msg::Renewed(base, store) => self.on_renewed(base, store),
-                Msg::KeptSaved(r) => self.on_kept_saved(r),
+                Msg::KeptSaved(file, r) => self.on_kept_saved(&file, r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
-                Msg::Purged(purged) => {
-                    log!("{purged}");
-                    self.refresh();
-                }
+                Msg::Purged(purged) => self.on_purged(&purged),
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
@@ -149,6 +152,12 @@ impl App {
             }
         }
         self.on_deleted_ok(deleted);
+    }
+
+    /// The thumbnail cache emptied: the folder open is read again.
+    fn on_purged(&mut self, purged: &str) {
+        log!("{purged}");
+        self.refresh();
     }
 
     /// `msg`, out of its `Msg::At`; `None` when it is about paths of a source left meanwhile,
@@ -268,7 +277,7 @@ impl App {
             let show = self.settings.show;
             l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
             l.files.retain(|f| show.allows(&f.path));
-            l.sort_items(self.settings.sort_by, self.settings.sort_desc);
+            self.put_in_order(&dir, l);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
             if self.base.starts_with("mtp://") && !dir.is_empty() {
@@ -307,6 +316,7 @@ impl App {
         // After the files followed: the viewer and the selection already on their file by then.
         if dir == self.dir {
             self.start_found();
+            self.pixels_again();
         }
     }
 
@@ -325,6 +335,12 @@ impl App {
             self.selected = ndirs + i;
             self.cursor = true;
             self.scroll_to_selected = true;
+        }
+        // An encrypted file asks its password, over the grid (#19), also when Show leaves it out.
+        let there = || matches!(self.listings.get(&self.dir), Some(Ok(l)) if l.unseen.iter().any(|n| n == source::name(&start)));
+        if crate::decode::is_encrypted(&start) && (found.is_some() || there()) {
+            self.viewing = None;
+            self.open_decrypt(Some(start));
         }
     }
 
@@ -512,7 +528,7 @@ impl App {
             // 2026-11-21): the folders that hold them are read again, not shown as cached.
             let failed = p.failed.lock().unwrap().iter().map(|(f, _)| f.clone()).collect::<Vec<_>>();
             let links = if cut { [p.links_skipped.lock().unwrap().clone(), p.left.lock().unwrap().clone(), failed].concat() } else { Vec::new() };
-            self.listings.retain(|k, _| *k == open || !links.iter().any(|l| l.starts_with(k.as_str())));
+            self.reread_left(ctx, p.tops.get().map_or("", |[from, _]| from), &dir, &links);
             // (The destination, and a folder inside it, are read again just below.)
             if !open.starts_with(&dir) && links.iter().any(|l| l.starts_with(open.as_str())) {
                 self.relist(open.clone());
@@ -529,9 +545,10 @@ impl App {
             self.relist(dir);
         }
         // The copy box is gone (`transfer` taken): what is left to say, in a message.
-        self.tell_transfer(&p, cut, &to, &r);
+        let told = self.tell_transfer(&p, cut, &to, &r);
         if let Err((id, detail)) = r
             && id != "error-cancelled"
+            && !told
         {
             self.error = Some(self.i18n.error(id, &detail));
         }
@@ -609,7 +626,7 @@ impl App {
             Err(e) => self.i18n.t_args("update-check-failed", &[("detail", &update::error_detail(&self.i18n, e))]),
         };
         if self.update_note.is_some() {
-            self.update_note = Some(note);
+            self.update_note = Some(crate::app_dialogs::UpdateNote { text: note, warning: r.is_err() });
         }
         if let Ok(Some(ready)) = r {
             self.update = Some(ready);

@@ -251,17 +251,19 @@ impl App {
         self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
     }
 
-    /// Esc in the grid, after the box of the letters and the filter (`name_keys`) left it: the
-    /// third step, everything out of the copy. Only an Esc pressed on purpose: not a repeat of the
-    /// key held down, nor one still held from leaving full screen in the viewer (`viewer::esc_held`);
-    /// not while dragging (`drag_end` reads that Esc to give the drag up), nor under a window.
-    pub(crate) fn clip_esc(&mut self, ctx: &egui::Context) {
+    /// An Esc for the grid or the panel on the left, pressed on purpose: not a repeat of the key held
+    /// down, nor one still held from leaving full screen in the viewer (`viewer::esc_held`); not
+    /// while dragging (`drag_end` reads that Esc to give the drag up), nor under a window.
+    pub(crate) fn esc_free(&self, ctx: &egui::Context) -> bool {
         let held = crate::viewer::esc_held(ctx);
         let pressed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())));
-        if !pressed || held || self.clip.is_none() || self.drag.now.is_some() || self.asking() || self.help.open || egui::Popup::is_any_open(ctx) {
-            return;
-        }
-        if self.take_out_all_off().is_none() {
+        pressed && !held && self.drag.now.is_none() && !self.asking() && !self.help.open && !egui::Popup::is_any_open(ctx)
+    }
+
+    /// Esc in the grid (`name_keys`) or in the panel on the left (`panel_esc`), after the box of the
+    /// letters and the filter left it: the third step, everything out of the copy.
+    pub(crate) fn clip_esc(&mut self, ctx: &egui::Context) {
+        if self.esc_free(ctx) && self.take_out_all_off().is_none() {
             ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
             self.take_out_all(ctx);
         }
@@ -269,7 +271,7 @@ impl App {
 
     /// Ctrl + Shift + C in the grid: the selected items with the mark out of the copy, as Edit >
     /// Take the selected out of the copy (decided on 5/12); none of them with the mark, nothing.
-    /// Never a copy: egui-winit makes `Event::Copy` of Ctrl + C alone, so this comes as the C key.
+    /// Never a copy: `clip_keys` makes `Event::Copy` of Ctrl + C alone, so this comes as the C key.
     /// Not under a window, the guide, a menu or while dragging, as Esc (`clip_esc`).
     pub(crate) fn take_out_key(&mut self, ctx: &egui::Context) {
         if self.asking() || self.help.open || self.drag.now.is_some() || egui::Popup::is_any_open(ctx) {
@@ -304,7 +306,21 @@ impl App {
         }
     }
 
-    /// In the status bar: "N copied: Ctrl + V to paste", with where the copy comes from on hover,
+    /// The viewer's image is about to take the place of what is on the clipboard (`copy_image`): if
+    /// another program's copy is there, the files copied or cut before it are over now, as at a
+    /// Ctrl + V (D242). Afterwards only our image would be seen there, and Ctrl + V would paste, or
+    /// move, those files. An image of ours is not read, nor is the clipboard while one is going on
+    /// it (`own_image_held`, D237); nothing read, the files stay (#430).
+    pub(crate) fn forget_clip_before_image(&mut self) {
+        if self.clip.is_none() || self.own_image_held() {
+            return;
+        }
+        if let Some(read) = (self.copy_image.clipboard)(true) {
+            self.forget_stale_clip(&[read]);
+        }
+    }
+
+    /// In the status bar: "N items copied: Ctrl + V to paste", with where the copy comes from on hover,
     /// and the ✕ that takes everything out (`Act::TakeOutAll`), light as the Keys button.
     pub(crate) fn clip_status(&self, ui: &mut egui::Ui) -> Option<crate::actions::Act> {
         use crate::icons;
@@ -321,7 +337,7 @@ impl App {
         clicked.then_some(crate::actions::Act::TakeOutAll)
     }
 
-    /// The tooltip of "N copied" in the status bar: where the copy comes from, and how to correct it.
+    /// The tooltip of "N items copied" in the status bar: where the copy comes from, and how to correct it.
     pub(crate) fn clip_from(&self) -> Option<String> {
         let clip = self.clip.as_ref()?;
         let dir = crate::source::parent(clip.paths.first()?);

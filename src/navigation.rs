@@ -102,6 +102,9 @@ impl App {
     pub(crate) fn opened(&mut self, ctx: &egui::Context, address: &str, back: bool, opened: crate::opening::Opened) {
         match opened {
             Ok(mut s) => {
+                // The files it prints are no longer those shown.
+                #[cfg(feature = "print")]
+                self.close_print();
                 self.remember_share(address, &s);
                 self.remember_seen(address, &s);
                 // A phone or a server from its row: its last folder is kept under the row's address.
@@ -166,6 +169,7 @@ impl App {
     pub(crate) fn leave_source(&mut self) {
         log!("another place: closing the windows of {:?}", without_password(&self.base));
         self.stop_delete_check();
+        self.leave_pixel_order();
         self.delete_restore.delete_confirm = None;
         self.delete_restore.restore_conflict = None;
         self.delete_restore.restore_queue.clear();
@@ -181,6 +185,10 @@ impl App {
         self.rename = None;
         self.new_folder = None;
         self.model_export = None;
+        self.page_choice.close();
+        // Save chosen on leaving an image of the place left: it goes on there.
+        self.leave_the_save();
+        self.saves_stay_behind();
         (self.save_ready, self.after_save, self.after_turn, self.ffmpeg_ask) = (None, None, None, None);
         if let Some(w) = self.duplicates.take() {
             w.stop();
@@ -221,9 +229,13 @@ impl App {
         }
     }
 
-    /// Whether an address from outside waits (`hold`): the editor or the Save as page open, which
-    /// would go on with a picture no longer shown behind them (#366).
+    /// Whether an address from outside waits (`hold`): the editor, the Save as page or the pages
+    /// of a PDF open, which would go on with a file no longer shown behind them (#366).
     pub(crate) fn holds_outside(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return true;
+        }
         self.editor.is_some() || self.convert.is_some()
     }
 
@@ -282,6 +294,9 @@ impl App {
         // An opening still on its way is dropped: the user went elsewhere meanwhile.
         self.opening = None;
         self.leave_names(&dir);
+        if dir != self.dir {
+            self.leave_pixel_order();
+        }
         self.reveal = true;
         // On this computer, the last folder of each part (the computer, each external disk) for
         // the left panel, where the parts not in use show it under their name (#314).
@@ -353,6 +368,7 @@ impl App {
     /// the new listing arrives the old one is used, so the grid does not flash for a moment.
     pub(crate) fn refresh(&mut self) {
         log!("refresh");
+        self.pixels_to_read_again();
         let viewing = self.viewing;
         let path = viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
         let view = (self.zoom_of, self.turn, self.zoom);
@@ -456,6 +472,7 @@ impl App {
     /// the viewer, the viewer stays on its image, with its zoom and turns not saved: they went to
     /// the image sorted into its place, and Save wrote that one turned (audit 1.5, #198).
     pub(crate) fn set_sort(&mut self, by: settings::SortBy, desc: bool) {
+        self.grid_shown.by_pixels = None;
         self.settings.sort_by = by;
         self.settings.sort_desc = desc;
         self.settings.save();
@@ -676,8 +693,8 @@ mod tests {
         let dir = crate::audit_family_1::folder("sort-dirs", &["a.png"]);
         for (name, year) in [("a", 2020), ("b", 2024), ("c", 2022)] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
-            let at = jiff::civil::date(year, 1, 1).at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
-            std::fs::File::open(dir.join(name)).unwrap().set_modified(std::time::SystemTime::from(at.timestamp())).unwrap();
+            let at = jiff::civil::date(year, 1, 1).at(12, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap();
+            std::fs::File::open(dir.join(name)).unwrap().set_modified(std::time::SystemTime::try_from(at.timestamp()).unwrap()).unwrap();
         }
         let mut h = crate::audit_family_1::Harness::new(&dir);
         h.app.set_sort(SortBy::Name, false);
@@ -877,7 +894,7 @@ mod tests {
 
     /// A folder of a source as the bar shows it: one separator between the base and the folder,
     /// also after a base without one at its end (a network share opened at its root,
-    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, winvm, 9/12); the base
+    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, Windows 11, 9/12); the base
     /// alone at the root. Linux and the servers as before.
     #[test]
     fn a_folder_shown_under_its_base() {

@@ -149,20 +149,54 @@ pub(crate) fn top(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &str
             ui.set_width(ui.available_width());
             heading(ui, title);
             ui.add_space(8.0);
-            let (first, rest) = if bold_lead { lead(text) } else { ("", text) };
-            if !first.is_empty() {
-                let font = egui::FontId::new(LEAD, egui::FontFamily::Name(crate::BOLD.into()));
-                let strong = ui.visuals().strong_text_color();
-                ui.add(egui::Label::new(egui::RichText::new(crate::save_dialogs::plain(first)).font(font).color(strong)).wrap());
-                if !rest.is_empty() {
-                    ui.add_space(4.0);
-                }
-            }
-            if !rest.is_empty() {
-                crate::save_dialogs::notice_text(ui, rest);
-            }
+            words(ui, text, bold_lead, false);
             extra(ui);
         });
+    });
+}
+
+/// The text of a window, its first paragraph in bold when `bold_lead`; `apart`: an empty line
+/// between the paragraphs, as in the messages (Piero, 23/12).
+pub(crate) fn words(ui: &mut egui::Ui, text: &str, bold_lead: bool, apart: bool) {
+    let (first, rest) = if bold_lead { lead(text) } else { ("", text) };
+    let gaps = if apart { [crate::save_dialogs::empty_line(ui); 2] } else { [4.0, 6.0] };
+    if !first.is_empty() {
+        let font = egui::FontId::new(LEAD, egui::FontFamily::Name(crate::BOLD.into()));
+        let strong = ui.visuals().strong_text_color();
+        ui.add(egui::Label::new(egui::RichText::new(crate::save_dialogs::plain(first)).font(font).color(strong)).wrap());
+        if !rest.is_empty() {
+            ui.add_space(gaps[0]);
+        }
+    }
+    if !rest.is_empty() {
+        crate::save_dialogs::paragraphs(ui, rest, gaps[1], false);
+    }
+}
+
+/// The most of the screen's height that the lists of a summary or of a report take.
+pub(crate) const LISTS: f32 = 0.55;
+/// What is above and under the text of a window that tells, its title apart: the margins of
+/// `modal_at`, the row of buttons, a line over it (the link of a phone that stalled), and some of
+/// the screen left around the window.
+const AROUND: f32 = 36.0 + ABOVE_ROW + ROW + 22.0 + 24.0;
+
+/// `top` of a window that tells (a message, the summary of Convert…, the report of the jobs): the
+/// sign, the title, and under it what `body` draws, which scrolls when the window would not fit
+/// the screen, or when it takes more than `most` of its height; the title and the buttons stay
+/// (FINOP: a message with two full lists left its buttons out of a small window). `text`: what it
+/// says; another text, or the same in a window opened again, starts from its top.
+pub(crate) fn told(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &str, most: f32, body: &mut dyn FnMut(&mut egui::Ui)) {
+    top(ui, sign, title, "", false, &mut |ui| {
+        use crate::confirm::FollowArea;
+        let screen = ui.ctx().content_rect().height();
+        let max = (screen * most).min(screen - ui.min_rect().height() - AROUND);
+        let (seen, now) = (ui.scope_id().with(("told", text)), ui.ctx().cumulative_frame_nr());
+        let before = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(seen, now), now));
+        let mut area = egui::ScrollArea::vertical().id_salt(text).max_height(max).auto_shrink([false, true]);
+        if before + 1 < now {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show_follow(ui, |ui| body(ui));
     });
 }
 
@@ -232,10 +266,11 @@ pub(crate) fn row(ui: &mut egui::Ui, id: &str, labels: &[(String, bool)], defaul
 }
 
 /// The place of a row of buttons, under the text: `add` draws them from the right (the last one
-/// first), as large and as far apart as those of `row`.
+/// first), as large and as far apart as those of `row`. Only as tall as the row: in all the room
+/// left the buttons were in its middle, and a window that got shorter stayed tall (Piero, 23/12).
 pub(crate) fn right<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.add_space(ABOVE_ROW - ui.spacing().item_spacing.y);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         sized(ui);
         add(ui)
     })
@@ -251,6 +286,11 @@ pub(crate) fn sized(ui: &mut egui::Ui) {
 /// The filled button of a row drawn by hand (`right`): the one the window opens on.
 pub(crate) fn full_button(ui: &egui::Ui, label: String) -> egui::Button<'static> {
     button(ui, &label, Kind::Full).min_size(egui::vec2(0.0, ROW))
+}
+
+/// The button that deletes for good, of a row drawn by hand (`right`): red, never filled.
+pub(crate) fn red_button(ui: &egui::Ui, label: String) -> egui::Button<'static> {
+    button(ui, &label, Kind::Red).min_size(egui::vec2(0.0, ROW))
 }
 
 /// A plain button as those of `row`, for a row drawn by hand (`right`).

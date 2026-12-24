@@ -106,6 +106,7 @@ fn apart() {
         "fonts open" => fonts(&folder, false),
         "fonts fenced" => fonts(&folder, true),
         "places" => places(),
+        "rebuild" => crate::rewrite::tests::the_same_once(|| fence::raise().unwrap()),
         p => panic!("{p}"),
     }
 }
@@ -219,7 +220,7 @@ fn whole(folder: &Path) {
         assert_eq!(policy_of_this(policy).map(|b| b & bits), Some(bits), "block {policy}");
     }
     // Not promised by Windows' documentation for a process already running: seen here, and read from
-    // outside by EyeCanSee when it counts (`job.rs`). Said to be on, it must hold.
+    // outside by EyeCanSee when it counts (`win_job`). Said to be on, it must hold.
     let (block, program) = (policy_of_this(ProcessChildProcessPolicy), a_program());
     println!("other programs: block {block:?}, one started here: error {program}");
     assert!(block.is_none_or(|b| b & 1 == 0) || program != ERROR_SUCCESS, "said to be blocked, a program started");
@@ -309,6 +310,13 @@ fn fonts_not_in_the_pdf_are_drawn_the_same_behind_the_fence() {
         assert_ne!(open[name], open[NOBODYS], "{name} is not drawn with the system's font: the test says nothing");
     }
     eprintln!("drawn the same behind the fence: {}", open.into_keys().collect::<Vec<_>>().join(", "));
+}
+
+/// Without PDFium too: said the same behind the fence.
+#[test]
+fn a_pdf_is_written_anew_behind_the_fence() {
+    let said = in_its_own_process("rebuild", &Folder::new("rebuild"));
+    assert!(std::env::var_os("EYECANSEE_PDFIUM_DIR").is_none() || said.contains("written anew behind the fence"), "{said}");
 }
 
 /// Whether a file can be made, and deleted, in each of the folders of `EYECANSEE_FENCE_PLACES`.

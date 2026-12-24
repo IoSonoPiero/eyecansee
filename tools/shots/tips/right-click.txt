@@ -2,5 +2,5 @@
 open /home/demo/Pictures/Holiday
 width 640
 3 rclick 525 380
-4.5 shot right-click 330 143 844 475
+4.5 shot right-click 320 133 864 486
 5 end

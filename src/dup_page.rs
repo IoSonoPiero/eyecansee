@@ -48,6 +48,16 @@ impl Window {
         self.progress = Some(Arc::default());
     }
 
+    /// The search ended with no copies, the folders `left_out` not searched and the files
+    /// `untold` not given (tests).
+    #[cfg(test)]
+    pub(crate) fn ended_without(&mut self, left_out: &[&str], untold: &[&str]) {
+        let p = Progress::default();
+        *p.left_out.lock().unwrap() = left_out.iter().map(|d| d.to_string()).collect();
+        *p.untold.lock().unwrap() = untold.iter().map(|f| f.to_string()).collect();
+        (self.progress, self.groups) = (Some(Arc::new(p)), Some(Vec::new()));
+    }
+
     /// The ticks of every group, the copies to delete (tests).
     #[cfg(test)]
     pub(crate) fn ticks(&self) -> Vec<Vec<bool>> {
@@ -61,14 +71,30 @@ impl Window {
 
     /// The search under way, if any, stops: the window goes.
     pub fn stop(self) {
-        if let Some(p) = self.progress {
+        self.cancel();
+    }
+
+    /// The search under way, if any, stops; the window stays (the ✕ during it, `quit_jobs`).
+    pub fn cancel(&self) {
+        if let Some(p) = &self.progress {
             p.cancel.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// The search was cancelled (tests).
+    #[cfg(test)]
+    pub(crate) fn cancelled(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| p.cancel.load(Ordering::Relaxed))
     }
 
     /// Still asking or searching: a modal, answered by Enter and Esc.
     pub fn asking(&self) -> bool {
         self.groups.is_none()
+    }
+
+    /// The search under way: started, no result yet.
+    pub fn searching(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| p.result.lock().unwrap().is_none()) && self.groups.is_none()
     }
 }
 
@@ -263,6 +289,17 @@ impl App {
     fn dup_header(&self, ui: &mut egui::Ui, w: &mut Window) -> bool {
         let t = |id| self.i18n.t(id);
         let open = !crate::theme::page_title(ui, &self.i18n.t_args("dup-title", &[("folder", &self.display(&w.dir))]));
+        // On FTP: the folders not searched (FTPDUP) and the files not given as copies (FTPFC), said
+        // also when nothing was found.
+        let of = |list: fn(&Progress) -> &std::sync::Mutex<Vec<String>>| w.progress.as_ref().map(|p| list(p).lock().unwrap().clone()).unwrap_or_default();
+        for (id, paths) in [("dup-left-out", of(|p| &p.left_out)), ("dup-untold", of(|p| &p.untold))] {
+            if !paths.is_empty() {
+                let text = self.i18n.t_args(id, &[("n", &paths.len().to_string())]);
+                // The first names: where nothing is told, they are all the subfolders.
+                let names: Vec<&str> = paths.iter().take(crate::notice_list::LISTED).map(String::as_str).collect();
+                ui.colored_label(ui.visuals().warn_fg_color, text).on_hover_text(names.join("\n"));
+            }
+        }
         let Some(groups) = &mut w.groups else { return open };
         if groups.is_empty() {
             return open;
@@ -379,9 +416,9 @@ impl App {
         }
         match w.thumbs.get(&file.path) {
             Some(Some(Ok(tex))) => {
-                let fit = egui::Rect::from_center_size(rect.center(), tex.size_vec2() * (THUMB / tex.size_vec2().max_elem()));
+                let fit = egui::Rect::from_center_size(rect.center(), tex.resolution_vec2() * (THUMB / tex.resolution_vec2().max_elem()));
                 // Smaller than its pixels: from the halved copy of its size (`mipmap`).
-                let id = tex.id_at(fit.width() * ui.ctx().pixels_per_point() / tex.size_vec2().x);
+                let id = tex.id_at(fit.width() * ui.ctx().pixels_per_point() / tex.resolution_vec2().x);
                 egui::Image::new(egui::load::SizedTexture::new(id, fit.size())).paint_at(ui, fit);
             }
             Some(Some(Err(e))) => {
@@ -476,4 +513,32 @@ fn dup_keys(ctx: &egui::Context, w: &mut Window) -> bool {
         groups[w.row.0].toggle(w.row.1);
     }
     esc
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// FTPDUP (23/12): the results say how many subfolders were not searched, also when no copies
+    /// were found; nothing when all were. So the files not given as copies (FTPFC, 23/12).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_results_say_what_was_not_searched() {
+        if own_folder("dup_page::tests::the_results_say_what_was_not_searched") {
+            return;
+        }
+        let mut h = Harness::new(&folder("dup-left-out", &["a.png"]));
+        h.keep_painted = true;
+        let two = &["made-up/a", "made-up/b"][..];
+        for (left_out, untold) in [(two, &[][..]), (&[], two), (&[], &[])] {
+            h.app.open_duplicates(None);
+            h.app.duplicates.as_mut().unwrap().ended_without(left_out, untold);
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            for (id, paths) in [("dup-left-out", left_out), ("dup-untold", untold)] {
+                let line = h.app.i18n.t_args(id, &[("n", &paths.len().to_string())]);
+                assert_eq!(h.visible(&line), !paths.is_empty(), "{paths:?}: {line:?}");
+            }
+        }
+    }
 }

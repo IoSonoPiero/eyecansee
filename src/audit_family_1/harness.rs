@@ -159,6 +159,8 @@ pub(crate) struct Harness {
     pub full_wanted: Option<bool>,
     /// The window is at full screen, as the window tells the app in every frame (#358).
     pub full: bool,
+    /// The window is maximized, as the window tells the app in every frame (#447).
+    pub maximized: bool,
     /// What the app asked of the window in the last frame.
     pub commands: Vec<egui::ViewportCommand>,
     /// The text put on the clipboard in the last frame, if any.
@@ -183,6 +185,8 @@ pub(crate) struct Harness {
     pub shapes: Vec<egui::Shape>,
     /// The rectangle each shape of `shapes` was clipped to.
     pub shapes_clip: Vec<egui::Rect>,
+    /// What a screen reader is told in the last frame (`nodes`).
+    told: Option<egui::accesskit::TreeUpdate>,
     /// The window's clock given to the next frames, in seconds (egui's `RawInput::time`); `None`:
     /// egui's own, a sixtieth of a second more at each frame.
     pub clock: Option<f64>,
@@ -217,12 +221,26 @@ impl Harness {
 
     /// `start`, with the settings of the tests changed by `change` first.
     pub fn start_with(address: &str, change: impl FnOnce(&mut Settings)) -> Self {
-        guard();
         let ctx = egui::Context::default();
+        let app = Self::app(&ctx, address, change);
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, clock: None, away: false }
+    }
+
+    /// The app of `start_with` alone, also for a test with a real window.
+    pub fn app(ctx: &egui::Context, address: &str, change: impl FnOnce(&mut Settings)) -> App {
+        guard();
         let mut settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
+        // The first-start window closed already, or it would come over the grid (PAV).
+        settings.welcome_seen = true;
+        settings.addons_offered = crate::component::addons().iter().map(|a| a.component.kind.to_string()).collect();
         change(&mut settings);
-        let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), clock: None, away: false }
+        let mut app = App::new(ctx, settings, Some(address.to_string()));
+        // Never a copy that asks to be counted (#443), wherever the test program runs from: copied
+        // out of `target` on Windows it is a zip for `copy_count`, and the first-start
+        // window came over the grid and the viewer with that question, taking the clicks (SCW,
+        // 23/12). The tests of the question turn it on after the start.
+        app.first_start_after.count = false;
+        app
     }
 
     /// One frame, with `events` (keys) as the window would give them.
@@ -231,6 +249,9 @@ impl Harness {
         let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events, max_texture_side: Some(16384), time: self.clock, focused: !self.away, ..Default::default() };
         if self.full {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(true);
+        }
+        if self.maximized {
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(true);
         }
         if std::mem::take(&mut self.closing) {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
@@ -254,6 +275,7 @@ impl Harness {
         self.full_wanted = wanted.or(self.full_wanted);
         self.commands = out.viewport_output.values().flat_map(|v| v.commands.iter().cloned()).collect();
         self.copied = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).next_back();
+        self.told = out.platform_output.accesskit_update.take();
         // No painter: the textures are dropped as handled.
         out.textures_delta.clear();
         if self.keep_painted {
@@ -268,6 +290,13 @@ impl Harness {
                 self.shapes_clip.resize(self.shapes.len(), c.clip_rect);
             }
         }
+    }
+
+    /// One frame: its controls and texts as a screen reader is told them (`Context::enable_accesskit`
+    /// first).
+    pub fn nodes(&mut self) -> Vec<egui::accesskit::Node> {
+        self.frame(Vec::new());
+        self.told.take().expect("no accessibility tree").nodes.into_iter().map(|(_, n)| n).collect()
     }
 
     /// `text` was painted in the last frame inside the rectangle it was clipped to: seen on screen,

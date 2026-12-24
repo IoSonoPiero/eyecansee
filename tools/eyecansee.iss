@@ -1,7 +1,8 @@
 ﻿; Windows installer, built by .github/workflows/release.yml with Inno Setup:
 ;   ISCC /DAppVersion=<version> /DPkg=<folder with eyecansee.exe and the licences> tools\eyecansee.iss
 ; Installs for the current user (no administrator) unless "all users" is chosen at the start.
-; Settings and thumbnails (%APPDATA%, %LOCALAPPDATA%) stay after uninstalling.
+; Settings and thumbnails (%APPDATA%, %LOCALAPPDATA%) stay after uninstalling; the profile of the
+; PDF engine's box goes (CurUninstallStepChanged).
 
 [Setup]
 ; Never change AppId: it is how Windows recognises an update of the same program.
@@ -1036,7 +1037,7 @@ end;
 
 // Administrators (S-1-5-32-544) the owner of Target and of everything in it, and the rights its
 // maker gave by hand gone: as owner, a user could have given himself full control, which the
-// grants of Restrict would leave (winvm, 8/12). Restrict follows at once.
+// grants of Restrict would leave (Windows 11, 8/12). Restrict follows at once.
 procedure AdminsOwn(Target: String);
 var
   Code: Integer;
@@ -1061,6 +1062,72 @@ begin
   Restrict(ChangeFileExt(Uninst, '.dat'), '');
   if FileExists(ChangeFileExt(Uninst, '.msg')) then
     Restrict(ChangeFileExt(Uninst, '.msg'), '');
+end;
+
+// Installed over an open EyeCanSee, nothing was installed: CloseApplications did not manage to close
+// it (exit code 5; Windows 11, 21/12). The installer asks to close it, as the uninstaller does (CloseFirst),
+// with Inno Setup's own words: closed by the user, EyeCanSee asks about its jobs and changes. Seen
+// from eyecansee.exe in use, not from the mutex: also versions before 0.80.0, which make none, and
+// one open in another user's session; the zip, Scoop's and the test copy run from other folders.
+function OpenForWriting(Name: String; Access, Share, Security, Disposition, Flags: Cardinal; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall setuponly';
+function CloseOpened(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
+// Windows refuses to open for writing the exe of a program that runs: ERROR_SHARING_VIOLATION (32).
+// Any other refusal (not there, no rights) is not this one's to tell.
+function InUse(FileName: String): Boolean;
+var
+  Handle: THandle;
+begin
+  Result := False;
+  // GENERIC_WRITE, shared with everyone, OPEN_EXISTING.
+  Handle := OpenForWriting(FileName, $40000000, 7, 0, 3, 0, 0);
+  if Handle = $FFFFFFFF then
+    Result := DLLGetLastError = 32
+  else
+    CloseOpened(Handle);
+end;
+
+// Whether it still is after Tenths of a second: asked again until then, as the exe can stay in use
+// for a moment after EyeCanSee has closed.
+function StillInUse(FileName: String; Tenths: Integer): Boolean;
+begin
+  Result := InUse(FileName);
+  while Result and (Tenths > 0) do
+  begin
+    Sleep(100);
+    Tenths := Tenths - 1;
+    Result := InUse(FileName);
+  end;
+end;
+
+// Before anything is touched. Cancel, or the message suppressed (winget, Chocolatey, the updates of
+// 0.79.0 and before): not installed, exit code 7. Silent, it waits first: an update starts the
+// installer as EyeCanSee closes. Silent, the message also goes above every window ($40000,
+// MB_TOPMOST, passed on to MessageBox): Windows left it behind the EyeCanSee just opened, with only
+// a button blinking in the taskbar (Windows 11, 22/12).
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: String;
+  Tenths, Buttons: Integer;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\eyecansee.exe');
+  Tenths := 0;
+  Buttons := MB_OKCANCEL;
+  if WizardSilent then
+  begin
+    Tenths := 50;
+    Buttons := MB_OKCANCEL or $40000;
+  end;
+  while (Result = '') and StillInUse(Exe, Tenths) do
+  begin
+    Log(Exe + ' is in use');
+    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, Buttons, IDCANCEL) <> IDOK then
+      Result := SetupMessage(msgSetupAborted);
+    Tenths := 50;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -1102,13 +1169,57 @@ begin
   SetPreviousData(PreviousDataKey, 'OwnFolder', Value);
 end;
 
+// REC (#396): on Windows the PDF engine starts in a box of its own, an AppContainer whose profile
+// Windows keeps for the user who opened a PDF (src/pdf_engine/appcontainer.rs, NAME): the folder
+// %LOCALAPPDATA%\Packages\eyecansee.pdfengine and a key under HKCU\Software\Classes\Local Settings\
+// Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings. DeleteAppContainerProfile (Windows
+// 8 and later) takes both away; the permission the box had on the engine's folder goes with that
+// folder ([UninstallDelete]). Loaded only when called (delayload): a Windows without it raises an
+// error, caught below.
+function DeleteAppContainerProfile(Name: String): Integer;
+  external 'DeleteAppContainerProfile@userenv.dll stdcall delayload uninstallonly';
+
+// The box's profile of the user who uninstalls, theirs as their HKCU is: installed for all users
+// and uninstalled by another account (an administrator's), that account's, and the profile of
+// whoever opened the PDFs stays; so do those of the other users of the computer. Not there (no PDF
+// opened) or not taken away: only logged, uninstalling goes on.
+procedure RemovePdfBox;
+var
+  Code: Integer;
+begin
+  try
+    Code := DeleteAppContainerProfile('EyeCanSee.PdfEngine');
+    Log('DeleteAppContainerProfile(EyeCanSee.PdfEngine): 0x' + Format('%.8x', [Code]));
+  except
+    Log('DeleteAppContainerProfile(EyeCanSee.PdfEngine) not called: ' + GetExceptionMessage);
+  end;
+end;
+
+// Uninstalled with EyeCanSee open, eyecansee.exe and its folder stayed, with no word on why and exit
+// code 0. What AppMutex does in Inno Setup's own uninstaller, at the same point and with its own
+// message ("... is currently running. Please close all instances of it now..."; suppressed, it
+// cancels, exit code 1). Not AppMutex itself, which stops the installer too: that one asks on its own
+// (PrepareToInstall), also for the versions that make no mutex. The mutex is made only by the copy
+// that the installer put here (src/update/running.rs).
+procedure CloseFirst;
+begin
+  while CheckForMutexes('EyeCanSee.Installed.Running') do
+    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
+      Abort;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usAppMutexCheck then
+    CloseFirst
+  else if CurUninstallStep = usUninstall then
   begin
     RemoveOwnIcons(ExpandConstant('{userdesktop}'));
     // The public desktop only when installed for all users: it needs the rights it had.
     if IsAdminInstallMode then
       RemoveOwnIcons(ExpandConstant('{commondesktop}'));
-  end;
+  end
+  // After the files: EyeCanSee and its PDF engine are closed by then.
+  else if CurUninstallStep = usPostUninstall then
+    RemovePdfBox;
 end;

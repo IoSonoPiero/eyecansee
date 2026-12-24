@@ -39,11 +39,11 @@ const LUCIDE: &[(&str, &str)] = lucide_table![
     "face-grinning", "face-slightly-frowning", "face-slightly-smiling", "file-output", "flag", "flame",
     "focus", "folder-plus", "gift", "grid-3x3", "hand", "heart",
     "highlighter", "house", "image-plus", "images", "image", "info",
-    "layout-grid", "lightbulb", "link", "list-ordered", "lock-open", "lock",
+    "layout-grid", "lightbulb", "link", "list", "list-ordered", "lock-open", "lock",
     "log-out", "mail", "map-pin", "maximize", "message-circle", "message-square", "minimize", "moon",
     "mouse-pointer-2", "move-up-right", "palette", "party-popper", "pause", "pencil", "phone",
     "pipette", "plane", "play", "presentation", "puzzle", "redo-2", "refresh-cw",
-    "rocket", "rotate-ccw-square", "rotate-cw-square", "save", "scaling", "scan-search",
+    "rocket", "rotate-ccw-clock", "rotate-ccw-square", "rotate-cw-square", "save", "scaling", "scan-search",
     "scissors", "search", "server", "settings", "shield-check", "skip-back", "skip-forward", "slash",
     "sparkles", "spotlight", "square-dashed", "square-pen", "square-split-horizontal", "square-split-vertical",
     "square", "stamp", "star", "sun", "target", "text-cursor-input",
@@ -133,8 +133,8 @@ const RAISE: f32 = 0.08;
 
 /// The image with `rows` transparent rows added below: the line puts that bottom on its own.
 fn with_room_below(image: ColorImage, rows: usize) -> ColorImage {
-    let [w, h] = image.size;
-    let mut pixels = image.pixels;
+    let [w, h] = image.resolution();
+    let mut pixels = image.pixels().to_vec();
     pixels.resize(w * (h + rows), egui::Color32::TRANSPARENT);
     ColorImage::new([w, h + rows], pixels)
 }
@@ -234,9 +234,9 @@ mod tests {
     fn room_below_is_transparent() {
         let image = icon_image("color-folder", 20, [0; 3]).unwrap();
         let raised = with_room_below(image.clone(), 2);
-        assert_eq!(raised.size, [20, 22]);
-        assert_eq!(raised.pixels[..400], image.pixels[..]);
-        assert!(raised.pixels[400..].iter().all(|p| *p == egui::Color32::TRANSPARENT));
+        assert_eq!(raised.resolution(), [20, 22]);
+        assert_eq!(raised.pixels()[..400], image.pixels()[..]);
+        assert!(raised.pixels()[400..].iter().all(|p| *p == egui::Color32::TRANSPARENT));
     }
 
     /// Through egui: the size is that of the body text (a little taller, the room below), another
@@ -264,11 +264,11 @@ mod tests {
     fn every_icon_draws() {
         for name in icon_names() {
             let img = icon_image(name, 24, [255, 0, 0]).unwrap();
-            assert_eq!(img.size, [24, 24]);
-            let drawn = img.pixels.iter().filter(|p| p.a() > 128).count();
+            assert_eq!(img.resolution(), [24, 24]);
+            let drawn = img.pixels().iter().filter(|p| p.a() > 128).count();
             assert!(drawn > 10, "{name}: {drawn} pixels");
             if !name.starts_with("color-") {
-                let red = img.pixels.iter().filter(|p| p.a() > 128 && p.r() > 200 && p.g() < 60).count();
+                let red = img.pixels().iter().filter(|p| p.a() > 128 && p.r() > 200 && p.g() < 60).count();
                 assert!(red > 10, "{name}: {red} red pixels");
             }
         }

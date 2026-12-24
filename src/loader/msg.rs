@@ -64,6 +64,9 @@ pub enum Msg {
     /// The picture of a page (Save in another format, the editor), with the number it was asked
     /// with (`convert::ask`): the original decoded, its preview with its halved copies and file size.
     Original(u64, Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String>),
+    /// The file of the picture the editor asked for with that number, sent before it: its bytes, and
+    /// what it was as they were read. Not of a TIFF of several pages.
+    EditRead(u64, Arc<Vec<u8>>, crate::replace::seen::Seen),
     /// The editor's result for the clipboard.
     /// The result for Copy, or why it could not be made (audit 5.15).
     EditCopy(Result<ColorImage, String>),
@@ -75,6 +78,9 @@ pub enum Msg {
     ClipImage(Result<image::RgbaImage, String>),
     /// An image read by the viewer is animated or has several pages: the editor is off for it.
     Animated(String),
+    /// How many pages a TIFF read by the viewer, the editor or Save as… has, one too
+    /// (`tiff_file::count`, #439).
+    Paged(String, usize),
     /// What an image read by the viewer, the editor or Save as… is, its name aside
     /// (`inside::real_name`, #440).
     RealName(String, String),
@@ -110,12 +116,18 @@ pub enum Msg {
     /// A 3D model saved in another 3D format: the new file's path, the model's, and what was
     /// read differently from the model (`Mesh::warnings`, #179); or the model's path and why not.
     Exported(Result<(String, String, Vec<&'static str>), (String, String)>),
+    /// An encryption or a decryption ended (`crypt_app`, #19), also in a place left meanwhile.
+    Crypt(Box<crate::crypt_job::Ended>),
+    /// The originals of a destruction cut short that the start could not delete (`crypt_left`).
+    OriginalsLeft(Vec<crate::crypt::Remaining>),
+    /// Those the user chose to delete that are still there, each with why.
+    OriginalsKept(Vec<(std::path::PathBuf, crate::crypt::Left)>),
     /// Two CAD drawings compared (`Loader::compare_drawings`); or the name of the one that did
     /// not open and why, `name\u{1}raw` (said by `I18n::compare_failed`).
     Compared(Result<crate::cad_compare::Compared, String>),
-    /// "Save" from the viewer, before the confirmation: the image, the turn, and the file to write
-    /// with whether it lost quality (encoded again), or an error (`SKIPPED`: not saveable over itself).
-    Prepared(String, crate::transform::Turn, Result<(Arc<Vec<u8>>, bool), source::Error>),
+    /// "Save" from the viewer, before the confirmation: the source, the image, the turn with the page of a TIFF
+    /// it is of (from 0), and the file to write, or an error (`SKIPPED`: not saveable over itself).
+    Prepared(String, String, (crate::transform::Turn, usize), Result<super::Made, source::Error>),
     /// The editor's copy or overwrite made, for its confirmation (`edit_page::save`): the file,
     /// its name and what it loses; `true` for an overwrite.
     EditPrepared(String, Result<Arc<crate::edit_page::Prepared>, source::Error>),
@@ -131,8 +143,8 @@ pub enum Msg {
     /// "Try again" of a kept image sent it through the phone opened anew (`kept::retried`): the
     /// place's address and the new session, for the open folder of that phone (#40).
     Renewed(String, source::Store),
-    /// A kept image saved elsewhere ("Save as…" of its window): where, or an error.
-    KeptSaved(Result<String, source::Error>),
+    /// A kept image (its file) saved elsewhere ("Save as…" of its window): where, or an error.
+    KeptSaved(std::path::PathBuf, Result<String, source::Error>),
     /// Thumbnails gone from the disk cache (`thumbcache::forget`): their paths.
     Forgotten(Vec<String>),
     /// File > New window did not start one (#130).
@@ -144,6 +156,9 @@ pub enum Msg {
     /// The details of a file for the line under its thumbnail (#139); `None`: not known yet (its
     /// thumbnail is still to be made, and with it they are saved).
     Info { generation: u64, file: File, info: Option<crate::thumb_details::Info> },
+    /// Of the files of a folder being sorted by resolution (#449), asked by `of`: how many pixels
+    /// each has, `None` for one that does not say; `sort`: time to put them in order.
+    Pixels { of: std::sync::Weak<()>, found: Vec<(crate::thumb_details::Version, Option<u64>)>, sort: bool },
 }
 
 /// The message at the end of a save over the original: `NotReplaced` when it failed with the new

@@ -1,4 +1,4 @@
-//! The diagnostic log written by the `log!` macro (defined in `main.rs`, before the modules):
+//! The diagnostic log written by the `log!` macro (here: the first of the modules in `main.rs`):
 //! to stderr with `EYECANSEE_LOG=1`, appended to a file with `EYECANSEE_LOG=<file>`; without the
 //! variable, with Options > Diagnostics > "Write a diagnostic log" on (#189), to a file of its own
 //! for each start in the data folder (`folder`), a new one past `FILE_LIMIT`, at most
@@ -14,6 +14,19 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+
+/// Diagnostic log: with `EYECANSEE_LOG=1` writes to stderr what happens, with the seconds since
+/// startup; with `EYECANSEE_LOG=<file>` appends it to that file, so the instance started again
+/// after an engine is downloaded (which inherits the variable) writes on in the same log; without
+/// the variable, Options > Diagnostics writes a file for each start (`logging`, #189).
+/// The first of the modules in `main.rs`, so that the others can use it.
+macro_rules! log {
+    ($($arg:tt)*) => {
+        if $crate::logging::log_enabled() {
+            $crate::logging::log_line(&format!($($arg)*));
+        }
+    };
+}
 
 /// A log file of the switch past this size: the next line begins a new one.
 pub(crate) const FILE_LIMIT: u64 = 5 << 20;
@@ -150,7 +163,7 @@ fn log_time() -> f64 {
 /// The local date and time in the name of a log file, `2026-11-22_143005`: sorted by name, the
 /// files are in the order they were made.
 fn stamp() -> String {
-    let t = jiff::Zoned::now().datetime();
+    let t = jiff::ZonedDateTime::now().datetime();
     format!("{:04}-{:02}-{:02}_{:02}{:02}{:02}", t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second())
 }
 

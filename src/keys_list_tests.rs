@@ -1,4 +1,7 @@
-//! The tests of the Keys button and its lists (`keys_list`).
+//! The tests of the Keys button and its lists (`keys_list`); with the keyboard in the panel on the
+//! left, `keys_panel_tests`.
+
+use crate::Focus;
 
 /// #385: with printing built in, Ctrl + P after Save and Save as in the viewer's image and
 /// panorama (their group of turning and editing, TKG), after Convert among the grid's images; the rest of each list as it is, in both
@@ -24,8 +27,14 @@ fn ctrl_p_only_with_printing() {
     }
 }
 
+/// The grid's lists with the keyboard in each part of the window; the box of the letters too.
+fn every_grid_lists() -> Vec<Vec<&'static str>> {
+    let parts = [Focus::Tree, Focus::Bookmarks(0), Focus::Devices(0), Focus::Network(0)];
+    std::iter::once(super::grid_lists(Focus::Grid, true)).chain(parts.map(|f| super::grid_lists(f, false))).collect()
+}
+
 /// The viewer's screens (`App::keys_hint`), each with its lists in groups (`viewer_lists`).
-const SCREENS: [&str; 11] = ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-cad-layouts", "hint-measure-3d"];
+const SCREENS: [&str; 13] = ["hint-image", "hint-pano", "hint-video", "hint-video-card", "hint-audio", "hint-audio-card", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts", "hint-measure-cad", "hint-measure-cad-layouts", "hint-measure-3d"];
 
 /// The text of all the lists of the viewer's screen `screen`, one after the other, as `hint-*`
 /// texts are written (the double click as `x`).
@@ -33,7 +42,8 @@ fn screen_text(i18n: &crate::i18n::I18n, screen: &str) -> String {
     super::viewer_lists(screen).iter().map(|id| i18n.t_args(super::with_print(id), &[("double", "x")])).collect::<Vec<_>>().join(" | ")
 }
 
-/// TKG (Piero, 8/12): every screen of the viewer has its keys in three to five groups, each list
+/// TKG (Piero, 8/12): every screen of the viewer has its keys in three to five groups (two on a
+/// sound with a card in its place, #446), each list
 /// a group with its title, in both languages; every list is in the messages and none is left
 /// empty by the rows shown only at a moment (F9, Ctrl + L, the double click). Ctrl + P (#385) in
 /// the image's and the panorama's with printing built in.
@@ -43,7 +53,9 @@ fn viewer_keys_in_groups() {
         let i18n = crate::i18n::I18n::new(lang);
         for screen in SCREENS {
             let lists = super::viewer_lists(screen);
-            assert!((3..=5).contains(&lists.len()), "{screen}: {} groups", lists.len());
+            // A sound with a card in its place has only its other files and the view (#446).
+            let fewest = if screen.ends_with("-card") { 2 } else { 3 };
+            assert!((fewest..=5).contains(&lists.len()), "{screen}: {} groups", lists.len());
             for id in lists {
                 let title = super::group_title(id).unwrap_or_else(|| panic!("{screen}: {id} without a title"));
                 assert_ne!(i18n.t(title), title, "{lang}: {title} not translated");
@@ -70,10 +82,10 @@ fn viewer_keys_in_groups() {
 fn every_keys_button_in_groups() {
     let mut shown: Vec<(String, Vec<&str>)> = crate::edit_page::every_tool_keys().into_iter().map(|ids| (format!("editor {}", ids[0]), ids)).collect();
     shown.push(("duplicates".into(), super::DUP_LISTS.to_vec()));
+    #[cfg(feature = "pdf")]
+    shown.push(("pages of a PDF".into(), crate::pdf_pages::KEYS.to_vec()));
     shown.extend(SCREENS.iter().map(|s| (s.to_string(), super::viewer_lists(s).to_vec())));
-    for (left, letters) in [(false, false), (true, false), (false, true), (true, true)] {
-        shown.push((format!("grid {left} {letters}"), super::grid_lists(left, letters)));
-    }
+    shown.extend(every_grid_lists().into_iter().map(|ids| (format!("grid {}", ids[0]), ids)));
     for lang in ["en", "it"] {
         let i18n = crate::i18n::I18n::new(lang);
         for (what, ids) in &shown {
@@ -159,7 +171,7 @@ fn keys_of_what_is_being_done() {
                 assert!(!text.contains(key), "{lang} {id}: {key} in {text}");
             }
         }
-        for id in super::grid_lists(true, true).into_iter().chain(super::DUP_LISTS.iter().copied()).chain(crate::edit_page::every_tool_keys().concat()) {
+        for id in every_grid_lists().concat().into_iter().chain(super::DUP_LISTS.iter().copied()).chain(crate::edit_page::every_tool_keys().concat()) {
             assert!(!i18n.t(id).contains("F6"), "{lang} {id}");
         }
         for id in ["hint-cad", "hint-cad-layouts"] {
@@ -195,20 +207,54 @@ fn measure_keys_of_a_drawing_without_layouts() {
 /// frames and the saves of a video, which do nothing there.
 #[test]
 fn keys_of_a_sound_file() {
-    assert_eq!(super::file_keys("music/song.mp3", false, false, false), "hint-audio");
-    assert_eq!(super::file_keys("music/song.flac", false, false, false), "hint-audio");
-    assert_eq!(super::file_keys("clips/trip.mp4", false, false, false), "hint-video");
-    assert_eq!(super::file_keys("photos/a.jpg", false, false, false), "hint-image");
-    assert_eq!(super::file_keys("photos/a.jpg", false, true, false), "hint-pano");
-    assert_eq!(super::file_keys("plans/a.dxf", true, false, false), "hint-cad-layouts");
+    assert_eq!(super::file_keys("music/song.mp3", false, false, false, false), "hint-audio");
+    assert_eq!(super::file_keys("music/song.flac", false, false, false, false), "hint-audio");
+    assert_eq!(super::file_keys("clips/trip.mp4", false, false, false, false), "hint-video");
+    assert_eq!(super::file_keys("photos/a.jpg", false, false, false, false), "hint-image");
+    assert_eq!(super::file_keys("photos/a.jpg", false, true, false, false), "hint-pano");
+    assert_eq!(super::file_keys("plans/a.dxf", true, false, false, false), "hint-cad-layouts");
+}
+
+/// #446: a video or a sound with a card in its place (no engine, or it cannot be played) lists
+/// only the keys that do something there (the chat, 21/12): no playback and no volume, whose
+/// keys reach no player; Space among the keys of the other files ("→, Space, Page Down: next",
+/// the drawing's); on a video the turns and their save, without the frame's rows (Save frame as…
+/// and Copy frame: no frame), left out by their keys as the menus write them (`list_rows`), in
+/// both languages. The rest as on a video or a sound that plays.
+#[test]
+fn keys_of_a_video_shown_by_a_card() {
+    assert_eq!(super::file_keys("clips/trip.mp4", false, false, false, true), "hint-video-card");
+    assert_eq!(super::file_keys("music/song.mp3", false, false, false, true), "hint-audio-card");
+    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, true, false), "hint-video");
+    let player = ["hint-video-play", "hint-audio-play", "hint-video-volume", "hint-audio-volume"];
+    for (card, plays) in [("hint-video-card", "hint-video"), ("hint-audio-card", "hint-audio")] {
+        let left: Vec<&str> = super::viewer_lists(plays).iter().filter(|id| !player.contains(id)).map(|id| if *id == "hint-media-files" { "hint-cad-files" } else { id }).collect();
+        assert_eq!(super::viewer_lists(card), left, "{card}");
+    }
+    for (lang, space) in [("en", "Space"), ("it", "Spazio")] {
+        let i18n = crate::i18n::I18n::new(lang);
+        let files = i18n.t("hint-cad-files");
+        let other = i18n.t("hint-media-files");
+        let rows = super::key_rows(&files);
+        assert!(rows[0].0.split(", ").any(|k| k == space), "{lang}: no Space to the next file");
+        let without: Vec<(String, &str)> = rows.iter().map(|(k, w)| (k.split(", ").filter(|k| *k != space).collect::<Vec<_>>().join(", "), *w)).collect();
+        let media: Vec<(String, &str)> = super::key_rows(&other).iter().map(|(k, w)| (k.to_string(), *w)).collect();
+        assert_eq!(without, media, "{lang}: the drawing's other files are not the video's with Space");
+        // The frame's two rows are found by the keys of the menus, and only they.
+        let turn = i18n.t("hint-video-turn");
+        let frame: Vec<String> = super::FRAME_KEYS.iter().map(|id| i18n.t(id)).collect();
+        let found: Vec<&str> = super::key_rows(&turn).into_iter().filter(|(k, _)| frame.iter().any(|f| f == k)).map(|(_, w)| w).collect();
+        assert_eq!(found.len(), 2, "{lang}: the frame's rows not found by {frame:?}: {turn}");
+        assert!(super::key_rows(&turn).len() > 2, "{lang}: nothing left but the frame");
+    }
 }
 
 /// A motion photo playing its video lists the keys of a video, which are those it takes then
 /// (#331); before and after, those of a picture.
 #[test]
 fn keys_of_a_motion_photo_playing() {
-    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, true), "hint-video");
-    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, false), "hint-image");
+    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, true, false), "hint-video");
+    assert_eq!(super::file_keys("DCIM/PXL_1.MP.jpg", false, false, false, false), "hint-image");
 }
 
 /// Every list of keys (the slideshow's too) is in both languages, with as many rows in each
@@ -269,7 +315,7 @@ fn keys_scroll_on_a_low_screen() {
         }
         h.ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-keys"))).expect("the keys window drawn")
     };
-    let long: Vec<&str> = super::grid_lists(true, true).into_iter().chain(["hint-jobs", "hint-help-open"]).collect();
+    let long: Vec<&str> = super::grid_lists(Focus::Grid, true).into_iter().chain(["hint-jobs", "hint-help-open"]).collect();
     let low = shown(600.0, &long);
     assert!(low.top() >= 0.0 && low.left() >= 0.0 && low.bottom() <= 600.0 - 30.0 && low.height() > 450.0, "{low:?}");
     shown(1000.0, super::DUP_LISTS);
@@ -347,7 +393,7 @@ fn keys_above_the_bar_with_an_error_under_it() {
         h.frame(vec![egui::Event::PointerMoved(egui::pos2(size.0 / 2.0, size.1 / 2.0))]);
     }
     // The pointer kept on the button, Tab takes the keyboard to the panel on the left: its keys
-    // with those of moving. Letters typed in the grid: the keys of their box, in selecting.
+    // in moving, in place of the grid's (#384). Letters typed in the grid: the keys of their box, in selecting.
     h.size = egui::vec2(2560.0, 1337.0);
     h.app.error = None;
     h.frame(Vec::new());
@@ -356,11 +402,15 @@ fn keys_above_the_bar_with_an_error_under_it() {
     // From the last item, as in the list: next item, then the bookmarks, the devices, the folders.
     (h.app.cursor, h.app.selected, h.app.focus) = (true, h.app.items() - 1, crate::Focus::Grid);
     h.key(egui::Key::Tab);
+    assert_ne!(h.app.focus, Focus::Grid, "Tab from the last item");
+    // In whichever block this computer has first: then in the folders, always there.
+    h.app.focus = Focus::Tree;
     for _ in 0..3 {
         h.frame(Vec::new());
     }
     let tree = at(&h, "↓ ↑ → ← nelle cartelle a sinistra").unwrap_or_else(|| panic!("the keys of the panel on the left, focus {:?}", h.app.focus));
-    assert!((tree.x - at(&h, "Frecce").unwrap().x).abs() < 3.0 && tree.y < at(&h, "Selezionare e cercare").unwrap().y, "the keys of the panel not in Moving");
+    assert!((tree.x - at(&h, "Backspace").unwrap().x).abs() < 3.0 && at(&h, "Spostarsi").unwrap().y < tree.y && tree.y < at(&h, "Selezionare e cercare").unwrap().y, "the keys of the panel not in Moving");
+    assert!(["Frecce", "Ctrl + A", "F2", "Canc", "Ctrl + E"].iter().all(|k| at(&h, k).is_none()), "the keys of the files selected, with the keyboard in the panel");
     assert!(at(&h, "↓ ↑ con la casella \"Vai a\" aperta").is_none(), "the keys of the box of the letters, closed");
     (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
     h.frame(vec![egui::Event::Text("fo".into())]);
@@ -519,16 +569,17 @@ fn viewer_and_editor_keys_inside_the_window() {
 }
 
 /// The grid's lists (Piero, 5/12): five groups, each with its title in both languages; the
-/// keys of the box of the letters and of the panel on the left only while in use, in the
-/// groups of selecting and of moving; dragging only in the guide.
+/// keys of the box of the letters only while it is open, in the group of selecting; with the
+/// keyboard in the panel on the left its own lists; dragging only in the guide.
 #[test]
 fn grid_keys_in_groups() {
     use crate::i18n::I18n;
-    assert_eq!(super::grid_lists(false, false), ["hint-grid-move", "hint-grid-select", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
-    assert_eq!(super::grid_lists(true, true), ["hint-grid-move", "hint-grid-tree", "hint-grid-select", "hint-grid-letters", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+    assert_eq!(super::grid_lists(Focus::Grid, false), ["hint-grid-move", "hint-grid-tab", "hint-grid-select", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+    assert_eq!(super::grid_lists(Focus::Grid, true), ["hint-grid-move", "hint-grid-tab", "hint-grid-select", "hint-grid-letters", "hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+    assert_eq!(super::grid_lists(Focus::Tree, true), super::grid_lists(Focus::Tree, false), "the box of the letters is the grid's");
     for (lang, drag) in [("en", "Drag"), ("it", "Trascin")] {
         let i18n = I18n::new(lang);
-        for id in super::grid_lists(true, true) {
+        for id in every_grid_lists().concat() {
             let text = i18n.t(id);
             assert!(!text.contains(drag) && !text.contains("hint-"), "{lang} {id}: {text}");
             if let Some(title) = super::group_title(id) {
@@ -536,27 +587,30 @@ fn grid_keys_in_groups() {
             }
         }
     }
-    assert_eq!(super::group_title("hint-grid-tree"), None);
+    assert_eq!(super::group_title("hint-grid-tab"), None);
     assert_eq!(super::group_title("hint-image"), None);
 }
 
 /// The double click in the key lists follows the Options (#349): every list of a viewer says
-/// what it does, in both languages, with no placeholder left.
+/// what it does, in both languages, with no placeholder left. On a PDF only outside the text: on
+/// a word it selects it (TK8, Keys check of 18/12, point 3; `pdf_takes_double_click`).
 #[test]
 fn double_click_in_the_key_lists() {
     use crate::i18n::I18n;
     assert_eq!((super::double_keys(false), super::double_keys(true)), ("keys-double-grid", "keys-double-full"));
     let said = [
-        ("en", "Double click: back to the grid", "Double click: enter and leave full screen"),
-        ("it", "Doppio clic: torna alla griglia", "Doppio clic: entra ed esce dallo schermo intero"),
+        ("en", "Double click", " outside the text", ": back to the grid", ": enter and leave full screen"),
+        ("it", "Doppio clic", " fuori dal testo", ": torna alla griglia", ": entra ed esce dallo schermo intero"),
     ];
-    for (lang, grid, full) in said {
+    for (lang, key, pdf, grid, full) in said {
         let i18n = I18n::new(lang);
         for id in ["hint-image", "hint-pano", "hint-video", "hint-audio", "hint-pdf", "hint-model", "hint-cad", "hint-cad-layouts"] {
-            for (to_full, want) in [(false, grid), (true, full)] {
+            for (to_full, what) in [(false, grid), (true, full)] {
                 let double = i18n.t(super::double_keys(to_full));
                 let text = super::viewer_lists(id).iter().map(|l| i18n.t_args(l, &[("double", &double)])).collect::<Vec<_>>().join(" | ");
-                assert!(text.contains(want), "{lang} {id} {to_full}: {text}");
+                let want = format!("{key}{}{what}", if id == "hint-pdf" { pdf } else { "" });
+                assert!(text.contains(&want), "{lang} {id} {to_full}: {text}");
+                assert_eq!(text.contains(&format!("{key}{what}")), id != "hint-pdf", "{lang} {id} {to_full}: {text}");
                 assert!(!text.contains("$double") && !text.contains('{'), "{lang} {id} {to_full}: {text}");
             }
         }
@@ -595,7 +649,7 @@ fn screen_keys_have_a_title_under_now() {
     screens.push(("duplicates".into(), super::DUP_LISTS.to_vec()));
     for (lang, now) in [("en", "Now"), ("it", "Adesso")] {
         h.app.i18n = crate::i18n::I18n::new(lang);
-        let grid = super::grid_lists(false, false);
+        let grid = super::grid_lists(Focus::Grid, false);
         assert_eq!(titles(&h, &open, &grid).len(), 6, "{lang}: the grid's five groups under Now");
         assert!(titles(&h, &[], &grid).iter().all(Option::is_some), "{lang}: the grid's groups");
         for (screen, ids) in &screens {
@@ -611,7 +665,7 @@ fn screen_keys_have_a_title_under_now() {
     }
     assert_eq!(super::preferred_columns(super::viewer_lists("hint-image")), 2);
     assert_eq!(super::preferred_columns(&["hint-edit-crop"]), 1);
-    assert_eq!(super::preferred_columns(&super::grid_lists(false, false)), 2);
+    assert_eq!(super::preferred_columns(&super::grid_lists(Focus::Grid, false)), 2);
 }
 
 /// AD of 6/12: a screen's list with its title under "Now" still goes on in more columns in a
@@ -642,6 +696,88 @@ fn titled_screen_keys_in_columns_in_a_low_window() {
                 .textures_delta
                 .clear();
             assert!(size.y <= room.y && size.x <= room.x, "{lang} {ids:?}: not every row seen, {size:?} in {room:?}");
+        }
+    }
+}
+
+/// TK8 (Keys check of 18/12, point 2): the grid's Tab row names the parts Tab goes through in
+/// their order (`tab_order::step`: bookmarks, devices, network folders, then the folder tree),
+/// in both languages. The network block came on 9/12, after the text.
+#[test]
+fn grid_tab_row_names_every_part_in_order() {
+    let parts = [("en", ["bookmarks", "devices", "network folders", "the folders on the left"]), ("it", ["segnalibri", "dispositivi", "cartelle di rete", "le cartelle a sinistra"])];
+    for (lang, names) in parts {
+        let text = crate::i18n::I18n::new(lang).t("hint-grid-tab");
+        let rows = super::key_rows(&text);
+        let (_, tab) = rows.iter().find(|(k, _)| k.starts_with("Tab")).unwrap_or_else(|| panic!("{lang}: no Tab row in {text}"));
+        let at: Vec<Option<usize>> = names.iter().map(|n| tab.rfind(n)).collect();
+        assert!(at.iter().all(Option::is_some) && at.windows(2).all(|w| w[0] < w[1]), "{lang}: {tab}");
+    }
+}
+
+/// TK8 (Keys check of 18/12, point 4): with the guide open, its row says every case where two
+/// Esc close it (`App::help_esc`): the pointer over it, the keyboard in it (after Tab, or typing
+/// in its search), and the guide over a window, wherever the pointer is (`under_guide`).
+#[test]
+fn guide_open_row_says_when_esc_closes_it() {
+    for (lang, cases) in [("en", ["pointer", "keyboard", "over a window"]), ("it", ["puntatore", "tastiera", "sopra una finestra"])] {
+        let text = crate::i18n::I18n::new(lang).t("hint-help-open");
+        let rows = super::key_rows(&text);
+        let (_, esc) = rows.iter().find(|(k, _)| k.starts_with("Esc")).unwrap_or_else(|| panic!("{lang}: no Esc row in {text}"));
+        assert!(cases.iter().all(|c| esc.contains(c)), "{lang}: {esc}");
+    }
+}
+
+/// The section of the keys page `md` under the heading starting with `heading`, to the next.
+fn guide_section<'a>(md: &'a str, heading: &str) -> &'a str {
+    let start = md.find(&format!("\n## {heading}")).unwrap_or_else(|| panic!("no section {heading}"));
+    let rest = &md[start + 1..];
+    rest[3..].find("\n## ").map_or(rest, |end| &rest[..end + 3])
+}
+
+const KEYS_PAGE: [(&str, &str); 2] = [("en", include_str!("../docs/help/en/keyboard.md")), ("it", include_str!("../docs/help/it/keyboard.md"))];
+
+/// TK8 (Keys check of 18/12, point 7): the keys page ("this page has them all") has the Esc that
+/// cancels a print being prepared, which the Keys button lists under "Now" (`hint-print-wait`).
+#[test]
+fn keys_page_has_the_esc_of_a_print() {
+    for ((lang, md), heading) in KEYS_PAGE.into_iter().zip(["In the grid and the viewer", "Nella griglia e nel visore"]) {
+        assert!(crate::i18n::I18n::new(lang).t("hint-print-wait").starts_with("Esc:"), "{lang}");
+        let esc = guide_section(md, heading).lines().any(|l| l.starts_with("| Esc (") && l.contains("(print.md)"));
+        assert!(esc, "{lang}: no row of Esc for a print in {heading}");
+    }
+}
+
+/// CSG (24/12): Save as… has its key in the grid's Keys list and in the grid's table of the keys
+/// page, in both languages.
+#[test]
+fn save_as_in_the_keys_of_the_grid() {
+    for ((lang, md), heading) in KEYS_PAGE.into_iter().zip(["In the grid\n", "Nella griglia\n"]) {
+        let i18n = crate::i18n::I18n::new(lang);
+        let key = i18n.t("key-save-copy");
+        let text = i18n.t(super::with_print("hint-grid-images"));
+        assert!(super::key_rows(&text).iter().any(|(k, _)| *k == key), "{lang}: {text}");
+        assert!(guide_section(md, heading).contains(&format!("| **{key}** |")), "{lang}: no {key} in {heading}");
+    }
+}
+
+/// TK8 (Keys check of 18/12, point 8): every screen of the viewer whose Keys list has Ctrl + C
+/// has it in its table of the keys page too.
+#[test]
+fn keys_page_has_ctrl_c_where_the_list_has_it() {
+    let tables = [
+        ("hint-image", "In the viewer: images", "Nel visore: immagini"),
+        ("hint-pdf", "In the viewer: PDF", "Nel visore: documenti PDF"),
+        ("hint-model", "In the viewer: 3D models", "Nel visore: modelli 3D"),
+        ("hint-cad", "In the viewer: CAD drawings", "Nel visore: disegni CAD"),
+    ];
+    for (lang, md) in KEYS_PAGE {
+        let i18n = crate::i18n::I18n::new(lang);
+        for (screen, en, it) in tables {
+            let listed = super::viewer_lists(screen).iter().any(|id| super::key_rows(&i18n.t_args(id, &[("double", "x")])).iter().any(|(k, _)| *k == "Ctrl + C"));
+            assert!(listed, "{lang} {screen}: no Ctrl + C in the list");
+            let heading = if lang == "en" { en } else { it };
+            assert!(guide_section(md, heading).contains("| **Ctrl + C** |"), "{lang}: no Ctrl + C in {heading}");
         }
     }
 }

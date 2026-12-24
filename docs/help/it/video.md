@@ -17,7 +17,7 @@ Fai doppio clic su un video, oppure selezionalo e premi **Invio**: si apre nel v
 - Un clic sul tempo, oppure **T**, passa dal tempo con la durata ("0:42 / 2:41:18") al tempo che manca ("−2:40:36"), e viceversa. La scelta resta per i video successivi e per il prossimo avvio di EyeCanSee; all'inizio si vede la durata.
 - Accanto al tempo, **Finisce alle 19:43** dice a che ora finisce il video, appena se ne conosce la durata e finisce entro 24 ore.
 - In una finestra stretta prima si accorcia la barra del tempo; poi l'ora di fine e il cursore del volume le fanno posto (il pulsante ![Silenzia](icon://volume-2) resta). La finestra non si stringe oltre il punto in cui tutti i pulsanti della barra ci stanno ancora.
-- **.** e **,** vanno avanti e indietro di un fotogramma, e mettono in pausa il video lì. Tornare indietro richiede più tempo, anche un secondo su un video grande: intanto la barra di stato dice **Preparo il fotogramma precedente…**, e ogni pressione viene tenuta, un fotogramma dopo l'altro.
+- **.** e **,** vanno avanti e indietro di un fotogramma, e mettono in pausa il video lì. Tornare indietro richiede più tempo, anche un secondo su un video grande: intanto la barra di stato dice **Preparo il fotogramma precedente…**, e ogni pressione viene ricordata, un fotogramma dopo l'altro.
 - Alla fine resta l'ultimo fotogramma; se lo fai ripartire, il video riparte dall'inizio.
 
 ## Sottotitoli e lingua dell'audio
@@ -62,11 +62,15 @@ Il volume e l'audio spento restano per i video successivi e alla prossima apertu
 | Doppio clic | Torna alla griglia, oppure schermo intero e ritorno, come scelto nelle [Opzioni](options.md) |
 | F11 | Schermo intero: solo il video, con la sua barra sopra l'immagine finché si muove il mouse |
 
+Su un video che non si può riprodurre (il motore video non ancora scaricato, un file rovinato) **Spazio** passa al file successivo, come su una foto, e la rotellina, quando nelle [Opzioni](options.md) mostra l'immagine successiva, cambia file. Lì il pulsante **Tasti** elenca solo i tasti che fanno qualcosa.
+
 **F2** rinomina il video e **Canc** lo elimina, come per le foto. Il pulsante **Tasti** nella barra di stato elenca i tasti del lettore; i tasti dei file (copia, rinomina, elimina…) sono in [Scorciatoie da tastiera](keyboard.md).
 
 ## File audio
 
 I file audio (per esempio MP3, M4A, FLAC, Opus) compaiono nella griglia con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota se non hanno copertina. Il visore li riproduce con la stessa barra e lo stesso volume; la copertina si vede come immagine.
+
+Un video senza immagini, con solo l'audio (per esempio un MP4 di un registratore), si ascolta allo stesso modo: al posto dell'immagine il visore mostra una nota e scrive **Questo file contiene solo audio.** Non c'è niente da ruotare e nessun fotogramma da salvare o copiare, quindi quei comandi lì sono spenti.
 
 ## Il motore video
 
@@ -76,8 +80,8 @@ Fino ad allora la miniatura di un video è l'anteprima salvata dalla videocamera
 
 ## Da sapere
 
-- I video su un telefono o su un server si leggono un pezzo alla volta mentre scorrono, anche da un telefono su Windows. Solo un telefono che non permette di saltare in mezzo a un file (Windows se ne accorge alla prima lettura lenta) ha i video copiati tutti prima, con una barra che mostra quanto ne è stato letto.
-- Un file che non si riproduce dice perché in mezzo al visore, con il messaggio intero nella barra in fondo, come per una foto che non si apre: **Il file non è un video, o è rovinato**, **Nessun fotogramma si può mostrare: il video è rovinato**, oppure, per un file di solo audio, quando non si può aprire nessuna uscita audio (nessuna scheda audio, il server dell'audio spento), **L'audio non si sente: EyeCanSee non ha trovato un'uscita audio che funziona (casse o cuffie)**, oppure, per un video la cui immagine è in un formato che il motore video non sa decodificare, **Il video usa un formato che il motore video non sa leggere**. Quando un telefono o un server smette di mandare il video (staccato, sparito), si vede il suo messaggio. Finché un telefono o un server è solo lento, il video lo aspetta, per tutto il tempo che serve; quando per 20 secondi non arrivano dati, un messaggio in mezzo al visore lo dice. Sparisce appena i dati tornano ad arrivare, e il video parte; **Invio** torna subito alle miniature.
+- I video su un telefono o su un server si leggono un pezzo alla volta mentre scorrono, anche da un telefono su Windows. Solo da un telefono che non permette di saltare in mezzo a un file (Windows se ne accorge alla prima lettura lenta) i video vengono prima copiati per intero, con una barra che mostra quanto ne è stato letto.
+- Un file che non si riproduce dice perché in mezzo al visore, con il messaggio intero nella barra in fondo, come per una foto che non si apre: **Il file non è un video, o è rovinato**, **Non si può mostrare nessun fotogramma: il video è rovinato**, oppure, per un file di solo audio, quando non si può aprire nessuna uscita audio (nessuna scheda audio, il server dell'audio spento), **L'audio non si sente: EyeCanSee non ha trovato un'uscita audio che funziona (casse o cuffie)**, oppure, per un video la cui immagine è in un formato che il motore video non sa decodificare, **Il video usa un formato che il motore video non sa leggere**. Quando un telefono o un server smette di mandare il video (staccato, sparito), si vede il suo messaggio. Finché un telefono o un server è solo lento, il video lo aspetta, per tutto il tempo che serve; quando per 20 secondi non arrivano dati, un messaggio in mezzo al visore lo dice. Sparisce appena i dati tornano ad arrivare, e il video parte; **Invio** torna subito alle miniature.
 - Modificare nel visore vale per le foto; per un video, Salva come… salva il fotogramma mostrato. Per ruotare, rimpicciolire o convertire un video usa [Convertire i video](convert-video.md).
 - Il pannello dei metadati mostra i dati di un video selezionato: vedi [Informazioni sul file](metadata.md).
 - Quali formati si riproducono: vedi [Formati supportati](formats.md).

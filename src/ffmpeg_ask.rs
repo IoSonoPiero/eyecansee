@@ -134,7 +134,7 @@ impl App {
     /// What was asked goes on, FFmpeg there.
     fn ffmpeg_then(&mut self, ctx: &egui::Context, then: Then) {
         match then {
-            Then::Save => self.ask_save(),
+            Then::Save => self.prepare_save(),
             Then::Turn(paths, op) => self.ask_batch_turn(ctx, paths, op),
             Then::Heic => self.choose_heic(),
         }
@@ -146,6 +146,11 @@ impl App {
         self.ffmpeg_ask = None;
         // The Save asked on the way out of the video is dropped with it, as its No does.
         self.after_save = None;
+    }
+
+    /// The turn of the video shown went (`turn_undo`): FFmpeg is not asked for to save it.
+    pub(crate) fn ffmpeg_not_for_save(&mut self) {
+        self.ffmpeg_ask.take_if(|a| matches!(a.then, Then::Save));
     }
 
     /// HEIC chosen in Save as… or Convert (from `before` to `after`) and no FFmpeg writes it:
@@ -207,7 +212,7 @@ impl App {
         let (mut done, mut start) = (false, false);
         // It offers FFmpeg: the question mark (FD), its buttons at the right, Close the last.
         let title = i18n.t("ffmpeg-ask-title");
-        message_signed(ctx, modal, (Some(Sign::Question), &title), &message(i18n, id, component), None, &i18n.t("notice-copy"), |ui| {
+        message_signed(ctx, modal, (Some(Sign::Question), &title, false), &message(i18n, id, component), None, &i18n.t("notice-copy"), |ui| {
             let rows = crate::ask_look::right(ui, |ui| {
                 let close = ui.add(crate::ask_look::plain_button(i18n.t("notice-close")));
                 let mut rows = Vec::new();
@@ -294,7 +299,7 @@ mod tests {
 
     /// MB2: the question says the size of FFmpeg as the Options and the first-start window do
     /// (`human::size`). Before, whole megabytes of a million bytes: "67 MB" here and "64.2 MB"
-    /// in the Options for the same download (winvm, 6/12/2026).
+    /// in the Options for the same download (Windows 11, 6/12/2026).
     #[test]
     fn size_said_as_in_the_options() {
         let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };

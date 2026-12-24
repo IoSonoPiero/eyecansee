@@ -7,9 +7,9 @@
 //! programs"). As digiKam does, the first is looked for first. `foo.xmp` is that of the file whose
 //! extension its `photoshop:SidecarForExtension` names (Lightroom writes it); without it, of the
 //! RAW photo with that name if there is one (Lightroom takes a JPEG shot with a RAW as part of
-//! the RAW), otherwise of the photo. A RAW photo's sidecar counts instead of the XMP inside it,
-//! as in Lightroom; another photo's adds to it, its own values counting first, as in digiKam
-//! (`xmp::with_sidecar`).
+//! the RAW), otherwise of the photo; of both with two (`shared`). A RAW photo's sidecar counts
+//! instead of the XMP inside it, as in Lightroom; another photo's adds to it, its own values
+//! counting first, as in digiKam (`xmp::with_sidecar`).
 
 use std::collections::HashSet;
 
@@ -102,6 +102,16 @@ pub fn belongs(path: &str, found: &str, for_ext: Option<&str>, raw_beside: bool)
     }
 }
 
+/// Whether the sidecar `found` of the photo `path` (`belongs`), with content `xmp`, is shared
+/// with another photo of its name among `names`, those of its folder: a `foo.xmp` naming no
+/// extension beside `foo.CR2` and `foo.NEF`, or beside `foo.jpg` and `foo.png` with no RAW photo
+/// (TD13). It counts for both, and stays where it is when one of them is deleted, renamed or
+/// moved (Piero, 19/12); a copy takes a copy of it.
+pub fn shared(path: &str, found: &str, xmp: &[u8], names: &HashSet<String>) -> bool {
+    let own = crate::source::name(path);
+    surely(path, found).is_none() && sidecar_for(xmp).is_none() && photos_named(path, names).any(|n| n != own)
+}
+
 /// `photoshop:SidecarForExtension` of an XMP packet.
 pub fn sidecar_for(xmp: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(xmp);
@@ -115,6 +125,15 @@ pub fn sidecar_for(xmp: &[u8]) -> Option<String> {
 pub fn raw_beside(path: &str, names: &HashSet<String>) -> bool {
     let own = crate::source::name(path);
     names.iter().any(|n| n != own && stem(n) == stem(own) && crate::decode::is_raw(n))
+}
+
+/// The photos among `names` that a `foo.xmp` naming no extension is of together with `path`, its
+/// name without the extension included (`belongs`): the RAW photos of its name for a RAW photo,
+/// the photos of its name otherwise.
+pub fn photos_named<'a>(path: &str, names: &'a HashSet<String>) -> impl Iterator<Item = &'a String> {
+    let own = stem(crate::source::name(path)).to_string();
+    let raw = crate::decode::is_raw(path);
+    names.iter().filter(move |n| stem(n) == own && crate::decode::is_image(n) && (!raw || crate::decode::is_raw(n)))
 }
 
 /// Whether the sidecar `found` with content `xmp` is that of `path` (`belongs`); the names of its
@@ -231,6 +250,21 @@ mod tests {
         assert!(belongs("d/a.jpg", "d/a.jpg.xmp", None, true) && belongs("d/a.JPG", "d/a.xmp", Some("JPG"), true));
         let folder: HashSet<String> = ["a.jpg", "a.NEF", "b.png", "b.xmp"].map(String::from).into();
         assert!(raw_beside("d/a.jpg", &folder) && !raw_beside("d/b.png", &folder) && !raw_beside("d/a.NEF", &folder));
+    }
+
+    /// TD13: a `foo.xmp` naming no extension beside two photos named `foo` is shared by them;
+    /// one that names its extension, a `foo.CR2.xmp` or one beside a single RAW is not.
+    #[test]
+    fn td13_a_sidecar_shared_by_two_photos() {
+        let for_ext = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:SidecarForExtension="CR2"/></rdf:RDF></x:xmpmeta>"#;
+        let two: HashSet<String> = ["a.CR2", "a.NEF", "a.xmp", "a.CR2.xmp"].map(String::from).into();
+        let one: HashSet<String> = ["a.CR2", "a.JPG", "a.xmp"].map(String::from).into();
+        assert!(shared("d/a.CR2", "d/a.xmp", b"<x:xmpmeta/>", &two) && shared("d/a.NEF", "d/a.xmp", b"<x:xmpmeta/>", &two));
+        assert!(!shared("d/a.CR2", "d/a.xmp", for_ext, &two));
+        assert!(!shared("d/a.CR2", "d/a.CR2.xmp", b"<x:xmpmeta/>", &two));
+        assert!(!shared("d/a.CR2", "d/a.xmp", b"<x:xmpmeta/>", &one));
+        let photos: HashSet<String> = ["a.jpg", "a.png", "a.xmp"].map(String::from).into();
+        assert!(shared("d/a.jpg", "d/a.xmp", b"<x:xmpmeta/>", &photos));
     }
 
     /// Looked for on a source: the darktable name wins, the key follows the sidecar.

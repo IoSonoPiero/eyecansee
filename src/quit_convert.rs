@@ -31,9 +31,14 @@ pub(crate) fn ffmpeg_ahead(paths: &[String], done: usize) -> bool {
 }
 
 /// The text and the button "Keep …" of the question for the work whose window is `title`
-/// (`batch_page::titles`): a copy (without audio, with the metadata) or a conversion.
-fn texts(title: &str) -> (&'static str, &'static str) {
-    if matches!(title, "batch-title-strip" | "batch-title-copy-meta") { ("quit-convert-ask-copy", "quit-convert-no-copy") } else { ("quit-convert-ask", "quit-convert-no") }
+/// (`batch_page::titles`): a copy (without audio, with the metadata) or a conversion, into one PDF
+/// of all the pictures (`one_pdf`, #22), of which nothing stays, or into files of their own.
+fn texts(title: &str, one_pdf: bool) -> (&'static str, &'static str) {
+    match title {
+        "batch-title-strip" | "batch-title-copy-meta" => ("quit-convert-ask-copy", "quit-convert-no-copy"),
+        _ if one_pdf => ("quit-convert-ask-pdf", "quit-convert-no"),
+        _ => ("quit-convert-ask", "quit-convert-no"),
+    }
 }
 
 impl App {
@@ -85,7 +90,7 @@ impl App {
         }
         let Some(w) = &self.batch else { return };
         let Some((_, p)) = w.work() else { return };
-        let (p, (ask, no)) = (p.clone(), texts(self.batch_titles(w).0));
+        let (p, (ask, no)) = (p.clone(), texts(self.batch_titles(w).0, w.one_pdf()));
         let question = (self.i18n.t("quit-convert-title"), self.i18n.t(ask));
         match self.quit_question(ctx, question, (self.i18n.t("quit-copy-yes"), self.i18n.t(no))) {
             Some(true) => {
@@ -360,6 +365,7 @@ mod tests {
     /// questions (FD, 5/12): title, first line in bold, what becomes of the files, button.
     #[test]
     fn cc_the_question_of_a_conversion() {
+        let texts = |title| super::texts(title, false);
         assert_eq!(texts("batch-title-strip"), texts("batch-title-copy-meta"));
         assert_eq!(texts("batch-title"), texts("batch-title-extract"));
         assert_ne!(texts("batch-title"), texts("batch-title-strip"));
@@ -379,6 +385,45 @@ mod tests {
             // A conversion may be of pictures, whose one under way ends (LL, 16/12); a copy is of videos.
             assert!(text.contains(&say("- no file **is left half written**", "- nessun file **resta a metà**")), "{lang}: {text}");
             assert!(copy.contains(&say("- the file cut short **is removed**", "- il file a metà **viene tolto**")), "{lang}: {copy}");
+            // One PDF (#22): nothing of it stays, and it promises nothing.
+            let (ask, no) = super::texts("batch-title", true);
+            let pdf = i18n.t(ask);
+            assert!(pdf.lines().next() == text.lines().next() && pdf.ends_with(&say("the PDF **is not made**", "il PDF **non viene creato**")) && !pdf.contains("- "), "{lang}: {pdf}");
+            assert_eq!(no, texts("batch-title").1);
+        }
+    }
+
+    /// The pictures in one PDF (#22), started from the window: the ✕ says that the PDF is not made,
+    /// not that the files already converted stay; "Close EyeCanSee" cancels as ever. With the box not
+    /// ticked, a PDF for each, the usual question.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_question_of_one_pdf() {
+        if own_folder("quit_convert::tests::the_question_of_one_pdf") {
+            return;
+        }
+        for one in [true, false] {
+            let mut h = Harness::new(&folder(&format!("quit-convert-pdf-{one}"), &["a.png", "b.png"]));
+            h.keep_painted = true;
+            h.app.select_all();
+            h.app.open_batch(None);
+            h.app.batch_form.as_mut().unwrap().as_pdf(one);
+            h.frame(Vec::new());
+            h.key(Key::Enter);
+            // The work as if still under way: two small pictures end before the ✕.
+            h.app.batch.as_mut().unwrap().work_forever();
+            assert!(!h.close() && h.app.ending.quit_convert.asking, "did not ask");
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            let said = |id: &str| {
+                let text = h.app.i18n.t(id).replace("**", "");
+                let last = text.lines().last().unwrap().trim().trim_start_matches("- ").to_string();
+                h.painted.iter().any(|(t, _)| t.contains(&last))
+            };
+            assert_eq!((said("quit-convert-ask-pdf"), said("quit-convert-ask")), (one, !one), "{:?}", h.painted);
+            let p = h.app.batch.as_ref().and_then(|w| w.work()).unwrap().1.clone();
+            close_eyecansee(&mut h);
+            assert!(p.cancel.load(Ordering::Relaxed));
         }
     }
 }

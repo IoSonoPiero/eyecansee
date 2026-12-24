@@ -6,7 +6,6 @@ use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui::ColorImage;
-use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::RawDevelop;
@@ -21,6 +20,11 @@ use magick::*;
 // The door to ImageMagick tried with it missing (#389).
 #[cfg(test)]
 mod magick_missing;
+// The Canon CR3 files kept from ImageMagick.
+#[cfg(test)]
+mod magick_cr3;
+#[cfg(test)]
+pub(crate) use magick_cr3::cr3_start;
 
 // The layers of an XCF, from its header (audit 27/11, R11, Q11): in `decode/xcf.rs`.
 #[cfg(feature = "magick")]
@@ -30,8 +34,17 @@ mod xcf;
 #[cfg(test)]
 pub(crate) mod desktop_types;
 
+// JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
+mod jp2;
+
+// The size of a picture as it is shown (D238): in `decode/shown_size.rs`.
+mod shown_size;
+pub use shown_size::{header_shown, quarter};
+
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_limit;
+// The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
+mod svg_layers;
 #[cfg(test)]
 use svg_limit::SVG_MAX_DEPTH;
 pub(crate) use svg_limit::svg_size;
@@ -39,6 +52,7 @@ use svg_limit::svg_tree;
 pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta, present as magick_present};
 #[cfg(feature = "magick")]
 pub(crate) use magick::magick_init;
+pub(crate) use magick::{is_cr3, is_cr3_name};
 #[cfg(test)]
 pub(crate) use magick::pretend_missing as pretend_magick_missing;
 
@@ -63,7 +77,7 @@ const JPEG2000: &[&str] = &["jp2", "j2k", "j2c", "jpf", "jpx"];
 /// Extensions of formats that `image` reads under another name: cursors are icons, MPO
 /// (multi-picture) and JPS (stereo) start with an ordinary JPEG, which is the one shown, and
 /// `.jpe` is a JPEG (`.jfif` `image` knows already).
-fn image_alias(ext: &str) -> &str {
+pub(crate) fn image_alias(ext: &str) -> &str {
     match ext {
         "cur" => "ico",
         "mpo" | "jps" | "jpe" => "jpg",
@@ -153,10 +167,15 @@ pub fn is_played(name: &str) -> bool {
     is_video(name) || is_audio(name)
 }
 
-/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, and PDFs in a build
-/// with the `pdf` feature.
+/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, encrypted files, and
+/// PDFs in a build with the `pdf` feature.
 pub fn is_media(name: &str) -> bool {
-    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name)
+    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name) || is_encrypted(name)
+}
+
+/// A file encrypted with a password (`crypt`, #19): a lock in the grid, and never read there.
+pub fn is_encrypted(name: &str) -> bool {
+    ext(name).is_some_and(|e| e == "age")
 }
 
 /// A PDF, in a build with the `pdf` feature (#396): in the grid with or without the PDF engine
@@ -218,6 +237,8 @@ fn sniff(bytes: &[u8]) -> Option<Kind> {
     const HEIF_BRANDS: &[&[u8]] = &[b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis"];
     if bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|b| HEIF_BRANDS.contains(&b)) {
         Some(Kind::Heif)
+    } else if is_cr3(bytes) {
+        Some(Kind::Raw)
     } else if bytes.starts_with(&[0xFF, 0x0A]) || bytes.starts_with(b"\0\0\0\x0CJXL ") {
         Some(Kind::Jxl)
     } else if svg_content(bytes) {
@@ -246,7 +267,12 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
-        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref(), true)),
+        // Not a Canon CR3 (`magick_door`), for which it is not said to be missing either.
+        Kind::Raw => raw(bytes).or_else(|e| {
+            let crop = e.to_string() == crate::raw_meta::RAF_CROP;
+            let magick = magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name));
+            magick.or_else(|e| crop.then(|| crate::raw_meta::preview(bytes)).flatten().ok_or(e))
+        }),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
     }
@@ -269,9 +295,7 @@ pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, Strin
     };
     let svg = (kind(name) == Some(Kind::Svg)).then(|| svg_header(bytes)).flatten();
     let [w, h] = svg.map(|h| h.size).or(own).unwrap_or([img.width(), img.height()]);
-    let mut image = to_color_image(fit_texture(img));
-    image.source_size = eframe::egui::vec2(w as f32, h as f32);
-    Ok(image)
+    Ok(to_color_image(fit_texture(img)).with_source_size(eframe::egui::vec2(w as f32, h as f32)))
 }
 
 /// `img`, reduced when it is larger than a texture, without a copy of it in floats (`reduce`).
@@ -282,8 +306,8 @@ fn fit_texture(img: DynamicImage) -> DynamicImage {
 /// The own size of a picture `decode` made, when it is not the size it is shown at (a picture
 /// larger than the texture limit, an SVG): what the status bar says, as the metadata panel.
 pub fn own_size(image: &ColorImage) -> Option<[u32; 2]> {
-    let own = [image.source_size.x.round() as u32, image.source_size.y.round() as u32];
-    (own != [image.size[0] as u32, image.size[1] as u32]).then_some(own)
+    let own = [image.source_size().x.round() as u32, image.source_size().y.round() as u32];
+    (own != [image.resolution()[0] as u32, image.resolution()[1] as u32]).then_some(own)
 }
 
 /// Thumbnail for the grid, long side at most `side`.
@@ -433,8 +457,7 @@ fn jpeg_scaled_sized(bytes: &[u8], side: u32) -> Result<(DynamicImage, [u32; 2])
     let mut own = [header.width as u32, header.height as u32];
     if let Ok(o) = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).and_then(|mut d| d.orientation()) {
         img.apply_orientation(o);
-        use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-        if matches!(o, Rotate90 | Rotate90FlipH | Rotate270 | Rotate270FlipH) {
+        if quarter(o) {
             own.reverse();
         }
     }
@@ -551,15 +574,20 @@ pub fn cad_picture(bytes: &[u8], name: &str, side: u32) -> std::result::Result<D
 
 /// The drawing as a picture whose long side is `side` pixels, or only its part `region`
 /// (x, y, width, height in those pixels) drawn at `out` pixels: lines stay 1 pixel wide and
-/// texts as sharp as the screen, at any zoom.
+/// texts as sharp as the screen, at any zoom. Its errors as those of `cad::read`: ours.
 pub fn cad_render(d: &crate::cad::Drawing, side: u32, region: Option<([f32; 4], [u32; 2])>) -> std::result::Result<RgbaImage, String> {
+    // The words of the SVG library to the log: numbers of the file no picture can have (ERR2D).
+    let not_drawn = |e: String| {
+        log!("drawing not drawn: {e}");
+        crate::occt_engine::unreadable()
+    };
     let Some(([x, y, w, h], [ow, oh])) = region else {
-        let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| e.to_string())?;
+        let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
         return Ok(img.into_rgba8());
     };
     let (sx, sy) = (ow as f32 / w.max(f32::MIN_POSITIVE), oh as f32 / h.max(f32::MIN_POSITIVE));
-    let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| e.to_string())?;
-    let mut pixmap = tiny_skia::Pixmap::new(ow.max(1), oh.max(1)).ok_or("CAD: invalid dimensions")?;
+    let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
+    let mut pixmap = tiny_skia::Pixmap::new(ow.max(1), oh.max(1)).ok_or_else(|| not_drawn(format!("a part of {ow} x {oh} pixels")))?;
     resvg::render(&tree, tiny_skia::Transform::from_row(sx, 0.0, 0.0, sy, -x * sx, -y * sy), &mut pixmap.as_mut());
     Ok(pixmap_rgba(&pixmap))
 }
@@ -574,9 +602,15 @@ pub(crate) fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
 }
 
 fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<DynamicImage> {
+    svg_within(bytes, side, options, svg_layers::LAYERS_MOST)
+}
+
+/// The SVG `bytes` drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
+/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused).
+fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<DynamicImage> {
     let tree = svg_tree(bytes, options)?;
     let size = tree.size();
-    let scale = side / size.width().max(size.height());
+    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most);
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
@@ -652,12 +686,12 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
     let decoder = crate::raw_meta::raw_decoder(&src)?;
-    crate::raw_meta::tiff_size(decoder.as_ref(), bytes)?;
+    crate::raw_meta::tiff_size(decoder.as_ref(), &src, bytes)?;
     let params = RawDecodeParams::default();
     let mut img = match decoder.full_image(&src, &params) {
         Ok(Some(img)) => img,
         _ => {
-            dng_size(decoder.as_ref())?;
+            crate::raw_size::dng(decoder.as_ref(), &src, bytes)?;
             let raw = decoder.raw_image(&src, &params, false)?;
             let img = RawDevelop::default().develop_intermediate(&raw)?.to_dynamic_image().ok_or("RAW: development failed")?;
             // rawler 0.8.0 develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and
@@ -671,20 +705,10 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
             }
         }
     };
-    let exif = crate::raw_meta::metadata(decoder.as_ref(), &src).and_then(|m| m.exif.orientation).or_else(|| crate::raw_meta::orientation(bytes));
-    if let Some(o) = exif.and_then(|o| Orientation::from_exif(o as u8)) {
+    if let Some(o) = crate::raw_meta::orientation_of(decoder.as_ref(), &src, bytes) {
         img.apply_orientation(o);
     }
     Ok(img)
-}
-
-/// The sensor's size as a DNG's tags declare it, checked before rawler asks for its memory. The
-/// other RAW formats have no such tags that rawler shows (`ifd` is DNG's only).
-fn dng_size(decoder: &dyn rawler::decoders::Decoder) -> Result<()> {
-    use rawler::tags::TiffCommonTag;
-    let Ok(Some(ifd)) = decoder.ifd(rawler::decoders::WellKnownIFD::Raw) else { return Ok(()) };
-    let get = |tag| ifd.get_entry(tag).map_or(0, |e| e.force_usize(0) as u64);
-    Ok(crate::pixel_limit::check(get(TiffCommonTag::ImageWidth), get(TiffCommonTag::ImageLength))?)
 }
 
 fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
@@ -721,9 +745,7 @@ fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
             .map_err(|_| "PSD: unsupported variant")??;
             DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, rgba).ok_or("PSD: buffer")?)
         }
-        e if JPEG2000.contains(&e) => {
-            whole(hayro_jpeg2000::Image::new(bytes, &Default::default())?)?
-        }
+        e if JPEG2000.contains(&e) => jp2::decode(bytes)?,
         // These limits bound only the PNG's own buffers, a row at a time: the picture is `whole`'s.
         "ora" => whole(ora::OpenRasterDecoder::with_limits(r, image::Limits::default())?)?,
         "pcx" => whole(pcx::PCXDecoder::new(r)?)?,
@@ -827,7 +849,7 @@ pub(crate) mod tests {
             v
         };
         let big = decode(&png(8200, 4), "big.png").unwrap();
-        assert_eq!(big.size[0], 8192);
+        assert_eq!(big.resolution()[0], 8192);
         assert_eq!(own_size(&big), Some([8200, 4]));
         assert_eq!(own_size(&decode(&png(30, 20), "small.png").unwrap()), None);
     }
@@ -846,9 +868,9 @@ pub(crate) mod tests {
         let bytes = c.compress_to_vec(pixels).unwrap();
         let shown = decode(&bytes, "a.jpg").unwrap();
         let before = to_color_image(jpeg_scaled(&bytes, u32::MAX).unwrap().resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle));
-        assert_eq!(shown.size, before.size);
+        assert_eq!(shown.resolution(), before.resolution());
         assert_eq!(own_size(&shown), Some([w, h]));
-        let diff: Vec<u8> = shown.pixels.iter().zip(&before.pixels).flat_map(|(a, b)| [a.r().abs_diff(b.r()), a.g().abs_diff(b.g()), a.b().abs_diff(b.b())]).collect();
+        let diff: Vec<u8> = shown.pixels().iter().zip(before.pixels()).flat_map(|(a, b)| [a.r().abs_diff(b.r()), a.g().abs_diff(b.g()), a.b().abs_diff(b.b())]).collect();
         let mean = diff.iter().map(|&d| f64::from(d)).sum::<f64>() / diff.len() as f64;
         assert!(mean < 2.0, "mean difference {mean}");
         // EXIF orientation 6 (turned 90°), in an APP1 segment after SOI.
@@ -860,12 +882,12 @@ pub(crate) mod tests {
         app1.extend(0u32.to_le_bytes());
         let turned = [&bytes[..2], &app1, &bytes[2..]].concat();
         let shown = decode(&turned, "a.jpg").unwrap();
-        assert_eq!(shown.size, [before.size[1], before.size[0]]);
+        assert_eq!(shown.resolution(), [before.resolution()[1], before.resolution()[0]]);
         assert_eq!(own_size(&shown), Some([h, w]));
         let o = crate::encode::Options { format: crate::encode::Format::Jpeg, jpeg_lossless: true, ..Default::default() };
         let lossless = crate::encode::Original::with_meta(DynamicImage::ImageRgb8(image::RgbImage::new(8200, 4)), &[]).encode(&o).unwrap();
         let shown = decode(&lossless, "a.jpg").unwrap();
-        assert_eq!((shown.size, own_size(&shown)), ([8192, 4], Some([8200, 4])));
+        assert_eq!((shown.resolution(), own_size(&shown)), ([8192, 4], Some([8200, 4])));
     }
 
     /// The thumbnail of a JPEG smaller than the thumbnail is the picture at its own size, as a
@@ -897,14 +919,14 @@ pub(crate) mod tests {
         let mut gif = Vec::new();
         let frame = |c| image::Frame::new(image::RgbaImage::from_pixel(4, 4, c));
         image::codecs::gif::GifEncoder::new(&mut gif).encode_frames([frame(red), frame(blue)]).unwrap();
-        let first = decode(&gif, "a.gif").unwrap().pixels[0];
+        let first = decode(&gif, "a.gif").unwrap().pixels()[0];
         assert!(first.r() > 200 && first.b() < 50, "{first:?}");
         let mut tiff = Vec::new();
         let mut enc = tiff::encoder::TiffEncoder::new(std::io::Cursor::new(&mut tiff)).unwrap();
         for c in [[255u8, 0, 0], [0, 0, 255]] {
             enc.write_image::<tiff::encoder::colortype::RGB8>(4, 4, &c.repeat(16)).unwrap();
         }
-        assert_eq!(decode(&tiff, "a.tif").unwrap().pixels[0], Color32::RED);
+        assert_eq!(decode(&tiff, "a.tif").unwrap().pixels()[0], Color32::RED);
     }
 
     #[test]
@@ -921,10 +943,10 @@ pub(crate) mod tests {
 
         let svg_src = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
         let img = decode(svg_src, "x.svg").unwrap();
-        assert_eq!(img.size, [2048, 1024]);
+        assert_eq!(img.resolution(), [2048, 1024]);
         // The status bar says the SVG's own size, as the metadata panel.
         assert_eq!(own_size(&img), Some([20, 10]));
-        assert_eq!(img.pixels[0], eframe::egui::Color32::RED);
+        assert_eq!(img.pixels()[0], eframe::egui::Color32::RED);
         // Its own size in the metadata panel, not the one it is drawn at; no colour model.
         let h = header(svg_src, "x.svg").unwrap();
         assert_eq!((h.format.as_str(), h.size, h.color.is_none()), ("SVG", [20, 10], true));
@@ -933,12 +955,12 @@ pub(crate) mod tests {
         let mut png = Vec::new();
         RgbaImage::new(3, 2).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         // Wrong extension: the PNG content is recognised anyway.
-        assert_eq!(decode(&png, "photo.heic").unwrap().size, [3, 2]);
+        assert_eq!(decode(&png, "photo.heic").unwrap().resolution(), [3, 2]);
 
         // TGA has no signature: the extension must be enough.
         let mut tga = Vec::new();
         RgbaImage::new(4, 1).write_to(&mut Cursor::new(&mut tga), image::ImageFormat::Tga).unwrap();
-        assert_eq!(decode(&tga, "x.tga").unwrap().size, [4, 1]);
+        assert_eq!(decode(&tga, "x.tga").unwrap().resolution(), [4, 1]);
 
         assert!(decode(b"I am not an image", "x.jpg").is_err());
         assert_eq!(thumbnail(&png, "x.png", 2).unwrap().width(), 2);
@@ -952,7 +974,7 @@ pub(crate) mod tests {
         let near = |got: [u8; 4], what: &str| assert!(got.iter().zip([255u8, 128, 0, 128]).all(|(&g, w)| g.abs_diff(w) <= 2), "{what}: {got:?}");
         let img = svg(half.as_bytes()).unwrap().to_rgba8();
         near(img.get_pixel(img.width() / 2, img.height() / 2).0, "picture");
-        near(crate::icons::render(half, 8).pixels[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
+        near(crate::icons::render(half, 8).pixels()[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
         // The app's icon: its pixels as tiny-skia draws them, each one unmultiplied.
         let side = 48;
         let tree = usvg::Tree::from_data(crate::test_copy::ICON_SVG, &usvg_plain()).unwrap();
@@ -980,7 +1002,7 @@ pub(crate) mod tests {
         ];
         for start in starts {
             let bytes = format!("{start}{svg}").into_bytes();
-            let img = decode(&bytes, "x.jpg").map(|i| (i.size, i.pixels[0]));
+            let img = decode(&bytes, "x.jpg").map(|i| (i.resolution(), i.pixels()[0]));
             assert_eq!(img, Ok(([2048, 1024], eframe::egui::Color32::RED)), "starting with {start:?}");
             assert!(sniff(&bytes) == Some(Kind::Svg), "not recognised: {start:?}");
             assert_eq!(decode_full(&bytes, "x.jpg").map(|i| (i.width(), i.height())), Ok((2048, 1024)));
@@ -1129,9 +1151,9 @@ pub(crate) mod tests {
             let t = std::time::Instant::now();
             match decode(&std::fs::read(&p).unwrap(), &name) {
                 Ok(img) => {
-                    println!("OK   {name:28} {:?} {:?}", img.size, t.elapsed());
+                    println!("OK   {name:28} {:?} {:?}", img.resolution(), t.elapsed());
                     if let Some(out) = &out {
-                        let [w, h] = img.size.map(|s| s as u32);
+                        let [w, h] = img.resolution().map(|s| s as u32);
                         let rgba = RgbaImage::from_raw(w, h, img.as_raw().to_vec()).unwrap();
                         rgba.save(out.join(format!("{name}.png"))).unwrap();
                     }
@@ -1269,7 +1291,7 @@ pub(crate) mod tests {
         let picture = |f: &str| kind(&format!("x.{}", f.to_lowercase())).is_some_and(|k| k != Kind::Svg);
         let others: Vec<&String> = formats.iter().filter(|f| may(PolicyDomain::Coder, PolicyRights::Read, f) && !picture(f)).collect();
         assert!(others.is_empty(), "read by ImageMagick, not pictures EyeCanSee opens: {others:?}");
-        for f in ["MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
+        for f in ["CR3", "CRM", "MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
             assert!(!may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} read");
         }
         for f in ["XCF", "PICT", "MIFF", "MNG", "JNG", "WPG", "PSB", "PSD", "PNG", "JPEG", "TIFF", "WEBP", "DNG", "CR2"] {

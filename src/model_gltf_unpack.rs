@@ -95,7 +95,7 @@ pub fn plain(bytes: &[u8], sibling: Sibling, unpacked: &Unpacked) -> Result<Opti
     let json = serde_json::to_vec(&j).map_err(|e| e.to_string())?;
     // A GLB gives its sizes in 32 bits.
     if json.len().saturating_add(p.data.len()) > u32::MAX as usize - 64 {
-        return Err("glTF too large once unpacked".into());
+        return Err(crate::model_limit::too_many(crate::model_limit::MEMORY, u32::MAX));
     }
     Ok(Some(glb(&json, p.data)))
 }
@@ -258,7 +258,7 @@ impl Packed<'_> {
             let n = att.get_num_components();
             // `points` is the largest index in the faces: a made-up one asks for gigabytes.
             if points.checked_mul(n * 4).is_none_or(|b| b > MAX_DECODED) {
-                return Err("Draco data too large".into());
+                return Err(crate::model_limit::too_many(crate::model_limit::MEMORY, MAX_DECODED));
             }
             self.unpacked.spend((points * n * 4) as u64)?;
             let values = draco_values(att, points, normalized);

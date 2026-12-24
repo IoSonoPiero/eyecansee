@@ -1,7 +1,15 @@
-// EyeCanSee's CAD engine: a small C interface over Open CASCADE Technology (LGPL 2.1 with the
-// OCCT exception), built by tools/build-occt-linux.sh into one library downloaded when needed
-// (src/component.rs). It reads a STEP, IGES or BREP file and gives its surfaces as triangles,
-// placed as in the assembly, with the colour of each triangle. Read by src/occt.rs.
+// EyeCanSee's CAD engine: Open CASCADE Technology (LGPL 2.1 with the OCCT exception) reading a
+// STEP, IGES or BREP file and giving its surfaces as triangles, placed as in the assembly, with the
+// colour of each triangle. The heart of the program eyecansee-occt-engine (ecs_occt_main.cpp),
+// built by tools/build-occt-linux.sh and tools/build-occt-windows.ps1 and downloaded when needed
+// (src/component.rs). Up to 8.0.2-1 this was a library loaded inside EyeCanSee (#175).
+
+#ifdef _WIN32
+// Before OCCT's headers, which include it without the conversions from UTF-16 (NONLS).
+#define NOMINMAX
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
 
 #include <BinTools.hxx>
 #include <BRepBndLib.hxx>
@@ -15,6 +23,7 @@
 #include <RWMesh_FaceIterator.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <Standard_Failure.hxx>
+#include <Standard_OutOfMemory.hxx>
 #include <Standard_Version.hxx>
 #include <TDocStd_Document.hxx>
 #include <TopExp_Explorer.hxx>
@@ -23,58 +32,55 @@
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <XCAFPrs_DocumentExplorer.hxx>
+#include <OSD_ThreadPool.hxx>
 
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <new>
 #include <string>
 #include <vector>
-
-#ifdef _WIN32
-#define ECS_EXPORT extern "C" __declspec(dllexport)
-#else
-#define ECS_EXPORT extern "C" __attribute__((visibility("default")))
+#ifdef __linux__
+#include <dirent.h>
 #endif
 
-extern "C" {
-// The interface's version: src/occt.rs refuses a library with another one.
-#define ECS_OCCT_API 1
+#include "ecs_step_pieces.hpp"
 
-// Filled by ecs_occt_read; freed with ecs_occt_free.
-typedef struct EcsMesh {
-    float* pos;        // 3 per vertex
-    uint32_t vertices;
-    uint32_t* tris;    // 3 per triangle, indices into pos
-    uint32_t triangles;
-    uint8_t* colors;   // 3 per triangle (sRGB), or NULL when the file has none
-    char error[512];   // set when ecs_occt_read fails
-} EcsMesh;
-}
+// What ecs_occt_read gives: 3 floats per vertex, 3 indices per triangle into them, 3 sRGB
+// bytes per triangle (meant only when `coloured`).
+struct EcsMesh {
+    std::vector<float> pos;
+    std::vector<uint32_t> tris;
+    std::vector<uint8_t> colors;
+    bool coloured = false;
+};
 
 enum Kind { STEP = 0, IGES = 1, BREP = 2 };
 
-static void fail(EcsMesh* out, const std::string& what) {
-    std::strncpy(out->error, what.c_str(), sizeof(out->error) - 1);
-    out->error[sizeof(out->error) - 1] = 0;
-}
+// The out of memory error: the same text for OCCT's allocator and for C++'s.
+static const char* const OUT_OF_MEMORY = "out of memory";
 
 // The file into an XCAF document: shapes, assembly placements and colours.
-static Handle(TDocStd_Document) load(const char* path, int kind, EcsMesh* out) {
+static Handle(TDocStd_Document) load(const char* path, int kind, std::string& error) {
     Handle(TDocStd_Document) doc;
     XCAFApp_Application::GetApplication()->NewDocument("BinXCAF", doc);
     if (kind == STEP) {
+        if (!EcsStepController::use(path)) {
+            error = "CAD engine: the STEP reader did not start";
+            return nullptr;
+        }
         STEPCAFControl_Reader reader;
         reader.SetColorMode(true);
         reader.SetNameMode(false);
         reader.SetLayerMode(false);
         if (reader.ReadFile(path) != IFSelect_RetDone) {
-            fail(out, "not a STEP file, or damaged");
+            error = "not a STEP file, or damaged";
             return nullptr;
         }
         if (!reader.Transfer(doc)) {
-            fail(out, "nothing could be read from the STEP file");
+            error = "nothing could be read from the STEP file";
             return nullptr;
         }
     } else if (kind == IGES) {
@@ -83,11 +89,11 @@ static Handle(TDocStd_Document) load(const char* path, int kind, EcsMesh* out) {
         reader.SetNameMode(false);
         reader.SetLayerMode(false);
         if (reader.ReadFile(path) != IFSelect_RetDone) {
-            fail(out, "not an IGES file, or damaged");
+            error = "not an IGES file, or damaged";
             return nullptr;
         }
         if (!reader.Transfer(doc)) {
-            fail(out, "nothing could be read from the IGES file");
+            error = "nothing could be read from the IGES file";
             return nullptr;
         }
     } else {
@@ -97,14 +103,14 @@ static Handle(TDocStd_Document) load(const char* path, int kind, EcsMesh* out) {
         if (!BRepTools::Read(shape, path, builder) || shape.IsNull()) {
             shape.Nullify();
             if (!BinTools::Read(shape, path) || shape.IsNull()) {
-                fail(out, "not a BREP file, or damaged");
+                error = "not a BREP file, or damaged";
                 return nullptr;
             }
         }
         // Without faces nothing would be drawn; a lone edge running to infinity (OCCT's tests)
         // made the document's handling of the shape endless.
         if (!TopExp_Explorer(shape, TopAbs_FACE).More()) {
-            fail(out, "no surfaces in the file");
+            error = "no surfaces in the file";
             return nullptr;
         }
         XCAFDoc_DocumentTool::ShapeTool(doc->Main())->AddShape(shape);
@@ -113,7 +119,7 @@ static Handle(TDocStd_Document) load(const char* path, int kind, EcsMesh* out) {
 }
 
 // Triangles for every surface, fine enough for the size of the whole model.
-static bool mesh(const Handle(TDocStd_Document)& doc, EcsMesh* out) {
+static bool mesh(const Handle(TDocStd_Document)& doc, std::string& error) {
     NCollection_Sequence<TDF_Label> roots;
     XCAFDoc_DocumentTool::ShapeTool(doc->Main())->GetFreeShapes(roots);
     TopoDS_Compound all;
@@ -129,7 +135,7 @@ static bool mesh(const Handle(TDocStd_Document)& doc, EcsMesh* out) {
     Bnd_Box box;
     BRepBndLib::Add(all, box);
     if (box.IsVoid() || box.IsOpen() || box.SquareExtent() > 1e30) {
-        fail(out, "no surfaces in the file");
+        error = "no surfaces in the file";
         return false;
     }
     const double diag = std::sqrt(box.SquareExtent());
@@ -138,91 +144,135 @@ static bool mesh(const Handle(TDocStd_Document)& doc, EcsMesh* out) {
     return true;
 }
 
-ECS_EXPORT int ecs_occt_api(void) {
-    return ECS_OCCT_API;
-}
-
-ECS_EXPORT const char* ecs_occt_version(void) {
-    return OCC_VERSION_COMPLETE;
-}
-
-// kind: 0 STEP, 1 IGES, 2 BREP. Returns 0 when read, otherwise `out->error` says why.
-ECS_EXPORT int ecs_occt_read(const char* path, int kind, EcsMesh* out) {
-    std::memset(out, 0, sizeof(*out));
-    try {
-        // No messages on the terminal of the app.
-        Message::DefaultMessenger()->RemovePrinters(STANDARD_TYPE(Message_Printer));
-        Handle(TDocStd_Document) doc = load(path, kind, out);
-        if (doc.IsNull() || !mesh(doc, out)) return 1;
-        std::vector<float> pos;
-        std::vector<uint32_t> tris;
-        std::vector<uint8_t> colors;
-        bool coloured = false;
-        for (XCAFPrs_DocumentExplorer parts(doc, XCAFPrs_DocumentExplorerFlags_OnlyLeafNodes); parts.More(); parts.Next()) {
-            const XCAFPrs_DocumentNode& node = parts.Current();
-            for (RWMesh_FaceIterator face(node.RefLabel, node.Location, true, node.Style); face.More(); face.Next()) {
-                if (face.IsEmpty()) continue;
-                const size_t base = pos.size() / 3;
-                if (base + face.NbNodes() > UINT32_MAX / 2) {
-                    fail(out, "too many triangles");
-                    return 1;
-                }
-                for (int n = face.NodeLower(); n <= face.NodeUpper(); ++n) {
-                    gp_Pnt p = face.NodeTransformed(n);
-                    pos.push_back((float)p.X());
-                    pos.push_back((float)p.Y());
-                    pos.push_back((float)p.Z());
-                }
-                uint8_t rgb[3] = {200, 205, 214};
-                if (face.HasFaceColor()) {
-                    coloured = true;
-                    double r, g, b;
-                    face.FaceColor().GetRGB().Values(r, g, b, Quantity_TOC_sRGB);
-                    rgb[0] = (uint8_t)std::lround(r * 255.0);
-                    rgb[1] = (uint8_t)std::lround(g * 255.0);
-                    rgb[2] = (uint8_t)std::lround(b * 255.0);
-                }
-                for (int t = face.ElemLower(); t <= face.ElemUpper(); ++t) {
-                    Poly_Triangle tri = face.TriangleOriented(t);
-                    for (int k = 1; k <= 3; ++k) tris.push_back((uint32_t)(base + tri.Value(k) - face.NodeLower()));
-                    colors.insert(colors.end(), rgb, rgb + 3);
-                }
+// The surfaces of the model as triangles, placed as in the assembly.
+static std::string collect(const Handle(TDocStd_Document)& doc, EcsMesh& out) {
+    for (XCAFPrs_DocumentExplorer parts(doc, XCAFPrs_DocumentExplorerFlags_OnlyLeafNodes); parts.More(); parts.Next()) {
+        const XCAFPrs_DocumentNode& node = parts.Current();
+        for (RWMesh_FaceIterator face(node.RefLabel, node.Location, true, node.Style); face.More(); face.Next()) {
+            if (face.IsEmpty()) continue;
+            const size_t base = out.pos.size() / 3;
+            if (base + face.NbNodes() > UINT32_MAX / 2) return "too many triangles";
+            for (int n = face.NodeLower(); n <= face.NodeUpper(); ++n) {
+                gp_Pnt p = face.NodeTransformed(n);
+                out.pos.push_back((float)p.X());
+                out.pos.push_back((float)p.Y());
+                out.pos.push_back((float)p.Z());
+            }
+            uint8_t rgb[3] = {200, 205, 214};
+            if (face.HasFaceColor()) {
+                out.coloured = true;
+                double r, g, b;
+                face.FaceColor().GetRGB().Values(r, g, b, Quantity_TOC_sRGB);
+                rgb[0] = (uint8_t)std::lround(r * 255.0);
+                rgb[1] = (uint8_t)std::lround(g * 255.0);
+                rgb[2] = (uint8_t)std::lround(b * 255.0);
+            }
+            for (int t = face.ElemLower(); t <= face.ElemUpper(); ++t) {
+                Poly_Triangle tri = face.TriangleOriented(t);
+                for (int k = 1; k <= 3; ++k) out.tris.push_back((uint32_t)(base + tri.Value(k) - face.NodeLower()));
+                out.colors.insert(out.colors.end(), rgb, rgb + 3);
             }
         }
-        if (tris.empty()) {
-            fail(out, "no surfaces in the file");
-            return 1;
-        }
-        out->vertices = (uint32_t)(pos.size() / 3);
-        out->triangles = (uint32_t)(tris.size() / 3);
-        out->pos = (float*)std::malloc(pos.size() * sizeof(float));
-        out->tris = (uint32_t*)std::malloc(tris.size() * sizeof(uint32_t));
-        if (!out->pos || !out->tris) {
-            fail(out, "out of memory");
-            return 1;
-        }
-        std::memcpy(out->pos, pos.data(), pos.size() * sizeof(float));
-        std::memcpy(out->tris, tris.data(), tris.size() * sizeof(uint32_t));
-        if (coloured) {
-            out->colors = (uint8_t*)std::malloc(colors.size());
-            if (out->colors) std::memcpy(out->colors, colors.data(), colors.size());
-        }
-        return 0;
-    } catch (const Standard_Failure& e) {
-        fail(out, std::string("CAD engine: ") + e.what());
-    } catch (const std::exception& e) {
-        fail(out, std::string("CAD engine: ") + e.what());
-    } catch (...) {
-        fail(out, "CAD engine: unknown error");
     }
-    return 1;
+    if (out.tris.size() / 3 > UINT32_MAX / 2) return "too many triangles";
+    if (out.tris.empty()) return "no surfaces in the file";
+    return "";
 }
 
-ECS_EXPORT void ecs_occt_free(EcsMesh* m) {
-    std::free(m->pos);
-    std::free(m->tris);
-    std::free(m->colors);
-    m->pos = nullptr;
-    m->tris = nullptr;
-    m->colors = nullptr;
+// The threads of OCCT's pool, all started at once while the engine is still small (#175).
+// Open CASCADE starts them the first time it meshes, in parallel, and does not look whether
+// each one started: one that did not (no room left under the memory cap for its stack) is
+// then waited for forever. Started here, they fit; if one does not, it is known now.
+// Derived from OSD_ThreadPool only to reach its job interface, as OCCT's own OSD_Parallel does.
+class EcsThreads : public OSD_ThreadPool {
+    struct Nothing : JobInterface {
+        void Perform(int) override {}
+    };
+
+    class Start : public Launcher {
+    public:
+        Start() : Launcher(*OSD_ThreadPool::DefaultPool(), -1) {}
+
+        // Every thread of the pool woken with a job that does nothing. False when one of them
+        // does not exist: then it must never be waited for.
+        bool all() {
+            // Not on the stack: without the wait below, a thread that starts late runs it after
+            // this function has returned.
+            static Nothing job;
+            const int before = threads();
+            // Each thread not yet started is created here, this one runs the job last.
+            run(job);
+            const int now = threads();
+            if (before >= 0 && now >= 0 && now - before < NbThreads() - 1) return false;
+            wait();
+            return true;
+        }
+    };
+
+    // The threads this process has, or -1 when the system does not say: a thread that did not
+    // start is then waited for (the time EyeCanSee gives the engine still ends it). Windows may
+    // have started some of its own before (to load the DLLs), so only the new ones count.
+    static int threads() {
+        int n = -1;
+#ifdef __linux__
+        if (DIR* tasks = opendir("/proc/self/task")) {
+            n = 0;
+            while (const dirent* t = readdir(tasks))
+                if (t->d_name[0] != '.') ++n;
+            closedir(tasks);
+        }
+#elif defined(_WIN32)
+        const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (all == INVALID_HANDLE_VALUE) return n;
+        THREADENTRY32 t = {};
+        t.dwSize = sizeof(t);
+        if (Thread32First(all, &t)) {
+            n = 0;
+            do {
+                if (t.th32OwnerProcessID == GetCurrentProcessId()) ++n;
+            } while (Thread32Next(all, &t));
+        }
+        CloseHandle(all);
+#endif
+        return n;
+    }
+
+public:
+    static bool start() {
+        try {
+            return Start().all();
+        } catch (...) {
+            return false;
+        }
+    }
+};
+
+// Whether a failure of Open CASCADE is memory that ran out: also when a thread of its pool ran
+// out, which comes back as "Standard_OutOfMemory: ..." or "St9bad_alloc: ..." (OSD_ThreadPool).
+static bool out_of_memory(const char* what) {
+    return what && (std::strstr(what, "OutOfMemory") || std::strstr(what, "bad_alloc"));
+}
+
+// kind: 0 STEP, 1 IGES, 2 BREP. Returns "" when read into `out`, otherwise why not (in English,
+// shown by EyeCanSee as it is).
+static std::string ecs_occt_read(const char* path, int kind, EcsMesh& out) {
+    std::string error;
+    try {
+        // No messages: the engine's output is only its answer.
+        Message::DefaultMessenger()->RemovePrinters(STANDARD_TYPE(Message_Printer));
+        Handle(TDocStd_Document) doc = load(path, kind, error);
+        if (doc.IsNull() || !mesh(doc, error)) return error;
+        return collect(doc, out);
+    } catch (const Standard_OutOfMemory&) {
+        return OUT_OF_MEMORY;
+    } catch (const Standard_Failure& e) {
+        if (out_of_memory(e.what())) return OUT_OF_MEMORY;
+        return std::string("CAD engine: ") + e.what();
+    } catch (const std::bad_alloc&) {
+        return OUT_OF_MEMORY;
+    } catch (const std::exception& e) {
+        return std::string("CAD engine: ") + e.what();
+    } catch (...) {
+        return "CAD engine: unknown error";
+    }
 }

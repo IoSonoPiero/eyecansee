@@ -246,10 +246,10 @@ fn notified(text: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 async fn notify(text: &str) -> zbus::Result<()> {
-    use zbus::zvariant::Value;
+    use zbus::Variant;
     let conn = zbus::Connection::session().await?;
     let portal = zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Notification").await?;
-    let notice = std::collections::HashMap::from([("title", Value::from("EyeCanSee")), ("body", Value::from(text)), ("priority", Value::from("urgent"))]);
+    let notice = std::collections::HashMap::from([("title", Variant::from("EyeCanSee")), ("body", Variant::from(text)), ("priority", Variant::from("urgent"))]);
     portal.call_method("AddNotification", &("no-window", notice)).await?;
     Ok(())
 }

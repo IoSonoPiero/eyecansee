@@ -1,19 +1,11 @@
 // In release on Windows, no console window next to the program's window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The tests put their files with opendal itself (`source/dal.rs`).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-/// Diagnostic log: with `EYECANSEE_LOG=1` writes to stderr what happens, with the seconds since
-/// startup; with `EYECANSEE_LOG=<file>` appends it to that file, so the instance started again
-/// after an engine is downloaded (which inherits the variable) writes on in the same log; without
-/// the variable, Options > Diagnostics writes a file for each start (`logging`, #189).
-/// Defined before the modules so they can use it too.
-macro_rules! log {
-    ($($arg:tt)*) => {
-        if $crate::logging::log_enabled() {
-            $crate::logging::log_line(&format!($($arg)*));
-        }
-    };
-}
-
+// First: the modules after it use its `log!`.
+#[macro_use]
+mod logging;
 mod actions;
 mod addons_ui;
 mod address;
@@ -53,11 +45,13 @@ mod cad_measure;
 mod cad_shape;
 mod cad_shx;
 mod clip_edit;
+mod clip_keys;
 mod clip_open;
 mod cad_svg;
 mod cad_text;
 mod cad_units;
 mod cad_view;
+mod columns;
 mod component;
 mod download_fault;
 mod downloads;
@@ -67,6 +61,14 @@ mod convert;
 mod copy_count;
 mod copy_image;
 mod copy_image_app;
+mod crypt;
+mod crypt_app;
+mod crypt_job;
+mod crypt_left;
+mod crypt_page;
+mod crypt_said;
+mod crypt_wait;
+mod decrypt_page;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
@@ -96,6 +98,7 @@ mod first_start_ui;
 mod ffmpeg;
 mod ffmpeg_ask;
 mod ffmpeg_files;
+mod ffmpeg_tracks;
 mod file_dialogs;
 mod file_undo;
 mod file_undo_app;
@@ -113,7 +116,9 @@ mod gps_track;
 mod gpu_start;
 mod grid;
 mod grid_bar;
+mod grid_cell;
 mod grid_keys;
+mod grid_list;
 #[cfg(feature = "heif")]
 mod heic_plugin;
 mod heic_write;
@@ -136,7 +141,6 @@ mod ignored_list;
 mod listing;
 mod loader;
 mod log_options;
-mod logging;
 mod magick_addon;
 #[cfg(all(windows, feature = "magick"))]
 mod magick_win;
@@ -156,10 +160,13 @@ mod meta_strip;
 mod meta_write;
 mod mwg;
 mod pixel_limit;
+mod pixel_order;
 mod portal_request;
 mod reduce;
 mod view_memory;
+mod raw_counts;
 mod raw_meta;
+mod raw_size;
 mod model;
 mod model_3mf;
 mod model_3ds;
@@ -187,11 +194,13 @@ mod model_x3d;
 mod model_view;
 mod mipmap;
 mod exif_place;
+mod exif_thumb;
 mod smooth_gpu;
 mod turn_undo;
 mod motion;
 mod motion_view;
 mod mp4;
+mod mp4_data;
 mod mpv;
 mod mpv_load;
 mod mpv_player;
@@ -204,6 +213,7 @@ mod name_find;
 mod name_match;
 mod navigation;
 mod occt;
+mod occt_engine;
 mod other_windows;
 mod open_copy;
 mod opening;
@@ -218,6 +228,9 @@ mod network_panel;
 mod drive_moved;
 mod greyed;
 mod held;
+mod page_bar;
+mod pages_jobs;
+mod pages_page;
 mod paint;
 mod phone_copy_window;
 mod phone_left;
@@ -251,6 +264,8 @@ mod pdf_options;
 #[cfg(feature = "pdf")]
 mod pdf_page;
 #[cfg(feature = "pdf")]
+mod pdf_pages;
+#[cfg(feature = "pdf")]
 mod pdf_password;
 #[cfg(feature = "pdf")]
 mod pdf_password_view;
@@ -270,7 +285,6 @@ mod place_watch;
 mod presets;
 #[cfg(feature = "print")]
 mod print;
-#[cfg(feature = "print")]
 mod print_layout;
 #[cfg(all(feature = "print", windows))]
 mod print_win;
@@ -282,6 +296,7 @@ mod proc_lock;
 mod process_end;
 mod psd;
 mod quit_convert;
+mod quit_jobs;
 mod quit_phone;
 mod render3d;
 mod render_gpu;
@@ -294,6 +309,7 @@ mod edit_page;
 mod save_back;
 mod save_dialogs;
 mod save_lock;
+mod save_stop;
 mod section_view;
 mod selection;
 mod server_manager;
@@ -307,6 +323,7 @@ mod shots;
 mod sftp;
 mod single;
 mod slideshow;
+mod small_pages;
 mod source;
 mod subtitle_files;
 mod theme;
@@ -330,8 +347,10 @@ mod test_wait;
 mod read_live;
 #[cfg(all(test, unix))]
 mod still_reads;
+mod stick;
 mod thumbcache;
 mod ticked;
+mod tiff_file;
 mod tips;
 mod toolbar;
 mod toolbar_end;
@@ -382,9 +401,13 @@ mod audit_family_1;
 mod audit_servers;
 #[cfg(test)]
 mod window_keys;
+#[cfg(windows)]
+mod win_job;
 mod win_root;
 #[cfg(test)]
 mod viewer_keys_tests;
+#[cfg(test)]
+mod viewer_card_tests;
 #[cfg(all(test, not(windows)))]
 mod deletion_by_place;
 
@@ -401,20 +424,11 @@ use loader::{Loader, Msg};
 use settings::Settings;
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
+pub(crate) use app_start::version;
 pub(crate) use file_dialogs::PasteAsk;
 pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
 pub(crate) use tree::Focus;
-
-/// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
-fn version() -> &'static str {
-    include_str!("../VERSION").trim()
-}
-
-/// Images kept in memory around the one open in the viewer, on each side.
-const AROUND: usize = 2;
-/// Seconds between attempts on a phone that shows no storage (like the device check).
-const RETRY_SECS: f64 = 2.0;
 
 struct App {
     i18n: I18n,
@@ -478,6 +492,8 @@ struct App {
     bar_drag: Option<BarDrag>,
     /// Files dragged onto a folder (#362).
     drag: drag::Drags,
+    /// The items in sight, for the other view to open on them (`grid_list`).
+    grid_shown: grid_list::Shown,
     /// Area of the grid's cells in the previous frame (the bar is on its right).
     grid_rect: Option<egui::Rect>,
     /// Tab pressed (`Some(true)` with Shift: reverse direction), removed from the input before
@@ -513,6 +529,9 @@ struct App {
     /// Flips and quarter turns of the open image, not saved yet (Image > Transform); they go
     /// with the zoom when another image opens.
     turn: transform::Turn,
+    /// The file `turn` and the question about it are of: the last one the viewer showed
+    /// (`App::turn_keeps_to_its_file`).
+    turn_of: Option<String>,
     /// Save as… wrote the original in the viewer into a new file of its folder: the original
     /// still drawn turned, not a change, until the viewer shows the new file (`held`).
     turn_saved_as: Option<held::SavedAs>,
@@ -522,9 +541,9 @@ struct App {
     files_undo: file_undo_app::Files,
     /// What EyeCanSee did with the copies left to a phone, in a box in the corner (C1V, B).
     phone_left_box: Option<phone_left::LeftBox>,
-    /// "Save" asked and prepared: the image, its turn, the file to write and whether it lost
-    /// quality, for the confirmation of the overwrite.
-    save_ready: Option<(String, transform::Turn, Arc<Vec<u8>>, bool)>,
+    /// "Save" asked and prepared: the image, its turn and the file to write, for the confirmation
+    /// of the overwrite.
+    save_ready: Option<(String, transform::Turn, loader::Made)>,
     /// "Save" asked on a picture too large for the memory once decoded: the image, its turn and
     /// the memory it needs, for the question (`view_memory::save_big_window`).
     save_big: Option<(String, transform::Turn, u64)>,
@@ -541,8 +560,10 @@ struct App {
     held: Option<held::Held>,
     /// Leaving an image with changes not saved: what was asked, while the question is open.
     after_turn: Option<save_dialogs::After>,
-    /// The same, after Save was chosen: done once the save is confirmed.
-    after_save: Option<save_dialogs::After>,
+    /// The Save under way, also of Ctrl+S; what was asked is done once the file is written.
+    after_save: Option<save_dialogs::Leaving>,
+    /// The saves whose picture was left while they were prepared (`save_dialogs::left`).
+    left_saves: Vec<save_dialogs::left::Left>,
     /// A message in a window (a "Save" refused, how a grid save went), with its title.
     notice: Option<save_dialogs::Notice>,
     /// KDE holds the phone: asking whether to terminate kiod (`kiod_window`).
@@ -569,6 +590,8 @@ struct App {
     unlock: Option<vault_page::Unlock>,
     /// The saved servers, listed in the left panel.
     saved_servers: Vec<servers::Saved>,
+    /// Their plain file there and unreadable (SVL): the panel says it (`servers::load_said`).
+    servers_unreadable: bool,
     /// The folder last open in each source (by base; a phone or a server entered from its row in
     /// the left panel, by that row's address: `place_key`), to go back to it from the left panel.
     last_dirs: HashMap<String, String>,
@@ -603,12 +626,13 @@ struct App {
     lasting_closed: Option<String>,
     /// The ✕ closed what the bar said of the settings not read (`settings_unread`).
     settings_unread_closed: bool,
-    /// Images changed on a phone or server whose saving failed, kept on the computer (`kept.rs`).
+    /// Images changed on a phone or server whose saving failed, and those an earlier start left (`kept.rs`).
     kept: Vec<kept::Kept>,
+    kept_start: kept::start::State,
     /// New version downloaded at startup, waiting for "Install and restart".
     update: Option<update::Ready>,
     /// Help > Check for updates: what to show (`None` = window closed).
-    update_note: Option<String>,
+    update_note: Option<app_dialogs::UpdateNote>,
     /// "Save in another format" window.
     convert: Option<convert::Window>,
     /// The format of the last Save as…, proposed by the next one while the program is open.
@@ -641,6 +665,8 @@ struct App {
     duplicates: Option<dup_page::Window>,
     /// Convert and resize several images: the choices, then the work.
     batch: Option<batch_page::Window>,
+    /// Encrypting and decrypting with a password: the windows and the job (#19).
+    crypt: crypt_app::State,
     /// The choices of the last one, kept while the program is open.
     batch_form: Option<batch_page::Form>,
     /// The slideshow under way, at full screen.
@@ -696,13 +722,17 @@ struct App {
     new_image: Option<new_image::Form>,
     /// Export as a 3D model…: its window is open.
     model_export: Option<model_export_page::Form>,
+    /// Extract pages… and Remove pages… of a TIFF (#439).
+    page_choice: pages_page::State,
+    /// Edit pages… of a PDF.
+    #[cfg(feature = "pdf")]
+    pdf_pages: pdf_pages::State,
     /// The format of the last export of a 3D model, proposed again.
     model_export_kind: model_export::Kind,
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)
     /// once its folder is read again.
     select_after: Option<String>,
-    /// Enter (true) or Esc (false) pressed while a confirmation is open (deletion, name taken):
-    /// taken through `answer`, by the window on top only.
+    /// Enter (true) or Esc (false) pressed while a confirmation is open: taken by the window on top (`answer`).
     key_answer: Option<bool>,
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
@@ -730,6 +760,8 @@ struct App {
     act: Option<Act>,
     /// This copy listens for later starts (`single`), from the start of `main`.
     single: single::Listening,
+    /// The window maximized at the start on X11 (#447).
+    start_maximized: window_options::StartMaximized,
 }
 
 impl eframe::App for App {
@@ -738,8 +770,8 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Also with the window hidden: a later start waits for its address to be taken.
-        self.answer_handed(ctx, frame);
+        // Also with the window hidden: a later start waits for its address to be taken; a close.
+        self.also_not_shown(ctx, frame);
         drag_out::bind(ctx, frame);
         gpu_start::frame_drawn(ctx);
         self.save_when_moved(ctx);
@@ -768,6 +800,7 @@ impl eframe::App for App {
         system_theme::sync_window(&ctx);
         self.panels(ui, &ctx);
         self.windows(&ctx);
+        self.start_as_it_closes(&ctx);
 
         #[cfg(debug_assertions)]
         self.debug_screenshot(&ctx);
@@ -776,12 +809,4 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     app_start::run()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_matches_cargo() {
-        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"), "VERSION and Cargo.toml must match");
-    }
 }

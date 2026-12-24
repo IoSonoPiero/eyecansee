@@ -77,7 +77,7 @@ struct Shared {
     #[cfg(test)]
     hold: Option<Hold>,
     /// A test's player with no sound output (`ao=null`, as the tests that open mpv themselves):
-    /// on a computer without one (winvm) a file with sound was dropped (`Player::open_silent`).
+    /// on a computer without one (a virtual machine) a file with sound was dropped (`Player::open_silent`).
     #[cfg(test)]
     silent: bool,
 }
@@ -406,7 +406,7 @@ impl Player {
 
     /// The file plays on and no picture comes (audit 27/11 V.2a): a video track, not a cover, whose
     /// frames all fail to decode, mpv plays the sound on under the spinner to the end of the file.
-    /// Without sound (none in the file, or no sound output: NOAO, winvm 9/12) its time stays at the
+    /// Without sound (none in the file, or no sound output: NOAO, Windows 11 9/12) its time stays at the
     /// start while mpv runs through those frames as fast as it reads them: to the end, all of the
     /// file read, before anything was said. Said once PICTURELESS seconds of the file have played
     /// so (without sound, read for the decoder: `reader_pts`), pauses and, with sound, jumps left
@@ -459,6 +459,12 @@ impl Player {
     /// The tracks are chosen (`open_tracks`): never for a file mpv did not load.
     pub(crate) fn tracks_ready(&self) -> bool {
         self.shared.state.lock().unwrap().tracks_ready
+    }
+
+    /// The file has no picture, only sound, whatever its name (an MP4 of a recorder): known once
+    /// its tracks are read, not while it opens (#446).
+    pub(crate) fn sound_only(&self) -> bool {
+        self.tracks_ready() && !self.tracks().iter().any(|t| t.is(crate::video_tracks::Kind::Video))
     }
 
     /// Played to the end (the last frame stays, see keep-open). Not before its tracks are chosen:
@@ -708,6 +714,8 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
     }
     shared.change(|st| (st.loaded, st.video_track, st.chapters) = (true, video, chapters));
     open_tracks(mpv, shared, seek, choice);
+    // The window is told what the file has: with sound only no frame wakes it.
+    repaint();
     loop {
         let (size, grab) = {
             let mut st = shared.state.lock().unwrap();
@@ -738,7 +746,7 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
         // 4K draws 33 MB frames (Fable's review, 23/11/2026).
         if let Some(kept) = st.record.as_mut() {
             kept.push((at, frame.clone()));
-            let each = frame.pixels.len() * 4;
+            let each = frame.pixels().len() * 4;
             while kept.len() > RECORDED || kept.len() * each > RECORD_BYTES {
                 kept.remove(0);
             }
@@ -755,7 +763,7 @@ fn draw_loop(mpv: &Mpv, shared: &Shared, seek: Option<[String; 3]>, choice: &Cho
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_wait::Wait;
 
@@ -834,14 +842,19 @@ mod tests {
         held_on(Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into()), choice)
     }
 
-    /// `held`, on `video`.
-    fn held_on(video: Input, choice: &Choice) -> (Player, std::sync::mpsc::Sender<()>) {
+    /// `held`, on `video` (also the slideshow's video, TD27B).
+    pub(crate) fn held_on(video: Input, choice: &Choice) -> (Player, std::sync::mpsc::Sender<()>) {
         let (at, held) = std::sync::mpsc::channel();
         let (go, wait) = std::sync::mpsc::channel();
         let shared = Shared { hold: Some(Hold { at, go: Mutex::new(wait) }), ..Default::default() };
         let p = Player::open_in(Arc::new(shared), video, 0, true, None, choice.clone(), || {}).unwrap();
         held.recv_timeout(Duration::from_secs(10)).expect("the tracks read");
         (p, go)
+    }
+
+    /// mpv at the end of `p` with nothing to play, as before the tracks are chosen (`eof-reached`).
+    pub(crate) fn mpv_at_end(p: &Player) -> bool {
+        p.mpv.property::<c_int>("eof-reached", FORMAT_FLAG) == Some(1)
     }
 
     /// The copy at `path` of the subtitle file "film.srt" beside a video on a phone.
@@ -946,7 +959,7 @@ mod tests {
         for (name, input) in inputs {
             let (p, go) = held_on(input, &Choice::default());
             // mpv at its end with nothing to play, as before the tracks are chosen.
-            let at_end = || p.mpv.property::<c_int>("eof-reached", FORMAT_FLAG) == Some(1);
+            let at_end = || mpv_at_end(&p);
             let wait = Wait::new();
             while !at_end() && !wait.over() {
                 std::thread::sleep(Duration::from_millis(5));
@@ -1198,7 +1211,7 @@ mod tests {
                 }
                 if let Some(f) = player.frame() {
                     first_frame.get_or_insert_with(Instant::now);
-                    frames.push(f.size);
+                    frames.push(f.resolution());
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }

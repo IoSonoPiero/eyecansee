@@ -136,6 +136,9 @@ impl ServerCertVerifier for Verifier {
 /// The TLS of one server, shared by its control and data connections (so the data connections
 /// resume the control connection's session, which some servers require).
 pub(super) fn connector(label: &str, key: &str) -> tokio_rustls::TlsConnector {
+    // ring, already built for the updates (`Cargo.toml`): rustls 0.23.48 marks it deprecated, as it
+    // has no post-quantum key exchange; its other provider, aws-lc-rs, is a C library to build.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = Arc::new(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() });
     let usual = WebPkiServerVerifier::builder_with_provider(roots, provider.clone()).build().expect("webpki roots");

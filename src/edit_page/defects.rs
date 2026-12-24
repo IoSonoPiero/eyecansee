@@ -137,7 +137,7 @@ fn audit_5_8_lens_after_undo_shows_what_a_cover_hides() {
 }
 
 /// A cover box in the middle of the picture, red.
-fn red_cover(h: &mut Harness) {
+pub(super) fn red_cover(h: &mut Harness) {
     use crate::edit::doc::{Area, Obj, Pt, Shape, Style};
     let w = h.app.editor.as_mut().unwrap();
     w.doc.objects.push(Obj { shape: Shape::Cover(Area { centre: Pt::new(0.0, 0.0), w: 40.0, h: 30.0, rot: 0.0 }), style: Style { color: [255, 0, 0], ..Style::default() } });
@@ -237,6 +237,91 @@ fn audit_5_15_b_save_as_that_fails_says_it() {
     assert_eq!(w.doc.objects.len(), 1, "its changes kept");
 }
 
+/// LL3, second pass (the reviewer, 19/12, point 1): Save as… over the editor with changes not
+/// saved, "Close EyeCanSee" answered while it was written, the write failed: EyeCanSee closed all
+/// the same, the drawing lost without the editor's question. The close is called off: EyeCanSee
+/// stays, Save as… with its error over the editor, the drawing kept.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
+    if own_folder("edit_page::defects::ll3_a_save_as_that_fails_after_close_keeps_the_drawing") {
+        return;
+    }
+    let mut h = Harness::new(&white("ll3-save-as-fails"));
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
+    h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
+    // A save under way, made up: counted by hand; its answer below, a failure, made up too.
+    let path = format!("{}.made-up", h.app.editor.as_ref().unwrap().path);
+    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: path.clone(), ..Default::default() });
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
+    h.app.tx.send(crate::loader::Msg::Saved(path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+    for _ in 0..3 {
+        h.frame(Vec::new());
+        assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed after a Save as… that failed, the drawing lost");
+    }
+    assert!(h.app.convert.as_ref().is_some_and(|w| w.error_shown().is_some()), "the error not on Save as…");
+    let w = h.app.editor.as_ref().expect("the editor closed");
+    assert_eq!(w.doc.objects.len(), 1, "the drawing lost");
+}
+
+/// Third pass (Piero, 19/12 evening): Save as… over the editor with changes not saved, "Close
+/// EyeCanSee" answered while it was written, the write slow: 40 s later EyeCanSee closed all the
+/// same, the drawing lost without the editor's question. Since 22/12 the save is stopped: once it
+/// has (or 40 s later, the server mute) the editor's question comes, the drawing kept. To a phone
+/// the file is waited for.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll3_a_slow_save_as_after_close_keeps_the_drawing() {
+    if own_folder("edit_page::defects::ll3_a_slow_save_as_after_close_keeps_the_drawing") {
+        return;
+    }
+    for how in ["stopped", "mute", "phone"] {
+        slow_save_as_then_close(how);
+    }
+}
+
+fn slow_save_as_then_close(how: &str) {
+    let mut h = Harness::new(&white("ll3-save-as-slow"));
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
+    h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
+    // A save held by a slow place, made up: counted by hand.
+    h.clock = Some(1000.0);
+    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: "made-up.png".into(), phone: how == "phone", ..Default::default() });
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
+    if how == "stopped" {
+        h.app.tx.send(crate::loader::Msg::Saved("made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
+    } else {
+        h.clock = Some(1000.0 + 41.0);
+    }
+    let mut closing = false;
+    for _ in 0..3 {
+        h.frame(Vec::new());
+        closing = h.commands.contains(&egui::ViewportCommand::Close);
+        // egui gives the ✕ back in the next frame, below.
+        if closing {
+            break;
+        }
+    }
+    assert_eq!(closing, how != "phone", "{how}: Close EyeCanSee");
+    if closing {
+        // The ✕ egui gives back: held, the editor's question open.
+        assert!(!h.close(), "{how}: closed, the drawing lost");
+        assert!(h.app.editor.as_ref().is_some_and(|w| w.leaving), "{how}: the editor did not ask");
+    }
+    let w = h.app.editor.as_ref().expect("the editor closed");
+    assert_eq!(w.doc.objects.len(), 1, "the drawing lost");
+}
+
 /// The field where the letters are typed on the image, if drawn in the last frame.
 fn typing_field(h: &Harness) -> Option<egui::Rect> {
     h.ctx.read_response(egui::Id::unique(super::typing::ON_IMAGE)).map(|r| r.rect)
@@ -254,7 +339,7 @@ fn drawn_width(text: &str, font: &str) -> f32 {
     use resvg::usvg;
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><text font-family="'{font}', sans-serif" font-size="100">{text}</text></svg>"#);
     let tree = usvg::Tree::from_str(&svg, &crate::decode::usvg_options()).unwrap();
-    tree.root().abs_bounding_box().width() / 100.0
+    tree.root().abs_bounding_box().map_or(0.0, |r| r.width()) / 100.0
 }
 
 /// #310, first part: the letters being typed are in the text's font, as wide as they will be

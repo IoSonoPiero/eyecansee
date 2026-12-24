@@ -1,6 +1,7 @@
 //! Animated images and pages in the viewer (issues #121 and #122): the pictures read by
 //! `frames::read` shown in turn in the open image's texture, and a small bar over the image to
-//! play and pause an animation or to turn the pages.
+//! play and pause an animation or to turn the pages. The pages of a TIFF are read a few at a time
+//! (`frames::Pages`): what is seen while one is read, or cannot be, is in `page_view.rs`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,12 +13,82 @@ use crate::App;
 use crate::frames::Sequence;
 use crate::icons::Line;
 
+mod page_view;
+
+pub(crate) use page_view::PageNow;
+/// The page shown and the saves of a turn or of the editor.
+mod saved;
+#[cfg(test)]
+pub(crate) use saved::tests as saved_tests;
+
 #[derive(Default)]
 pub(crate) struct State {
     /// The frames or pages of the images read for the viewer (and around it), by path.
     pub(crate) read: HashMap<String, Arc<Sequence>>,
     /// The picture shown of the open image; another image starts again from the first.
     shown: Option<Shown>,
+    /// How many pages the TIFFs read have, by place and path (`Msg::Paged`): from the grid too,
+    /// whose picture chosen is looked into.
+    pages: HashMap<String, usize>,
+    /// The frame or page the texture of a file holds (`App::full`), by path: not there, the first,
+    /// as the loader gives it.
+    drawn: HashMap<String, usize>,
+    /// The pages (from 0) being taken out of a TIFF, by path, until it is written.
+    removing: HashMap<String, Vec<usize>>,
+    /// The TIFF whose pages were asked for as it came on screen (`App::pages_missing`).
+    asked: Option<String>,
+    /// The page to open a file on, once: the one the editor saved in it (`App::show_page_of`).
+    open_on: Option<(String, usize)>,
+}
+
+/// In `State::drawn`, no page of the file as it is now: the one shown is to be drawn again.
+const NONE: usize = usize::MAX;
+
+impl State {
+    /// The picture of `path` came from the loader: its first frame or page.
+    pub(crate) fn first_drawn(&mut self, path: &str) {
+        self.drawn.remove(path);
+    }
+
+    /// `old` of the place `base` renamed `new`: the viewer stays on its page.
+    pub(crate) fn renamed(&mut self, base: &str, old: &str, new: &str) {
+        if let Some(seq) = self.read.remove(old) {
+            self.read.insert(new.to_string(), seq);
+        }
+        if let Some(at) = self.drawn.remove(old) {
+            self.drawn.insert(new.to_string(), at);
+        }
+        if let Some(n) = self.pages.remove(&format!("{base}{old}")) {
+            self.count(base, new, n);
+        }
+        if let Some(s) = self.shown.as_mut().filter(|s| s.path == old) {
+            s.path = new.to_string();
+        }
+    }
+
+    /// The pages `gone` are being taken out of `path` (`pages_page.rs`); `None`: they are still
+    /// there, the file was not written.
+    pub(crate) fn removing(&mut self, path: &str, gone: Option<Vec<usize>>) {
+        match gone {
+            Some(gone) => self.removing.insert(path.to_string(), gone),
+            None => self.removing.remove(path),
+        };
+    }
+
+    /// The pages of `path`, a TIFF with more than one, are here.
+    pub(crate) fn has_pages(&self, path: &str) -> bool {
+        self.read.get(path).is_some_and(|s| matches!(**s, Sequence::Pages(_)))
+    }
+
+    /// The TIFF `path` of the place `base` has `pages` pages.
+    pub(crate) fn count(&mut self, base: &str, path: &str, pages: usize) {
+        // One page left of several (Remove pages…, another program): a picture as any other.
+        if pages < 2 {
+            self.shown.take_if(|s| s.path == path);
+            self.read.remove(path);
+        }
+        self.pages.insert(format!("{base}{path}"), pages);
+    }
 }
 
 struct Shown {
@@ -26,8 +97,8 @@ struct Shown {
     playing: bool,
     /// When the next frame is due, in egui's time.
     next: f64,
-    /// The picture the texture holds now.
-    drawn: Option<usize>,
+    /// The file was written again: the same page, once its pages are read (`App::pages_reread`).
+    again: bool,
 }
 
 /// What the bar was asked for.
@@ -48,14 +119,24 @@ impl App {
     /// something else: the frames move only while this runs.
     pub(crate) fn frames_tick(&mut self, ctx: &egui::Context, current: usize) {
         let Some((path, seq)) = self.sequence() else {
-            self.frames.shown = None;
+            let again = self.frames.shown.as_ref().is_some_and(|s| s.again && self.viewed(&s.path));
+            self.frames.shown.take_if(|_| !again);
             return;
         };
         let now = ctx.input(|i| i.time);
+        // Written by another program with fewer pages: the last one, without the turn of the one that
+        // was on screen. After a save (`again`) there was none.
+        let last = seq.len().saturating_sub(1);
+        if self.frames.shown.as_ref().is_some_and(|s| s.path == path && !s.again && s.at > last) {
+            self.turn_to_page(ctx, last);
+        }
         let shown = match &mut self.frames.shown {
             Some(s) if s.path == path => s,
-            slot => slot.insert(Shown { path, at: 0, playing: true, next: now + delay(&seq, 0), drawn: None }),
+            slot => slot.insert(Shown { at: saved::open_on(&mut self.frames.open_on, &path, seq.len()), path: path.clone(), playing: true, next: now + delay(&seq, 0), again: false }),
         };
+        if std::mem::take(&mut shown.again) {
+            shown.at = shown.at.min(last);
+        }
         if let Sequence::Animation(frames) = &*seq
             && shown.playing
         {
@@ -67,12 +148,16 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_secs_f64((shown.next - now).max(0.0)));
         }
-        if shown.drawn != Some(shown.at)
+        let at = shown.at;
+        if let Sequence::Pages(_) = &*seq {
+            return self.page_tick(ctx, current, &path, &seq, at);
+        }
+        if self.frames.drawn.get(&path) != Some(&at)
             && let Some(Ok(tex)) = self.full.get_mut(&current)
-            && let Some(image) = seq.image(shown.at)
+            && let Some(image) = seq.image(at)
         {
             tex.set(ctx, image);
-            shown.drawn = Some(shown.at);
+            self.frames.drawn.insert(path, at);
         }
     }
 
@@ -101,13 +186,82 @@ impl App {
                 shown.playing = !shown.playing;
                 shown.next = ctx.input(|i| i.time) + delay(&seq, shown.at);
             }
-            Click::Page(n) => {
-                shown.at = n;
-                // Another page may have another size: fitted again.
-                self.zoom = None;
-            }
+            Click::Page(n) => self.go_to_page(ctx, n),
         }
         ctx.request_repaint();
+    }
+
+    /// The page `n` (from 0) of the TIFF open, the last when it has fewer. With a turn not saved,
+    /// first the question of what leaves an image (`save_dialogs::After`): the turn is of the page
+    /// shown.
+    pub(crate) fn go_to_page(&mut self, ctx: &egui::Context, n: usize) {
+        if !self.hold_for_turn(crate::save_dialogs::After::Page(n)) {
+            self.turn_to_page(ctx, n);
+        }
+    }
+
+    /// `go_to_page`, nothing asked.
+    pub(crate) fn turn_to_page(&mut self, ctx: &egui::Context, n: usize) {
+        let Some((path, seq)) = self.sequence() else { return };
+        let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) else { return };
+        shown.at = n.min(seq.len().saturating_sub(1));
+        // Another page may have another size: fitted again. The turn of the page left is not its
+        // own (a save of it still under way, or not saved), nor the steps back of it.
+        self.zoom = None;
+        self.turn = Default::default();
+        self.turn_steps = Default::default();
+        self.held.take_if(|h| h.path == path);
+        ctx.request_repaint();
+    }
+
+    /// `Msg::Paged`: the TIFF `path` just read has `pages` pages. With one, nothing more of it is to
+    /// be said, though a read of the file before, with several, ended after it was written.
+    pub(crate) fn on_paged(&mut self, path: &str, pages: usize) {
+        self.frames.count(&self.base, path, pages);
+        if pages < 2 {
+            self.animated.one_picture(path);
+        }
+    }
+
+    /// `Msg::Frames`: the frames or pages of `path` read. Of a file read again, written by another
+    /// program: its page on screen was drawn from those of before, and stays until it is made anew.
+    pub(crate) fn on_frames(&mut self, path: String, seq: Arc<Sequence>) {
+        if self.frames.has_pages(&path) {
+            self.hold_page(&path);
+            self.frames.drawn.insert(path.clone(), NONE);
+        }
+        self.frames.read.insert(path, seq);
+    }
+
+    /// How many pages the TIFF `path` has, one too, once it was read or looked into, from the grid
+    /// too; `None` for any other file, and for a TIFF not read yet.
+    pub(crate) fn page_count(&self, path: &str) -> Option<usize> {
+        self.frames.pages.get(&format!("{}{path}", self.base)).copied()
+    }
+
+    /// Whether `path` is known to be a TIFF of several pages (`page_count`).
+    pub(crate) fn has_pages(&self, path: &str) -> bool {
+        self.page_count(path).is_some_and(|n| n > 1)
+    }
+
+    /// The file `path` was written again, with other pages or with one changed: what was read of
+    /// it goes, and the viewer stays on the page it shows, drawn from the new file once read. To
+    /// call after every writing over a TIFF, before its picture is asked for again.
+    pub(crate) fn pages_reread(&mut self, path: &str) {
+        self.frames.read.remove(path);
+        let count = self.frames.pages.remove(&format!("{}{path}", self.base));
+        self.animated.forget(&self.base, path);
+        self.frames.first_drawn(path);
+        let gone = self.frames.removing.remove(path).unwrap_or_default();
+        if let Some(shown) = self.frames.shown.as_mut().filter(|s| s.path == path) {
+            shown.again = true;
+            // The same page, with fewer before it; itself taken out, the one that has its place.
+            shown.at -= gone.iter().filter(|n| **n < shown.at).count();
+            // Or the last left: the editor may be waiting for it (`App::editor_waits`).
+            if let Some(left) = count.map(|n| n.saturating_sub(gone.len())).filter(|n| *n > 0) {
+                shown.at = shown.at.min(left - 1);
+            }
+        }
     }
 
     /// The bar over the bottom of the open image: play/pause and the frame of an animation, the
@@ -140,10 +294,13 @@ impl App {
                                     let back = button(ui, Line::Back, "frames-page-prev", at > 0);
                                     counter(ui, i18n, "frames-page", place, text);
                                     let on = button(ui, Line::Forward, "frames-page-next", at + 1 < p.len());
+                                    if p.cut {
+                                        ui.label(egui::RichText::new(i18n.t("frames-pages-cut")).color(light));
+                                    }
                                     if back { Some(Click::Page(at - 1)) } else { on.then_some(Click::Page(at + 1)) }
                                 }
-                                Sequence::TooLarge | Sequence::PagesTooLarge => {
-                                    ui.label(egui::RichText::new(i18n.t(seq.too_large_note().unwrap_or("frames-too-large"))).color(light));
+                                Sequence::TooLarge => {
+                                    ui.label(egui::RichText::new(i18n.t("frames-too-large")).color(light));
                                     None
                                 }
                             }
@@ -158,8 +315,9 @@ impl App {
         }
     }
 
-    /// The frame or page the viewer shows of `path`, when it has more than one: what File >
-    /// Print… prints of it (#385) and Ctrl + C copies (#430).
+    /// The frame or page the viewer shows of `path`, when it has more than one and it is read: the
+    /// frame is what File > Print… prints (#385) and Ctrl + C copies (#430), of a page `frame_at`
+    /// is, read again from the file.
     pub(crate) fn frame_shown(&self, path: &str) -> Option<Arc<eframe::egui::ColorImage>> {
         self.frames.read.get(path)?.image(self.frame_at(path)?)
     }
@@ -169,6 +327,12 @@ impl App {
     pub(crate) fn frame_at(&self, path: &str) -> Option<usize> {
         let at = self.viewing.and(self.frames.shown.as_ref()).filter(|s| s.path == path)?.at;
         self.frames.read.get(path).filter(|seq| at < seq.len()).map(|_| at)
+    }
+
+    /// The page (from 0) the viewer shows of `path`, a TIFF of several, or showed when it was
+    /// closed on it; otherwise the first.
+    pub(crate) fn page_last_shown(&self, path: &str) -> usize {
+        self.frames.shown.as_ref().filter(|s| s.path == path).map_or(0, |s| s.at.min(self.page_count(path).unwrap_or(1).saturating_sub(1)))
     }
 
     /// The page (from 0) the viewer shows of `path`, a TIFF with more than one: File > Print…
@@ -188,7 +352,7 @@ impl App {
         let id = match &*seq {
             Sequence::Animation(_) => "frames-frame",
             Sequence::Pages(_) => "frames-page",
-            Sequence::TooLarge | Sequence::PagesTooLarge => return None,
+            Sequence::TooLarge => return None,
         };
         Some((id, (shown.at + 1, seq.len())))
     }
@@ -217,6 +381,8 @@ fn delay(seq: &Sequence, at: usize) -> f64 {
 
 #[cfg(test)]
 mod app_tests;
+#[cfg(test)]
+mod page_tests;
 
 #[cfg(test)]
 mod tests {

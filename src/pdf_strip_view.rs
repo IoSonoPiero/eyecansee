@@ -163,7 +163,7 @@ impl App {
         let thumb = s.thumbs.entry(page).or_default();
         match image {
             Ok(img) => {
-                thumb.bytes = img.size[0] * img.size[1] * 4;
+                thumb.bytes = img.resolution()[0] * img.resolution()[1] * 4;
                 thumb.picture = Some(ctx.load_texture("pdf thumb", img, egui::TextureOptions::LINEAR));
                 thumb.failed = None;
             }

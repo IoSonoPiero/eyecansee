@@ -440,7 +440,7 @@ mod tests {
 
     /// R5 of 9/12: a share is remembered by its address, or by a drive that leads to the share
     /// itself; a drive mapped to a folder inside it adds no row of the whole share.
-    /// A share opened at its root has the base `\\nas-prova\foto\` (winvm, 9/12; before
+    /// A share opened at its root has the base `\\nas-prova\foto\` (Windows 11, 9/12; before
     /// `\\nas-prova\foto`). What was kept of it before, written with or without the "\" at the
     /// end, with "/" or in other capitals, is the same share: a recent one is not added twice, a
     /// removed one stays removed when the share comes back by its drive at the start, the folder

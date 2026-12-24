@@ -2,7 +2,9 @@
 //! the video: `moov/udta/thmb` (a dashcam) or the standard cover
 //! `moov/udta/meta/ilst/covr` (DJI Mini 4 Pro: 1280×720, ~625 KB; music and films too). 2026-10-27.
 //! Also a video shown turned: that of a Motion Photo with its photo (`turned`, #54), and a file by
-//! itself (`turn_file`).
+//! itself (`turn_file`). The tags of a new video: `tags`.
+
+pub(crate) mod tags;
 
 /// Bytes read from the start of a video to look for the preview: the whole `moov` of a
 /// fragmented dashcam video fits (12 KB for 3 minutes).
@@ -102,7 +104,7 @@ fn with_in_udta(moov: &[u8], extra: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Offset and size of the top-level box `kind` of a file, reading only the headers.
-fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
+pub(crate) fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
     use std::io::SeekFrom;
     let mut at = 0;
     while at + 8 <= len {
@@ -123,7 +125,7 @@ fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[
 }
 
 /// The whole box at `at`, of `size` bytes (at most 64 MB: a `moov` of sample tables).
-fn read_at(f: &mut (impl std::io::Read + std::io::Seek), at: u64, size: u64) -> std::io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_at(f: &mut (impl std::io::Read + std::io::Seek), at: u64, size: u64) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::SeekFrom;
     if size > 64 << 20 {
         return Ok(None);
@@ -200,6 +202,16 @@ fn boxes(b: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize)> {
     v
 }
 
+/// The content of the box at `path` in `b[from..to]`: its start and end, as offsets in `b`.
+fn inside(b: &[u8], path: &[&[u8; 4]], from: usize, to: usize) -> Option<(usize, usize)> {
+    path.iter().try_fold((from, to), |(s, e), kind| boxes(b, s, e).into_iter().find(|b| &b.0 == *kind).map(|b| (b.1, b.2)))
+}
+
+/// The handler of the track in `b[from..to]`: "vide", "soun"…
+fn handler(b: &[u8], from: usize, to: usize) -> Option<&[u8]> {
+    inside(b, &[b"mdia", b"hdlr"], from, to).and_then(|(s, _)| b.get(s + 8..s + 12))
+}
+
 /// A video track of an MP4 or a MOV.
 struct Track {
     /// Where its display matrix is; its width and height come after it.
@@ -214,12 +226,11 @@ struct Track {
 /// The video tracks of `video`, whole or its `moov` alone. `None` for one whose header is too
 /// short for a matrix.
 fn video_tracks(video: &[u8]) -> Option<Vec<Track>> {
-    let inside = |path: &[&[u8; 4]], from, to| path.iter().try_fold((from, to), |(s, e), kind| boxes(video, s, e).into_iter().find(|b| &b.0 == *kind).map(|b| (b.1, b.2)));
-    let (ms, me) = inside(&[b"moov"], 0, video.len())?;
+    let (ms, me) = inside(video, &[b"moov"], 0, video.len())?;
     let mut tracks = Vec::new();
     for (_, ts, te) in boxes(video, ms, me).into_iter().filter(|b| &b.0 == b"trak") {
-        let Some((s, end)) = inside(&[b"tkhd"], ts, te) else { continue };
-        if inside(&[b"mdia", b"hdlr"], ts, te).and_then(|(hs, _)| video.get(hs + 8..hs + 12)) != Some(b"vide") {
+        let Some((s, end)) = inside(video, &[b"tkhd"], ts, te) else { continue };
+        if handler(video, ts, te) != Some(b"vide") {
             continue;
         }
         // After version 0's 32-bit or version 1's 64-bit times.
@@ -227,7 +238,7 @@ fn video_tracks(video: &[u8]) -> Option<Vec<Track>> {
         if matrix + 44 > end {
             return None;
         }
-        let pictures = inside(&[b"mdia", b"minf", b"stbl", b"stsz"], ts, te).and_then(|(s, _)| video.get(s + 8..s + 12));
+        let pictures = inside(video, &[b"mdia", b"minf", b"stbl", b"stsz"], ts, te).and_then(|(s, _)| video.get(s + 8..s + 12));
         tracks.push(Track { matrix, enabled: video[s + 3] & 1 == 1, still: pictures == Some(&[0, 0, 0, 1]) });
     }
     Some(tracks)
@@ -299,6 +310,43 @@ pub fn turn_file(f: &mut (impl std::io::Read + std::io::Write + std::io::Seek), 
     Ok(true)
 }
 
+/// The first subtitle tracks of the MP4 or MOV `f`, new from FFmpeg, turned off where `off` says so,
+/// in their order (SUBDEF): the "enabled" flag of their header cleared at its place, one byte
+/// each, every other byte as it was. `false`, and nothing written: not a file as FFmpeg writes it
+/// (`subtitle_flags`), or with fewer subtitles than `off`.
+pub fn subtitles_off(f: &mut (impl std::io::Read + std::io::Write + std::io::Seek), off: &[bool]) -> std::io::Result<bool> {
+    use std::io::SeekFrom;
+    let len = f.seek(SeekFrom::End(0))?;
+    let Some((at, size)) = find_in_file(f, len, b"moov")? else { return Ok(false) };
+    let Some(moov) = read_at(f, at, size)? else { return Ok(false) };
+    let Some(flags) = subtitle_flags(&moov).filter(|flags| flags.len() >= off.len()) else { return Ok(false) };
+    for (&flag, _) in flags.iter().zip(off).filter(|(_, off)| **off) {
+        f.seek(SeekFrom::Start(at + flag as u64))?;
+        f.write_all(&[moov[flag] & !1])?;
+    }
+    Ok(true)
+}
+
+/// Where the byte with the "enabled" flag of each subtitle track of `moov` is: "sbtl" in an MP4,
+/// where "text" are the titles of the chapters, copied (Copy without audio) even before the
+/// subtitles; "text" in a MOV, where FFmpeg writes those of the chapters last. `None`: a
+/// fragmented file, or a track header not of version 0 or 1 with its size.
+fn subtitle_flags(moov: &[u8]) -> Option<Vec<usize>> {
+    let (s, e) = inside(moov, &[b"moov"], 0, moov.len())?;
+    let children = boxes(moov, s, e);
+    if children.iter().any(|b| &b.0 == b"mvex") {
+        return None;
+    }
+    let of = |kind: &[u8; 4]| children.iter().copied().filter(|b| &b.0 == b"trak" && handler(moov, b.1, b.2) == Some(kind)).collect::<Vec<_>>();
+    let (sbtl, text) = (of(b"sbtl"), of(b"text"));
+    let subtitles = if sbtl.is_empty() { text } else { sbtl };
+    subtitles.into_iter().map(|(_, ts, te)| {
+        let (s, end) = inside(moov, &[b"tkhd"], ts, te)?;
+        matches!((moov.get(s)?, end - s), (0, 84) | (1, 96)).then_some(s + 3)
+    })
+    .collect()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::thumbnail;
@@ -330,7 +378,6 @@ pub(crate) mod tests {
     }
 
     /// The top-level boxes of the video `file`, in order.
-    #[cfg(unix)] // only for `batch::tests::camera_preview*`, which run FFmpeg as a script
     pub(crate) fn top_boxes(file: &std::path::Path) -> Vec<String> {
         let b = std::fs::read(file).unwrap();
         super::boxes(&b, 0, b.len()).iter().map(|(kind, _, _)| String::from_utf8_lossy(kind).into_owned()).collect()
@@ -486,6 +533,43 @@ pub(crate) mod tests {
         f.set_len(65 << 20).unwrap();
         assert!(!super::turn_file(&mut f, 1).unwrap());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// SUBDEF (#442): of three subtitles the first two are turned off where asked, one byte each,
+    /// the text of the chapters after them and the audio stay as they are. A file not as FFmpeg
+    /// writes it is not touched.
+    #[test]
+    fn subtitles_turned_off() {
+        let file = |tracks: &[Vec<u8>]| [mp4_box(b"ftyp", b"mp42mp42"), mp4_box(b"moov", &tracks.concat()), mp4_box(b"mdat", &[9; 30])].concat();
+        let on = |b: &[u8]| -> Vec<u8> { b.windows(4).enumerate().filter(|(_, w)| w == b"tkhd").map(|(at, _)| b[at + 7]).collect() };
+        let off = |b: &[u8], off: &[bool]| {
+            let mut f = std::io::Cursor::new(b.to_vec());
+            (super::subtitles_off(&mut f, off).unwrap(), f.into_inner())
+        };
+        // A track header of version 1, with 64-bit times.
+        let long = mp4_box(b"trak", &[mp4_box(b"tkhd", &[&[1, 0, 0, 3][..], &[0; 92]].concat()), mp4_box(b"mdia", &mp4_box(b"hdlr", &[&[0; 8][..], b"sbtl", &[0; 13]].concat()))].concat());
+        let made = file(&[trak(b"vide", 64, 32), trak(b"soun", 0, 0), trak(b"sbtl", 64, 32), long, trak(b"sbtl", 64, 32), trak(b"text", 0, 0)]);
+        assert_eq!(on(&made), [1, 1, 1, 3, 1, 1]);
+        let (done, got) = off(&made, &[true, true, false]);
+        assert_eq!((done, on(&got)), (true, vec![1, 1, 0, 2, 1, 1]));
+        assert_eq!(made.iter().zip(&got).filter(|(a, b)| a != b).count(), 2, "only the two flags change");
+        // The titles of the chapters copied before the subtitles are not one of them.
+        let (done, got) = off(&file(&[trak(b"vide", 64, 32), trak(b"text", 0, 0), trak(b"sbtl", 64, 32), trak(b"sbtl", 64, 32)]), &[false, true]);
+        assert_eq!((done, on(&got)), (true, vec![1, 1, 1, 0]));
+        // A MOV's are "text", as its chapters, which come after.
+        let (done, got) = off(&file(&[trak(b"vide", 64, 32), trak(b"text", 64, 32), trak(b"text", 0, 0)]), &[true]);
+        assert_eq!((done, on(&got)), (true, vec![1, 0, 1]));
+        let odd = mp4_box(b"trak", &[mp4_box(b"tkhd", &[0, 0, 0, 1]), mp4_box(b"mdia", &mp4_box(b"hdlr", &[&[0; 8][..], b"sbtl", &[0; 13]].concat()))].concat());
+        let cases = [
+            ("no moov", mp4_box(b"mdat", &[9; 30])),
+            ("fragmented", file(&[trak(b"sbtl", 64, 32), mp4_box(b"mvex", &[0; 8])])),
+            ("an odd header", file(&[odd])),
+            ("no subtitles", video(64, 32)),
+            ("cut off", made[..made.len() / 2].to_vec()),
+        ];
+        for (what, b) in cases {
+            assert_eq!(off(&b, &[true]), (false, b.clone()), "{what}");
+        }
     }
 
     #[test]

@@ -1,9 +1,15 @@
 //! The engine's side in EyeCanSee, with pretend engines (`tests/fake_engine.rs`) that answer,
-//! fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/`.
+//! fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/` (`tests/live.rs`).
 
+use super::ahead::Ahead;
+use super::said::listen;
 use super::*;
 
 mod fake_engine;
+mod first_start;
+mod protocol_2;
+mod live;
+mod write;
 
 /// A folder of the test's own, in the temporary folder, removed at the end of the test (TD24).
 fn scratch(name: &str) -> crate::test_folders::Scratch {
@@ -67,7 +73,14 @@ const GOOD: &str = "good";
 /// with an error and goes on.
 const OLD: &str = "old";
 
+/// An engine for the pretend ones, started without the box (`container::unboxed`): in it they could
+/// not write their `starts` beside themselves. The box has tests of its own (`appcontainer_tests.rs`).
 fn engine(wait: Duration, idle: Duration) -> &'static Engine {
+    Box::leak(Box::new(Engine { place: container::unboxed, ..Engine::new(wait, idle) }))
+}
+
+/// An engine for the real one, started as EyeCanSee starts it: in its box on Windows.
+fn real(wait: Duration, idle: Duration) -> &'static Engine {
     Box::leak(Box::new(Engine::new(wait, idle)))
 }
 
@@ -315,7 +328,7 @@ fn an_engine_without_protection_is_started_once() {
 }
 
 /// On Windows `Engine::start` puts the engine in a job of one process before it asks it anything
-/// (`job.rs`): the engine it started cannot start another program (P.3, audit 15/12). On Linux
+/// (`win_job`): the engine it started cannot start another program (P.3, audit 15/12). On Linux
 /// EyeCanSee adds nothing: the engine shuts itself in (its fence, tested in `pdf-engine/`).
 #[test]
 fn the_engine_is_shut_in_before_it_is_asked() {
@@ -385,8 +398,8 @@ fn a_pdf_too_large_and_one_too_slow_said_as_they_are() {
 }
 
 /// PDFE (Piero 7/12): a PDF that does not open is said without the engine's words, which go to
-/// the log; the engine stopped keeps them in brackets, a PDF not read after a colon (blocco 4,
-/// voce 9; PDT, Piero 8/12: the message of a file that does not open already brackets its line).
+/// the log; so are the engine stopped and a PDF not read (INGMOT, 22/12), which had them in
+/// brackets and after a colon.
 #[test]
 fn pdfe_damaged_pdf_said_without_the_engine_words() {
     let raw = "PDFium: PdfiumLibraryInternalError(FormatError)";
@@ -399,8 +412,29 @@ fn pdfe_damaged_pdf_said_without_the_engine_words() {
     }
     let it = crate::i18n::I18n::new("it");
     assert_eq!(it.error("pdf-error-open", &detail), "Il PDF non si apre: forse è rovinato, o non è un PDF.");
-    assert_eq!(it.error("pdf-engine-failed", "the engine ended"), "Il motore PDF ha smesso di funzionare (the engine ended).");
-    assert_eq!(it.error("pdf-error-read", "gone"), "Non si riesce a leggere il PDF: gone.");
+}
+
+/// The English of the engine, and ours about it, is never shown (INGMOT, 22/12): the sentence alone,
+/// or with why under it when the system's error is one said in the user's language.
+#[test]
+fn ingmot_no_english_under_the_sentence() {
+    let (en, it) = (crate::i18n::I18n::new("en"), crate::i18n::I18n::new("it"));
+    let stopped = ["the engine did not say hello", "no answer to protocol", "request: bad path length", "made up (x)", ""];
+    for detail in stopped {
+        let (id, detail) = failed(detail);
+        assert_eq!(it.error(&id, &detail), "Il motore PDF ha smesso di funzionare.");
+        assert_eq!(en.error(&id, &detail), "The PDF engine stopped working.");
+        assert_eq!(it.error_md(&id, &detail), "Il motore PDF ha smesso di funzionare.");
+        assert_eq!(it.cannot_load("a.pdf", &format!("{id}\u{1}{detail}")), "Impossibile aprire a.pdf\nIl motore PDF ha smesso di funzionare.");
+    }
+    for detail in ["path too long", "query or path too long", "not a file", "1 bytes of 2: the file changed while it was read", ""] {
+        assert_eq!(it.error("pdf-error-read", detail), "Non si riesce a leggere il PDF.");
+        assert_eq!(en.error("pdf-error-read", detail), "The PDF cannot be read.");
+    }
+    // Gone meanwhile: 2 is "not found" on Linux and on Windows.
+    let gone = std::io::Error::from_raw_os_error(2).to_string();
+    assert_eq!(it.error("pdf-error-read", &gone), format!("Non si riesce a leggere il PDF.\n({})", it.error("error-detail", &gone)));
+    assert!(!it.error("pdf-error-read", &gone).contains("os error"));
 }
 
 #[test]
@@ -614,20 +648,8 @@ fn pdf_of(pages: &[(f32, f32, u32)]) -> Vec<u8> {
     pdf_from(&objects)
 }
 
-/// A PDF of one page, 600 × 800 points, with these lines `(x, y, text)` in Helvetica of 20 points.
-fn text_pdf(lines: &[(f32, f32, &str)]) -> Vec<u8> {
-    let content: String = lines.iter().map(|(x, y, t)| format!("BT /F1 20 Tf {x} {y} Td ({t}) Tj ET\n")).collect();
-    pdf_from(&[
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
-        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
-    ])
-}
-
 /// A PDF of these objects, numbered from 1, the first its catalog.
-fn pdf_from(objects: &[String]) -> Vec<u8> {
+pub(super) fn pdf_from(objects: &[String]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objects.iter().enumerate() {
@@ -641,100 +663,6 @@ fn pdf_from(objects: &[String]) -> Vec<u8> {
     }
     pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
     pdf
-}
-
-/// The text through the engine 1.2 (#425): the characters with their boxes, the text to copy
-/// (the same as `pdf_text::text` says of the characters), what `find` finds.
-#[test]
-#[ignore = "needs the PDF engine 1.2 built from pdf-engine/: EYECANSEE_PDF_ENGINE=<its program>"]
-fn pdf_engine_text_live() {
-    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else {
-        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
-        return;
-    };
-    let dir = scratch("text-live");
-    let pdf = dir.join("words.pdf");
-    std::fs::write(&pdf, text_pdf(&[(72.0, 700.0, "La cooperazione inter-"), (72.0, 676.0, "nazionale \\350 Perch\\351 no"), (72.0, 652.0, "fine")])).unwrap();
-    let e = engine(WAIT, IDLE);
-    let page = e.chars(&program, &pdf, 0).unwrap().expect("engine 1.2");
-    assert!(page.copy);
-    assert_eq!(page.size, [600.0, 800.0]);
-    let whole = "La cooperazione internazionale è Perché no\nfine";
-    assert_eq!(page.text(0..page.chars.len()), whole);
-    let text = e.text(&program, &pdf, (0, 0), (0, u32::MAX)).unwrap().unwrap();
-    assert_eq!(text.pages, [(0, whole.to_string())], "the engine's text and ours");
-    assert_eq!(page.text(page.word_at(18)), "internazionale");
-    let found = e.find(&program, &pdf, 0, 10, crate::pdf_text::FIND_FLAGS, "INTERNAZIONALE").unwrap().unwrap();
-    assert_eq!(found.total, 1);
-    let hit = &found.pages[0].hits[0];
-    assert_eq!(page.text(hit.first as usize..(hit.first + hit.count) as usize), "internazionale");
-    assert_eq!(hit.boxes.len(), 2, "on two lines");
-    let found = e.find(&program, &pdf, 0, 10, crate::pdf_text::FIND_FLAGS, "perche").unwrap().unwrap();
-    assert_eq!(found.pages[0].hits.len(), 1, "accents and case ignored");
-    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
-}
-
-#[test]
-#[ignore = "needs the PDF engine built from pdf-engine/: EYECANSEE_PDF_ENGINE=<its program>"]
-fn pdf_engine_live() {
-    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else {
-        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
-        return;
-    };
-    let dir = scratch("live");
-    let pdf = dir.join("two pages.pdf");
-    std::fs::write(&pdf, blank_pdf(2)).unwrap();
-    let e = engine(WAIT, IDLE);
-    assert_eq!(e.count(&program, &pdf).unwrap(), 2);
-    let page = e.draw(&program, &pdf, 1, 300).unwrap();
-    assert_eq!(page.dimensions(), (212, 300));
-    assert!(page.pixels().all(|p| p.0 == [255, 255, 255, 255]), "a blank page is white");
-    assert_eq!(e.draw(&program, &pdf, 2, 300).unwrap_err().0, "pdf-error-page");
-    std::fs::write(dir.join("junk.pdf"), b"not a PDF").unwrap();
-    assert_eq!(e.count(&program, &dir.join("junk.pdf")).unwrap_err().0, "pdf-error-open");
-    assert_eq!(e.count(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
-    // The sizes, without drawing: pages of three sizes, two turned.
-    let mixed = dir.join("mixed.pdf");
-    std::fs::write(&mixed, pdf_of(&[(595.0, 842.0, 0), (842.0, 595.0, 0), (595.0, 842.0, 90), (612.5, 1008.25, 270)])).unwrap();
-    let size = |width, height| PageSize { width, height };
-    let want = vec![size(595.0, 842.0), size(842.0, 595.0), size(842.0, 595.0), size(1008.25, 612.5)];
-    assert_eq!(e.sizes(&program, &mixed).unwrap(), Some(want));
-    assert_eq!(e.sizes(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
-    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
-    // Many pages, through the engine, with the time: the first request opens the file.
-    let many = dir.join("many.pdf");
-    let list: Vec<(f32, f32, u32)> = (0..500).map(|i| (400.0 + (i % 4) as f32 * 100.0, 800.0, if i % 3 == 0 { 90 } else { 0 })).collect();
-    std::fs::write(&many, pdf_of(&list)).unwrap();
-    let t = Instant::now();
-    let sizes = e.sizes(&program, &many).unwrap().unwrap();
-    let first = t.elapsed();
-    let t = Instant::now();
-    assert_eq!(e.sizes(&program, &many).unwrap().unwrap(), sizes);
-    eprintln!("500 pages: sizes in {first:?} (file opened), {:?} again", t.elapsed());
-    let turned = |(i, &(w, h, r)): (usize, &(f32, f32, u32))| if r == 90 { (i, size(h, w)) } else { (i, size(w, h)) };
-    assert!(sizes.iter().copied().enumerate().eq(list.iter().enumerate().map(turned)));
-}
-
-#[test]
-#[ignore = "needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2): EYECANSEE_PDF_ENGINE_OLD=<its program>"]
-fn pdf_engine_old_live() {
-    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE_OLD").map(PathBuf::from) else {
-        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE_OLD");
-        return;
-    };
-    let dir = scratch("old-live");
-    let pdf = dir.join("two pages.pdf");
-    std::fs::write(&pdf, blank_pdf(2)).unwrap();
-    let e = engine(WAIT, IDLE);
-    // 1.0 does not know the sizes, 1.1 does; neither the text (#425).
-    let sizes = e.sizes(&program, &pdf).unwrap();
-    assert!(sizes.as_ref().is_none_or(|s| s.len() == 2), "{sizes:?}");
-    assert_eq!(e.chars(&program, &pdf, 0), Ok(None));
-    assert_eq!(e.text(&program, &pdf, (0, 0), (1, 0)), Ok(None));
-    assert_eq!(e.find(&program, &pdf, 0, 2, 7, "perché"), Ok(None));
-    assert_eq!(e.count(&program, &pdf).unwrap(), 2);
-    assert_eq!(e.draw(&program, &pdf, 1, 300).unwrap().dimensions(), (212, 300));
-    assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 /// PDF35: a thumbnail waits while a page of the viewer is asked for, and goes once it is answered;
@@ -836,32 +764,4 @@ fn the_password_of_a_pdf() {
     assert_eq!(o.count(&old, file), Ok(3));
     assert_eq!(o.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(format!("{:?}", pw(secret_wrong)), "Password(…)");
-}
-
-/// PDFPW with the real engine 1.4 (add-on 8193-5 or later, or a build of `pdf-engine/`) and the locked
-/// file of its tests (AES-256, two pages, printing and copying forbidden): asked without the
-/// password, a wrong one said, the right one opens it; the owner's rules hold after it; the
-/// engine closed when idle and started again gets the password again.
-#[test]
-#[ignore = "needs the PDF engine 1.4: EYECANSEE_PDF_ENGINE=<its program>"]
-fn pdf_engine_password_live() {
-    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else {
-        crate::test_skip::skip("no EYECANSEE_PDF_ENGINE");
-        return;
-    };
-    let dir = scratch("password-live");
-    let pdf = dir.join("locked.pdf");
-    std::fs::write(&pdf, include_bytes!("../../pdf-engine/src/fixtures/locked-r6.pdf")).unwrap();
-    let e = engine(WAIT, Duration::from_millis(300));
-    assert_eq!(e.count(&program, &pdf).unwrap_err().0, PASSWORD);
-    assert_eq!(e.unlock(&program, &pdf, &Password::new("wrong")), Ok(Unlocked::Wrong));
-    assert_eq!(e.count(&program, &pdf).unwrap_err().0, PASSWORD, "opened by a wrong password");
-    assert_eq!(e.unlock(&program, &pdf, &Password::new("pässwörd€")), Ok(Unlocked::Open));
-    assert_eq!(e.count(&program, &pdf), Ok(2));
-    let page = e.draw(&program, &pdf, 1, 200).unwrap();
-    assert_eq!(page.width().max(page.height()), 200);
-    assert!(!e.chars(&program, &pdf, 0).unwrap().expect("engine 1.2").copy, "copying allowed after the password");
-    assert!(matches!(e.ask(&program, "permissions", &pdf), Ok(Answer::Permissions { print: false })), "printing allowed after the password");
-    assert!(soon(|| e.pid().is_none()), "not closed when idle");
-    assert_eq!(e.count(&program, &pdf), Ok(2), "the password not given again to the new engine");
 }

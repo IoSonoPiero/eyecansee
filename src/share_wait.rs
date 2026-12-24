@@ -53,7 +53,7 @@ pub(crate) struct Late {
 
 /// A deletion given up (`give_up_deleting`, or its place left): the base of its place and its
 /// folder as named then, as another place may be open when the system gives it up (Windows after
-/// 56 s, winvm 9/12), and its items with no answer yet.
+/// 56 s, Windows 11 9/12), and its items with no answer yet.
 struct Given {
     base: String,
     folder: String,
@@ -165,7 +165,7 @@ impl App {
     }
 
     /// Every frame: a deletion on a share of the network with no answer for `GIVE_UP` (NET20,
-    /// defect 4 of winvm, 9/12: nothing ever said) is given up: the share out of reach said with
+    /// defect 4 seen on Windows 11, 9/12: nothing ever said) is given up: the share out of reach said with
     /// its place's name (`place_name_of`: the share's name of the Network block, not the raw gvfs
     /// path), its files not deleted later with the same name, the grid as it was, Delete free
     /// again. It is not stopped (Piero, 9/12): it goes on in its thread, and its answer, late, is
@@ -241,7 +241,7 @@ impl App {
     }
 
     /// The open folder of a share read again, the share reached (`network_listed`): the deletion
-    /// given up there is no longer said out of reach (WIN2A, winvm 9/12: said on, the NAS back).
+    /// given up there is no longer said out of reach (WIN2A, Windows 11 9/12: said on, the NAS back).
     pub(crate) fn share_answered(&mut self) {
         if let Some(said) = self.deleting.late.said.take()
             && self.error.as_ref() == Some(&said)
@@ -551,10 +551,19 @@ mod tests {
         assert_eq!(h.app.dir, top, "not moved up");
         h.frame(Vec::new());
         assert!(!drawn(&h, "a.png") && !drawn(&h, "b.png") && h.app.target().is_none(), "the old grid drawn, not the grid turning");
+        // Ctrl+Z does nothing meanwhile (CZPAN); then it answers, here that there is nothing to undo.
+        let nothing = Some(h.app.i18n.t("edit-off-undo"));
+        for focus in [crate::Focus::Grid, crate::Focus::Tree] {
+            h.app.focus = focus;
+            h.key_with(egui::Key::Z, egui::Modifiers::COMMAND);
+            assert_ne!(h.app.status.status_note, nothing, "Ctrl+Z over a folder on its way, {focus:?}");
+        }
         release(&mut h, held);
         h.until(|a| !a.waiting() && a.listing_pending.is_empty(), "the listing come");
         h.frame(Vec::new());
         assert!(drawn(&h, "a.png") && h.app.error.is_none(), "the folder not shown once listed");
+        h.key_with(egui::Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(h.app.status.status_note, nothing);
     }
 
     /// NET20, as Piero changed it on 10/12 evening: Up inside a NAS with no answer within
@@ -834,7 +843,7 @@ mod tests {
         release(&mut h, held);
     }
 
-    /// Defect 4 of winvm (9/12): Delete on a photo of a NAS switched off, confirmed, and nothing
+    /// Defect 4 seen on Windows 11 (9/12): Delete on a photo of a NAS switched off, confirmed, and nothing
     /// ever came, nothing said. As NET20: with no answer within `GIVE_UP` the share out of reach
     /// is said with its folder, the grid as it was, Delete free again; the answer that comes late
     /// is the deletion's outcome as always: the file out of the grid, and the message gone.
@@ -865,7 +874,7 @@ mod tests {
     }
 
     /// The answer that comes late, after the giving up, is an error of the share out of reach
-    /// (on Windows when the NAS stays off: "not found" after 56 s, winvm 9/12): the file said not
+    /// (on Windows when the NAS stays off: "not found" after 56 s, Windows 11 9/12): the file said not
     /// deleted (WIN2A, Piero 16/12), in the grid, Delete free, nothing deleted again.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -917,7 +926,7 @@ mod tests {
     }
 
     /// What a share out of reach answers a deletion: on Windows "not found" (os error 53), as a
-    /// NAS switched off answered after 56 s (winvm, 9/12); on Linux no route to the computer.
+    /// NAS switched off answered after 56 s (Windows 11, 9/12); on Linux no route to the computer.
     const UNREACHED: &str = if cfg!(windows) { "NotFound (permanent) at delete => The network path was not found. (os error 53)" } else { "Unexpected (permanent) at delete => No route to host (os error 113)" };
 
     /// The answer of the deletion of `path`, of the place open, an error of the share out of reach.
@@ -932,7 +941,7 @@ mod tests {
         h.app.i18n.t_plain("delete-not-done-unreached", &[("n", &n), ("name", crate::source::name(path)), ("folder", &folder)])
     }
 
-    /// WIN2A (winvm, 9/12): Delete on a photo of a NAS switched off, given up; the NAS on again,
+    /// WIN2A (Windows 11, 9/12): Delete on a photo of a NAS switched off, given up; the NAS on again,
     /// the folder read again in its time reached it, and the bar still said it out of reach; then
     /// Windows' own answer to the deletion, 56 s after it ("not found", os error 53), said it out
     /// of reach again, over the NAS back, the file not deleted. Once the share answers, the giving

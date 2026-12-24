@@ -20,6 +20,20 @@ pub(crate) fn remember(window: &impl HasWindowHandle) {
     }
 }
 
+/// Our window for the X server, if it is an X11 one.
+#[cfg(target_os = "linux")]
+pub(crate) fn x11() -> Option<u32> {
+    X11.get().and_then(|&id| u32::try_from(id).ok())
+}
+
+/// Whether our window is an X11 one (`remember`); never on Windows.
+pub(crate) fn is_x11() -> bool {
+    #[cfg(target_os = "linux")]
+    return X11.get().is_some();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn x11_id(handle: RawWindowHandle) -> Option<std::ffi::c_ulong> {
     match handle {

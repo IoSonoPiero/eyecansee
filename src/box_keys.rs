@@ -86,7 +86,7 @@ impl App {
     pub(crate) fn box_keys(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) -> bool {
         // Over a page (the viewer, the editor, Save as, the duplicates, the slideshow) Tab goes
         // through the box as egui gives it: the round of the grid moved what the page hides.
-        let page = self.viewing.is_some() || self.convert.is_some() || self.editor.is_some() || self.show.is_some() || self.dup_page_shown();
+        let page = self.viewing.is_some() || self.convert.is_some() || self.editor.is_some() || self.show.is_some() || self.page_over();
         if page {
             return false;
         }

@@ -11,15 +11,18 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use opendal::Operator;
 
+mod dal;
 mod listing;
 mod local;
 mod paths;
 mod share_server;
+pub(crate) mod stamp;
 mod store;
 #[cfg(test)]
 pub(crate) use store::tests as store_tests;
+pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
-pub(crate) use local::{gone, local_path, set_modified};
+pub(crate) use local::{folder_on_disk, gone, local_path, rename_free, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
 pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, typed_name_fits, windows_folder, windows_name, windows_temp_copy};
 
@@ -91,6 +94,22 @@ pub fn removing() {
     }
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// The copies of this task wait after the second chunk of a file of this computer, with others to
+    /// come, until the test closes it: what it does meanwhile comes half way, on any disk. Not after
+    /// the first: OpenDAL's writer keeps it until another comes.
+    pub(crate) static HALF_WAY: Arc<tokio::sync::Semaphore>;
+}
+
+/// Between two chunks of a file read here, for `HALF_WAY`.
+#[cfg(test)]
+async fn half_way() {
+    if let Ok(go) = HALF_WAY.try_with(Arc::clone) {
+        let _ = go.acquire().await;
+    }
+}
+
 /// A piece held in memory, for `LARGEST_READ`.
 #[cfg(test)]
 fn held(len: usize) {
@@ -120,6 +139,10 @@ pub enum Store {
 /// object after a change made on the phone itself), or removed by a phone's event while the
 /// viewer showed them (`mark_gone`). The app reads the folder again (`App::notice_gone`).
 static GONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The tests that take what `GONE` holds, one at a time: one would take what another waits for.
+#[cfg(test)]
+pub(crate) static GONE_TESTS: Mutex<()> = Mutex::new(());
 
 pub fn mark_gone(path: String) {
     GONE.lock().unwrap().push(path);
@@ -195,10 +218,19 @@ pub(crate) type ChunksIn = tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>;
 async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
     let _permit = gvfs_permit(op, path).await;
     let r = async {
-        let mut writer = op.writer(path).await.map_err(dal_error)?;
+        let mut writer = dal::writer(op, path).await?;
+        crate::save_stop::opened();
+        let mut steps = crate::stick::Steps::new(local_path(op, path));
         while let Some(chunk) = chunks.recv().await {
             let written = match chunk {
-                Ok(c) => writer.write(c).await.map_err(dal_error),
+                Ok(c) => {
+                    let n = c.len();
+                    match writer.write(c).await {
+                        // Worded as OpenDAL's own errors (`fault::recognise`).
+                        Ok(()) => steps.wrote_by_path(n).await.map_err(|e| ("error-detail", format!("write, context: {{ path: {path} }} => {e}"))),
+                        Err(e) => Err(dal_error(e)),
+                    }
+                }
                 Err(e) => Err(("error-detail", e.to_string())),
             };
             if let Err(e) = written {
@@ -210,7 +242,7 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
     }
     .await;
     if let Err(e) = &r {
-        let gone = op.delete(path).await;
+        let gone = dal::delete(op, path).await;
         log!("write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
     }
     r
@@ -303,9 +335,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The tests that take what `GONE` holds, one at a time.
-    static GONE_TESTS: Mutex<()> = Mutex::new(());
-
     /// A read of a file that is not there any more is noticed, so the folder gets read again.
     #[test]
     fn gone_noticed() {
@@ -327,10 +356,17 @@ mod tests {
         assert!(rt.block_on(op.read_range(gone, 0, 1)).is_err());
         assert!(rt.block_on(op.size(gone)).is_err());
         // Only this test's names: other tests running at the same time (the editor's saves) put
-        // theirs in the same list, and on Windows one came between (2026-11-14, winvm).
+        // theirs in the same list, and on Windows one came between (2026-11-14, Windows 11).
         let mine = || take_gone().into_iter().filter(|p| p == gone).count();
         assert_eq!(mine(), 3);
         assert_eq!(mine(), 0, "taken once");
+        // Not one being saved over: away for a moment (SALVGR).
+        let save = crate::save_lock::saving(&op, vec![gone.to_string()]);
+        assert!(rt.block_on(op.read(gone)).is_err() && rt.block_on(op.read_range(gone, 0, 1)).is_err() && rt.block_on(op.size(gone)).is_err());
+        assert_eq!(mine(), 0, "taken for a file deleted");
+        drop(save);
+        assert!(rt.block_on(op.read(gone)).is_err());
+        assert_eq!(mine(), 1, "really gone");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

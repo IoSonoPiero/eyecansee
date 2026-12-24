@@ -298,6 +298,11 @@ pub(crate) fn tiff(img: &DynamicImage, o: &Options, b: &Blocks, out: &mut Cursor
     };
     main.extend(iim.map(|v| (33723, Type::LONG, v)));
     main.extend(irb.map(|v| (34377, Type::BYTE, v)));
+    // What the fourth channel is: transparency apart from the colours (2, unassociated), as `image`
+    // keeps it. Without it a reader only knows that there is one more channel (TIFEX).
+    if matches!(img, DynamicImage::ImageRgba8(_) | DynamicImage::ImageRgba16(_)) {
+        main.push((tiff::tags::Tag::ExtraSamples.to_u16(), Type::SHORT, tiff::tags::ExtraSamples::UnassociatedAlpha.to_u16().to_ne_bytes().to_vec()));
+    }
     macro_rules! write {
         ($c:ty, $data:expr) => {{
             let mut image = enc.new_image::<$c>(w, h)?;

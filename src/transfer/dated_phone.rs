@@ -86,7 +86,7 @@ fn dt_pasted_on_a_phone_live() {
             results.push((storage.clone(), free && over, a, b));
         }
         let _ = std::fs::remove_dir_all(&root);
-        let at = |d: &Option<String>| d.as_deref().and_then(crate::human::parse_modified).map(std::time::SystemTime::from);
+        let at = |d: &Option<String>| d.as_deref().and_then(crate::human::parse_modified).and_then(|t| std::time::SystemTime::try_from(t).ok());
         for (storage, made, a, b) in results {
             assert!(made, "{storage}: both copies made");
             assert_eq!((at(&a), at(&b)), (Some(then), Some(then)), "{storage}: the original's date");

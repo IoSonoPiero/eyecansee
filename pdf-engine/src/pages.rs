@@ -1,10 +1,15 @@
 //! Opening PDFs and drawing their pages: PDFium first, hayro when PDFium cannot open the file or
 //! draw the page (or is not there). The last files opened stay open, so the pages of the one in
-//! the viewer do not read it again.
+//! the viewer do not read it again. A file is held once in memory: PDFium and hayro read the same
+//! bytes (`Bytes`), also when hayro opens it later.
+//!
+//! Where the bytes come from: read here from the path asked (protocol 1), or given by EyeCanSee
+//! (protocol 2, `give`), and then the engine opens no file by itself.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use hayro::hayro_interpret::InterpreterSettings;
@@ -23,8 +28,9 @@ pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// Files kept open.
 const KEPT: usize = 3;
 /// The bytes of the files kept open, the one being opened with them (PM.3): each is held whole
-/// in memory, by PDFium, and once more by hayro when it is needed, also when hayro opens it later
-/// (R2P.2). Two of the largest the engine opens; more small ones.
+/// in memory, once for PDFium and hayro together (R2P.2: hayro opened later held it once more), and
+/// a copy with layers hidden once more (`Doc::bytes`). Two of the largest the engine opens; more
+/// small ones.
 const KEPT_BYTES: u64 = 2 * MAX_FILE;
 /// What the engine says of a path that is not a file.
 const NOT_A_FILE: &str = "not a file";
@@ -58,9 +64,29 @@ impl Password {
     }
 }
 
+/// The bytes of a file in memory, shared by PDFium, hayro and the copies of the file open with
+/// another password or other layers.
+pub(crate) type Bytes = Arc<Vec<u8>>;
+
+/// `Bytes` as PDFium reads them: through a reader, so that it keeps no copy of its own.
+struct Shared(Bytes);
+
+impl AsRef<[u8]> for Shared {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// An open file: by PDFium, and by hayro once needed; what is kept of its text (`text`).
 pub(crate) struct Doc {
     pub(crate) key: Key,
+    /// The file as read or given, its layers as the file has them: what a copy of it with another
+    /// password or other layers is made from.
+    raw: Bytes,
+    /// What PDFium and hayro read: `raw`, or a copy of it with the layers `key.hidden` off.
+    pub(crate) data: Bytes,
+    /// PDFium and hayro have opened it: a file given (protocol 2) waits for its first request.
+    tried: bool,
     pub(crate) pdfium: Option<PdfDocument<'static>>,
     pub(crate) hayro: Option<Pdf>,
     /// hayro read the file and would not open it (`hayro_of_last`): not tried again.
@@ -69,9 +95,20 @@ pub(crate) struct Doc {
 }
 
 impl Doc {
-    /// The bytes it holds in memory: the file, once for each engine that has it open.
+    /// The file of `key` from `raw`, its layers hidden as `key` says; not opened yet.
+    fn new(key: Key, raw: Bytes) -> Result<Self, Answer> {
+        let data = match &key.hidden {
+            None => raw.clone(),
+            Some(hidden) => Arc::new(crate::layers::with_hidden(raw.to_vec(), hidden).ok_or_else(|| Answer::Error(Code::Request, "layers not changeable".into()))?),
+        };
+        Ok(Doc { key, raw, data, tried: false, pdfium: None, hayro: None, hayro_refused: false, kept: Kept::default() })
+    }
+
+    /// The bytes it holds in memory: the file once, whichever engines read it, and its copy with
+    /// layers hidden. A file shared with another copy of it is counted with each.
     fn bytes(&self) -> u64 {
-        self.key.len * (u64::from(self.pdfium.is_some()) + u64::from(self.hayro.is_some()))
+        let own = if Arc::ptr_eq(&self.raw, &self.data) { 0 } else { self.data.len() as u64 };
+        self.raw.len() as u64 + own
     }
 }
 
@@ -87,6 +124,10 @@ pub struct Pages {
     passwords: HashMap<PathBuf, Password>,
     /// `KEPT_BYTES`, smaller in the tests.
     kept_bytes: u64,
+    /// Protocol 2: the files are given (`give`), none is opened here.
+    given: bool,
+    /// Protocol 3: EyeCanSee is told of the words left in a file written anew (`rewrite`).
+    pub(crate) words: bool,
 }
 
 impl Pages {
@@ -94,7 +135,12 @@ impl Pages {
     /// there or does not load.
     pub fn new(dir: Option<&Path>) -> Self {
         let pdfium = dir.and_then(|d| Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(d)).ok());
-        Pages { pdfium: pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b)))), open: Vec::new(), passwords: HashMap::new(), kept_bytes: KEPT_BYTES }
+        let pdfium = pdfium.map(|b| &*Box::leak(Box::new(Pdfium::new(b))));
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(p) = pdfium {
+            crate::fonts::set(p);
+        }
+        Pages { pdfium, open: Vec::new(), passwords: HashMap::new(), kept_bytes: KEPT_BYTES, given: false, words: false }
     }
 
     /// The files open, oldest first.
@@ -115,14 +161,17 @@ impl Pages {
         held(&self.open)
     }
 
-    /// `path` open as the newest file, by no engine yet: as one PDFium holds and cannot draw, but
-    /// without PDFium (`room_is_made_before_hayro_opens_a_file_later`).
+    /// `path` open as the newest file, by no engine but tried: as one PDFium holds and cannot draw,
+    /// but without PDFium (`hayro_opened_later_holds_the_file_once`).
     #[cfg(test)]
     pub fn open_without_engine(&mut self, path: &Path) {
         let meta = std::fs::metadata(path).unwrap();
         let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: None, password: None };
         self.open.retain(|d| d.key != key);
-        self.open.push(Doc { key, pdfium: None, hayro: None, hayro_refused: false, kept: Kept::default() });
+        self.make_room(key.len);
+        let mut d = Doc::new(key, Arc::new(std::fs::read(path).unwrap())).unwrap();
+        d.tried = true;
+        self.open.push(d);
     }
 
     #[cfg(test)]
@@ -130,9 +179,44 @@ impl Pages {
         self.pdfium.is_some()
     }
 
-    /// Forgets the open files (after a panic, which may have left one half done).
+    /// Forgets the open files (after a panic, which may have left one half done); the files given
+    /// with them, which EyeCanSee gives again.
     pub fn forget(&mut self) {
         self.open.clear();
+    }
+
+    /// The version of the protocol spoken from now on, the highest of `asked` and ours: from 2,
+    /// the files are given (`give`) and none is opened here any more.
+    pub fn speak(&mut self, asked: u32) -> Answer {
+        let n = asked.clamp(1, crate::protocol::PROTOCOL);
+        self.given = n >= 2;
+        self.words = n >= 3;
+        Answer::Protocol(n, self.pdfium.is_some())
+    }
+
+    /// The file read by EyeCanSee at `path` (protocol 2): its `len` bytes read from `input` once
+    /// there is room for them, and kept as the newest file open, opened at its first request; the
+    /// file given before for `path` let go. `None` when the input ended before them.
+    pub fn give(&mut self, path: PathBuf, len: u64, input: &mut impl Read) -> Option<Answer> {
+        if !self.given {
+            std::io::copy(&mut input.take(len), &mut std::io::sink()).ok().filter(|n| *n == len)?;
+            return Some(Answer::Error(Code::Request, "a file given before protocol 2".into()));
+        }
+        self.open.retain(|d| d.key.path != path);
+        self.make_room(len);
+        let mut data = Vec::new();
+        input.take(len).read_to_end(&mut data).ok().filter(|n| *n as u64 == len)?;
+        let password = self.passwords.get(&path).cloned();
+        let key = Key { path, len, modified: None, hidden: None, password };
+        self.open.push(Doc::new(key, Arc::new(data)).ok()?);
+        Some(Answer::Given(len))
+    }
+
+    /// Lets the oldest files go until `len` bytes more fit, with fewer than `KEPT` files open.
+    fn make_room(&mut self, len: u64) {
+        while !self.open.is_empty() && (self.open.len() >= KEPT || held(&self.open).saturating_add(len) > self.kept_bytes) {
+            self.open.remove(0);
+        }
     }
 
     pub fn count(&mut self, path: &Path) -> Answer {
@@ -171,24 +255,15 @@ impl Pages {
         }
     }
 
-    /// hayro's copy of the file last asked (`doc`), opened now when needed: room first, as `doc`
-    /// makes it (R2P.2, audit 8/12), the files opened before it let go, oldest first, until the
-    /// bytes held with hayro's copy fit `kept_bytes`; the file asked stays (one file of `MAX_FILE`
-    /// open by both engines fits `KEPT_BYTES`). A file hayro read and would not open is not tried
-    /// again, so room is made for it once, not at every page asked (Z8.2, audit 8/12); one it
-    /// could not read is (a passing error).
+    /// hayro's reading of the file last asked (`doc`), opened now when needed: on the bytes PDFium
+    /// reads, nothing more held (R2P.2, audit 8/12: it read the file again, and held it twice). A
+    /// file hayro would not open is not tried again (Z8.2, audit 8/12).
     fn hayro_of_last(&mut self) -> Option<&Pdf> {
-        let last = self.open.last()?;
-        let len = last.key.len;
-        if last.hayro.is_none() && !last.hayro_refused {
-            while self.open.len() > 1 && held(&self.open).saturating_add(len) > self.kept_bytes {
-                self.open.remove(0);
-            }
-            let d = self.open.last_mut()?;
-            match open_hayro(&d.key) {
+        let d = self.open.last_mut()?;
+        if d.hayro.is_none() && !d.hayro_refused {
+            match open_hayro(&d.data, d.key.password.as_ref()) {
                 Ok(h) => d.hayro = Some(h),
-                Err(Answer::Error(Code::Open | Code::Password, _)) => d.hayro_refused = true,
-                Err(_) => {}
+                Err(_) => d.hayro_refused = true,
             }
         }
         self.open.last()?.hayro.as_ref()
@@ -215,10 +290,15 @@ impl Pages {
 
     /// The layers of the file at `path` (engine 1.3), read from its bytes.
     pub fn layers(&mut self, path: &Path) -> Answer {
-        match read_file(path, MAX_FILE) {
-            Ok(data) => Answer::Layers(crate::layers::read(data, self.passwords.get(path).map_or("", Password::as_str))),
-            Err(e) => e,
-        }
+        let raw = match self.stamp(path) {
+            Ok((_, _, Some(raw))) => raw,
+            Ok(_) => match read_file(path, MAX_FILE) {
+                Ok(data) => Arc::new(data),
+                Err(e) => return e,
+            },
+            Err(e) => return e,
+        };
+        Answer::Layers(crate::layers::read(raw, self.passwords.get(path).map_or("", Password::as_str)))
     }
 
     /// Opens the file at `path` with `password` (engine 1.4): its count of pages when the password
@@ -247,6 +327,39 @@ impl Pages {
 
     /// `doc`, the layers `hidden` off (`layers::with_hidden`): a copy of its own.
     fn doc_hiding(&mut self, path: &Path, hidden: Option<&[u32]>) -> Result<&mut Doc, Answer> {
+        let (len, modified, given) = self.stamp(path)?;
+        let password = self.passwords.get(path).cloned();
+        let key = Key { path: path.to_path_buf(), len, modified, hidden: hidden.map(<[u32]>::to_vec), password };
+        if let Some(i) = self.open.iter().position(|d| d.key == key) {
+            let mut d = self.open.remove(i);
+            // A file given, opened at its first request; kept as it is when it does not open.
+            let opened = if d.tried { Ok(()) } else { self.open_engines(&mut d) };
+            self.open.push(d);
+            opened?;
+        } else {
+            // Room first, then the new file: never more than `KEPT` files and `kept_bytes` at once
+            // (before, a fourth file was read while three stayed open). The bytes of a file given
+            // are held here meanwhile, also when the file they are kept with goes.
+            self.make_room(if hidden.is_some() { 2 * len } else { len });
+            let raw = match given {
+                Some(raw) => raw,
+                None => Arc::new(read_file(path, MAX_FILE)?),
+            };
+            let mut d = Doc::new(key, raw)?;
+            self.open_engines(&mut d)?;
+            self.open.push(d);
+        }
+        Ok(self.open.last_mut().expect("just pushed"))
+    }
+
+    /// The length and time of the file at `path` as the engine knows it, and its bytes when they
+    /// were given: on the disk (protocol 1), or the file given for it (protocol 2), `error absent`
+    /// when there is none (never given, or let go since).
+    fn stamp(&self, path: &Path) -> Result<(u64, Option<SystemTime>, Option<Bytes>), Answer> {
+        if self.given {
+            let d = self.open.iter().rev().find(|d| d.key.path == path).ok_or_else(|| Answer::Error(Code::Absent, String::new()))?;
+            return Ok((d.raw.len() as u64, None, Some(d.raw.clone())));
+        }
         let meta = std::fs::metadata(path).map_err(|e| Answer::Error(Code::Read, e.to_string()))?;
         // A device or a FIFO (also through a link) says no length: not read (`read_file`).
         if !meta.is_file() {
@@ -255,42 +368,33 @@ impl Pages {
         if meta.len() > MAX_FILE {
             return Err(Answer::Error(Code::Size, format!("{} bytes", meta.len())));
         }
-        let password = self.passwords.get(path).cloned();
-        let key = Key { path: path.to_path_buf(), len: meta.len(), modified: meta.modified().ok(), hidden: hidden.map(<[u32]>::to_vec), password };
-        if let Some(i) = self.open.iter().position(|d| d.key == key) {
-            let d = self.open.remove(i);
-            self.open.push(d);
-        } else {
-            // Room first, then the new file: never more than `KEPT` files and `kept_bytes` at once
-            // (before, a fourth file was read while three stayed open); hayro opened later on a
-            // file already open makes room too (`hayro_of_last`).
-            while !self.open.is_empty() && (self.open.len() >= KEPT || held(&self.open).saturating_add(key.len) > self.kept_bytes) {
-                self.open.remove(0);
-            }
-            let d = self.open_doc(key)?;
-            self.open.push(d);
-        }
-        Ok(self.open.last_mut().expect("just pushed"))
+        Ok((meta.len(), meta.modified().ok(), None))
     }
 
-    fn open_doc(&self, key: Key) -> Result<Doc, Answer> {
-        let data = file_bytes(&key)?;
+    /// Opens `d` by PDFium, or by hayro when PDFium cannot (or is not there), both on its bytes.
+    fn open_engines(&self, d: &mut Doc) -> Result<(), Answer> {
+        let password = d.key.password.as_ref();
         let mut first = None;
         if let Some(p) = self.pdfium {
-            match p.load_pdf_from_byte_vec(data, key.password.as_ref().map(Password::as_str)) {
+            match p.load_pdf_from_reader(Cursor::new(Shared(d.data.clone())), password.map(Password::as_str)) {
                 // A file PDFium opens with no pages may have them for hayro (a fuzzed file of
                 // pdf.js, 6/12).
                 Ok(doc) if doc.pages().is_empty() => first = Some(Answer::Error(Code::Open, "PDFium: no pages".into())),
-                Ok(doc) => return Ok(Doc { key, pdfium: Some(doc), hayro: None, hayro_refused: false, kept: Kept::default() }),
+                Ok(doc) => {
+                    (d.pdfium, d.tried) = (Some(doc), true);
+                    return Ok(());
+                }
                 Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
                     first = Some(Answer::Error(Code::Password, String::new()));
                 }
                 Err(e) => first = Some(Answer::Error(Code::Open, format!("PDFium: {e:?}"))),
             }
         }
-        // PDFium kept the bytes it was given: read again for hayro (rare: PDFium opens nearly all).
-        match open_hayro(&key) {
-            Ok(h) => Ok(Doc { key, pdfium: None, hayro: Some(h), hayro_refused: false, kept: Kept::default() }),
+        match open_hayro(&d.data, password) {
+            Ok(h) => {
+                (d.hayro, d.tried) = (Some(h), true);
+                Ok(())
+            }
             Err(e) => Err(match (first, e) {
                 (Some(f @ Answer::Error(Code::Password, _)), _) | (_, f @ Answer::Error(Code::Password, _)) => f,
                 (Some(f), _) => f,
@@ -316,16 +420,8 @@ pub(crate) fn read_file(path: &Path, most: u64) -> Result<Vec<u8>, Answer> {
     Ok(data)
 }
 
-/// The bytes of the file of `key`, its layers hidden as it says.
-fn file_bytes(key: &Key) -> Result<Vec<u8>, Answer> {
-    let data = read_file(&key.path, MAX_FILE)?;
-    let Some(hidden) = &key.hidden else { return Ok(data) };
-    crate::layers::with_hidden(data, hidden).ok_or_else(|| Answer::Error(Code::Request, "layers not changeable".into()))
-}
-
-fn open_hayro(key: &Key) -> Result<Pdf, Answer> {
-    let data = file_bytes(key)?;
-    Pdf::new_with_password(data, key.password.as_ref().map_or("", Password::as_str)).map_err(|e| match e {
+fn open_hayro(data: &Bytes, password: Option<&Password>) -> Result<Pdf, Answer> {
+    Pdf::new_with_password(data.clone(), password.map_or("", Password::as_str)).map_err(|e| match e {
         LoadPdfError::Decryption(hayro::hayro_syntax::DecryptionError::PasswordProtected) => Answer::Error(Code::Password, String::new()),
         e => Answer::Error(Code::Open, format!("hayro: {e:?}")),
     })

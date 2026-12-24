@@ -1,7 +1,9 @@
 //! A copy the phone makes itself, also inside one storage, or a move from one of its storages to
 //! the other (the internal storage and the memory card): the phone copies the data inside that
 //! one call, about 2 minutes for 2 GB to an SD card or one for 6 GB inside the internal storage
-//! (Redmi Note 9 Pro, 25/11/2026), past the 30 s mtp-rs waits for an answer.
+//! (Redmi Note 9 Pro, 25/11/2026). Through USB mtp-rs waits for its answer as long as the phone is
+//! connected (0.42, `AnswerWait::WhileConnected`, the default; up to 0.41 it gave the call up at
+//! 30 s); Windows (WPD) gives it up near 30 s, with the phone still copying.
 
 use super::*;
 
@@ -33,9 +35,10 @@ const UNSEEN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const WPD_GAVE_UP: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// A copy given up while the phone is still making it, so its result is looked for in the
-/// destination (`finished_by_phone`): past the 30 s mtp-rs waits for an answer (`Timeout`, USB),
-/// or, on Windows, WPD's `Copy` back near 30 s with no new object there yet (`InvalidData`, #354),
-/// only for a file of `LONG_COPY` and a call that long.
+/// destination (`finished_by_phone`): on Windows, WPD's `Copy` back near 30 s with no new object
+/// there yet (`InvalidData`, #354), only for a file of `LONG_COPY` and a call that long. `Timeout`
+/// came through USB up to mtp-rs 0.41, which gave the call up at 30 s; mtp-rs 0.42 waits for the
+/// phone's answer as long as it is connected, so through USB a copy ends with its answer.
 pub(super) fn still_at_it(e: &mtp_rs::Error, size: u64, took: std::time::Duration) -> bool {
     match e {
         mtp_rs::Error::Timeout => true,
@@ -113,7 +116,7 @@ fn left_at_work(e: &Error) -> bool {
 
 /// Whether `e` is of a phone that answers nothing now: left at work, or gone. Nothing more is
 /// asked of it to tidy up (each call would wait for it again, 30 s or more).
-pub(super) fn unanswering(e: &Error) -> bool {
+pub(crate) fn unanswering(e: &Error) -> bool {
     left_at_work(e) || e.0 == "error-phone-disconnected"
 }
 
@@ -145,8 +148,8 @@ const WPD_CARD: u64 = 128 << 20;
 /// Android does not send for a copy it was asked for (AOSP, `MtpStorageManager`: the object is
 /// frozen in `beginCopyObject`, and `generalEndAddObject` notifies nothing when it worked). So
 /// nothing can be done with the copy, not even seeing it. A bigger file goes through the
-/// computer (`transfer::through_pc`). Through USB (Linux) mtp-rs gives the call up at 30 s too,
-/// but the listing is the phone's own: the wait works at any size.
+/// computer (`transfer::through_pc`). Through USB (Linux) mtp-rs waits for the phone's answer as
+/// long as it is connected (0.42), and the listing is the phone's own: any size.
 pub(crate) fn alone_limit(wpd: bool, first: bool) -> Option<u64> {
     wpd.then_some(if first { WPD_INNER } else { WPD_CARD })
 }
@@ -226,11 +229,12 @@ impl Phone {
         Ok(self.queued("info", path, from.get_object_info(handle)).await.map_err(error)?.size)
     }
 
-    /// After a copy or a move of `path` (begun at `began`) into `folder` of the storage `to`, given up by mtp-rs at
-    /// 30 s: the phone is still at it. Its turn, held since the call (`queued_kept`), is kept, so nothing else is asked meanwhile but the
-    /// destination, read every few seconds (`wait::until_arrived`; a reading while the phone works is given up at 30 s
-    /// too, and mtp-rs goes on), until `name` is there with `size` bytes and, for a move, the item
-    /// `moved` is no longer on its storage. The handle of what arrived. `free`, after Windows gave
+    /// After a copy or a move of `path` (begun at `began`) into `folder` of the storage `to`, given up
+    /// while the phone is still at it (`still_at_it`: by Windows near 30 s; through USB mtp-rs 0.42
+    /// waits for the answer). Its turn, held since the call (`queued_kept`), is kept, so nothing
+    /// else is asked meanwhile but the destination, read every few seconds (`wait::until_arrived`;
+    /// a reading while the phone works is given up at 30 s too, and mtp-rs goes on), until `name`
+    /// is there with `size` bytes and, for a move, the item `moved` is no longer on its storage. The handle of what arrived. `free`, after Windows gave
     /// the copy up: the free bytes of `to` before it; Windows may never show the item, and the
     /// wait ends once that space is taken (`unseen`).
     pub(super) async fn finished_by_phone(&self, (what, began, _turn): (&str, std::time::Instant, turn::Turn<'_>), path: &str, (to, folder): (&Storage, ObjectHandle), (name, size, free): (&str, u64, Option<u64>), moved: Option<(&Storage, ObjectHandle)>) -> Result<ObjectHandle, Error> {
@@ -297,7 +301,7 @@ impl Phone {
             (to, Some(h)) => (to, h),
             (to, None) => (to, ObjectHandle::ROOT),
         };
-        // A copy is made by the phone also inside one storage: a big one takes longer than mtp-rs
+        // A copy is made by the phone also inside one storage: a big one takes longer than Windows
         // waits there too (6 GB, about a minute). The events stop for a file that may (`Quiet`).
         let (size, date) = self.size_and_date(path, (&storage, handle)).await?;
         let free = self.free_before(path, &to, size).await;
@@ -344,7 +348,7 @@ mod tests {
     #[test]
     fn a_copy_wpd_gave_up_is_still_being_made() {
         let s = std::time::Duration::from_secs;
-        assert!(still_at_it(&mtp_rs::Error::Timeout, 1, s(30)), "USB: the 30 s of mtp-rs");
+        assert!(still_at_it(&mtp_rs::Error::Timeout, 1, s(30)), "USB up to mtp-rs 0.41: its 30 s");
         assert!(still_at_it(&wpd_no_new_object(), 6 << 30, s(30)), "WPD: 6 GB, back after 30 s");
         assert!(!still_at_it(&wpd_no_new_object(), 6 << 30, s(1)), "WPD: refused at once");
         assert!(!still_at_it(&wpd_no_new_object(), 1 << 20, s(30)), "WPD: a small file");

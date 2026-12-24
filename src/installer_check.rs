@@ -62,7 +62,7 @@ fn in1_old_imagemagick_only_where_our_installer_put_it() {
 /// key); a folder not there yet is ours; after an older installer that recorded nothing, only a
 /// folder with nothing but what EyeCanSee's installers put there; an empty folder already there
 /// is ours too, and administrators own it first, without the rights its maker gave (audit 8/12 C8.7;
-/// winvm 8/12). Never because of eyecansee.exe.
+/// Windows 11 8/12). Never because of eyecansee.exe.
 #[test]
 fn s2_in1_rights_only_on_what_is_ours() {
     let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
@@ -101,4 +101,72 @@ fn s2_in1_rights_only_on_what_is_ours() {
 
     let pf = code_of("function UnderProgramFiles(Dir: String): Boolean;");
     assert!(pf.contains("{commonpf64}") && pf.contains("{commonpf32}"), "{pf}");
+}
+
+/// REC (#396; the chat, 21/12, on w80rec's proposal): the uninstaller takes away the profile of the
+/// PDF engine's box (an AppContainer: a folder in `%LOCALAPPDATA%\Packages` and a key in HKCU),
+/// with `DeleteAppContainerProfile` and the box's name in `src/pdf_engine/appcontainer.rs`, after
+/// the files; loaded only when called, its error caught and only logged, so that it never stops
+/// uninstalling. The zip and the Store have no uninstaller of ours.
+#[test]
+fn rec_the_pdf_engine_box_goes_with_the_program() {
+    let name = include_str!("pdf_engine/appcontainer.rs").split("pub(super) const NAME: &str = \"").nth(1).and_then(|s| s.split('"').next()).expect("no NAME in appcontainer.rs");
+    assert_eq!(name, "EyeCanSee.PdfEngine");
+    assert!(ISS.contains("function DeleteAppContainerProfile(Name: String): Integer;\n  external 'DeleteAppContainerProfile@userenv.dll stdcall delayload uninstallonly';"));
+    let remove = code_of("procedure RemovePdfBox;");
+    // The call inside try, the error only logged: each part after the one before.
+    let mut rest = remove;
+    for part in ["try", &format!("DeleteAppContainerProfile('{name}');"), "except", "Log(", "end;"] {
+        let at = rest.find(part).unwrap_or_else(|| panic!("{part} not where it belongs\n{remove}"));
+        rest = &rest[at + part.len()..];
+    }
+    assert!(!remove.contains("MsgBox") && !remove.contains("RaiseException") && !remove.contains("Abort"), "{remove}");
+    let step = code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);");
+    let post = step.find("else if CurUninstallStep = usPostUninstall then\n    RemovePdfBox;").unwrap_or_else(|| panic!("not after the files: {step}"));
+    assert_eq!(step.matches("RemovePdfBox").count(), 1, "{step}");
+    assert!(step.find("RemoveOwnIcons").is_some_and(|i| i < post), "{step}");
+}
+
+/// Uninstalled with the program open, eyecansee.exe stayed, with exit code 0 (Windows 11, 21/12): the
+/// uninstaller asks first to close it, with Inno Setup's own check and words, before it removes
+/// anything. In the uninstaller only: `AppMutex` stops the installer too, which asks on its own.
+#[test]
+fn the_uninstaller_asks_to_close_the_program() {
+    let name = include_str!("update/running.rs").split("const NAME: &str = \"").nth(1).and_then(|s| s.split('"').next()).expect("no NAME in running.rs");
+    let ask = code_of("procedure CloseFirst;");
+    assert!(ask.contains(&format!("while CheckForMutexes('{name}') do")), "{ask}");
+    assert!(ask.contains("SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then\n      Abort;"), "{ask}");
+    let step = code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);");
+    assert!(step.contains("if CurUninstallStep = usAppMutexCheck then\n    CloseFirst\n  else if CurUninstallStep = usUninstall then"), "{step}");
+    assert!(!section("Setup").iter().any(|l| l.starts_with("AppMutex")), "the installer asks on its own");
+}
+
+/// Installed over an open EyeCanSee nothing was installed, Inno Setup's `CloseApplications` having
+/// failed to close it (Windows 11, 21/12): the installer asks first to close it, with Inno Setup's own
+/// words, before it touches anything. It looks at eyecansee.exe in use, not at the mutex, which
+/// 0.79.0 and before do not make; only a sharing violation counts, not a file without rights. An
+/// update starts it as EyeCanSee closes: silent, it waits a moment before giving up, and the message
+/// goes above every window (`MB_TOPMOST`: it came up behind EyeCanSee, Windows 11, 22/12). Suppressed or
+/// cancelled, it stops with exit code 7. Never closed by force: a job or a drawing would be lost.
+#[test]
+fn the_installer_asks_to_close_the_program() {
+    let ask = code_of("function PrepareToInstall(var NeedsRestart: Boolean): String;");
+    let order = [
+        "Result := '';",
+        r"Exe := ExpandConstant('{app}\eyecansee.exe');",
+        "Buttons := MB_OKCANCEL;",
+        "if WizardSilent then\n  begin\n    Tenths := 50;\n    Buttons := MB_OKCANCEL or $40000;\n  end;",
+        "while (Result = '') and StillInUse(Exe, Tenths) do",
+        "SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['EyeCanSee']), mbError, Buttons, IDCANCEL) <> IDOK then\n      Result := SetupMessage(msgSetupAborted);",
+    ];
+    let mut rest = ask;
+    for part in order {
+        let at = rest.find(part).unwrap_or_else(|| panic!("{part} not where it belongs\n{ask}"));
+        rest = &rest[at + part.len()..];
+    }
+    let used = code_of("function InUse(FileName: String): Boolean;");
+    assert!(used.contains("Result := DLLGetLastError = 32") && used.contains("CloseOpened(Handle);"), "{used}");
+    let still = code_of("function StillInUse(FileName: String; Tenths: Integer): Boolean;");
+    assert!(still.contains("while Result and (Tenths > 0) do") && still.contains("Sleep(100);"), "{still}");
+    assert!(!section("Setup").iter().any(|l| l.starts_with("ForceCloseApplications") || l.starts_with("CloseApplications=force")), "closed by force");
 }

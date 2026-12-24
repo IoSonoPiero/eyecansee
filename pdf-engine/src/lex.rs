@@ -150,6 +150,40 @@ pub(crate) fn rewrite(raw: &[u8], drop: &[&[u8]], add: &[(&[u8], &[u8])]) -> Opt
     Some(out)
 }
 
+/// The values of the array whose inside is `raw`, each as written. None when it is cut short, or
+/// holds something that is no value.
+pub(crate) fn items(raw: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut out = Vec::new();
+    let mut i = skip_white(raw, 0);
+    while i < raw.len() {
+        let end = value_end_in(raw, i, 1)?;
+        out.push(&raw[i..end]);
+        i = skip_white(raw, end);
+    }
+    Some(out)
+}
+
+/// The object the value `v` refers to (`n g R`): its number and its generation.
+pub(crate) fn reference(v: &[u8]) -> Option<(u32, i32)> {
+    let text = std::str::from_utf8(v.strip_suffix(b"R")?).ok()?;
+    let mut words = text.split(|c: char| c.is_ascii_whitespace() || c == '\0').filter(|w| !w.is_empty());
+    let (n, g) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+    words.next().is_none().then_some((n, g))
+}
+
+/// Whether something in `raw`, a value as written, is a text. A comment may be taken for one.
+pub(crate) fn has_text(raw: &[u8]) -> bool {
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            b'<' if raw.get(i + 1) == Some(&b'<') => i += 2,
+            b'(' | b'<' => return true,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
 /// A whole number written as the value `v`.
 pub(crate) fn int(v: &[u8]) -> Option<u64> {
     std::str::from_utf8(v).ok()?.trim().parse().ok()
@@ -188,5 +222,28 @@ mod tests {
         // A number not followed by a reference's R stays a number.
         assert_eq!(get(b"<< /A 1 /B 2 0 R /C [4 5] >>", b"A"), Some(&b"1"[..]));
         assert_eq!(get(b"<< /A 1 /B 2 0 R /C [4 5] >>", b"B"), Some(&b"2 0 R"[..]));
+    }
+
+    #[test]
+    fn a_text_is_seen_anywhere_in_a_value() {
+        for with in [&b"(a)"[..], b"<0A>", b"<< /A <0A> >>", b"<</K[<</A<</B(x)>>>>]>>"] {
+            assert!(has_text(with), "{}", String::from_utf8_lossy(with));
+        }
+        for without in [&b"<< /S /P /K [0 << /Type /OBJR /Obj 1 0 R >>] >>"[..], b"<</A<</B 1>>>>", b"3 0 R", b""] {
+            assert!(!has_text(without), "{}", String::from_utf8_lossy(without));
+        }
+    }
+
+    #[test]
+    fn an_array_split_and_its_references_read() {
+        assert_eq!(items(b" 3 0 R 4\n0\tR null (a ] b) [1 2] << /A 1 >> % note\n"), Some(vec![&b"3 0 R"[..], b"4\n0\tR", b"null", b"(a ] b)", b"[1 2]", b"<< /A 1 >>"]));
+        assert_eq!(items(b""), Some(Vec::new()));
+        for bad in [&b"3 0 R ]"[..], b"(open", b"<< /A"] {
+            assert_eq!(items(bad), None);
+        }
+        assert_eq!((reference(b"3 0 R"), reference(b"4\n0\tR")), (Some((3, 0)), Some((4, 0))));
+        for not in [&b"3"[..], b"null", b"/R", b"(3 0 R)", b"-1 0 R", b"1 2 3 R"] {
+            assert_eq!(reference(not), None);
+        }
     }
 }

@@ -176,12 +176,19 @@ impl App {
         }
     }
 
+    /// The open folder with the files the filter hides, if it is read.
+    pub(crate) fn whole_listing(&self) -> Option<&Listing> {
+        let whole = self.names.filter.as_ref().filter(|f| f.dir == self.dir && f.base == self.base).and_then(|f| f.full.as_ref());
+        whole.or_else(|| self.listings.get(&self.dir)?.as_ref().ok())
+    }
+
     /// Another order (`set_sort`): the listing whole too.
     pub(crate) fn filter_sorted(&mut self) {
-        let (by, desc) = (self.settings.sort_by, self.settings.sort_desc);
-        if let Some(full) = self.names.filter.as_mut().and_then(|f| f.full.as_mut()) {
-            full.sort_items(by, desc);
+        let Some(mut f) = self.names.filter.take() else { return };
+        if let Some(full) = &mut f.full {
+            self.put_in_order(&f.dir, full);
         }
+        self.names.filter = Some(f);
     }
 
     /// Ctrl+I on the grid: the filter, or back to its field. Not in the viewer or under a window.

@@ -6,6 +6,7 @@
 //! Measured on 2026-10-20 on a phone in PTP mode via gvfs: listing a folder 0.2-0.6 s,
 //! reading ~29 MB/s.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -14,6 +15,8 @@ use eframe::egui::Context;
 use percent_encoding::percent_decode_str;
 
 use crate::loader::Msg;
+
+mod internal;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
@@ -25,7 +28,8 @@ pub struct Device {
     pub serial: Option<String>,
     /// Unmounted external partition (`/dev/sda1`): `path` is empty, a click mounts it.
     pub block: Option<String>,
-    /// Internal Windows drive (`C:\`): goes under "This computer", not among the devices.
+    /// A disk inside this computer (`C:\`, `/mnt/dati`): goes under "This computer", not among the
+    /// devices.
     pub internal: bool,
 }
 
@@ -74,19 +78,19 @@ fn host_path(mount: String) -> String {
     }
 }
 
-fn external_disks() -> Vec<Device> {
-    let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") else { return Vec::new() };
-    // Partition labels: /dev/disk/by-label/<label> -> ../../sda1
-    let labels: std::collections::HashMap<String, String> = std::fs::read_dir("/dev/disk/by-label")
-        .into_iter()
-        .flatten()
-        .flatten()
+/// The labels of the partitions, by device: /dev/disk/by-label/<label> -> ../../sda1.
+fn labels() -> HashMap<String, String> {
+    let links = std::fs::read_dir("/dev/disk/by-label").into_iter().flatten().flatten();
+    links
         .filter_map(|e| {
             let target = std::fs::read_link(e.path()).ok()?;
             let dev = target.file_name()?.to_string_lossy().into_owned();
             Some((dev, unescape_udev(&e.file_name().to_string_lossy())))
         })
-        .collect();
+        .collect()
+}
+
+fn external_disks(mounts: &str, labels: &HashMap<String, String>) -> Vec<Device> {
     let mut seen = std::collections::HashSet::new();
     let mut disks = Vec::new();
     for line in mounts.lines() {
@@ -199,7 +203,7 @@ fn is_external(dev: &str) -> bool {
 /// USB, or a card in a slot: the memory card driver tells its kind in `device/type`, "SD" for a
 /// card, "MMC" for an eMMC, the memory soldered inside cheap laptops and mini PCs, which is no
 /// external disk (#303 d). A kind not known stays a card, as every mmcblk was before.
-fn external_in(block: &Path, dev: &str) -> bool {
+pub(crate) fn external_in(block: &Path, dev: &str) -> bool {
     if let Some(disk) = mmc_disk(dev) {
         return std::fs::read_to_string(block.join(disk).join("device/type")).map_or(true, |kind| kind.trim() != "MMC");
     }
@@ -239,7 +243,7 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
 /// Windows, where a disk unplugged takes its root with it.
 pub fn mount_of(path: &str) -> Option<String> {
     let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
-    mount_in(&mounts, path).map(|(mount, _)| mount)
+    mount_in(&mounts, path).map(|(_, mount, _)| mount)
 }
 
 /// Is this absolute path on an NTFS disk? (Linux: `ntfs3`, or `fuseblk`, which is ntfs-3g on the
@@ -255,21 +259,26 @@ fn ntfs_in(mounts: &str, path: &str) -> bool {
 
 /// The type of the file system that holds the absolute `path`, as `mounts` (/proc/self/mounts)
 /// says: the one mounted deepest above it.
-fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
-    mount_in(mounts, path).map(|(_, kind)| kind)
+pub(crate) fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
+    mount_in(mounts, path).map(|(_, _, kind)| kind)
 }
 
-/// The mount point of `mount_kind`, and its type.
-fn mount_in<'a>(mounts: &'a str, path: &str) -> Option<(String, &'a str)> {
+/// What is mounted there (`/dev/sda1`), as `mount_kind`.
+pub(crate) fn disk_of<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
+    mount_in(mounts, path).map(|(disk, _, _)| disk)
+}
+
+/// The mount of `mount_kind`: what is mounted, where, and its type.
+fn mount_in<'a>(mounts: &'a str, path: &str) -> Option<(&'a str, String, &'a str)> {
     let inside = |mount: &str| path == mount || path.starts_with(&format!("{}/", mount.trim_end_matches('/')));
     mounts
         .lines()
         .filter_map(|l| {
             let mut f = l.split(' ');
-            let (_, mount, kind) = (f.next()?, unescape_mount(f.next()?), f.next()?);
-            inside(&mount).then_some((mount, kind))
+            let (disk, mount, kind) = (f.next()?, unescape_mount(f.next()?), f.next()?);
+            inside(&mount).then_some((disk, mount, kind))
         })
-        .max_by_key(|(mount, _)| mount.len())
+        .max_by_key(|(_, mount, _)| mount.len())
 }
 
 /// Is this path of this computer on a share of the network, mounted as a folder (SMB, NFS, sshfs,
@@ -313,7 +322,7 @@ pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
 /// system of this computer, by the mount table `mounts`; from the first item on a share of the
 /// network (gvfs too), or an automount, the rest as written, without touching it: a share that does not answer
 /// would wait, and through gvfs every step on a phone can take seconds (FATTI).
-fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
+pub(crate) fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
     use std::path::{Component, PathBuf};
     let mut todo: Vec<PathBuf> = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().rev().map(|c| PathBuf::from(c.as_os_str())).collect();
     let mut real = PathBuf::from("/");
@@ -396,7 +405,7 @@ const DRIVE_REMOTE: u32 = 4;
 
 /// Whether the root `root` of a path (`Z:\`, `\\server\share\`) is on the network, `GetDriveTypeW`
 /// giving `kind`; `known`: the roots found on the network before, in this run. A share switched
-/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (winvm, 9/12): a root
+/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (Windows 11, 9/12): a root
 /// `\\server\share\` is of the network all the same, a letter if it was before, so that its
 /// folder keeps its timed reading and comes back by itself (`watch::NetworkReread`). A letter
 /// given to another disk is forgotten.
@@ -637,7 +646,7 @@ fn drive_disk(letter: char) -> Option<DriveDisk> {
             .into_iter()
             .find(|&(kind, _)| kind == desc.BusType)
             .map_or(Bus::Other, |(_, bus)| bus);
-        Some(DriveDisk { bus, removable_media: desc.RemovableMedia })
+        Some(DriveDisk { bus, removable_media: desc.RemovableMedia != 0 })
     }
 }
 
@@ -689,8 +698,12 @@ pub fn gvfs_mount(serial: &str) -> Option<String> {
 
 pub fn scan() -> Vec<Device> {
     let mut devices = Vec::new();
-    if cfg!(target_os = "linux") {
-        devices.extend(external_disks());
+    if cfg!(target_os = "linux")
+        && let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts")
+    {
+        let labels = labels();
+        devices.extend(external_disks(&mounts, &labels));
+        devices.extend(internal::mounted(&mounts, &labels));
     }
     #[cfg(windows)]
     devices.extend(drives());
@@ -747,7 +760,7 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 mod tests {
     use super::*;
 
-    /// Winvm, 9/12: with the share switched off, or the network drive Z: disconnected,
+    /// Windows 11, 9/12: with the share switched off, or the network drive Z: disconnected,
     /// `GetDriveTypeW` gives DRIVE_NO_ROOT_DIR (1), not DRIVE_REMOTE (4): its folder, opened or
     /// read again with F5 then, was not taken for one of the network, had no timed reading and
     /// never came back by itself. A root `\\server\share\` is of the network all the same, a
@@ -991,6 +1004,14 @@ mod tests {
         for d in mtp_rs::mtp::MtpDevice::list_devices().unwrap() {
             println!("USB MTP: {:?} {:?} serial {:?}", d.manufacturer, d.product, d.serial_number);
         }
-        println!("{:#?}", scan());
+        let start = std::time::Instant::now();
+        let devices = scan();
+        println!("{devices:#?}\nin {:?}", start.elapsed());
+        #[cfg(target_os = "linux")]
+        {
+            let (start, mounts) = (std::time::Instant::now(), std::fs::read_to_string("/proc/self/mounts").unwrap());
+            let disks = internal::mounted(&mounts, &labels());
+            println!("internal disks: {} in {:?}", disks.len(), start.elapsed());
+        }
     }
 }

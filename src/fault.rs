@@ -92,7 +92,8 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 50] = [
+pub(crate) const TOLD: [(&str, &str); 51] = [
+    (crate::encode::pdf::TOO_LARGE, ""),
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
     ("download-stopped", ""),
@@ -329,7 +330,7 @@ pub(crate) fn gone(detail: &str) -> bool {
 }
 
 /// Whether an error of a deletion to the Recycle Bin says that it was cancelled: No to Windows'
-/// own question, whether to delete for good a file too big for the Recycle Bin (#432; winvm,
+/// own question, whether to delete for good a file too big for the Recycle Bin (#432; Windows 11,
 /// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001).
 pub(crate) fn cancelled(detail: &str) -> bool {
     matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
@@ -337,7 +338,7 @@ pub(crate) fn cancelled(detail: &str) -> bool {
 
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
 /// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
-/// (53), which io calls "not found", from a NAS switched off (winvm, 9/12); on Linux the network
+/// (53), which io calls "not found", from a NAS switched off (Windows 11, 9/12); on Linux the network
 /// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH), and EIO,
 /// which gvfs gives for a file of a NAS switched off (P93, 10/12); the callers ask it only of a
 /// share of the network, where EIO is not a disk failing.
@@ -411,19 +412,45 @@ const BRIEF: [&str; 7] = [
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
 /// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
-const ALONE: [&str; 11] = [
+const ALONE: [&str; 16] = [
     "error-phone-disconnected",
     "error-phone-timeout",
     "error-phone-name-taken",
     "error-no-device",
     "error-not-ready",
     "error-no-storage",
+    "error-no-device-once",
+    "error-not-ready-once",
+    "error-no-storage-once",
     "error-device-kde",
     "error-device-kde-back",
     "error-use-mount",
     "error-no-sftp",
     "error-trash-failed",
+    // The PDF engine's own words and ours about it (INGMOT, #396).
+    "pdf-engine-failed",
+    "pdf-error-read",
 ];
+
+/// The id that says the error `id` where nothing tries again by itself (a save that failed,
+/// `kept.rs`): a phone not there without "EyeCanSee retries by itself every 2 seconds", which only the
+/// folder open does.
+pub(crate) fn tried_once(id: &str) -> &str {
+    match id {
+        "error-no-device" => "error-no-device-once",
+        "error-not-ready" => "error-not-ready-once",
+        "error-no-storage" => "error-no-storage-once",
+        id => id,
+    }
+}
+
+/// Whether `I18n::error` says the error as a file or a folder that is not there.
+pub(crate) fn said_not_there((id, detail): &source::Error) -> bool {
+    match recognise(detail) {
+        Some((kind, _)) => kind == Kind::NotFound && WRAPPERS.contains(id),
+        None => *id == NOT_FOUND,
+    }
+}
 
 /// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,
 /// as a window draws its error at every frame.
@@ -525,11 +552,19 @@ impl I18n {
         if let Some(text) = crate::model_limit::said(self, id, detail, false) {
             return text;
         }
+        // The CAD engine stopped for its time or its memory (#175).
+        if let Some(text) = crate::occt_engine::said(self, id, detail, false) {
+            return text;
+        }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| id == NOT_OPENED) {
             return self.not_opened(name, raw).0;
         }
         if id == NAME_NOT_HERE {
             return self.fault(Kind::BadName, Some(detail));
+        }
+        // What stopped a deletion on FTP, with its name (NOMSP).
+        if let Some(text) = crate::ftp::stopped::said(self, id, detail, false) {
+            return text;
         }
         // A PSD saved over itself without ImageMagick (#389): said, not as the library's text.
         if detail == crate::decode::MAGICK_MISSING {
@@ -633,7 +668,7 @@ impl I18n {
         if id == NAME_NOT_HERE {
             return Some(self.t("fault-bad-name-brief"));
         }
-        if let Some(text) = crate::model_limit::said(self, id, detail, true) {
+        if let Some(text) = crate::model_limit::said(self, id, detail, true).or_else(|| crate::occt_engine::said(self, id, detail, true)) {
             return Some(text);
         }
         recognise(detail).map(|(kind, _)| self.t(&format!("{}-brief", kind.id())))
@@ -659,6 +694,9 @@ impl I18n {
         if id == NAME_NOT_HERE {
             return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
         }
+        if let Some(text) = crate::ftp::stopped::said(self, id, detail, true) {
+            return text;
+        }
         if let Some(text) = with_size(self, id, detail, true) {
             return text;
         }
@@ -666,7 +704,7 @@ impl I18n {
             let text = self.t_args(id, &[("name", &md(name))]);
             return if raw.is_empty() { text } else { format!("{text}\n({})", md(raw)) };
         }
-        let special = detail.contains('\u{1}') || detail == crate::decode::MAGICK_MISSING || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
+        let special = detail.contains('\u{1}') || detail == crate::decode::MAGICK_MISSING || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || crate::occt_engine::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
         if special {
             return md(&self.error(id, detail));
         }
@@ -826,21 +864,20 @@ mod tests {
         assert_eq!(recognise("No space left on device (os error 28)"), None);
     }
 
-    /// Compare drawings on a text file renamed `.dwg` (R13 of 2026-11-21), with the error as the
-    /// CAD library gives it: the bar says that the drawings were not compared and which one did
-    /// not open, as the viewer says it; the library's English stays out, in the log only (Piero,
-    /// 7/12, 17:42). A drawing that is gone is said plainly; an error without a file, the
+    /// Compare drawings on a text file renamed `.dwg` (R13 of 2026-11-21): the bar says that the
+    /// drawings were not compared, which one did not open and why, as the viewer says it; the
+    /// library's English stays out, in the log only (Piero, 7/12, 17:42; `cad::not_read`). A drawing that is gone is said plainly; an error without a file, the
     /// sentence alone.
     #[test]
     fn drawings_not_compared() {
         let none: crate::model::Sibling = &|_| None;
         let Err(raw) = crate::cad::read_with(b"Questo non e un disegno DWG.\nFile di testo rinominato per la prova.\n", "rotto.dwg", none) else { panic!("a text file read as a drawing") };
-        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", "Impossibile aprire rotto.dwg"), ("en", "The drawings could not be compared", "Cannot open rotto.dwg")] {
+        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", ["Impossibile aprire rotto.dwg", "il file è rovinato o non si legge"]), ("en", "The drawings could not be compared", ["Cannot open rotto.dwg", "the file is damaged or cannot be read"])] {
             let i18n = I18n::new(lang);
             let text = i18n.compare_failed(&format!("rotto.dwg\u{1}{raw}"));
-            assert_eq!(text, format!("{lead}\n{open}"));
+            assert_eq!(text, format!("{lead}\n{}", open.join("\n")));
             let p = crate::error_bar::bar_parts(&text);
-            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", vec![open], Vec::<&str>::new()));
+            assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", open.to_vec(), Vec::<&str>::new()));
             assert_eq!(i18n.compare_failed("task 7 panicked"), lead);
         }
         let gone = "NotFound (permanent) at read, context: { service: fs, path: disegni/a.dxf } => entry not found";
@@ -1142,6 +1179,7 @@ mod tests {
                 bold(id, "v*d_1.mp4", "v*d_1.mp4");
             }
             quoted(source::BAD_NAME, "x_y*.jpg", "x_y*.jpg");
+            quoted(crate::mtp::NAME_REFUSED, "x_y*.jpg", "x_y*.jpg");
             quoted(SERVER_CUT, "c*d.jpg\u{1}550 read error", "c*d.jpg");
             // What the system said, with the file's name: inside another error's sentence too.
             quoted("error-detail", denied, "b_c*.jpg");
@@ -1350,7 +1388,7 @@ mod tests {
         assert_eq!((parts.lead, parts.lines, parts.detail), ("Impossibile salvare i server.", Vec::new(), vec!["(cifratura non riuscita)"]));
     }
 
-    /// Defects 4 and 5 of winvm (9/12): a NAS switched off answers on Windows "not found" with
+    /// Defects 4 and 5 seen on Windows 11 (9/12): a NAS switched off answers on Windows "not found" with
     /// ERROR_BAD_NETPATH (53): the share out of reach, not the file gone. On Linux 53 is another
     /// error; there the network down or no route to the computer.
     #[test]

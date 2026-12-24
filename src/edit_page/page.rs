@@ -21,8 +21,7 @@ impl App {
         // dropped, or it turned the eyedropper on later with a drawing tool, and a second I off
         // again ("only the +").
         w.ask_pick = None;
-        let bar = egui::Frame::side_top_panel(ui.style()).fill(crate::theme::solid(ui.visuals()));
-        let status = egui::Panel::bottom("edit-status").frame(bar).show(ui, |ui| self.edit_status(ui, w));
+        let status = crate::page_bar::status(ui, "edit-status", |ui| self.edit_status(ui, w));
         // The keys of the tool in use: listed while the button is pointed at, or until it is
         // clicked again.
         if status.inner.clicked() {
@@ -48,6 +47,7 @@ impl App {
             Some(Ask::Overwrite) => self.edit_prepare(ui.ctx(), w, true),
             Some(Ask::SaveAs) => w.saving_as = self.rotate_save_as(ui.ctx(), w),
             Some(Ask::Close) => close = true,
+            Some(Ask::Options) => self.open_options(),
             None => {}
         }
         w.fit_bubbles();

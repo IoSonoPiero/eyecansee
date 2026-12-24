@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::{Clip, Planned, Progress, keep_thumbnail, through_pc};
 use crate::replaced::Renamed;
-use crate::source::{Deletion, Error, SAVING, Store, aside_name, name};
+use crate::source::{Deletion, Error, Store, aside_name, name};
 use crate::thumbcache;
 
 /// Whether a move makes the item `e` of the plan as a rename (`renames`): on the same device,
@@ -113,10 +113,8 @@ async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str,
         return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there));
     }
     // `Store::recover`, at a listing of the folder meanwhile, would give the item aside its name back.
-    SAVING.lock().unwrap().insert(dest.to_string());
-    let r = renamed_aside(clip, src, (to, to_dir, dest), p).await;
-    SAVING.lock().unwrap().remove(dest);
-    r
+    let _saving = crate::save_lock::saving(to, vec![dest.to_string()]);
+    renamed_aside(clip, src, (to, to_dir, dest), p).await
 }
 
 /// `renamed_over` with the item at `dest` put aside first.
@@ -144,6 +142,7 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
     // aside, and gets its name back at the next listing of its folder (`Store::recover`).
     if let Err(e) = to.rename(&old, name(dest)).await {
         log!("move {src:?}: {dest:?} left as {old:?}, its name not given back: {e:?}");
+        to.left_aside(&old);
         return Err(e);
     }
     r.map(|r| (r, true))

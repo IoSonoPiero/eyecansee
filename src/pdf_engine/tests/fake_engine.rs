@@ -18,7 +18,8 @@
 //! `fake.txt`: the first line is what it says on starting (the engine's hello), the second what it
 //! does (a mode of `answer`). Every start adds a line to `starts` in that folder. It speaks the
 //! engine's protocol (`pdf-engine/src/protocol.rs`): a line `<request> <words> <length>` and then
-//! `<length>` bytes, the path (after the password or the query when there is one).
+//! `<length>` bytes, the path (after the password or the query when there is one). It answers
+//! `protocol` as an engine before protocol 2 does, unless its mode is one of `given` (`given`).
 
 use std::io::{BufRead, Read, Write};
 use std::time::Duration;
@@ -57,7 +58,8 @@ const SIZES: &str = "sizes 3\n595 842\n842 595\n0.5 0\n";
 /// The password of the PDF of `locked`, made up for the tests.
 const PASSWORD: &str = "pässwörd €";
 
-/// Says `plan`'s hello and answers as its mode says, until its input ends.
+/// Says `plan`'s hello (in a mode `late <n> <mode>` after n ms) and answers as its mode says, until
+/// its input ends.
 fn engine(plan: &str) {
     let (hello, mode) = plan.split_once('\n').expect("two lines");
     let mode = mode.trim_end_matches(['\r', '\n']);
@@ -70,10 +72,18 @@ fn engine(plan: &str) {
         // SAFETY: raising a signal on this process; its default action ends it.
         unsafe { libc::raise(signal.parse().expect("a number")) };
     }
+    let mode = match mode.strip_prefix("late ").and_then(|m| m.split_once(' ')) {
+        Some((ms, mode)) => {
+            std::thread::sleep(Duration::from_millis(ms.parse().expect("a number")));
+            mode
+        }
+        None => mode,
+    };
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{hello}").and_then(|()| out.flush());
     let mut input = std::io::stdin().lock();
     let mut open = false;
+    let mut files = Files::default();
     let mut line = String::new();
     loop {
         line.clear();
@@ -87,18 +97,60 @@ fn engine(plan: &str) {
         if input.read_exact(&mut payload).is_err() {
             return;
         }
-        let asked = Asked { request, first: words.get(1).copied().unwrap_or(""), payload: &payload };
-        let answer = answer(mode, &asked, &mut open);
+        let asked = Asked { request, first: words.get(1).copied().unwrap_or(""), second: words.get(2).copied().unwrap_or(""), payload: &payload };
+        let answer = match given(mode, &asked, &mut input, &mut files) {
+            Some(a) => a,
+            None => answer(mode, &asked, &mut open),
+        };
         if out.write_all(&answer).and_then(|()| out.flush()).is_err() {
             return;
         }
     }
 }
 
-/// One request: its name, its first word after the name, and its bytes.
+/// The files given (protocol 2), by path: their bytes.
+#[derive(Default)]
+struct Files(std::collections::HashMap<Vec<u8>, Vec<u8>>);
+
+/// The answer of a pretend engine to `protocol`, and in the modes `given…` (protocol 2) to `file`
+/// (whose bytes it reads from `input`) and to `pages`; `None` for the others, which `answer` gives.
+/// - `given`: answers `pages <n>`, n the bytes of the file given for the path; `error absent` for a
+///   path not given;
+/// - `given-forgets`: the same, but it lets go of a file after each `pages` about it;
+/// - `given-never`: never has the file;
+/// - `given-ends`: ends when it is given a file, without reading its bytes;
+/// - `given-nopdfium`: as `given`, but says its PDFium is not loaded.
+fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) -> Option<Vec<u8>> {
+    let line = |s: String| Some(format!("{s}\n").into_bytes());
+    let v2 = mode.starts_with("given");
+    match asked.request {
+        "protocol" if mode == "given-nopdfium" => line("protocol 2 0".into()),
+        "protocol" if v2 => line("protocol 2".into()),
+        "protocol" => line(format!("error request unknown request \"protocol {} 0\\n\"", asked.first)),
+        "file" if mode == "given-ends" => std::process::exit(0),
+        "file" if v2 => {
+            let mut bytes = vec![0; asked.first.parse().ok()?];
+            input.read_exact(&mut bytes).ok()?;
+            let n = bytes.len();
+            files.0.insert(asked.payload.to_vec(), bytes);
+            line(format!("given {n}"))
+        }
+        "pages" if v2 => {
+            let kept = if mode == "given-forgets" { files.0.remove(asked.payload) } else { files.0.get(asked.payload).cloned() };
+            match kept {
+                Some(bytes) if mode != "given-never" => line(format!("pages {}", bytes.len())),
+                _ => line("error absent ".into()),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// One request: its name, its first two words after the name, and its bytes.
 struct Asked<'a> {
     request: &'a str,
     first: &'a str,
+    second: &'a str,
     payload: &'a [u8],
 }
 
@@ -144,12 +196,33 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
             if typed == Some(PASSWORD.as_bytes()) { line("pages 2") } else { line("error password ") }
         }
         ("locked", "pages") => line(if *open { "pages 2" } else { "error password " }),
+        ("locked", "rebuild") if !*open => line("error password "),
+        ("locked", "rebuild") if asked.payload.starts_with(b"0r3 ") => {
+            std::thread::sleep(Duration::from_secs(60));
+            std::process::exit(0)
+        }
+        ("locked", "rebuild") => new_pdf("1", asked),
         ("old" | "locked", _) => unknown(),
         ("good" | "crash" | "hang" | "nonsense", _) => Vec::new(),
+        // Engine 1.5: a new PDF of n pages, `write <n>`; `write-late <ms> <n>`: any answer after ms.
+        (write, _) if write.starts_with("write-late ") => {
+            let (ms, n) = write["write-late ".len()..].split_once(' ').expect("two numbers");
+            std::thread::sleep(Duration::from_millis(ms.parse().expect("a number")));
+            answer(&format!("write {n}"), asked, open)
+        }
+        (write, "writable") if write.starts_with("write ") => line("writable 1 1 0 201"),
+        (write, "rebuild") if write.starts_with("write ") => new_pdf(&write["write ".len()..], asked),
         // Says these words to any request, a "\n" in them a new line.
         (said, _) if said.starts_with("say ") => said["say ".len()..].replace("\\n", "\n").into_bytes(),
         (other, _) => panic!("no such mode: {other}"),
     }
+}
+
+/// The answer to `rebuild`: a "PDF" said to have `pages` pages, whose bytes are what was asked, with
+/// fields that stay when the plan begins with page 0 alone.
+fn new_pdf(pages: &str, asked: &Asked) -> Vec<u8> {
+    let bytes = [format!("[{} {} ", asked.first, asked.second).as_bytes(), asked.payload, b"]"].concat();
+    [format!("pdf {pages} {} {}\n", bytes.len(), u8::from(asked.payload.starts_with(b"0 "))).as_bytes(), &bytes].concat()
 }
 
 /// Whether this engine can start a program: itself, which ends at once (`PROBED`); on Windows

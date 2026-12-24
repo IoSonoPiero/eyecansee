@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use crate::ftp::FileTold;
 use crate::source::{Error, File, Store};
 
 /// How far a search has got, read by the window while it runs; `result` when it ends.
@@ -17,6 +18,10 @@ pub struct Progress {
     /// Images done: those with a size of their own count at once, the others once read.
     pub examined: AtomicU64,
     pub read: AtomicU64,
+    /// The subfolders not searched: not told from links to folders (FTP, `collect`).
+    pub left_out: Mutex<Vec<String>>,
+    /// The files not given as copies: they may be links to one of their group (FTP, `FileLinks`).
+    pub untold: Mutex<Vec<String>>,
     pub cancel: AtomicBool,
     pub result: Mutex<Option<Result<Vec<Group>, Error>>>,
 }
@@ -124,9 +129,17 @@ pub async fn find(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<
         by_size.entry(f.size).or_default().push(f);
     }
     let mut groups = Vec::new();
+    // The files without an identity, and what tells them from links on FTP.
+    let mut unknown = HashSet::new();
+    let mut links = if let Store::Ftp(server) = op { Some(FileLinks { server, told: HashMap::new() }) } else { None };
     for same in by_size.into_values() {
-        let same = if same.len() < 2 { same } else { distinct(op, same, p).await };
-        groups.extend(identical(op, same, p).await?);
+        let same = if same.len() < 2 { same } else { distinct(op, same, &mut unknown, p).await };
+        for group in identical(op, same, p).await? {
+            groups.extend(match &mut links {
+                Some(links) => links.without(group, &unknown, p).await?,
+                None => Some(group),
+            });
+        }
     }
     groups.sort_by(|a, b| crate::source::natural(&a.files[0].path, &b.files[0].path));
     Ok(groups)
@@ -211,20 +224,38 @@ async fn whole_hash(op: &Store, f: &File, p: &Progress) -> Result<Vec<u8>, Error
 /// as in the listings). Only an error on `dir` itself stops the search.
 /// A folder reached again through a link (to a folder above or beside) is searched once; where
 /// links cannot be resolved (FTP), the search goes no deeper than `source::MAX_DEPTH` (issue #87).
+/// On FTP a subfolder without an identity (no `unique`) is searched only once told from a link as
+/// a deletion tells it (`ftp::Teller`): through a link the same file came twice, and deleting the
+/// "copy" deleted the only one (FTPDUP, 23/12). One not told is left out (`Progress::left_out`).
 async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<File>, Error> {
     let (mut dirs, mut files, mut seen) = (vec![dir.to_string()], Vec::new(), HashSet::new());
+    let mut teller = if let Store::Ftp(server) = op { Some(server.teller()) } else { None };
     while let Some(d) = dirs.pop() {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
         }
-        if let Some(real) = op.identity(&d).await
-            && !seen.insert(real)
-        {
+        let real = op.identity(&d).await;
+        let known = real.is_some();
+        if real.is_some_and(|real| !seen.insert(real)) {
             continue;
         }
         if d[dir.len()..].matches('/').count() > crate::source::MAX_DEPTH {
             log!("duplicates: {d:?} too deep, not searched");
             continue;
+        }
+        if !known
+            && d != dir
+            && let Some(teller) = &mut teller
+        {
+            match teller.is_link(&d).await {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(e) => {
+                    log!("duplicates: {d:?} not searched: {e:?}");
+                    p.left_out.lock().unwrap().push(d);
+                    continue;
+                }
+            }
         }
         let listing = match op.list(&d).await {
             Ok(l) => l,
@@ -234,8 +265,11 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
                 continue;
             }
         };
-        p.found.fetch_add(listing.files.len() as u64, Ordering::Relaxed);
-        files.extend(listing.files);
+        // A link to a file that a listing showed on FTP is no copy of it (FTPDUP).
+        let found = listing.files.into_iter().filter(|f| !op.is_known_link(&f.path));
+        let before = files.len();
+        files.extend(found);
+        p.found.fetch_add((files.len() - before) as u64, Ordering::Relaxed);
         if sub {
             // Popped in listing order, so a real folder usually comes before a link to it.
             // Not the links a listing showed on FTP, where they lead is not known (16/12, FTL).
@@ -247,11 +281,12 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
 
 /// The same file reached by two paths (a link to it, or to a folder of it) is one file, not two
 /// copies: deleting the "copy" would delete it. The path that goes through no link stays, or else
-/// the first found; the others count as examined.
-async fn distinct(op: &Store, files: Vec<File>, p: &Progress) -> Vec<File> {
+/// the first found; the others count as examined. The paths of those not told go in `unknown`.
+async fn distinct(op: &Store, files: Vec<File>, unknown: &mut HashSet<String>, p: &Progress) -> Vec<File> {
     let (mut seen, mut out) = (HashMap::new(), Vec::new());
     for f in files {
         let Some(real) = op.identity(&f.path).await else {
+            unknown.insert(f.path.clone());
             out.push(f);
             continue;
         };
@@ -266,6 +301,57 @@ async fn distinct(op: &Store, files: Vec<File>, p: &Progress) -> Vec<File> {
         }
     }
     out
+}
+
+/// Tells the files of a group from links to files on FTP, where they have no identity (FTPFC,
+/// 23/12): the Apache FtpServer shows a link to a file as the file, with its size and its date,
+/// and with the file deleted as a "copy" of it only a link to nothing was left. Asked only for the
+/// folders of the files of a group, each once a search.
+struct FileLinks<'a> {
+    server: &'a crate::ftp::Server,
+    /// What LIST told of the files of each folder.
+    told: HashMap<String, HashMap<String, FileTold>>,
+}
+
+impl FileLinks<'_> {
+    /// `group` without its links, and without the files that may be links to one that stays
+    /// (`Progress::untold`); `None`: no copies left. A link shown as the file it leads to has its
+    /// date: of the files not told, one stays for each date, and none with the date of a file told.
+    /// One without a date never stays.
+    async fn without(&mut self, mut group: Group, unknown: &HashSet<String>, p: &Progress) -> Result<Option<Group>, Error> {
+        let (mut keep, mut unsure) = (HashSet::new(), Vec::new());
+        // The dates of the files that stay; `blind`: one of them has none.
+        let (mut dates, mut blind) = (HashSet::new(), false);
+        for f in &group.files {
+            cancelled(p)?;
+            let (dir, name) = (crate::source::parent(&f.path), crate::source::name(&f.path));
+            if !self.told.contains_key(&dir) && group.files.iter().any(|f| unknown.contains(&f.path)) {
+                let told = self.server.files_told(&dir).await.unwrap_or_else(|e| {
+                    log!("duplicates: the links to files of {dir:?} not told: {e:?}");
+                    HashMap::new()
+                });
+                self.told.insert(dir.clone(), told);
+            }
+            let told = self.told.get(&dir).and_then(|t| t.get(name)).copied().unwrap_or_default();
+            if !unknown.contains(&f.path) || told.file {
+                keep.insert(f.path.clone());
+                dates.extend(told.modified);
+                blind |= told.modified.is_none();
+            } else if !told.link {
+                unsure.push((f.path.clone(), told.modified));
+            }
+        }
+        for (path, date) in unsure {
+            if !blind && date.is_some_and(|d| dates.insert(d)) {
+                keep.insert(path);
+            } else {
+                log!("duplicates: {path:?} may be a link to another file of its group: not given");
+                p.untold.lock().unwrap().push(path);
+            }
+        }
+        group.files.retain(|f| keep.contains(&f.path));
+        Ok((group.files.len() > 1).then(|| Group::new(group.files)))
+    }
 }
 
 #[cfg(test)]

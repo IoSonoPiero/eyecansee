@@ -289,15 +289,15 @@ impl App {
         drawn.asked = drawn.asked.max(side);
         match image {
             Ok(h) => {
-                let [w, ht] = h.image.size;
+                let [w, ht] = h.image.resolution();
                 if open.column.drawn(page, [w as u32, ht as u32]) {
                     open.strip.sizes_changed();
                 }
-                drawn.bytes = (w * ht * 4) + h.halves.iter().map(|c| c.size[0] * c.size[1] * 4).sum::<usize>();
+                drawn.bytes = (w * ht * 4) + h.halves.iter().map(|c| c.resolution()[0] * c.resolution()[1] * 4).sum::<usize>();
                 let picture = crate::mipmap::Picture::halved(ctx, "pdf page", h);
                 let copies: Vec<&egui::TextureHandle> = picture.copies().collect();
-                let small = copies[crate::pdf_column::small_copy(&copies.iter().map(|t| t.size()).collect::<Vec<_>>())].clone();
-                drawn.small_bytes = small.size()[0] * small.size()[1] * 4;
+                let small = copies[crate::pdf_column::small_copy(&copies.iter().map(|t| t.resolution()).collect::<Vec<_>>())].clone();
+                drawn.small_bytes = small.resolution()[0] * small.resolution()[1] * 4;
                 drawn.small = Some(small);
                 drawn.picture = Some(picture);
                 drawn.failed = None;
@@ -332,11 +332,12 @@ impl App {
     }
 
     /// The View menu's entries of a PDF: its first and last page (`Act::Page`, PDF35), its strip
-    /// of thumbnails (`Act::PdfStrip`, PDF36).
+    /// of thumbnails (`Act::PdfStrip`, PDF36). And "Edit pages…" of the menus (`Act::PdfPages`).
     pub(crate) fn pdf_act(&mut self, ctx: &egui::Context, act: crate::actions::Act) {
         match act {
             crate::actions::Act::Page(mv) => self.pdf_move(ctx, vec![mv]),
             crate::actions::Act::PdfStrip => self.pdf_strip_toggle(ctx),
+            crate::actions::Act::PdfPages(path) => self.open_pdf_pages(ctx, path),
             _ => {}
         }
     }

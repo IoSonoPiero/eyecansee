@@ -198,7 +198,8 @@ pub(crate) fn video_rows(ui: &mut egui::Ui, v: &mut VideoForm, dl: &mut Slot, i1
                 crate::confirm::choice(ui, &mut v.encoder, Some(e), name(e));
             }
         });
-        ui.weak(t(crate::ffmpeg::hint(v.encoder.unwrap_or_default())));
+        let line = ui.weak(t(crate::ffmpeg::hint(v.encoder.unwrap_or_default())));
+        crate::batch_page::encoder_line(ui, &line);
         if encoders.iter().any(|e| crate::ffmpeg::hardware(e)) {
             ui.weak(t("batch-video-hw-note"));
         }

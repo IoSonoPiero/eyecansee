@@ -64,12 +64,15 @@ pub(crate) struct Drag {
     /// failed (not tried again).
     pub(crate) told: bool,
     pub(crate) out_failed: bool,
+    /// The pointer left the window in this frame (X11, #448: over a window that covers this one
+    /// its positions stay inside).
+    pub(crate) gone: bool,
 }
 
 impl Drag {
     pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
         REAL.with(|r| r.borrow_mut().clear());
-        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false }
+        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false, gone: false }
     }
 }
 
@@ -91,6 +94,9 @@ pub(crate) struct Drags {
     pub(crate) out_test: Option<Vec<std::path::PathBuf>>,
     #[cfg(test)]
     pub(crate) out_events: Vec<crate::drag_out::Back>,
+    /// Tests: the window as one of X11.
+    #[cfg(test)]
+    pub(crate) out_x11: bool,
 }
 
 /// What a drop does, on the same device or not: Ctrl copies, Shift moves; without them a move on
@@ -118,15 +124,33 @@ pub(crate) fn refused(paths: &[String], from: &str, to: &str, dir: &str, copy: b
         || (same && !copy && paths.iter().all(|p| source::parent(p) == dir))
 }
 
-/// Near the top or bottom edge of `ui` the area scrolls, to reach what is out of sight.
+/// Near the top or bottom edge of `ui` the area scrolls, to reach what is out of sight. `ui` is the
+/// inside of a scroll area with all its content already laid out (`edge_step`).
 pub(crate) fn edge_scroll(ui: &Ui, at: Pos2) {
-    let edge = 24.0;
-    let clip = ui.clip_rect();
-    let dy = if at.y < clip.min.y + edge { 12.0 } else if at.y > clip.max.y - edge { -12.0 } else { 0.0 };
+    let dy = edge_step(ui.clip_rect().y_range(), ui.min_rect().y_range(), at.y);
     if dy != 0.0 {
         ui.scroll_with_delta(vec2(0.0, dy));
     }
     ui.ctx().request_repaint();
+}
+
+/// How far an area scrolls in a frame, the pointer at `at` near its top or bottom edge (`seen`:
+/// the part in sight; `content`: all of it): 12 points towards that edge while there is more
+/// beyond it, never past it. An area with all in sight stays still: asked to scroll anyway (the
+/// Network block of one share), egui moved it past its end and back at every frame, its fade at
+/// the edge pulsing over the row under the pointer (DRLMP).
+pub(crate) fn edge_step(seen: egui::Rangef, content: egui::Rangef, at: f32) -> f32 {
+    const EDGE: f32 = 24.0;
+    const STEP: f32 = 12.0;
+    // Less than half a point beyond: the rounding of the layout, nothing to reach.
+    let (above, below) = ((seen.min - content.min).max(0.0), (content.max - seen.max).max(0.0));
+    if at < seen.min + EDGE && above >= 0.5 {
+        above.min(STEP)
+    } else if at > seen.max - EDGE && below >= 0.5 {
+        -below.min(STEP)
+    } else {
+        0.0
+    }
 }
 
 /// Why nothing can be dropped now (Fluent id): an undo of files under way (its box at the
@@ -208,7 +232,8 @@ impl App {
         }
     }
 
-    /// During a drag, the area of `ui` scrolls near its top and bottom edges.
+    /// During a drag, the area of `ui` scrolls near its top and bottom edges. Called once its
+    /// rows are laid out (`edge_step`).
     pub(crate) fn drag_scroll(&self, ui: &Ui) {
         if self.drag.now.is_some()
             && let Some(at) = ui.ctx().pointer_interact_pos()
@@ -221,7 +246,7 @@ impl App {
     /// Once the frame is drawn: the drag dropped on the folder under the pointer, given up (Esc,
     /// or the button let go elsewhere), or still going on, with what a drop would do beside it.
     pub(crate) fn drag_end(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.drag.now.take() else { return };
+        let Some(mut d) = self.drag.now.take() else { return self.drag_out_pointer(ctx) };
         let (mut pos, mut released, mut down, esc, mods) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
         // Handed to the system and back over the window (#382): the compositor says where and when.
         let guided = self.drag_guided(ctx);
@@ -258,7 +283,7 @@ impl App {
         let said = match (&plan, over) {
             _ if away => {
                 ctx.set_cursor_icon(CursorIcon::NoDrop);
-                Some(self.i18n.t("drag-out-local"))
+                Some(self.i18n.t(self.out_refused_id()))
             }
             (Some(Plan::Drop(drop)), Some((rect, t))) => {
                 let rect = &rect;
@@ -303,6 +328,9 @@ impl App {
 
     /// What dropping `d` on `t` would do: where, copied or moved; or why not.
     fn plan(&mut self, ctx: &egui::Context, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
+        if self.originals_in_use() {
+            return Plan::Busy("tb-off-busy");
+        }
         if let Some(id) = busy_id(self.undoing_files(), self.transfer.is_some() || self.paste_ask.is_some() || self.asking()) {
             return Plan::Busy(id);
         }
@@ -383,7 +411,7 @@ impl App {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{To, busy_id, copies, refused};
+    use super::{To, busy_id, copies, edge_step, refused};
     use crate::transfer;
     use crate::audit_family_1::{Harness, folder, own_folder};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Sense, vec2};
@@ -591,6 +619,28 @@ pub(crate) mod tests {
         for ftl in [include_str!("../locales/en.ftl"), include_str!("../locales/it.ftl")] {
             assert!(ftl.lines().any(|l| l.starts_with("drag-busy-undo = ")), "the text of the undo in both languages");
         }
+    }
+
+    /// DRLMP: near an edge during a drag, an area scrolls towards it only while there is more
+    /// beyond it, at most 12 points, never past it; with all in sight it stays still, also one row
+    /// high, the pointer near both edges at once. Made-up points, an area from 100 to 300.
+    #[test]
+    fn drlmp_scrolls_only_towards_what_is_out_of_sight() {
+        use eframe::egui::Rangef;
+        let seen = Rangef::new(100.0, 300.0);
+        assert_eq!(edge_step(seen, Rangef::new(100.0, 250.0), 110.0), 0.0, "all in sight, at the top");
+        assert_eq!(edge_step(seen, Rangef::new(100.0, 250.0), 290.0), 0.0, "all in sight, at the bottom");
+        assert_eq!(edge_step(seen, Rangef::new(40.0, 600.0), 110.0), 12.0, "more above");
+        assert_eq!(edge_step(seen, Rangef::new(40.0, 600.0), 290.0), -12.0, "more below");
+        assert_eq!(edge_step(seen, Rangef::new(40.0, 600.0), 200.0), 0.0, "away from the edges");
+        assert_eq!(edge_step(seen, Rangef::new(95.0, 600.0), 110.0), 5.0, "5 points above: no further");
+        assert_eq!(edge_step(seen, Rangef::new(100.0, 303.0), 290.0), -3.0, "3 points below: no further");
+        assert_eq!(edge_step(seen, Rangef::new(99.8, 300.3), 110.0), 0.0, "the rounding of the layout");
+        // One row high, the pointer near both edges: only where there is more.
+        let row = Rangef::new(100.0, 120.0);
+        assert_eq!(edge_step(row, Rangef::new(100.0, 120.0), 110.0), 0.0);
+        assert_eq!(edge_step(row, Rangef::new(100.0, 180.0), 110.0), -12.0);
+        assert_eq!(edge_step(row, Rangef::new(60.0, 120.0), 110.0), 12.0);
     }
 
     /// #362: no drop into a trash, onto a phone's storages, into a folder dragged or inside it,

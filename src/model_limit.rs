@@ -579,7 +579,7 @@ mod tests {
         let both = |e: &str| (en.load_error(e), it.load_error(e), en.brief_load(e), it.brief_load(e));
         let said = (
             "The file would take too much memory to open.".to_string(),
-            "Il file chiederebbe troppa memoria per essere aperto.".to_string(),
+            "Per aprire il file servirebbe troppa memoria.".to_string(),
             Some("too much memory to open".to_string()),
             Some("troppa memoria per aprirlo".to_string()),
         );

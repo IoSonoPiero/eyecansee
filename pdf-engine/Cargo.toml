@@ -4,7 +4,7 @@
 # packages do not see it (the empty [workspace] below keeps cargo from looking further up).
 [package]
 name = "eyecansee-pdf-engine"
-version = "1.4.0"
+version = "1.6.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -23,6 +23,10 @@ pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdf
 # finds the ligature «ﬁ» (engine 1.2).
 unicode-normalization = "0.1"
 
+# Which letters a font has (`fonts_linux.rs`): the version hayro has, so no crate more is built.
+[target.'cfg(target_os = "linux")'.dependencies]
+read-fonts = { version = "0.46.0", default-features = false, features = ["std"] }
+
 # The fence the engine puts around itself (`fence_linux.rs`): the numbers of the system calls and
 # the few calls it makes. Nothing else of Landlock or seccomp is a crate.
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
@@ -31,10 +35,18 @@ libc = "0.2.191"
 # The same on Windows (`fence_windows.rs`): the version EyeCanSee has. The registry and the memory
 # are for the tests of what the fence refuses.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_SystemServices", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_Memory", "Win32_System_Registry"] }
+windows-sys = { version = "0.101.0", features = ["Win32_System_Memory", "Win32_System_Registry"] }
+
+# The same checks as EyeCanSee's (its Cargo.toml); the limit of `too_many_lines` comes from the
+# clippy.toml at the root of the repository, which clippy finds going up from here.
+[lints.clippy]
+too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
+# Every #[ignore] says why the test is left out.
+ignore_without_reason = "warn"
 
 [profile.release]
 strip = true

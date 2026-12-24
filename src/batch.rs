@@ -17,6 +17,13 @@ use crate::meta_strip::Keep;
 use crate::source::{self, Store};
 use crate::transform::Turn;
 
+mod made_dir;
+pub(crate) mod pages;
+pub(crate) mod pdf;
+mod videos;
+
+use videos::video;
+
 // Moved to `batch_files.rs` (audit P.8); the rest of the program still finds them here.
 pub use crate::batch_files::writing;
 pub(crate) use crate::batch_files::{Phases, Writing, download, keep_thumbnail, upload, upload_as};
@@ -159,6 +166,10 @@ pub struct Job {
     pub tag: String,
     /// Added instead to the names of the pictures turned or flipped but not resized (Custom…).
     pub tag_turned: String,
+    /// "page" in the user's language, in the name of the file of each page of a TIFF (`pages`).
+    pub page: String,
+    /// All the pictures in one PDF with this name, `format` being PDF (`pdf`, #22).
+    pub one_pdf: Option<String>,
 }
 
 /// What a CAD drawing becomes: an SVG, or a picture in `Job::format` drawn at this many pixels
@@ -173,7 +184,7 @@ pub enum Drawn {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new() }
+        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
     }
 }
 
@@ -267,6 +278,13 @@ pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::
     if job.does_nothing() {
         return Ok((name.to_string(), bytes.to_vec(), LeftOut::default()));
     }
+    picture_made(bytes, name, job, sibling, (sidecar, false)).map(|((name, data, left), resized)| (job.named(name, resized), data, left))
+}
+
+/// `convert_with` of a picture decoded: its name without the tags of the job (`Job::named`), and
+/// whether it was resized. `page`: `bytes` are the page of a TIFF that `pages` asks for, though the
+/// others may be there after it, when it cannot be taken out of its file (`rewrite::alone`).
+fn picture_made(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, (sidecar, page): (Option<&[u8]>, bool)) -> Result<(Made, bool), (&'static str, String)> {
     // What it is, its name aside (#440): the new file keeps the name.
     let real = &*crate::inside::real_name(bytes, name);
     if job.format.is_none() && !encode::saves_back(real) {
@@ -279,17 +297,39 @@ pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::
         && (crate::save_back::can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes))
         && let Ok((data, _)) = crate::save_back::turned_file_beside(bytes, name, job.turn, sidecar)
     {
-        return Ok((job.named(name.to_string(), false), data, LeftOut::default()));
+        return Ok(((name.to_string(), data, LeftOut::default()), false));
     }
+    let Prepared { image, cut, resized } = prepared(bytes, name, job, sibling, page)?;
+    encoded(bytes, name, job, image, cut, sidecar).map(|made| (made, resized))
+}
+
+/// A picture as the job wants it, not yet written.
+struct Prepared {
+    image: image::DynamicImage,
+    /// What was cut of it (`crop`).
+    cut: Option<(u32, u32, u32, u32)>,
+    resized: bool,
+}
+
+/// The picture `bytes` (named `name`) decoded, turned, cut and resized as `job` asks, or why it is
+/// left out. `page`: as in `picture_made`.
+fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, page: bool) -> Result<Prepared, (&'static str, String)> {
+    let real = &*crate::inside::real_name(bytes, name);
     let mut image = crate::decode::decode_full_with(bytes, name, sibling).map_err(|e| match e.split_once('\u{1}') {
         Some((_, size)) if crate::pixel_limit::is_too_large(&e) => (crate::pixel_limit::TOO_LARGE, format!("{name}, {size}")),
         Some((id, file)) if crate::model_gltf::is_error(id) => crate::model_gltf::convert_error(id, file, name),
         _ => crate::fault::not_opened(name, e),
     })?;
-    // The other frames of an animation, the other pages would be lost. After decoding, so that
-    // a file that is not an image says so. A phone JPEG (HDR gain map, motion photo video) is
-    // not left out: the new file is the picture, the original keeps the rest.
-    if Format::of_file(real).is_some_and(|f| f != Format::Jpeg) && !crate::save_back::can_turn_in_place(bytes, real) {
+    // The other frames of an animation would be lost. After decoding, so that a file that is not
+    // an image says so. A phone JPEG (HDR gain map, motion photo video) is not left out: the new
+    // file is the picture, the original keeps the rest. Of a TIFF its other pages, which come here
+    // one by one (`pages`); not the small copy of its page, made again by who needs it (#439).
+    let more = match Format::of_file(real) {
+        Some(Format::Tiff) => !page && crate::tiff_file::count(bytes, real) != Some(1),
+        Some(Format::Jpeg) | None => false,
+        Some(_) => !crate::save_back::can_turn_in_place(bytes, real),
+    };
+    if more {
         return Err((SKIP_INSIDE, name.to_string()));
     }
     job.turn.apply(&mut image);
@@ -307,7 +347,7 @@ pub fn convert_with(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::
     if (w, h) != (image.width(), image.height()) {
         image = image.resize_exact(w, h, job.filter.kind());
     }
-    encoded(bytes, name, job, image, cut, sidecar).map(|(out, data, left)| (job.named(out, resized), data, left))
+    Ok(Prepared { image, cut, resized })
 }
 
 /// The picture `image` made from `bytes` (named `name`, cut by `cut`, with the XMP of the RAW
@@ -316,7 +356,8 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
     let failed = |e: String| crate::ffmpeg_files::failed(name, e);
     // An Ultra HDR photo written as JPEG with its metadata stays Ultra HDR, its gain map turned
     // and resized with it (#65); without metadata there is nothing to hold the gain map.
-    let jpeg = Format::of_file(&crate::inside::real_name(bytes, name)) == Some(Format::Jpeg);
+    let real = Format::of_file(&crate::inside::real_name(bytes, name));
+    let jpeg = real == Some(Format::Jpeg);
     let to_jpeg = job.format.map_or(jpeg, |f| f == Format::Jpeg);
     if to_jpeg && job.options.meta != Keep::Nothing && crate::ultrahdr::is(bytes) {
         let (out, options) = match job.format {
@@ -331,11 +372,14 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         // As "Save" writes them, at the original's quality (which would refuse a phone JPEG: it
         // writes over the original).
         None if jpeg => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
+        // Its small copy, if it has one, is of the picture before: `encoded_beside` refuses it.
+        None if real == Some(Format::Tiff) => (name.to_string(), Options { format: Format::Tiff, ..Options::default() }),
         None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
     let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).alone().turned(job.turn);
-    Ok((out, crate::save_back::with_samsung_tail_as(original.encode(&options).map_err(failed)?, bytes, &options), original.left_out(&options)))
+    let data = original.encode(&options).map_err(|e| pdf::refused(&out, name, e))?;
+    Ok((out, crate::save_back::with_samsung_tail_as(data, bytes, &options), original.left_out(&options)))
 }
 
 /// Why a picture turned in its own format was not written: what it holds would be lost, or, for a
@@ -348,6 +392,8 @@ fn inside_or_missing(name: &str, e: &str) -> (&'static str, String) {
 /// them are drawn as their frame only, too many to draw (audit 15/12 M.3).
 fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::model::Sibling) -> Result<(String, Vec<u8>, bool), (&'static str, String)> {
     let failed = |e: String| crate::ffmpeg_files::failed(name, e);
+    // Said as everywhere, with why under it (ERR2D).
+    let not_opened = |e: String| crate::fault::not_opened(name, e);
     let side = match drawn {
         Drawn::Cad(_) if !crate::cad_convert::can_convert(name) => return Err((SKIP_NOT_AUTOCAD, name.to_string())),
         Drawn::Cad(to) => {
@@ -355,7 +401,7 @@ fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::mo
             return match crate::cad_convert::convert_checked(bytes, name, to) {
                 Ok(data) => Ok((ext(name, to.ext()), data, false)),
                 // A drawing that does not open is said as everywhere, not with its library's text.
-                Err(Refused::NotRead(e)) => Err(crate::fault::not_opened(name, e)),
+                Err(Refused::NotRead(e)) => Err(not_opened(e)),
                 Err(Refused::NotMade(e)) => Err(failed(e)),
                 // Said in the user's language when shown (`cad_convert::said`).
                 Err(Refused::WouldLose(lost)) => Err((SKIP_WOULD_LOSE, crate::cad_convert::would_lose(name, &lost))),
@@ -364,11 +410,11 @@ fn drawing(bytes: &[u8], name: &str, job: &Job, drawn: Drawn, sibling: crate::mo
         Drawn::Svg => None,
         Drawn::Side(side) => Some(side),
     };
-    let d = shown(crate::cad::read_model(bytes, name, sibling).map_err(|e| crate::fault::not_opened(name, e))?, job);
+    let d = shown(crate::cad::read_model(bytes, name, sibling).map_err(not_opened)?, job);
     let Some(side) = side else {
-        return Ok((ext(name, "svg"), d.svg(crate::decode::CAD_SIDE, 1.0).map_err(failed)?.into_bytes(), d.pictures_left_out));
+        return Ok((ext(name, "svg"), d.svg(crate::decode::CAD_SIDE, 1.0).map_err(not_opened)?.into_bytes(), d.pictures_left_out));
     };
-    let image = image::DynamicImage::ImageRgba8(crate::decode::cad_render(&d, side, None).map_err(failed)?);
+    let image = image::DynamicImage::ImageRgba8(crate::decode::cad_render(&d, side, None).map_err(not_opened)?);
     let format = job.format.unwrap_or(Format::Png);
     let options = Options { format, turn: Turn::default(), ..job.options };
     Ok((with_ext(name, format), encode::Original::with_meta(image, &[]).encode(&options).map_err(failed)?, d.pictures_left_out))
@@ -402,100 +448,6 @@ fn ext(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// A video converted by ffmpeg into the folder `dest` of `out`, with a name free in `taken`,
-/// returned. ffmpeg reads and writes files of this computer: a video on a phone or a server is
-/// copied into a temporary file first, a destination there gets the temporary result at the end.
-async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &HashSet<String>), job: &Job, p: &Arc<Progress>) -> Result<String, source::Error> {
-    use crate::ffmpeg_files::{Input, Output, deliver};
-    let name = source::name(path).to_string();
-    let failed = |e: String| crate::ffmpeg_files::failed(&name, e);
-    // Copied streams: an FFmpeg without the phones' decoders does it too (`ffmpeg::copier`).
-    let probe = job.video.as_ref().and_then(|v| if v.encoder == "copy" { crate::ffmpeg::copy_probed() } else { crate::ffmpeg::probed() });
-    let (Some(mut v), Some(probe)) = (job.video.clone(), probe) else { return Err((SKIP_VIDEO, name)) };
-    // Asked before the download: after it only the extension may change (a copy into MKV).
-    p.fits(&ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext))?;
-    let input = Input::fetch(op, path, (out, dest), p).await?;
-    // Copied as it is: into a container that holds its streams (`video_copy`), MKV otherwise.
-    if v.encoder == "copy" {
-        v.container = crate::video_copy::for_file(v.container, &name, &probe.program, &input.file);
-    }
-    let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
-    let mut output = Output::free(out, dest, &new_name, &name).await?;
-    let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
-    let r = run_ffmpeg(probe, &v, job, &input, &output, &tags, crate::mp4::copy_preview).await;
-    let phases = input.phases.clone();
-    drop(input);
-    match r {
-        // The grid reads the camera's preview from the file: no frame kept as its thumbnail.
-        Ok(CameraPreview::Copied) => crate::ffmpeg_files::send(out, std::slice::from_mut(&mut output), &phases, Ok(()), failed).await?,
-        r => {
-            let lost = matches!(r, Ok(CameraPreview::Lost));
-            deliver(out, &mut output, &phases, r.map(|_| ()).map_err(failed), failed).await?;
-            if lost {
-                p.no_preview.lock().unwrap().push(output.name().to_string());
-            }
-        }
-    }
-    Ok(output.name().to_string())
-}
-
-/// What became of the camera's own preview of a video converted (TD1).
-#[derive(Debug, PartialEq)]
-enum CameraPreview {
-    /// None to keep: the video converted as before.
-    None,
-    /// Written into the new file.
-    Copied,
-    /// Not written: the new file made again as before, without it.
-    Lost,
-}
-
-/// The camera's own preview (a dashcam's `moov/udta/thmb`, `mp4::copy_preview`) goes into a
-/// video converted with `v` and turned by `turn`: only MP4 and MOV can hold it. Left out, as
-/// before, with Keep the metadata off, and when the video is turned or flipped, which the
-/// preview would not be (TD1, decided on 16/12).
-fn keeps_camera_preview(v: &crate::ffmpeg::Video, turn: Turn) -> bool {
-    matches!(crate::ffmpeg::CONTAINERS[v.container].muxer, "mp4" | "mov") && v.meta && turn.is_none()
-}
-
-/// FFmpeg's work on one video of `video`, once it is a local file: on the card where the
-/// encoder works there, otherwise or after a failure there on the processor. A video with the
-/// camera's own preview that the new file can hold (`keeps_camera_preview`) is written with
-/// `moov` last, without `+faststart`, and gets the preview from `put`, as Copy without sound
-/// does (#216); if that fails, the new file is made again as before, without it. Every other
-/// video is converted as before.
-#[allow(clippy::too_many_arguments)]
-async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: &[(String, String)], put: crate::audio_job::PutPreview) -> Result<CameraPreview, String> {
-    let preview = keeps_camera_preview(v, job.turn) && {
-        let file = input.file.clone();
-        tokio::task::spawn_blocking(move || crate::mp4::has_camera_preview(&file)).await.unwrap_or(false)
-    };
-    let args = |on_card, moov_last: bool| {
-        let a = crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, tags);
-        if moov_last { crate::ffmpeg::without_faststart(a) } else { a }
-    };
-    let mut on_card = probe.card.contains(&v.encoder);
-    let mut r = input.ffmpeg(&probe.program, args(on_card, preview)).await;
-    // A video the card cannot read (a codec or a format it lacks): again as before, on the processor.
-    if on_card && r.is_err() && !input.cancelled() {
-        log!("ffmpeg on the card failed ({}), again on the processor", r.as_ref().unwrap_err());
-        on_card = false;
-        r = input.ffmpeg(&probe.program, args(false, preview)).await;
-    }
-    r?;
-    if !preview {
-        return Ok(CameraPreview::None);
-    }
-    match crate::audio_job::preview(&input.file, output, put).await {
-        Ok(true) => Ok(CameraPreview::Copied),
-        not => {
-            log!("ffmpeg: the camera's preview not copied ({not:?}): the video made again without it");
-            input.ffmpeg(&probe.program, args(on_card, false)).await?;
-            Ok(CameraPreview::Lost)
-        }
-    }
-}
-
 /// How the job is going, read by the window; `cancel` stops it after the image under way, and
 /// a video or audio file between two pieces of its download or upload (#74).
 #[derive(Default)]
@@ -515,12 +467,34 @@ pub struct Progress {
     /// Names of the copies without audio saved without the camera's preview, which could not be
     /// written into them (#216).
     pub no_preview: Mutex<Vec<String>>,
+    /// Names of the videos saved without the audio tracks FFmpeg cannot read (CST, 19/12).
+    pub no_audio_tracks: Mutex<Vec<String>>,
+    /// Names of the videos saved without subtitles the container chosen cannot hold (#442).
+    pub no_subtitles: Mutex<Vec<String>>,
+    /// Those of them with subtitles that MKV cannot hold either (EIA-608, teletext).
+    pub no_subtitles_not_mkv: Mutex<Vec<String>>,
+    /// Names of the videos saved without the camera's data tracks (VTR): the container chosen
+    /// cannot hold them, or they could not be written.
+    pub no_data_tracks: Mutex<Vec<String>>,
+    pub data_not_written: Mutex<Vec<String>>,
     /// Images saved as JPEG without a part of their metadata, too large for it (#217): the id
     /// `META_TOO_LARGE` and the name with what was left out.
     pub left_out_meta: Mutex<Vec<(&'static str, String)>>,
     /// Names of the drawings saved with some of their pictures drawn as their frame only, too
     /// many to draw (audit 15/12 M.3).
     pub frames_only: Mutex<Vec<String>>,
+    /// The pages of TIFFs left out, the others of the same file saved (#439), as `failed`.
+    pub pages_left_out: Mutex<Vec<(&'static str, String)>>,
+    /// How many of `saved` are pages of a TIFF, each in a file of its own, and how many TIFFs were
+    /// all done so: the summary counts the originals.
+    pub page_files: AtomicUsize,
+    pub paged: AtomicUsize,
+    /// The one PDF of the pictures (`Job::one_pdf`), once done with: its name, or why it was not
+    /// made; how many pictures are in it, and how many pages (a TIFF may have several). It is one
+    /// of `saved`.
+    pub one_pdf: Mutex<Option<Result<String, source::Error>>>,
+    pub in_pdf: AtomicUsize,
+    pub pdf_pages: AtomicUsize,
     pub finished: AtomicBool,
     /// Bytes of the originals of the files saved, and of the new files (the summary at the end).
     pub bytes_before: AtomicU64,
@@ -578,43 +552,33 @@ pub struct Dest {
     pub home: bool,
 }
 
-/// The folder the files go into: a server's starting folder for `home`, made first if `create`.
-async fn dest_dir(out: &Store, dest: String, create: bool, home: bool) -> Result<String, source::Error> {
-    let dest = match (out, home) {
-        (Store::Sftp(server), true) => server.home().await?,
-        (Store::Ftp(server), true) => server.home().await?,
-        _ => dest,
-    };
-    if create {
-        out.create_dir(&dest).await?;
-    }
-    Ok(dest)
-}
-
 /// Every image of `paths` (read from `op`) after `job`, written into `to` with a free name;
-/// never over a file.
+/// never over a file. A folder made for them in which nothing was saved goes again (`made_dir`).
 pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Progress>) {
     p.total.store(paths.len(), Ordering::Relaxed);
-    let Dest { op: out, dir: dest, create, home } = to;
-    let dest = match dest_dir(&out, dest, create, home).await {
-        Ok(d) => d,
-        Err(e) => {
-            p.failed.lock().unwrap().push(e);
-            p.finished.store(true, Ordering::Relaxed);
-            return;
+    let Dest { op: out, dir, create, home } = to;
+    let done = match made_dir::made(&out, dir, create, home).await {
+        Ok((dest, new)) => {
+            // On the heap: with it inside this one, a test's thread ran out of stack.
+            let done = Box::pin(work(op, paths, (&out, &dest), job, &p)).await;
+            if new && p.saved.lock().unwrap().is_empty() {
+                made_dir::unused(&out, &dest).await;
+            }
+            done
         }
+        Err(e) => Err(e),
     };
+    p.failed.lock().unwrap().extend(done.err());
+    p.finished.store(true, Ordering::Relaxed);
+}
+
+/// The work of `run` into the folder `dest` of `out`, there by now. `Err`: nothing was begun.
+async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: Job, p: &Arc<Progress>) -> Result<(), source::Error> {
     // Without the names that are there nothing can be written "never over a file": the work stops.
-    let mut taken: HashSet<String> = match out.names(&dest).await {
-        Ok(names) => names,
-        Err(e) => {
-            p.failed.lock().unwrap().push(e);
-            p.finished.store(true, Ordering::Relaxed);
-            return;
-        }
-    };
-    p.to_windows.fetch_or(source::windows_folder(cfg!(windows), &out), Ordering::Relaxed);
+    let mut taken: HashSet<String> = out.names(dest).await?;
+    p.to_windows.fetch_or(source::windows_folder(cfg!(windows), out), Ordering::Relaxed);
     let job = std::sync::Arc::new(job);
+    let mut one_pdf = pdf::One::of(&job, p);
     for path in paths {
         if p.cancel.load(Ordering::Relaxed) {
             break;
@@ -623,9 +587,9 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
         *p.current.lock().unwrap() = name.clone();
         p.part.store(0, Ordering::Relaxed);
         if let Some(audio) = job.audio {
-            match crate::audio_job::run(op, (&job.base, &path), &out, &dest, audio, &mut taken, &p).await {
+            match crate::audio_job::run(op, (&job.base, &path), out, dest, audio, &mut taken, p).await {
                 Ok(saved) => {
-                    add_sizes(&p, op, &path, &out, &saved).await;
+                    add_sizes(p, op, &path, out, &saved).await;
                     p.saved.lock().unwrap().extend(saved);
                 }
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
@@ -636,14 +600,14 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
         }
         if crate::decode::is_played(&path) {
             let r = match job.sound {
-                _ if crate::decode::is_video(&path) => video(op, &path, (&out, &dest, &taken), &job, &p).await,
-                Some(s) => crate::audio_convert::run(op, &path, (&out, &dest, &taken), s, &p).await,
+                _ if crate::decode::is_video(&path) => video(op, &path, (out, dest, &taken), &job, p).await,
+                Some(s) => crate::audio_convert::run(op, &path, (out, dest, &taken), s, p).await,
                 None => Err((crate::audio_convert::SKIP_AUDIO, name.clone())),
             };
             match r {
                 Ok(new_name) => {
                     let to = format!("{dest}{new_name}");
-                    add_sizes(&p, op, &path, &out, std::slice::from_ref(&to)).await;
+                    add_sizes(p, op, &path, out, std::slice::from_ref(&to)).await;
                     p.saved.lock().unwrap().push(to);
                     taken.insert(new_name);
                 }
@@ -654,22 +618,37 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
         }
-        match picture(op, &path, name.clone(), &job, p.clone()).await {
-            Ok(made) => saved_picture(&p, (&out, &dest, &mut taken), &name, made).await,
+        let done = match &mut one_pdf {
+            Some(one) => one.add(op, &path, &name, &job, p).await,
+            None => picture(op, &path, name, &job, p, (out, dest, &mut taken)).await,
+        };
+        match done {
+            Ok(()) => {}
             Err(_) if p.cancel.load(Ordering::Relaxed) => break,
             Err(e) => p.failed.lock().unwrap().push(e),
         }
         p.done.fetch_add(1, Ordering::Relaxed);
     }
-    p.finished.store(true, Ordering::Relaxed);
+    if let Some(one) = one_pdf {
+        one.write(p, out, dest).await;
+    }
+    Ok(())
+}
+
+/// `left` of the picture `name`, saved without what a JPEG has no room for (#217), as the summary
+/// says it (`Progress::left_out_meta`).
+fn meta_too_large(name: &str, left: LeftOut) -> Option<(&'static str, String)> {
+    left.any().then(|| (META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))))
 }
 
 /// The picture `name` made by the job (new name, content, size of the original, what a JPEG
-/// left out) written into `dest` of `out` under a name not `taken`, and counted in `p`.
-async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut HashSet<String>), name: &str, (new_name, data, before, left): (String, Vec<u8>, u64, LeftOut)) {
+/// left out) written into `dest` of `out` under a name not `taken`, and counted in `p`; `false` when
+/// it could not be, said in `p` too.
+async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut HashSet<String>), name: &str, (new_name, data, before, left): (String, Vec<u8>, u64, LeftOut)) -> bool {
     let new_name = source::free_name(taken, &new_name);
     if let Err(e) = p.fits(&new_name) {
-        return p.failed.lock().unwrap().push(e);
+        p.failed.lock().unwrap().push(e);
+        return false;
     }
     let after = data.len() as u64;
     // A name taken since the names were read, at the start (by another program or computer): not
@@ -679,16 +658,17 @@ async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut Has
             taken.insert(source::name(&to).to_string());
             p.sized(Some(before), Some(after));
             p.saved.lock().unwrap().push(to);
-            // Saved, without what a JPEG has no room for (#217): the summary says it.
-            if left.any() {
-                p.left_out_meta.lock().unwrap().push((META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))));
-            }
+            p.left_out_meta.lock().unwrap().extend(meta_too_large(name, left));
             // A drawing with frames in place of some pictures (audit 15/12 M.3): the summary says it.
             if left.pictures {
                 p.frames_only.lock().unwrap().push(name.to_string());
             }
+            true
         }
-        Err(e) => p.failed.lock().unwrap().push(e),
+        Err(e) => {
+            p.failed.lock().unwrap().push(e);
+            false
+        }
     }
 }
 
@@ -720,23 +700,50 @@ fn too_large(job: &Job, (bytes, size, name): (&[u8], u64, &str), ram: u64) -> Op
     crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram)
 }
 
-/// The picture at `path` (named `name`) after `job`, with its photo's sidecar (#24) and the
-/// layers shown of a drawing: the new name, the content and the size of the original. Cancel (`p`) also stops a HEIC encoded (#416).
-async fn picture(op: &Store, path: &str, name: String, job: &Job, p: Arc<Progress>) -> Result<(String, Vec<u8>, u64, LeftOut), (&'static str, String)> {
+/// A picture read for a job: a TIFF worked on page by page (`pages`), or the bytes of any other and
+/// of its sidecar (#24).
+type Read = Result<pages::Paged, (Vec<u8>, Option<Vec<u8>>)>;
+
+/// The picture at `path` (named `name`) read for `job`, and the size of its file.
+async fn read_picture(op: &Store, path: &str, name: &str, job: &Arc<Job>) -> Result<(Read, u64), source::Error> {
     let bytes = match decodes(job) {
         true => read_decoded(op, path, job).await.map_err(|e| match e {
-            crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.clone()),
+            crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.to_string()),
             crate::view_memory::NotRead::Failed(e) => e,
         })?,
         false => op.read(path).await?,
     };
-    let (mut job, before) = (job.clone(), bytes.len() as u64);
-    job.shown = job.layers.get(path).cloned();
-    let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
+    let before = bytes.len() as u64;
     let sidecar = crate::sidecar::read(op, path).await.map(|s| s.xmp);
-    let who = name.clone();
-    let made = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || p.cancel.load(Ordering::Relaxed), || crate::occt::from_file(local, || convert_with(&bytes, &name, &job, &sibling, sidecar.as_deref())))).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(&who, e.to_string())));
-    made.map(|(name, data, left)| (name, data, before, left))
+    let (n, j, anyway) = (name.to_string(), job.clone(), crate::view_memory::anyway(&job.base, path, false));
+    let read = tokio::task::spawn_blocking(move || pages::Paged::of(bytes, &n, sidecar, &j, anyway)).await;
+    read.map(|r| (r, before)).map_err(|e| crate::ffmpeg_files::failed(name, e.to_string()))
+}
+
+/// `work` on the picture at `path`, away from the runtime's threads: given `job` with the layers
+/// shown of a drawing, and what reads the files beside it. Cancel (`p`) also stops a HEIC encoded
+/// (#416).
+async fn away<T: Send + 'static>(op: &Store, path: &str, job: &Job, p: &Arc<Progress>, work: impl FnOnce(&Job, crate::model::Sibling) -> Result<T, source::Error> + Send + 'static) -> Result<T, source::Error> {
+    let mut j = job.clone();
+    j.shown = j.layers.get(path).cloned();
+    let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
+    let q = p.clone();
+    let done = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || q.cancel.load(Ordering::Relaxed), || crate::occt::from_file_as(local, crate::occt_engine::Use::Batch, || work(&j, &sibling)))).await;
+    done.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(source::name(path), e.to_string())))
+}
+
+/// The picture at `path` (named `name`) after `job`, written where `to` says and counted in `p`; a
+/// TIFF of several pages page by page (`pages`). `Err`: nothing made of it.
+async fn picture(op: &Store, path: &str, name: String, job: &Arc<Job>, p: &Arc<Progress>, to: (&Store, &str, &mut HashSet<String>)) -> Result<(), source::Error> {
+    let (read, before) = read_picture(op, path, &name, job).await?;
+    let (bytes, sidecar) = match read {
+        Ok(paged) => return pages::run(paged, job, p, to).await,
+        Err(whole) => whole,
+    };
+    let n = name.clone();
+    let (new_name, data, left) = away(op, path, job, p, move |j, sibling| convert_with(&bytes, &n, j, sibling, sidecar.as_deref())).await?;
+    saved_picture(p, to, &name, (new_name, data, before, left)).await;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -827,7 +834,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("out")).unwrap();
         let script = dir.join("ffmpeg");
-        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\ncase \"$*\" in *-progress*) printf '%s\\n' \"$@\" > '{}';; esac\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let probe = crate::ffmpeg::Probe { program: script, video: vec!["mpeg4"], card: Vec::new(), audio: vec!["aac".into()] };
@@ -848,14 +855,15 @@ mod tests {
     /// `name` of `dir` converted by `run_ffmpeg` with `v` (and `turn`) into `out/` as `new`, the
     /// preview written by `put`; the arguments FFmpeg ran with last.
     #[cfg(unix)]
-    fn converted_with(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), (v, turn): (&crate::ffmpeg::Video, Turn), put: crate::audio_job::PutPreview) -> (CameraPreview, Vec<String>) {
+    fn converted_with(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), (v, turn): (&crate::ffmpeg::Video, Turn), put: crate::audio_job::Put) -> ((CameraPreview, DataTracks), Vec<String>) {
         use crate::ffmpeg_files::{Input, Output};
         let job = Job { video: Some(v.clone()), turn, ..Default::default() };
         let p = Arc::new(Progress::default());
         let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
             let output = Output::free(op, "out/", new, new).await.unwrap();
-            run_ffmpeg(probe, v, &job, &input, &output, &[], put).await.unwrap()
+            let tracks = crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &input.file);
+            run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap()
         });
         (preview, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(String::from).collect())
     }
@@ -863,7 +871,7 @@ mod tests {
     /// `converted_with` the preview written as Convert writes it.
     #[cfg(unix)]
     fn converted(dir: &std::path::Path, op: &super::Store, probe: &crate::ffmpeg::Probe, (name, new): (&str, &str), v: &crate::ffmpeg::Video, turn: Turn) -> Vec<String> {
-        converted_with(dir, op, probe, (name, new), (v, turn), crate::mp4::copy_preview).1
+        converted_with(dir, op, probe, (name, new), (v, turn), crate::audio_job::PUT).1
     }
 
     /// TD1 (16/12): a dashcam's video converted, or copied with the metadata ("Same as the
@@ -892,7 +900,7 @@ mod tests {
         for (new, v) in [("d.mp4", mp4.clone()), ("e.mp4", Video { encoder: "copy", ..mp4.clone() }), ("f.mov", Video { container: 3, encoder: "copy", ..mp4.clone() })] {
             let ran = converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
             let (input, file) = (dir.join("phone.mp4"), dir.join("out").join(new));
-            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
             assert_eq!(ran, before, "{new}: not as before");
             let boxes = top_boxes(&file);
             assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{new}: {boxes:?}");
@@ -914,9 +922,9 @@ mod tests {
         let no_meta = crate::ffmpeg::Video { meta: false, ..v.clone() };
         let turned = Turn::default().then(crate::transform::Op::Cw);
         for (new, v, turn) in [("a.mp4", no_meta, Turn::default()), ("b.mp4", v, turned)] {
-            let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", new), (&v, turn), crate::mp4::copy_preview);
+            let ((preview, _), ran) = converted_with(&dir, &op, &probe, ("cam.mp4", new), (&v, turn), crate::audio_job::PUT);
             let (input, file) = (dir.join("cam.mp4"), dir.join("out").join(new));
-            let before = crate::ffmpeg::args(&v, Size::Same, false, turn, false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+            let before = crate::ffmpeg::args(&v, Size::Same, false, turn, false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
             assert_eq!((preview, camera_preview_of(&file)), (CameraPreview::None, None), "{new}");
             assert_eq!(ran, before, "{new}: not as before");
         }
@@ -938,15 +946,309 @@ mod tests {
             Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
         }
         let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
-        let (preview, ran) = converted_with(&dir, &op, &probe, ("cam.mp4", "a.mp4"), (&v, Turn::default()), full_disk);
+        let ((preview, _), ran) = converted_with(&dir, &op, &probe, ("cam.mp4", "a.mp4"), (&v, Turn::default()), crate::audio_job::Put { preview: full_disk, ..crate::audio_job::PUT });
         let (input, file) = (dir.join("cam.mp4"), dir.join("out").join("a.mp4"));
-        let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, &[]);
+        let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
         let (boxes, kept) = (top_boxes(&file), camera_preview_of(&file));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(preview, CameraPreview::Lost);
         assert_eq!(ran, before, "made again as before");
         assert!(boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"), "{boxes:?}");
         assert_eq!(kept, None);
+    }
+
+    /// What `ffmpeg -i` says of `file`, and whether FFmpeg reads all of it without an error.
+    #[cfg(unix)]
+    fn read_by_ffmpeg(file: &std::path::Path) -> (String, bool) {
+        let about = std::process::Command::new("ffmpeg").args(["-hide_banner", "-i"]).arg(file).output().unwrap();
+        let whole = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(file).args(["-f", "null", "-"]).output().unwrap();
+        (String::from_utf8_lossy(&about.stderr).into_owned(), whole.status.success() && whole.stderr.is_empty())
+    }
+
+    /// A clip of `dir` with a camera's data track, `gps.mp4`: its made-up samples, as one chunk.
+    #[cfg(unix)]
+    fn gps_clip(dir: &std::path::Path) -> Vec<Vec<Vec<u8>>> {
+        let samples: [&[u8]; 3] = [b"made-up GPS 1", b"made-up GPS 2", b"made-up GPS 3"];
+        clip(dir, "gps.mp4", None);
+        crate::mp4_data::tests::put_data_track(&dir.join("gps.mp4"), &samples);
+        let want = vec![vec![samples.concat()]];
+        assert_eq!(crate::mp4_data::tests::data_of(&dir.join("gps.mp4")), want);
+        assert!(read_by_ffmpeg(&dir.join("gps.mp4")).0.contains("Data: "), "FFmpeg does not see the data track");
+        want
+    }
+
+    /// VTR (Piero, 19/12): a camera's data track (a GoPro's GPS, made up here) went missing from a
+    /// video converted or copied ("Same as the original"). Into MP4 and MOV it goes now, also
+    /// with the video turned, with the same samples, `moov` last, and FFmpeg reads the whole new
+    /// file; into MKV it cannot, and the summary will name the video (`NotHeld`).
+    #[cfg(unix)]
+    #[test]
+    fn camera_data_tracks_kept() {
+        use crate::ffmpeg::{Quality, Video};
+        use crate::mp4::tests::top_boxes;
+        let Some((dir, op, probe)) = ffmpeg_folder("data") else { return };
+        let want = gps_clip(&dir);
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let turned = Turn::default().then(crate::transform::Op::Cw);
+        let cases = [
+            ("a.mp4", mp4.clone(), Turn::default()),
+            ("b.mp4", Video { encoder: "copy", ..mp4.clone() }, Turn::default()),
+            ("c.mov", Video { container: 3, encoder: "copy", ..mp4.clone() }, Turn::default()),
+            ("d.mp4", mp4.clone(), turned),
+        ];
+        for (new, v, turn) in cases {
+            let ((_, data), _) = converted_with(&dir, &op, &probe, ("gps.mp4", new), (&v, turn), crate::audio_job::PUT);
+            let file = dir.join("out").join(new);
+            assert_eq!(data, DataTracks::Copied, "{new}");
+            assert_eq!(crate::mp4_data::tests::data_of(&file), want, "{new}: the data track");
+            assert_eq!(top_boxes(&file).last().map(String::as_str), Some("moov"), "{new}");
+            let (about, whole) = read_by_ffmpeg(&file);
+            assert!(whole && about.contains("Data: ") && about.contains("Audio: "), "{new}: {about}");
+        }
+        let mkv = Video { container: 1, ..mp4 };
+        let ((_, data), _) = converted_with(&dir, &op, &probe, ("gps.mp4", "e.mkv"), (&mkv, Turn::default()), crate::audio_job::PUT);
+        let (about, whole) = read_by_ffmpeg(&dir.join("out").join("e.mkv"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(data, DataTracks::NotHeld);
+        assert!(whole && !about.contains("Data: "), "{about}");
+    }
+
+    /// SUBDEF (#442): the subtitles a video has turned off came out turned on in MP4 and MOV, and a
+    /// player showed them by itself. They stay off, also with the camera's preview and data tracks
+    /// written after FFmpeg, and with the video turned; one that is on stays on.
+    #[cfg(unix)]
+    #[test]
+    fn subtitles_off_stay_off() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("subtitles-off") else { return };
+        std::fs::write(dir.join("fake.srt"), "1\n00:00:00,000 --> 00:00:00,800\nMade-up line\n").unwrap();
+        clip(&dir, "plain.mp4", None);
+        let original = |name: &str, first: &str, second: &str| {
+            let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-i", "plain.mp4", "-i", "fake.srt", "-i", "fake.srt", "-map", "0", "-map", "1", "-map", "2", "-c", "copy", "-c:s", "srt", "-default_mode", "passthrough", "-disposition:s:0", first, "-disposition:s:1", second, name]).status();
+            assert!(made.unwrap().success());
+        };
+        original("off.mkv", "0", "0");
+        original("second.mkv", "0", "default");
+        // On or off, each subtitle track of a new file.
+        let on = |new: &str| -> Vec<bool> { read_by_ffmpeg(&dir.join("out").join(new)).0.lines().filter(|l| l.contains(": Subtitle: ")).map(|l| l.contains("(default)")).collect() };
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let (copy, mov) = (Video { encoder: "copy", ..mp4.clone() }, Video { container: 3, ..mp4.clone() });
+        let mut wrong = Vec::new();
+        let mut check = |name: &str, new: &str, v: &Video, turn: Turn, want: [bool; 2]| {
+            let (kept, _) = converted_with(&dir, &op, &probe, (name, new), (v, turn), crate::audio_job::PUT);
+            let (got, whole) = (on(new), read_by_ffmpeg(&dir.join("out").join(new)).1);
+            if got != want || !whole {
+                wrong.push(format!("{name} into {new}: on {got:?}, not {want:?}; whole {whole}"));
+            }
+            kept
+        };
+        for (name, want) in [("off.mkv", [false, false]), ("second.mkv", [false, true])] {
+            for (new, v) in [("a.mp4", &mp4), ("b.mp4", &copy), ("c.mov", &mov)] {
+                check(name, &format!("{name}-{new}"), v, Turn::default(), want);
+            }
+        }
+        // An MP4 with its subtitles off, the preview of a dashcam and a GPS track, all made up.
+        let camera = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-i", "off.mkv", "-map", "0", "-c", "copy", "-c:s", "mov_text", "cam.mp4"]).status();
+        assert!(camera.unwrap().success());
+        crate::ffmpeg_tracks::keep_off("mp4", &crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &dir.join("off.mkv")), &dir.join("cam.mp4"));
+        crate::mp4::tests::put_camera_preview(&dir.join("cam.mp4"), &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+        crate::mp4_data::tests::put_data_track(&dir.join("cam.mp4"), &[b"made-up gps"]);
+        let kept = check("cam.mp4", "d.mp4", &copy, Turn::default(), [false, false]);
+        let turned = check("cam.mp4", "e.mp4", &mp4, Turn::default().then(crate::transform::Op::Cw), [false, false]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!((kept, turned), ((CameraPreview::Copied, DataTracks::Copied), (CameraPreview::None, DataTracks::Copied)));
+    }
+
+    /// VTR, way A (Piero, 19/12): the data tracks of the other cameras exiftool reads went missing
+    /// from the new MP4 without a word, and MKV did not name them; here a Rove or Chigee
+    /// dashcam's (`ssmd`) and a Canon's (`CTMD`), with made-up samples. Into MP4 they go as a
+    /// GoPro's do; into MKV they cannot, and the summary names the video (`NotHeld`).
+    #[cfg(unix)]
+    #[test]
+    fn other_camera_data_tracks_kept() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-other") else { return };
+        let samples: [&[u8]; 2] = [b"made-up camera data 1", b"made-up camera data 2"];
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let mkv = Video { container: 1, ..mp4.clone() };
+        let mut seen = Vec::new();
+        for entry in [b"ssmd", b"CTMD"] {
+            let kind = String::from_utf8_lossy(entry).into_owned();
+            let name = format!("{kind}.mp4");
+            clip(&dir, &name, None);
+            crate::mp4_data::tests::put_meta_track(&dir.join(&name), &samples, entry);
+            let (new_mp4, new_mkv) = (format!("{kind}-new.mp4"), format!("{kind}-new.mkv"));
+            let ((_, in_mp4), _) = converted_with(&dir, &op, &probe, (&name, &new_mp4), (&mp4, Turn::default()), crate::audio_job::PUT);
+            let ((_, in_mkv), _) = converted_with(&dir, &op, &probe, (&name, &new_mkv), (&mkv, Turn::default()), crate::audio_job::PUT);
+            let (out_mp4, out_mkv) = (dir.join("out").join(&new_mp4), dir.join("out").join(&new_mkv));
+            seen.push((kind, in_mp4, crate::mp4_data::tests::data_of(&out_mp4), read_by_ffmpeg(&out_mp4), in_mkv, read_by_ffmpeg(&out_mkv)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (kind, in_mp4, data, (about, whole), in_mkv, (mkv_about, mkv_whole)) in seen {
+            assert_eq!(in_mp4, DataTracks::Copied, "{kind} into MP4");
+            assert_eq!(data, vec![vec![samples.concat()]], "{kind}: the data track in the new MP4");
+            assert!(whole && about.contains("Data: "), "{kind}: {about}");
+            assert_eq!(in_mkv, DataTracks::NotHeld, "{kind} into MKV: the summary would not name it");
+            assert!(mkv_whole && !mkv_about.contains("Data: "), "{kind}: {mkv_about}");
+        }
+    }
+
+    /// VTR, decided by Piero on 19/12: with **Keep the metadata** off the data tracks, which carry
+    /// the place, stay out of the new file, in every format, and the summary says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn camera_data_tracks_left_out_without_the_metadata() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-off") else { return };
+        gps_clip(&dir);
+        let off = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: false };
+        let cases = [("a.mp4", off.clone()), ("b.mp4", Video { encoder: "copy", ..off.clone() }), ("c.mov", Video { container: 3, encoder: "copy", ..off.clone() }), ("d.mkv", Video { container: 1, ..off })];
+        for (new, v) in cases {
+            let ((_, data), _) = converted_with(&dir, &op, &probe, ("gps.mp4", new), (&v, Turn::default()), crate::audio_job::PUT);
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            assert_eq!(data, DataTracks::Nothing, "{new}: the summary would name it");
+            assert!(whole && !about.contains("Data: "), "{new}: a data track in the new file\n{about}");
+            assert!(crate::mp4_data::tests::data_of(&file).is_empty(), "{new}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// VTR: the data tracks that cannot be written into the new file (a disk that fills up): the
+    /// file is left whole without them, as FFmpeg made it or made again as before, and said as
+    /// `NotWritten` (the summary names it).
+    #[cfg(unix)]
+    #[test]
+    fn camera_data_tracks_not_written_leave_a_whole_video() {
+        let Some((dir, op, probe)) = ffmpeg_folder("data-full") else { return };
+        gps_clip(&dir);
+        /// Writes a few bytes over the new file, then stops: a made-up full disk.
+        fn cut_off(_: &std::path::Path, copy: &std::path::Path, _: &AtomicBool) -> std::io::Result<DataTracks> {
+            std::fs::write(copy, b"cut off")?;
+            Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
+        }
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        for (new, data) in [("a.mp4", crate::mp4_data::tests::full_disk as crate::audio_job::PutData), ("b.mp4", cut_off)] {
+            let ((_, kept), _) = converted_with(&dir, &op, &probe, ("gps.mp4", new), (&v, Turn::default()), crate::audio_job::Put { data, ..crate::audio_job::PUT });
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            assert_eq!(kept, DataTracks::NotWritten, "{new}");
+            assert!(whole && about.contains("Video: ") && !about.contains("Data: "), "{new}: {about}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit V.1 of the 0.80.0: Cancel while the data tracks are copied into the new file ends the
+    /// work there: FFmpeg does not make the file again without them, and no file is left.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_while_the_data_tracks_are_copied() {
+        use crate::ffmpeg_files::{Input, Output, send};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-cancel") else { return };
+        gps_clip(&dir);
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let job = Job { video: Some(v.clone()), ..Default::default() };
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4").await.unwrap();
+            let put = crate::audio_job::Put { data: crate::mp4_data::tests::cancelled, ..crate::audio_job::PUT };
+            let r = run_ffmpeg(&probe, &v, &job, &input, &output, (&[], &Default::default()), put).await;
+            send(&op, std::slice::from_mut(&mut output), &input.phases, r.map(|_| ()), |e| e).await
+        });
+        let left = dir.join("out/a.mp4").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The copy's own error: that of an FFmpeg run again and stopped would be "cancelled".
+        assert_eq!(r, Err(std::io::Error::from(std::io::ErrorKind::Interrupted).to_string()));
+        assert!(!left, "the new file left");
+    }
+
+    /// The reviewer, 19/12 (VTR): the `meta` tracks of a phone (the timed metadata of an iPhone
+    /// or an Android, `mebx`) are not a camera's data. Such a video is converted as before VTR:
+    /// the same arguments (`moov` first, `+faststart`), nothing in the summary, in MP4, copied
+    /// and in MKV; and Copy without audio leaves it to FFmpeg, as before.
+    #[cfg(unix)]
+    #[test]
+    fn phone_meta_tracks_as_before() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("phone-meta") else { return };
+        clip(&dir, "phone.mp4", None);
+        // Made-up samples of a phone's timed metadata.
+        crate::mp4_data::tests::put_meta_track(&dir.join("phone.mp4"), &[b"made-up phone meta 1", b"made-up phone meta 2"], b"mebx");
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        for (new, v) in [("a.mp4", mp4.clone()), ("b.mp4", Video { encoder: "copy", ..mp4.clone() }), ("c.mkv", Video { container: 1, ..mp4 })] {
+            let ((_, data), ran) = converted_with(&dir, &op, &probe, ("phone.mp4", new), (&v, Turn::default()), crate::audio_job::PUT);
+            let (input, file) = (dir.join("phone.mp4"), dir.join("out").join(new));
+            let before = crate::ffmpeg::args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &file.to_string_lossy()), &probe.audio, (&[], &crate::ffmpeg_tracks::Tracks::default()));
+            assert_eq!(data, DataTracks::Nothing, "{new}: the summary would name it");
+            assert_eq!(ran, before, "{new}: not as before");
+        }
+        let camera = crate::mp4_data::has_data_tracks(&dir.join("phone.mp4"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!camera, "Copy without audio would take it for a camera's data");
+    }
+
+    /// #457: a phone's video converted, or copied with the metadata, had its title where Windows'
+    /// File Explorer does not look. Now the classic tags are there, with the phone's own keys and
+    /// the tags added on the way; with Keep the metadata off, neither. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn classic_tags_and_the_phones() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("tags") else { return };
+        clip(&dir, "plain.mp4", None);
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy", "-metadata", "title=Made-up title", "-metadata", "com.android.version=99", "-movflags", "+use_metadata_tags", "phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("a.mp4", mp4.clone(), true), ("b.mov", Video { container: 3, encoder: "copy", ..mp4.clone() }, true), ("c.mp4", Video { meta: false, ..mp4 }, false)];
+        let mut got = Vec::new();
+        for (new, v, _) in &cases {
+            converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
+            let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
+            let bytes = std::fs::read(dir.join("out").join(new)).unwrap();
+            // The title in the box File Explorer reads: `©nam`, then its `data` box.
+            let classic = bytes.windows(8).enumerate().any(|(i, w)| w[..4] == *b"\xA9nam" && bytes[i + 8..].starts_with(b"data"));
+            got.push((*new, classic, about.contains("com.android.version: 99"), whole));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true)));
+    }
+
+    /// #457 (Piero's rule: the original's metadata always go into the new file): when the classic tags
+    /// cannot be written, here because no file can be made in the folder any more, the video is saved
+    /// as FFmpeg made it, with the phone's keys, the place, the date, the title and the rotation, as
+    /// before them. The first way FFmpeg wrote the classic tags alone, and lost the keys. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn tags_not_written_lose_nothing() {
+        use crate::ffmpeg::{Quality, Video};
+        use std::os::unix::fs::PermissionsExt;
+        let Some((dir, op, mut probe)) = ffmpeg_folder("tags-closed") else { return };
+        clip(&dir, "plain.mp4", None);
+        let tags = ["title=Made-up title", "com.android.version=99", "com.apple.quicktime.make=FakeMake", "location=+01.2345+002.3456/", "creation_time=2001-02-03T04:05:06Z"];
+        let mut make = std::process::Command::new("ffmpeg");
+        make.current_dir(&dir).args(["-v", "error", "-display_rotation:v:0", "-90", "-i", "plain.mp4", "-c", "copy"]);
+        assert!(make.args(tags.iter().flat_map(|t| ["-metadata", t])).args(["-movflags", "+use_metadata_tags", "phone.mp4"]).status().unwrap().success());
+        // FFmpeg, then the folder closed to new files.
+        let closing = dir.join("closing");
+        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\nchmod 555 '{}'\nexit $r\n", dir.join("out").display())).unwrap();
+        std::fs::set_permissions(&closing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("ran"), "").unwrap();
+        probe.program = closing;
+        let mut got = Vec::new();
+        for (new, container) in [("a.mp4", 0), ("b.mov", 3)] {
+            let v = Video { container, encoder: "copy", quality: Quality::Medium, audio: true, meta: true };
+            converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
+            let closed = std::fs::File::create(dir.join("out/other")).is_err();
+            std::fs::set_permissions(dir.join("out"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            let classic = std::fs::read(&file).unwrap().windows(4).any(|w| w == b"\xA9nam");
+            let lost: Vec<&str> = ["Made-up title", "com.android.version: 99", "FakeMake", "+01.234", "2001-02-03T04:05:06", "rotation of -90"].into_iter().filter(|t| !about.contains(t)).collect();
+            got.push((new, closed, whole, classic, lost));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [("a.mp4", true, true, false, Vec::new()), ("b.mov", true, true, false, Vec::new())]);
     }
 
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
@@ -977,7 +1279,12 @@ mod tests {
         }
     }
 
+    // For the tests with FFmpeg, not made for Windows.
+    #[cfg(unix)]
+    use super::videos::{CameraPreview, run_ffmpeg};
     use super::*;
+    #[cfg(unix)]
+    use crate::mp4_data::DataTracks;
 
     /// A PSD turned in its own format without ImageMagick to write it (#389): said as missing, not
     /// as a picture that would lose what it holds.
@@ -1475,11 +1782,11 @@ mod tests {
         assert_eq!((name.as_str(), crate::cad::read(&data, "x.dwg").unwrap().items.len()), ("plan.dwg", 1));
         assert_eq!(convert(b"IN;PU0,0;PD100,100;", "p.plt", &job).unwrap_err().0, SKIP_NOT_AUTOCAD);
         // A drawing that does not open (a text file renamed, R13 of 2026-11-21) is said as by
-        // the other exports: its name and the library's text apart, for the summary.
+        // the other exports, with why, in the summary as in Copy; the library's text is in the log.
         let (id, detail) = convert(b"Questo non e un disegno DWG.\n", "rotto.dwg", &Job { drawing: Some(Drawn::Cad(crate::cad_convert::Target::Dxf)), ..Default::default() }).unwrap_err();
         assert!(id == crate::fault::NOT_OPENED && detail.starts_with("rotto.dwg\u{1}"), "{id} {detail}");
         let (shown, copied) = crate::batch_summary::item(&crate::i18n::I18n::new("it"), id, &detail, false);
-        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire rotto.dwg" && copied.len() > shown.len(), "{shown} / {copied}");
+        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire rotto.dwg: il file è rovinato o non si legge" && copied == shown, "{shown} / {copied}");
     }
 
     /// Audit 15/12 M.3: Export drawing and Convert and resize saved a drawing with frames in place

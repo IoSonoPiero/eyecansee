@@ -158,7 +158,7 @@ impl App {
         let (area, pixels) = match (w.clip_patch(img.as_deref()), img) {
             (Some(patch), _) => patch,
             (None, Some(img)) => {
-                let [iw, ih] = img.size;
+                let [iw, ih] = img.resolution();
                 if !crate::edit::resize::fits(iw, ih) {
                     let (max, mp) = (crate::edit::resize::MAX_SIDE.to_string(), (crate::new_image::MAX_PIXELS / 1_000_000).to_string());
                     self.error = Some(self.i18n.t_args("edit-paste-too-big", &[("w", &iw.to_string()), ("h", &ih.to_string()), ("max", &max), ("mp", &mp)]));
@@ -202,7 +202,7 @@ impl super::Window {
     /// The part copied as a patch a little aside of where it was; none when `img`, the image in
     /// the clipboard, is of another size: copied elsewhere after the part, it wins.
     fn clip_patch(&self, img: Option<&ColorImage>) -> Option<(crate::edit::doc::Area, crate::edit::doc::Pixels)> {
-        let (a, p) = self.clip.as_ref().filter(|(_, p)| img.is_none_or(|i| i.size == [p.image().width() as usize, p.image().height() as usize]))?;
+        let (a, p) = self.clip.as_ref().filter(|(_, p)| img.is_none_or(|i| i.resolution() == [p.image().width() as usize, p.image().height() as usize]))?;
         let step = self.long() / 40.0;
         Some((crate::edit::doc::Area { centre: Pt::new(a.centre.x + step, a.centre.y + step), ..*a }, p.clone()))
     }
@@ -219,7 +219,7 @@ impl super::Window {
 /// The pixels of an image from the clipboard of another program, for a patch. `None` for one
 /// larger than the editor takes (audit 5.10).
 fn patch_pixels(img: &ColorImage) -> Option<crate::edit::doc::Pixels> {
-    if !crate::edit::resize::fits(img.size[0], img.size[1]) {
+    if !crate::edit::resize::fits(img.resolution()[0], img.resolution()[1]) {
         return None;
     }
     Some(crate::edit::doc::Pixels::new(crate::frames::unmultiplied(img)))
@@ -252,8 +252,8 @@ fn watch_size(w: &mut super::Window) -> Option<std::sync::mpsc::Sender<usize>> {
 /// Where the V key is for the editor's Ctrl+V (`clip_event`).
 #[derive(Default)]
 pub(super) struct CtrlV {
-    /// A press of V reached the editor and V is not let go yet. egui-winit sends no press for
-    /// Ctrl+V (it is a paste for it: `Paste`, `PasteImage` or nothing), so V let go without one
+    /// A press of V reached the editor and V is not let go yet. `clip_keys` leaves no press
+    /// for Ctrl+V (it is a paste: `Paste`, `PasteImage` or nothing), so V let go without one
     /// was a Ctrl+V, also when Ctrl went up first (P101W, Piero: Ctrl and V pressed quickly).
     down: bool,
     /// The clipboard gave something since V was last let go.
@@ -320,13 +320,13 @@ mod tests {
 
     /// Ctrl+V with an image pastes it once, the image with it; with nothing on the clipboard (no
     /// paste event, only V let go) it is a paste of nothing, which says so, with Ctrl let go
-    /// before V or after; V alone is not. egui-winit sends no press of V for Ctrl+V.
+    /// before V or after; V alone is not. `clip_keys` leaves no press of V for Ctrl+V.
     #[test]
     fn paste_of_nothing_is_seen() {
         let img = std::sync::Arc::new(ColorImage::filled([2, 1], egui::Color32::RED));
         let mut v = CtrlV::default();
         let (a, keep) = clip_event(&Event::PasteImage(img), &mut v);
-        assert!(matches!(&a, Some(Act::EditPaste(Some(i))) if i.size == [2, 1]) && !keep, "the image with the paste");
+        assert!(matches!(&a, Some(Act::EditPaste(Some(i))) if i.resolution() == [2, 1]) && !keep, "the image with the paste");
         assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut v), (None, true)));
         // Nothing on the clipboard: Ctrl let go after V, then before it (P101W).
         assert!(matches!(clip_event(&v_up(Modifiers::COMMAND), &mut v), (Some(Act::EditPaste(None)), true)));
@@ -359,7 +359,7 @@ mod tests {
         Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }
     }
 
-    /// Win + V (warmachinew): Windows keeps the press of V, the editor sees only V let go, with no
+    /// Win + V (Windows 11): Windows keeps the press of V, the editor sees only V let go, with no
     /// Ctrl (egui-winit puts no Win in the modifiers off the Mac): no paste, with Win let go after
     /// V or before. A quick Ctrl+V after it still pastes once.
     #[test]
@@ -381,9 +381,43 @@ mod tests {
         assert_eq!((after, before, quick, by_mods, by_key), (0, 0, 1, 1, 1), "Win + V (Win up after V, before), then quick Ctrl + V");
     }
 
+    /// C9-21: Ctrl + V from the keyboard with an image on the clipboard pastes it once, V let go after
+    /// it included, and the clipboard is read once, also when it holds the image copied in the viewer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_v_from_the_keyboard_pastes_an_image_once() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::clip::tests::ctrl_v_from_the_keyboard_pastes_an_image_once") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("ctrl-v-image"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = reads.clone();
+        h.app.copy_image.clipboard = Box::new(move |image| {
+            seen.set(seen.get() + 1);
+            image.then(|| Event::PasteImage(std::sync::Arc::new(ColorImage::filled([8, 6], egui::Color32::RED))))
+        });
+        (h.app.copy_image.own, h.app.copy_image.still) = (Some(1), || true);
+        h.frame(vec![v_down(Modifiers::COMMAND)]);
+        h.frame(vec![v_up(Modifiers::COMMAND)]);
+        let objects = |a: &crate::App| a.editor.as_ref().unwrap().doc.objects.len();
+        h.until(|a| objects(a) > 0, "the image pasted");
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert_eq!((objects(&h.app), reads.get()), (1, 1), "objects pasted, times read");
+        // While that image is going on the clipboard it is not read (D237): nothing to paste, said.
+        h.app.copy_image.alone = true;
+        h.app.copy_image.set_busy(true);
+        h.frame(vec![v_down(Modifiers::COMMAND)]);
+        h.frame(vec![v_up(Modifiers::COMMAND)]);
+        assert_eq!((objects(&h.app), reads.get()), (1, 1), "read while the image goes on the clipboard");
+    }
+
     /// P101W (Piero, Windows): an object copied, then Ctrl and V pressed almost together with
-    /// nothing on the clipboard of the system. egui-winit takes the press of Ctrl + V for a paste and
-    /// sends nothing then; Ctrl was up before V, so V came let go without Ctrl: it pasted nothing.
+    /// nothing on the clipboard of the system. The press of Ctrl + V is taken for a paste, which
+    /// gives nothing then; Ctrl was up before V, so V came let go without Ctrl: it pasted nothing.
     /// It pastes once, as Ctrl let go after V. V alone (the Select tool) pastes nothing.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -405,7 +439,7 @@ mod tests {
         h.frame(vec![v_up(Modifiers::NONE)]);
         h.frame(Vec::new());
         assert_eq!(objects(&h), 1, "V alone pasted");
-        // Quick: the press taken by egui-winit, V let go after Ctrl.
+        // Quick: the press taken (`clip_keys`), V let go after Ctrl.
         h.frame(vec![v_up(Modifiers::NONE)]);
         h.frame(Vec::new());
         assert_eq!(objects(&h), 2, "the quick Ctrl + V pasted nothing");

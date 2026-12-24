@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use super::{Clip, List, Planned, Progress};
-use crate::source::{Deletion, Error, NOT_FOUND, Store, name, parent};
+use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, name, parent};
 
 /// Before a move writes over an item there or into a folder there (`super::checked`, before
 /// anything is renamed, deleted or made: MNT, #424), for each such item of `plan`: whether it
@@ -55,6 +55,11 @@ pub(super) fn places_unknown(to: &Store) -> bool {
 /// (`dest_place`); below the item, files only on this computer, where it costs no request (not
 /// under gvfs, where each look is slow): on a server a folder each.
 pub(super) async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+    if let (Store::Ftp(_), Store::Ftp(server)) = (&clip.op, to)
+        && clip.base == to_base
+    {
+        return within_ftp(clip, (to, server), src, list).await;
+    }
     let mut top = None;
     for (i, (from, dest, _)) in list.iter().enumerate() {
         let cheap = to.local_file(dest).is_some() && !to.gvfs(dest);
@@ -68,6 +73,49 @@ pub(super) async fn within(clip: &Clip, (to, to_base): (&Store, &str), src: &str
         if top.as_ref().and_then(Option::as_ref).is_some_and(|t| there.starts_with(t)) {
             log!("move: {src:?} would write into itself through {dest:?} ({there:?})");
             return Err(("error-move-same-item", name(src).to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// `within` on one FTP server, which tells no real place (FCU, 19/12): by the `unique` of MLST, a
+/// folder the move writes into that is a folder of `src`, reached through a link (`f1-to/album/2024`
+/// a link to the `2024` moved: each file was written over itself, then deleted as the original).
+/// Folders only, one request each; where the server gives no `unique` (no MLST, as vsftpd), by the
+/// links it lists (`links_into`).
+async fn within_ftp(clip: &Clip, (to, server): (&Store, &crate::ftp::Server), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+    let folders = || list.iter().filter(|(from, _, _)| from.ends_with('/'));
+    let mut own = HashSet::new();
+    for (from, _, _) in folders() {
+        match server.unique(from).await {
+            Some(u) => own.insert(u),
+            None => return links_into(clip, (to, server), src, list).await,
+        };
+    }
+    for (_, dest, _) in folders() {
+        if server.unique(dest).await.is_some_and(|u| own.contains(&u)) {
+            log!("move: {src:?} would write into itself through {dest:?} (the same unique)");
+            return Err(("error-move-same-item", name(src).to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// `within_ftp` where the server gives no `unique`: in each folder the move writes into that is
+/// there already, the links to folders it lists (one listing each), where the move writes through
+/// one, told by putting `src` aside (`not_the_same`): a link that leads into it cannot be entered
+/// meanwhile. The folder of arrival itself was told already (`not_onto_itself`).
+async fn links_into(clip: &Clip, (to, server): (&Store, &crate::ftp::Server), src: &str, list: &[(String, String, u64)]) -> Result<(), Error> {
+    let dests: HashSet<&str> = list.iter().filter(|(from, _, _)| from.ends_with('/')).map(|(_, dest, _)| dest.as_str()).collect();
+    for dest in list.iter().filter(|(from, _, _)| from.ends_with('/')).map(|(_, dest, _)| dest) {
+        let links = match server.folder_links(dest).await {
+            Ok(links) => links,
+            Err((NOT_FOUND, _)) => continue,
+            Err(e) => return Err(e),
+        };
+        for link in links.iter().filter(|l| dests.contains(l.as_str())) {
+            log!("move: {src:?} writes through the link {link:?}: told by putting it aside");
+            not_the_same(&clip.op, src, to, link).await?;
         }
     }
     Ok(())
@@ -155,7 +203,8 @@ async fn renamed(from: &Store, path: &str, new_name: &str) -> Result<String, Not
             log!("move: {path:?} renamed {new_name:?}, its answer lost: {error:?}");
             Ok(to)
         }
-        Ok(names) if !names.contains(new_name) && !names.contains(name(path)) && from.there(&to).await => {
+        // "Already exists" is said before any rename: the item there is another one (#459).
+        Ok(names) if error.0 != "error-exists" && !names.contains(new_name) && !names.contains(name(path)) && from.there(&to).await => {
             log!("move: {path:?} renamed {new_name:?}, its answer lost and the new name not listed: {error:?}");
             Ok(to)
         }
@@ -181,13 +230,116 @@ fn not_told(own: &str, not: NotRenamed) -> Error {
 /// Deletes the original `src` of an item moved between devices. `copied`: what of it was copied
 /// (a folder: itself, then the folders and files found below it, as listed before the copy).
 /// Whether `src` itself went. For a folder the copy box says how many files went (`Removing`), and
-/// Cancel stops between two of them: what has not gone stays.
+/// Cancel stops between two of them: what has not gone stays. The files that stay, one that could
+/// not go (`remove_file`) or those not reached when it stops, are in `Progress::kept`.
 pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progress) -> Result<bool, Error> {
     if !src.ends_with('/') {
-        from.delete(src, Deletion::Permanent).await?;
-        return Ok(true);
+        let r = remove_file(from, src).await;
+        if !matches!(r, Ok(true)) {
+            p.kept.fetch_add(1, Ordering::Relaxed);
+        }
+        return r;
     }
-    let links = Links::find(from, src, copied).await;
+    let before = p.kept.load(Ordering::Relaxed);
+    p.removed.store(0, Ordering::Relaxed);
+    let r = delete_folder(from, src, copied, p).await;
+    if r.is_err() {
+        let files = copied.iter().filter(|f| !f.ends_with('/')).count();
+        p.kept.store(before + files.saturating_sub(p.removed.load(Ordering::Relaxed)), Ordering::Relaxed);
+    }
+    r
+}
+
+/// Deletes the original file `path` of a move, copied whole: whether it went. One that cannot go
+/// (open in another program, its folder protected) stays, and the move goes on (D246: the first
+/// one stopped it, and the files after it stayed too), unless the source answers nothing any more
+/// (`source_gone`) or its folder cannot be reached either (as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
+/// an FTP server may answer so for a file it does not let go (vsftpd), which is still there then.
+async fn remove_file(from: &Store, path: &str) -> Result<bool, Error> {
+    // OpenDAL says "deleted" of a file of this computer that is not there: so it would of every one
+    // on a disk taken out, still there with it (D16D). Its folder tells the two apart; the delete is
+    // asked all the same, for a link that leads nowhere.
+    if from.local_file(path).is_some()
+        && matches!(from.size(path).await, Err((NOT_FOUND, _)))
+        && let Err(gone) = from.check_dir(&parent(path)).await
+    {
+        log!("move: {path:?} not there, nor its folder ({gone:?}): stopping");
+        return Err(gone);
+    }
+    let e = match from.delete(path, Deletion::Permanent).await {
+        Ok(()) => return Ok(true),
+        Err(e) if e.0 == "error-cancelled" => return Err(e),
+        Err((NOT_FOUND, _)) if !from.there(path).await => return Ok(true),
+        Err(e) => e,
+    };
+    if source_gone(&e) {
+        log!("move: {path:?} not removed ({e:?}), the source gone or silent: stopping");
+        return Err(e);
+    }
+    if let Err(gone) = from.check_dir(&parent(path)).await {
+        log!("move: {path:?} not removed ({e:?}), and its folder cannot be reached ({gone:?}): stopping");
+        return Err(e);
+    }
+    log!("move: {path:?} copied, but it stays: {e:?}");
+    Ok(false)
+}
+
+/// Whether `e` says the source is gone or answers nothing: nothing more is asked of it, each call
+/// would wait again (a phone, 30 s). Told by the error, not by `check_dir`: a phone's answers from
+/// what is remembered of it (`mtp::Phone::check_dir`), as if it were still there.
+fn source_gone(e: &Error) -> bool {
+    crate::mtp::unanswering(e) || e.0 == SILENT || crate::place_watch::NO_PHONE.contains(&e.0) || crate::place_watch::out_of_reach(e)
+}
+
+/// The sidecars a move copied with their photos, each to go after its photo, and only if that went:
+/// a photo that stays keeps its own. One shared by two photos (TD13) waits for both.
+pub(super) struct Sides<'a> {
+    of: &'a HashMap<String, Vec<String>>,
+    /// The photos still there, by sidecar.
+    photos: HashMap<&'a str, usize>,
+    copied: Vec<&'a str>,
+}
+
+impl<'a> Sides<'a> {
+    /// `of`: the sidecars by photo (`super::sidecars`); `copies`: the items copied.
+    pub(super) fn new(of: &'a HashMap<String, Vec<String>>, copies: &[Planned]) -> Self {
+        let mut photos = HashMap::new();
+        for side in copies.iter().filter_map(|c| of.get(&c.0)).flatten() {
+            *photos.entry(side.as_str()).or_insert(0) += 1;
+        }
+        Sides { of, photos, copied: Vec::new() }
+    }
+
+    /// The sidecar `side` was copied whole.
+    pub(super) fn copied(&mut self, side: &'a str) {
+        self.copied.push(side);
+    }
+
+    /// The photo `src` went ("": moved before, by a rename): the sidecars copied that no photo
+    /// still there has go. One that cannot go is counted as a file of its own, moved with its photo
+    /// in the count of the files: copied, not moved.
+    pub(super) async fn photo_went(&mut self, from: &Store, src: &str, p: &Progress) -> Result<(), Error> {
+        for side in self.of.get(src).into_iter().flatten() {
+            if let Some(n) = self.photos.get_mut(side.as_str()) {
+                *n -= 1;
+            }
+        }
+        let (stay, go): (Vec<_>, Vec<_>) = self.copied.drain(..).partition(|s| self.photos.get(s).is_some_and(|n| *n > 0));
+        self.copied = stay;
+        for side in go {
+            if !remove_file(from, side).await? {
+                for n in [&p.files, &p.files_total, &p.kept] {
+                    n.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `delete` of a folder.
+async fn delete_folder(from: &Store, src: &str, copied: &[String], p: &Progress) -> Result<bool, Error> {
+    let links = Links::find(from, src, copied, p).await?;
     let files: Vec<&String> = copied.iter().filter(|f| !f.ends_with('/') && !links.through(&parent(f))).collect();
     let _removing = Removing::start(p, files.len());
     let mut folders: Vec<&String> = copied.iter().filter(|f| f.ends_with('/')).collect();
@@ -200,7 +352,7 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
         let gone = if links.gone.contains(dir) {
             true
         } else if links.top(dir) {
-            remove_link(from, dir, p).await
+            remove_link(from, dir, copied, p).await
         } else if links.through(dir) {
             false
         } else {
@@ -234,39 +386,60 @@ impl Drop for Removing<'_> {
 /// files. Never the folder whole with its files: on a phone that took the files written into it
 /// shortly before the request too (POCO X6 Pro, 2026-11-21: 300 files went in 1.9 s instead of
 /// 5.4 s, but files written in the 0.4 s before went with them). MTP does one request at a time.
+/// A file that cannot go stays (`remove_file`), and a photo keeps its sidecars, which go last.
 async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<&str>, p: &Progress) -> Result<bool, Error> {
-    for file in here {
+    let (sides, others): (Vec<&str>, Vec<&str>) = here.iter().partition(|f| f.to_ascii_lowercase().ends_with(".xmp"));
+    let mut stay = HashSet::new();
+    let mut held: HashSet<String> = HashSet::new();
+    for file in others.into_iter().chain(sides) {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
         }
-        match from.delete(file, Deletion::Permanent).await {
-            // Gone meanwhile: nothing to keep.
-            Ok(()) | Err((NOT_FOUND, _)) => {}
-            Err(e) => return Err(e),
+        if held.contains(file) {
+            log!("move: {file:?} stays with its photo");
+        } else if remove_file(from, file).await? {
+            p.removed.fetch_add(1, Ordering::Relaxed);
+            continue;
         }
-        p.removed.fetch_add(1, Ordering::Relaxed);
+        p.kept.fetch_add(1, Ordering::Relaxed);
+        held.extend(crate::sidecar::names(file));
+        stay.insert(file);
     }
-    remove_if_empty(from, dir, walked, p).await
+    remove_if_empty(from, dir, (walked, &stay), p).await
 }
 
-/// A link to a folder copied through: the link goes, what it leads to stays. If it cannot go, it
-/// stays and is named.
-async fn remove_link(from: &Store, dir: &str, p: &Progress) -> bool {
+/// A link to a folder copied through: the link goes, what it leads to stays. If it cannot go (on
+/// FTP also a folder not told from a link, B2C of 19/12), it stays with what it holds: the files
+/// copied from it are counted as copied but not moved (`Progress::kept`), which the end of the
+/// move says; with no file in it, it is named itself (`Progress::kept_empty`, FTPVUO). Not among
+/// the items that arrived during the move (`Progress::left`): that was not true (review of 19/12).
+async fn remove_link(from: &Store, dir: &str, copied: &[String], p: &Progress) -> bool {
     let r = from.remove_link(dir).await;
     log!("move: link {dir:?} removed: {r:?}");
     if r.is_err() {
-        p.left.lock().unwrap().push(dir.to_string());
+        let files = copied.iter().filter(|f| !f.ends_with('/') && f.starts_with(dir)).count();
+        p.kept.fetch_add(files, Ordering::Relaxed);
+        if files == 0 && !said_below(dir, p) {
+            p.kept_empty.lock().unwrap().push(dir.trim_end_matches('/').to_string());
+        }
     }
     r.is_ok()
 }
 
+/// Whether the end of the move names something of the folder `dir` that was not copied: then the
+/// folder is not empty, and that message says where it stayed.
+fn said_below(dir: &str, p: &Progress) -> bool {
+    let below = |list: &[String]| list.iter().any(|path| path.starts_with(dir));
+    below(&p.links_skipped.lock().unwrap()) || below(&p.refused.lock().unwrap()) || p.failed.lock().unwrap().iter().any(|(path, _)| path.starts_with(dir)) || p.not_replaced.lock().unwrap().iter().any(|(path, _, _)| path.starts_with(dir))
+}
+
 /// Removes the folder `dir` of a move if nothing is left in it; whether it went. What is left in it
 /// and was not copied (it arrived meanwhile) goes into `Progress::left`; not the folders listed
-/// (each says its own), nor the items a message says already (names left out, links skipped,
-/// files not read). A
+/// (each says its own), nor the files copied that could not go (`stay`, in `Progress::kept`), nor
+/// the items a message says already (names left out, links skipped, files not read). A
 /// folder that looks empty and still cannot go (it holds what the listing does not show, as a
 /// link that leads nowhere) is named itself.
-async fn remove_if_empty(from: &Store, dir: &str, walked: &HashSet<&str>, p: &Progress) -> Result<bool, Error> {
+async fn remove_if_empty(from: &Store, dir: &str, (walked, stay): (&HashSet<&str>, &HashSet<&str>), p: &Progress) -> Result<bool, Error> {
     let names = match from.names(dir).await {
         Ok(names) => names,
         Err((NOT_FOUND, _)) => return Ok(true),
@@ -283,7 +456,7 @@ async fn remove_if_empty(from: &Store, dir: &str, walked: &HashSet<&str>, p: &Pr
     let said = |path: &str| {
         let folder = format!("{path}/");
         let named = |list: &[String]| list.iter().any(|l| *l == path || *l == folder);
-        walked.contains(folder.as_str()) || named(&p.refused.lock().unwrap()) || named(&p.links_skipped.lock().unwrap()) || super::failed(path, p)
+        walked.contains(folder.as_str()) || stay.contains(path) || named(&p.refused.lock().unwrap()) || named(&p.links_skipped.lock().unwrap()) || super::failed(path, p)
     };
     let mut left: Vec<String> = names.iter().map(|n| format!("{dir}{n}")).filter(|path| !said(path)).collect();
     left.sort();
@@ -296,8 +469,8 @@ async fn remove_if_empty(from: &Store, dir: &str, walked: &HashSet<&str>, p: &Pr
 /// computer and on SFTP: what is in them is not the moved folder's, it is never deleted. Told by
 /// the real paths (`Store::real_path`): a folder whose real path is not the one its path gives;
 /// the folder moved itself a link (16/12, FTL: its files, those of the folder it leads to, went).
-/// On FTP, which can show a link as a folder, by DELE (`ftp::Server::link_gone`, `on_ftp`).
-/// Nothing on a phone: no links.
+/// On FTP, which can show a link as a folder, by the listings (`ftp::Teller`, `on_ftp`). Nothing
+/// on a phone: no links.
 #[derive(Default)]
 struct Links {
     through: HashSet<String>,
@@ -306,39 +479,52 @@ struct Links {
 }
 
 impl Links {
-    async fn find(from: &Store, src: &str, copied: &[String]) -> Links {
+    /// Not when `src` cannot be told a link or not on SFTP (B1 of 18/12: its `lstat` not answered,
+    /// it was taken for a folder, and what it leads to went), nor when its real path is not
+    /// answered there (B1C, 19/12): then nothing goes. On this computer as before (Piero, 19/12):
+    /// a real path not answered tells no link.
+    async fn find(from: &Store, src: &str, copied: &[String], p: &Progress) -> Result<Links, Error> {
         if let Store::Ftp(server) = from {
-            return Links::on_ftp(server, src, copied).await;
+            return Ok(Links::on_ftp(server, src, copied, p).await);
         }
         let mut links = Links::default();
-        if from.is_link(src).await {
+        if from.is_link(src).await? {
             links.mark(src, copied);
-            return links;
+            return Ok(links);
         }
-        let Some(top) = from.real_path(src).await else { return links };
+        let top = match from {
+            // Not answered on SFTP (B1C, 19/12): the folders reached through a link cannot be
+            // told, nothing goes.
+            Store::Sftp(_) => from.real_path_asked(src).await?,
+            _ => from.real_path(src).await,
+        };
+        let Some(top) = top else { return Ok(links) };
         for dir in copied.iter().filter(|f| f.ends_with('/') && f.len() > src.len() && f.starts_with(src)) {
             let wanted = format!("{top}/{}", dir[src.len()..].trim_end_matches('/'));
             if from.real_path(dir).await.as_deref() != Some(wanted.as_str()) {
                 links.through.insert(dir.clone());
             }
         }
-        links
+        Ok(links)
     }
 
-    /// On FTP each folder copied, from the top, deleted with DELE before any file goes: a link
-    /// goes, and nothing below it (16/12, FTL: ProFTPD with `ShowSymlinks off` lists a link to a
-    /// folder as the folder, and the move deleted the files of the folder it leads to). A folder
-    /// DELE could not tell (no permission, the connection lost) is not gone down either: it stays,
-    /// named at the end (`remove_link` fails).
-    async fn on_ftp(server: &crate::ftp::Server, src: &str, copied: &[String]) -> Links {
+    /// On FTP each folder copied, from the top, told from a link before any file goes
+    /// (`ftp::Teller`): a link goes, and nothing below it (16/12, FTL: ProFTPD with `ShowSymlinks
+    /// off` lists a link to a folder as the folder, and the move deleted the files of the folder it
+    /// leads to; first fault of the review of 19/12, the link chosen itself, to a folder beside
+    /// it). A folder not told (a server whose listings do not say, B2C of 19/12; the connection
+    /// lost) is not gone down either: it stays, its files counted as copied but not moved
+    /// (`remove_link` fails), and why in `Progress::kept_why`.
+    async fn on_ftp(server: &crate::ftp::Server, src: &str, copied: &[String], p: &Progress) -> Links {
         let mut links = Links::default();
         let mut dirs: Vec<&String> = copied.iter().filter(|f| f.ends_with('/') && f.starts_with(src)).collect();
         dirs.sort_by_key(|d| d.matches('/').count());
+        let mut teller = server.teller();
         for dir in dirs {
             if links.through(dir) {
                 continue;
             }
-            match server.link_gone(dir).await {
+            match teller.link_gone(dir).await {
                 Ok(false) => {}
                 Ok(true) => {
                     links.mark(dir, copied);
@@ -346,6 +532,9 @@ impl Links {
                 }
                 Err(e) => {
                     log!("move: {dir:?} not told from a link: {e:?}; nothing below it goes");
+                    if crate::ftp::stopped::ours(&e) {
+                        let _ = p.kept_why.set(e);
+                    }
                     links.mark(dir, copied);
                 }
             }
@@ -455,5 +644,278 @@ mod tests {
         assert_eq!(kept, [true, true, true], "the files where the link leads were deleted");
         assert_eq!(r, Ok(()));
         assert!(copied && !link, "copied {copied}, the link still there {link}");
+    }
+
+    /// Moves `paths` from `from` to an empty folder here: what `run` gives, what arrived (paths
+    /// below the folder, in order), what it told.
+    fn moved(name: &str, from: &Store, paths: &[&str]) -> (Vec<String>, Result<(), Error>, Vec<String>, Progress) {
+        let to_dir = std::env::temp_dir().join(format!("eyecansee-originals-{name}-to-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&to_dir);
+        std::fs::create_dir_all(&to_dir).unwrap();
+        let to = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(to_dir.to_str().unwrap())).unwrap());
+        let clip = Clip { op: from.clone(), base: "test-from://".into(), paths: paths.iter().map(|s| s.to_string()).collect(), cut: true, text: String::new() };
+        let p = Progress::default();
+        let (gone, r) = tokio::runtime::Runtime::new().unwrap().block_on(super::super::run(&clip, &to, "test-to://", "", &HashMap::new(), &p));
+        let mut there = Vec::new();
+        let mut dirs = vec![to_dir.clone()];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if e.path().is_dir() { dirs.push(e.path()) } else { there.push(e.path().strip_prefix(&to_dir).unwrap().to_string_lossy().replace('\\', "/")) }
+            }
+        }
+        there.sort();
+        std::fs::remove_dir_all(&to_dir).unwrap();
+        (gone, r, there, p)
+    }
+
+    /// The title and the first line of the end of a move with no list to give, in English.
+    fn told(r: &Result<(), Error>, p: &Progress) -> (String, String) {
+        assert!(crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), true, ["/to/"; 2], r, p).is_none(), "a list: {:?}", p.left.lock().unwrap());
+        let part = crate::transfer_end::quiet_copy(&crate::i18n::I18n::new("en"), true, ["/to/"; 2], r, p);
+        (part.title, part.copy.lines().next().unwrap().to_string())
+    }
+
+    fn kept(p: &Progress) -> usize {
+        p.kept.load(Ordering::Relaxed)
+    }
+
+    /// The folder `dir` with no permission to delete in it.
+    #[cfg(unix)]
+    fn protected(dir: &std::path::Path, on: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(if on { 0o555 } else { 0o755 })).unwrap();
+    }
+
+    /// D246: an original that cannot go (here its folder is protected) stays, and the others go:
+    /// the first one stopped the move, which said "2 of 2 files moved" with both still there.
+    #[cfg(unix)]
+    #[test]
+    fn d246_an_original_that_stays_does_not_stop_the_move() {
+        crate::test_skip::as_a_user();
+        let (dir, op) = folder("d246");
+        protected(&dir.join("m/sub"), true);
+        let (gone, r, there, p) = moved("d246", &op, &["m/"]);
+        let left = ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"].map(|f| dir.join(f).exists());
+        protected(&dir.join("m/sub"), false);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r, Ok(()));
+        assert_eq!(left, [false, false, true]);
+        assert_eq!(there, ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"]);
+        assert!(gone.is_empty(), "{gone:?}");
+        assert_eq!((kept(&p), p.left.lock().unwrap().clone()), (1, Vec::<String>::new()));
+        assert_eq!(told(&r, &p), ("Partly moved".into(), "2 files moved to /to/.".into()));
+    }
+
+    /// D246 with files chosen one by one: the first cannot go, those after it move all the same
+    /// (they were not even copied).
+    #[cfg(unix)]
+    #[test]
+    fn d246_the_files_after_one_that_stays_move() {
+        crate::test_skip::as_a_user();
+        let (dir, op) = folder("d246-files");
+        protected(&dir.join("m/sub"), true);
+        let (gone, r, there, p) = moved("d246-files", &op, &["m/sub/c.jpg", "m/a.jpg", "m/b.jpg"]);
+        let left = ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"].map(|f| dir.join(f).exists());
+        protected(&dir.join("m/sub"), false);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((r.clone(), left, kept(&p)), (Ok(()), [false, false, true], 1));
+        assert_eq!(gone, ["m/a.jpg", "m/b.jpg"]);
+        assert_eq!(there, ["a.jpg", "b.jpg", "c.jpg"]);
+        assert_eq!(told(&r, &p), ("Partly moved".into(), "2 files moved to /to/.".into()));
+    }
+
+    /// D246 as seen on Windows: another program holds a file of the folder open, to be read but not
+    /// deleted.
+    #[cfg(windows)]
+    #[test]
+    fn d246_a_file_open_in_another_program_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let (dir, op) = folder("d246-open");
+        let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(dir.join("m/a.jpg")).unwrap();
+        let (gone, r, there, p) = moved("d246-open", &op, &["m/"]);
+        let left = ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"].map(|f| dir.join(f).exists());
+        drop(held);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((r.clone(), left, kept(&p)), (Ok(()), [true, false, false], 1));
+        assert_eq!(there, ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"]);
+        assert!(gone.is_empty() && p.left.lock().unwrap().is_empty(), "{gone:?}");
+        assert_eq!(told(&r, &p), ("Partly moved".into(), "2 files moved to /to/.".into()));
+    }
+
+    /// A server with the folder `/album` holding `files` (made-up content), and those DELE does not
+    /// take away, with its answer (`fake_ftp::Tree::stuck`).
+    fn server(files: &[&str], stuck: &[(&str, &'static str, bool)]) -> (Store, std::sync::Arc<std::sync::Mutex<crate::audit_family_1::fake_ftp::Tree>>) {
+        use crate::audit_family_1::fake_ftp;
+        let mut tree = fake_ftp::Tree::default();
+        tree.folder("/album", &files.iter().map(|f| (*f, &b"made up"[..])).collect::<Vec<_>>());
+        tree.stuck = stuck.iter().map(|(f, answer, shut)| (format!("/album/{f}"), (*answer, *shut))).collect();
+        let (target, tree) = fake_ftp::start(tree);
+        (Store::Ftp(crate::ftp::Server::shared(target)), tree)
+    }
+
+    fn still(tree: &std::sync::Mutex<crate::audit_family_1::fake_ftp::Tree>) -> Vec<String> {
+        let mut files: Vec<String> = tree.lock().unwrap().files.keys().map(|f| f.trim_start_matches("/album/").to_string()).collect();
+        files.sort();
+        files
+    }
+
+    const DENIED: &str = "550 Permission denied";
+    /// As vsftpd: read as "not found", but the file is there.
+    const FAILED: &str = "550 Delete operation failed.";
+
+    /// A photo whose original stays keeps its sidecar, also one it shares with a photo that goes
+    /// (TD13); a sidecar that cannot go is a file not moved, its photo moved. Files chosen one by one.
+    #[test]
+    fn d246_a_photo_that_stays_keeps_its_sidecar() {
+        for answer in [DENIED, FAILED] {
+            let (from, tree) = server(&["p.CR2", "p.CR2.xmp", "q.CR2", "q.CR2.xmp"], &[("p.CR2", answer, false)]);
+            let (gone, r, there, p) = moved("d246-pair", &from, &["album/p.CR2", "album/q.CR2"]);
+            assert_eq!((r.clone(), still(&tree), kept(&p)), (Ok(()), vec!["p.CR2".to_string(), "p.CR2.xmp".into()], 1), "{answer}");
+            assert_eq!(gone, ["album/q.CR2"]);
+            assert_eq!(there, ["p.CR2", "p.CR2.xmp", "q.CR2", "q.CR2.xmp"]);
+            assert_eq!(told(&r, &p).1, "1 file moved to /to/.");
+        }
+        for stays in ["p.CR2", "p.NEF"] {
+            let (from, tree) = server(&["p.CR2", "p.NEF", "p.xmp"], &[(stays, DENIED, false)]);
+            let (_, r, there, p) = moved("d246-shared", &from, &["album/p.CR2", "album/p.NEF"]);
+            assert_eq!((r, still(&tree), kept(&p)), (Ok(()), vec![stays.to_string(), "p.xmp".into()], 1));
+            assert_eq!(there, ["p.CR2", "p.NEF", "p.xmp"]);
+        }
+        let (from, tree) = server(&["p.CR2", "p.NEF", "p.xmp"], &[]);
+        let (_, r, there, p) = moved("d246-shared-all", &from, &["album/p.CR2", "album/p.NEF"]);
+        assert_eq!((r, still(&tree), there.len(), kept(&p)), (Ok(()), vec![], 3, 0));
+        let (from, tree) = server(&["p.CR2", "p.CR2.xmp"], &[("p.CR2.xmp", DENIED, false)]);
+        let (gone, r, _, p) = moved("d246-side", &from, &["album/p.CR2"]);
+        assert_eq!((r.clone(), still(&tree), kept(&p)), (Ok(()), vec!["p.CR2.xmp".to_string()], 1));
+        assert_eq!(gone, ["album/p.CR2"]);
+        assert_eq!(told(&r, &p), ("Partly moved".into(), "1 file moved to /to/.".into()));
+    }
+
+    /// The same inside a folder moved.
+    #[test]
+    fn d246_in_a_folder_a_photo_that_stays_keeps_its_sidecar() {
+        let (from, tree) = server(&["p.CR2.xmp", "p.CR2", "q.CR2.xmp", "q.CR2"], &[("p.CR2", FAILED, false)]);
+        let here = ["album/p.CR2.xmp", "album/p.CR2", "album/q.CR2.xmp", "album/q.CR2"];
+        let p = Progress::default();
+        let went = tokio::runtime::Runtime::new().unwrap().block_on(remove_folder(&from, "album/", &here, &HashSet::from(["album/"]), &p));
+        assert_eq!((went, still(&tree), kept(&p)), (Ok(false), vec!["p.CR2".to_string(), "p.CR2.xmp".into()], 2));
+        assert!(p.left.lock().unwrap().is_empty(), "{:?}", p.left.lock().unwrap());
+    }
+
+    /// A place that goes away while the originals are removed stops the move at once, as before: the
+    /// files after it are not tried one by one. The count says none moved.
+    #[test]
+    fn d246_a_folder_gone_stops_the_move() {
+        let (from, tree) = server(&["a.jpg", "b.jpg", "c.jpg"], &[("a.jpg", DENIED, true)]);
+        let (gone, r, there, p) = moved("d246-gone", &from, &["album/a.jpg", "album/b.jpg", "album/c.jpg"]);
+        assert_eq!(r.clone().map_err(|e| e.0), Err("error-permission"));
+        // How many were copied first depends on the time: the originals go in groups (`synced`).
+        assert_eq!((still(&tree).len(), gone.len(), kept(&p)), (3, 0, there.len()), "{there:?}");
+        assert_eq!((there.first().map(String::as_str), tree.lock().unwrap().log.iter().filter(|l| l.starts_with("DELE")).count()), (Some("a.jpg"), 1));
+        assert_eq!(told(&r, &p), ("Move stopped".into(), "0 of 3 files moved to /to/ before it stopped.".into()));
+        // In a folder: one DELE, no more.
+        let (from, tree) = server(&["a.jpg", "b.jpg", "c.jpg"], &[("a.jpg", DENIED, true)]);
+        let here = ["album/a.jpg", "album/b.jpg", "album/c.jpg"];
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(remove_folder(&from, "album/", &here, &HashSet::from(["album/"]), &Progress::default()));
+        assert_eq!(r.map_err(|e| e.0), Err("error-permission"));
+        assert_eq!(tree.lock().unwrap().log.iter().filter(|l| l.starts_with("DELE")).count(), 1);
+    }
+
+    /// D16D: the place gone once a first group of originals went, wherever the groups end: those are
+    /// told moved, the others stay and nothing more is asked. Made-up names.
+    #[test]
+    fn d16d_a_folder_gone_after_a_group_stops_the_move() {
+        let names: Vec<String> = (0..60).map(|i| format!("f{i:02}.jpg")).collect();
+        let paths: Vec<String> = names.iter().map(|f| format!("album/{f}")).collect();
+        let (from, tree) = server(&names.iter().map(String::as_str).collect::<Vec<_>>(), &[("f50.jpg", DENIED, true)]);
+        let (gone, r, there, p) = moved("d16d-gone-group", &from, &paths.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!((r.clone().map_err(|e| e.0), gone, still(&tree)), (Err("error-permission"), paths[..50].to_vec(), names[50..].to_vec()));
+        assert!(there.len() > 50 && there[..] == names[..there.len()] && kept(&p) == there.len() - 50, "{there:?}, kept {}", kept(&p));
+        assert_eq!(tree.lock().unwrap().log.iter().filter(|l| l.starts_with("DELE")).count(), 51);
+        assert_eq!(told(&r, &p), ("Move stopped".into(), "50 of 60 files moved to /to/ before it stopped.".into()));
+    }
+
+    /// Cancelled while the originals go: those still there are not said moved ("3 of 3 files moved").
+    #[test]
+    fn d246_cancelled_counts_what_went() {
+        let (dir, op) = folder("d246-cancel");
+        let p = Progress::default();
+        p.files.store(3, Ordering::Relaxed);
+        p.files_total.store(3, Ordering::Relaxed);
+        p.cancel.store(true, Ordering::Relaxed);
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(delete(&op, "m/", &copied(), &p)).map(|_| ());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(kept(&p), 3);
+        assert_eq!(told(&r, &p), ("Move cancelled".into(), "0 of 3 files moved to /to/ before you cancelled.".into()));
+    }
+
+    /// A phone (mtp-rs's virtual one) that answers nothing any more, or is gone, when the originals
+    /// go: the move stops at the first one, asked once (each would wait 30 s), as before D246. Its
+    /// `check_dir` answers from memory and does not tell. One that refuses to delete is asked for all.
+    /// Files chosen one by one, a folder, a photo with its sidecar. Made-up files.
+    #[test]
+    fn d246_a_silent_phone_is_asked_once() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-originals-phone-{}", std::process::id()));
+        let cases: [(&[&str], usize); 3] = [(&["DCIM/a.jpg", "DCIM/b.jpg"], 2), (&["DCIM/"], 4), (&["DCIM/p.CR2"], 1)];
+        for (id, stops) in [("error-phone-timeout", true), (crate::mtp::DISCONNECTED, true), ("error-detail", false)] {
+            for (i, (paths, all)) in cases.into_iter().enumerate() {
+                let _ = std::fs::remove_dir_all(&root);
+                std::fs::create_dir_all(root.join("phone/DCIM")).unwrap();
+                std::fs::create_dir_all(root.join("pc")).unwrap();
+                for f in ["a.jpg", "b.jpg", "p.CR2", "p.CR2.xmp"] {
+                    std::fs::write(root.join("phone/DCIM").join(f), b"made up").unwrap();
+                }
+                // A made-up serial, for the tests.
+                let serial = format!("eyecansee-test-d246-{}-{id}-{i}", std::process::id());
+                let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+                let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+                let device = register_virtual_device(&config);
+                let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+                let to = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(root.join("pc").to_str().unwrap())).unwrap());
+                let clip = Clip { op: phone, base: format!("mtp://{serial}/"), paths: paths.iter().map(|p| format!("Internal storage/{p}")).collect(), cut: true, text: String::new() };
+                let p = Progress::default();
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                crate::mtp::REFUSED.with(|r| *r.borrow_mut() = Some((id, Vec::new())));
+                let (gone, r) = rt.block_on(super::super::run(&clip, &to, "test-to://", "", &HashMap::new(), &p));
+                let asked = crate::mtp::REFUSED.with(|r| r.borrow_mut().take()).unwrap().1;
+                drop((clip, rt));
+                unregister_virtual_device(device.location_id);
+                assert!(gone.is_empty(), "{gone:?}");
+                let copied = p.files.load(Ordering::Relaxed);
+                assert_eq!(kept(&p), copied, "{id} {paths:?}: none said moved");
+                if stops {
+                    assert_eq!((r.map_err(|e| e.0), asked.len()), (Err(id), 1), "{paths:?}: {asked:?}");
+                } else {
+                    // The sidecar of a photo that stays is not asked for.
+                    assert_eq!((r, asked.len(), copied), (Ok(()), if all == 4 { 3 } else { all }, all), "{paths:?}: {asked:?}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Which errors say the source is gone or silent; and a sidecar that a phone not there does not
+    /// take away stops the move, as a photo.
+    #[test]
+    fn d246_errors_of_a_source_gone() {
+        let e = |id: &'static str, detail: &str| (id, detail.to_string());
+        for id in ["error-phone-timeout", crate::mtp::DISCONNECTED, "error-no-device", SILENT, crate::source::NETWORK_UNREACHED] {
+            assert!(source_gone(&e(id, "made up")), "{id}");
+        }
+        assert!(source_gone(&e("error-detail", if cfg!(windows) { "made up (os error 64)" } else { "made up (os error 113)" })));
+        // A file open elsewhere (32) or protected (5 on Windows, 13), a phone busy or refusing.
+        for (id, detail) in [("error-permission", "made up"), ("error-phone-busy", "made up"), ("error-detail", "made up (os error 32)"), ("error-detail", "made up (os error 13)"), (NOT_FOUND, "made up")] {
+            assert!(!source_gone(&e(id, detail)), "{id} {detail}");
+        }
+        let photo = "a/p.CR2".to_string();
+        let of = HashMap::from([(photo.clone(), vec!["a/p.CR2.xmp".to_string()])]);
+        let mut sides = Sides::new(&of, &[(photo.clone(), "p.CR2".into(), false, Vec::new())]);
+        sides.copied("a/p.CR2.xmp");
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-d246-none")));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(sides.photo_went(&phone, &photo, &Progress::default()));
+        assert!(r.is_err(), "a phone not there: {r:?}");
     }
 }

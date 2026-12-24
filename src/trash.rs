@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::decode::is_media;
 use crate::settings::RemoteDelete;
-use crate::source::{dal_error, in_gvfs, local_path, name, parent, Error, File, Store, NOT_FOUND};
+use crate::source::{dal_delete, in_gvfs, local_path, name, parent, Error, File, Store, NOT_FOUND};
 
 /// Hidden folder, next to the image, where images deleted on phones and servers go.
 pub const TRASH_DIR: &str = ".EyeCanSee-trash";
@@ -29,6 +29,12 @@ const INPLACE: &str = ".eyecansee-inplace";
 const ASIDE: &str = ".eyecansee-aside";
 const MOVING: &str = ".eyecansee-moving";
 const ENDS: [&str; 5] = [NEW, OLD, INPLACE, ASIDE, MOVING];
+/// The ending of a copy back of an Undo on its way (`back_name`): not a leftover to recover.
+const BACK: &str = ".eyecansee-back";
+/// The ending of a file or folder being encrypted or decrypted (`part_name`).
+const PART: &str = ".eyecansee-part";
+/// The ending of a file being pasted (`paste_name`), before its 8 hexadecimal digits.
+const PASTE: &str = ".eyecansee-paste-";
 
 /// Images being saved over themselves: `Store::recover` leaves their hidden files alone.
 pub static SAVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -41,8 +47,8 @@ const QUIET: Duration = Duration::from_secs(5 * 60);
 /// when this process first saw them so.
 static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
 
-/// Originals of a move this process may have left under their hidden name (`moving_name`,
-/// `transfer::originals`), by server and path (`Store::aside_key`), each with the key of its
+/// Originals of a move, a save or a paste this process may have left under their hidden name
+/// (`Store::left_aside`), by server and path (`Store::aside_key`), each with the key of its
 /// folder and its path (a folder's ending in "/"): theirs is no other computer's move on its way,
 /// so `Store::quiet` answers at once for them, and the next listing of their folder gives the
 /// name back instead of one 5 minutes later (`QUIET`). Each is forgotten as soon as a listing of
@@ -55,7 +61,7 @@ static LEFT_ASIDE: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeM
 /// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
 /// since, is remembered from `now`. Its date is never compared with this computer's clock: it is
 /// the server's, which may be off, and LIST gives it in the server's time zone, to the minute.
-fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: &str, file: &File, now: Instant) -> bool {
+pub(crate) fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: &str, file: &File, now: Instant) -> bool {
     let quiet = match seen.get(key) {
         Some((size, modified, since)) if *size == file.size && *modified == file.modified => now.saturating_duration_since(*since) >= QUIET,
         _ => {
@@ -107,6 +113,54 @@ pub fn in_place_name(path: &str) -> String {
     format!("{}{}", parent(path), hidden(name(path), INPLACE))
 }
 
+/// The `n`-th hidden path next to `path` that an item copied back by an Undo from another disk is
+/// made under until it is whole (D16B, `file_undo::back_with`): ".name.eyecansee-back", then
+/// "-2", "-3"... Not one of `ENDS`: `Store::recover` would give a half copy left by a close that
+/// did not wait the item's name, the very thing the hidden name is for. Such a copy stays hidden,
+/// named in the log (Piero, 19/12).
+pub fn back_name(path: &std::path::Path, n: usize) -> std::path::PathBuf {
+    let own = path.file_name().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
+    let end = if n == 0 { BACK.to_string() } else { format!("{BACK}-{}", n + 1) };
+    path.with_file_name(hidden(&own, &end))
+}
+
+/// The `n`-th hidden path next to `path` under which an encrypted or decrypted file or folder is made
+/// (#19, `crypt::part`): ".name.eyecansee-part", then "-2", "-3"... Not one of `ENDS`: `Store::recover`
+/// would give a half file left by a crash the name, looking whole.
+pub fn part_name(path: &std::path::Path, n: usize) -> std::path::PathBuf {
+    let own = path.file_name().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
+    let end = if n == 0 { PART.to_string() } else { format!("{PART}-{}", n + 1) };
+    path.with_file_name(hidden(&own, &end))
+}
+
+/// Whether `name` is one of `part_name`.
+pub fn is_part(name: &str) -> bool {
+    name.starts_with('.') && name.rsplit_once(PART).is_some_and(|(_, n)| n.is_empty() || n.strip_prefix('-').is_some_and(|n| n.parse::<usize>().is_ok()))
+}
+
+/// The hidden path a new file pasted as `path` is written under until it is whole (D16D,
+/// `replace::fresh`): ".name.eyecansee-paste-" and 8 digits, others for each file and each run, so
+/// that one left by a crash, or being written by another window or computer, is not in the way. Not one of `ENDS`:
+/// `Store::recover` would give a half file its name.
+pub fn paste_name(path: &str) -> String {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: std::sync::LazyLock<AtomicU32> = std::sync::LazyLock::new(|| AtomicU32::new(RandomState::new().hash_one(std::process::id()) as u32));
+    format!("{}{}", parent(path), hidden(name(path), &format!("{PASTE}{:08x}", NEXT.fetch_add(1, Ordering::Relaxed))))
+}
+
+/// The name pasted under the hidden name `name` (its beginning and a hash, when it was cut);
+/// `None` when it is not one of `paste_name`.
+fn pasted(name: &str) -> Option<&str> {
+    let (own, digits) = name.strip_prefix('.')?.rsplit_once(PASTE)?;
+    (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then_some(own)
+}
+
+/// Whether `name` is one of `paste_name`.
+pub fn is_paste(name: &str) -> bool {
+    pasted(name).is_some()
+}
+
 /// ".name" + `end`; for a name too long for that (a paste over a file of 241-255 characters
 /// failed with "name not accepted"), the name cut, with "~" and a hash of the whole name, to fit.
 fn hidden(own: &str, end: &str) -> String {
@@ -137,14 +191,19 @@ pub fn leftover(name: &str) -> bool {
 fn inner(name: &str) -> Option<(&str, bool)> {
     let n = name.strip_prefix('.')?;
     let n = ENDS.iter().find_map(|end| n.strip_suffix(end))?;
-    let tagged = n.rsplit_once('~').is_some_and(|(_, h)| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-    Some((n, tagged && name.len() + 3 >= NAME_MAX))
+    Some((n, cut(name, n)))
 }
 
-/// The image a name of `save_names` belongs to: an error about the hidden file names the image
-/// (#90), the beginning of it for a cut name. Any other name as it is.
+/// Whether `n`, what a hidden `name` holds of the item's own, is only its beginning (`hidden`).
+fn cut(name: &str, n: &str) -> bool {
+    let tagged = n.rsplit_once('~').is_some_and(|(_, h)| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    tagged && name.len() + 3 >= NAME_MAX
+}
+
+/// The image a name of `save_names`, or of `paste_name`, belongs to: an error about the hidden file
+/// names the image (#90), the beginning of it for a cut name. Any other name as it is.
 pub fn saved_image(name: &str) -> &str {
-    match inner(name) {
+    match inner(name).or_else(|| pasted(name).map(|n| (n, cut(name, n)))) {
         Some((n, true)) => n.rsplit_once('~').map_or(n, |(start, _)| start),
         Some((n, false)) => n,
         None => name,
@@ -166,8 +225,18 @@ fn owner(dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
 /// Is the hidden file `file` of `dir` that of an image this process is saving (`SAVING`)?
 /// `Store::recover` leaves it alone, so a listing need not even look (audit 2.24).
 pub(crate) fn being_saved(dir: &str, file: &File) -> bool {
-    owner(dir, name(&file.path), &HashSet::new()).is_some_and(|image| SAVING.lock().unwrap().contains(&format!("{dir}{image}")))
+    image_of(dir, file).is_some_and(|image| SAVING.lock().unwrap().contains(&image))
 }
+
+/// The path of the image of `dir` whose save made the hidden file `file`; `None` for a cut name
+/// that no save of this process tells (`owner`).
+pub(crate) fn image_of(dir: &str, file: &File) -> Option<String> {
+    owner(dir, name(&file.path), &HashSet::new()).map(|image| format!("{dir}{image}"))
+}
+
+/// How many names Keep both and Save next to it (`kept::start`) ask a server for, each taken by an
+/// item its listing leaves out: one that says yes to any name does not keep them for ever.
+pub(crate) const UNLISTED_TRIES: usize = 100;
 
 /// What to do when an item put back from the trash finds its name taken (`Store::restore`).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -348,11 +417,12 @@ impl Store {
         touched
     }
 
-    /// The original of a move this process put aside at `path` (`moving_name`) and could not give
-    /// its name back: remembered for `quiet` (`LEFT_ASIDE`).
+    /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a
+    /// paste (`save_names`, `aside_name`; #459), that may not have its name back: remembered for
+    /// `quiet` and `unlisted_aside` (`LEFT_ASIDE`).
     pub(crate) fn left_aside(&self, path: &str) {
         if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
-            log!("move: {path:?} may be left aside, its name given back at the next listing");
+            log!("aside: {path:?} may be left hidden, its name given back at the next listing");
             LEFT_ASIDE.lock().unwrap().insert(key, (folder, path.to_string()));
         }
     }
@@ -486,11 +556,7 @@ impl Store {
                 let full = local_path(op, path);
                 tokio::task::spawn_blocking(move || ::trash::delete(&full)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
             }
-            // Recursive only for folders: it works by prefix, "a.jpg" would also take "a.jpg.bak".
-            (Store::Dal(op), Deletion::Permanent) if path.ends_with('/') => {
-                op.delete_with(path).recursive(true).await.map_err(dal_error)
-            }
-            (Store::Dal(op), Deletion::Permanent) => op.delete(path).await.map_err(dal_error),
+            (Store::Dal(op), Deletion::Permanent) => dal_delete(op, path).await,
             (_, Deletion::TrashFolder) => self.to_trash_folder(path, name(path)).await,
             (Store::Mtp(phone), _) => phone.delete(path).await,
             (Store::Sftp(server), _) => server.delete(path).await,
@@ -551,13 +617,18 @@ impl Store {
         self.restore_among(path, conflict, taken).await
     }
 
-    /// `restore`, with `taken` the names in the folder it goes back to, read by the caller.
-    pub async fn restore_among(&self, path: &str, conflict: Conflict, taken: HashSet<String>) -> Result<String, Error> {
+    /// `restore`, with `taken` the names in the folder it goes back to, read by the caller. A name
+    /// that listing leaves out is taken too (`Store::unlisted`, #459).
+    pub async fn restore_among(&self, path: &str, conflict: Conflict, mut taken: HashSet<String>) -> Result<String, Error> {
         let trash = parent(path);
         let (dest, own) = restore_place(path);
+        let slash = if path.ends_with('/') { "/" } else { "" };
         // "a.jpg" next to "A.JPG" is asked about too: where they are one file the move replaced it.
         if !is_taken(&taken, own) {
-            return self.put_back(path, &dest, own).await;
+            if !self.unlisted(&format!("{dest}{own}{slash}")).await {
+                return self.put_back(path, &dest, own).await;
+            }
+            taken.insert(own.to_string());
         }
         // The item the question names, as it is there: Replace and Merge go onto it, under its
         // name, as a paste does (#434, #433); "a.jpg" was deleted where "A.JPG" is.
@@ -567,7 +638,15 @@ impl Store {
             Conflict::KeepBoth => {
                 let mut all = taken;
                 all.extend(self.names(&trash).await?.into_iter().filter(|n| n != own));
-                self.put_back(path, &dest, &free_name(&all, own)).await
+                let mut free = free_name(&all, own);
+                for _ in 0..UNLISTED_TRIES {
+                    if !self.unlisted(&format!("{dest}{free}{slash}")).await {
+                        break;
+                    }
+                    all.insert(free);
+                    free = free_name(&all, own);
+                }
+                self.put_back(path, &dest, &free).await
             }
             Conflict::Replace => {
                 self.delete(&format!("{dest}{there}"), Deletion::Permanent).await?;
@@ -589,7 +668,8 @@ impl Store {
     }
 
     /// Moves the contents of folder `from` into folder `to`: folders on both sides merge, files
-    /// on both sides are both kept. Then `from` goes, only if still empty (`remove_empty_dir`),
+    /// on both sides are both kept, a photo with its sidecars (`sidecar_follow::new_pair_names`).
+    /// Then `from` goes, only if still empty (`remove_empty_dir`),
     /// never whole: something put in it meanwhile went for good with it (audit 6/12, F.6, as
     /// F.2); it stays in the trash with that, said only in the log. Each folder is read once
     /// (audit 2.25): a name given on the way is remembered with the names of both.
@@ -597,8 +677,16 @@ impl Store {
         let present: HashMap<String, bool> = self.entries(to).await?.into_iter().collect();
         let items = self.children(from).await?;
         let mut taken: HashSet<String> = present.keys().cloned().chain(items.iter().map(|p| name(p).to_string())).collect();
+        // A photo and its sidecars keep both together (TD13).
+        let files: HashSet<String> = items.iter().filter(|p| !p.ends_with('/')).map(|p| name(p).to_string()).collect();
+        let pairs = crate::sidecar_follow::new_pair_names(self, from, &files, &mut present.keys().cloned().collect()).await;
+        taken.extend(pairs.values().cloned());
         for src in items {
             let (child, is_dir) = (name(&src).to_string(), src.ends_with('/'));
+            if let Some(new) = pairs.get(&child).filter(|_| !is_dir) {
+                self.move_into(&src, to, new).await?;
+                continue;
+            }
             match present.get(&child) {
                 // Not there with other capitals either, or the move would replace it (`is_taken`).
                 None if !present.keys().any(|n| same_name(n, &child)) => self.move_into(&src, to, &child).await.map(|_| ())?,
@@ -1018,6 +1106,66 @@ mod tests {
         assert_eq!(kept.as_deref(), Some(&b"arrived meanwhile"[..]), "the file put in the folder of the trash stays");
         assert_eq!(back.as_deref(), Some(&b"trashed"[..]), "what the folder held is back");
         assert_eq!(r, Ok("d/sub/".to_string()), "the merge done, the folder left in the trash without an error");
+    }
+
+    /// TD13 (#24): a folder of the trash put back by merging it into the one there, its photos
+    /// and their sidecars keeping both: a photo and its sidecars take one new name together
+    /// ("a (2).CR2" with "a (2).CR2.xmp"), also when only a sidecar's name is taken there, and in
+    /// the folder's own trash, merged into the one there. Each took a free name by itself before:
+    /// "a.CR2.xmp" became "a.CR2 (2).xmp", no longer the sidecar of "a (2).CR2".
+    #[test]
+    fn td13_a_merge_keeps_the_sidecars_with_their_photo() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-td13-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |rel: &str, text: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let t = format!("d/{TRASH_DIR}/sub");
+        // "n": a pair in the way of nothing, which keeps its names; "s": two RAW photos sharing
+        // "s.xmp", which take a new name together.
+        let items = [("a.CR2", "raw"), ("a.CR2.xmp", "dt"), ("b.NEF", "raw b"), ("b.xmp", "lr b"), ("c.jpg", "jpg c"), ("n.CR2", "raw n"), ("n.CR2.xmp", "dt n"), ("s.CR2", "raw s"), ("s.NEF", "nef s"), ("s.xmp", "lr s")];
+        for (name, text) in items {
+            put(&format!("{t}/{name}"), text);
+            put(&format!("{t}/{TRASH_DIR}/{name}"), text);
+        }
+        // Only the sidecar's name taken for "b": the photo's is free.
+        for (name, text) in [("a.CR2", "there"), ("b.xmp", "there b"), ("s.CR2", "there s")] {
+            put(&format!("d/sub/{name}"), text);
+            put(&format!("d/sub/{TRASH_DIR}/{name}"), text);
+        }
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let r = rt.block_on(op.restore(&format!("{t}/"), Conflict::Merge));
+        let files = |rel: &str| {
+            let mut v: Vec<(String, String)> = std::fs::read_dir(dir.join(rel)).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect();
+            v.sort();
+            v
+        };
+        let (back, trash) = (files("d/sub"), files(&format!("d/sub/{TRASH_DIR}")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r, Ok("d/sub/".to_string()));
+        let want: Vec<(String, String)> = [
+            ("a (2).CR2", "raw"),
+            ("a (2).CR2.xmp", "dt"),
+            ("a.CR2", "there"),
+            ("b (2).NEF", "raw b"),
+            ("b (2).xmp", "lr b"),
+            ("b.xmp", "there b"),
+            ("c.jpg", "jpg c"),
+            ("n.CR2", "raw n"),
+            ("n.CR2.xmp", "dt n"),
+            ("s (2).CR2", "raw s"),
+            ("s (2).NEF", "nef s"),
+            ("s (2).xmp", "lr s"),
+            ("s.CR2", "there s"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        assert_eq!(back, want, "the merged folder");
+        assert_eq!(trash, want, "its trash, merged into the one there");
     }
 
     /// 16/12, FTL (seen on FTP): a link to a folder chosen and deleted for good, as the grid shows

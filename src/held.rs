@@ -42,8 +42,12 @@ impl App {
     pub(crate) fn held_now(&mut self, current: usize) -> Option<(Picture, Turn, bool)> {
         let h = self.held.as_ref()?;
         let here = self.files().get(current).is_some_and(|f| f.path == h.path);
-        match self.full.get(&current) {
+        // Of a TIFF its first page is read before the one shown (#439).
+        let waits = self.page_now(current) == crate::frames_view::PageNow::Waiting;
+        match self.full.get(&current).filter(|_| !waits) {
             None if here => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
+            // A page after the first of a TIFF saved: the file's own picture is its first page.
+            Some(Ok(_)) if here && self.turn.is_none() && self.page_awaited(&h.path) => return Some((h.tex.clone(), h.turn, h.keep_zoom)),
             // The very picture held (a Save not written yet): drawn as usual.
             Some(Ok(t)) if here && t.id() == h.tex.id() => return None,
             // The file not written yet (the editor's), or written beside and not listed yet: kept
@@ -59,7 +63,8 @@ impl App {
     /// A listing in which the file in the viewer, `v` in the old one, changed (written over, or
     /// changed on the disk): its picture, dropped with the listing, stays until read again.
     pub(crate) fn hold_read_again(&mut self, v: usize, path: String) {
-        if let Some(Ok(tex)) = self.full.get(&v) {
+        // Of a TIFF just saved the first page may have come before the listing: what is held stays (#439).
+        if let Some(Ok(tex)) = self.full.get(&v).filter(|_| !self.other_page(&path)) {
             self.held = Some(Held { path, tex: tex.clone(), turn: self.turn, keep_zoom: true });
         }
     }
@@ -90,7 +95,7 @@ impl App {
 
     /// Of the same size as the picture shown, turned: the same picture, seen as closely.
     fn as_shown(&self, p: &Picture) -> bool {
-        self.viewing.and_then(|i| self.full.get(&i)).is_some_and(|t| t.as_ref().is_ok_and(|t| crate::paint::turned_size(t, self.turn) == p.size_vec2()))
+        self.viewing.and_then(|i| self.full.get(&i)).is_some_and(|t| t.as_ref().is_ok_and(|t| crate::paint::turned_size(t, self.turn) == p.resolution_vec2()))
     }
 
     /// The picture of a file the editor saved over the viewer (`Msg::Held`), sent before the save

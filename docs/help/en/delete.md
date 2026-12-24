@@ -32,6 +32,8 @@ A folder is deleted with everything inside it. When a folder is among the items,
 
 With several items selected, **Del** deletes all of them after one confirmation. If one fails, the following ones are not deleted. While a deletion runs, the status bar says so with a spinner, and no other deletion can start: on a phone, a folder with hundreds of files takes several seconds.
 
+If you close EyeCanSee (the window's ✕) during a deletion, or while a trash is being emptied, it asks first. **Keep deleting** (**Keep emptying** for a trash; highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it and closes at once: what has already been deleted stays deleted, the rest stays where it is.
+
 ## The trash of phones and servers
 
 Every folder where you deleted something on a phone or a server (and on a USB stick on Windows) has its own trash.
@@ -41,10 +43,13 @@ Every folder where you deleted something on a phone or a server (and on a USB st
 - Inside the trash you can look at the images, restore them (right-click, or **File** or **Edit** > **Restore**: they go back to the folder that holds the trash) or delete them for good. There, **Del** always deletes for good. Cut, Copy, Rename, the rotations, the editor, Save and Save as… are greyed out: restore the item first.
 - Right-click an empty spot inside the trash: **Restore all** and **Empty the trash…** (everything deleted forever, after a confirmation).
 - A trash left empty goes away together with its strip.
+- On some FTP servers a folder in the trash cannot be deleted for good: see [Known limits](limits.md).
 
 ![Deleting and the trash](../img/trash-strip.webp)
 
 If the name of an item being restored is already taken, EyeCanSee asks: for a file **Replace** or **Keep both** (the restored one becomes for example `photo (2).jpg`); for a folder **Merge** or **Keep both**. If the item there has the name with other capitals ("A.JPG" for "a.jpg"), the question names it as it is there, and **Replace** and **Merge** keep that name. **Cancel** also stops the rest of a Restore all.
+
+If you close EyeCanSee (the window's ✕) while items are being restored, it asks first. **Keep restoring** (highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it and closes at once: what is already back in its place stays there, the rest stays in the trash.
 
 ## Android's own trash
 

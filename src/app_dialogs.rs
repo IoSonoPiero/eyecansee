@@ -16,6 +16,18 @@ const GAP: f32 = 14.0;
 /// more with the PDFs' tab.
 pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + if cfg!(feature = "pdf") { crate::options_tabs::ONE_MORE } else { 0.0 };
 
+/// What the window of Check for updates says; `warning`: the check failed (the triangle).
+pub(crate) struct UpdateNote {
+    pub(crate) text: String,
+    pub(crate) warning: bool,
+}
+
+impl From<String> for UpdateNote {
+    fn from(text: String) -> Self {
+        UpdateNote { text, warning: false }
+    }
+}
+
 impl App {
     /// The answer on the count of the copies may have changed in another window: read again, so
     /// its box in General shows what is so (#443).
@@ -144,17 +156,22 @@ impl App {
         }
         if self.settings != *before {
             self.settings.save();
+            if self.settings.count_copy != before.count_copy {
+                // Only a yes reads, and once a day.
+                crate::copy_count::read_now(&self.settings);
+            }
             self.maintain();
         }
     }
 
     /// In the background; the answer comes as `Msg::Update`. `false` = this copy is not updated
-    /// by EyeCanSee (Flatpak, RPM, development build).
-    pub(crate) fn check_updates(&self, ctx: &egui::Context) -> bool {
+    /// by EyeCanSee (Flatpak, RPM, development build). `by_user`: the ✕ asks during its download
+    /// (`quit_jobs`); not for the check at startup.
+    pub(crate) fn check_updates(&self, ctx: &egui::Context, by_user: bool) -> bool {
         let Some(kind) = update::Kind::detect() else { return false };
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (tx, ctx, updating) = (self.tx.clone(), ctx.clone(), self.ending.quit_jobs.update_count(by_user));
         crate::logging::spawn_named("update-check", move || {
-            if tx.send(Msg::Update(update::check(kind, version()))).is_ok() {
+            if tx.send(Msg::Update(update::check(kind, version(), &updating))).is_ok() {
                 ctx.request_repaint();
             }
         });
@@ -165,12 +182,12 @@ impl App {
     /// highlighted, as the other windows that tell how something went: issues #12, #311).
     /// Drawn as every message window (issue #11: one style for all of them).
     pub(crate) fn update_window(&mut self, ctx: &egui::Context) {
-        let Some(text) = &self.update_note else { return };
+        let Some(UpdateNote { text, warning }) = &self.update_note else { return };
         let title = self.i18n.t("menu-check-updates");
         let id = "update";
         let mut open = crate::confirm::answer(ctx, &mut self.key_answer, id) != Some(false);
         let tip = self.i18n.t("notice-copy");
-        crate::save_dialogs::message(ctx, id, crate::save_dialogs::Head::new(&title), text, &tip, |ui| {
+        crate::save_dialogs::message(ctx, id, crate::save_dialogs::Head { title: &title, warning: *warning }, text, &tip, |ui| {
             if crate::ask_look::buttons(ui, id, &[(self.i18n.t("notice-close"), true)], 0, &[]).is_some() {
                 open = false;
             }
@@ -401,7 +418,8 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
     }
     shown.default_app && {
         ui.add_space(10.0);
-        ui.button(t("default-app-button")).on_hover_text(t("default-app-hint")).clicked()
+        let hint = crate::save_dialogs::rich(ui, &t(crate::default_app::hint(crate::default_app::general_page())));
+        ui.button(t("default-app-button")).on_hover_text(hint).clicked()
     }
 }
 
@@ -829,7 +847,7 @@ mod tests {
     }
 
     /// #389: on Windows the Add-ons page has four rows and the last one went under the window's
-    /// bottom (a window of 1200 × 835 points in winvm, 6/12): the list scrolled, but egui's
+    /// bottom (a window of 1200 × 835 points on Windows 11, 6/12): the list scrolled, but egui's
     /// floating bar is not drawn until the pointer is over it, so nothing showed there was more.
     /// With the four rows of Windows (the additional formats too) the bar is there with the
     /// pointer away, and the wheel brings the whole last row inside the page, in both languages.
@@ -1111,7 +1129,7 @@ mod tests {
         };
         // The oracle: the grid shows the thumbnails made from the files, 8x6.
         h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails shown");
-        let shown: Vec<[usize; 2]> = (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).size()).collect();
+        let shown: Vec<[usize; 2]> = (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).resolution()).collect();
         assert_eq!(shown, vec![[8, 6]; 3], "the thumbnails of the files are not 8x6");
         let old = image::DynamicImage::new_rgb8(5, 5);
         for f in h.app.files().to_vec() {
@@ -1138,7 +1156,7 @@ mod tests {
         h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails shown again");
         let _ = release.send(());
         settled();
-        (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).size()).collect()
+        (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).resolution()).collect()
     }
 
     /// #326: after "Empty the thumbnail cache" the grid shows thumbnails made again from the
@@ -1182,12 +1200,19 @@ mod tests {
         let mut h = Harness::new(&folder("update-note", &["a.png"]));
         for key in [Key::Enter, Key::Escape] {
             h.frame(Vec::new());
-            h.app.update_note = Some("EyeCanSee is up to date.".into());
+            h.app.update_note = Some("EyeCanSee is up to date.".to_string().into());
             h.frame(Vec::new());
             h.frame(Vec::new());
             assert!(h.ctx.memory(|m| m.focused()).is_some(), "Close not highlighted");
             h.key(key);
             assert!(h.app.update_note.is_none(), "{key:?} did not close the window");
+        }
+        // FINOP: the triangle when the check failed, not on the other outcomes.
+        for (r, failed) in [(Ok(None), false), (Err("made-up error".to_string()), true)] {
+            h.app.update_note = Some("Checking".to_string().into());
+            h.app.tx.send(crate::loader::Msg::Update(r)).unwrap();
+            h.frame(Vec::new());
+            assert_eq!(h.app.update_note.as_ref().map(|n| n.warning), Some(failed));
         }
     }
 

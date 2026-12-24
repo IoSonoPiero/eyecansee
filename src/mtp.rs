@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
-use mtp_rs::mtp::{DownloadPacing, FileDownload, MtpDevice, NewObjectInfo, ObjectHandle, Storage};
+use mtp_rs::mtp::{MtpDevice, NewObjectInfo, ObjectHandle, Storage};
 use tokio::sync::OnceCell;
 
 use crate::source::{self, Error, Listing, NOT_FOUND};
@@ -28,9 +28,16 @@ mod across;
 mod aside;
 mod busy;
 mod cache;
+mod download;
 mod events;
+mod gone;
 mod left;
 mod paced;
+#[cfg(test)]
+mod paced_tests;
+mod part;
+#[cfg(test)]
+mod part_live;
 #[cfg(test)]
 mod probe;
 mod refused;
@@ -45,6 +52,9 @@ mod wait;
 mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
+#[cfg(test)]
+pub(crate) use cache::{READ, REFUSED};
+pub(crate) use {across::unanswering, refused::NAME_REFUSED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
@@ -64,6 +74,8 @@ pub struct Phone {
     handles: Arc<Mutex<HashMap<String, ObjectHandle>>>,
     /// Objects this app added or removed: their events are not news (`events::Own`).
     own: Arc<events::Own>,
+    /// What it deleted a short while ago, not asked for (`gone.rs`).
+    gone: gone::Gone,
     /// Dropped with the phone: the events task stops.
     _events: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Folders whose every child is in `handles` (read with `names` or `walk`, or created here):
@@ -94,22 +106,13 @@ pub struct Phone {
     /// When its copies left after Cancel are looked at next (`left`): at its first listing, and
     /// again while one is kept; `None`, not in this session.
     tidy_at: Mutex<Option<std::time::Instant>>,
+    /// How the files written to it go, in windows or in one piece (`paced`).
+    ways: paced::Ways,
 }
 
 /// A read from this far into a file that takes longer than `RANGE_SLOW` means no partial reads.
 const RANGE_FAR: u64 = 64 << 20;
 const RANGE_SLOW: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// A file read in windows, holding the phone's `downloads` turn until it is dropped.
-pub struct Download<'a> {
-    file: FileDownload,
-    path: String,
-    /// The phone's `turn`, kept while a window is in flight (`holds_session`): mtp-rs holds the
-    /// phone until the window is read, so a call taking the turn then waited for the phone while
-    /// the window waited for the turn (copy and listing both stuck, mtp-rs 0.38, Windows 2026-11-07).
-    window: Option<tokio::sync::MutexGuard<'a, ()>>,
-    _turn: tokio::sync::MutexGuard<'a, ()>,
-}
 
 /// A phone date as `File::modified`, part of the key of its thumbnails. Usually the phone does
 /// not write the time zone (mtp-rs: `to_unix_seconds` = `None`): its clock time as it is,
@@ -221,6 +224,7 @@ impl Phone {
             open: OnceCell::new(),
             handles: Arc::default(),
             own: Arc::default(),
+            gone: Default::default(),
             _events: Mutex::new(None),
             complete: Arc::default(),
             read_at: Mutex::default(),
@@ -230,6 +234,7 @@ impl Phone {
             trash_turn: tokio::sync::Mutex::const_new(()),
             ranges_slow: Default::default(),
             tidy_at: Mutex::new(Some(std::time::Instant::now())),
+            ways: Default::default(),
         }
     }
 
@@ -313,6 +318,7 @@ impl Phone {
         let cached = |p: &str| self.handles.lock().unwrap().get(p).copied();
         let handle = match cached(path) {
             Some(h) => h,
+            None if self.just_gone(path) => return Err((NOT_FOUND, path.to_string())),
             None => {
                 // Never seen: list the parent, which records it.
                 Box::pin(self.list(&source::parent(trimmed))).await?;
@@ -328,24 +334,39 @@ impl Phone {
             listing.dirs = self.storages().await?.iter().map(|(name, _)| format!("{name}/")).collect();
             return Ok(listing);
         }
+        let began = std::time::Instant::now();
         let (storage, handle) = self.locate(dir).await?;
+        let located = began.elapsed().as_secs_f32();
         cache::read(dir);
-        let objects = self.queued("list", dir, storage.list_objects(handle)).await.map_err(error)?;
-        let mut found = Vec::new();
+        // Before the folder is asked: what was over by now (`part::left_behind`).
+        let ended = part::ended();
+        // Hidden items too are remembered: `locate` finds them (the files of an interrupted "Save").
+        let objects = self.queued_on("list", dir, handle.unwrap_or(ObjectHandle::ROOT), self.children(dir, &storage, handle)).await;
+        // Every listing, not only the slow calls of `queued`: DCIM once took 40 s and the log
+        // told nothing of it (TD6). The answer has the wait for the phone's turn in it.
+        let took = began.elapsed().as_secs_f32();
+        let what = objects.as_ref().map_or_else(|e| format!("ERROR {e}"), |o| format!("{} items", o.len()));
+        log!("phone {}: list {dir}: {what} in {took:.2} s (folder found in {located:.2} s, answer in {:.2} s)", self.serial, took - located);
+        let objects = objects.map_err(error)?;
+        #[cfg(test)]
+        part::answered(dir).await;
+        let (mut found, mut parts) = (Vec::new(), Vec::new());
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
-            // Hidden items too: `locate` finds them here (the files of an interrupted "Save").
             found.push((path.clone(), o.handle));
             let modified = o.modified.map(phone_modified).unwrap_or_default();
+            if !o.is_folder() && part::is_part(&o.filename) {
+                parts.push((source::File { path: path.clone(), size: o.size, modified: modified.clone() }, o.handle));
+            }
             listing.add(path, &o.filename, o.is_folder(), o.size, modified, true);
         }
         let stale = aside::left_behind(dir, found.iter().map(|(p, _)| source::name(p.trim_end_matches('/'))));
         let set_aside = remove::left_aside(&found);
-        cache::listed(&mut self.handles.lock().unwrap(), dir, found);
         if let Some(tmp) = stale {
             let r = self.delete(&tmp).await;
             log!("phone {}: {tmp:?} left by a copy broken off, deleted: {r:?}", self.serial);
         }
+        self.tidy_parts(&storage, parts, ended).await;
         if self.put_right(dir, &set_aside).await {
             return Box::pin(self.list(dir)).await;
         }
@@ -388,14 +409,16 @@ impl Phone {
     {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        match self.queued(what, path, read(storage, handle)).await {
+        match self.queued_on(what, path, handle, read(storage, handle)).await {
             // Android can renumber handles during the session: list again and retry once.
             Err(e) if e.is_stale_handle() => {
-                self.handles.lock().unwrap().clear();
-                self.complete.lock().unwrap().clear();
+                // Not for a file deleted while this read waited: replaced, it is read anew.
+                if !self.dead(path, handle) {
+                    self.forget_all();
+                }
                 let (storage, handle) = self.locate(path).await?;
                 let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-                self.queued(what, path, read(storage, handle)).await.map_err(error)
+                self.queued_on(what, path, handle, read(storage, handle)).await.map_err(error)
             }
             r => r.map_err(error),
         }
@@ -406,9 +429,9 @@ impl Phone {
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        self.own.mark(handle);
-        self.queued("delete", path, storage.delete(handle)).await.map_err(error)?;
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        #[cfg(test)]
+        cache::delete_refused(path)?;
+        self.delete_object(&storage, path, handle).await?;
         cache::unread(&mut self.complete.lock().unwrap(), path);
         Ok(())
     }
@@ -446,18 +469,10 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
         let t = std::time::Instant::now();
-        let objects = self.queued("names", dir, storage.list_objects(handle)).await.map_err(error)?;
-        let mut handles = self.handles.lock().unwrap();
-        cache::forget_children(&mut handles, dir);
+        let objects = self.queued("names", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         self.read_whole(dir, t.elapsed());
-        Ok(objects
-            .into_iter()
-            .map(|o| {
-                handles.insert(cache::child(dir, &o.filename, o.is_folder()), o.handle);
-                let folder = o.is_folder();
-                (o.filename, folder)
-            })
-            .collect())
+        let named = |o: mtp_rs::mtp::ObjectInfo| (o.is_folder(), o.filename);
+        Ok(objects.into_iter().map(named).map(|(folder, name)| (name, folder)).collect())
     }
 
     /// `move_into`, with the item and its storage kept in `renamed` once renamed in place.
@@ -500,7 +515,7 @@ impl Phone {
             }
             ((r, _), _) => r.map_err(error)?,
         }
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        self.went(path, None);
         let mut complete = self.complete.lock().unwrap();
         cache::unread(&mut complete, path);
         complete.remove(to_dir);
@@ -521,6 +536,7 @@ impl Phone {
         // Only once the name is free: a rename refused keeps the record of a copy left there
         // (audit 6/12 T.5).
         left::taken(&self.serial, &to);
+        self.back(&to);
         self.own.mark(handle);
         self.queued("rename", path, storage.rename(handle, new_name)).await.map_err(error)?;
         // The folder's paths below it are stale too: the cache fills again at the next listing.
@@ -542,7 +558,7 @@ impl Phone {
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        Ok(self.queued("size", path, storage.get_object_info(handle)).await.map_err(error)?.size)
+        Ok(self.queued_on("size", path, handle, storage.get_object_info(handle)).await.map_err(error)?.size)
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (`transfer::place`),
@@ -571,6 +587,12 @@ impl Phone {
             }
         }
         Ok(found)
+    }
+
+    /// Whether `path` was there when its folder was last read, and is not gone since: the phone is
+    /// not asked. Any call about a path not known lists its whole folder (`locate`).
+    pub fn known(&self, path: &str) -> bool {
+        self.handles.lock().unwrap().contains_key(path)
     }
 
     /// Is there an item named `path`? An answer that does not come counts as no.
@@ -616,50 +638,6 @@ impl Phone {
         Ok(())
     }
 
-    /// A file read in windows of about 0.5 s, sized by mtp-rs from the speed (0.38): the phone stays
-    /// free for listings between one and the next. Fixed 4 MB windows (until 0.37) cost ~10% at
-    /// 30 MB/s (Galaxy A57, 2026-11-07); mtp-rs's default of 2 s made a listing or a thumbnail
-    /// wait up to ~6 s during a copy (POCO X7 Pro, Windows, 2026-11-07).
-    pub async fn download(&self, path: &str) -> Result<Download<'_>, Error> {
-        let (storage, handle) = self.locate(path).await?;
-        let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        let _turn = self.downloads.lock().await;
-        let file = self.queued("download", path, storage.download_with_pacing(handle, mtp_rs::mtp::ByteRange::Full, DownloadPacing::MaxCancelDelay(std::time::Duration::from_millis(500)))).await.map_err(error)?;
-        Ok(Download { file, path: path.to_string(), window: None, _turn })
-    }
-
-    /// A `download` given up before its end (Cancel, or the chunks no longer wanted): mtp-rs reads
-    /// the rest of the window in flight (at most about 0.5 s) and gives the phone back clean.
-    /// Dropped without it mid-window, the phone answered nothing after it, every listing waiting
-    /// for ever (Redmi Note 9 Pro, Cancel while a big file was read, 26/11).
-    pub async fn stop_download<'a>(&'a self, download: &mut Download<'a>) {
-        // The phone's events stopped meanwhile, as for a call mtp-rs gives up (`Quiet`): waited
-        // for, they kept mtp-rs from getting the session back.
-        let _quiet = self.quiet();
-        if download.file.holds_session() && download.window.is_none() {
-            download.window = Some(self.turn.lock().await);
-        }
-        if let Err(e) = download.file.cancel(mtp_rs::mtp::DEFAULT_CANCEL_TIMEOUT).await {
-            log!("phone {}: download {:?} stopped: ERROR {e}", self.serial, download.path);
-        }
-        download.window = None;
-    }
-
-    /// The next chunk (up to 64 KB) of a `download`.
-    pub async fn next_chunk<'a>(&'a self, download: &mut Download<'a>) -> Option<Result<Bytes, Error>> {
-        if download.window.is_none() {
-            download.window = Some(self.turn.lock().await);
-        }
-        let chunk = {
-            let _waiting = Waiting::start(&self.serial, "next_chunk", &download.path);
-            download.file.next_chunk().await
-        };
-        if !download.file.holds_session() {
-            download.window = None;
-        }
-        chunk.map(|r| r.map_err(error))
-    }
-
     /// Copies a file inside the phone, without passing through the computer (MTP `CopyObject`),
     /// replacing an item with the same name. A copy keeps the source's name, and Android cannot
     /// copy onto a name the folder already has: in its own folder it answers "done" without making
@@ -679,10 +657,8 @@ impl Phone {
         left::taken(&self.serial, dest);
         if there {
             // `Store::recover`, at a listing meanwhile, would delete the new file next to its item.
-            source::SAVING.lock().unwrap().insert(dest.to_string());
-            let r = self.copy_over(path, dest, cancel).await;
-            source::SAVING.lock().unwrap().remove(dest);
-            return r;
+            let _saving = crate::save_lock::saving_on_phone(self, dest);
+            return self.copy_over(path, dest, cancel).await;
         }
         let dir = source::parent(dest);
         if !self.clash(path, &dir).await? {
@@ -781,15 +757,9 @@ impl Phone {
         let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
         let mut info = NewObjectInfo::file(source::name(path), size);
         info.modified = modified.and_then(wire_date);
-        // The date first, in windows when that keeps it; the phone's turn held only while a
-        // transfer is in flight (`paced`).
-        match self.send_paced(&storage, parent, info, path, data, paced::PACING).await {
-            Ok(h) => {
-                self.handles.lock().unwrap().insert(path.to_string(), h);
-                Ok(())
-            }
-            Err((cause, partial)) => Err(self.not_uploaded(&storage, path, cause, partial).await),
-        }
+        // The date first, in windows when that keeps it, then under a hidden name until whole;
+        // the phone's turn held only while a transfer is in flight (`paced`).
+        self.send_whole((&storage, parent), info, path, data).await
     }
 
     /// Does the folder exist? (for cache maintenance).
@@ -821,7 +791,7 @@ mod tests {
         let key = super::phone_modified(taken);
         assert_eq!(key, "2026-11-24T10:30:05");
         // Shown and sorted in the computer's zone: the phone's clock time, whatever the zone.
-        let at = |tz: &TimeZone| crate::human::parse_modified_in(&key, tz).unwrap().to_zoned(tz.clone()).datetime();
+        let at = |tz: &TimeZone| crate::human::parse_modified_in(&key, tz).unwrap().to_zoned_datetime(tz.clone()).datetime();
         let clock = jiff::civil::date(2026, 11, 24).at(10, 30, 5, 0);
         assert_eq!((at(&rome), at(&new_york)), (clock, clock));
         assert_eq!(crate::human::parse_modified_in(&key, &rome).unwrap().as_second(), 1795516205 - 3600);
@@ -1462,7 +1432,7 @@ mod tests {
 
     /// A phone made of the folders under `root` (mtp-rs's virtual phone), its serial and the
     /// `Store` that opens it; `unregister_virtual_device` with the first once done.
-    fn virtual_phone(root: &std::path::Path, what: &str) -> (u64, crate::source::Store) {
+    pub(super) fn virtual_phone(root: &std::path::Path, what: &str) -> (u64, crate::source::Store) {
         use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
         let serial = format!("eyecansee-test-{what}-{}", std::process::id());
         let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.to_path_buf(), read_only: false };
@@ -1540,5 +1510,34 @@ mod tests {
         assert_eq!(left, ["W", "W (2)", "X"], "Z gone, X and W back, nothing hidden");
         assert_eq!(texts.each_ref().map(Option::as_deref), [Some("x"), Some("w new"), Some("w aside")]);
         assert_eq!(dirs, ["Internal storage/W (2)/", "Internal storage/W/", "Internal storage/X/"], "the listing shows them as they are now");
+    }
+
+    /// TD6: DCIM once took 40 s to list and the log told nothing of it. Every listing of a phone
+    /// leaves one line: the folder, how many items, the seconds, those spent finding the folder
+    /// apart; no name of a file. In a process of its own: the log is chosen once for each.
+    #[test]
+    fn td6_a_listing_tells_its_time_in_the_log() {
+        let log = std::env::temp_dir().join("eyecansee-td6.log");
+        let log = std::env::var_os("EYECANSEE_LOG").map_or(log.with_extension(format!("{}.log", std::process::id())), Into::into);
+        if crate::audit_family_1::own_folder_with("mtp::tests::td6_a_listing_tells_its_time_in_the_log", &[("EYECANSEE_LOG", log.as_os_str())]) {
+            let _ = std::fs::remove_file(&log);
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("eyecansee-td6-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("DCIM")).unwrap();
+        for name in ["made-up-1.jpg", "made-up-2.jpg"] {
+            std::fs::write(root.join("DCIM").join(name), "made up for the tests").unwrap();
+        }
+        let (location, op) = virtual_phone(&root, "td6");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let listed = rt.block_on(op.list("Internal storage/DCIM/"));
+        drop((op, rt));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(listed.unwrap().files.len(), 2);
+        let text = std::fs::read_to_string(&log).unwrap();
+        let line = text.lines().find(|l| l.contains(": list Internal storage/DCIM/: ")).unwrap_or_else(|| panic!("no line for the listing:\n{text}"));
+        assert!(line.contains(": 2 items in ") && line.contains(" s (folder found in "), "{line}");
+        assert!(!text.contains("made-up"), "a file's name in the log:\n{text}");
     }
 }

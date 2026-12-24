@@ -13,8 +13,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
-use crate::source::{Deletion, Store, parent};
+use crate::source::{Deletion, Store, parent, rename_free};
 use crate::transfer::{Clip, Progress};
+
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+pub(crate) mod saved;
 
 /// One thing a paste did, by the paths of its two places.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +31,11 @@ pub enum Did {
     /// The file at `to` that an item replaced, sent `away` (to the trash): Undo brings it back
     /// once that item is undone (`crate::replaced`).
     Replaced { to: String, away: crate::replaced::Away },
+    /// A move that left the originals of the folder `from` where they are on purpose (an item
+    /// below it left out for its name): what arrived of it is a copy, and Undo undoes it as one.
+    /// Said only where the move decides so, never told by looking at the disk: a folder whose
+    /// originals went in part would have its only whole copy sent to the trash.
+    Stayed { from: String },
 }
 
 /// A file or folder below an item, by its path from the item: a file with its size and time of
@@ -38,6 +46,15 @@ type Mark = (PathBuf, Option<(u64, Option<SystemTime>)>);
 /// Undo: it was changed since.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stamp(Vec<Mark>);
+
+impl Stamp {
+    /// Whether `original` holds all of this copy of it, each file of the same size (it can hold
+    /// more: what the copy left out). A link, copied as what it leads to, does not count as held.
+    fn all_in(&self, original: &Stamp) -> bool {
+        let sizes: std::collections::HashMap<&Path, Option<u64>> = original.0.iter().map(|(p, f)| (p.as_path(), f.map(|f| f.0))).collect();
+        self.0.iter().all(|(p, f)| sizes.get(p.as_path()) == Some(&f.map(|f| f.0)))
+    }
+}
 
 /// The stamp of `path`, links not followed; `None` when nothing is there.
 pub fn stamp(path: &Path) -> Option<Stamp> {
@@ -75,12 +92,16 @@ pub struct Entry {
     pub stamp: Option<Stamp>,
     /// The file it replaced, in the trash: back at its place once the item is undone.
     pub replaced: Option<crate::replaced::Away>,
+    /// A move that left the original in its place on purpose (`Did::Stayed`): what it is like.
+    pub original: Option<Stamp>,
 }
 
 /// The undo of a paste between folders of this computer.
 #[derive(Clone)]
 pub struct Record {
     pub cut: bool,
+    /// A save, not a paste (`saved`): the new version goes to the trash, the original comes back.
+    pub saved: bool,
     /// The destination's store (the trash of a copy is chosen by it) and its `base`.
     pub to: Store,
     pub to_base: String,
@@ -118,6 +139,8 @@ pub enum Last {
     /// The last one had a phone or a server on one side (or a folder through gvfs): Undo is off,
     /// and its tip says why.
     Remote,
+    /// The last thing done is a save that cannot be undone: why (a Fluent id).
+    Saved(&'static str),
     Local(Record),
 }
 
@@ -137,7 +160,7 @@ pub async fn seal(clip: &Clip, to: &Store, to_base: &str, p: &Progress) {
     #[cfg(test)]
     held(&did).await;
     let (from_op, to_op, to_base, from_base, cut) = (clip.op.clone(), to.clone(), to_base.to_string(), clip.base.clone(), clip.cut);
-    let made = tokio::task::spawn_blocking(move || record(&from_op, &to_op, &did).map(|entries| Record { cut, to: to_op.clone(), to_base, from_base, entries }));
+    let made = tokio::task::spawn_blocking(move || record(&from_op, &to_op, &did).map(|entries| Record { cut, saved: false, to: to_op.clone(), to_base, from_base, entries }));
     let last = match made.await {
         Ok(Some(r)) => Last::Local(r),
         Ok(None) => Last::Remote,
@@ -164,18 +187,23 @@ async fn held(did: &[Did]) {
 /// this computer's disks.
 fn record(from: &Store, to: &Store, did: &[Did]) -> Option<Vec<Entry>> {
     let mut away: std::collections::HashMap<&str, &crate::replaced::Away> = did.iter().filter_map(|d| if let Did::Replaced { to, away } = d { Some((to.as_str(), away)) } else { None }).collect();
+    let stayed: Vec<&str> = did.iter().filter_map(|d| if let Did::Stayed { from } = d { Some(from.as_str()) } else { None }).collect();
     let entries = did
         .iter()
         .filter_map(|d| match d {
             Did::Item { from, to } => Some((from, to, true)),
             Did::Dir { from, to } => Some((from, to, false)),
-            Did::Replaced { .. } => None,
+            Did::Replaced { .. } | Did::Stayed { .. } => None,
         })
         .map(|(f, t, whole)| {
             let (from_abs, to_abs) = (on_disk(from, f)?, on_disk(to, t)?);
             let stamp = if whole { Some(stamp(&to_abs).unwrap_or(Stamp(Vec::new()))) } else { None };
             let replaced = away.remove(t.as_str()).filter(|_| whole).cloned();
-            Some(Entry { from: from_abs, to: to_abs, to_path: t.clone(), from_path: f.clone(), stamp, replaced })
+            // Never of an item reached through a link as its own copy: it is the only one.
+            let apart = || from_abs.canonicalize().ok() != to_abs.canonicalize().ok();
+            let own = || self::stamp(&from_abs).filter(|o| stamp.as_ref().is_some_and(|copy| copy.all_in(o)) && apart());
+            let original = if stayed.iter().any(|s| f.starts_with(s)) { own() } else { None };
+            Some(Entry { from: from_abs, to: to_abs, to_path: t.clone(), from_path: f.clone(), stamp, replaced, original })
         })
         .collect();
     // A file replaced by an item the paste did not get to tell (stopped right after): it stays in the trash.
@@ -208,6 +236,8 @@ pub enum Why {
 #[derive(Debug, Default)]
 pub struct Report {
     pub done: usize,
+    /// Of `done`, the copies of a move whose originals had stayed in their place, sent to the trash.
+    pub trashed: usize,
     pub left: Vec<(PathBuf, Why)>,
     pub rest: Vec<Entry>,
 }
@@ -223,8 +253,9 @@ pub struct Undoing {
     pub current: Mutex<String>,
     pub cancel: AtomicBool,
     pub report: OnceLock<Report>,
-    /// The item a copy back from another disk is making at its place of origin, until it is whole
-    /// or taken away: what a close that does not wait for the undo leaves halfway (D16, 16/12).
+    /// The hidden item a copy back from another disk is making next to its place of origin, until
+    /// it is whole and takes its name, or is taken away: what a close that does not wait for the
+    /// undo leaves halfway (D16, 16/12; hidden, D16B).
     pub half: Mutex<Option<PathBuf>>,
 }
 
@@ -244,10 +275,21 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
             return report;
         }
         *u.current.lock().unwrap() = e.to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let r = if rec.cut { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
+        if rec.saved {
+            match saved::undo(&rec.to, &e, &trash, how).await {
+                Ok(()) => report.done += 1,
+                Err(why) => report.left.push((e.to.clone(), why)),
+            }
+            continue;
+        }
+        // A move whose original stayed, both as they were: the copy goes, as after a copy. The
+        // original gone since: the copy is all there is, put back; changed: nothing is touched.
+        let stayed = rec.cut && original_there(&e).await;
+        let r = if rec.cut && !stayed { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
         match r {
             Ok(()) => {
                 report.done += 1;
+                report.trashed += usize::from(stayed);
                 if let Some(a) = &e.replaced
                     && let Err(why) = crate::replaced::back_from_trash(a, &trash).await
                 {
@@ -298,6 +340,13 @@ fn unchanged(e: &Entry) -> bool {
     e.stamp.is_some() && stamp(&e.to) == e.stamp
 }
 
+/// Whether the original of `e` stayed in its place on purpose (`Did::Stayed`) and is still there as
+/// it was at the end of the move.
+async fn original_there(e: &Entry) -> bool {
+    let (Some(was), from) = (e.original.clone(), e.from.clone()) else { return false };
+    tokio::task::spawn_blocking(move || stamp(&from) == Some(was)).await.unwrap_or(false)
+}
+
 /// A copy to the trash (`how`, or as Delete does there).
 async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), Option<Why>> {
     if !unchanged(e) {
@@ -335,27 +384,28 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
         Err(e) if e.kind() != std::io::ErrorKind::CrossesDevices => return Err(failed(e)),
         Err(_) => {}
     }
-    // Another disk: copied back whole, then removed; stopped or failed, what the copy made goes
-    // (only that: an item another program put there meanwhile stays, audit of 16/12, D15) and the
-    // item stays where it was put.
+    // Another disk: copied back whole under a hidden name next to its place, which it takes only
+    // then, never over another item, and the item moved removed. A close that does not wait for
+    // the undo leaves the half copy hidden, never under the item's name looking whole (D16B, 19/12).
+    // Stopped or failed, what the copy made goes (only that: an item another program put there
+    // meanwhile stays, audit of 16/12, D15) and the item stays where it was put.
     u.size.fetch_add(stamp(to).map_or(0, |s| s.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).sum()), Ordering::Relaxed);
+    // One left by a close that did not wait, or another window's copy back on its way, is not touched.
+    let hidden = (0..).map(|n| crate::trash::back_name(from, n)).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
     let mut made = Vec::new();
-    *u.half.lock().unwrap() = Some(from.to_path_buf());
-    let copied = copy_all(to, from, u, &mut made);
-    if !matches!(copied, Ok(true)) {
+    *u.half.lock().unwrap() = Some(hidden.clone());
+    let copied = copy_all(to, &hidden, u, &mut made);
+    let named = matches!(copied, Ok(true)).then(|| rename_free(&hidden, from));
+    if !matches!(named, Some(Ok(()))) {
         take_back(&made);
     }
     *u.half.lock().unwrap() = None;
-    match copied {
-        Ok(true) => {}
-        stopped => {
-            return match stopped {
-                Ok(_) => Err(None),
-                // Its place taken after the look above, before the copy made its own item.
-                Err(e) if made.is_empty() && e.kind() == std::io::ErrorKind::AlreadyExists => Err(Some(Why::Taken)),
-                Err(e) => Err(failed(e)),
-            };
-        }
+    match (copied, named) {
+        (_, Some(Ok(()))) => {}
+        // Its place taken while the copy was made.
+        (_, Some(Err(e))) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(Some(Why::Taken)),
+        (_, Some(Err(e))) | (Err(e), None) => return Err(failed(e)),
+        (Ok(_), None) => return Err(None),
     }
     if to.is_dir() { std::fs::remove_dir_all(to) } else { std::fs::remove_file(to) }.map_err(failed)
 }
@@ -410,6 +460,7 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
     let mut src = std::fs::File::open(from)?;
     let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
     made.push(to.to_path_buf());
+    let mut steps = crate::stick::Steps::new(to.to_path_buf());
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if u.cancel.load(Ordering::Relaxed) {
@@ -420,6 +471,7 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
             break;
         }
         dst.write_all(&buf[..n])?;
+        steps.wrote(&dst, n)?;
         u.bytes.fetch_add(n as u64, Ordering::Relaxed);
     }
     dst.sync_all()?;
@@ -442,7 +494,7 @@ mod tests {
     #[test]
     fn copy_kept_by_a_no_in_windows_unsaid() {
         let raw = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\b\\x.jpg: the operation was cancelled (0x80270000)" }"#;
-        let e = Entry { from: "/a/x.jpg".into(), to: "/b/x.jpg".into(), to_path: "b/x.jpg".into(), from_path: "a/x.jpg".into(), stamp: None, replaced: None };
+        let e = Entry { from: "/a/x.jpg".into(), to: "/b/x.jpg".into(), to_path: "b/x.jpg".into(), from_path: "a/x.jpg".into(), stamp: None, replaced: None, original: None };
         let mut report = Report::default();
         left(&mut report, &e, trash_failed(("error-detail", raw.to_string())));
         assert!(report.left.is_empty(), "{:?}", report.left);
@@ -595,8 +647,197 @@ mod tests {
     }
 
     fn run(rt: &tokio::runtime::Runtime, last: Last) -> Report {
+        run_how(rt, last, Deletion::Permanent)
+    }
+
+    /// `run`, the copies going as `how` says.
+    fn run_how(rt: &tokio::runtime::Runtime, last: Last, how: Deletion) -> Report {
         let Last::Local(rec) = last else { panic!("no undo of a local paste") };
-        rt.block_on(undo(rec, Some(Deletion::Permanent), Arc::new(Undoing::default())))
+        rt.block_on(undo(rec, Some(how), Arc::new(Undoing::default())))
+    }
+
+    /// D245: the folder `a/sub/` moved into `b/`, merged into the one there (`b/sub/y.mp4`
+    /// replaced, to the trash folder next to it), with `y.mp4 ` left out for its name: every
+    /// original stays. Its undo. All contents made up.
+    #[cfg(unix)]
+    fn moved_in_part(rt: &tokio::runtime::Runtime, name: &str) -> (PathBuf, Last) {
+        let dir = folder(name);
+        std::fs::create_dir_all(dir.join("a/sub/deep")).unwrap();
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        for (path, text) in [("a/sub/y.mp4 ", "spaced"), ("a/sub/added.mp4", "added"), ("a/sub/deep/z.png", "deep"), ("b/sub/y.mp4", "old video")] {
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        let last = paste_as(rt, &store(&dir), (&["a/sub/"], true, replace(&["a/sub/"])), TO_TRASH).unwrap();
+        assert_eq!((read(&dir, "b/sub/y.mp4"), read(&dir, "b/sub/added.mp4"), read(&dir, "b/sub/deep/z.png")), ("video".into(), "added".into(), "deep".into()));
+        originals_whole(&dir);
+        (dir, last)
+    }
+
+    #[cfg(unix)]
+    fn originals_whole(dir: &Path) {
+        let found = ["a/sub/y.mp4", "a/sub/y.mp4 ", "a/sub/added.mp4", "a/sub/deep/z.png"].map(|p| read(dir, p));
+        assert_eq!(found, ["video", "spaced", "added", "deep"]);
+    }
+
+    /// What was left, by the last two names of its path.
+    #[cfg(unix)]
+    fn left_of(report: &Report) -> Vec<(String, Why)> {
+        report.left.iter().map(|(p, w)| (last_two(p), w.clone())).collect()
+    }
+
+    /// D245: the undo of a move whose originals stayed on purpose found them in their place and
+    /// left everything as it was: the copies there, the file replaced in the trash, an item "not
+    /// put back" that had never moved. Now the copies go to the trash, the file replaced comes
+    /// back, a folder the move made goes, and the originals are not touched.
+    #[cfg(unix)]
+    #[test]
+    fn d245_copies_of_originals_that_stayed_go() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for how in [Deletion::TrashFolder, Deletion::Permanent] {
+            let (dir, last) = moved_in_part(&rt, "stayed");
+            let report = run_how(&rt, last, how);
+            assert_eq!((left_of(&report), report.done, report.trashed), (vec![], 3, 3), "{how:?}");
+            assert_eq!(read(&dir, "b/sub/y.mp4"), "old video");
+            assert!(!dir.join("b/sub/added.mp4").exists() && !dir.join("b/sub/deep/z.png").exists());
+            originals_whole(&dir);
+            if how == Deletion::TrashFolder {
+                let held = |p: &str| read(&dir, &format!("b/sub/{TRASH_DIR}/{p}"));
+                assert_eq!(held("added.mp4"), "added", "a copy not in the trash");
+                assert_eq!(read(&dir, &format!("b/sub/deep/{TRASH_DIR}/z.png")), "deep", "a copy not in the trash");
+            } else {
+                assert!(!dir.join("b/sub/deep").exists(), "the folder made by the move left, empty");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// D245, a folder with no folder of its name there, copied whole from another place: one item.
+    #[cfg(unix)]
+    #[test]
+    fn d245_a_whole_folder_whose_originals_stayed() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for changed in [false, true] {
+            let dir = folder("stayed-whole");
+            std::fs::write(dir.join("a/sub/y.mp4 "), b"spaced").unwrap();
+            let op = store(&dir);
+            // Another `base`: no rename, as from another disk.
+            let clip = Clip { op: op.clone(), base: "other".into(), paths: vec!["a/sub/".into()], cut: true, text: String::new() };
+            let p = Progress { replaced: TO_TRASH, ..Default::default() };
+            rt.block_on(async {
+                crate::transfer::run(&clip, &op, "/", "b/", &HashMap::new(), &p).await.1.unwrap();
+                seal(&clip, &op, "/", &p).await;
+            });
+            assert_eq!(read(&dir, "b/sub/y.mp4"), "video");
+            if changed {
+                // One of the originals gone since: the copy is the only whole one.
+                std::fs::remove_file(dir.join("a/sub/y.mp4")).unwrap();
+            }
+            let report = run_how(&rt, p.undo.get().cloned().unwrap(), Deletion::TrashFolder);
+            assert_eq!(read(&dir, "a/sub/y.mp4 "), "spaced");
+            match changed {
+                false => {
+                    assert_eq!((left_of(&report), report.trashed), (vec![], 1));
+                    assert_eq!((read(&dir, "a/sub/y.mp4"), read(&dir, &format!("b/{TRASH_DIR}/sub/y.mp4"))), ("video".into(), "video".into()));
+                    assert!(!dir.join("b/sub").exists());
+                }
+                true => {
+                    assert_eq!((left_of(&report), report.done), (vec![("a/sub".into(), Why::Taken)], 0));
+                    assert_eq!(read(&dir, "b/sub/y.mp4"), "video", "the only whole copy gone");
+                }
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// D245: an original gone since the move: the copy is put back, as after any move, and the
+    /// file it replaced comes back too.
+    #[cfg(unix)]
+    #[test]
+    fn d245_an_original_gone_gets_its_copy_back() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (dir, last) = moved_in_part(&rt, "stayed-gone");
+        std::fs::remove_file(dir.join("a/sub/y.mp4")).unwrap();
+        let report = run_how(&rt, last, Deletion::TrashFolder);
+        assert_eq!((left_of(&report), report.done, report.trashed), (vec![], 3, 2));
+        assert_eq!(read(&dir, "b/sub/y.mp4"), "old video");
+        originals_whole(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D245: an original, or a copy, changed since the move: neither is touched, the file replaced
+    /// stays in the trash, and the undo says so as before.
+    #[cfg(unix)]
+    #[test]
+    fn d245_changed_since_both_stay() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (edited, why) in [("a/sub/y.mp4", ("sub/y.mp4".to_string(), Why::Taken)), ("b/sub/y.mp4", ("sub/y.mp4".to_string(), Why::Changed))] {
+            let (dir, last) = moved_in_part(&rt, "stayed-changed");
+            std::fs::write(dir.join(edited), b"edited since").unwrap();
+            let report = run_how(&rt, last, Deletion::TrashFolder);
+            assert_eq!(left_of(&report), [why, ("sub/y.mp4".into(), Why::InTrash)], "{edited}");
+            let other = if edited.starts_with('a') { "b/sub/y.mp4" } else { "a/sub/y.mp4" };
+            assert_eq!((read(&dir, edited), read(&dir, other)), ("edited since".into(), "video".into()));
+            assert_eq!(read(&dir, &format!("b/sub/{TRASH_DIR}/y.mp4")), "old video");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// D245: a move stopped halfway (here by a file where one of its folders goes) did not get to
+    /// leave the originals on purpose: its undo is as in 0.79.0, nothing touched and said.
+    #[cfg(unix)]
+    #[test]
+    fn d245_a_move_stopped_halfway_as_before() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = folder("stayed-stopped");
+        for d in ["a/sub/zz", "b/sub"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for (path, text) in [("a/sub/y.mp4 ", "spaced"), ("b/sub/y.mp4", "old video"), ("b/sub/zz", "a file")] {
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        let op = store(&dir);
+        let clip = Clip { op: op.clone(), base: "/".into(), paths: vec!["a/sub/".into()], cut: true, text: String::new() };
+        let p = Progress { replaced: TO_TRASH, ..Default::default() };
+        rt.block_on(async {
+            assert!(crate::transfer::run(&clip, &op, "/", "b/", &replace(&["a/sub/"]), &p).await.1.is_err());
+            seal(&clip, &op, "/", &p).await;
+        });
+        assert_eq!(read(&dir, "b/sub/y.mp4"), "video", "stopped before the file");
+        let report = run_how(&rt, p.undo.get().cloned().unwrap(), Deletion::TrashFolder);
+        assert_eq!((left_of(&report), report.trashed), (vec![("sub/y.mp4".into(), Why::Taken), ("sub/y.mp4".into(), Why::InTrash)], 0));
+        assert_eq!((read(&dir, "a/sub/y.mp4"), read(&dir, "b/sub/y.mp4"), read(&dir, &format!("b/sub/{TRASH_DIR}/y.mp4"))), ("video".into(), "video".into(), "old video".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D245: an original that went in part, or changed size, before the stamps were taken: the copy
+    /// is the only whole one, and never counts as one of an original in its place.
+    #[test]
+    fn d245_a_copy_more_whole_than_its_original() {
+        let dir = folder("stayed-less");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        std::fs::write(dir.join("b/sub/y.mp4"), b"video").unwrap();
+        let op = store(&dir);
+        let did = [Did::Item { from: "a/sub/".into(), to: "b/sub/".into() }, Did::Stayed { from: "a/sub/".into() }];
+        let original = || record(&op, &op, &did).unwrap()[0].original.is_some();
+        assert!(original());
+        std::fs::write(dir.join("a/sub/y.mp4"), b"cut").unwrap();
+        assert!(!original(), "another size");
+        std::fs::remove_file(dir.join("a/sub/y.mp4")).unwrap();
+        assert!(!original(), "gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D245: the folder of arrival a link to the one moved: the "copy" is the original itself, the
+    /// only one, and never goes to the trash.
+    #[cfg(unix)]
+    #[test]
+    fn d245_an_original_through_a_link_is_no_copy() {
+        let dir = folder("stayed-link");
+        std::os::unix::fs::symlink(dir.join("a/sub"), dir.join("b/sub")).unwrap();
+        let op = store(&dir);
+        let did = [Did::Item { from: "a/sub/y.mp4".into(), to: "b/sub/y.mp4".into() }, Did::Stayed { from: "a/sub/".into() }];
+        assert_eq!(record(&op, &op, &did).unwrap()[0].original, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A move on one disk, a photo with its sidecar and a folder: Undo puts them back where they
@@ -706,6 +947,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// USBW: a big file put back on a USB stick reaches it in steps (`stick::Steps`), as a paste
+    /// there; on another disk only at its end. 20 MB, made up; the stick is a folder called so.
+    #[test]
+    fn put_back_on_a_stick_in_steps() {
+        let dir = folder("back-stick");
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        crate::stick::pretend::plug(&dir.join("stick"));
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        let waits = |to: &str| {
+            std::fs::write(dir.join("moved.mp4"), vec![5u8; 20 << 20]).unwrap();
+            assert_eq!(back_with(&dir.join(to), &dir.join("moved.mp4"), &Undoing::default(), other), Ok(()));
+            crate::stick::pretend::waits(&dir).len()
+        };
+        let (stick, elsewhere) = (waits("stick/a.mp4"), waits("a.mp4"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((stick, elsewhere), (2, 0));
+    }
+
     /// `back` where a rename cannot go (another disk): copied, then the item moved goes; an error
     /// in the copy or Cancel leaves the item where it was put, whole, and nothing at its place.
     #[test]
@@ -778,7 +1037,7 @@ mod tests {
 
     /// D15 (audit of 16/12): the copy back from another disk stopped (Cancel) after another
     /// program put a file into the folder it was making: that file went with the half copy. Only
-    /// what the copy back made goes now. A FIFO in the item holds the copy at a known point (its
+    /// what the copy back made goes now (that folder has a hidden name since D16B). A FIFO in the item holds the copy at a known point (its
     /// reading waits for a writer), as a slow disk would. Made-up names and contents.
     #[cfg(unix)]
     #[test]
@@ -795,16 +1054,116 @@ mod tests {
         // Open for writing: back once the copy back opened it for reading, its folder made.
         let mut gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
         // D16: the copy under way is known, for the log of a close that does not wait for it.
-        assert_eq!(u.half.lock().unwrap().as_deref(), Some(dir.join("c/sub").as_path()));
-        std::fs::write(dir.join("c/sub/theirs.txt"), b"another program's, made up").unwrap();
+        let hidden = crate::trash::back_name(&dir.join("c/sub"), 0);
+        assert_eq!(u.half.lock().unwrap().as_deref(), Some(hidden.as_path()));
+        std::fs::write(hidden.join("theirs.txt"), b"another program's, made up").unwrap();
         u.cancel.store(true, Ordering::Relaxed);
         gate.write_all(b"x").unwrap();
         drop(gate);
         assert_eq!(undo.join().unwrap(), Err(None));
         assert_eq!(*u.half.lock().unwrap(), None, "the half copy taken away, still said");
-        assert_eq!(std::fs::read(dir.join("c/sub/theirs.txt")).ok().as_deref(), Some(&b"another program's, made up"[..]), "the other program's file taken away");
-        assert!(!dir.join("c/sub/gate").exists(), "the half copy left");
+        assert_eq!(std::fs::read(hidden.join("theirs.txt")).ok().as_deref(), Some(&b"another program's, made up"[..]), "the other program's file taken away");
+        assert!(!hidden.join("gate").exists() && !dir.join("c/sub").exists(), "the half copy left");
         assert!(dir.join("b/sub/gate").exists(), "the item moved is gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy back from another disk held by a FIFO in `item` (of "b/", the place it was put),
+    /// back to "c/": started on a thread, and back once it has written the first byte read from
+    /// the FIFO (its folder and the file under way made). The writing end of the FIFO, the undo's
+    /// state and its thread.
+    #[cfg(unix)]
+    type Held = (std::fs::File, Arc<Undoing>, std::thread::JoinHandle<Result<(), Option<Why>>>);
+
+    #[cfg(unix)]
+    fn held_copy(dir: &Path, item: &str, fifo: &Path) -> Held {
+        assert!(std::process::Command::new("mkfifo").arg(fifo).status().unwrap().success());
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        let u = Arc::new(Undoing::default());
+        let (from, to, task_u) = (dir.join("c").join(item), dir.join("b").join(item), u.clone());
+        let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
+        let mut gate = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
+        gate.write_all(b"x").unwrap();
+        let since = std::time::Instant::now();
+        while u.bytes.load(Ordering::Relaxed) == 0 {
+            assert!(since.elapsed() < std::time::Duration::from_secs(20), "the copy back never wrote");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        (gate, u, undo)
+    }
+
+    /// D16B (audit of 16/12): a copy back from another disk was made at the item's place under its
+    /// own name, growing there: a close that does not wait for the undo (D16) left at the place
+    /// of origin a folder or a file with the right name and half of what it holds, which looked
+    /// whole. It is made under a hidden name next to it now (never shown in the grid), and takes
+    /// the item's name only once whole. A folder, and a file alone. Made-up names and contents.
+    #[cfg(unix)]
+    #[test]
+    fn d16b_no_half_item_under_its_name() {
+        let dir = folder("d16b-half");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        std::fs::write(dir.join("b/sub/a.bin"), b"moved, made up").unwrap();
+        for (item, fifo) in [("sub", "sub/gate"), ("one", "one")] {
+            let (from, fifo) = (dir.join("c").join(item), dir.join("b").join(fifo));
+            let (gate, u, undo) = held_copy(&dir, item, &fifo);
+            assert!(from.symlink_metadata().is_err(), "{item}: half made under its own name");
+            let half = u.half.lock().unwrap().clone().expect("the copy under way said");
+            assert!(half.symlink_metadata().is_ok(), "{item}: {half:?} not there");
+            assert_eq!(half.parent(), from.parent(), "{item}: next to its place, on its disk");
+            assert!(half.file_name().unwrap().to_string_lossy().starts_with('.'), "{item}: {half:?} not hidden");
+            drop(gate);
+            assert_eq!(undo.join().unwrap(), Ok(()), "{item}");
+            assert!(half.symlink_metadata().is_err(), "{item}: the hidden name left");
+            assert!(from.symlink_metadata().is_ok() && dir.join("b").join(item).symlink_metadata().is_err(), "{item}");
+        }
+        assert_eq!(std::fs::read(dir.join("c/sub/a.bin")).unwrap(), b"moved, made up");
+        assert_eq!((std::fs::read(dir.join("c/sub/gate")).unwrap(), std::fs::read(dir.join("c/one")).unwrap()), (b"x".to_vec(), b"x".to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D16B: the item's place taken by another program while the copy back is made under its
+    /// hidden name: the copy, whole, never takes it (an empty folder too, which a plain rename
+    /// replaces on Linux). The place is said taken, the hidden copy goes, the item stays where it
+    /// was put, whole. Made-up names and contents.
+    #[cfg(unix)]
+    #[test]
+    fn d16b_a_place_taken_during_the_copy_is_left_alone() {
+        let dir = folder("d16b-taken");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        for (item, fifo, folder) in [("sub", "sub/gate", true), ("one", "one", false)] {
+            let (from, fifo) = (dir.join("c").join(item), dir.join("b").join(fifo));
+            let (gate, u, undo) = held_copy(&dir, item, &fifo);
+            let half = u.half.lock().unwrap().clone().unwrap();
+            match folder {
+                true => std::fs::create_dir(&from).unwrap(),
+                false => std::fs::write(&from, b"another program's, made up").unwrap(),
+            }
+            drop(gate);
+            assert_eq!(undo.join().unwrap(), Err(Some(Why::Taken)), "{item}");
+            match folder {
+                true => assert_eq!(std::fs::read_dir(&from).map(|d| d.count()).ok(), Some(0), "the other program's folder replaced"),
+                false => assert_eq!(std::fs::read(&from).unwrap(), b"another program's, made up", "the other program's file replaced"),
+            }
+            assert!(half.symlink_metadata().is_err(), "{item}: the hidden copy left");
+            assert!(fifo.symlink_metadata().is_ok(), "{item}: the item moved is gone");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D16B: a hidden copy back left by a close that did not wait (or one of another window's
+    /// undo under way) is never used nor touched: the copy back takes another hidden name.
+    #[test]
+    fn d16b_a_hidden_copy_left_is_not_touched() {
+        let dir = folder("d16b-left");
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        std::fs::write(dir.join("b/one.bin"), b"moved, made up").unwrap();
+        std::fs::create_dir_all(dir.join("c")).unwrap();
+        let left = |n: usize| crate::trash::back_name(&dir.join("c/one.bin"), n);
+        std::fs::write(left(0), b"left halfway, made up").unwrap();
+        assert_eq!(back_with(&dir.join("c/one.bin"), &dir.join("b/one.bin"), &Undoing::default(), other), Ok(()));
+        assert_eq!(std::fs::read(dir.join("c/one.bin")).unwrap(), b"moved, made up");
+        assert_eq!(std::fs::read(left(0)).unwrap(), b"left halfway, made up");
+        assert!(left(1).symlink_metadata().is_err() && left(0) != left(1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

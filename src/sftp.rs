@@ -6,7 +6,7 @@
 //!
 //! Paths as for the other sources, relative to the server's "/" (folders end in "/").
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -14,12 +14,14 @@ use bytes::Bytes;
 use russh::client::Handle;
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, StatusCode};
 
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod connect;
+mod stamp;
 mod watch;
+mod write;
 pub use connect::{Target, Unknown, forget, pending, rsa_login, trust, unknown};
 use watch::{SILENCE, Watch, lost};
 
@@ -90,13 +92,13 @@ fn is_eof(e: &SftpError) -> bool {
 /// An open file, closed when dropped (the server limits how many stay open).
 pub struct Opened {
     conn: Arc<Conn>,
-    handle: String,
+    handle: SftpHandle,
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
         let (conn, handle) = (self.conn.clone(), std::mem::take(&mut self.handle));
-        if handle.is_empty() {
+        if handle.as_bytes().is_empty() {
             return; // closed already
         }
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
@@ -297,48 +299,6 @@ impl Server {
         retry!(self, path, READ_TRIES, |c| read_from(c, path, offset, len).await)
     }
 
-    /// Writes a file from the chunks of a copy, replacing one with the same name; removed if the
-    /// chunks end with an error or a write fails. A connection that drops is replaced once per
-    /// piece of progress: the pieces it had not confirmed go again on the new one (`Pending`).
-    /// `new`: a name the caller saw free, created only if still free (`EXCLUDE`); an item there
-    /// stays and the answer is "already exists" (Q42). Servers say only "failure" (SFTP v3):
-    /// asked then whether the name is there.
-    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
-        let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
-        let mut f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
-            Ok(f) => f,
-            Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
-            Err(e) => return Err(e),
-        };
-        let mut w = Pending::default();
-        let failed = loop {
-            match write_all(&f, &mut chunks, &mut w).await {
-                Ok(()) => break None,
-                // Opened again without truncating it: what got through stays.
-                Err(Ok(e)) if self.dropped(&f.conn, &e).await && w.again() => match self.open_file(path, OpenFlags::WRITE).await {
-                    Ok(again) => f = again,
-                    Err(e) => break Some(e),
-                },
-                Err(Ok(e)) => break Some(error(e, path)),
-                Err(Err(e)) => break Some(("error-detail", e.to_string())),
-            }
-        };
-        let r = match failed {
-            // The handle is closed in the background: on a connection that stopped, waiting for
-            // the answer would only add the silence again.
-            Some(e) => Err(e),
-            None => {
-                let closed = f.conn.ask(f.conn.raw.close(std::mem::take(&mut f.handle))).await;
-                self.checked(&f.conn, closed, path).await.map(|_| ())
-            }
-        };
-        if r.is_err() {
-            drop(f);
-            let _ = self.delete(path).await;
-        }
-        r
-    }
-
     /// Creates a folder whose parent exists; nothing if it is already there.
     pub async fn create_dir(&self, dir: &str) -> Result<(), Error> {
         let made = retry!(self, dir, |c| c.ask(c.raw.mkdir(abs(dir), FileAttributes::default())).await);
@@ -388,9 +348,10 @@ impl Server {
         matches!(self.lstat(path).await, Err((NOT_FOUND, _)))
     }
 
-    /// Whether `path` is a link (`lstat`); not when it cannot be read.
-    pub async fn is_link(&self, path: &str) -> bool {
-        self.lstat(path).await.is_ok_and(|a| a.file_type().is_symlink())
+    /// Whether `path` is a link (`lstat`). One that cannot be read is an error, never "not a link"
+    /// (B1 of 18/12: a link to a folder not told was gone down, and what it leads to went).
+    pub async fn is_link(&self, path: &str) -> Result<bool, Error> {
+        self.lstat(path).await.map(|a| a.file_type().is_symlink())
     }
 
     async fn lstat(&self, path: &str) -> Result<FileAttributes, Error> {
@@ -401,7 +362,7 @@ impl Server {
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         // A link to a folder, shown as a folder: the link goes, never what is in the folder it
         // leads to (16/12, FTL).
-        if !path.ends_with('/') || self.is_link(path).await {
+        if !path.ends_with('/') || self.is_link(path).await? {
             return retry!(self, path, |c| c.ask(c.raw.remove(abs(path))).await).map(|_| ());
         }
         self.delete_but(path, &[]).await.map(|_| ())
@@ -602,7 +563,7 @@ async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttribu
     let handle = c.ask(c.raw.opendir(abs(dir))).await?.handle;
     let (mut all, mut bytes) = (Vec::new(), 0usize);
     let r = loop {
-        match c.ask(c.raw.readdir(handle.as_str())).await {
+        match c.ask(c.raw.readdir(&handle)).await {
             Ok(name) => {
                 crate::place_watch::arrived(name.files.len() as u64);
                 bytes = name.files.iter().fold(bytes, |n, f| n.saturating_add(f.filename.len() + ITEM_BYTES));
@@ -635,7 +596,7 @@ async fn open_file(c: &Arc<Conn>, path: &str, flags: OpenFlags) -> Result<Opened
 /// send a file without an end (audit 6/12 T.3; FTP stops there too, `ftp::read_limit`).
 async fn read_whole(c: &Arc<Conn>, path: &str, ram: u64) -> Result<Result<Vec<u8>, Error>, SftpError> {
     let f = open_file(c, path, OpenFlags::READ).await?;
-    if let Some(size) = c.ask(c.raw.fstat(f.handle.as_str())).await?.attrs.size {
+    if let Some(size) = c.ask(c.raw.fstat(&f.handle)).await?.attrs.size {
         if let Some(refused) = crate::ftp::over_memory(path, size, ram) {
             return Ok(Err(refused));
         }
@@ -694,7 +655,7 @@ async fn read_at(f: &Opened, offset: u64, len: u64) -> Result<Vec<u8>, SftpError
 }
 
 /// `n` bytes from `at`, fewer only at the end of the file (servers may answer with less).
-async fn read_piece(c: &Conn, handle: &str, at: u64, n: u32) -> Result<Vec<u8>, SftpError> {
+async fn read_piece(c: &Conn, handle: &SftpHandle, at: u64, n: u32) -> Result<Vec<u8>, SftpError> {
     let mut data = Vec::with_capacity(n as usize);
     while data.len() < n as usize {
         match c.ask(c.raw.read(handle, at + data.len() as u64, n - data.len() as u32)).await {
@@ -710,117 +671,22 @@ async fn read_piece(c: &Conn, handle: &str, at: u64, n: u32) -> Result<Vec<u8>, 
     Ok(data)
 }
 
-/// The pieces of a write sent and not yet confirmed, by their place in the file. When the
-/// connection drops they go again on a new one, at the same places, in the file opened without
-/// truncating it: a piece written twice holds the same bytes, so the file cannot come out wrong,
-/// whatever the old connection still delivers (#75).
-#[derive(Default)]
-struct Pending {
-    /// Where the next piece goes.
-    at: u64,
-    parts: BTreeMap<u64, Bytes>,
-    /// A new connection taken, and no piece confirmed since.
-    tried: bool,
-}
-
-impl Pending {
-    /// `part` goes next in the file: its place.
-    fn sent(&mut self, part: Bytes) -> u64 {
-        let at = self.at;
-        self.at += part.len() as u64;
-        self.parts.insert(at, part);
-        at
-    }
-
-    /// The piece at `at` written: its length.
-    fn confirmed(&mut self, at: u64) -> u64 {
-        self.tried = false;
-        self.parts.remove(&at).map_or(0, |p| p.len() as u64)
-    }
-
-    /// Once more on a new connection? Not twice in a row without a piece getting through.
-    fn again(&mut self) -> bool {
-        !std::mem::replace(&mut self.tried, true)
-    }
-}
-
-/// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, about
-/// `IN_FLIGHT` sent and not yet confirmed: the next chunk goes out while the server confirms the
-/// previous one. Errors: the server's, or the one that ended the chunks.
-async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, w: &mut Pending) -> Result<(), Result<SftpError, std::io::Error>> {
-    use futures_util::StreamExt;
-    let mut sent = futures_util::stream::FuturesUnordered::new();
-    for (&at, part) in &w.parts {
-        sent.push(write_part(f, at, part.clone()));
-    }
-    let mut ended = false;
-    while !ended || !sent.is_empty() {
-        tokio::select! {
-            biased;
-            Some((at, r)) = sent.next(), if !sent.is_empty() => {
-                r.map_err(Ok)?;
-                crate::place_watch::arrived(w.confirmed(at));
-            }
-            chunk = chunks.recv(), if !ended && sent.len() < IN_FLIGHT => match chunk {
-                None => ended = true,
-                Some(chunk) => {
-                    let chunk = chunk.map_err(Err)?;
-                    for from in (0..chunk.len()).step_by(f.conn.write_len) {
-                        let part = chunk.slice(from..(from + f.conn.write_len).min(chunk.len()));
-                        sent.push(write_part(f, w.sent(part.clone()), part));
-                    }
-                }
-            },
-        }
-    }
-    Ok(())
-}
-
 /// Whether the absolute path `path` is `folder` or lies below it.
 fn within(path: &str, folder: &str) -> bool {
     let (path, folder) = (path.trim_end_matches('/'), folder.trim_end_matches('/'));
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// One piece at its place, and the place back with the answer.
-async fn write_part(f: &Opened, at: u64, part: Bytes) -> (u64, Result<(), SftpError>) {
-    (at, f.conn.ask(f.conn.raw.write(f.handle.as_str(), at, part.to_vec())).await.map(|_| ()))
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::source::{self, Deletion, Store};
     use bytes::Bytes;
 
-    mod fake;
+    mod failed;
+    pub(crate) mod fake;
     mod key_live;
     mod reads;
     mod writes;
-
-    /// The pieces a dropped connection did not confirm, sent again at their places over what got
-    /// through, give the whole file; a new connection only after some progress.
-    #[test]
-    fn pending_pieces_sent_again() {
-        let data: Vec<u8> = (0..100u8).collect();
-        let mut w = super::Pending::default();
-        let places: Vec<u64> = data.chunks(30).map(|p| w.sent(Bytes::copy_from_slice(p))).collect();
-        assert_eq!(places, [0, 30, 60, 90]);
-        // The server wrote the pieces at 0 and 60 and confirmed the first; then nothing more.
-        let mut file = vec![0u8; 100];
-        file[..30].copy_from_slice(&data[..30]);
-        file[60..90].copy_from_slice(&data[60..90]);
-        w.confirmed(0);
-        assert!(w.again());
-        assert_eq!(w.parts.keys().copied().collect::<Vec<_>>(), [30, 60, 90]);
-        for (&at, part) in &w.parts {
-            file[at as usize..at as usize + part.len()].copy_from_slice(part);
-        }
-        assert_eq!(file, data);
-        // The new connection drops too before any piece got through: no third one.
-        assert!(!w.again());
-        w.confirmed(30);
-        assert!(w.again());
-    }
 
     #[test]
     fn absolute_paths() {
@@ -1114,6 +980,98 @@ mod tests {
             assert!(!server.names("move/").await.unwrap().contains("out"), "the link is still there");
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B1 of 18/12: the link to a folder itself chosen and deleted, its `lstat` not answered
+    /// (`numb/link` → `loop/`, `tests/fake.rs`). Not told from a folder, it was gone down and what
+    /// is in the folder it leads to went. The deletion stops before anything goes.
+    #[test]
+    fn b1_delete_of_a_link_whose_lstat_fails() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let r = server.delete("numb/link/").await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            println!("delete of numb/link/: {r:?}; loop/ holds {left:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert!(r.is_err(), "a link not told from a folder said deleted: {r:?}");
+        });
+    }
+
+    /// B1 of 18/12: the link to a folder itself moved to another device, its `lstat` not
+    /// answered (`numb/link` → `loop/`): what it leads to is copied, then nothing goes from the
+    /// server, as it cannot be told a link; the move says so.
+    #[test]
+    fn b1_move_of_a_link_whose_lstat_fails() {
+        use crate::transfer::{Clip, Progress, run};
+        let dir = std::env::temp_dir().join(format!("eyecansee-sftp-b1-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-move/".into(), paths: vec!["numb/link/".into()], cut: true, text: String::new() };
+            let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &Progress::default()).await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            println!("move of numb/link/: {r:?}, gone {gone:?}; loop/ holds {left:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert!(gone.is_empty(), "{gone:?}");
+            assert!(r.is_err(), "the move said done: {r:?}");
+            assert_eq!(std::fs::read(dir.join("link/a.jpg")).unwrap(), b"not a jpeg", "the copy");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B1C of 19/12: a folder moved to another device (`flaky/`, holding `link`, a link to
+    /// `loop/`, which the walk follows), whose real path the server answers no more at the end.
+    /// The links followed were not told: what is in `loop/` went with the originals. Nothing goes
+    /// from the server, and the move says the error.
+    #[test]
+    fn b1c_move_of_a_folder_whose_real_path_fails() {
+        use crate::transfer::{Clip, Progress, run};
+        let dir = std::env::temp_dir().join(format!("eyecansee-sftp-b1c-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, _world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-move/".into(), paths: vec!["flaky/".into()], cut: true, text: String::new() };
+            let (gone, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &Progress::default()).await;
+            let mut left: Vec<String> = server.names("loop/").await.unwrap().into_iter().collect();
+            left.sort();
+            let own: Vec<String> = server.names("flaky/").await.unwrap().into_iter().collect();
+            println!("move of flaky/: {r:?}, gone {gone:?}; loop/ holds {left:?}, flaky/ {own:?}");
+            assert_eq!(left, ["a.jpg", "again"], "where the link leads was touched");
+            assert!(own.contains(&"a.jpg".to_string()), "an original went: {own:?}");
+            assert!(gone.is_empty(), "{gone:?}");
+            assert!(r.is_err(), "the move said done: {r:?}");
+            assert_eq!(std::fs::read(dir.join("flaky/a.jpg")).unwrap(), b"not a jpeg", "the copy");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// FCU, 19/12, as on FTP (`ftp.rs`, `fcu_ftp_folder_merged_into_a_folder_with_a_link_to_itself`):
+    /// `f1-from/album/` cut and merged (Replace) into `f1-to/`, whose `album` holds `2024`, a link
+    /// to `f1-from/album/2024/`. The move stops before anything is written or deleted.
+    #[test]
+    fn fcu_sftp_folder_merged_into_a_folder_with_a_link_to_itself() {
+        use crate::transfer::{Choice, Clip, Progress, run};
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, world) = fake::start(&[]).await;
+            let server = Store::Sftp(server);
+            let clip = Clip { op: server.clone(), base: "sftp://test-fcu/".into(), paths: vec!["f1-from/album/".into()], cut: true, text: String::new() };
+            let replace = std::collections::HashMap::from([("f1-from/album/".to_string(), Choice::Replace)]);
+            let (gone, r) = run(&clip, &server, "sftp://test-fcu/", "f1-to/", &replace, &Progress::default()).await;
+            let left: Vec<String> = server.names("f1-from/album/2024/").await.unwrap().into_iter().collect();
+            println!("move of f1-from/album/: {r:?}, gone {gone:?}; 2024 holds {left:?}");
+            assert_eq!(left, ["x.jpg"], "x.jpg is gone");
+            assert!(world.written.lock().unwrap().is_empty(), "written over itself");
+            assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
+            assert!(gone.is_empty(), "{gone:?}");
+        });
     }
 
     /// 16/12, FTL (seen on FTP): Duplicates with the subfolders: one file reached by two paths

@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -90,7 +91,7 @@ impl Ticket {
     pub(crate) fn end(self, error: Option<&Error>) {
         // A phone's session that broke is no answer either; its place is left only once a new
         // session failed too (`App::phone_lost`, #40).
-        let unreached = error.is_some_and(|(id, detail)| matches!(*id, crate::source::NETWORK_UNREACHED | crate::mtp::DISCONNECTED) || crate::fault::unreached(cfg!(windows), detail));
+        let unreached = error.is_some_and(out_of_reach);
         let no_phone = error.is_some_and(|(id, _)| NO_PHONE.contains(id));
         with(|p| {
             if let Some(place) = p.get_mut(&self.place)
@@ -146,15 +147,27 @@ pub(crate) fn arrived(n: u64) {
 
 /// A request to `place` run as `f`, watched (`start`, `Ticket::end`): what it receives meanwhile
 /// (`arrived`) is an answer, as in a copy (`watched_counting`).
-pub(crate) async fn watched<T>(place: Option<String>, f: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
-    let got = std::sync::Arc::new(AtomicU64::new(0));
-    GOT.scope(got.clone(), watched_counting(place, &got, f)).await
+/// `f` goes on the heap, here and in `watched_counting` and `writing`, before anything is awaited:
+/// held in the future returned, and so in the futures of all that ask a place (a whole paste), it
+/// was there three times over (17 KB for every request), and a debug build, which gives each of
+/// them a place of its own on the stack at every `await`, overflowed the 2 MB of a thread (24/12).
+pub(crate) fn watched<T>(place: Option<String>, f: impl Future<Output = Result<T, Error>>) -> impl Future<Output = Result<T, Error>> {
+    let f = Box::pin(f);
+    async move {
+        let got = std::sync::Arc::new(AtomicU64::new(0));
+        GOT.scope(got.clone(), counting(place, &got, f)).await
+    }
 }
 
 /// `watched` for a request that counts what it has received so far in `got` (a copy): every
 /// change of it is an answer, so a slow one that goes on is not lost (Piero, 10/12: «se i dati
 /// arrivano, anche piano, si continua ad aspettare»).
-pub(crate) async fn watched_counting<T>(place: Option<String>, got: &AtomicU64, f: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+pub(crate) fn watched_counting<T>(place: Option<String>, got: &AtomicU64, f: impl Future<Output = Result<T, Error>>) -> impl Future<Output = Result<T, Error>> {
+    counting(place, got, Box::pin(f))
+}
+
+/// `watched_counting`, the request on the heap.
+async fn counting<T>(place: Option<String>, got: &AtomicU64, mut f: Pin<Box<impl Future<Output = Result<T, Error>>>>) -> Result<T, Error> {
     #[cfg(test)]
     if let Some(e) = held(place.as_deref()).await {
         return Err(e);
@@ -162,7 +175,6 @@ pub(crate) async fn watched_counting<T>(place: Option<String>, got: &AtomicU64, 
     let Some(ticket) = start(place) else {
         return f.await;
     };
-    let mut f = std::pin::pin!(f);
     let mut seen = got.load(Ordering::Relaxed);
     let r = loop {
         tokio::select! {
@@ -185,29 +197,31 @@ pub(crate) async fn watched_counting<T>(place: Option<String>, got: &AtomicU64, 
 /// a request waited for: a write that has nothing to send loses no place. Without it the check of
 /// every second, behind the pieces of a paste on the same connection of a server, lost the place
 /// on a slow line out while the data went up (16/12 D2).
-pub(crate) async fn writing<T>(place: Option<String>, f: impl Future<Output = T>) -> T {
-    let Some(place) = place else {
-        return f.await;
-    };
-    let got = std::sync::Arc::new(AtomicU64::new(0));
-    let told = got.clone();
-    GOT.scope(got, async move {
-        let mut f = std::pin::pin!(f);
-        let mut seen = 0;
-        loop {
-            tokio::select! {
-                r = &mut f => break r,
-                () = tokio::time::sleep(Duration::from_millis(500)) => {
-                    let now = told.load(Ordering::Relaxed);
-                    if now != seen {
-                        seen = now;
-                        heard(&place);
+pub(crate) fn writing<T>(place: Option<String>, f: impl Future<Output = T>) -> impl Future<Output = T> {
+    let mut f = Box::pin(f);
+    async move {
+        let Some(place) = place else {
+            return f.await;
+        };
+        let got = std::sync::Arc::new(AtomicU64::new(0));
+        let told = got.clone();
+        GOT.scope(got, async move {
+            let mut seen = 0;
+            loop {
+                tokio::select! {
+                    r = &mut f => break r,
+                    () = tokio::time::sleep(Duration::from_millis(500)) => {
+                        let now = told.load(Ordering::Relaxed);
+                        if now != seen {
+                            seen = now;
+                            heard(&place);
+                        }
                     }
                 }
             }
-        }
-    })
-    .await
+        })
+        .await
+    }
 }
 
 /// `place`, still watched, answered now (`writing`).
@@ -279,8 +293,13 @@ pub(crate) fn renewed(place: String) {
     with(|p| p.entry(place).or_insert_with(|| Place::new(Instant::now())).renewed = true);
 }
 
+/// Whether `error` says the place is out of reach: the network, or the session of a phone broken.
+pub(crate) fn out_of_reach((id, detail): &Error) -> bool {
+    matches!(*id, crate::source::NETWORK_UNREACHED | crate::mtp::DISCONNECTED) || crate::fault::unreached(cfg!(windows), detail)
+}
+
 /// The errors that say a phone is not there, once its session was opened anew (`renewed`).
-const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
+pub(crate) const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
 
 /// When `place` last answered, data that came meanwhile included (`alive`); `None`: never asked,
 /// or left. A folder waited for counts its silence from there (`App::give_up_waiting`): the
@@ -324,7 +343,7 @@ pub(crate) fn share_of(path: &Path) -> Option<String> {
 
 /// `path` in the form the window writes it: Windows' long form, which OpenDAL gives the root of a
 /// folder (`\\?\UNC\nas\Media`, `\\?\C:\`), as `\\nas\Media`, `C:\`. A share of Windows was never
-/// a place, the window's `\\nas\Media\` not found in it (P96W, 10/12, seen in winvm).
+/// a place, the window's `\\nas\Media\` not found in it (P96W, 10/12, seen on Windows 11).
 fn plain(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
@@ -545,6 +564,36 @@ impl App {
         }
         at
     }
+
+    /// The folder at `address` in a few words, for the message at the end of a work (Piero, 23/12):
+    /// its own name, or at the top of a place (a disk, a phone, a server, a share) the name the left
+    /// panel gives it; without one, the address without its password.
+    pub(crate) fn folder_called(&self, address: &str) -> String {
+        let at = address.trim_end_matches(['/', '\\']);
+        let top = |path: &str| !path.is_empty() && path.trim_end_matches(['/', '\\']) == at;
+        if let Some(s) = self.shares.network.iter().find(|s| top(&s.path)) {
+            return s.name.clone();
+        }
+        let phone = |d: &crate::devices::Device| d.serial.as_deref().is_some_and(|s| at.strip_prefix("mtp://") == Some(s));
+        if let Some(d) = self.devices.iter().find(|d| top(&d.path) || phone(d)) {
+            return d.name.clone();
+        }
+        if let Some(name) = own_name(address) {
+            return name.to_string();
+        }
+        crate::servers::find(address).map_or_else(|| crate::address::without_password(address), |s| s.name)
+    }
+}
+
+/// The name of the folder at `address`; `None` at the top of a disk or of a server.
+fn own_name(address: &str) -> Option<&str> {
+    let path = match address.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => address,
+    };
+    // Only a path of Windows has no "/": elsewhere a name can hold a "\".
+    let sep = if address.contains('/') { '/' } else { '\\' };
+    path.trim_end_matches(sep).rsplit(sep).next().filter(|n| !n.is_empty() && !(sep == '\\' && n.ends_with(':')))
 }
 
 #[cfg(test)]
@@ -596,6 +645,59 @@ pub(crate) mod tests {
         let got = std::sync::Arc::new(AtomicU64::new(0));
         let r = GOT.scope(got.clone(), f).await;
         (r, got.load(Ordering::Relaxed))
+    }
+
+    /// The request watched is on the heap (24/12): the future that watches it holds none of it,
+    /// however large. Held there, three times over, in the futures of a whole paste, it overflowed
+    /// the stack of a thread in a debug build (`transfer::tests::sidecars_follow`).
+    #[test]
+    fn a_request_is_not_held_in_the_future_that_watches_it() {
+        const LARGE: usize = 16 * 1024;
+        let large = || async {
+            let held = [1u8; LARGE];
+            tokio::task::yield_now().await;
+            Ok::<u8, Error>(held[0])
+        };
+        assert!(size_of_val(&large()) >= LARGE);
+        let got = AtomicU64::new(0);
+        let sizes = [size_of_val(&watched(None, large())), size_of_val(&watched_counting(None, &got, large())), size_of_val(&writing(None, large()))];
+        assert!(sizes.iter().all(|s| *s < 1024), "{sizes:?}");
+        // And still run: what the request answers comes back.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        assert_eq!(rt.block_on(async { (watched(Some(place("heap")), large()).await, writing(Some(place("heap")), large()).await) }), (Ok(1), Ok(1)));
+        forget(&place("heap"));
+    }
+
+    /// A folder by its own name, at the top of a disk, a phone, a share or a server by theirs, never
+    /// a password (Piero, 23/12). Made-up places.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_called_by_its_name() {
+        if crate::audit_family_1::own_folder("place_watch::tests::a_folder_called_by_its_name") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("called", &["a.png"]));
+        let device = |name: &str, path: &str, serial: Option<&str>| crate::devices::Device { name: name.into(), path: path.into(), phone: serial.is_some(), serial: serial.map(String::from), block: None, internal: false };
+        h.app.devices = vec![device("USB STICK", "/run/media/demo/USB STICK/", None), device("Made-up phone", "/gvfs/mtp:host=x/", Some("MADEUP1")), device("Dischi (E:)", r"E:\", None)];
+        h.app.shares.network = vec![crate::network::Share { name: "foto (nas-prova)".into(), path: "/gvfs/smb-share:server=nas-prova,share=foto/".into(), unc: None }];
+        for (address, name) in [
+            ("/home/demo/Vacanze 2025/", "Vacanze 2025"),
+            ("/home/demo/Vacanze 2025", "Vacanze 2025"),
+            ("/run/media/demo/USB STICK/", "USB STICK"),
+            ("/run/media/demo/USB STICK/Foto/", "Foto"),
+            ("mtp://MADEUP1/", "Made-up phone"),
+            ("mtp://MADEUP1/Internal storage/DCIM/", "DCIM"),
+            ("/gvfs/smb-share:server=nas-prova,share=foto/", "foto (nas-prova)"),
+            ("/gvfs/smb-share:server=nas-prova,share=foto/2025/", "2025"),
+            ("sftp://demo:madeup@nas.example.com/Foto/", "Foto"),
+            ("sftp://demo:madeup@nas.example.com/", "sftp://demo:***@nas.example.com/"),
+            (r"C:\Foto\In\", "In"),
+            (r"E:\", "Dischi (E:)"),
+            (r"D:\", r"D:\"),
+            ("/", "/"),
+        ] {
+            assert_eq!(h.app.folder_called(address), name, "{address}");
+        }
     }
 
     #[test]
@@ -828,7 +930,7 @@ pub(crate) mod tests {
         assert_eq!(h.app.error, said, "something else said over it");
     }
 
-    /// WIN2A (winvm, 9/12; Piero 16/12, also for the network folders GNOME opens): the place left
+    /// WIN2A (Windows 11, 9/12; Piero 16/12, also for the network folders GNOME opens): the place left
     /// for the home folder while a deletion there had no answer, the system gives it up later
     /// (Windows "not found" after 56 s, gvfs EIO after 40 s). It said the share's folder out of
     /// reach, read as one of the home folder on Linux, and nothing on Windows: the file not deleted
@@ -873,7 +975,7 @@ pub(crate) mod tests {
         let _held = hold(&dir, how);
         let generation = h.app.generation;
         (h.app.meta, h.app.meta_asked) = (None, Some((generation, 0)));
-        h.app.loader.as_ref().unwrap().load_meta(generation, 0, file);
+        h.app.loader.as_ref().unwrap().load_meta(generation, 0, file, 0);
         let until = Instant::now() + Duration::from_secs(2);
         while Instant::now() < until {
             h.frame(Vec::new());
@@ -1030,7 +1132,7 @@ pub(crate) mod tests {
 
     /// P96W (10/12 evening): a folder of a share of Windows (`\\server\share\`), opened as the
     /// window opens it, is a place: its requests are watched. Live: it needs the computer's own
-    /// administrative share (`\\localhost\C$`), as winvm has it.
+    /// administrative share (`\\localhost\C$`), as Windows 11 has it.
     #[cfg(windows)]
     #[test]
     #[ignore = "live: needs the share localhost C$"]

@@ -56,12 +56,14 @@ fn told(bytes: &[u8], name: &str) -> Option<(&'static str, &'static [&'static st
 
 /// A HEIF family file by the brands of its ftyp box: AVIF (also as a `.heif`), HEIC, or a CR3.
 fn heif(bytes: &[u8]) -> Option<(&'static str, &'static [&'static str])> {
+    if crate::decode::is_cr3(bytes) {
+        return Some(("cr3", &[]));
+    }
     let size = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
     // The major brand, its version, then the compatible ones.
     let brands = bytes.get(8..size.min(bytes.len()))?.as_chunks::<4>().0;
     let avif = |b: &[u8; 4]| matches!(b, b"avif" | b"avis");
     match brands.first()? {
-        b"crx " => Some(("cr3", &[])),
         major if avif(major) || (matches!(major, b"mif1" | b"msf1") && brands.iter().any(avif)) => Some(("avif", &["heif", "hif"])),
         b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"mif1" | b"msf1" => Some(("heic", &["heif", "hif"])),
         _ => None,
@@ -85,6 +87,11 @@ fn raw_tiff(bytes: &[u8]) -> bool {
     // Canon's CR2, Phase One's IIQ.
     if bytes.get(8..10) == Some(b"CR") || matches!(bytes.get(8..12), Some(b"IIII" | b"MMMM")) {
         return true;
+    }
+    // A BigTIFF is written otherwise: read as below, its pixels were taken for tags, now and then
+    // of a sensor (#439). No camera writes one.
+    if bytes[2..4].contains(&43) {
+        return false;
     }
     let mut todo: Vec<usize> = u32_at(4).map(|at| at as usize).into_iter().collect();
     for _ in 0..MOST {

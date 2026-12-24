@@ -150,7 +150,7 @@ fn present(text: &str) -> bool {
 
 /// EXIF Artist as the list of names it can hold (guidelines 5.7): "A; B" is two names, a name
 /// in quotes can hold "; " and doubled quotes. As exiftool's `MWG::StringToList`.
-fn split_artist(artist: &str) -> Vec<String> {
+pub(crate) fn split_artist(artist: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut quoted = false;
     for part in artist.split("; ") {
@@ -234,6 +234,11 @@ fn decode(raw: &[u8], charset: Charset) -> String {
         (Charset::Unknown, Err(_)) => raw.iter().map(|&b| windows_1252(b)).collect(),
     };
     text.trim_matches(|c: char| c.is_whitespace() || c == '\0').to_string()
+}
+
+/// The text of an EXIF, whose characters it does not name (`Charset::Unknown`).
+pub(crate) fn text(raw: &[u8]) -> String {
+    decode(raw, Charset::Unknown)
 }
 
 /// The characters Windows-1252 puts at 0x80 to 0x9F, where ISO 8859-1 has control codes (the

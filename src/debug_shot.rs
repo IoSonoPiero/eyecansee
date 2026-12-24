@@ -27,8 +27,8 @@ impl App {
         if ctx.input(|i| i.time) > delay && !REQUESTED.swap(true, Ordering::Relaxed) {
             let ctx2 = ctx.clone();
             ctx.request_screenshot(move |img| {
-                let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
-                let [w, h] = img.size;
+                let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                let [w, h] = img.resolution();
                 image::save_buffer(&path, &rgba, w as u32, h as u32, image::ColorType::Rgba8).expect("screenshot");
                 TAKEN.store(true, Ordering::Relaxed);
                 ctx2.request_repaint();

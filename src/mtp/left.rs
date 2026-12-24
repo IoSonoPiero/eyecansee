@@ -307,6 +307,12 @@ impl Phone {
         Ok((info.size, info.modified.map(phone_modified).unwrap_or_default()))
     }
 
+    /// `size_and_date` of the file `path` (`Store::stamp`).
+    pub(crate) async fn size_and_date_of(&self, path: &str) -> Result<(u64, String), Error> {
+        let (storage, handle) = self.locate(path).await?;
+        self.size_and_date(path, (&storage, handle.ok_or((NOT_FOUND, path.to_string()))?)).await
+    }
+
     /// `landed` for a copy of this phone: one written down is looked for again at the phone's
     /// next listings in this session too, once it answers again.
     pub(super) fn landed<T>(&self, r: Result<T, Error>, flight: Option<Flight>, cancelled: bool) -> Result<T, Error> {
@@ -416,9 +422,7 @@ impl Phone {
     /// The copy left at `path`, as the handle `h` seen whole, deleted.
     async fn remove_left(&self, path: &str, h: ObjectHandle) -> Result<(), Error> {
         let storage = self.storage_of(path).await?;
-        self.own.mark(h);
-        self.queued("delete", path, storage.delete(h)).await.map_err(error)?;
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        self.delete_object(&storage, path, h).await?;
         cache::unread(&mut self.complete.lock().unwrap(), path);
         log!("phone {}: copy left {path} removed (handle {})", self.serial, h.0);
         Ok(())

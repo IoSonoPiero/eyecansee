@@ -10,6 +10,7 @@ use std::sync::{Arc, Weak};
 
 use eframe::egui::ColorImage;
 
+pub(crate) use crate::pdf_engine::{NewPdf, Writable};
 use crate::pdf_text::{TextAnswer, TextAsk};
 
 /// Long side of a page in the viewer (an A4 page 2172 × 3072, about 27 MB): sharp on a 4K
@@ -64,6 +65,23 @@ pub(crate) fn temp_prefix() -> String {
     format!("{}-pdf-", crate::test_copy::NAME)
 }
 
+/// The error of a PDF whose copy could not be written: why, in the user's language when it is known.
+fn not_copied(e: std::io::Error) -> String {
+    said(("pdf-error-read".into(), e.to_string()))
+}
+
+/// What a file of this computer was like (`OnDisk::seen`): its length and time, `None` when they
+/// could not be read, never the same as another then.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Seen(Option<(u64, std::time::SystemTime)>);
+
+impl Seen {
+    /// Its length, 0 when it could not be read.
+    pub(crate) fn len(&self) -> u64 {
+        self.0.map_or(0, |s| s.0)
+    }
+}
+
 impl OnDisk {
     /// The file on this computer (`occt::local`), read where it is.
     pub(crate) fn local(path: PathBuf) -> Self {
@@ -73,9 +91,9 @@ impl OnDisk {
     /// A copy of a PDF of a phone or a server: a new file only the user can read
     /// (`temp_file::create`).
     pub(crate) fn copy(bytes: &[u8]) -> Result<Self, String> {
-        let (path, mut f) = crate::temp_file::create(&temp_prefix(), "pdf").map_err(|e| e.to_string())?;
+        let (path, mut f) = crate::temp_file::create(&temp_prefix(), "pdf").map_err(not_copied)?;
         let copy = OnDisk { path, copy: true };
-        std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, bytes).map_err(not_copied)?;
         Ok(copy)
     }
 
@@ -115,6 +133,64 @@ impl OnDisk {
                 true
             }
         }
+    }
+
+    /// What can be done with its pages; `None` from an engine before 1.5, which does not know the
+    /// request.
+    pub(crate) fn writable(&self) -> Result<Option<Writable>, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::writable(&self.path).map_err(said);
+        }
+        crate::pdf_engine::writable(&self.path).map_err(said)
+    }
+
+    /// A new PDF with the pages `plan` says of this one, which has `pages`
+    /// (`pdf_pages::order`); `None` from an engine before 1.5.
+    pub(crate) fn rebuild(&self, pages: u32, plan: &str) -> Result<Option<NewPdf>, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::rebuild(&self.path, pages, plan).map_err(said);
+        }
+        crate::pdf_engine::rebuild(&self.path, pages, plan).map_err(said)
+    }
+
+    /// A copy of a file of a phone or a server.
+    pub(crate) fn is_copy(&self) -> bool {
+        self.copy
+    }
+
+    /// What the file is like now.
+    pub(crate) fn seen(&self) -> Seen {
+        let meta = std::fs::metadata(&self.path);
+        Seen(meta.and_then(|m| Ok((m.len(), m.modified()?))).ok())
+    }
+
+    /// Whether the file is as it was when `seen`.
+    pub(crate) fn unchanged(&self, seen: &Seen) -> bool {
+        seen.0.is_some() && self.seen().0 == seen.0
+    }
+
+    /// Whether `bytes`, those of the phone's or the server's file just read, are those of the copy:
+    /// compared a piece at a time, not read whole in the memory once more.
+    pub(crate) fn is(&self, bytes: &[u8]) -> bool {
+        let same = || -> std::io::Result<bool> {
+            let mut file = std::fs::File::open(&self.path)?;
+            if file.metadata()?.len() != bytes.len() as u64 {
+                return Ok(false);
+            }
+            let mut piece = vec![0; 64 * 1024];
+            for part in bytes.chunks(piece.len()) {
+                std::io::Read::read_exact(&mut file, &mut piece[..part.len()])?;
+                if piece[..part.len()] != *part {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        same().unwrap_or(false)
     }
 
     /// Page `page` (from 0), its long side `side` at most.
@@ -326,6 +402,9 @@ pub(crate) mod fake {
     /// the loader's threads: the stand-in for all of them, there only.
     pub(crate) const VAR: &str = "EYECANSEE_FAKE_PDF";
 
+    /// How many `+slow` files the engine has gone on with: each waits here while a test holds it.
+    pub(crate) static SLOW: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
     /// A page's size when the file does not say it, in PDF points.
     pub(crate) const SIZE: [f32; 2] = [300.0, 400.0];
 
@@ -377,7 +456,101 @@ pub(crate) mod fake {
         bytes
     }
 
-    /// The file has the mark `word` (`with_layers`, `no_print`, `no_copy`).
+    /// `bytes` of `file` with one more mark for `writable`: `+signed` (a digital signature),
+    /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
+    /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+refused` (it made a file that
+    /// cannot be read), `+late` (it gave up at its limit), `+garbage` (what comes is no PDF), `+slow` (it waits for `SLOW`), `+stuck` (it
+    /// has a form, whose fields the engine cannot take out), `+words` (nor the words of its tags).
+    pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
+        bytes.extend_from_slice(format!(" {mark}").as_bytes());
+        bytes
+    }
+
+    pub(crate) fn writable(path: &Path) -> Result<Option<super::Writable>, (String, String)> {
+        let f = read(path)?;
+        if before_1_5(path, &f) {
+            return Ok(None);
+        }
+        Ok(Some(super::Writable { pdfium: !marked(path, "+hayro"), change: !marked(path, "+nochange"), signatures: marked(path, "+signed").into(), pages: f.pages }))
+    }
+
+    fn before_1_5(path: &Path, f: &Fake) -> bool {
+        f.sizes.is_none() || marked(path, "+old") || marked(path, "+old-engine")
+    }
+
+    /// The new file, a fake one too: the pages of `plan` with their sizes, those turned on their side
+    /// with the other shape, the marks it had and `+plan:` with the plan (`plan_in`). Their colours
+    /// are by their place (`colour`), not those they had.
+    pub(crate) fn rebuild(path: &Path, pages: u32, plan: &str) -> Result<Option<super::NewPdf>, (String, String)> {
+        let f = read(path)?;
+        let Some(sizes) = f.sizes.as_ref().filter(|_| !before_1_5(path, &f)) else { return Ok(None) };
+        if marked(path, "+slow") {
+            *SLOW.lock().unwrap() += 1;
+        }
+        if marked(path, "+dies") {
+            return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
+        }
+        if marked(path, "+refused") {
+            return Err(("pdf-error-write".to_string(), "the new file cannot be read".to_string()));
+        }
+        if marked(path, "+late") {
+            return Err(("pdf-error-timeout".to_string(), "120".to_string()));
+        }
+        if marked(path, "+garbage") {
+            return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false, words: false }));
+        }
+        if marked(path, "+hayro") {
+            return Err(("pdf-error-write".to_string(), "no pdfium".to_string()));
+        }
+        let sheets = sheets(plan).ok_or_else(|| ("pdf-engine-failed".to_string(), format!("request: bad plan {plan}")))?;
+        if pages != f.pages || sheets.iter().any(|s| s.0 >= pages) {
+            return Err(("pdf-error-page".to_string(), format!("{} pages", f.pages)));
+        }
+        let broken = sheets.iter().position(|s| Some(s.0) == f.broken).map(|n| n as u32);
+        let size = |&(from, turn): &(u32, u8)| {
+            let [w, h] = sizes[from as usize];
+            if turn % 2 == 1 { format!("{h}x{w}") } else { format!("{w}x{h}") }
+        };
+        let made = file_sized(sheets.len() as u32, broken, &sheets.iter().map(size).collect::<Vec<_>>().join(","));
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let marks = text.split(' ').filter(|w| w.starts_with('+') && !w.starts_with(PLAN));
+        let made = marks.fold(made, with_mark);
+        let bytes = with_mark(made, &format!("{PLAN}{}", plan.replace(' ', ",")));
+        let stays = |mark| marked(path, mark) && sheets.len() < pages as usize;
+        Ok(Some(super::NewPdf { bytes, stuck: stays("+stuck"), words: stays("+words") }))
+    }
+
+    /// The mark of a file made by `rebuild`: its plan, commas for the spaces, as marks have none.
+    const PLAN: &str = "+plan:";
+
+    /// The plan the fake PDF `bytes` was made with (`rebuild`), as it was asked.
+    pub(crate) fn plan_in(bytes: &[u8]) -> Option<String> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        text.split(' ').find_map(|w| w.strip_prefix(PLAN)).map(|p| p.replace(',', " "))
+    }
+
+    /// The pages of a plan and their quarters; `None` for one the engine refuses: not written as it
+    /// should be, empty, a page twice.
+    fn sheets(plan: &str) -> Option<Vec<(u32, u8)>> {
+        let mut sheets: Vec<(u32, u8)> = Vec::new();
+        for item in plan.split(' ') {
+            let (pages, turn) = match item.split_once('r') {
+                Some((pages, turn)) => (pages, turn.parse().ok().filter(|t| (1..=3).contains(t))?),
+                None => (item, 0),
+            };
+            let (a, b): (u32, u32) = match pages.split_once('-') {
+                Some((a, b)) => (a.parse().ok()?, b.parse().ok()?),
+                None => (pages.parse().ok()?, pages.parse().ok()?),
+            };
+            if a > b || (a == b && pages.contains('-')) || sheets.iter().any(|s| (a..=b).contains(&s.0)) {
+                return None;
+            }
+            sheets.extend((a..=b).map(|n| (n, turn)));
+        }
+        Some(sheets)
+    }
+
+    /// The file has the mark `word` (`with_layers`, `no_print`, `no_copy`, `with_mark`).
     pub(crate) fn marked(path: &Path, word: &str) -> bool {
         std::fs::read_to_string(path).is_ok_and(|t| t.split(' ').any(|w| w == word))
     }
@@ -640,7 +813,7 @@ mod tests {
         assert!(path.file_name().unwrap().to_string_lossy().starts_with(&temp_prefix()));
         let (first, doc) = copy.opened().unwrap();
         assert_eq!(doc.pages, 3);
-        assert_eq!(first.pixels[0], eframe::egui::Color32::from_rgba_unmultiplied(0, 100, 200, 255));
+        assert_eq!(first.pixels()[0], eframe::egui::Color32::from_rgba_unmultiplied(0, 100, 200, 255));
         let second = doc.file.page(1, PAGE_SIDE).unwrap();
         assert_eq!(second.get_pixel(0, 0).0, fake::colour(1));
         drop(doc);
@@ -652,6 +825,68 @@ mod tests {
         drop(OnDisk::local(own.clone()).opened().unwrap());
         assert!(own.exists(), "the user's file deleted");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What the stand-in says of a PDF's pages and the new file it makes, itself a stand-in PDF.
+    #[test]
+    fn the_pages_changed_by_the_stand_in() {
+        let _engine = pretend_engine();
+        let on = |bytes: &[u8]| OnDisk::copy(bytes).unwrap();
+        let plain = fake::file_sized(4, Some(2), "100x200,300x400");
+        let can = |mark: &str| on(&fake::with_mark(plain.clone(), mark)).writable().unwrap();
+        let all = Writable { pdfium: true, change: true, signatures: 0, pages: 4 };
+        assert_eq!(on(&plain).writable(), Ok(Some(all)));
+        assert_eq!(can("+signed"), Some(Writable { signatures: 1, ..all }));
+        assert_eq!(can("+nochange"), Some(Writable { change: false, ..all }));
+        assert_eq!(can("+hayro"), Some(Writable { pdfium: false, ..all }));
+        assert_eq!(can("+old"), None);
+
+        // Page 1 out, 3 and 4 first, the first page turned.
+        let made = on(&fake::with_mark(plain.clone(), "+nocopy")).rebuild(4, "2-3 0r1").unwrap().unwrap().bytes;
+        assert_eq!(fake::plan_in(&made).as_deref(), Some("2-3 0r1"));
+        let new = on(&made);
+        assert_eq!((new.pages(), new.sizes()), (Ok(3), Ok(Some(vec![[300.0, 400.0], [300.0, 400.0], [200.0, 100.0]]))));
+        assert!(new.page(0, 50).is_err() && new.page(1, 50).is_ok() && fake::marked(&new.path, "+nocopy"));
+        let again = new.rebuild(3, "1").unwrap().unwrap().bytes;
+        assert_eq!(fake::plan_in(&again).as_deref(), Some("1"), "the plan of the one before");
+
+        for (pages, plan, id) in [(4, "", "pdf-engine-failed"), (4, "0 0", "pdf-engine-failed"), (4, "0-2 1", "pdf-engine-failed"), (4, "0r4", "pdf-engine-failed"), (4, "2-1", "pdf-engine-failed"), (4, "3-4", "pdf-error-page"), (5, "0", "pdf-error-page")] {
+            assert!(on(&plain).rebuild(pages, plan).unwrap_err().starts_with(id), "{pages} {plan:?}");
+        }
+        assert!(on(&fake::with_mark(plain.clone(), "+hayro")).rebuild(4, "0").unwrap_err().starts_with("pdf-error-write"));
+        let stuck = |plan: &str| on(&fake::with_mark(plain.clone(), "+stuck")).rebuild(4, plan).unwrap().unwrap().stuck;
+        assert_eq!([stuck("0 2-3"), stuck("3 0-2")], [true, false]);
+        assert_eq!(on(&fake::with_mark(plain, "+old")).rebuild(4, "0"), Ok(None));
+    }
+
+    /// A file of this computer changed since: its length, its time, gone. A copy of a phone's or a
+    /// server's: only the same bytes are its file.
+    #[test]
+    fn a_file_changed_since_is_known() {
+        let dir = folder("seen");
+        let path = dir.join("a.pdf");
+        std::fs::write(&path, fake::file(2, None)).unwrap();
+        let file = OnDisk::local(path.clone());
+        let seen = file.seen();
+        assert!(file.unchanged(&seen) && !file.is_copy());
+        let time = |secs| std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        time(1_000);
+        assert!(!file.unchanged(&seen), "another time");
+        let seen = file.seen();
+        std::fs::write(&path, fake::file(20, None)).unwrap();
+        time(1_000);
+        assert!(!file.unchanged(&seen), "another length");
+        std::fs::remove_file(&path).unwrap();
+        let gone = file.seen();
+        assert!(!file.unchanged(&seen) && !file.unchanged(&gone), "gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Longer than a piece, the last byte in the second one.
+        let bytes: Vec<u8> = (0..70_000u32).map(|n| n as u8).collect();
+        let copy = OnDisk::copy(&bytes).unwrap();
+        let mut other = bytes.clone();
+        *other.last_mut().unwrap() ^= 1;
+        assert!(copy.is_copy() && copy.is(&bytes) && !copy.is(&other) && !copy.is(&bytes[..69_999]) && !copy.is(&[]));
     }
 
     /// Without the engine the viewer is told so, not asked of it (`pdf_engine::MISSING`); a page
@@ -695,7 +930,7 @@ mod tests {
         assert_eq!((doc.sizes, doc.guessed), (vec![[600.0, 800.0], [600.0, 800.0], [800.0, 600.0]], vec![false, true, false]));
         assert_eq!(OnDisk::local(dir.join("mixed.pdf")).page(2, 40).unwrap().dimensions(), (40, 30));
         let (first, doc) = OnDisk::local(old).opened().unwrap();
-        assert_eq!(first.size, [60, 80]);
+        assert_eq!(first.resolution(), [60, 80]);
         assert_eq!((doc.sizes, doc.guessed), (vec![[631.5, 842.0], [631.5, 842.0]], vec![false, true]));
         std::fs::remove_dir_all(&dir).unwrap();
     }

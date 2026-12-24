@@ -9,10 +9,15 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::download_fault as dl;
 use crate::fault::said;
+
+pub(crate) mod at_close;
+#[cfg(windows)]
+pub(crate) mod running;
 
 const LATEST: &str = "https://api.github.com/repos/IoSonoPiero/eyecansee/releases/latest";
 
@@ -25,7 +30,8 @@ const PUBLIC_KEYS: &[&str] = &["RWRgiMFmEPRN5JASovMqT3NdY1Ui/mhebEzDTdsmKDiXno3K
 #[derive(Debug, Clone)]
 pub enum Kind {
     /// Windows, Inno Setup: the new installer runs in the same mode (per user or for all), with only
-    /// its progress window (`/SILENT`): no questions, but on a slow PC it shows that something happens.
+    /// its progress window (`/SILENT`), which on a slow PC shows that something happens; it asks only
+    /// for an EyeCanSee opened meanwhile to be closed, or when something goes wrong.
     Installer { all_users: bool },
     /// Windows zip: the files of the new zip replace the ones next to the exe.
     Zip,
@@ -335,15 +341,21 @@ pub(crate) fn agent_with(stall: Duration) -> ureq::Agent {
         .into()
 }
 
-/// Asks GitHub for the latest release; if newer than `current`, downloads its file for `kind`.
-/// `Ok(None)` = already up to date.
-pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
+/// Asks GitHub for the latest release; if newer than `current`, downloads its file for `kind`,
+/// counted in `downloading` meanwhile (the ✕ asks first then, `quit_jobs`). `Ok(None)` = already
+/// up to date.
+pub fn check(kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Option<Ready>, String> {
     #[cfg(windows)]
     if let Kind::Store = kind {
         return Ok(store_update()?.then(|| Ready { version: String::new(), kind, file: PathBuf::new(), name: String::new(), minisig: String::new(), sha: String::new() }));
     }
+    check_at(LATEST, kind, current, downloading)
+}
+
+/// `check`, the latest release asked at `latest` (the tests' own server).
+fn check_at(latest: &str, kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Option<Ready>, String> {
     let agent = agent();
-    let text = agent.get(LATEST).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", &e))?;
+    let text = agent.get(latest).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", &e))?;
     let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| dl::other("update: the release", e))?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
     let version = tag.trim_start_matches('v');
@@ -382,7 +394,9 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     };
     // The size GitHub gives for the file, if any, and never beyond `MAX_UPDATE`.
     let max = asset["size"].as_u64().unwrap_or(MAX_UPDATE).min(MAX_UPDATE);
+    let counted = Counted::new(downloading);
     fetch(&agent, url, &file, sha, max, signed)?;
+    drop(counted);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -390,6 +404,22 @@ pub fn check(kind: Kind, current: &str) -> Result<Option<Ready>, String> {
     }
     // Only hex digits: the file's SHA-256 matched it (`download`).
     Ok(Some(Ready { version: version.to_string(), kind, file, name: name.to_string(), minisig, sha: sha.to_string() }))
+}
+
+/// One more in a count while it lives, one less once dropped, an error or a panic too.
+struct Counted<'a>(&'a AtomicUsize);
+
+impl<'a> Counted<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Counted(count)
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Whether the Microsoft Store has an update of this package. The Store does not say which version:
@@ -597,10 +627,15 @@ fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
     checked
 }
 
-/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
-/// The caller then closes the window.
-pub fn apply(ready: &Ready) -> Result<(), String> {
-    before_install(ready, PUBLIC_KEYS)?;
+/// `before_install` at the click on the red button: a file refused is said at once, before any
+/// question of the close.
+pub fn check_file(ready: &Ready) -> Result<(), String> {
+    before_install(ready, PUBLIC_KEYS)
+}
+
+/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it. Only
+/// with the window closing and the file just checked (`at_close::install`).
+fn apply(ready: &Ready) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| dl::local("update", &e))?;
     let pid = std::process::id();
     match &ready.kind {
@@ -648,12 +683,14 @@ fn hash_is(file: &Path, sha: &str) -> String {
 
 /// The PowerShell script that runs the installer `setup` once the process `pid` has exited, then
 /// removes it and starts `exe`. The installer runs only if its SHA-256 is still `sha` (audit 6/12
-/// S.8b): otherwise it is only removed, and the version already installed starts again.
+/// S.8b): otherwise it is only removed, and the version already installed starts again. Its messages
+/// are not suppressed: with another EyeCanSee opened meanwhile (`App::install_update` stops before
+/// if one is open already) it asks to close it, and an error is told.
 fn installer_script(pid: u32, setup: &Path, sha: &str, all_users: bool, exe: &Path) -> String {
     let mode = if all_users { "/ALLUSERS" } else { "/CURRENTUSER" };
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         if {same} {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','{mode}' }}; \
+         if {same} {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/NORESTART','{mode}' }}; \
          Remove-Item -LiteralPath {setup}; Start-Process -FilePath {exe}",
         same = hash_is(setup, sha),
         setup = quote(setup),
@@ -697,7 +734,7 @@ pub(crate) fn restarted() -> std::io::Result<PathBuf> {
     appimage().map_or_else(crate::new_window::this_program, Ok)
 }
 
-/// EyeCanSee started again once this process has exited (the caller closes the window): after the
+/// EyeCanSee started again once this process has exited (the window closing, `at_close`): after the
 /// video engine is downloaded, which loaded only after a restart on Windows (2026-10-27). It opens
 /// on the last folder, saved at closing.
 pub fn restart() -> Result<(), String> {
@@ -762,6 +799,59 @@ fn powershell(script: &str) -> std::io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The download of an update is counted while it runs, for the ✕ to ask (`quit_jobs`), and
+    /// no longer once it has ended (an error too, its `?` dropping the count) or panicked.
+    #[test]
+    fn a_download_counted_while_it_runs() {
+        let n = AtomicUsize::new(0);
+        let counted = Counted::new(&n);
+        assert_eq!(n.load(Ordering::Relaxed), 1);
+        drop(counted);
+        assert_eq!(n.load(Ordering::Relaxed), 0);
+        let _ = std::panic::catch_unwind(|| {
+            let _counted = Counted::new(&n);
+            panic!("made up");
+        });
+        assert_eq!(n.load(Ordering::Relaxed), 0, "still counted after a panic");
+    }
+
+    /// The download that `check` starts is counted while it runs (LL3, LL4), and no longer once it has
+    /// ended (here in an error: the signature, made up, is not one). A release made up for the test,
+    /// served on 127.0.0.1; its file held half way by its server until the count is looked at.
+    #[test]
+    fn a_download_counted_while_check_runs_it() {
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let sha = sha256_of(&mut &body[..]).unwrap();
+        let dir = scratch("counted");
+        let name = "EyeCanSee-99.0.0-x86_64.AppImage";
+        let (open, gate) = std::sync::mpsc::channel();
+        let file_url = serve_gated(body.clone(), 1000, gate);
+        let sig_url = serve_once(b"not a signature".to_vec(), 15, Duration::ZERO);
+        let release = serde_json::json!({ "tag_name": "v99.0.0", "assets": [
+            { "name": name, "browser_download_url": file_url, "digest": format!("sha256:{sha}"), "size": body.len() },
+            { "name": format!("{name}.minisig"), "browser_download_url": sig_url },
+        ] });
+        let release = release.to_string().into_bytes();
+        let latest = serve_once(release.clone(), release.len(), Duration::ZERO);
+        let appimage = dir.join("EyeCanSee.AppImage");
+        let part = appimage.with_extension("AppImage.new").with_extension("part");
+        let downloading: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+        let kind = Kind::AppImage(appimage);
+        let checked = std::thread::spawn(move || check_at(&latest, kind, "0.1.0", downloading));
+        let started = std::time::Instant::now();
+        while !std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) {
+            assert!(started.elapsed() < Duration::from_secs(20) && !checked.is_finished(), "the download did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let while_it_runs = downloading.load(Ordering::Relaxed);
+        open.send(()).unwrap();
+        let checked = checked.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(while_it_runs, 1, "not counted while it runs");
+        assert!(checked.is_err(), "the made-up signature passed");
+        assert_eq!(downloading.load(Ordering::Relaxed), 0, "still counted once ended");
+    }
 
     /// SCP1: a copy installed by Scoop is a zip that Scoop unpacked in a folder of its own for each
     /// version, where it writes how it installed it. EyeCanSee updated it by itself: the new files
@@ -890,7 +980,7 @@ pub(crate) mod tests {
     }
 
     /// Audit 2.22 (#338) with PowerShell itself: a script made as the update's (`quote`, `-Command`)
-    /// copies a file in a folder with ’ and ‘ in its name. Run in winvm: `--ignored
+    /// copies a file in a folder with ’ and ‘ in its name. Run on Windows 11: `--ignored
     /// quoted_paths_run_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -943,6 +1033,16 @@ pub(crate) mod tests {
         assert!(check.is_some_and(|c| c < z.find("Expand-Archive").unwrap()), "{z}");
     }
 
+    /// An EyeCanSee opened after the click on the red button (a photo opened from Explorer while
+    /// the update waits) is still there when the installer starts: the installer's request to
+    /// close it is shown (`PrepareToInstall` in `tools/eyecansee.iss`). Suppressed, nothing was
+    /// installed and the version of before started again without a word.
+    #[test]
+    fn the_installer_of_an_update_shows_its_messages() {
+        let s = installer_script(7, Path::new(r"C:\Temp\setup.exe"), "ab12", false, Path::new(r"C:\Apps\EyeCanSee\eyecansee.exe"));
+        assert!(s.contains("-ArgumentList '/SILENT','/NORESTART','/CURRENTUSER' }"), "{s}");
+    }
+
     /// Audit 6/12 S.8b with `sh` itself: the new AppImage takes the place of the old one and starts
     /// only with the SHA-256 checked; a file changed since is removed and the old one starts.
     #[cfg(target_os = "linux")]
@@ -976,7 +1076,7 @@ pub(crate) mod tests {
     }
 
     /// Audit C.1 with PowerShell itself, in folders with `[` and `]`: an update with the exe
-    /// replaces it, one without leaves the old exe in place. Run in winvm: `--ignored
+    /// replaces it, one without leaves the old exe in place. Run on Windows 11: `--ignored
     /// zip_script_runs_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -998,7 +1098,7 @@ pub(crate) mod tests {
             std::fs::write(&exe, "old").unwrap();
             let zip = temp.join("EyeCanSee.zip");
             // The zip made by .NET: Compress-Archive of PowerShell 5.1 cannot take a folder named
-            // with "[x]" even with -LiteralPath, so the script itself was never reached (winvm, 28/11).
+            // with "[x]" even with -LiteralPath, so the script itself was never reached (Windows 11, 28/11).
             let pack = format!("$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory({}, {})", quote(&new), quote(&zip));
             let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &pack]).output().unwrap();
             assert!(out.status.success(), "{pack}\n{}", String::from_utf8_lossy(&out.stderr));
@@ -1356,7 +1456,7 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
     #[ignore = "downloads the real latest release"]
     fn update_live() {
         let dir = scratch("live");
-        let r = check(Kind::AppImage(dir.join("x.AppImage")), "0.0.1");
+        let r = check(Kind::AppImage(dir.join("x.AppImage")), "0.0.1", &AtomicUsize::new(0));
         let got = std::fs::metadata(dir.join("x.AppImage.new")).map(|m| m.len());
         let left = std::fs::read_dir(&dir).unwrap().count();
         let _ = std::fs::remove_dir_all(&dir);

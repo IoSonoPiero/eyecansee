@@ -14,7 +14,7 @@ Che cosa apre EyeCanSee, e che cosa sa salvare. Tutto funziona allo stesso modo 
 | WebP (animato: riprodotto nel visore) | webp | `image` |
 | GIF (animato: riprodotto nel visore) | gif | `image` |
 | BMP | bmp | `image` |
-| TIFF (più pagine: sfogliate nel visore) | tif, tiff | `image` |
+| TIFF (più pagine: sfogliate nel visore, tutte in un nuovo TIFF) | tif, tiff | `image` |
 | ICO, CUR | ico, cur | `image` |
 | TGA | tga | `image` |
 | QOI | qoi | `image` |
@@ -50,7 +50,7 @@ Le foto vengono raddrizzate secondo il loro orientamento EXIF. L'estensione è s
 
 ### RAW delle fotocamere
 
-I file 3FR, ARI, ARW, CR2, CR3, CRM, CRW, DCR, DCS, DNG, ERF, FFF, IIQ, KDC, MEF, MOS, MRW, NEF, NRW, ORF, ORI, PEF, QTK, RAF, RAW, RW2, RWL, SR2, SRF e SRW si leggono con `rawler` e sono stati provati con file veri di fotocamere Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic e Google e di un telefono Samsung Galaxy. EyeCanSee sviluppa i dati del sensore; quando il risultato esce di un solo colore uniforme (come con i DNG di alcuni telefoni Samsung Galaxy), mostra invece l'anteprima a grandezza piena salvata nel file. Le foto si vedono dritte, anche quelle verticali delle vecchie Canon (CRW, come la EOS 300D), che annotano la rotazione solo nei dati propri di Canon. Un RAW di una fotocamera che `rawler` non conosce ancora (come la Phase One P40+) viene sviluppato da ImageMagick dove è compilato con LibRaw (come nel pacchetto di Fedora); altrimenti si vede solo la piccola anteprima dentro il file.
+I file 3FR, ARI, ARW, CR2, CR3, CRM, CRW, DCR, DCS, DNG, ERF, FFF, IIQ, KDC, MEF, MOS, MRW, NEF, NRW, ORF, ORI, PEF, QTK, RAF, RAW, RW2, RWL, SR2, SRF e SRW si leggono con `rawler` e sono stati provati con file veri di fotocamere Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic e Google e di un telefono Samsung Galaxy. EyeCanSee sviluppa i dati del sensore; quando il risultato esce di un solo colore uniforme (come con i DNG di alcuni telefoni Samsung Galaxy), mostra invece l'anteprima a piena grandezza salvata nel file. Le foto si vedono dritte, anche quelle verticali delle vecchie Canon (CRW, come la EOS 300D), che annotano la rotazione solo nei dati propri di Canon. Un RAW di una fotocamera che `rawler` non conosce ancora (come la Phase One P40+) viene sviluppato da ImageMagick dove è compilato con LibRaw (come nel pacchetto di Fedora); altrimenti si vede solo la piccola anteprima dentro il file. Fanno eccezione i file Canon CR3 e CRM: li legge solo `rawler`, e non vengono mai passati a ImageMagick.
 
 ### Video e audio
 
@@ -79,7 +79,7 @@ Mostrati nella griglia come immagine e nel visore in 3D, disegnati dalla scheda 
 | AMF (anche compresso in zip, costellazioni, colori) | amf | `roxmltree` |
 | VRML 97 e X3D (XML e classico, anche compressi con gzip; file inclusi accanto; insiemi di linee e di punti, testi) | wrl, wrz, x3d, x3dv, x3dz, x3dvz | EyeCanSee, `roxmltree` |
 
-STEP, IGES e BREP richiedono il motore CAD, un componente aggiuntivo da scaricare una volta sola (7,5 MB su Windows, 10,7 MB su Linux): vedi [Componenti aggiuntivi](components.md).
+STEP, IGES e BREP richiedono il motore CAD, un componente aggiuntivo da scaricare una volta sola (7,5 MB su Windows, 10,7 MB su Linux): vedi [Componenti aggiuntivi](components.md). Legge ogni modello per conto suo e viene fermato dopo un certo tempo o oltre un limite di memoria: vedi [Modelli 3D](model-3d.md).
 
 ### Disegni CAD
 
@@ -87,8 +87,8 @@ Visti dall'alto (lo spazio modello, e i layout con **L**) e mostrati come immagi
 
 | Formato | Estensioni | Letto con |
 |---|---|---|
-| DWG (da R13 a 2018 e successivi; tipi di linea, spessori, retini, layout, font SHX) | dwg | `acadrust`, `encoding_rs` |
-| DXF (testo e binario, da R12 a 2018 e successivi; tipi di linea, spessori, retini, layout, font SHX) | dxf | `acadrust`, `encoding_rs` |
+| DWG (da R13 a 2018 e successivi; tipi di linea, spessori, tratteggi, layout, font SHX) | dwg | `acadrust`, `encoding_rs` |
+| DXF (testo e binario, da R12 a 2018 e successivi; tipi di linea, spessori, tratteggi, layout, font SHX) | dxf | `acadrust`, `encoding_rs` |
 | File di stampa HP-GL e HP-GL/2 (anche dentro PCL; penne, spessori, tipi di linea, unità utente, archi, etichette) | plt, hpgl, hpg, hgl | EyeCanSee |
 
 ### Documenti PDF
@@ -99,7 +99,7 @@ Mostrati con le pagine una sotto l'altra (vedi [Documenti PDF](pdf.md)).
 |---|---|---|
 | PDF (anche con password; livelli, testo da selezionare e cercare) | pdf | PDFium, con `hayro` come motore di scorta |
 
-I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una volta sola (6,9 MB su Windows, 6,8 MB su Linux): vedi [Componenti aggiuntivi](components.md).
+I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una volta sola (7,0 MB su Windows, 6,9 MB su Linux): vedi [Componenti aggiuntivi](components.md).
 
 ## Salvare le immagini
 
@@ -122,22 +122,26 @@ I documenti PDF hanno bisogno del motore PDF, un componente che si scarica una v
 | OpenEXR | – (virgola mobile a 32 bit) | ✓ | – | `image` |
 | Radiance HDR | – | – | – | `image` |
 | Farbfeld | – (16 bit per canale) | ✓ | – | `image` |
+| PDF (l'immagine su una pagina) | pagina: A4, A3, Letter o grande come l'immagine; con perdita (qualità 1–100, dettaglio del colore come in un JPEG) o senza perdita (8 o 16 bit per canale) | modalità senza perdita | ✓ | `pdf-writer` |
 
 - JPEG e Radiance HDR non hanno la trasparenza: le parti trasparenti vengono appoggiate sul bianco. La codifica aritmetica dà file più piccoli e il JPEG senza perdita copie identiche, ma molti programmi non sanno aprire né gli uni né le altre.
+- In un PDF la pagina è girata come l'immagine, che sta al centro con margini di 1 cm (nessuno sulla pagina grande come l'immagine) e non viene mai ingrandita oltre la sua misura naturale: la sua risoluzione, tra 96 e 300 dpi, o 96 dpi se non ne ha una. Un PDF con perdita contiene un JPEG, con le parti trasparenti sul bianco; uno senza perdita mantiene la trasparenza. Un'immagine con solo nero puro e bianco puro viene sempre salvata senza perdita, un bit per pixel. Per salvare un PDF non serve il [motore PDF](components.md); per vederlo sì.
 - Dopo una rotazione, **Salva** riscrive sopra l'originale solo JPEG (anche con estensione `.jfif` o `.jpe`), PNG, WebP, AVIF, TIFF, BMP, GIF e QOI, e i file PSD (vedi [Ruotare e riflettere](rotate.md)): un ICO contiene più dimensioni, OpenEXR e HDR più di quello che si vede.
 - Le HEIC le scrive FFmpeg, quello del sistema o quello che EyeCanSee scarica una volta sola: il programma non ha un suo codificatore HEVC, per i brevetti (vedi [Salva come](save-as.md)).
 - Una foto salvata da una HEIC a 10 bit o HDR (come le foto HDR dell'iPhone) diventa una foto a 8 bit senza HDR e perde le immagini ausiliarie, come la mappa di guadagno HDR e la mappa di profondità ([#388](https://github.com/IoSonoPiero/eyecansee/issues/388)).
+- In un TIFF un'immagine a 16 bit resta a 16 bit per canale, ma una in grigio con la trasparenza diventa a colori a 8 bit; un PNG la mantiene com'è.
 - EyeCanSee non scrive JPEG XL (nel programma non c'è ancora un codificatore).
 
 ## Metadati nelle immagini salvate
 
-I metadati (EXIF, XMP, IPTC, profilo colore) si possono mantenere in JPEG, PNG, WebP, AVIF, HEIC e TIFF; BMP mantiene solo la risoluzione.
+I metadati (EXIF, XMP, IPTC, profilo colore) si possono mantenere in JPEG, PNG, WebP, AVIF, HEIC, TIFF e PDF; BMP mantiene solo la risoluzione.
 
 - L'**EXIF** passa da JPEG, PNG, WebP, TIFF, HEIC, AVIF, JPEG XL, PSD e dai RAW di ogni marca (provato su 49 fotocamere; i Kodak KDC danno solo una parte del loro). Dai RAW passano i campi di fotocamera, obiettivo, scatto, GPS, autore e copyright, non la nota del produttore (i dati propri della marca), i cui riferimenti puntano dentro il file originale. Da JPEG, PNG e WebP la nota passa nelle copie JPEG, PNG, WebP e AVIF; da HEIC, AVIF e JPEG XL, e nelle copie TIFF, passa quando non dipende dalla sua posizione nel file (Apple, Google, Fujifilm, Nikon, Olympus, OM System) e resta fuori per le altre marche (Samsung, Xiaomi, Canon, Sony…). I tag che descrivono i dati RAW stessi (sensore, strisce, anteprime, calibrazione DNG) restano fuori.
 - In un JPEG l'EXIF e l'IPTC devono stare ciascuno in 64 KB. Un EXIF troppo grande perde prima la miniatura dell'originale, poi se serve la nota del produttore, così la fotocamera, la data e il luogo restano; un XMP troppo grande si divide (vedi sotto). Ciò che non ci sta nemmeno così resta fuori, e Salva come, il riepilogo di Converti e la finestra di salvataggio dell'editor dicono quale parte.
 - Il **profilo colore** viene da JPEG, PNG, WebP, TIFF, GIF, HEIC, AVIF, JPEG XL e PSD; da un JPEG XL anche quando nomina soltanto il suo spazio colore (per esempio Adobe RGB), non quando è il semplice sRGB. Un RAW riceve il profilo sRGB dei pixel che EyeCanSee ne sviluppa (dai Compact ICC Profiles CC0 di Clinton Ingram). Va nella copia solo se descrive i colori dei pixel scritti: il profilo CMYK di un JPEG CMYK, i cui pixel diventano RGB, resta fuori, come un profilo in scala di grigi in un file a colori o un profilo a colori in un JPEG con **Solo grigi**.
 - **XMP e IPTC** (autore, copyright, licenza, descrizioni, parole chiave) si mantengono in JPEG, PNG e TIFF; WebP e AVIF non hanno posto per l'IPTC, quindi i suoi campi vanno nell'XMP. Si leggono da JPEG, PNG, WebP, TIFF, HEIC, AVIF, PSD e PSB, e l'XMP anche da JPEG XL, dai RAW e dal file `.xmp` accanto a una foto, che per una foto RAW sostituisce l'XMP che c'è dentro e per le altre si aggiunge a quello (vedi [Informazioni sul file](metadata.md)). Dimensioni e orientamento nell'XMP vengono aggiornati e le miniature salvate da fotocamere e Photoshop restano fuori. In un JPEG un XMP più grande di 64 KB (quello di un telefono, con le sue grandi note del produttore) si divide come fanno Photoshop ed exiftool, una parte principale e una "estesa", e si rilegge intero. Le impostazioni di Lightroom e Camera Raw restano, segnate come già applicate, come fa Lightroom quando esporta una foto: così Lightroom e Camera Raw non le applicano una seconda volta. Dai RAW e dai loro file `.xmp` restano fuori, come la cronologia di darktable, perché EyeCanSee sviluppa la foto senza di esse.
-- I **testi di un PNG** (titolo, autore, descrizione, copyright, commento, e gli altri che i programmi ci scrivono, come le impostazioni di un generatore di immagini) e le sue informazioni sul colore senza profilo (gamma, primari, sRGB, cICP) restano come erano in una copia PNG; in JPEG, WebP, AVIF e TIFF titolo, autore, descrizione, copyright e commento vanno nell'XMP. Il **commento** di un JPEG resta in un JPEG e va nell'XMP degli altri formati, come il commento di un GIF. Con **Nessuno (solo il profilo colore)** testi e commenti restano fuori; le informazioni sul colore restano, come il profilo.
+- Un **PDF** li mantiene per ogni immagine: quello con perdita dentro il suo JPEG, come in un file JPEG; quello senza perdita (un'immagine in solo bianco e nero puro lo è sempre) nel suo XMP, dove si riscrivono la data, la fotocamera, l'obiettivo, lo scatto, il luogo, l'autore, la descrizione, il copyright e il commento dell'EXIF. La nota del produttore e i tag per cui l'XMP non ha un nome restano fuori, e un programma che legge solo l'EXIF non trova questi dati.
+- I **testi di un PNG** (titolo, autore, descrizione, copyright, commento, e gli altri che i programmi ci scrivono, come le impostazioni di un generatore di immagini) e le sue informazioni sul colore senza profilo (gamma, primari, sRGB, cICP) restano come erano in una copia PNG; in JPEG, WebP, AVIF, TIFF e PDF titolo, autore, descrizione, copyright e commento vanno nell'XMP. Il **commento** di un JPEG resta in un JPEG e va nell'XMP degli altri formati, come il commento di un GIF. Con **Nessuno (solo il profilo colore)** testi e commenti restano fuori; le informazioni sul colore restano, come il profilo.
 - I formati meno comuni letti tramite ImageMagick danno l'EXIF, l'XMP, l'IPTC e il profilo colore che ImageMagick ci trova (il profilo solo se è RGB, come i pixel scritti); i file di GIMP (XCF) solo il loro profilo colore, perché GIMP tiene il resto in una forma sua.
 - L'orientamento EXIF viene messo dritto, perché i pixel salvati sono già ruotati.
 - La **risoluzione** (per esempio 600 dpi, o punti per centimetro) e la sua unità passano da ogni originale che ne ha una (JPEG, PNG, TIFF, BMP, PSD, e l'EXIF di WebP, HEIC, AVIF, JPEG XL e RAW) a JPEG, PNG, TIFF, WebP, AVIF e BMP, anche quando l'immagine viene ridimensionata: i pixel cambiano, la risoluzione resta quella dell'originale. Un originale senza risoluzione dà un file senza, e così anche il salvataggio con **Metadati** su **Nessuno** (per un BMP, senza **Mantieni i metadati (solo la risoluzione)**; vedi [Salva come](save-as.md)).

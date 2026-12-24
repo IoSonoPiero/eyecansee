@@ -1,18 +1,18 @@
-//! STEP, IGES and BREP models through the CAD engine: Open CASCADE Technology with our small C
-//! interface (`tools/occt/ecs_occt.cpp`), a library downloaded when needed (`component::OCCT`).
-//! The engine reads paths: a local file is given as it is, one from a phone or a server goes to a
-//! temporary copy. Its surfaces come back as triangles with their colours and become a
-//! `model::Mesh` for the 3D viewer.
+//! STEP, IGES and BREP models through the CAD engine: Open CASCADE Technology with our small
+//! program (`tools/occt/`), downloaded when needed (`component::OCCT`) and started for each file
+//! (`occt_engine`, #175). The engine reads paths: a local file is given as it is, one from a phone
+//! or a server goes to a temporary copy. Its surfaces come back as triangles with their colours
+//! and become a `model::Mesh` for the 3D viewer.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
 use crate::model::{Builder, Mesh};
+use crate::occt_engine::{Raw, Use, no_copy};
 
 pub(crate) const OCCT: &[&str] = &["step", "stp", "iges", "igs", "brep", "brp"];
-/// The interface's version this EyeCanSee speaks (`ECS_OCCT_API`).
-const API: c_int = 1;
 
 /// A STEP, IGES or BREP file, when the engine is there or can be downloaded: without it the
 /// viewer offers the download (`cad_engine`).
@@ -38,28 +38,14 @@ pub(crate) fn occt_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| OCCT.contains(&e.to_lowercase().as_str()))
 }
 
-#[repr(C)]
-struct EcsMesh {
-    pos: *mut f32,
-    vertices: u32,
-    tris: *mut u32,
-    triangles: u32,
-    colors: *mut u8,
-    error: [c_char; 512],
-}
-
-struct Engine {
-    read: unsafe extern "C" fn(*const c_char, c_int, *mut EcsMesh) -> c_int,
-    free: unsafe extern "C" fn(*mut EcsMesh),
-    _lib: libloading::Library,
-}
-
-/// Where the engine is: `EYECANSEE_OCCT` (to try a build), otherwise the downloaded component.
-fn library() -> Option<PathBuf> {
+/// Where the engine is: `EYECANSEE_OCCT` (to try a build), otherwise the program in the
+/// component's folder.
+fn program() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("EYECANSEE_OCCT") {
         return Some(PathBuf::from(p));
     }
-    crate::component::OCCT.and_then(|c| crate::component::on_disk(&c))
+    let c = crate::component::OCCT?;
+    crate::component::path(&c).filter(|p| p.is_file()).map(crate::win_root::for_a_child)
 }
 
 /// The error without the engine: the grid shows the model's sign waiting for the download.
@@ -70,26 +56,7 @@ pub const MISSING: &str = "the CAD engine is missing";
 /// download (`component::Presence`).
 pub fn available() -> bool {
     static THERE: crate::component::Presence = crate::component::Presence::new();
-    THERE.get(|| library().is_some())
-}
-
-/// Loaded once found; until then looked for again (the download may arrive meanwhile).
-fn engine() -> Result<&'static Engine, String> {
-    static ENGINE: OnceLock<Engine> = OnceLock::new();
-    if let Some(e) = ENGINE.get() {
-        return Ok(e);
-    }
-    let path = library().ok_or(MISSING)?;
-    // SAFETY: our own library, checked by SHA-256 when downloaded; its functions have these types.
-    let e = unsafe {
-        let lib = libloading::Library::new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let api: unsafe extern "C" fn() -> c_int = *lib.get(b"ecs_occt_api\0").map_err(|e| e.to_string())?;
-        if api() != API {
-            return Err(format!("{}: interface {} instead of {API}", path.display(), api()));
-        }
-        Engine { read: *lib.get(b"ecs_occt_read\0").map_err(|e| e.to_string())?, free: *lib.get(b"ecs_occt_free\0").map_err(|e| e.to_string())?, _lib: lib }
-    };
-    Ok(ENGINE.get_or_init(|| e))
+    THERE.get(|| program().is_some())
 }
 
 /// A temporary copy of the file, deleted when dropped.
@@ -111,15 +78,17 @@ pub(crate) fn temp_prefix() -> String {
 /// the user can read, under a name nobody can work out beforehand, never written through a link
 /// or over a file already there (`create_new`).
 fn temp_copy(bytes: &[u8], ext: &str) -> Result<Temp, String> {
-    let (path, mut f) = crate::temp_file::create(&temp_prefix(), ext).map_err(|e| e.to_string())?;
+    let (path, mut f) = crate::temp_file::create(&temp_prefix(), ext).map_err(|e| no_copy(&e))?;
     let temp = Temp(path);
-    std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, bytes).map_err(|e| no_copy(&e))?;
     Ok(temp)
 }
 
 thread_local! {
     /// The model's own file on this computer, while it is read (`from_file`).
     static FILE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// What the model is read for, while it is read (`from_file_as`).
+    static USE: std::cell::Cell<Use> = const { std::cell::Cell::new(Use::Viewer) };
 }
 
 /// The file at `path` on this computer, for `from_file`: not through gvfs, slow and fragile
@@ -133,14 +102,20 @@ pub(crate) fn local(op: &crate::source::Store, path: &str) -> Option<PathBuf> {
 /// model for the engine, the engine gets that path, with no copy. Without it (a phone, a server)
 /// the engine gets a copy.
 pub(crate) fn from_file<T>(file: Option<PathBuf>, f: impl FnOnce() -> T) -> T {
+    from_file_as(file, Use::Viewer, f)
+}
+
+/// `from_file` for a thumbnail or the conversion of a folder (`use_`): their time and their lane.
+pub(crate) fn from_file_as<T>(file: Option<PathBuf>, use_: Use, f: impl FnOnce() -> T) -> T {
     /// Puts back what was there, also when `f` panics: the thread may read a remote file next.
-    struct Back(Option<PathBuf>);
+    struct Back(Option<PathBuf>, Use);
     impl Drop for Back {
         fn drop(&mut self) {
             FILE.set(self.0.take());
+            USE.set(self.1);
         }
     }
-    let _back = Back(FILE.replace(file));
+    let _back = Back(FILE.replace(file), USE.replace(use_));
     f()
 }
 
@@ -163,59 +138,71 @@ fn engine_file(bytes: &[u8], ext: &str) -> Result<(PathBuf, Option<Temp>), Strin
 }
 
 pub fn read(bytes: &[u8], name: &str) -> Result<Mesh, String> {
+    let use_ = USE.get();
+    read_with(program(), use_, use_.wait(), bytes, name)
+}
+
+/// The kind of model the engine is told: 0 STEP, 1 IGES, 2 BREP.
+pub(crate) fn kind_of(bytes: &[u8], name: &str) -> u8 {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
     // A STEP file says so in its first line, whatever its name (one named .iges was seen).
-    let kind = match ext.as_str() {
+    match ext.as_str() {
         _ if bytes.trim_ascii_start().starts_with(b"ISO-10303-21") => 0,
         "step" | "stp" => 0,
         "iges" | "igs" => 1,
         _ => 2,
-    };
-    if kind == 2 && endless(bytes) {
-        return Err("the BREP has geometry running to infinity".into());
     }
-    let engine = engine()?;
-    let (path, _copy) = engine_file(bytes, &ext)?;
-    let path = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-    // ponytail: one file at a time; Open CASCADE's document application is shared
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut m = EcsMesh { pos: std::ptr::null_mut(), vertices: 0, tris: std::ptr::null_mut(), triangles: 0, colors: std::ptr::null_mut(), error: [0; 512] };
-    // SAFETY: `m` is the struct the engine fills; it is freed by the engine below, once copied.
-    let r = unsafe { (engine.read)(path.as_ptr(), kind, &mut m) };
-    let mesh = if r == 0 {
-        // SAFETY: on success the engine gave `vertices` × 3 floats, `triangles` × 3 indices and,
-        // when not null, `triangles` × 3 colour bytes.
-        unsafe { copy(&m) }
-    } else {
-        // SAFETY: the engine writes a NUL-terminated message into `error`.
-        Err(unsafe { CStr::from_ptr(m.error.as_ptr()) }.to_string_lossy().into_owned())
-    };
-    // SAFETY: what `read` allocated, freed once.
-    unsafe { (engine.free)(&mut m) };
-    mesh
 }
 
-unsafe fn copy(m: &EcsMesh) -> Result<Mesh, String> {
-    let (nv, nt) = (m.vertices as usize, m.triangles as usize);
-    // SAFETY: sizes given by the engine with the pointers (see `read`).
-    let (pos, tris, colors) = unsafe {
-        (
-            std::slice::from_raw_parts(m.pos, nv * 3),
-            std::slice::from_raw_parts(m.tris, nt * 3),
-            (!m.colors.is_null()).then(|| std::slice::from_raw_parts(m.colors, nt * 3)),
-        )
-    };
+/// `read` with the engine `program`, for `use_`, within `wait`.
+fn read_with(program: Option<PathBuf>, use_: Use, wait: Duration, bytes: &[u8], name: &str) -> Result<Mesh, String> {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+    let kind = kind_of(bytes, name);
+    if kind == 2 && endless(bytes) {
+        log!("occt engine: not asked, the BREP has geometry running to infinity: {name}");
+        return Err(crate::occt_engine::endless());
+    }
+    let program = program.ok_or(MISSING)?;
+    let slow = (use_ == Use::Thumbnail).then(|| slow_key(bytes));
+    if slow.is_some_and(|key| too_slow().contains(&key)) {
+        log!("occt engine: not asked, no thumbnail in time before: {name}");
+        return Err(crate::occt_engine::timeout(wait));
+    }
+    let (path, _copy) = engine_file(bytes, &ext)?;
+    let read = crate::occt_engine::read(&program, &path, kind, use_, wait);
+    if let Some(key) = slow.filter(|_| read.as_ref().is_err_and(|e| *e == crate::occt_engine::timeout(wait))) {
+        too_slow().insert(key);
+    }
+    mesh(read?)
+}
+
+/// The models whose thumbnail took longer than its time, until EyeCanSee closes: every visit of
+/// their folder started the engine again for each of them, for all of that time. The viewer, which
+/// waits longer, still reads them.
+fn too_slow() -> std::sync::MutexGuard<'static, HashSet<(usize, u64)>> {
+    static MODELS: LazyLock<Mutex<HashSet<(usize, u64)>>> = LazyLock::new(Mutex::default);
+    MODELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What a model is known by in `too_slow`: its bytes, so that one changed is tried again, wherever
+/// it is.
+fn slow_key(bytes: &[u8]) -> (usize, u64) {
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hasher::write(&mut hash, bytes);
+    (bytes.len(), std::hash::Hasher::finish(&hash))
+}
+
+fn mesh(raw: Raw) -> Result<Mesh, String> {
     let mut b = Builder::default();
-    let pos = pos.as_chunks::<3>().0.to_vec();
-    let color = |i: usize| colors.map(|c| [c[i * 3], c[i * 3 + 1], c[i * 3 + 2]]);
-    b.add(pos, tris.as_chunks::<3>().0.iter().copied(), color)?;
+    let colors = raw.colors;
+    let color = |i: usize| colors.as_ref().and_then(|c| c.get(i).copied());
+    b.add(raw.pos, raw.tris, color)?;
     // CAD programs keep Z up.
     b.finish(true)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -276,7 +263,7 @@ mod tests {
     /// Doubt DC2 of the audit of 27/11, on Windows: the STEP in `EYECANSEE_STEP_FILE`, copied to a
     /// path of over 260 characters and read as the viewer reads a local file (`local`,
     /// `from_file`), with the engine in `EYECANSEE_OCCT`. The same path in the plain form is
-    /// tried too and only printed: on 4/12 in winvm it gave "not a STEP file, or damaged".
+    /// tried too and only printed: on 4/12 on Windows 11 it gave "not a STEP file, or damaged".
     #[cfg(windows)]
     #[test]
     #[ignore = "needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE"]
@@ -361,5 +348,101 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(inside, [(true, false), (false, true)]);
         assert_eq!((after, after_panic), ((false, true), (false, true)));
+    }
+
+    /// The pretend engine of `occt_engine`'s tests: it runs the model it is given as a shell script.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn fake(dir: &std::path::Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let program = dir.join(crate::occt_engine::PROGRAM);
+        std::fs::write(&program, "#!/bin/sh\n. \"$2\"\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // ETXTBSY for a moment while another test's thread starts a program (`occt_engine::tests`).
+        for _ in 0..100 {
+            match std::process::Command::new(&program).args(["0", "/dev/null"]).status() {
+                Ok(_) => break,
+                Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => panic!("{e}"),
+            }
+        }
+        program
+    }
+
+    /// A model read by the engine becomes the viewer's mesh, Z up, with its colour.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_engines_model_is_the_viewers() {
+        let dir = crate::test_folders::Scratch::new("eyecansee-occt-mesh");
+        // A triangle (0,0,0) (1,0,0) (0,1,0), red, as the engine writes it (octal escapes).
+        let script = "echo 'eyecansee-occt-engine 1'\nprintf 'ok 3 1 1\\n'\n\
+            printf '\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000'\n\
+            printf '\\000\\000\\200\\077\\000\\000\\000\\000\\000\\000\\000\\000'\n\
+            printf '\\000\\000\\000\\000\\000\\000\\200\\077\\000\\000\\000\\000'\n\
+            printf '\\000\\000\\000\\000\\001\\000\\000\\000\\002\\000\\000\\000\\377\\000\\000'\n";
+        let m = read_with(Some(fake(&dir)), Use::Viewer, Duration::from_secs(20), script.as_bytes(), "part.step").unwrap();
+        assert_eq!((m.tris.len(), m.colors.len()), (1, 1));
+        assert_eq!(m.colors[0], [255, 0, 0]);
+    }
+
+    /// What cannot be drawn is said as the engine's errors are: a BREP running to
+    /// infinity (the engine not even asked), an empty model, points too far apart.
+    #[test]
+    fn nothing_to_draw() {
+        use crate::occt_engine::{endless, no_surfaces};
+        let huge = format!("\nCASCADE Topology V1\n1 0 -{}.0\n", "2".repeat(104));
+        assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), huge.as_bytes(), "a.brep").err(), Some(endless()));
+        assert_eq!(mesh(Raw::default()).err(), Some(no_surfaces()));
+        let far = Raw { pos: vec![[-3e38, 0.0, 0.0], [3e38, 0.0, 0.0], [0.0, 3e38, 0.0]], tris: vec![[0, 1, 2]], colors: None };
+        assert_eq!(mesh(far).err(), Some(endless()));
+    }
+
+    /// Without the engine, the error the grid and the viewer know (`MISSING`), as with the library.
+    #[test]
+    fn without_the_engine() {
+        assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), b"ISO-10303-21;", "a.step").err().as_deref(), Some(MISSING));
+    }
+
+    /// A model from a phone or a server goes to a copy for the engine: the copy is deleted also
+    /// when the engine is stopped for its time.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn copy_deleted_after_the_time() {
+        let _one = COPIES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_folders::Scratch::new("eyecansee-occt-copy-time");
+        let seen = dir.join("seen");
+        let script = format!("echo 'eyecansee-occt-engine 1'\necho \"$2\" > '{}'\nexec sleep 30\n", seen.display());
+        let e = read_with(Some(fake(&dir)), Use::Thumbnail, Duration::from_millis(500), script.as_bytes(), "part.step");
+        assert_eq!(e.err(), Some(crate::occt_engine::timeout(Duration::from_millis(500))));
+        let copy = PathBuf::from(std::fs::read_to_string(&seen).unwrap().trim_end());
+        assert!(copy.file_name().unwrap().to_string_lossy().starts_with(&temp_prefix()), "{}", copy.display());
+        assert!(!copy.exists(), "{} left", copy.display());
+    }
+
+    /// A model whose thumbnail took longer than its time does not start the engine again at the next
+    /// visit of its folder, and says the same; the viewer still reads it, and so does the
+    /// thumbnail once it is another file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_thumbnail_out_of_time_is_not_tried_again() {
+        let _one = COPIES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_folders::Scratch::new("eyecansee-occt-thumbnail-time");
+        let (engine, seen) = (fake(&dir), dir.join("seen"));
+        let script = format!("echo 'eyecansee-occt-engine 1'\necho started >> '{}'\nexec sleep 30\n", seen.display());
+        let wait = Duration::from_millis(500);
+        let started = |use_: Use, script: &str| {
+            assert_eq!(read_with(Some(engine.clone()), use_, wait, script.as_bytes(), "part.step").err(), Some(crate::occt_engine::timeout(wait)));
+            std::fs::read_to_string(&seen).unwrap().lines().count()
+        };
+        assert_eq!([started(Use::Thumbnail, &script), started(Use::Thumbnail, &script)], [1, 1]);
+        assert_eq!(started(Use::Viewer, &script), 2);
+        assert_eq!(started(Use::Thumbnail, &format!("{script}# changed\n")), 3);
+    }
+
+    /// What a model is read for, while it is read, and back after (also with a panic).
+    #[test]
+    fn use_while_reading() {
+        let inside = from_file_as(None, Use::Thumbnail, || (USE.get(), from_file(None, || USE.get()), USE.get()));
+        let _ = std::panic::catch_unwind(|| from_file_as(None, Use::Batch, || panic!("broken model")));
+        assert_eq!((inside, USE.get()), ((Use::Thumbnail, Use::Viewer, Use::Thumbnail), Use::Viewer));
     }
 }

@@ -53,10 +53,10 @@ pub(crate) fn halves(img: &ColorImage, smallest: usize) -> Vec<ColorImage> {
     let mut out: Vec<ColorImage> = Vec::new();
     loop {
         let last = out.last().unwrap_or(img);
-        if last.size[0].max(last.size[1]) / 2 < smallest {
+        if last.resolution()[0].max(last.resolution()[1]) / 2 < smallest {
             return out;
         }
-        let (size, raw) = half_raw(last.size, last.as_raw());
+        let (size, raw) = half_raw(last.resolution(), last.as_raw());
         out.push(ColorImage::from_rgba_premultiplied(size, &raw));
     }
 }
@@ -97,7 +97,7 @@ impl Halved {
 /// Options > Look > Smooth pictures shown below 100% (#151), set at every frame (`set_smooth`):
 /// off, every picture is drawn from itself by the card's linear filter, as up to 0.76.2. The
 /// copies are still made, so that turning it on shows them at once; not those of the frames of
-/// an animation and of the pages (`Picture::set`).
+/// an animation (`Picture::set`).
 static SMOOTH: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn set_smooth(on: bool) {
@@ -148,7 +148,7 @@ pub(crate) fn level(scale: f32, copies: usize) -> usize {
 /// 33 MB of graphics memory a frame for a 4K video (audit 4.9).
 pub(crate) fn put(tex: &mut TextureHandle, image: impl Into<egui::ImageData>) {
     let image = image.into();
-    if tex.size() == image.size() {
+    if tex.resolution() == image.resolution() {
         tex.set_partial([0, 0], image, TextureOptions::LINEAR);
     } else {
         tex.set(image, TextureOptions::LINEAR);
@@ -177,7 +177,7 @@ pub(crate) struct Picture {
 }
 
 impl Picture {
-    pub(crate) fn new(ctx: &egui::Context, name: &str, image: ColorImage, halves: Vec<ColorImage>) -> Self {
+    pub(crate) fn new(ctx: &egui::Context, name: &str, image: impl Into<egui::ImageData>, halves: Vec<impl Into<egui::ImageData>>) -> Self {
         let halves = halves.into_iter().enumerate().map(|(i, h)| ctx.load_texture(format!("{name} 1/{}", 2 << i), h, TextureOptions::LINEAR)).collect();
         Self { tex: ctx.load_texture(name, image, TextureOptions::LINEAR), halves, version: 0, set_in: None }
     }
@@ -216,7 +216,7 @@ impl Picture {
         }
     }
 
-    /// Another picture in its place (the next frame of an animation, another page), with its
+    /// Another picture in its place (the next frame of an animation), with its
     /// copies made again: the old ones would still show the first.
     pub(crate) fn set(&mut self, ctx: &egui::Context, image: Arc<ColorImage>) {
         self.set_with(ctx, image, smooth() && filter() == crate::settings::SmoothFilter::Halves);
@@ -224,9 +224,14 @@ impl Picture {
 
     /// `set`, `used`: whether the picture is drawn from its halved copies (Options > Look). When
     /// not, none are made (audit 4.9): the filter reads the whole picture, and so it does when
-    /// they are turned on, until the next frame or page.
+    /// they are turned on, until the next frame.
     fn set_with(&mut self, ctx: &egui::Context, image: Arc<ColorImage>, used: bool) {
         let halves = if used { picture_halves(&image) } else { Vec::new() };
+        self.set_made(ctx, image, halves);
+    }
+
+    /// `set`, with the copies already made (`picture_halves`): a page of a TIFF (#439).
+    pub(crate) fn set_made(&mut self, ctx: &egui::Context, image: Arc<ColorImage>, halves: Vec<impl Into<egui::ImageData>>) {
         self.halves.truncate(halves.len());
         for (i, h) in halves.into_iter().enumerate() {
             match self.halves.get_mut(i) {
@@ -327,7 +332,7 @@ mod tests {
             delta.clear();
         }
         assert_eq!(whole, [true, false, false, true, false]);
-        assert_eq!(slot.as_ref().map(TextureHandle::size), Some([6, 4]));
+        assert_eq!(slot.as_ref().map(TextureHandle::resolution), Some([6, 4]));
         drop(slot);
         ctx.tex_manager().write().take_delta().clear();
     }
@@ -341,8 +346,8 @@ mod tests {
     /// The linear filter of the graphics card: `img` taken at the centre of each of `out` pixels,
     /// as when drawn on that many screen pixels. The grey of each.
     fn drawn(img: &ColorImage, out: [usize; 2]) -> Vec<f32> {
-        let [w, h] = img.size;
-        let at = |x: isize, y: isize| img.pixels[y.clamp(0, h as isize - 1) as usize * w + x.clamp(0, w as isize - 1) as usize].r() as f32;
+        let [w, h] = img.resolution();
+        let at = |x: isize, y: isize| img.pixels()[y.clamp(0, h as isize - 1) as usize * w + x.clamp(0, w as isize - 1) as usize].r() as f32;
         let mut v = Vec::new();
         for oy in 0..out[1] {
             for ox in 0..out[0] {
@@ -362,7 +367,7 @@ mod tests {
     /// As the viewer draws `img` on `out` pixels: the copy `level` chooses, through the filter.
     fn shown(img: &ColorImage, out: [usize; 2]) -> Vec<f32> {
         let copies = halves(img, 1);
-        match level(out[0] as f32 / img.size[0] as f32, copies.len()) {
+        match level(out[0] as f32 / img.resolution()[0] as f32, copies.len()) {
             0 => drawn(img, out),
             l => drawn(&copies[l - 1], out),
         }
@@ -400,7 +405,7 @@ mod tests {
             let average: Vec<f32> = (0..out[0] * out[1])
                 .map(|i| {
                     let (ox, oy) = (i % out[0], i / out[0]);
-                    let white = (0..k * k).filter(|j| edge.pixels[(oy * k + j / k) * 800 + ox * k + j % k].r() == 255).count();
+                    let white = (0..k * k).filter(|j| edge.pixels()[(oy * k + j / k) * 800 + ox * k + j % k].r() == 255).count();
                     255.0 * white as f32 / (k * k) as f32
                 })
                 .collect();
@@ -424,7 +429,7 @@ mod tests {
 
     #[test]
     fn halves_stop_at_the_smallest_side() {
-        let sizes: Vec<_> = halves(&pattern([1000, 300], |_, _| true), 128).iter().map(|h| h.size).collect();
+        let sizes: Vec<_> = halves(&pattern([1000, 300], |_, _| true), 128).iter().map(|h| h.resolution()).collect();
         assert_eq!(sizes, [[500, 150], [250, 75]]);
         assert!(halves(&pattern([200, 100], |_, _| true), 128).is_empty());
     }

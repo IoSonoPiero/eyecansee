@@ -426,7 +426,7 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     let slot = s.slot([out[0], rows], out);
     let key: Key = (source.id(), pic.version(), [uv.min.x, uv.min.y, uv.max.x, uv.max.y].map(f32::to_bits), out, mitchell);
     let extent = |o: &wgpu::Texture| egui::vec2(out[0] as f32 / o.width() as f32, out[1] as f32 / o.height() as f32);
-    let ask = s.slots[slot].memo.ask_sized(key, pic.on_card(s.ctx.cumulative_frame_nr()), [texture.width(), texture.height()].map(|v| v as usize), source.size());
+    let ask = s.slots[slot].memo.ask_sized(key, pic.on_card(s.ctx.cumulative_frame_nr()), [texture.width(), texture.height()].map(|v| v as usize), source.resolution());
     if matches!(ask, Ask::Waits | Ask::Again | Ask::Plain) {
         s.ctx.request_repaint();
     }
@@ -586,7 +586,7 @@ mod tests {
             0 => resample(grey, size, out),
             l => {
                 let c = &copies[l - 1];
-                resample(&c.pixels.iter().map(|p| p.r() as f32).collect::<Vec<_>>(), c.size, out)
+                resample(&c.pixels().iter().map(|p| p.r() as f32).collect::<Vec<_>>(), c.resolution(), out)
             }
         }
     }
@@ -707,7 +707,7 @@ mod tests {
     /// What one pass of a frame asks of its slot, for `pic` at `zoom`, the card holding a texture
     /// of `card` pixels.
     fn ask(memo: &mut Memo, pic: &Picture, zoom: u32, frame: u64, card: [usize; 2]) -> Ask {
-        memo.ask_sized((pic.id(), pic.version(), [0, 0, zoom, zoom], [100, 80], false), pic.on_card(frame), card, pic.size())
+        memo.ask_sized((pic.id(), pic.version(), [0, 0, zoom, zoom], [100, 80], false), pic.on_card(frame), card, pic.resolution())
     }
 
     /// Whether the pass asked for the frame to be drawn again.
@@ -758,7 +758,7 @@ mod tests {
                         assert_eq!(held, Some((card, frame.zoom)), "frame {f}, pass {pass}: what the card holds, at its zoom");
                     }
                     // Drawn where the picture of now goes, the place laid out with its size.
-                    stretched += usize::from(size(shown) != pic.size());
+                    stretched += usize::from(size(shown) != pic.resolution());
                     asked_again |= again(&a);
                 }
                 let behind = card != pic.version();

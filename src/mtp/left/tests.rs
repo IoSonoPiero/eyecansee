@@ -290,13 +290,19 @@ fn t5_a_refused_rename_keeps_the_copy_left() {
     assert!(phone_files.has("Download/a.mp4") && phone_files.has("Download/c.mp4") && !phone_files.has("Download/b.mp4"));
 }
 
-/// C1 on a real phone: a big copy inside its internal storage, made by the phone, cancelled and
-/// left while the phone is still copying (as "Close EyeCanSee" leaves it): written down with the
-/// size and the date of the original; once the phone is done, a new session removes it, and the
-/// original stays. `EYECANSEE_MTP_BIG`: a file the phone takes more than 30 s to copy inside its
-/// storage (6 GB on a Redmi Note 9 Pro; 2 GB took 20 s), left as it is; the copy goes to the
-/// folder `EyeCanSee-c1` at the top of that storage, removed at the end:
+/// C1 on a real phone, on Windows: a big copy inside its internal storage, made by the phone,
+/// cancelled and left while the phone is still copying (as "Close EyeCanSee" leaves it): written
+/// down with the size and the date of the original; once the phone is done, a new session
+/// removes it, and the original stays. `EYECANSEE_MTP_BIG`: a file the phone takes more than 30 s
+/// to copy inside its storage (6 GB on a Redmi Note 9 Pro; 2 GB took 20 s), left as it is; the
+/// copy goes to the folder `EyeCanSee-c1` at the top of that storage, removed at the end:
 /// `EYECANSEE_MTP=<serial> EYECANSEE_MTP_BIG="<storage>/Download/big.mp4" cargo test --release c1_copy_left_removed_live -- --ignored --nocapture`
+/// Windows only: the copy is left to the phone when WPD gives its call up, near 30 s. Through USB
+/// (Linux) mtp-rs 0.42 waits for the phone's answer as long as it is connected, so a copy is
+/// never left this way there, and Cancel removes it once the phone is done
+/// (`mtp_copy_cancel_live`); on Linux the copy is left by closing the program
+/// (`closing::c1b_close_eyecansee_live`) or by unplugging the phone.
+#[cfg(windows)]
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG"]
 fn c1_copy_left_removed_live() {
@@ -327,7 +333,7 @@ fn c1_copy_left_removed_live() {
             super::super::stay();
             println!("copy: {copied:?}");
             if copied != Err((super::super::across::LEFT, big.clone())) {
-                return Err(format!("the copy was not left to the phone (a file it copies in less than 30 s?): {copied:?}"));
+                return Err(format!("the copy was not left to the phone (a file it copies before Windows gives the call up, near 30 s?): {copied:?}"));
             }
             size
         };

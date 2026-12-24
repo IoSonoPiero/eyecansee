@@ -24,7 +24,7 @@ use crate::source::{Error, File, Store};
 
 /// The copies most recently opened that stay over the space chosen while EyeCanSee is open: the
 /// picture shown and its neighbours (`AROUND` on each side), and one more, which the saves read.
-const OPEN: usize = 2 * crate::AROUND + 2;
+const OPEN: usize = 2 * crate::viewer::AROUND + 2;
 
 /// The list of the copies in their folder, from the least recently opened.
 const INDEX: &str = "copies.json";
@@ -120,12 +120,20 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 fn folder() -> Option<PathBuf> {
     let dir = crate::thumbcache::cache_dir()?.join("open");
     std::fs::create_dir_all(&dir).ok()?;
+    private(&dir);
+    Some(dir)
+}
+
+/// The folder `dir` for the user only, and writable: made read-only meanwhile, no copy could be
+/// kept nor removed.
+fn private(dir: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    Some(dir)
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 impl Copies {
@@ -183,13 +191,17 @@ impl Copies {
         !self.list[at].entry.held.is_empty()
     }
 
+    /// The index written aside, then renamed. Where the folder takes no new file, in place: an
+    /// index left as it was lists again, with their dates, the copies emptied (COPRO, 23/12).
     fn save(&self) {
         let entries: Vec<&Entry> = self.list.iter().map(|c| &c.entry).collect();
         let (index, new) = (self.dir.join(INDEX), self.dir.join(format!("{INDEX}.new")));
         let _ = std::fs::remove_file(&new);
+        let json = serde_json::to_vec(&entries).unwrap_or_default();
         let written = crate::temp_file::new_private(&new)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, &serde_json::to_vec(&entries).unwrap_or_default()))
-            .and_then(|()| std::fs::rename(&new, &index));
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &json))
+            .and_then(|()| std::fs::rename(&new, &index))
+            .or_else(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { std::fs::write(&index, &json) } else { Err(e) });
         if let Err(e) = written {
             log!("open copies: index not written: {e}");
         }
@@ -309,14 +321,20 @@ impl Copies {
         self.save();
     }
 
-    /// The copies without a date: never opened again.
+    /// The copies without a date: never opened again. One that cannot be removed stays listed, so
+    /// that it is still counted (COPRO, 23/12: after a restart the question said 0).
     fn drop_undated(&mut self) {
         let mut at = 0;
         while at < self.list.len() {
             // One another window holds is still read by its saves (#130; at exit this window has
             // let its own go).
-            if self.list[at].entry.modified.is_empty() && !self.held(at) {
-                self.remove(at);
+            let e = &self.list[at].entry;
+            let gone = || {
+                let file = self.dir.join(&e.name);
+                std::fs::remove_file(&file).is_ok() || file.symlink_metadata().is_err()
+            };
+            if e.modified.is_empty() && !self.held(at) && gone() {
+                self.list.remove(at);
             } else {
                 at += 1;
             }
@@ -324,9 +342,19 @@ impl Copies {
     }
 
     /// All removed; the line for the log (`temp_file::remove_in`), `None` when there were none.
+    /// One that could not be removed stays listed, so that the next question counts it (CDZ: it
+    /// said 0 copies), but as never to open again: of no file (its file opened again gets a copy of
+    /// its own), undated, unchecked, held by none (`drop_undated` at the exit and at the start tries
+    /// it again).
     fn empty(&mut self) -> Option<String> {
-        let names: std::collections::HashSet<String> = self.list.drain(..).map(|c| c.entry.name).collect();
+        private(&self.dir);
+        let names: std::collections::HashSet<String> = self.list.iter().map(|c| c.entry.name.clone()).collect();
         let line = crate::temp_file::remove_in(&self.dir, "options: copies of files from phones and servers", |name| names.contains(name));
+        self.list.retain(|c| self.dir.join(&c.entry.name).symlink_metadata().is_ok());
+        for c in &mut self.list {
+            c.entry.key.clear();
+            (c.entry.modified, c.entry.held, c.checked, c.owner) = (String::new(), Vec::new(), false, None);
+        }
         self.save();
         line
     }
@@ -393,12 +421,14 @@ pub(crate) async fn read(op: &Store, path: &str) -> Result<Vec<u8>, Error> {
 }
 
 /// For the saves: the copy of `path`, if read or checked in this session, still what was written,
-/// and of the size the file has now on its phone or server, which is asked (else dropped).
+/// and of the size the file has now on its phone or server, which is asked (else dropped); nor one
+/// whose file has another date than it was listed with (`Store::redated`: only where that is sure).
+/// One not used is read from there again: a date taken for another costs that, never a question.
 pub(crate) async fn kept(op: &Store, path: &str) -> Option<Vec<u8>> {
     let key = key(op, path)?;
-    let (file, sha, len, gone) = with(|copies| {
+    let (file, sha, len, modified, gone) = with(|copies| {
         let c = copies.list.iter().find(|c| c.entry.key == key && c.checked)?;
-        Some((copies.dir.join(&c.entry.name), c.entry.sha, c.entry.len, c.owner.as_ref().is_some_and(|o| o.strong_count() == 0)))
+        Some((copies.dir.join(&c.entry.name), c.entry.sha, c.entry.len, c.entry.modified.clone(), c.owner.as_ref().is_some_and(|o| o.strong_count() == 0)))
     })
     .flatten()?;
     let now = if gone {
@@ -413,13 +443,14 @@ pub(crate) async fn kept(op: &Store, path: &str) -> Option<Vec<u8>> {
             }
         }
     };
+    let redated = now == Some(len) && op.redated(path, &modified).await;
     match std::fs::read(&file) {
-        Ok(bytes) if now == Some(len) && sha256(&bytes) == sha => {
+        Ok(bytes) if now == Some(len) && !redated && sha256(&bytes) == sha => {
             log!("{path:?} read from its open copy on this computer");
             Some(bytes)
         }
         _ => {
-            log!("open copy of {path:?} not used: the file is not the one read (size {now:?}, was {len})");
+            log!("open copy of {path:?} not used: the file is not the one read (size {now:?}, was {len}; another date: {redated})");
             with(|c| c.forget(&key));
             None
         }
@@ -521,6 +552,73 @@ mod tests {
         crate::source::BYTES_READ.with(|n| n.set(0));
         rt.block_on(view(&op, path, Some(&listed(path, new.len(), "2026-11-30T10:09:00Z")), Use::View, false)).unwrap();
         assert!(crate::source::BYTES_READ.with(std::cell::Cell::get) > 0, "a file with another date not read again");
+    }
+
+    /// Audit 24/12, D286: the file of a phone changed by another program while it is open, its size
+    /// the same: its date tells, and a save is not made over it. One only touched is read again,
+    /// and is the same; one whose date was not known when it was opened goes by its size, as before.
+    /// On mtp-rs's virtual phone.
+    #[test]
+    fn a_phone_file_of_another_date_is_not_its_copy() {
+        use crate::save_back::pages::still;
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (before, other) = (jpeg(64, 48), jpeg(64, 48).into_iter().rev().collect::<Vec<_>>());
+        let root = std::env::temp_dir().join(format!("eyecansee-copies-dated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("DCIM")).unwrap();
+        let put = |bytes: &[u8], secs: u64| {
+            std::fs::write(root.join("DCIM/a.jpg"), bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(root.join("DCIM/a.jpg")).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_601 + secs)).unwrap();
+        };
+        put(&before, 0);
+        let serial = format!("eyecansee-test-dated-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let path = "Internal storage/DCIM/a.jpg";
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let open = |dated: bool| {
+            forget(&op, path);
+            let f = rt.block_on(op.list("Internal storage/DCIM/")).unwrap().files.into_iter().find(|f| f.path == path).unwrap();
+            rt.block_on(view(&op, path, dated.then_some(&f), Use::View, true)).unwrap_or_else(|_| panic!("not opened"));
+            rt.block_on(kept(&op, path)).is_some()
+        };
+        let same = || rt.block_on(still(&op, path, sha256(&before))).unwrap();
+        let mut got = Vec::new();
+        for dated in [true, false] {
+            for (bytes, name) in [(&other, "changed"), (&before, "touched")] {
+                put(&before, 0);
+                let copied = open(dated);
+                put(bytes, 100);
+                got.push((name, dated, copied, same()));
+            }
+        }
+        forget(&op, path);
+        drop((op, rt));
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(got, [("changed", true, true, false), ("touched", true, true, true), ("changed", false, true, true), ("touched", false, true, true)], "(what, dated, its copy read, said to be the same)");
+    }
+
+    /// The same on an FTP server, whose listing (MLSD) and MLST write one date in two ways: the
+    /// copy of a file not touched is read; not with another date; one to the minute, as LIST gives
+    /// it, says nothing. Server: `ftp::tests::fake`, `/dup-big/`.
+    #[test]
+    fn an_ftp_date_is_compared_when_it_can_be() {
+        let (target, _) = crate::ftp::tests::fake::start();
+        let (op, path) = (Store::Ftp(crate::ftp::Server::shared(target)), "dup-big/photo.jpg");
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let f = rt.block_on(op.list("dup-big/")).unwrap().files.into_iter().find(|f| f.path == path).unwrap();
+        let date: i64 = f.modified.parse().unwrap();
+        for (modified, read) in [(date, true), (date + 1, false), (date - date % 60, true)] {
+            let f = listed(path, f.size as usize, &modified.to_string());
+            rt.block_on(view(&op, path, Some(&f), Use::View, true)).unwrap_or_else(|_| panic!("not opened"));
+            assert_eq!(rt.block_on(kept(&op, path)).is_some(), read, "listed as {modified}, {date} now");
+        }
+        forget(&op, path);
     }
 
     /// Copies in a folder of their own (the common one is the other tests'), up to `limit` bytes.
@@ -672,6 +770,110 @@ mod tests {
         assert_eq!(said, Some(format!("options: copies of files from phones and servers: 1 removed, 1 not removed; {why}: {name}")));
     }
 
+    /// CDZ (14/12): a copy that could not be removed stays in the list, so the next question of
+    /// Options > "Delete the copies…" counts it (it said 0 copies) and a second Empty tries it
+    /// again; but without its date and unchecked, as one never to open again: neither the viewer
+    /// (`same`) nor the saves (`kept`) read it, and the exit (as the start) tries to remove it again.
+    #[test]
+    fn a_copy_that_stayed_is_still_counted() {
+        let mut c = copies("empty-stayed", 1 << 20);
+        for n in 1..=2 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        let stuck = c.list[0].entry.name.clone();
+        // A folder with the copy's name: no system removes it as a file.
+        let path = c.dir.join(&stuck);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        c.empty();
+        // As `stats` does it: the index read again first.
+        c.sync();
+        let after = c.stats();
+        let left: Vec<_> = c.list.iter().map(|c| (c.entry.name.clone(), c.entry.modified.is_empty(), c.checked, c.entry.held.is_empty())).collect();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, [1; 10]).unwrap();
+        c.close();
+        let (closed, there) = (c.stats(), path.exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!(after, (1, 10), "the copy left on the disk not counted");
+        assert_eq!(left, [(stuck, true, false, true)], "(name, undated, checked, held by none)");
+        assert_eq!((closed, there), ((0, 0), false), "at exit the copy left not removed");
+    }
+
+    /// COPRO (23/12): the folder of the copies made read-only while EyeCanSee is open: Empty makes
+    /// it writable again, as each copy kept does, and removes them. Neither the copies nor the
+    /// index could be changed, and the copies "deleted" were opened again.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_is_emptied() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut c = copies("empty-read-only", 1 << 20);
+        for n in 1..=2 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        c.empty();
+        c.sync();
+        let (after, files) = (c.stats(), std::fs::read_dir(&c.dir).unwrap().count());
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!((after, files), ((0, 0), 1), "(copies counted, their bytes), files with the index");
+    }
+
+    /// COPRO (23/12): where the folder takes no new file (its permissions not the user's to change),
+    /// the index is written in place: what Empty says of the copies that stayed is not lost.
+    #[cfg(unix)]
+    #[test]
+    fn the_index_is_written_in_a_folder_that_takes_no_new_file() {
+        use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
+        let mut c = copies("index-in-place", 1 << 20);
+        let (key, f) = file(1);
+        c.keep(key.clone(), &[1; 10], Some(&f), None);
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        c.list[0].entry.modified.clear();
+        c.save();
+        let mut again = Copies::open(c.dir.clone(), 1 << 20);
+        let (counted, opened) = (again.stats(), again.same(&key, &f).is_some());
+        std::fs::set_permissions(&c.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!((counted, opened), ((1, 10), false), "the copy without a date opened again");
+    }
+
+    /// COPRO (23/12): a copy that cannot be removed is counted as long as it is on the disk: also
+    /// once its file is opened again from its phone or server, and after a restart (it said 0).
+    #[test]
+    fn a_copy_that_stays_is_counted_until_it_goes() {
+        let mut c = copies("stays-counted", 1 << 20);
+        let (key, f) = file(1);
+        c.keep(key.clone(), &[1; 10], Some(&f), None);
+        // A folder with the copy's name: no system removes it as a file.
+        let path = c.dir.join(&c.list[0].entry.name);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        c.empty();
+        c.sync();
+        let opened = c.same(&key, &f).is_some();
+        c.keep(key.clone(), &[2; 5], Some(&listed(&f.path, 5, &f.modified)), None);
+        c.sync();
+        let reopened = c.stats();
+        c.close();
+        // The start: the list as the index has it (`with`).
+        let mut c = Copies { dir: c.dir.clone(), list: Vec::new(), limit: 1 << 20, me: c.me.clone() };
+        c.sync();
+        c.tidy();
+        c.sync();
+        let restarted = c.stats();
+        std::fs::remove_dir(&path).unwrap();
+        c.close();
+        let gone = c.stats();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert!(!opened, "a copy deleted opened again");
+        assert_eq!((reopened, restarted, gone), ((2, 15), (2, 15), (1, 5)), "opened again from the server, after a restart, once it can go");
+    }
+
     #[test]
     fn emptying_removes_them_all() {
         let mut c = copies("empty", 1 << 20);
@@ -694,7 +896,7 @@ mod tests {
     /// and the viewer's read called them on the program's runtime, which has one worker for each
     /// processor (`Runtime::new`). On a PC with two processors, two files of 200 MB (the picture
     /// and a neighbour, from a phone or a server) held both workers: a task that ticks every
-    /// millisecond on the same runtime was 100-230 ms late on IronManL with `taskset -c 0,1`
+    /// millisecond on the same runtime was 100-230 ms late on a desktop PC with `taskset -c 0,1`
     /// (`notes/rapporti/giorno-2026-12-16/provelinux.md`). Here the runtime has two workers, as
     /// such a PC, and the files are read as the viewer does, kept the first time and from their
     /// copy the second: the ticker is at most 50 ms late. Ignored: 1 GB of memory and timing.

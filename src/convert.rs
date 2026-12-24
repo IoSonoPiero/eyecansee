@@ -11,15 +11,18 @@ use crate::mipmap::{Halved, Picture};
 use crate::batch::with_ext;
 use crate::encode::{Format, Options, Original};
 
-mod folder;
+pub(crate) mod folder;
 mod format_ui;
-mod name_row;
+mod measures;
+pub(crate) mod name_row;
+mod pages;
+mod panel;
 mod panes;
+mod split;
 
-pub(crate) use format_ui::{format_entry, format_options, meta_choice};
-use format_ui::{format_choice, meta_options};
-use name_row::{Press, name_row};
-use panes::convert_images;
+use format_ui::Names;
+pub(crate) use format_ui::{format_entries, format_entry, format_options, meta_choice};
+use name_row::Press;
 
 /// The original decoded, its texture and file size.
 type Loaded = Result<(Arc<Original>, Picture, u64), String>;
@@ -40,12 +43,12 @@ pub struct Window {
     /// What the file shown leaves out of the original's metadata, too large for a JPEG (#217).
     left_out: crate::encoders::LeftOut,
     name: String,
+    /// Where the line between the two images is (`split`): 0 the left edge, 1 the right one.
+    split: f32,
     /// 100%: one image pixel per screen pixel, moved by dragging (`pan` = centre, in image pixels).
     actual: bool,
     pan: egui::Vec2,
     saving: bool,
-    /// Height of the part under the images, measured at the last frame.
-    bottom_h: f32,
     error: Option<String>,
     /// A new image from the editor: no file yet, so no size on disk to show or compare with.
     unsaved: bool,
@@ -65,7 +68,9 @@ pub struct Window {
     /// compare sizes with; the viewer stays on the video once it is saved.
     frame: Option<f64>,
     /// The frame or page the viewer showed of an image with more than one (#440): the one saved.
-    at: Option<usize>,
+    pub(crate) at: Option<usize>,
+    /// All the pages of a TIFF go in the new one (`pages`), not only the page shown.
+    pub(crate) all_pages: bool,
     /// The number of the picture this page asked for (`ask`): another is not its own (#200).
     pub(crate) asked: u64,
     /// The frame of a video with its subtitles on (#193): whether they are in it (the box With
@@ -125,10 +130,10 @@ impl Window {
             result: None,
             left_out: Default::default(),
             name,
+            split: 0.5,
             actual: false,
             pan: egui::Vec2::ZERO,
             saving: false,
-            bottom_h: 300.0,
             error: None,
             unsaved: false,
             place: None,
@@ -138,6 +143,7 @@ impl Window {
             from_viewer: false,
             frame: None,
             at: None,
+            all_pages: true,
             asked: ask(),
             subtitles: None,
             grabbing: false,
@@ -163,6 +169,12 @@ impl Window {
     #[cfg(test)]
     pub(crate) fn read(&self) -> Option<&Arc<Original>> {
         self.original.as_ref().and_then(|o| o.as_ref().ok()).map(|(o, ..)| o)
+    }
+
+    /// The error the page shows, if any.
+    #[cfg(test)]
+    pub(crate) fn error_shown(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 }
 
@@ -227,7 +239,7 @@ impl crate::App {
         }
         w.original = Some(r.map(|(original, preview, size)| {
             if before != Some((original.image.width(), original.image.height())) {
-                w.pan = egui::vec2(preview.image.size[0] as f32, preview.image.size[1] as f32) / 2.0;
+                w.pan = egui::vec2(preview.image.resolution()[0] as f32, preview.image.resolution()[1] as f32) / 2.0;
             }
             // With its halves, made where it was read: shown fitted, smaller than its pixels (`mipmap`).
             (original, Picture::halved(ctx, "convert-original", preview), size)
@@ -273,21 +285,29 @@ impl crate::App {
     }
 
     pub(crate) fn convert_saved(&mut self, asked: &str, r: Result<String, crate::source::Error>) {
+        let stopped = self.ending.quit_jobs.saved(asked);
         match r {
             Ok(path) => {
                 log!("saved as {path:?}");
                 // From the editor, on a place the grid no longer shows, or into a folder of another
                 // device: nothing there to select or list again.
                 let here = self.convert.as_ref().is_none_or(|w| w.dest_base(&self.base) == self.base);
+                // A file the grid never lists (a PDF, in a build without the feature `pdf`) is nothing
+                // to select, or the viewer can go to: it says where the file is.
+                let listed = here && crate::decode::is_media(&path);
                 let w = self.convert.take();
                 let from_viewer = w.as_ref().is_some_and(|w| w.from_viewer);
                 let shown = w.as_ref().map_or_else(|| path.clone(), |w| crate::navigation::shown(w.dest_base(&self.base), &path));
                 // The page's picture of the new file: the viewer draws it until the file is read.
-                let preview = w.as_ref().and_then(|w| match &w.result {
+                // Not of all the pages: the viewer opens them on the first, not on the one it was on.
+                let whole = w.as_ref().is_some_and(|w| w.at != Some(0) && self.convert_whole(w));
+                // Nor of a PDF, which the viewer shows as a page, with its margins.
+                let preview = w.as_ref().filter(|w| !whole && w.options.format != Format::Pdf).and_then(|w| match &w.result {
                     Some(Ok((_, preview))) => preview.clone(),
                     _ => None,
                 });
-                self.save_as_format = w.map(|w| w.options.format).or(self.save_as_format);
+                // Not PDF: the next photo is proposed in the format used before it (Piero, 23/12).
+                self.save_as_format = w.map(|w| w.options.format).filter(|f| *f != Format::Pdf).or(self.save_as_format);
                 // Opened from the editor: the page under it closes now that the file is written,
                 // before the viewer under it changes and says where the file went.
                 if self.editor.as_mut().is_some_and(|w| w.save_as_ended(true)) {
@@ -297,17 +317,24 @@ impl crate::App {
                     // only in the open folder, the only one listed for it.
                     // Saved elsewhere, a copy saved before it is not selected either (issue #98):
                     // the viewer stays on the image edited.
-                    self.select_after = (here && crate::source::parent(&path) == self.dir).then(|| path.clone());
+                    self.select_after = (listed && crate::source::parent(&path) == self.dir).then(|| path.clone());
                 }
-                if let Some(after) = viewer_after(from_viewer, Some(&path), here, &self.dir) {
+                if let Some(after) = viewer_after(from_viewer, Some(&path), listed, &self.dir) {
                     self.viewer_saved_as(after, &path, &shown, preview);
                 }
                 if here {
                     self.relist(crate::source::parent(&path));
                 }
             }
+            // Stopped by "Close EyeCanSee", which goes on: no error. The page goes, so that the
+            // editor under it asks about its changes (Piero, 22/12).
+            Err((crate::save_stop::STOPPED, _)) if stopped => {
+                log!("save as {asked:?}: stopped by Close EyeCanSee");
+                self.convert = None;
+            }
             Err((id, detail)) => {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
+                self.save_as_failed();
                 if let Some(w) = &mut self.convert {
                     w.saving = false;
                     w.error = Some(self.i18n.error(id, &detail));
@@ -329,13 +356,13 @@ impl crate::App {
             ViewerAfter::Stay => {
                 self.turn = Default::default();
                 let shown = crate::address::without_password(shown);
-                self.tell("convert-saved-elsewhere-title", self.i18n.t_args("convert-saved-elsewhere", &[("path", &crate::save_dialogs::md(&shown))]));
+                self.tell_saved_as("convert-saved-elsewhere-title", "convert-saved-elsewhere", &shown);
             }
         }
     }
 
     /// Drawn in place of the whole interface, as a page of its own: a window could not cover the
-    /// menu, tool and status bars, and the two images need all the room there is.
+    /// menu, tool and status bars, and the image needs all the room there is.
     pub(crate) fn convert_page(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
         let Some(mut w) = self.convert.take() else { return };
@@ -398,36 +425,42 @@ impl crate::App {
     }
 
     /// Save pressed: the new file written as `final_name` in `dir`.
-    pub(crate) fn convert_save(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str) {
+    pub(crate) fn convert_save(&mut self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str) {
         self.convert_save_to(ctx, w, dir, final_name, cfg!(windows));
     }
 
     /// `convert_save` on Windows (`windows`) or not: a test plays Windows on Linux.
-    fn convert_save_to(&self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str, windows: bool) {
+    fn convert_save_to(&mut self, ctx: &egui::Context, w: &mut Window, dir: &str, final_name: &str, windows: bool) {
         let Some(Ok((bytes, _))) = &w.result else { return };
         // A name Windows cannot hold ("Beach 12:30" from a server) would go into a hidden stream
         // of another file: not written, said as Convert says it (DS6), the page left open.
-        let to = w.dest_store().cloned().or_else(|| self.loader.as_ref().map(crate::loader::Loader::store));
-        if !crate::source::new_name_fits(to.is_some_and(|s| crate::source::windows_folder(windows, &s)), final_name) {
+        let to = pages::destination(w, self);
+        if !crate::source::new_name_fits(to.as_ref().is_some_and(|s| crate::source::windows_folder(windows, s)), final_name) {
             log!("{}", failed_line("save as: name", &format!("{dir}{final_name}"), crate::fault::NAME_NOT_HERE, final_name));
             w.error = Some(self.i18n.error(crate::fault::NAME_NOT_HERE, final_name));
             return;
         }
         let (path, bytes) = (format!("{dir}{final_name}"), bytes.clone());
+        // A phone is given the whole file: never stopped (`quit_jobs`).
+        let phone = matches!(to, Some(crate::source::Store::Mtp(_)));
+        let stop = crate::save_stop::Stop::default();
         let sent = match (w.dest_store(), &self.loader) {
-            (Some(store), _) => self.save_in_place(ctx, store.clone(), path, bytes),
+            _ if let Some(to) = to.as_ref().filter(|_| self.convert_whole(w)) => self.save_all_pages(ctx, w, to.clone(), path.clone(), stop.clone()),
+            (Some(store), _) => self.save_in_place(ctx, store.clone(), path.clone(), bytes, stop.clone()),
             (None, Some(loader)) if self.convert_free(w, dir, final_name).is_some() => {
-                loader.save(path, bytes);
+                loader.save(path.clone(), bytes, stop.clone());
                 true
             }
             // Without the folder's names (a listing gone or in error) the name shown may be taken,
             // the original's even: written under a name free there, read again (audit 27/11 F.3).
-            (None, Some(loader)) => self.save_in_place(ctx, loader.store(), path, bytes),
+            (None, Some(loader)) => self.save_in_place(ctx, loader.store(), path.clone(), bytes, stop.clone()),
             (None, None) => false,
         };
         if sent {
             w.saving = true;
             w.error = None;
+            // Counted until written, the page closed or not: the ✕ asks meanwhile (LL3).
+            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path, phone, stop });
         }
     }
 
@@ -440,10 +473,15 @@ impl crate::App {
         if let Some(f) = &w.folder {
             return Some(f.free(name));
         }
-        let here = w.dest_base(&self.base) == self.base;
+        self.listed_free(w.dest_base(&self.base), dir, name)
+    }
+
+    /// `name` if free in `dir` of the place `base`, otherwise the first free one beside it, from the
+    /// names the grid has; `None`: it has no good listing of that folder.
+    pub(crate) fn listed_free(&self, base: &str, dir: &str, name: &str) -> Option<String> {
         // What the grid does not show is taken too: a hidden "e (2).jpg" was overwritten, and a
         // file hidden by the filter of Ctrl+I (audit 6/12 F.1).
-        let l = self.names_of(dir).filter(|_| here)?;
+        let l = self.names_of(dir).filter(|_| base == self.base)?;
         let names = || l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| crate::source::name(p).trim_end_matches('/')).chain(l.unseen.iter().map(String::as_str));
         Some(crate::source::free_name_by(|n| names().any(|t| crate::source::same_name(t, n)), name))
     }
@@ -451,10 +489,10 @@ impl crate::App {
     /// Save as… from the editor, into a folder chosen, or with no good listing of its folder:
     /// written there (`place`, `folder`), under a name free there: the grid may show another place,
     /// whose names say nothing of that folder. `true`: sent.
-    fn save_in_place(&self, ctx: &egui::Context, store: crate::source::Store, path: String, data: Arc<Vec<u8>>) -> bool {
+    pub(crate) fn save_in_place(&self, ctx: &egui::Context, store: crate::source::Store, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) -> bool {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.rt.spawn(async move {
-            let r = write_free(&store, &path, data.to_vec()).await;
+            let r = crate::save_stop::write_free(&store, &path, data.to_vec(), &stop).await;
             let _ = tx.send(crate::loader::Msg::Saved(path, r));
             ctx.request_repaint();
         });
@@ -480,9 +518,10 @@ impl crate::App {
             let (original, options, generation, tx, ctx2, stop) = (original.clone(), w.options, w.generation, self.tx.clone(), ctx.clone(), w.preview_stop.flag());
             crate::logging::spawn_named("convert-preview", move || {
                 let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
+                let unwanted = stopped.clone();
                 let r = crate::heic_write::stopping_when(stopped, || encoded(&original, &options)).map(|bytes| {
                     // Its halves made here too, not on the window's thread (audit 3.10).
-                    let preview = crate::decode::decode(&bytes, &format!("x.{}", options.format.ext())).ok().map(Halved::of);
+                    let preview = if unwanted() { None } else { decoded_back(&original, &options, &bytes).map(Halved::of) };
                     (Arc::new(bytes), preview)
                 });
                 if tx.send(crate::loader::Msg::Encoded(generation, r)).is_ok() {
@@ -492,84 +531,39 @@ impl crate::App {
         }
     }
 
-    /// Everything under the title: the two images, then what each one is, with the options and
-    /// the name on the side of the new one, and the button pressed.
+    /// Everything under the title (`panel`), and the button pressed.
     fn convert_body(&self, ui: &mut egui::Ui, w: &mut Window, folder: &str) -> Option<Press> {
         let i18n = &self.i18n;
-        let t = |id| i18n.t(id);
-        let mut save = None;
         let original = match &w.original {
             None => {
                 ui.centered_and_justified(|ui| ui.spinner());
-                return save;
+                return None;
             }
             // Too large for the memory: the question is over the page (`convert_page`).
-            Some(Err(e)) if crate::view_memory::need_of(e).is_some() => return save,
+            Some(Err(e)) if crate::view_memory::need_of(e).is_some() => return None,
             Some(Err(e)) => {
                 crate::error_bar::inline(ui, &i18n.cannot_load(crate::source::name(&w.path), e));
-                return save;
+                return None;
             }
             Some(Ok(o)) => o.clone(),
         };
         // A new image has no file: no size on disk, no percentage of it (issue #99).
         let (image, tex, size) = (&original.0.image, &original.1, (!w.unsaved && w.frame.is_none()).then_some(original.2));
-        let half = (ui.available_width() - GAP) / 2.0;
-        // The images get what the options below leave (their height measured at the last frame).
-        let pane = egui::vec2(half, (ui.available_height() - 22.0 - 16.0 - w.bottom_h).max(120.0));
-        convert_images(ui, w, i18n, tex, half, pane);
-        ui.add_space(4.0);
         let size_text = |(w, h): (u32, u32)| i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]);
-        // As the image above shows it: turned as in the viewer, the numbers of the right side.
-        let pixels = size_text(panes::shown_size((image.width(), image.height()), w.options.turn));
-        // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
-        let saved = size_text(saved_size((image.width(), image.height()), &w.options));
-        // The other frames or pages are not in the new file (as Convert… says, leaving them out):
-        // its size says nothing beside that of the whole original.
-        let one_of_more = w.place.is_none() && self.animated.contains(&w.path);
-        let bottom = ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            ui.vertical(|ui| {
-                ui.set_width(half);
-                self.original_info(ui, w, &pixels, size);
-            });
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.set_width(half);
-                self.result_info(ui, w, &saved, size.filter(|_| !one_of_more));
-                ui.add_space(6.0);
-                format_choice(ui, w, i18n);
-                let image = &original.0.image;
-                format_options(ui, &mut w.options, image.color().has_alpha(), image.width().max(image.height()) > crate::encode::ICO_SIDE, i18n);
-                meta_options(ui, &mut w.options, (&original.0, w.covered), i18n);
-                if let Some(with) = &mut w.subtitles {
-                    ui.checkbox(with, t("save-frame-subtitles"));
-                }
-                if one_of_more {
-                    ui.label(crate::theme::alert(t("convert-first-only")));
-                }
-                // A 3D model read otherwise than its file says (#179): the new file has it so.
-                for line in crate::model::saved_lines(i18n, crate::source::name(&w.path), &original.0.notes) {
-                    ui.label(crate::theme::alert(line));
-                }
-                // Metadata too large for a JPEG (#217), for the file shown: kept, as its preview,
-                // while the next one is made (the line came and went, SL2).
-                if w.left_out.any() {
-                    ui.label(crate::theme::alert(i18n.t_args("convert-meta-too-large", &[("parts", &w.left_out.parts(&i18n.t("list-and")))])));
-                }
-                // The folder and the name belong to the new image, so they sit on its side.
-                ui.add_space(6.0);
-                folder::folder_row(ui, w, i18n, folder);
-                save = name_row(ui, w, i18n, half, |w| self.convert_dest(w).1);
-            });
-        })
-        .response;
-        // Measured, for the next frame: the options change with the format.
-        let used = bottom.rect.height() + 8.0;
-        if (used - w.bottom_h).abs() > 1.0 {
-            w.bottom_h = used;
-            ui.ctx().request_repaint();
-        }
-        save
+        // The other frames or pages are not in the new file shown: its size says nothing beside
+        // that of the whole original.
+        let one_of_more = w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path) != Some(1);
+        let shown = panel::Shown {
+            original: &original.0,
+            // As the preview shows it: turned as in the viewer, the numbers of the new one.
+            pixels: size_text(panes::shown_size((image.width(), image.height()), w.options.turn)),
+            // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
+            saved: size_text(saved_size((image.width(), image.height()), &w.options)),
+            size,
+            compared: size.filter(|_| !one_of_more),
+            folder,
+        };
+        self.save_page(ui, w, &shown, tex)
     }
 }
 
@@ -603,18 +597,15 @@ fn proposed(last: Option<Format>, default: Format, side: u32) -> Format {
 }
 
 /// The longest side the format's encoder writes: libwebp 16383, libjpeg-turbo 65500, GIF and TGA
-/// 65535 (sizes in 16 bits); the others have no limit an image reaches (ICO is reduced).
+/// 65535 (sizes in 16 bits), a PDF as the JPEG it starts with; the others have no limit an image reaches (ICO is reduced).
 fn max_side(f: Format) -> Option<u32> {
     match f {
         Format::Webp => Some(16_383),
-        Format::Jpeg => Some(65_500),
+        Format::Jpeg | Format::Pdf => Some(crate::encode::pdf::JPEG_SIDE),
         Format::Gif | Format::Tga => Some(65_535),
         _ => None,
     }
 }
-
-/// Space between the two halves of the page.
-const GAP: f32 = 16.0;
 
 /// Title of a page covering the window; `false` once closed (the window's ✕ or Esc, not Esc of a window over it).
 pub(crate) fn page_header(ui: &mut egui::Ui, title: &str) -> bool {
@@ -632,6 +623,21 @@ fn encoded(original: &Original, o: &Options) -> Result<Vec<u8>, String> {
     match &original.hdr {
         Some(hdr) if keeps_hdr(o) => hdr.write(&original.image, o),
         _ => original.encode(o).map(|out| crate::save_back::with_tail_as(out, original.samsung_tail.as_deref(), o)),
+    }
+}
+
+/// The file Save writes (`encoded`), as the page shows it: decoded back. Of a PDF the picture on
+/// its page (Piero, 23/12: not the sheet with its margins), so that the PDF engine is not needed:
+/// its JPEG, or without loss the very pixels, not compressed a second time only to be seen.
+fn decoded_back(original: &Original, o: &Options, file: &[u8]) -> Option<egui::ColorImage> {
+    match o.format {
+        Format::Pdf if o.pdf_lossless => {
+            let turned = o.turn.turned(&original.image);
+            Some(crate::decode::preview(turned.as_ref().unwrap_or(&original.image)))
+        }
+        // A JPEG, or a PNG in black and white: `decode` knows which from its bytes.
+        Format::Pdf => crate::decode::decode(&original.pdf_picture(o).ok()?, "x.png").ok(),
+        f => crate::decode::decode(file, &format!("x.{}", f.ext())).ok(),
     }
 }
 
@@ -673,14 +679,8 @@ fn failed_line(what: &str, path: &str, id: &str, detail: &str) -> String {
     }
 }
 
-/// Writes `data` as `path` in `store`, or under the first free name beside it; the path written.
-async fn write_free(store: &crate::source::Store, path: &str, data: Vec<u8>) -> Result<String, crate::source::Error> {
-    let dir = crate::source::parent(path);
-    let taken = store.names(&dir).await?;
-    let path = format!("{dir}{}", crate::source::free_name(&taken, crate::source::name(path)));
-    // Taken between the reading and the writing: not replaced either (D17).
-    crate::replace::write_beside(store, &path, data).await
-}
+#[cfg(test)]
+mod pdf_tests;
 
 #[cfg(test)]
 mod tests {
@@ -782,12 +782,12 @@ mod tests {
         std::fs::write(dir.join("p/a.png"), b"there before").unwrap();
         let store = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
-        assert_eq!(rt.block_on(write_free(&store, "p/b.png", b"b".to_vec())).unwrap(), "p/b.png");
-        assert_eq!(rt.block_on(write_free(&store, "p/a.png", b"new".to_vec())).unwrap(), "p/a (2).png");
+        assert_eq!(rt.block_on(crate::save_stop::write_free(&store, "p/b.png", b"b".to_vec(), &Default::default())).unwrap(), "p/b.png");
+        assert_eq!(rt.block_on(crate::save_stop::write_free(&store, "p/a.png", b"new".to_vec(), &Default::default())).unwrap(), "p/a (2).png");
         assert_eq!(std::fs::read(dir.join("p/a.png")).unwrap(), b"there before");
         assert_eq!(std::fs::read(dir.join("p/a (2).png")).unwrap(), b"new");
         // A name that is only the case of the others is theirs (Windows, FAT, phones; audit 3.18).
-        assert_eq!(rt.block_on(write_free(&store, "p/A.PNG", b"upper".to_vec())).unwrap(), "p/A (3).PNG");
+        assert_eq!(rt.block_on(crate::save_stop::write_free(&store, "p/A.PNG", b"upper".to_vec(), &Default::default())).unwrap(), "p/A (3).PNG");
         assert_eq!(std::fs::read(dir.join("p/a.png")).unwrap(), b"there before");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -802,7 +802,7 @@ mod tests {
         std::fs::write(dir.join("p"), b"a file").unwrap();
         let store = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let (id, detail) = rt.block_on(write_free(&store, "p/b.png", b"b".to_vec())).unwrap_err();
+        let (id, detail) = rt.block_on(crate::save_stop::write_free(&store, "p/b.png", b"b".to_vec(), &Default::default())).unwrap_err();
         let line = failed_line("save as: write", "p/b.png", id, &detail);
         assert!(line.starts_with("save as: write \"p/b.png\" failed: "), "{line}");
         assert!(line.contains(id) && line.ends_with(&detail) && !detail.is_empty(), "{line}");
@@ -945,13 +945,13 @@ mod tests {
     }
 
     /// The limits of `max_side` are those of the encoders: one pixel more fails, the limit itself
-    /// is written.
+    /// is written. The pixels are not black: a PDF has no such limit without a JPEG.
     #[test]
     fn max_side_is_the_encoders() {
         for f in Format::ALL {
             let Some(max) = max_side(f) else { continue };
             let o = Options { format: f, ..Options::default() };
-            let at = |w| Original::with_meta(image::DynamicImage::new_rgb8(w, 1), &[]).alone().encode(&o);
+            let at = |w| Original::with_meta(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, 1, image::Rgb([200, 120, 40]))), &[]).alone().encode(&o);
             assert!(at(max).is_ok(), "{f:?} at {max}");
             assert!(at(max + 1).is_err(), "{f:?} at {}", max + 1);
         }
@@ -1132,8 +1132,8 @@ mod tests {
     /// another format or quality), the size of the new file gave way to a taller line with a
     /// spinner, "Working out the size…", and the note of the metadata left out went: the part
     /// under the images changed height, so the previews shrank and grew back, the page jumped.
-    /// The previews, their titles (with the working sign beside them or not) and the lines under
-    /// them stay where they are, the note with them.
+    /// The preview, the names over it (with the working sign or not) and the lines of the two images
+    /// stay where they are, the note with them.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn previews_stay_in_place_while_made_again() {
@@ -1148,18 +1148,16 @@ mod tests {
         h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
         h.keep_painted = true;
         let note = "too large for a JPEG file";
-        // The previews (their grey ground) and the lines under them; the part under the images is
-        // measured a frame late, so a few frames each time.
+        // The preview, the names over it (that of the new one says the work under way too) and what is
+        // said of the two images.
         let places = |h: &mut Harness| {
             for _ in 0..4 {
                 h.frame(Vec::new());
             }
-            let ground = |c: egui::Color32| c == egui::Color32::from_gray(24) || c == egui::Color32::from_gray(200);
-            let previews: Vec<egui::Rect> = h.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = s { ground(r.fill).then_some(r.rect) } else { None }).collect();
-            assert_eq!(previews.len(), 2, "the two previews not found");
-            let titles = |t: &str| t == "Original" || t == "Converted";
-            let lines = h.painted.iter().filter(|(t, _)| titles(t) || t.starts_with("JPEG · ") || t.starts_with("100% ") || t.contains(note)).map(|(t, r)| (t.clone(), r.min.y));
-            (previews, lines.collect::<Vec<_>>())
+            let name = |t: &str| t.split(" · Converting…").next().unwrap().to_string();
+            let titles = |t: &str| matches!(name(t).as_str(), "Original" | "Converted");
+            let lines = h.painted.iter().filter(|(t, _)| titles(t) || t.starts_with("JPEG · ") || t.starts_with("100% ") || t.contains(note)).map(|(t, r)| (name(t), r.min.y));
+            (panel::tests::preview(h), lines.collect::<Vec<_>>())
         };
         fn w(h: &mut Harness) -> &mut Window {
             h.app.convert.as_mut().unwrap()
@@ -1168,8 +1166,8 @@ mod tests {
         // The frame of a video asked again: until it comes, the size is being worked out.
         w(&mut h).grabbing = true;
         let grabbing = places(&mut h);
-        assert!(h.visible("Working out the size…") && h.visible("Converting…"), "the working signs not shown");
-        assert_eq!(grabbing, ready, "the frame asked again moved the previews or the lines under them");
+        assert!(h.visible("Working out the size…") && h.visible("Converted · Converting…"), "the working signs not shown");
+        assert_eq!(grabbing, ready, "the frame asked again moved the preview or the lines of the two images");
         w(&mut h).grabbing = false;
         assert_eq!(places(&mut h), ready, "back after the frame came");
         // A file encoded again (another quality), with the note of the metadata left out: it stays.
@@ -1179,7 +1177,7 @@ mod tests {
         w(&mut h).busy = true;
         let encoding = places(&mut h);
         assert!(h.visible("Working out the size…"), "the working sign not shown");
-        assert_eq!(encoding, with_note, "the new file encoded moved the previews, or the note went");
+        assert_eq!(encoding, with_note, "the new file encoded moved the preview, or the note went");
     }
 
     /// SL (Piero, 5/12): another format, or the frame of a video grabbed again (the box With the
@@ -1294,7 +1292,7 @@ mod tests {
         assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
         assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
         // A name free, as long as that one: the room of the wrapped line stays (Piero, 14/12, #445).
-        let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
+        let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
         let still = row(&h);
         for name in ["Tramonta", "Tramonto", "Tramonti"] {
             h.app.convert.as_mut().unwrap().name = name.into();
@@ -1342,7 +1340,7 @@ mod tests {
         ];
         assert_eq!(line_of_the_name(&h).as_deref(), Some("Tramonto (2).jpg"), "before typing");
         // Where the name's row is: under the images, it moves with their size (Piero, 14/12).
-        let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
+        let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
         let still = row(&h);
         // Every frame that says something else, all listed: the frame of a letter was the wrong one.
         let mut wrong = Vec::new();
@@ -1479,9 +1477,8 @@ mod tests {
     /// list went past it in narrower windows. In both languages, every 20 points from a 400 point
     /// window (the narrowest the toolbar is made for, #231), Save, Cancel and Browse… are whole
     /// inside the window, and from 460 points no control of the page goes past its right edge (at
-    /// 400 some labels of the options do, by a few points); in Italian at 620 Save is under the
-    /// name; where the rows fit (the guide's picture is taken 1000 wide), Save stays on the row of
-    /// the name and the metadata list is drawn as before, whole, with its name beside it.
+    /// 400 some labels of the options do, by a few points); Save is under the name; where the rows fit,
+    /// the metadata list is whole, with its name before it.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn nothing_cut_in_a_narrow_window() {
@@ -1515,17 +1512,13 @@ mod tests {
                     assert!(right <= width + 0.5, "{lang} {width}: a control up to {right}, past the window's right edge");
                 }
                 let field = painted("Tramonto.jpg").center().y;
-                if lang == "it" && width == 620.0 {
-                    assert!(save > field + 10.0, "it 620: Save not under the name ({save} against {field})");
-                }
-                if width >= 1000.0 {
-                    assert!((field - save).abs() < 3.0, "{lang} {width}: Save off the row of the name ({save} against {field})");
-                    // The metadata list as before: its text whole, its name beside it.
+                assert!(save > field + 10.0, "{lang} {width}: Save not under the name ({save} against {field})");
+                if width >= 1100.0 {
                     let kept = h.app.i18n.t(crate::meta_strip::Keep::All.label());
-                    let (list, name) = (painted(&kept), painted(&h.app.i18n.t("meta-keep")));
+                    let (list, name) = (painted(&kept), painted(&format_ui::before(&h.app.i18n, &h.app.i18n.t("meta-keep"))));
                     let font = eframe::egui::TextStyle::Button.resolve(&h.ctx.global_style());
                     let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(kept.clone(), font, eframe::egui::Color32::WHITE).size().x);
-                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0, "{lang} {width}: the metadata list changed: {list:?}, {whole}, {name:?}");
+                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0 && name.right() < list.left(), "{lang} {width}: the metadata list: {list:?}, {whole}, {name:?}");
                 }
             }
         }

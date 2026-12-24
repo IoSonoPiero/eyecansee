@@ -1,60 +1,371 @@
 //! What goes down the folders of a server: deleting a folder with everything inside it, and
 //! `walk`, everything below a folder.
+//!
+//! A server may show a link to a folder as the folder itself, in MLSD and in LIST alike (ProFTPD
+//! with `ShowSymlinks off`, 16/12, FTL). Going down it, a deletion deleted the files of the folder
+//! it leads to, and a copy brought them, again and again for a link to a folder above. Such a link
+//! is told without touching it where MLSD gives the `unique` facts (19/12, FCU, seen on ProFTPD
+//! 1.3.8): the ".." of a folder reached through a link is the folder above the one it leads to,
+//! not the folder it was listed in (`link_by_dots`); a link to the folder itself, to one above or
+//! to one walked already has the `unique` of a folder seen; of a folder and a link to it side by
+//! side, only the link has a `size` fact (`by_unique`). The folder chosen itself is told so too,
+//! by the listing of the folder that holds it (`told_in`): a link to a folder beside it has the
+//! ".." of a real one (first fault of the review of 19/12: deleted, it emptied that folder).
+//! Without those lines, a folder is told by LIST on the servers whose LIST writes every link as
+//! one (`lists_links`: vsftpd, pyftpdlib, SFTPGo, seen in podman and on a Storage Box, 19/12).
+//! Elsewhere, where the listings tell nothing, nothing is deleted (`Folder`). vsftpd with its
+//! default leaves the names that begin with a dot out of LIST, `.EyeCanSee-trash` too: such a
+//! folder is told by `LIST -a` of the folder holding it (`Server::told`). A name not read for sure
+//! (`Item::sure`: a space in front, " -> ", twice in a listing) is never told: a
+//! deletion that meets one stops (third round of the review of 19/12: a folder " x" beside a link
+//! "x", read as a second "x", sent the deletion down the link).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
+use std::time::SystemTime;
 
-use super::{Conn, Server, abs, after, error, waited};
-use crate::source::{Error, NOT_FOUND};
+use super::listing::{self, Dots, Item};
+use super::{Conn, Server, abs, after, error, stopped, waited};
+use crate::source::{Error, NOT_FOUND, SILENT, name, parent};
+
+/// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
+/// told from a link; or by LIST, on a server that lists every link as one (`told_by`): a folder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Told {
+    Link,
+    Unsure,
+    Real,
+}
+
+/// Whether the greeting of a server (`welcome`, its line 220) names one whose LIST writes every
+/// link as one, as `lstat` sees it, with no setting that hides them: vsftpd ("(vsFTPd 3.0.5)",
+/// no MLSD), pyftpdlib ("pyftpdlib 1.5.10 ready.", whose MLSD calls a link to a folder a
+/// folder) and SFTPGo ("SFTPGo_2.7.5", a Hetzner Storage Box, whose MLSD calls it a file). Seen
+/// on each, 19/12. Not ProFTPD, which hides them with `ShowSymlinks off` (its lines "." and ".."
+/// tell them, `link_by_dots`), nor a server not known: its LIST may show a link as a folder.
+pub(super) fn lists_links(welcome: &str) -> bool {
+    let welcome = welcome.to_ascii_lowercase();
+    ["vsftpd", "pyftpdlib", "sftpgo"].iter().any(|name| welcome.contains(name))
+}
+
+/// What a folder listed as a folder is, told without touching it (`folder`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Folder {
+    Real,
+    Link,
+    /// Not told: no lines "." and "..", and a server not known to list every link as one
+    /// (`lists_links`). DELE told it before (it takes a link away, and a server refuses it for a
+    /// folder), but that no server ever deletes a folder with what is in it on DELE cannot be
+    /// shown (B2C, Piero 19/12): nothing goes, and the deletion stops (`Found::untold`).
+    Unknown,
+}
+
+/// A folder as the listing of the folder holding it tells it (`Server::told`).
+#[derive(Default)]
+struct Found {
+    told: Option<Told>,
+    /// Where its name is not read for sure, the one that can be mistaken for it, or it for that
+    /// one (`stopped::odd_name`).
+    odd: Option<String>,
+}
+
+impl Found {
+    /// What a deletion or the end of a move says of the folder `dir`, not told from a link
+    /// (`Folder::Unknown`): the name that keeps it from being told, or that it may be one.
+    fn untold(&self, dir: &str) -> Error {
+        self.odd.as_ref().map_or_else(|| stopped::by_folder(dir), |odd| stopped::by_name(&parent(dir), odd))
+    }
+}
+
+/// Whether the folder whose listing gave `dots`, found in the folder whose `unique` is `above`,
+/// is a link to a folder: its ".." is not that folder, or it is that folder itself. `None`: it
+/// cannot be told (no `unique`, no ".." line, or `above` not known).
+fn link_by_dots(dots: &Dots, above: Option<&str>) -> Option<bool> {
+    let above = above?;
+    Some(dots.above.as_deref()? != above || dots.here.as_deref() == Some(above))
+}
+
+/// What a folder is (`Folder`), from what the listing of the folder holding it told (`told`), its
+/// own ".." and "." (`dots`) and the `unique` of the folder holding it (`above`).
+fn folder(told: Option<Told>, dots: &Dots, above: Option<&str>) -> Folder {
+    match (told, link_by_dots(dots, above)) {
+        (Some(Told::Link), _) | (_, Some(true)) => Folder::Link,
+        (None | Some(Told::Real), Some(false)) | (Some(Told::Real), None) => Folder::Real,
+        _ => Folder::Unknown,
+    }
+}
+
+/// What a listing tells of its item `f`, a folder: a link it lists as one, a folder as
+/// `by_unique` (`by`) tells it, or a folder that LIST showed as one where the server lists every
+/// link as one (`lists`, `lists_links`). One whose name is not read for sure is `Unsure`.
+fn told_by(f: &Item, by: &HashMap<&str, Told>, lists: bool) -> Option<Told> {
+    if !f.sure {
+        return Some(Told::Unsure);
+    }
+    if f.link {
+        return Some(Told::Link);
+    }
+    by.get(f.name.as_str()).copied().or((lists && f.listed).then_some(Told::Real))
+}
+
+/// What the listing of a folder (`items`, `dots`) tells of its folder `name` (`told_by`): the only
+/// item of that name, byte for byte; two are `Unsure`.
+fn told_in(items: &[Item], dots: &Dots, name: &str, lists: bool) -> Option<Told> {
+    let seen = dots.here.iter().cloned().collect();
+    let by = by_unique(items, &seen);
+    let mut named = items.iter().filter(|f| f.name == name);
+    match (named.next(), named.next()) {
+        (Some(f), None) => told_by(f, &by, lists),
+        (None, _) => None,
+        _ => Some(Told::Unsure),
+    }
+}
+
+/// The name that keeps the item `name` of a listing (`items`) from being told (`stopped::odd_name`):
+/// its own, or one that differs in the spaces in front alone.
+fn odd_beside(items: &[Item], name: &str) -> Option<String> {
+    stopped::odd_name(items.iter().filter(|f| f.name.trim_start() == name.trim_start()))
+}
+
+/// What the answer to `LIST -a` of a folder (`items`) tells of its item `name`: a folder or a link,
+/// on its only line, read for sure; otherwise only the name that keeps it from being told.
+fn told_hidden(items: &[Item], name: &str) -> Found {
+    let mut named = items.iter().filter(|f| f.name == name);
+    let odd = odd_beside(items, name);
+    let told = match (named.next(), named.next()) {
+        (Some(f), None) if f.sure && f.link => Some(Told::Link),
+        (Some(f), None) if f.sure && f.dir => Some(Told::Real),
+        _ => None,
+    };
+    Found { told, odd }
+}
+
+/// The folders of a listing (`items`) told by their `unique`: one with the `unique` of a folder of
+/// `seen` (the folder listed, one above it, one walked already) is a link; of two or more with one
+/// `unique` (a folder and links to it side by side), those with a `size` fact are links when one
+/// alone has none, and every one of them is unsure otherwise. The others are not here.
+fn by_unique<'a>(items: &'a [Item], seen: &HashSet<String>) -> HashMap<&'a str, Told> {
+    let folders = || items.iter().filter(|f| f.dir && !f.link).filter_map(|f| Some((f, f.unique.as_deref()?)));
+    // For each `unique`: how many folders have it, and how many of them have no `size` fact.
+    let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+    for (f, u) in folders() {
+        let c = counts.entry(u).or_default();
+        c.0 += 1;
+        c.1 += usize::from(!f.sized);
+    }
+    let mut told = HashMap::new();
+    for (f, u) in folders() {
+        let (all, bare) = counts[u];
+        let t = match () {
+            _ if seen.contains(u) => Told::Link,
+            _ if all < 2 => continue,
+            _ if bare == 1 && !f.sized => continue,
+            _ if bare == 1 => Told::Link,
+            _ => Told::Unsure,
+        };
+        told.insert(f.name.as_str(), t);
+    }
+    told
+}
+
+/// The first folder of a trash being emptied that could not go (`Server::remove_emptied`).
+type Stays = std::sync::Mutex<Option<String>>;
+
+/// A folder that stays in a trash emptied, holding what the server does not show: its path in it.
+const STAYS: &str = "error-trash-folder-stays";
+
+/// So the trash itself, with nothing else left in it.
+const TRASH_STAYS: &str = "error-trash-stays";
 
 impl Server {
-    /// Deletes a file, or a folder with everything inside it.
+    /// Deletes a file, or a folder with everything inside it; a trash as `empty_trash`.
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         if !path.ends_with('/') {
             return with!(self, path, |c| c.s.rm(abs(path)).await);
         }
+        if crate::trash::is_trash(path) {
+            return self.empty_trash(path).await;
+        }
         self.delete_but(path, &[]).await.map(|_| ())
+    }
+
+    /// Deletes the trash `trash` with everything inside it, the links that lead nowhere too
+    /// (`remove_emptied`; FTPRB, 23/12). A folder that cannot go because it holds what no listing
+    /// shows stays, the rest goes, and the first such folder is the error: `STAYS`.
+    async fn empty_trash(&self, trash: &str) -> Result<(), Error> {
+        let (items, dots) = self.entries_below(&parent(trash)).await?;
+        let found = self.told(&items, &dots, trash).await;
+        let stays = Stays::default();
+        self.delete_below(trash, &[], dots.here.as_deref(), found, Some(&stays)).await?;
+        let Some(dir) = stays.into_inner().unwrap() else { return Ok(()) };
+        Err(match dir.strip_prefix(trash).unwrap_or(&dir).trim_end_matches('/') {
+            "" => (TRASH_STAYS, String::new()),
+            below => (STAYS, below.to_string()),
+        })
     }
 
     /// Deletes a folder with everything inside it but the items `kept` (paths as `walk` gives
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
-    /// the folder went.
+    /// the folder went. A link to a folder the server shows as a folder: only the link goes. The
+    /// folder holding `path` listed first, to tell it (`told_in`).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
-        if self.link_gone(path).await? {
-            return Ok(true);
+        let (items, dots) = self.entries_below(&parent(path)).await?;
+        let found = self.told(&items, &dots, path).await;
+        self.delete_below(path, kept, dots.here.as_deref(), found, None).await
+    }
+
+    /// What the listing of the folder holding `dir` (`items`, `dots`) tells of it (`told_in`). A
+    /// name that begins with a dot and that this listing leaves out, on a server that lists every
+    /// link as one (vsftpd with its default hides such names from LIST, `.EyeCanSee-trash` too):
+    /// what `LIST -a` of that folder tells (`told_hidden`; seen on vsftpd 3.0.3 in podman, 19/12);
+    /// nothing where it is refused.
+    async fn told(&self, items: &[Item], dots: &Dots, dir: &str) -> Found {
+        let (up, name, lists) = (parent(dir), name(dir), self.lists_links());
+        let told = told_in(items, dots, name, lists);
+        if told.is_some() || !lists || !name.starts_with('.') || items.iter().any(|f| f.name == name) {
+            return Found { told, odd: odd_beside(items, name) };
         }
+        match self.list_all(&up).await {
+            Ok(items) => told_hidden(&items.unwrap_or_default(), name),
+            Err(e) => {
+                log!("ftp: LIST -a of {up:?} failed: {e:?}");
+                Found::default()
+            }
+        }
+    }
+
+    /// The items of `LIST -a` of `dir`, hidden ones too; `None` where the option is not understood
+    /// (`listing::dotted`).
+    async fn list_all(&self, dir: &str) -> Result<Option<Vec<Item>>, Error> {
+        let list = with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST -a", dir).await)?;
+        if !listing::dotted(&list) {
+            return Ok(None);
+        }
+        self.read_list(dir, &list).await.map(Some)
+    }
+
+    /// The items of LIST of `dir`, links shown as LIST shows them (`listing`).
+    async fn list_only(&self, dir: &str) -> Result<Vec<Item>, Error> {
+        let list = with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await)?;
+        self.read_list(dir, &list).await
+    }
+
+    /// Whether this server lists every link as one (`lists_links`), known from its greeting once
+    /// connected.
+    fn lists_links(&self) -> bool {
+        self.lists_links.load(Ordering::Relaxed)
+    }
+
+    /// `delete_but` of `path`, found in the folder whose `unique` is `above`; `found`: what the
+    /// listing of that folder told of it (`told`); `stays`: a trash is being emptied (`empty_trash`).
+    async fn delete_below(&self, path: &str, kept: &[String], above: Option<&str>, found: Found, stays: Option<&Stays>) -> Result<bool, Error> {
+        if found.told == Some(Told::Link) {
+            // Not listed first: the folder it leads to may have gone already (`zsib` beside `sib`).
+            return self.remove_link(path).await.map(|()| true);
+        }
+        let (items, dots) = self.entries_below(path).await?;
+        match folder(found.told, &dots, above) {
+            Folder::Real => {}
+            Folder::Link => return self.remove_link(path).await.map(|()| true),
+            Folder::Unknown => return Err(found.untold(path)),
+        }
+        // An item whose name is not read for sure: its path may be another item's, a link's.
+        if let Some(f) = items.iter().find(|f| !f.sure) {
+            return Err(stopped::by_name(path, &stopped::odd_name(items.iter()).unwrap_or_else(|| f.name.clone())));
+        }
+        let seen = dots.here.iter().cloned().collect();
+        let by = by_unique(&items, &seen);
         let mut emptied = true;
-        for f in self.entries_below(path).await? {
+        for f in &items {
             let child = format!("{path}{}", f.name);
             if kept.contains(&child) {
                 emptied = false;
             } else if f.dir && !f.link {
                 // A symlink is removed, never followed.
-                emptied &= Box::pin(self.delete_but(&format!("{child}/"), kept)).await?;
+                let folder = format!("{child}/");
+                let found = Found { told: told_by(f, &by, self.lists_links()), odd: None };
+                let below = Box::pin(self.delete_below(&folder, kept, dots.here.as_deref(), found, stays));
+                emptied &= below.await?;
             } else {
                 with!(self, &child, |c| c.s.rm(abs(&child)).await)?;
             }
         }
-        if emptied {
-            self.remove_dir(path).await?;
+        match stays {
+            _ if !emptied => Ok(false),
+            Some(stays) => self.remove_emptied(path, stays).await,
+            None => self.remove_dir(path).await.map(|()| true),
         }
-        Ok(emptied)
     }
 
-    /// `dir`, listed as a folder, deleted with DELE, where it goes anyway: whether it went, so it
-    /// was a link. A server may show a link to a folder as the folder itself, in MLSD and in LIST
-    /// alike (ProFTPD with `ShowSymlinks off`, 16/12, FTL), and going down it deleted the files of
-    /// the folder it leads to. DELE takes a link away, never a folder ("550 Is a directory"): a
-    /// folder refused so is one, to go down. Any other answer (no permission, the connection
-    /// lost) stops here, before anything below it goes.
-    pub(crate) async fn link_gone(&self, dir: &str) -> Result<bool, Error> {
-        match with!(self, dir, |c| c.s.rm(abs(dir)).await) {
-            Ok(()) => {
-                log!("ftp: {dir:?} was a link, listed as a folder: removed, what it leads to not touched");
-                Ok(true)
+    /// The folder `path` of a trash being emptied, everything its listing showed gone, removed;
+    /// whether it went. Refused, it holds what that listing left out: a link that leads nowhere
+    /// (ProFTPD never has one in MLSD; one put in the trash with its folder, relative, breaks
+    /// there). Those that LIST shows go (DELE takes the link, never what it leads to) and it is
+    /// tried again. Still refused (with `ShowSymlinks off` no listing shows them), it stays, the
+    /// first of them in `stays`, and the emptying goes on.
+    async fn remove_emptied(&self, path: &str, stays: &Stays) -> Result<bool, Error> {
+        match self.remove_dir(path).await {
+            Ok(()) => return Ok(true),
+            Err((NOT_FOUND, _)) => {}
+            Err(e) => return Err(e),
+        }
+        for link in self.links_to_nothing(path).await? {
+            log!("ftp: {link:?}, a link that leads nowhere, in a trash being emptied: removed");
+            with!(self, &link, |c| c.s.rm(abs(&link)).await)?;
+        }
+        match self.remove_dir(path).await {
+            Ok(()) => Ok(true),
+            Err((NOT_FOUND, _)) => {
+                log!("ftp: {path:?} stays in the trash: not empty, and no listing shows what it holds");
+                stays.lock().unwrap().get_or_insert_with(|| path.to_string());
+                Ok(false)
             }
-            Err((NOT_FOUND, _)) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// The links of `dir` that LIST shows, hidden ones too where it has `-a`, and that lead
+    /// nowhere: the server finds neither a folder there (CWD) nor a file (SIZE). Only those whose
+    /// name is read for sure.
+    async fn links_to_nothing(&self, dir: &str) -> Result<Vec<String>, Error> {
+        let items = match self.list_all(dir).await.ok().flatten() {
+            Some(items) => items,
+            None => self.list_only(dir).await?,
+        };
+        let mut links = Vec::new();
+        for f in items.iter().filter(|f| f.link && f.sure) {
+            let path = format!("{dir}{}", f.name);
+            if self.check_dir(&path).await.is_err_and(|e| e.0 == NOT_FOUND) && self.size(&path).await.is_err_and(|e| e.0 == NOT_FOUND) {
+                links.push(path);
+            }
+        }
+        Ok(links)
+    }
+
+    /// The link to a folder `dir`, shown as a folder, removed (DELE): what it leads to is not
+    /// touched. A refusal stops here.
+    async fn remove_link(&self, dir: &str) -> Result<(), Error> {
+        log!("ftp: {dir:?} is a link, listed as a folder: removed, what it leads to not touched");
+        with!(self, dir, |c| c.s.rm(abs(dir)).await)
+    }
+
+    /// Tells the folders of a move's originals, and those of Duplicates, from links (`Teller`).
+    pub(crate) fn teller(&self) -> Teller<'_> {
+        Teller { server: self, listed: HashMap::new() }
+    }
+
+    /// The links to folders in `dir` that its listing shows as links (`dir` and their names, "/" at
+    /// the end): where the move of a folder onto `dir` writes through one, it may lead into the
+    /// folder moved (`transfer::originals`, FCU, 19/12).
+    pub(crate) async fn folder_links(&self, dir: &str) -> Result<Vec<String>, Error> {
+        let mut links = Vec::new();
+        for f in self.entries(dir).await?.into_iter().filter(|f| f.link) {
+            let path = format!("{dir}{}", f.name);
+            if self.entry_is_dir(&path, &f).await {
+                links.push(format!("{path}/"));
+            }
+        }
+        Ok(links)
     }
 
     /// Removes an empty folder; the server refuses one that is not.
@@ -62,39 +373,155 @@ impl Server {
         with!(self, path, |c| c.s.rmdir(abs(path)).await)
     }
 
+    /// The size of a file to copy whole: of a link the size of the file it leads to, asked (SIZE),
+    /// an error where the server does not say it. Asked too for one so small that it could be a
+    /// link and that LIST did not show (a hidden name): there an answer refused leaves the size
+    /// of the listing.
+    async fn whole_size(&self, path: &str, f: &Item) -> Result<u64, Error> {
+        if !f.link && (f.listed || f.size > listing::LINK_SIZE) {
+            return Ok(f.size);
+        }
+        self.size(path).await.or_else(|e| if f.link { Err(e) } else { Ok(f.size) })
+    }
+
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too
     /// (`transfer::place`), folders before what they contain: path and size (folders end in "/",
     /// size 0).
     /// A link to a folder is left out, not gone down (nor do `cp -r` and rsync): FTP cannot tell
     /// where it leads, and one to the folder itself or to a folder above brought the same files
-    /// again and again (#183).
+    /// again and again (#183). So too one the server shows as a folder, where it can be told, and
+    /// one that cannot be told from the folder it leads to (`by_unique`).
     pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
         let mut found = Vec::new();
-        let mut todo = vec![dir.to_string()];
-        while let Some(d) = todo.pop() {
+        // The `unique` of the folders walked.
+        let mut seen = HashSet::new();
+        // A folder to list, with the `unique` of the folder it was found in (`None`: `dir`).
+        let mut todo: Vec<(String, Option<Option<String>>)> = vec![(dir.to_string(), None)];
+        while let Some((d, above)) = todo.pop() {
             if p.cancel.load(Ordering::Relaxed) {
                 return Err(("error-cancelled", String::new()));
             }
             crate::source::too_deep(dir, &d)?;
             *p.current.lock().unwrap() = d.clone();
-            for f in self.entries_below(&d).await? {
-                let path = format!("{d}{}", f.name);
-                if self.entry_is_dir(&path, &f).await {
-                    if f.link {
-                        log!("ftp: {path:?} left out of the walk: a link to a folder");
-                        p.links_skipped.lock().unwrap().push(path.clone());
-                        continue;
-                    }
-                    found.push((format!("{path}/"), 0));
-                    todo.push(format!("{path}/"));
-                } else {
-                    let size = self.file_size(&path, &f).await;
-                    found.push((path, size));
+            let (items, dots) = self.entries_below(&d).await?;
+            if let Some(above) = above {
+                let walked = dots.here.as_ref().is_some_and(|h| seen.contains(h));
+                if walked || link_by_dots(&dots, above.as_deref()) == Some(true) {
+                    left_out(p, &d);
+                    continue;
                 }
+                found.push((d.clone(), 0));
                 p.found.fetch_add(1, Ordering::Relaxed);
+            }
+            seen.extend(dots.here.clone());
+            let told = by_unique(&items, &seen);
+            for f in &items {
+                let path = format!("{d}{}", f.name);
+                if self.entry_is_dir(&path, f).await {
+                    if f.link || told.contains_key(f.name.as_str()) {
+                        left_out(p, &path);
+                    } else {
+                        todo.push((format!("{path}/"), Some(dots.here.clone())));
+                    }
+                } else {
+                    match self.whole_size(&path, f).await {
+                        Ok(size) => found.push((path, size)),
+                        Err(e) if e.0 == SILENT => return Err(e),
+                        // Never copied by the size of the link: it could be cut there without a
+                        // word, and a move would then delete the link (23/12, FTPLF).
+                        Err(e) => {
+                            log!("ftp: {path:?} left out of the walk, the size of its file not known: {e:?}");
+                            p.failed.lock().unwrap().push((path, e));
+                        }
+                    }
+                    p.found.fetch_add(1, Ordering::Relaxed);
+                }
             }
         }
         found.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(found)
+    }
+}
+
+/// The link to a folder `path` left out of a walk, named at the end (`Progress::links_skipped`).
+fn left_out(p: &crate::transfer::Progress, path: &str) {
+    let path = path.trim_end_matches('/');
+    log!("ftp: {path:?} left out of the walk: a link to a folder");
+    p.links_skipped.lock().unwrap().push(path.to_string());
+}
+
+/// The folders of a move's originals told from links, from the top down (`transfer::originals`),
+/// and the folders Duplicates goes down (`duplicates::collect`, FTPDUP), as a deletion tells them:
+/// each folder by the listing of the folder holding it (`told_in`) and by its own (`folder`), each
+/// listing kept for the folders below it.
+pub(crate) struct Teller<'a> {
+    server: &'a Server,
+    /// The listings read, by folder.
+    listed: HashMap<String, (Vec<Item>, Dots)>,
+}
+
+impl Teller<'_> {
+    /// `dir`, listed as a folder, removed if it is a link to a folder: whether it went, so it was
+    /// one. An error where it cannot be told (`is_link`): then nothing below it goes.
+    pub(crate) async fn link_gone(&mut self, dir: &str) -> Result<bool, Error> {
+        if !self.is_link(dir).await? {
+            return Ok(false);
+        }
+        self.server.remove_link(dir).await.map(|()| true)
+    }
+
+    /// Whether `dir`, listed as a folder, is a link to a folder, told without touching it. An
+    /// error where it cannot be told (`Folder::Unknown`, a listing that fails).
+    pub(crate) async fn is_link(&mut self, dir: &str) -> Result<bool, Error> {
+        let up = parent(dir);
+        if !self.listed.contains_key(&up) {
+            let listing = self.server.entries_below(&up).await?;
+            self.listed.insert(up.clone(), listing);
+        }
+        let (items, dots) = &self.listed[&up];
+        let (found, above) = (self.server.told(items, dots, dir).await, dots.here.clone());
+        if found.told == Some(Told::Link) {
+            return Ok(true);
+        }
+        let (items, dots) = self.server.entries_below(dir).await?;
+        let f = folder(found.told, &dots, above.as_deref());
+        self.listed.insert(dir.to_string(), (items, dots));
+        match f {
+            Folder::Real => Ok(false),
+            Folder::Link => Ok(true),
+            Folder::Unknown => Err(found.untold(dir)),
+        }
+    }
+}
+
+/// What LIST tells of a file (`Server::files_told`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FileTold {
+    /// A link.
+    pub link: bool,
+    /// A file for sure, on a server that lists every link as one (`lists_links`).
+    pub file: bool,
+    /// Its date, as LIST gives it: the same form for every file (MLSD, to the second and in UTC,
+    /// may be refused for one folder and not for another).
+    pub modified: Option<SystemTime>,
+}
+
+impl Server {
+    /// What LIST tells of each file and link of `dir`, by name, for Duplicates (FTPFC, 23/12). A
+    /// name shown twice is not here: which line is whose cannot be told.
+    pub(crate) async fn files_told(&self, dir: &str) -> Result<HashMap<String, FileTold>, Error> {
+        let items = self.list_only(dir).await?;
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for f in &items {
+            *count.entry(&f.name).or_default() += 1;
+        }
+        let once = items.iter().filter(|f| !f.dir && count[f.name.as_str()] == 1);
+        Ok(once
+            .map(|f| {
+                // No date read is the first second of 1970.
+                let modified = Some(f.modified).filter(|m| *m != SystemTime::UNIX_EPOCH);
+                (f.name.clone(), FileTold { link: f.link, file: !f.link && f.sure && self.lists_links(), modified })
+            })
+            .collect())
     }
 }

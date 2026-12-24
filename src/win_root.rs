@@ -161,7 +161,7 @@ fn real_root(path: &str, local: impl Fn(&str) -> bool, link: impl Fn(&str) -> Op
 /// it. The Microsoft Store copy is shown its own files in `%LOCALAPPDATA%\eyecansee`, while
 /// Windows keeps them in the package's `LocalCache`; what it starts is outside the package and is
 /// shown no such thing. By the path shown here the PDF engine ran without finding the pdfium.dll
-/// next to it (no text to select, copy or find), and Explorer opened nothing (winvm, 13/12). The
+/// next to it (no text to select, copy or find), and Explorer opened nothing (Windows 11, 13/12). The
 /// same path on every other copy, and when Windows does not tell the real one.
 pub(crate) fn for_a_child(path: PathBuf) -> PathBuf {
     static KNOWN: Known = Known::new(Vec::new());
@@ -222,7 +222,7 @@ mod tests {
 
     /// What the windows say of EyeCanSee's own files in the Store copy is where they really are: the
     /// image kept when a phone or a server does not take it, the saved servers, the bookmarks. Found
-    /// in winvm on 13/12 with the package of 0.78.0: that folder, typed in Explorer, was not there.
+    /// on Windows 11 on 13/12 with the package of 0.78.0: that folder, typed in Explorer, was not there.
     #[test]
     fn the_windows_say_where_the_store_copy_s_files_are() {
         let files: [fn() -> String; 3] = [crate::servers::file, crate::bookmarks::file, crate::kept::tests::folder_said];
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(real_path(shown(), &known, |_| panic!("asked again")), PathBuf::from(there));
     }
 
-    /// Found in winvm on 13/12: with no server saved yet, the server manager of the Store copy still
+    /// Found on Windows 11 on 13/12: with no server saved yet, the server manager of the Store copy still
     /// named the folder that is not there. A folder missing too stays as it is.
     #[test]
     fn a_file_not_written_yet_by_its_folder() {

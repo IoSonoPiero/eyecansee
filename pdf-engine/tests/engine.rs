@@ -143,3 +143,120 @@ fn it_ends_at_once_where_the_fence_is_forbidden() {
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap()), Some(libc::SIGSYS));
     }
 }
+
+/// Protocol 2 (REC, #396), behind the fence: after `protocol 2` the engine reads no file of its own
+/// (one on the disk not given is `absent`), and draws the bytes it is given under a path that is
+/// not on the disk.
+#[test]
+fn given_files_are_drawn_and_paths_are_not_read() {
+    let pdf = pdf("given");
+    let (mut child, mut out) = start(&mut Command::new(ENGINE));
+    assert_eq!(line(&mut out), HELLO);
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"protocol 2 0\n").unwrap();
+    input.flush().unwrap();
+    let protocol = line(&mut out);
+    assert!(protocol == "protocol 2 0\n" || protocol == "protocol 2 1\n", "{protocol:?}: with PDFium or without, said");
+    ask(&mut input, "pages", &pdf);
+    assert_eq!(line(&mut out), "error absent \n", "a path is not read");
+    let nowhere = "/nowhere at all/given.pdf";
+    write!(input, "file {} {}\n{nowhere}{PDF}", PDF.len(), nowhere.len()).unwrap();
+    input.flush().unwrap();
+    assert_eq!(line(&mut out), format!("given {}\n", PDF.len()));
+    child.stdin = Some(input);
+    answers(&mut child, &mut out, Path::new(nowhere));
+    std::fs::remove_file(&pdf).unwrap();
+}
+
+/// A PDF of two pages, 200 × 100 and 100 × 300 points, with its table (PDFium opens it).
+fn two_pages() -> Vec<u8> {
+    let page = |w: u32, h: u32| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] >>");
+    let objects = ["<< /Type /Catalog /Pages 2 0 R >>".to_string(), "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string(), page(200, 100), page(100, 300)];
+    let (mut pdf, mut table) = ("%PDF-1.4\n".to_string(), "xref\n0 5\n0000000000 65535 f \n".to_string());
+    for (i, o) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
+    }
+    let at = pdf.len();
+    format!("{pdf}{table}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").into_bytes()
+}
+
+/// Gives `pdf` as `name` to an engine just started, which speaks protocol 2 from then on.
+fn given(input: &mut impl Write, out: &mut impl BufRead, name: &str, pdf: &[u8]) {
+    write!(input, "protocol 2 0\nfile {} {}\n{name}", pdf.len(), name.len()).unwrap();
+    input.write_all(pdf).unwrap();
+    input.flush().unwrap();
+    assert!(line(out).starts_with("protocol 2 "));
+    assert_eq!(line(out), format!("given {}\n", pdf.len()));
+}
+
+/// Without PDFium next to it, the engine says a file cannot be written anew, and goes on.
+#[test]
+fn a_new_file_needs_pdfium() {
+    let (mut child, mut out) = start(&mut Command::new(ENGINE));
+    assert_eq!(line(&mut out), HELLO);
+    let mut input = child.stdin.take().unwrap();
+    let name = "/nowhere at all/two.pdf";
+    given(&mut input, &mut out, name, &two_pages());
+    ask(&mut input, "writable", Path::new(name));
+    assert_eq!(line(&mut out), "writable 0 1 0 2\n");
+    ask(&mut input, "rebuild 2 1", Path::new(&format!("1{name}")));
+    assert!(line(&mut out).starts_with("error write "));
+    ask(&mut input, "rebuild 2 1", Path::new(&format!("x{name}")));
+    assert!(line(&mut out).starts_with("error request bad plan"));
+    ask(&mut input, "pages", Path::new(name));
+    assert_eq!(line(&mut out), "pages 2\n");
+}
+
+/// The program with PDFium next to it, as the add-on has them: a new PDF comes back whole, on the
+/// output alone.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_new_file_comes_back() {
+    let lib = PathBuf::from(std::env::var_os("EYECANSEE_PDFIUM_DIR").expect("EYECANSEE_PDFIUM_DIR"));
+    let dir = std::env::temp_dir().join(format!("ecs-pdf-engine-new-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(ENGINE, dir.join("engine")).unwrap();
+    std::fs::copy(lib.join("libpdfium.so"), dir.join("libpdfium.so")).unwrap();
+    let (mut child, mut out) = start(&mut Command::new(dir.join("engine")));
+    assert_eq!(line(&mut out), HELLO);
+    let mut input = child.stdin.take().unwrap();
+    given(&mut input, &mut out, "two.pdf", &two_pages());
+    ask(&mut input, "writable", Path::new("two.pdf"));
+    assert_eq!(line(&mut out), "writable 1 1 0 2\n");
+    ask(&mut input, "rebuild 2 5", Path::new("1 0r1two.pdf"));
+    let said = line(&mut out);
+    let len = said.trim().strip_prefix("pdf 2 ").and_then(|s| s.strip_suffix(" 0")).unwrap_or_else(|| panic!("{said}")).parse().unwrap();
+    let mut new = vec![0; len];
+    std::io::Read::read_exact(&mut out, &mut new).unwrap();
+    assert!(new.starts_with(b"%PDF-") && new.trim_ascii_end().ends_with(b"%%EOF"));
+    write!(input, "file {} 7\nnew.pdf", new.len()).unwrap();
+    input.write_all(&new).unwrap();
+    assert_eq!(line(&mut out), format!("given {}\n", new.len()));
+    ask(&mut input, "sizes", Path::new("new.pdf"));
+    assert_eq!([line(&mut out), line(&mut out), line(&mut out)], ["sizes 2\n", "100 300\n", "100 200\n"]);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["engine", "libpdfium.so"], "nothing written next to it");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An engine before 1.5 does not know the two requests, says so and goes on: how EyeCanSee knows it.
+#[test]
+#[ignore = "needs an engine before 1.5: EYECANSEE_PDF_ENGINE_OLD=<its program>"]
+fn an_older_engine_does_not_know_a_new_file() {
+    let (mut child, mut out) = start(&mut Command::new(std::env::var_os("EYECANSEE_PDF_ENGINE_OLD").expect("EYECANSEE_PDF_ENGINE_OLD")));
+    assert_eq!(line(&mut out), HELLO);
+    let mut input = child.stdin.take().unwrap();
+    let pdf = std::env::temp_dir().join(format!("ecs-pdf-engine-old-{}.pdf", std::process::id()));
+    std::fs::write(&pdf, two_pages()).unwrap();
+    ask(&mut input, "writable", &pdf);
+    assert!(line(&mut out).starts_with("error request unknown request"));
+    ask(&mut input, "rebuild 2 5", Path::new(&format!("1 0r1{}", pdf.display())));
+    assert!(line(&mut out).starts_with("error request unknown request"));
+    ask(&mut input, "pages", &pdf);
+    assert_eq!(line(&mut out), "pages 2\n");
+    std::fs::remove_file(&pdf).unwrap();
+}

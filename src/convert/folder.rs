@@ -9,7 +9,6 @@ use eframe::egui;
 use super::Window;
 use crate::App;
 use crate::folder_pick::{Picker, pick_ui};
-use crate::i18n::I18n;
 use crate::source::{self, Store};
 
 /// A folder other than the original's.
@@ -34,6 +33,14 @@ impl Folder {
             ctx.request_repaint();
         });
         Folder { store: s.op, base: s.base, dir: s.dir, names }
+    }
+
+    /// The folder at `address`, as the chooser gives it; `None` when it is the original's (`base`,
+    /// `dir`), which needs nothing more.
+    pub(crate) fn chosen(address: &str, base: &str, dir: &str, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Result<Option<Folder>, source::Error> {
+        let folder = other_folder(address, base, dir)?;
+        log!("save as: folder {:?}", crate::address::without_password(address));
+        Ok(folder.map(|s| Folder::new(s, rt, ctx)))
     }
 
     /// `name` if free there, otherwise the first free one beside it (`free_name`), from the names
@@ -91,7 +98,18 @@ impl App {
             let shown = crate::navigation::shown(w.dest_base(&self.base), &w.dest_dir());
             w.picker = Some(Picker::open(&shown, &rt, ctx));
         }
-        let Some(p) = &mut w.picker else { return };
+        let Some(address) = self.pick_folder(ctx, &mut w.picker) else { return };
+        match Folder::chosen(&address, w.original_base(&self.base), &source::parent(&w.path), &rt, ctx) {
+            Ok(folder) => (w.folder, w.error) = (folder, None),
+            Err((id, detail)) => w.error = Some(self.i18n.error(id, &detail)),
+        }
+    }
+
+    /// The folder chooser of a Save as… (`picker`), drawn while it is open; the address chosen.
+    /// Chosen or cancelled, it is closed.
+    pub(crate) fn pick_folder(&mut self, ctx: &egui::Context, picker: &mut Option<Picker>) -> Option<String> {
+        let p = picker.as_mut()?;
+        let rt = self.rt.handle().clone();
         let id = "save-as-pick";
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
         let places = self.pick_places();
@@ -100,17 +118,9 @@ impl App {
             ui.set_width(680.0);
             picked = pick_ui(ui, p, &places, &self.i18n, &rt, keys, &mut self.key_answer);
         });
-        let Some(choice) = picked else { return };
-        w.picker = None;
-        let Some(address) = choice else { return };
-        match other_folder(&address, w.original_base(&self.base), &source::parent(&w.path)) {
-            Ok(s) => {
-                log!("save as: folder {:?}", crate::address::without_password(&address));
-                w.folder = s.map(|s| Folder::new(s, &rt, ctx));
-                w.error = None;
-            }
-            Err((id, detail)) => w.error = Some(self.i18n.error(id, &detail)),
-        }
+        let choice = picked?;
+        *picker = None;
+        choice
     }
 }
 
@@ -124,16 +134,42 @@ fn other_folder(address: &str, base: &str, dir: &str) -> Result<Option<source::S
     Ok((s.base != base || s.dir != dir).then_some(s))
 }
 
-/// The folder the file goes into, and Browse… to choose another (the chooser opens after drawing).
-pub(super) fn folder_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, shown: &str) {
-    // A long address is cut, whole when pointed at.
+/// `address` as it fits (`fits`), with "…" in place of its start: its last folders say where the
+/// file goes. Cut before a folder's name; inside the last one when not even that fits.
+fn cut_start(address: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(address) {
+        return address.to_string();
+    }
+    let from = |at: usize| format!("…{}", &address[at..]);
+    let mut folders = address.char_indices().filter(|&(at, c)| at > 0 && at + 1 < address.len() && matches!(c, '/' | '\\'));
+    if let Some(short) = folders.by_ref().map(|(at, _)| from(at)).find(|s| fits(s)) {
+        return short;
+    }
+    let letters: Vec<usize> = address.char_indices().map(|(at, _)| at).collect();
+    from(letters.get(letters.partition_point(|&at| !fits(&from(at)))).copied().unwrap_or(address.len()))
+}
+
+/// The address of a folder in the room left, a long one cut at its start (`cut_start`): whole when
+/// pointed at and for a screen reader.
+pub(crate) fn address_line(ui: &mut egui::Ui, address: &str) {
+    let room = ui.available_width();
+    let fits = |s: &str| egui::WidgetText::from(s).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x <= room;
+    let line = cut_start(address, fits);
+    crate::theme::one_line(ui, egui::RichText::new(line).strong(), address).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, address));
+}
+
+/// The folder the file goes into, and Browse… (off while saving, `on`) to choose another: `true` when
+/// it is pressed (the chooser opens after drawing). In the Save as… of the pages of a PDF; the page
+/// of Save as… has its own (`panel`).
+#[cfg(any(test, feature = "pdf"))]
+pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &crate::i18n::I18n, shown: &str, on: bool) -> bool {
     let address = |ui: &mut egui::Ui, room: f32| {
         ui.scope(|ui| {
             ui.set_max_width(room);
-            ui.add(egui::Label::new(egui::RichText::new(shown).strong()).truncate()).on_hover_text(shown);
+            address_line(ui, shown);
         });
     };
-    let mut under = false;
+    let (mut under, mut browse) = (false, false);
     ui.horizontal(|ui| {
         ui.label(i18n.t("convert-folder"));
         // What the row leaves after the button; with less than 80 points the address goes on the
@@ -143,18 +179,46 @@ pub(super) fn folder_row(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, shown: 
         if !under {
             address(ui, room);
         }
-        if ui.add_enabled(!w.saving, egui::Button::new(i18n.t("batch-browse"))).clicked() {
-            w.browse = true;
-        }
+        browse = ui.add_enabled(on, egui::Button::new(i18n.t("batch-browse"))).clicked();
     });
     if under {
         address(ui, ui.available_width());
     }
+    browse
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long address keeps its last folders (D236 of 24/12), on Windows too; a last folder too
+    /// long keeps its end; a short address stays. Made-up folders.
+    #[test]
+    fn a_long_address_is_cut_at_its_start() {
+        let most = |n: usize| move |s: &str| s.chars().count() <= n;
+        assert_eq!(cut_start("/home/pdf/", most(12)), "/home/pdf/");
+        assert_eq!(cut_start("/made-up/long/pdf/copie/", most(12)), "…/pdf/copie/");
+        assert_eq!(cut_start("/made-up/long/pdf/copie/", most(11)), "…/copie/");
+        assert_eq!(cut_start("C:\\made-up\\long\\pdf\\copie\\", most(12)), "…\\pdf\\copie\\");
+        assert_eq!(cut_start("/made-up/àèìòùàèìòù/", most(5)), "…ìòù/");
+        assert_eq!(cut_start("/made-up/", |_| false), "…");
+    }
+
+    /// The row of a long folder: its end is seen, with the whole address in one tooltip (two came
+    /// up, ours and egui's), wherever the row puts the address.
+    #[test]
+    fn a_long_folder_shows_its_end_and_one_tooltip() {
+        let shown = format!("/{}pdf/copie/", "made-up folder/".repeat(12));
+        let i18n = crate::i18n::I18n::new("en");
+        for (width, at) in [(420.0, egui::pos2(150.0, 10.0)), (180.0, egui::pos2(40.0, 36.0))] {
+            let seen = crate::theme::tests::texts_pointed(at, |ui| {
+                ui.set_max_width(width);
+                folder_row(ui, &i18n, &shown, true);
+            });
+            assert!(seen.iter().any(|s| s.starts_with('…') && s.ends_with("/pdf/copie/")), "{width}: {seen:?}");
+            assert_eq!(seen.iter().filter(|s| **s == shown).count(), 1, "{width}: {seen:?}");
+        }
+    }
 
     /// Issue #127: the folder chosen is used unless it is the original's; a file is not a folder.
     #[test]

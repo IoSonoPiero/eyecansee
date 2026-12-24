@@ -10,6 +10,8 @@ The grid shows what is in the open folder: first the ![..](icon://color-up) **..
 - **Audio files**, with their cover and the ![Audio](icon://color-audio) sign, or a musical note when they have no cover.
 - **3D models** and **CAD drawings**, with an image of the model or the drawing. See [3D models](model-3d.md) and [CAD drawings](cad.md).
 - **PDF documents**, with their first page, or a padlock when they need a password. See [PDF documents](pdf.md).
+- **Encrypted files** (`.age`), with a padlock: a double click asks for the password and decrypts them. See [Encrypting files and folders](encrypt.md).
+- **TIFF files with several pages**, with their first page and the number of pages in a small square at the bottom right. For files on a phone or a server EyeCanSee does not download a whole file only to count: a thumbnail made by an earlier version may have no number until you open the file.
 
 Rest the mouse on a file to see its details, in two columns: the full name with its extension (the name under the thumbnail may be cut short), the size, the file date and, once its metadata have been read, the size in pixels. On a folder you see its name.
 
@@ -32,15 +34,25 @@ The drop-down list next to the address bar chooses the order: **Name**, **Date m
 
 Folders always come first. They are sorted by name, or by date when you choose **Date modified**, in the same direction as the files; folders without a date (some phones and servers do not give one) come after the others, by name. Names are sorted ignoring upper and lower case, with numbers in order of value: `photo2` comes before `photo10`, and `photo.jpg` before `photo (2).jpg`. Files with the same date, size or type are sorted by name. When sorting by date, files without a date go to the end. EyeCanSee remembers your choice.
 
+## The details view
+
+![Details view](icon://list) next to the button of the order, **View > Details** or **Ctrl + 2** shows one row for each folder and file, with a small thumbnail and five columns: **Name**, **Type**, **Size**, **Resolution** (the dimensions in pixels of photos and videos) and **Date modified**. ![Grid view](icon://layout-grid), **View > Grid** or **Ctrl + 1** goes back to the thumbnails. The choice holds for every folder, and at the next start too.
+
+- A click on the title of a column puts the files in that order, ascending; another click reverses it. The arrow next to the title says which order is on: it is the same as in the drop-down list, and the viewer follows it too.
+- **Resolution** puts the files in order by their number of pixels, those without a resolution last in both directions, and the folders by name. This order is not in the drop-down list: it holds for the open folder, until you choose another one or go to another folder. In a large folder the files not read yet stay last: the rows do not move by themselves, click again or press **F5** to put them in their place.
+- The resolution appears as the files are read. It stays empty when a file has none, and when the whole file would have to be read to know it.
+- In a narrow window the name keeps its room and the columns go one at a time: first **Type**, then **Resolution**, **Date modified** and **Size**.
+- Selection, dragging, the right-click menu, the filter and the keys are the same as in the grid. To drag files, start from the thumbnail or the name; from the rest of the row you draw the rectangle that selects.
+
 ## Which files to show
 
 **View > Show** (also in the right-click menu on an empty space in the grid) chooses what the grid shows:
 
 - **Images, videos and audio** (the default): everything.
-- **Images only**: photos, 3D models, CAD drawings and PDF documents, without videos and audio.
+- **Images only**: photos, 3D models, CAD drawings and PDF documents, without videos, audio and encrypted files.
 - **Videos only** or **Audio only**.
 
-The choice stays for every folder until you change it. The status bar counts images (3D models and CAD drawings too), PDF documents, audio files and videos separately.
+The choice stays for every folder until you change it. The status bar counts images (3D models and CAD drawings too), PDF documents, encrypted files, audio files and videos separately.
 
 ## Finding a file by its name
 
@@ -56,7 +68,7 @@ With the filter on, the viewer, the slideshow and **Ctrl + A** see only the file
 
 ## Size of the thumbnails
 
-The slider at the right end of the toolbar, next to ![Thumbnail size](icon://image), makes the thumbnails larger or smaller, in seven sizes from 64 to 256 pixels: it stops at each one, marked by a notch under it, and the size is written next to it. The cells spread over the whole width of the grid.
+The slider at the right end of the toolbar, next to ![Thumbnail size](icon://image), makes the thumbnails larger or smaller, in seven sizes from 64 to 256 pixels: it stops at each one, marked by a notch under it, and the size is written next to it. The cells spread over the whole width of the grid. In the details view thumbnails have one size, and the slider is grey.
 
 Under each thumbnail there are its name, its dimensions in pixels and file size, and its date, with the duration of videos and audio files; in **Tools > Options… > Thumbnails > Under the thumbnails** you choose which of them to see, all ticked by default (see [Options](options.md)). With small thumbnails only the name stays.
 
@@ -72,12 +84,12 @@ If a thumbnail looks wrong, right-click the file (or several selected files) and
 
 ## The right-click menu
 
-- On a **file**: the actions that work on it, such as Open, Slideshow, Edit image…, Convert…, Resize, Cut, Copy, Rename… and Delete…. With several files selected, the menu works on all of them (see [Selecting files](selection.md)).
-- On a **folder**: Open, New folder inside…, Cut, Copy, Paste into this folder, Add this folder to the bookmarks (see [Bookmarks](bookmarks.md)), Find duplicates…, Rename…, Delete…, Delete for good….
+- On a **file**: the actions that work on it, such as Open, Slideshow, Edit image…, Convert…, Resize, Encrypt with a password… (see [Encrypting files and folders](encrypt.md)), Cut, Copy, Rename… and Delete…. With several files selected, the menu works on all of them (see [Selecting files](selection.md)).
+- On a **folder**: Open, New folder inside…, Cut, Copy, Paste into this folder, Add this folder to the bookmarks (see [Bookmarks](bookmarks.md)), Find duplicates…, Encrypt with a password…, Rename…, Delete…, Delete for good….
 - On an **empty space**: Paste (when you have copied something), Select all, New folder…, Parent folder, Refresh, Show and Find duplicates….
 
 An entry marked with **\*** works only on some of the selected files (for example Convert… on the photos and videos among them, Resize on the photos; folders selected with the files are left out too); a line at the bottom of the menu says so. An entry that works on none of them stays in its place, greyed out: hold the mouse over it to read why (for example "No image among the selected files").
 
 ## The status bar
 
-At the bottom of the window: how many folders, images, videos and audio files the folder has, and the name, size and date of the selected file (for a folder, its name). With several items selected it shows how many there are and the total size of their files. After Copy or Cut it reminds you to press **Ctrl + V**. On its right, **Keys** lists the keys of the grid while you point at it, or until you click it again: in groups (Moving, Selecting and finding, Files, Images, Other) in two columns, with the keys of the box of the letters while it is open and those of the folders on the left while they have the keyboard. In first place, under **Now**, the keys of what is open at that moment (the guide, the Options, a job under way, a window that asks, the address bar while you type in it). Dragging and all the other keys are in [Keyboard shortcuts](keyboard.md).
+At the bottom of the window: how many folders, images, videos and audio files the folder has, and the name, size and date of the selected file (for a folder, its name). With several items selected it shows how many there are and the total size of their files. After Copy or Cut it reminds you to press **Ctrl + V**. On its right, **Keys** lists the keys of the grid while you point at it, or until you click it again: in groups (Moving, Selecting and finding, Files, Images, Other) in two columns, with the keys of the box of the letters while it is open. With the keyboard in the panel on the left it lists only the keys that do something there. In first place, under **Now**, the keys of what is open at that moment (the guide, the Options, a job under way, a window that asks, the address bar while you type in it). Dragging and all the other keys are in [Keyboard shortcuts](keyboard.md).

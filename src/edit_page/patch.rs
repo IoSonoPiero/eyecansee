@@ -6,11 +6,11 @@
 use eframe::egui;
 
 use super::Window;
-use super::tools::bar_button;
 use crate::edit::doc::Shape;
 use crate::edit::patch;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
+use crate::page_bar::bar_button;
 
 /// How far above the box its turn handle is, in points of the screen.
 pub(super) const REACH: f32 = 24.0;
@@ -62,7 +62,7 @@ mod tests {
 
     /// A piece turned by its handle to a fraction of a degree stays so when the bar is drawn: the
     /// slider rounded it and the bar wrote it back, a change each frame that broke Undo
-    /// (warmachinew, 2026-11-14).
+    /// (Windows 11, 2026-11-14).
     #[test]
     fn drawing_keeps_the_angle() {
         use super::super::{Tool, Window};

@@ -10,8 +10,11 @@ use image::codecs::{gif, png};
 use crate::encode::{Format, Options, Original};
 use crate::transform::Turn;
 
+pub(crate) mod pages;
+
 /// The file turned, in its own format: a JPEG without re-encoding when its size allows it,
-/// otherwise at quality 95; the others encoded again, a lossless WebP still lossless. Also says
+/// otherwise at quality 95; a TIFF with the same data and another orientation, when it can be; the
+/// others encoded again, a lossless WebP still lossless. Also says
 /// whether it was encoded again with loss (the confirmation warns about it).
 pub fn turned_file(bytes: &[u8], name: &str, turn: Turn) -> Result<(Vec<u8>, bool), String> {
     turned_file_beside(bytes, name, turn, None)
@@ -45,6 +48,11 @@ pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<
         return Ok((with_samsung_tail(out, bytes), false));
     }
     let mut img = crate::decode::decode_full(bytes, name)?;
+    if sidecar.is_none()
+        && let Some(out) = pages::plain_turned(bytes, name, turn)
+    {
+        return Ok((out, false));
+    }
     turn.apply(&mut img);
     encoded_beside(bytes, name, img, sidecar, turn)
 }

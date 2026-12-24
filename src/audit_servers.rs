@@ -52,6 +52,37 @@ fn audit_2_14_password_kept_after_trust() {
     assert!(server.logins().iter().all(|l| l == "PASS ok"), "a login without the password typed: {:?}", server.logins());
 }
 
+/// SAL2: an image of a server turned, and left with Save: the question names this folder's Trash.
+/// The server takes no file (as one gone meanwhile): the image to send is kept, and the viewer
+/// stays on the photo, its turn still to save.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_on_leaving_that_the_server_refuses_stays_there() {
+    if own_folder("audit_servers::a_save_on_leaving_that_the_server_refuses_stays_there") {
+        return;
+    }
+    let server = fake_ftps::start("secret");
+    let mut h = asked(&album(&server, "secret"));
+    answer(&mut h, true);
+    h.until(|a: &App| !a.files().is_empty(), "the folder");
+    h.keep_painted = true;
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0), "a.png shown");
+    h.app.act = Some(crate::actions::Act::Transform(crate::transform::Op::Cw, None));
+    h.frame(Vec::new());
+    h.app.close_viewer();
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    let says = crate::save_dialogs::plain(&h.app.i18n.t_args("rc-leave-folder", &[("name", "a.png")]));
+    assert!(h.visible(says.lines().nth(2).unwrap()), "{says}: {:?}", h.painted);
+    h.key(crate::audit_family_1::enter());
+    assert!(h.app.after_turn.is_none() && h.app.after_save.is_some(), "Save not pressed");
+    h.until(|a| a.after_save.is_none(), "the save refused");
+    assert!(h.app.saving.is_empty() && !h.app.kept.is_empty(), "error {:?}", h.app.error);
+    assert!(h.app.viewing == Some(0) && h.app.turn_unsaved(), "left, or the turn lost");
+}
+
 /// Audit 2.10: the certificate of an FTPS server refused (Cancel) stayed waiting in memory, and
 /// the next question about a server (an SFTP server never seen) asked about that certificate
 /// again, Trust adding it to the known ones. And Trust saved the certificate waiting at the

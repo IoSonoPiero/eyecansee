@@ -29,7 +29,7 @@ impl App {
         let name = self.files().get(index).map(|f| f.path.clone()).unwrap_or_default();
         match &image {
             Err(e) => log!("{} {index} {name:?}: ERROR {e}", if thumb { "thumbnail" } else { "image" }),
-            Ok(img) if !thumb => log!("image {index} {name:?}: {}x{}", img.size[0], img.size[1]),
+            Ok(img) if !thumb => log!("image {index} {name:?}: {}x{}", img.resolution()[0], img.resolution()[1]),
             Ok(_) => {}
         }
         if thumb {
@@ -48,6 +48,9 @@ impl App {
             }
         } else {
             self.pending.remove(&index);
+            if self.page_in_place(index, &name) {
+                return;
+            }
             // A PDF's picture without the PDF (let go by `on_pdf_read`, or as the viewer moved far
             // from it): not kept, so that it is asked again, with the PDF, when it is shown.
             #[cfg(feature = "pdf")]
@@ -61,6 +64,7 @@ impl App {
             };
             let tex = image.map(|img| Picture::new(ctx, &name, img, halves));
             self.full.insert(index, tex);
+            self.frames.first_drawn(&name);
         }
     }
 
@@ -89,6 +93,15 @@ impl App {
         if self.meta_asked != Some((self.generation, index)) {
             return;
         }
+        // Nor that of a page of a TIFF asked before the one shown now (#439); a page no longer
+        // there is answered with the first.
+        if let Ok(Some(m)) = &meta
+            && let Some((at, total)) = m.page()
+            && at != self.meta_wait.page
+            && self.meta_wait.page < total
+        {
+            return;
+        }
         // A video or an audio file without the engine: why, in words, not libmpv's error.
         let played = self.files().get(index).is_some_and(|f| crate::decode::is_played(&f.path));
         let meta = match meta {
@@ -99,7 +112,7 @@ impl App {
         self.meta = Some((index, meta));
     }
 
-    /// An error reading the details of the file `index`, as the panel says it (defect 5 of winvm,
+    /// An error reading the details of the file `index`, as the panel says it (defect 5 seen on Windows 11,
     /// 9/12: OpenDAL's text was shown): one of the source, sent with its Fluent id
     /// (`id\u{1}detail`), in the user's words, the share out of reach with its folder
     /// (`fault::unreached`); ours of `TOLD`, and any other text, as they came (`I18n::told`).
@@ -344,7 +357,7 @@ mod phone_info_tests {
 mod meta_tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
 
-    /// Defect 5 of winvm (9/12): with the NAS switched off the boxes of the metadata showed
+    /// Defect 5 seen on Windows 11 (9/12): with the NAS switched off the boxes of the metadata showed
     /// OpenDAL's text, "NotFound (permanent) at read, context: { service: fs … } (os error 53)".
     /// The share out of reach is said with its folder (only of a share: a server's error is its own).
     #[test]
@@ -375,7 +388,7 @@ mod meta_tests {
         (h.app.selected, h.app.cursor) = (1, true);
         h.app.meta_asked = Some((h.app.generation, 1));
         let gone = crate::source::File { path: h.app.files()[1].path.replace("b.png", "gone.png"), size: 10, modified: "gone".into() };
-        h.app.loader.as_ref().unwrap().load_meta(h.app.generation, 1, gone);
+        h.app.loader.as_ref().unwrap().load_meta(h.app.generation, 1, gone, 0);
         h.until(|app| matches!(app.meta, Some((1, Err(_)))), "the metadata of the file gone not read");
         let Some((_, Err(e))) = &h.app.meta else { unreachable!() };
         assert!(!e.contains("(permanent)") && !e.contains("os error"), "OpenDAL's text shown: {e}");

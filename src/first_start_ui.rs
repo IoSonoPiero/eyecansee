@@ -175,7 +175,7 @@ impl Open {
 
 impl App {
     /// At the start, before the tip of the day: true when the window opens (then no tip today).
-    /// With an address the window of who updates waits for the grid (`first_start_later`).
+    /// With an address the window waits for the grid (`first_start_later`).
     pub(crate) fn first_start_at_start(&mut self, opened_with_address: bool) -> bool {
         self.first_start_after.count = crate::copy_count::offered();
         self.first_start_opens(opened_with_address)
@@ -183,7 +183,7 @@ impl App {
 
     /// `first_start_at_start`, knowing whether this copy asks the question of the count.
     pub(crate) fn first_start_opens(&mut self, opened_with_address: bool) -> bool {
-        self.first_start_after.grid = if opened_with_address { crate::first_start::Later::at_start(&self.settings) } else { Default::default() };
+        self.first_start_after.grid = if opened_with_address { crate::first_start::Later::at_start() } else { Default::default() };
         let addons = crate::component::addons();
         let kinds: Vec<_> = addons.iter().map(|a| a.component.kind).collect();
         let updates = crate::component::updates(&addons);
@@ -201,25 +201,34 @@ impl App {
         true
     }
 
-    /// After a start with an address, at the end of every frame: the window of who updates opens
-    /// the first time the grid is in front with nothing over it (`first_start::Later`), as at a
-    /// normal start. The grid seen while the file to open is on its way does not count.
+    /// After a start with an address, at the end of every frame: the window opens the first
+    /// time the grid is in front with nothing over it (`first_start::Later`), as at a normal start. The grid seen while the file to open is on its way does not count.
     pub(crate) fn first_start_later(&mut self, ctx: &egui::Context) {
         if self.first_start_after.grid == crate::first_start::Later::No {
             return;
         }
-        let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.dup_page_shown();
-        let grid = !covered && !self.opening() && self.start.is_none();
-        let busy = self.asking() || self.transfer.is_some() || self.undoing_files() || self.help.open || self.duplicates.is_some() || self.batch.is_some() || self.batch_form.is_some();
-        if !self.first_start_after.grid.due(grid, !busy && !egui::Popup::is_any_open(ctx)) {
+        let (grid, busy) = (self.grid_in_front(), self.over_the_grid(ctx));
+        if !self.first_start_after.grid.due(grid, !busy) {
             return;
         }
         log!("first start: the grid after a start with an address");
         // Another window may have shown it meanwhile.
-        self.settings.read_addons_offered();
+        self.settings.read_first_start();
         self.settings.read_count();
         self.first_start_opens(false);
         ctx.request_repaint();
+    }
+
+    /// The grid is in front, not on its way to a file to open.
+    pub(crate) fn grid_in_front(&self) -> bool {
+        let covered = self.viewing.is_some() || self.editor.is_some() || self.convert.is_some() || self.show.is_some() || self.page_over();
+        !covered && !self.opening() && self.start.is_none()
+    }
+
+    /// A window, a menu, the guide or a job is over the grid: not the moment for a window that
+    /// comes by itself.
+    pub(crate) fn over_the_grid(&self, ctx: &egui::Context) -> bool {
+        self.asking() || self.transfer.is_some() || self.undoing_files() || self.help.open || self.duplicates.is_some() || self.batch.is_some() || self.batch_form.is_some() || egui::Popup::is_any_open(ctx)
     }
 
     /// The keys while the pages are open (#311), before egui reads them: the main button of the
@@ -267,10 +276,13 @@ impl App {
     fn first_start_closed(&mut self, how: crate::first_start::How) {
         let Some(open) = self.first_start.take() else { return };
         self.first_start_after.downloads = open.under_way(&self.downloads);
-        self.settings.count_answered(&open.plan, open.count_chosen());
-        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
+        let count = self.settings.count_answered(&open.plan, open.count_chosen());
+        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some() || self.kept_start.to_come());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
+        if count {
+            crate::copy_count::read_now(&self.settings);
+        }
         if open.pdf_chosen() {
             self.pdf_default_chosen();
         }
@@ -302,8 +314,11 @@ impl App {
             After::Stay => {}
             After::Closed => {
                 let pdf = open.pdf_chosen();
-                self.settings.count_answered(&open.plan, open.count_chosen());
+                let count = self.settings.count_answered(&open.plan, open.count_chosen());
                 self.settings.save();
+                if count {
+                    crate::copy_count::read_now(&self.settings);
+                }
                 self.first_start_after.downloads = open.under_way(&self.downloads);
                 self.first_start = None;
                 // The engine here already, another add-on left behind.
@@ -547,16 +562,10 @@ fn welcome(ui: &mut egui::Ui, logo: egui::TextureId, s: &mut crate::settings::Se
 /// A card of the welcome page, `width` wide: its name in bold and its choices, which scroll when
 /// they are more than `CHOICES` (a language more).
 fn card(ui: &mut egui::Ui, width: f32, name: &str, choices: impl FnOnce(&mut egui::Ui)) {
-    let frame = crate::theme::card(ui.visuals());
-    frame.show(ui, |ui| {
-        ui.set_width(width - frame.total_margin().sum().x);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
-            ui.add_space(6.0);
-            let height = CHOICES * CHOICE + (CHOICES - 1.0) * 2.0;
-            egui::ScrollArea::vertical().id_salt(name).max_height(height).auto_shrink([false, false]).show_follow(ui, choices);
-        });
+    crate::theme::titled_card(ui, width, name, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let height = CHOICES * CHOICE + (CHOICES - 1.0) * 2.0;
+        egui::ScrollArea::vertical().id_salt(name).max_height(height).auto_shrink([false, false]).show_follow(ui, choices);
     });
 }
 

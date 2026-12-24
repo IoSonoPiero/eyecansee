@@ -8,6 +8,12 @@
 //!   through more than 40 links is refused (ELOOP: measured with `stat` on a real folder);
 //! - `/move/`, for a move (#183): `a.jpg`, `sub/b.jpg`, `keep/back` (a link to `/move/`) and
 //!   `out` (a link to `/loop/`);
+//! - `/numb/`, with `link`, a link to `/loop/` whose `lstat` always fails, though the folder it
+//!   leads to is read (B1 of 18/12: a double fault, which may never happen);
+//! - `/flaky/`, with `a.jpg` and `link`, a link to `/loop/`, whose own `realpath` is answered the
+//!   first time only, then fails (B1C, 19/12: the end of a move asks it once more);
+//! - for a move onto itself a level below (FCU, 19/12, as on FTP): `/f1-from/album/2024/x.jpg`
+//!   and `/f1-to/album/`, a real folder, holding `2024`, a link to `/f1-from/album/2024/`;
 //! - `/album/`, as a hostile server could list it (audit 2.3): `a.jpg` and `../victim.txt`, read
 //!   at the path the client makes with that name;
 //! - the files given to `start`, in "/": a name, the size the server declares for it and its
@@ -19,7 +25,13 @@
 //!   the server does not tell (declared `NO_SIZE`);
 //! - as a slow server that goes on sending (audit 15/12 T.1): files of `start` named `slow-…`,
 //!   every read answered after `SLOW`, and `/slow/`, listed as `/endless/`, an answer every `SLOW`;
-//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2).
+//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2),
+//!   and of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms;
+//! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
+//!   are there. A file made there is listed and read as it was written, and can be renamed, never
+//!   over another, as OpenSSH does (D16D, 24/12); every write of a
+//!   file whose name holds `full-` past its first `FULL` bytes is refused with a plain failure,
+//!   as OpenSSH answers a full disk in SFTP v3 [Inference: ENOSPC is not one of v3's codes].
 //!
 //! Requests are answered one at a time, in order, as `russh-sftp` serves them (and as OpenSSH's
 //! `sftp-server` does [Inference]).
@@ -36,7 +48,8 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
 use russh::{Channel, ChannelId};
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version};
 
 use crate::sftp::{Server, Target};
 
@@ -54,6 +67,12 @@ pub const SLOW: std::time::Duration = std::time::Duration::from_millis(500);
 /// Items in each answer of the listing of `/endless/`, and the length of their names.
 const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
+/// The bytes a file whose name holds `full-` takes in `/up/` before its writes are refused.
+pub const FULL: usize = 64 << 10;
+/// The link whose `lstat` always fails (B1 of 18/12).
+const NUMB: &str = "/numb/link";
+/// The folder whose `realpath` is answered once only (B1C, 19/12).
+const FLAKY: &str = "/flaky";
 
 /// What the server holds besides the files of `start`: real folder (no slash at its ends, "" for
 /// "/"), name, item (a link holds the real path of its folder).
@@ -68,11 +87,26 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("move", "out", Item::Link("loop")),
     ("move", "sub", Item::Dir),
     ("move/sub", "b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("", "numb", Item::Dir),
+    ("numb", "link", Item::Link("loop")),
+    ("", "flaky", Item::Dir),
+    ("flaky", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("flaky", "link", Item::Link("loop")),
+    ("", "f1-from", Item::Dir),
+    ("f1-from", "album", Item::Dir),
+    ("f1-from/album", "2024", Item::Dir),
+    ("f1-from/album/2024", "x.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("", "f1-to", Item::Dir),
+    ("f1-to", "album", Item::Dir),
+    ("f1-to/album", "2024", Item::Link("f1-from/album/2024")),
     ("", "album", Item::Dir),
     ("album", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
     ("", "endless", Item::Dir),
     ("", "slow", Item::Dir),
+    ("", "up", Item::Dir),
+    ("up", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("up", "full-b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
 ];
 
 pub struct World {
@@ -89,6 +123,37 @@ pub struct World {
     drops: Mutex<HashMap<String, usize>>,
     /// The files there opened to be emptied, by real path, with what was written in them since.
     pub written: Mutex<HashMap<String, Vec<u8>>>,
+    /// The names of the files made in `/up/` and not deleted. ponytail: leaked, a few for each
+    /// test, so that they are listed as the other items.
+    made: Mutex<HashSet<&'static str>>,
+    /// The times `realpath` of `FLAKY` was asked.
+    flaky: AtomicUsize,
+    /// The renames asked, "from > to", and how they go.
+    pub renamed: Mutex<Vec<String>>,
+    pub renames: Mutex<Renames>,
+    /// The next file made in `/up/` is made, and the connection ended instead of the answer.
+    pub lose_open: std::sync::atomic::AtomicBool,
+}
+
+/// The connection in use ended, as by a line that drops: the server still answers on a new one.
+pub async fn cut(server: &Server) {
+    if let Some(conn) = server.conn.lock().await.clone() {
+        let _ = conn.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+    }
+}
+
+/// How a rename in `/up/` goes.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Renames {
+    /// Done, or refused when the new name is taken.
+    #[default]
+    Done,
+    /// Refused, as in a folder where files can be made and nothing else.
+    Refused,
+    /// The first one done, and the connection ended instead of the answer.
+    Unanswered,
+    /// Done also over a file there, as some servers do.
+    Over,
 }
 
 impl Drop for World {
@@ -110,7 +175,8 @@ impl World {
         let removed = self.removed.lock().unwrap();
         let root = self.files.iter().filter(|_| dir.is_empty()).map(|(n, declared, content)| (n.as_str(), Item::File(*declared, content)));
         let items = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, item)| (*n, *item));
-        root.chain(items).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
+        let made: Vec<&'static str> = if dir == "up" { self.made.lock().unwrap().iter().copied().collect() } else { Vec::new() };
+        root.chain(items).chain(made.into_iter().map(|n| (n, Item::File(self.wrote(n).map_or(0, |w| w.len() as u64), &[])))).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
     }
 
     fn item(&self, dir: &str, name: &str) -> Option<Item<'_>> {
@@ -171,9 +237,58 @@ impl World {
         })
     }
 
+    /// A new file `path` in `/up/`, empty; `None` where none can be made (any other folder, a
+    /// name taken).
+    fn make(&self, path: &str) -> Option<String> {
+        let (dir, name) = self.split(path).ok()?;
+        if dir != "up" || self.item(&dir, name).is_some() {
+            return None;
+        }
+        self.made.lock().unwrap().insert(Box::leak(name.to_string().into_boxed_str()));
+        let real = format!("/up/{name}");
+        self.written.lock().unwrap().insert(real.clone(), Vec::new());
+        Some(real)
+    }
+
+    /// What was written in the file `name` made in `/up/`.
+    pub fn wrote(&self, name: &str) -> Option<Vec<u8>> {
+        self.written.lock().unwrap().get(&format!("/up/{name}")).cloned()
+    }
+
+    /// The file made in `/up/` renamed there (`Renames`).
+    fn rename(&self, from: &str, to: &str) -> Result<(), StatusCode> {
+        let how = *self.renames.lock().unwrap();
+        self.renamed.lock().unwrap().push(format!("{from} > {to}"));
+        let (Some(old), (dir, new)) = (from.strip_prefix("/up/"), self.split(to)?) else { return Err(StatusCode::NoSuchFile) };
+        let there = dir != "up" || self.item("up", new).is_some();
+        if how == Renames::Refused || (there && how != Renames::Over) {
+            return Err(StatusCode::Failure);
+        }
+        let mut made = self.made.lock().unwrap();
+        if !made.remove(old) {
+            return Err(StatusCode::NoSuchFile);
+        }
+        made.insert(Box::leak(new.to_string().into_boxed_str()));
+        let mut written = self.written.lock().unwrap();
+        let content = written.remove(from).unwrap_or_default();
+        written.insert(to.to_string(), content);
+        Ok(())
+    }
+
+    /// The names in `/up/`, sorted, files made there included.
+    pub fn up(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.items("up").into_iter().map(|(n, _)| n.to_string()).collect();
+        names.sort();
+        names
+    }
+
     /// `remove` of a file or a link (`folder` false), `rmdir` of an empty folder.
     fn delete(&self, path: &str, folder: bool) -> Result<(), StatusCode> {
         let (dir, name) = self.split(path)?;
+        if !folder && dir == "up" && self.made.lock().unwrap().remove(name) {
+            self.written.lock().unwrap().remove(&format!("/up/{name}"));
+            return Ok(());
+        }
         let inside = if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
         let deletable = match self.item(&dir, name).ok_or(StatusCode::NoSuchFile)? {
             Item::Dir => folder && self.items(&inside).is_empty(),
@@ -218,6 +333,11 @@ impl Sftp {
     }
 }
 
+/// A handle as the text it was made from (our handles are paths and "dir-<n>").
+fn text(handle: &SftpHandle) -> String {
+    String::from_utf8_lossy(handle.as_bytes()).into_owned()
+}
+
 impl russh_sftp::server::Handler for Sftp {
     type Error = StatusCode;
 
@@ -230,6 +350,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn realpath(&mut self, id: u32, path: String) -> Result<Name, StatusCode> {
+        if path.trim_end_matches('/') == FLAKY && self.world.flaky.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Err(StatusCode::Failure);
+        }
         Ok(Name { id, files: vec![File::dummy(self.world.at(&path)?.0)] })
     }
 
@@ -238,6 +361,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+        if path.trim_end_matches('/') == NUMB {
+            return Err(StatusCode::Failure);
+        }
         let (dir, name) = self.world.split(&path)?;
         let link = matches!(self.world.item(&dir, name), Some(Item::Link(_)));
         let a = self.world.attrs(&path)?;
@@ -253,10 +379,11 @@ impl russh_sftp::server::Handler for Sftp {
         self.opened += 1;
         let handle = format!("dir-{}", self.opened);
         self.unread.insert(handle.clone(), real);
-        Ok(Handle { id, handle })
+        Ok(Handle { id, handle: handle.into() })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        let handle = text(&handle);
         let slow = self.unread.get(&handle).is_some_and(|real| real == "/slow");
         if slow {
             tokio::time::sleep(SLOW).await;
@@ -278,25 +405,39 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn open(&mut self, id: u32, filename: String, flags: OpenFlags, _attrs: FileAttributes) -> Result<Handle, StatusCode> {
+        if flags.contains(OpenFlags::CREATE)
+            && let Some(real) = self.world.make(&filename)
+        {
+            if self.world.lose_open.swap(false, Ordering::Relaxed) {
+                self.hang_up().await;
+            }
+            return Ok(Handle { id, handle: real.into() });
+        }
         match self.world.at(&filename)? {
             _ if flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE) => Err(StatusCode::Failure),
             (real, Item::File(..)) => {
                 if flags.contains(OpenFlags::TRUNCATE) {
                     self.world.written.lock().unwrap().insert(real.clone(), Vec::new());
                 }
-                Ok(Handle { id, handle: real })
+                Ok(Handle { id, handle: real.into() })
             }
             _ => Err(StatusCode::Failure),
         }
     }
 
-    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
+        let handle = text(&handle);
         if handle.starts_with("/slow-") {
             tokio::time::sleep(SLOW).await;
+        } else if handle.starts_with("/up/") && handle.contains("slow-") {
+            tokio::time::sleep(SLOW / 250).await;
         }
         let mut written = self.world.written.lock().unwrap();
         let content = written.get_mut(&handle).ok_or(StatusCode::OpUnsupported)?;
         let at = usize::try_from(offset).map_err(|_| StatusCode::Failure)?;
+        if handle.starts_with("/up/") && handle.contains("full-") && at + data.len() > FULL {
+            return Err(StatusCode::Failure);
+        }
         if content.len() < at + data.len() {
             content.resize(at + data.len(), 0);
         }
@@ -304,12 +445,12 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(ok(id))
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusCode> {
-        Ok(Attrs { id, attrs: self.world.attrs(&handle)? })
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusCode> {
+        Ok(Attrs { id, attrs: self.world.attrs(&text(&handle))? })
     }
 
-    async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, StatusCode> {
-        let (real, Item::File(_, content)) = self.world.at(&handle)? else { return Err(StatusCode::Failure) };
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, StatusCode> {
+        let (real, Item::File(_, content)) = self.world.at(&text(&handle))? else { return Err(StatusCode::Failure) };
         if self.world.drop_now(&real) {
             self.hang_up().await;
         }
@@ -319,13 +460,15 @@ impl russh_sftp::server::Handler for Sftp {
         if real.starts_with("/slow-") {
             tokio::time::sleep(SLOW).await;
         }
+        let made = real.strip_prefix("/up/").and_then(|n| self.world.wrote(n));
+        let content = made.as_deref().unwrap_or(content);
         let most = if real.starts_with("/short-") { SHORT } else { len as usize };
         let from = usize::try_from(offset).unwrap_or(usize::MAX).min(content.len());
         let data = &content[from..content.len().min(from.saturating_add(most.min(len as usize)))];
         if data.is_empty() { Err(StatusCode::Eof) } else { Ok(Data { id, data: data.to_vec() }) }
     }
 
-    async fn close(&mut self, id: u32, _handle: String) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, StatusCode> {
         Ok(ok(id))
     }
 
@@ -334,6 +477,16 @@ impl russh_sftp::server::Handler for Sftp {
             self.hang_up().await;
         }
         self.world.delete(&filename, false).map(|()| ok(id))
+    }
+
+    async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, StatusCode> {
+        self.world.rename(&oldpath, &newpath)?;
+        let unanswered = std::mem::take(&mut *self.world.renames.lock().unwrap());
+        if unanswered == Renames::Unanswered {
+            self.hang_up().await;
+        }
+        *self.world.renames.lock().unwrap() = unanswered;
+        Ok(ok(id))
     }
 
     async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
@@ -397,13 +550,42 @@ fn ssh_with_known_host(port: u16, key: &PrivateKey) -> std::path::PathBuf {
 /// Starts the server on a free port of 127.0.0.1, in the runtime of the caller, with these files
 /// in "/" (name, declared size, content). The client connected to it, and what the server saw.
 pub async fn start(files: &[(&str, u64, &[u8])]) -> (Arc<Server>, Arc<World>) {
-    let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
-    // A fixed key, only for this server.
-    let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
-    let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let (key, socket) = open().await;
     let port = socket.local_addr().unwrap().port();
+    listen(files, key, socket, port)
+}
+
+/// `start` with nothing in "/", behind a line that passes what it is given with `later` and `delay`.
+pub async fn start_far<F>(delay: std::time::Duration, later: impl Fn(OwnedReadHalf, OwnedWriteHalf, std::time::Duration) -> F + Send + 'static) -> (Arc<Server>, Arc<World>)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let (key, socket) = open().await;
+    let (_, line) = open().await;
+    let (to, port) = (socket.local_addr().unwrap(), line.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        while let Ok((near, _)) = line.accept().await {
+            let far = tokio::net::TcpStream::connect(to).await.unwrap();
+            let _ = (near.set_nodelay(true), far.set_nodelay(true));
+            let ((a, b), (c, d)) = (near.into_split(), far.into_split());
+            tokio::spawn(later(a, d, delay));
+            tokio::spawn(later(c, b, delay));
+        }
+    });
+    listen(&[], key, socket, port)
+}
+
+/// The server's key, fixed and only for it, and a free port of 127.0.0.1.
+async fn open() -> (PrivateKey, tokio::net::TcpListener) {
+    let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
+    (key, tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap())
+}
+
+/// The server on `socket`, reached by its client at `port`.
+fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
+    let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default() });
+    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

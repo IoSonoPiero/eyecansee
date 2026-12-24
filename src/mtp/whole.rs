@@ -7,7 +7,9 @@
 
 use std::time::{Duration, Instant};
 
-use super::Phone;
+use mtp_rs::mtp::{ObjectHandle, ObjectInfo, Storage};
+
+use super::{Phone, cache};
 
 /// How long at least a folder read whole stays so.
 const UNTOLD_WHOLE: Duration = Duration::from_secs(10);
@@ -19,6 +21,18 @@ fn still_whole(age: Duration, took: Duration) -> bool {
 }
 
 impl Phone {
+    /// The objects of the folder `dir` (`handle`, in `storage`), remembered (`cache::listed`) before
+    /// the phone's turn is let go, as a deletion is (`delete_object`). Remembered only when the
+    /// answer was looked at, it came after what this app had changed on the phone since: a file
+    /// renamed was back under its old name too, and the next write that found that name taken
+    /// deleted the file (a save, its hidden new file of before: the image just saved).
+    pub(super) async fn children(&self, dir: &str, storage: &Storage, handle: Option<ObjectHandle>) -> Result<Vec<ObjectInfo>, mtp_rs::Error> {
+        let objects = storage.list_objects(handle).await?;
+        let found = objects.iter().map(|o| (cache::child(dir, &o.filename, o.is_folder()), o.handle)).collect();
+        cache::listed(&mut self.handles.lock().unwrap(), dir, found);
+        Ok(objects)
+    }
+
     /// `dir` read whole now, by a listing that took `took`.
     pub(super) fn read_whole(&self, dir: &str, took: Duration) {
         self.read_at.lock().unwrap().insert(dir.to_string(), (Instant::now(), took));

@@ -34,13 +34,41 @@ fn drag(h: &mut Harness, from: Pos2, to: Pos2) {
     h.frame(Vec::new());
 }
 
-fn double_click(h: &mut Harness, at: Pos2) {
+/// A double click at `at`. For the message of a test that fails, what egui made of its two clicks:
+/// how it counted each, and the layer of the control that took it (none: nothing did).
+fn double_click(h: &mut Harness, at: Pos2) -> String {
     h.frame(vec![Event::PointerMoved(at)]);
+    let mut made = Vec::new();
     for _ in 0..2 {
         h.frame(vec![button(at, true)]);
         h.frame(vec![button(at, false)]);
+        let (double, triple) = h.ctx.input(|i| (i.pointer.button_double_clicked(PointerButton::Primary), i.pointer.button_triple_clicked(PointerButton::Primary)));
+        let taken = h.ctx.interaction_snapshot(|s| s.clicked).and_then(|id| h.ctx.read_response(id)).map(|r| r.layer_id);
+        made.push(format!("a {} click taken on {taken:?}", if triple { "triple" } else if double { "double" } else { "single" }));
     }
     h.frame(Vec::new());
+    made.join(", then ")
+}
+
+/// For the message of the live test when a click does not do its part (SCW, 23/12: on Windows 11 the
+/// first-start window was over the page and the test said only "the word selected"): what is over
+/// `at`, the windows open, the viewer's picture, and what there is of the PDF at `path`.
+fn seen(h: &Harness, path: &str, at: Pos2) -> String {
+    let a = &h.app;
+    let over = format!("at {at:?} the layer {:?}, the first-start window {} (the count answered {:?}), a window that asks {}, a modal {:?}, a menu {}", h.ctx.layer_id_at(at), a.first_start.is_some(), a.settings.count_copy, a.asking(), h.ctx.memory(|m| m.top_modal_layer()), egui::Popup::is_any_open(&h.ctx));
+    let picture = a.viewing.map(|v| match a.full.get(&v) {
+        Some(Ok(_)) => "read",
+        Some(Err(_)) => "an error",
+        None => "not read",
+    });
+    let viewer = format!("the viewer on {:?}, its picture {picture:?}, one held {}", a.viewing, a.held.is_some());
+    let Some(open) = a.pdf.docs.get(path) else { return format!("{over}; {viewer}; the PDF no longer among those read") };
+    let on_screen: Vec<(u32, [f32; 4])> = open.on_screen.iter().map(|(p, r)| (*p as u32, corners(*r))).collect();
+    let mut read: Vec<u32> = open.text.pages.keys().copied().collect();
+    read.sort_unstable();
+    let spot = crate::pdf_select::word_spot(&on_screen, &open.text.pages, at.into());
+    let since = h.ctx.input(|i| i.pointer.time_since_last_click());
+    format!("{over}; {viewer}; pages on screen {on_screen:?}, their text read {read:?}, asked {:?}, the character there {spot:?}, selected {:?}; {since:.2} s of egui since the last click", open.text.asking, open.select.bounds())
 }
 
 /// Ctrl+C, as the window gives it: a copy, not a key.
@@ -234,15 +262,20 @@ fn select_and_copy_with_the_engine_live() {
 
     for (i, allowed) in [(1, true), (2, false)] {
         let p = open_pdf(&mut h, i);
+        // Past the time of a double click since the last click: the same document as the PDF before,
+        // so the same point, and opened in less than 0.3 s its double click was egui's third.
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
         let text = h.app.pdf.docs[&p].text.pages[&0].clone();
         let all = text.text(0..text.chars.len());
         let start = all.find("internazionale").expect("the word broken at the end of a line");
         // The character of "i" of "inter-", counted as the text counts them (no line end there).
         let i_char = (0..text.chars.len()).find(|&c| text.text(0..c).chars().count() == all[..start].chars().count() && text.chars[c].code == 'i' as u32).unwrap();
         let word = on_char(&h.app, &p, 0, i_char + 1, false);
-        double_click(&mut h, word);
-        assert_eq!(h.app.viewing, Some(i));
-        let (from, to) = h.app.pdf.docs[&p].select.bounds().expect("the word selected");
+        let clicks = double_click(&mut h, word);
+        assert_eq!(h.app.viewing, Some(i), "PDF {i}, the double click went back to the grid: {clicks}; {}", seen(&h, &p, word));
+        let (from, to) = h.app.pdf.docs[&p].select.bounds().unwrap_or_else(|| panic!("PDF {i}, the word not selected: {clicks}; {}", seen(&h, &p, word)));
         assert_eq!(text.text(from.at as usize..to.at as usize), "internazionale");
         copy(&mut h);
         if allowed {

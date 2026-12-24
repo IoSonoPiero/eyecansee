@@ -14,13 +14,13 @@ The first level shows the phone's storage areas (for example "Internal shared st
 
 ## What you can do
 
-Everything you do with the folders on the computer: view photos and videos, copy and move them to and from the computer (see [Copying and moving](copy-move.md)), rename, delete, convert, find duplicates, make folders. When you save a changed image, it is first kept on this computer and then sent to the phone: if sending fails (cable pulled), the original on the phone stays as it was, and a window says where the changed image is, with **Try again**, **Save as…** and **Open the folder**.
+Everything you do with the folders on the computer: view photos and videos, copy and move them to and from the computer (see [Copying and moving](copy-move.md)), rename, delete, convert, find duplicates, make folders. When you save a changed image, it is first kept on this computer and then sent to the phone: if sending fails (cable pulled), the original on the phone stays as it was, and a window says where the changed image is, with **Try again**, **Save as…** and **Open the folder**. If you do not save it, EyeCanSee asks again at the next start (see [Saving an edited image](editor-save.md)).
 
 Photos taken, deleted or moved on the phone itself while its folder is open appear and disappear by themselves, a few seconds after the phone has finished. If the file was open in the viewer, the viewer closes and a message says which file was removed.
 
 ## Messages you may see
 
-- **"The device shows no storage"**: the phone was locked or set to charging only when it was connected. Unlock it and choose File transfer: EyeCanSee tries again by itself every 2 seconds.
+- **"The device shows no storage"**: the phone was locked or set to charging only when it was connected. Unlock it and choose File transfer: EyeCanSee tries again by itself every 2 seconds. If it is already chosen, unplug the cable and plug it in again.
 - **"The device was not found"**: the phone is reconnecting (it does so when you choose File transfer) or was unplugged. EyeCanSee tries again by itself every 2 seconds.
 - **"EyeCanSee cannot open the device"**: another program is using the phone. If the desktop had connected it, EyeCanSee switches to that connection by itself (slower). Otherwise close the file manager and the other programs using the phone and press **F5**, or unplug the phone, plug it back in, choose File transfer and open it in EyeCanSee first.
 - **"The phone is open through the file manager, which is slower"**: the direct connection failed and EyeCanSee uses the desktop's connection. In folders with hundreds of files it makes about one thumbnail per second.
@@ -36,7 +36,7 @@ A file of 32 MB or more copied or moved between the internal storage and the mem
 - It takes longer, because the file goes over the cable twice. On a phone we tested, writing 2 GB to its memory card took about 2 minutes and 15 seconds, and reading 2 GB from the card about 1 minute.
 - It needs free space on this computer, as much as the file and a little more: if there is not enough, the copy stops before it starts and says so. The file is kept in EyeCanSee's cache folder and removed as soon as it has been written, even after an error or **Cancel**.
 - **On Windows** a big file copied inside one storage goes through the computer too: more than 1 GB inside the internal storage, more than 128 MB inside a memory card. Windows waits only half a minute for the phone; when the copy takes longer it loses track of it, and the file would only show up after the phone is unplugged and plugged in again. If a phone or a card slower than expected still takes more than half a minute, EyeCanSee waits about one minute more, then says to unplug the phone and plug it in again to see whether the copy is there; meanwhile the window no longer says not to unplug it. On Linux the phone copies files of any size by itself.
-- Files under 32 MB, and everything that stays inside one storage, are done by the phone (on Windows, a copy inside one storage only up to the sizes above): a move there only changes the folder, instantly, and a copy is fast (2 GB inside the internal storage in about 20 seconds, on the same phone). For that short time its folders wait, with **Please wait** in the status bar; a copy inside one storage makes the whole of EyeCanSee wait instead (see the next section).
+- Files under 32 MB, and everything that stays inside one storage, are done by the phone (on Windows, a copy inside one storage only up to the sizes above): a move there only changes the folder, instantly, and a copy is fast (2 GB inside the internal storage in about 20 seconds, on the same phone). For that short time its folders wait, and the status bar says so; a copy inside one storage makes the whole of EyeCanSee wait instead (see the next section).
 
 ## Copies inside one storage: the phone works alone
 
@@ -61,14 +61,14 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 ## Windows
 
 - Right after a photo is taken, or a file is deleted, on the phone, Windows can stop talking to the phone for about six minutes. After 15 seconds a message says so (a large file being written to the phone counts only when its data stops moving), and it closes by itself when the phone answers again. Unplugging the cable and plugging it in again (then File transfer) frees it at once. More in [Windows stops talking to the phone](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md).
-- A video on the phone is first copied whole to the computer, then it plays, with a bar showing how much has been read.
+- A video on the phone plays while it is read, a piece at a time. Only from a phone that cannot jump into the middle of a file is it copied whole to the computer first, with a bar that shows how much has been read (see [Playing videos](video.md)).
 - A phone photo opened with a double click in File Explorer is a temporary copy Windows made, not the file on the phone: EyeCanSee cannot save over it, and the status bar says so. Use **Save as…**.
 
 ## Things to know
 
 - If you unplug the phone while you are in one of its folders, the home folder opens and the bar says the phone can't be reached (see [Disks and USB sticks](devices.md)). If the connection to the phone breaks while it stays plugged in, EyeCanSee connects to it again and reads the folder again by itself; if that fails too, the home folder opens in the same way.
 - Deleting on a phone moves the file into a hidden `.EyeCanSee-trash` folder next to it, unless you chose otherwise in the options (see [Deleting and the trash](delete.md)).
-- A phone accepts file names of at most 254 characters (an emoji counts as two): a longer name is refused, and nothing is copied.
+- A phone does not accept every file name: at most 254 characters (an emoji counts as two), not too long for its storage (usually 255 bytes: an accented letter takes two, an emoji four) and without the characters `" * : < > ? \ |`. Such a name is refused before the file is sent: that file is not copied, the others are.
 - On a phone, videos get their thumbnail after the photos, since a video is often read whole to make it.
 - An image, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the phone: it is not copied from the phone again (see [Disks and USB sticks](devices.md)).
 - A phone can be used by only one program at a time, and by only one EyeCanSee window (see [Getting started](start.md), "More than one window").

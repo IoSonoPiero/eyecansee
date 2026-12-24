@@ -276,8 +276,10 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-export-3d"],
             &["menu-export-drawings"],
             &["menu-compare"],
+            &["menu-pages-extract"],
             &["menu-print"],
-            &["menu-restore", "menu-restore-all"],
+            // In a trash Restore, elsewhere the pages of a TIFF: never together (#439).
+            &["menu-restore", "menu-restore-all", "menu-pages-remove"],
             &["menu-rename"],
             &["menu-delete"],
             &["menu-delete-permanent"],
@@ -287,7 +289,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
     (
         "menu-edit",
         &[
-            &["menu-undo", "menu-undo-move", "menu-undo-copy"],
+            &["menu-undo", "menu-undo-move", "menu-undo-copy", "menu-undo-save"],
             &["menu-cut"],
             // In the viewer Copy image (Copy frame on a video), then Copy file (#430).
             &["menu-copy", "menu-copy-image", "menu-copy-frame"],
@@ -301,7 +303,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
     ),
     (
         "menu-image",
-        &[&["tf-flip-h"], &["tf-flip-v"], &["tf-rotate-cw"], &["tf-rotate-ccw"], &["tf-rotate-180"], &["menu-edit-image"], &["menu-rotate-crop"]],
+        &[&["tf-flip-h"], &["tf-flip-v"], &["tf-rotate-cw"], &["tf-rotate-ccw"], &["tf-rotate-180"], &["menu-edit-image", "menu-edit-pages"], &["menu-rotate-crop"]],
     ),
     (
         "menu-view",
@@ -321,6 +323,9 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-refresh"],
             &["menu-redo-thumbs"],
             &["menu-redo-all-thumbs"],
+            // No letter either (`NO_LETTER`).
+            &["view-grid"],
+            &["view-details"],
             &["sort-by"],
             &["show-menu"],
             &["menu-filter"],
@@ -342,6 +347,8 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-strip-audio"],
             &["menu-extract-audio"],
             &["menu-duplicates"],
+            &["menu-encrypt"],
+            &["menu-decrypt"],
             &["menu-desktop-icon"],
             &["menu-options"],
         ],
@@ -361,6 +368,11 @@ pub(crate) const NOW_AND_THEN: &[&str] = &[
     #[cfg(not(feature = "print"))]
     "menu-print",
 ];
+
+/// The entries of `MENUS` without a letter, in every language: in Italian View has more entries
+/// than letters in their texts. The arrows reach them, and they have keys of their own.
+#[cfg(test)]
+pub(crate) const NO_LETTER: &[&str] = &["view-grid", "view-details"];
 
 #[cfg(test)]
 mod tests {
@@ -524,7 +536,7 @@ mod tests {
                 .map(|(id, c)| (id.trim(), c.trim().chars().next().unwrap().to_ascii_uppercase()))
                 .collect();
             let ids: std::collections::HashSet<&str> = MENUS.iter().flat_map(|m| m.1.iter().flat_map(|s| s.iter().copied())).collect();
-            let mut missing: Vec<_> = ids.iter().filter(|id| !letters.contains_key(*id)).collect();
+            let mut missing: Vec<_> = ids.iter().filter(|id| !letters.contains_key(*id) && !NO_LETTER.contains(id)).collect();
             let mut extra: Vec<_> = letters.keys().filter(|id| !ids.contains(*id)).collect();
             missing.sort();
             extra.sort();

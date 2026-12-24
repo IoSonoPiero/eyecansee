@@ -62,11 +62,15 @@ The volume, and whether the audio is off, are kept for the next videos and the n
 | Double click | Back to the grid, or full screen and back, as set in the [Options](options.md) |
 | F11 | Full screen: the video alone, its bar over the frame while the mouse moves |
 
+On a video that cannot play (the video engine not downloaded yet, a damaged file) **Space** goes to the next file, as on a photo, and the mouse wheel, when the [Options](options.md) set it to show the next image, changes file. There the **Keys** button lists only the keys that do something.
+
 **F2** renames the video and **Del** deletes it, as for photos. The **Keys** button in the status bar lists the keys of the player; the keys for files (copy, rename, delete…) are in [Keyboard shortcuts](keyboard.md).
 
 ## Audio files
 
 Audio files (for example MP3, M4A, FLAC, Opus) appear in the grid with their cover and the ![Audio](icon://color-audio) icon, or with a note when they have no cover. They play in the viewer with the same bar and the same volume; the cover shows as the image.
+
+A video without a picture, with audio only (for example an MP4 from a recorder), plays in the same way: in place of the picture the viewer shows a note and says **This file has only audio.** There is nothing to rotate and no frame to save or copy, so those commands are off there.
 
 ## The video engine
 

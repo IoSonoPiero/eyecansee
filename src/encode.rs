@@ -6,6 +6,7 @@
 pub mod density;
 pub mod jfif;
 pub mod jpeg_quality;
+pub(crate) mod pdf;
 pub(crate) mod png_chunks;
 pub mod texts;
 use std::borrow::Cow;
@@ -39,10 +40,12 @@ pub enum Format {
     Exr,
     Hdr,
     Farbfeld,
+    /// One picture on a page (#22), written by `pdf`.
+    Pdf,
 }
 
 impl Format {
-    pub const ALL: [Format; 15] = [
+    pub const ALL: [Format; 16] = [
         Format::Jpeg,
         Format::Png,
         Format::Webp,
@@ -58,7 +61,19 @@ impl Format {
         Format::Exr,
         Format::Hdr,
         Format::Farbfeld,
+        Format::Pdf,
     ];
+    /// The most used, first in every list of output formats, in this order (Piero, 23/12).
+    const USUAL: [Format; 7] = [Format::Jpeg, Format::Png, Format::Webp, Format::Avif, Format::Heic, Format::Tiff, Format::Pdf];
+
+    /// The order of every list of output formats (Save as, Convert, Export drawing): the most used,
+    /// then all the others by name, under a line (`convert::format_entries`).
+    pub fn listed() -> (Vec<Format>, Vec<Format>) {
+        let mut others: Vec<_> = Format::ALL.into_iter().filter(|f| !Format::USUAL.contains(f)).collect();
+        others.sort_by_key(|f| f.label().to_lowercase());
+        (Format::USUAL.to_vec(), others)
+    }
+
     /// The formats "Save" writes back over an original. The others only as "Save as…": an ICO
     /// holds several sizes, OpenEXR and HDR more than what is shown.
     const BACK: [Format; 8] = [Format::Jpeg, Format::Png, Format::Webp, Format::Avif, Format::Tiff, Format::Bmp, Format::Gif, Format::Qoi];
@@ -80,6 +95,7 @@ impl Format {
             Format::Exr => "exr",
             Format::Hdr => "hdr",
             Format::Farbfeld => "ff",
+            Format::Pdf => "pdf",
         }
     }
 
@@ -100,18 +116,21 @@ impl Format {
             Format::Exr => "OpenEXR",
             Format::Hdr => "Radiance HDR",
             Format::Farbfeld => "Farbfeld",
+            Format::Pdf => "PDF",
         }
     }
 
-    /// Can keep the metadata (the others drop it): EXIF, colour profile and XMP in all six, IPTC
-    /// in JPEG, PNG and TIFF (in WebP, AVIF and HEIC its fields go into the XMP).
+    /// Can keep the metadata (the others drop it): EXIF, colour profile and XMP in all of them, IPTC
+    /// in JPEG, PNG and TIFF (in WebP, AVIF and HEIC its fields go into the XMP). A PDF keeps them
+    /// with each picture (`pdf`).
     pub fn holds_meta(self) -> bool {
-        matches!(self, Format::Jpeg | Format::Png | Format::Webp | Format::Avif | Format::Heic | Format::Tiff)
+        matches!(self, Format::Jpeg | Format::Png | Format::Webp | Format::Avif | Format::Heic | Format::Tiff | Format::Pdf)
     }
 
-    /// No place for IPTC, nor for a density outside the EXIF.
+    /// No place for IPTC, nor for a density outside the EXIF. A PDF: its pages without loss (the
+    /// JPEG of the others is written as a JPEG).
     fn iptc_in_xmp(self) -> bool {
-        matches!(self, Format::Webp | Format::Avif | Format::Heic)
+        matches!(self, Format::Webp | Format::Avif | Format::Heic | Format::Pdf)
     }
 
     /// Of the metadata, keeps only the pixel density (with a unit), in its header: BMP. The
@@ -213,6 +232,9 @@ pub struct Options {
     pub gif_quality: u8,
     /// TGA with run-length compression (smaller; a few old programs read only uncompressed).
     pub tga_rle: bool,
+    /// PDF: with a quality its pictures are JPEG, by `jpeg_quality` and `chroma`.
+    pub pdf_paper: pdf::Paper,
+    pub pdf_lossless: bool,
     /// Flips and quarter turns made in the viewer.
     pub turn: Turn,
 }
@@ -246,6 +268,8 @@ impl Default for Options {
             tiff_predictor: true,
             gif_quality: 21,
             tga_rle: true,
+            pdf_paper: pdf::Paper::A4,
+            pdf_lossless: false,
             turn: Turn::default(),
         }
     }
@@ -284,6 +308,8 @@ pub struct Original {
     /// The small trailer of a plain Samsung photo (`save_back::samsung_tail`). Not written by
     /// `encode`: Save as… puts it back after a JPEG with all the metadata (audit 6/12 E.1).
     pub samsung_tail: Option<Vec<u8>>,
+    /// Which page of a TIFF it is (#439): what saves over that file finds it there by this.
+    pub mark: Option<crate::tiff_file::mark::Mark>,
 }
 
 /// The metadata of a file being written, made to fit its pixels (`Original::blocks`).
@@ -370,7 +396,7 @@ impl Original {
         if let Some(chunk) = &mut exif {
             let _ = Orientation::remove_from_exif_chunk(chunk);
         }
-        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None }
+        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None }
     }
 
     /// For a picture written without what followed it in the file (Motion Photo video, Ultra HDR
@@ -385,7 +411,7 @@ impl Original {
     pub fn with_image(&self, image: DynamicImage) -> Original {
         let (exif, icc, xmp, irb, xmp_ext) = (self.exif.clone(), self.icc.clone(), self.xmp.clone(), self.irb.clone(), self.xmp_ext.clone());
         let texts = self.texts.clone();
-        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone() }
+        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark }
     }
 
     /// The pixel density of the file (`density::read`): the size of an image on paper (#385).
@@ -501,12 +527,15 @@ impl Original {
     /// JPEG's segments (#217); nothing for the other formats. Known before encoding: the
     /// metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
-        if o.format != Format::Jpeg || o.meta == Keep::Nothing {
+        // The pictures of a PDF with a quality are JPEG files; their XMP is whole beside them.
+        let pdf = o.format == Format::Pdf && !o.pdf_lossless;
+        if !(o.format == Format::Jpeg || pdf) || o.meta == Keep::Nothing {
             return encoders::LeftOut::default();
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (w, h) = if o.turn.sideways() { (h, w) } else { (w, h) };
-        encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o))
+        let left = encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o));
+        encoders::LeftOut { xmp: left.xmp && !pdf, ..left }
     }
 
     /// The file as it would be saved.
@@ -526,6 +555,7 @@ impl Original {
             Format::Webp => return encoders::webp(&img, o, &b),
             Format::Avif => return encoders::avif(&img, o, &b),
             Format::Heic => return crate::heic_write::encode(&img, o, &b),
+            Format::Pdf => return self.pdf_file(image, o),
             Format::Tiff => encoders::tiff(&img, o, &b, &mut out).map_err(|e| e.to_string())?,
             Format::Png => {
                 let level = if o.png_level == 0 { png::CompressionType::Uncompressed } else { png::CompressionType::Level(o.png_level) };
@@ -616,6 +646,8 @@ fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage> {
         }
         Format::Png | Format::Tiff if deep || matches!(img, ImageLuma8(_)) => Cow::Borrowed(img),
         Format::Heic if deep => Cow::Borrowed(img),
+        // Chosen by `pdf`, page by page.
+        Format::Pdf => Cow::Borrowed(img),
         Format::Png if matches!(img, ImageLumaA8(_) | ImageLumaA16(_)) => Cow::Borrowed(img),
         _ if alpha && format != Format::Jpeg => made(matches!(img, ImageRgba8(_)), &|| ImageRgba8(img.to_rgba8())),
         _ => made(matches!(img, ImageRgb8(_)), &|| ImageRgb8(img.to_rgb8())),
@@ -627,6 +659,23 @@ pub(crate) mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    /// The order of every list of output formats: the most used, then the others by name; each once.
+    /// A format added to the program and not to `ALL` (so to no list) is found here.
+    #[test]
+    fn the_order_of_the_lists() {
+        let (usual, others) = Format::listed();
+        let names = |l: &[Format]| l.iter().map(|f| f.label()).collect::<Vec<_>>();
+        assert_eq!(names(&usual), ["JPEG", "PNG", "WebP", "AVIF", "HEIC", "TIFF", "PDF"]);
+        assert_eq!(names(&others), ["BMP", "Farbfeld", "GIF", "ICO", "OpenEXR", "PNM", "QOI", "Radiance HDR", "TGA"]);
+        let mut listed: Vec<String> = usual.iter().chain(&others).map(|f| format!("{f:?}")).collect();
+        let (_, body) = include_str!("encode.rs").split_once("pub enum Format {").unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        let mut known: Vec<String> = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).map(|l| l.trim_end_matches(',').to_string()).collect();
+        listed.sort();
+        known.sort();
+        assert_eq!(listed, known);
+    }
 
     /// A PNG made animated (APNG): an acTL chunk after IHDR.
     pub(crate) fn apng(png: &[u8]) -> Vec<u8> {
@@ -732,7 +781,7 @@ pub(crate) mod tests {
             }
         }
         // The preview of Save as… and of the editor: its own pixels, no copy of the picture.
-        let (p, most) = crate::test_alloc::peak(|| crate::decode::preview(&rgb).size);
+        let (p, most) = crate::test_alloc::peak(|| crate::decode::preview(&rgb).resolution());
         let shown = p[0] * p[1] * 4;
         println!("preview: {most} bytes at most for {shown} shown");
         if most >= shown + rgb.as_bytes().len() / 2 {
@@ -795,7 +844,7 @@ pub(crate) mod tests {
         let xmp = crate::xmp::tests::SAMPLE.as_bytes().to_vec();
         let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Québec")]);
         let irb = [crate::meta_write::resource(1036, &[1; 9]), crate::meta_write::irb_of_iim(&iim)].concat();
-        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None };
+        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
         let d = Options::default();
         let variants = [
             Options { format: Format::Jpeg, ..d },
@@ -1001,7 +1050,7 @@ pub(crate) mod tests {
         for little in [false, true] {
             let mut exif = Cursor::new(Vec::new());
             w.write(&mut exif, little).unwrap();
-            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None };
+            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
             let bytes = original.encode(&Options { format: Format::Tiff, ..Default::default() }).unwrap();
             let back = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes)).unwrap();
             for f in &fields {
@@ -1016,7 +1065,7 @@ pub(crate) mod tests {
     /// formats only "Save as…" writes are not saved back over an original.
     #[test]
     fn ico_and_save_back() {
-        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None };
+        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
         let bytes = original.encode(&Options { format: Format::Ico, ..Default::default() }).unwrap();
         let back = crate::decode::decode_full(&bytes, "x.ico").unwrap();
         assert_eq!((back.width(), back.height()), (256, 128));
@@ -1102,6 +1151,46 @@ pub(crate) mod tests {
         let colour = Original { icc: Some(rgb.clone()), ..Original::with_meta(DynamicImage::new_rgb8(160, 160), &[]) };
         for f in [Format::Png, Format::Jpeg, Format::Webp, Format::Tiff] {
             assert_eq!(back(&colour.encode(&to(f)).unwrap()).as_ref(), Some(&rgb), "RGB in {f:?}");
+        }
+    }
+
+    /// TD14: a small picture whose colour profile is not much smaller than its pixel data keeps
+    /// the profile in every copy (Convert, Save as…, a turn saved over the file), in each format
+    /// that holds one: `image` gives no profile for such a TIFF.
+    #[test]
+    fn small_pictures_keep_their_profile() {
+        use crate::transform::{Op, Turn};
+        let rgb = include_bytes!("../assets/icc/AdobeCompat-v2.icc").to_vec();
+        let mut gray = include_bytes!("../assets/icc/sRGB-v2-micro.icc").to_vec();
+        gray[16..20].copy_from_slice(b"GRAY");
+        // Not a real profile: the RGB one followed by 1.5 MiB of bytes to carry.
+        let large = [&rgb[..], &vec![7; 1536 * 1024]].concat();
+        // 288 bytes of pixels with a 374-byte profile, one pixel, 4096 grey bytes with 456.
+        let pictures = [(DynamicImage::ImageRgb16(image::ImageBuffer::new(8, 6)), &rgb), (DynamicImage::new_rgb8(1, 1), &rgb), (DynamicImage::new_luma8(64, 64), &gray), (DynamicImage::new_rgb8(2, 2), &large)];
+        let d = Options { avif_speed: 10, ..Options::default() };
+        let tiffs = [TiffCompression::None, TiffCompression::Lzw, TiffCompression::Deflate, TiffCompression::PackBits].map(|tiff| Options { format: Format::Tiff, tiff, ..d });
+        let others = [Format::Png, Format::Jpeg, Format::Webp, Format::Avif].map(|format| Options { format, ..d });
+        for (image, icc) in pictures {
+            let made = Original { icc: Some(icc.clone()), ..Original::with_meta(image.clone(), &[]) };
+            for o in tiffs.iter().chain(&others) {
+                let grey_in_rgb = image.color().channel_count() == 1 && matches!(o.format, Format::Jpeg | Format::Webp | Format::Avif);
+                if grey_in_rgb || (o.format == Format::Avif && !cfg!(feature = "heif")) {
+                    continue;
+                }
+                let what = format!("{:?} {:?} {:?}", image.color(), o.format, o.tiff);
+                let file = made.encode(o).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let name = format!("a.{}", o.format.ext());
+                let back = crate::decode::decode_full(&file, &name).unwrap_or_else(|e| panic!("{what}: {e}"));
+                assert_eq!(Original::with_meta_of(back, &file, &name).icc.as_ref(), Some(icc), "{what}: copy");
+                if o.format == Format::Tiff {
+                    // From the file's own tag, the large one too.
+                    assert_eq!(crate::meta_write::read(&file, None).icc.as_ref(), Some(icc), "{what}: tag");
+                }
+                // A turn saved over the file, then read again.
+                let (turned, _) = crate::save_back::turned_file(&file, &name, Turn::default().then(Op::Cw)).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let back = crate::decode::decode_full(&turned, &name).unwrap();
+                assert_eq!(Original::with_meta_of(back, &turned, &name).icc.as_ref(), Some(icc), "{what}: turned");
+            }
         }
     }
 

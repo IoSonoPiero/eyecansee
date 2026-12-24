@@ -191,12 +191,12 @@ fn tab_reaches_the_copy_of_the_messages() {
         return;
     }
     let mut h = on_grid("keys-update");
-    h.app.update_note = Some("x".into());
+    h.app.update_note = Some("x".to_string().into());
     tab_goes_through(&mut h, modal("update"), |a| a.update_note.is_some(), 2, true);
     // Close highlighted when it opens, Copy after it.
     h.app.update_note = None;
     h.frame(Vec::new());
-    h.app.update_note = Some("x".into());
+    h.app.update_note = Some("x".to_string().into());
     h.frame(Vec::new());
     h.frame(Vec::new());
     h.key(Key::Tab);
@@ -210,8 +210,42 @@ fn tab_reaches_the_copy_of_the_messages() {
 
     let mut h = on_grid("keys-summary");
     let dir = h.app.dir.clone();
-    h.app.batch_summary = Some(crate::batch_summary::Summary { title: "t".into(), text: "x".into(), groups: Vec::new(), open: Some(dir), copy: "x".into() });
+    h.app.batch_summary = Some(crate::batch_summary::Summary { title: "t".into(), text: "x".into(), warning: false, groups: Vec::new(), open: Some(dir), copy: "x".into() });
     tab_goes_through(&mut h, modal("batch-summary"), |a| a.batch_summary.is_some(), 3, true);
+}
+
+/// Extract pages… (#439): Tab goes through its boxes, All, None and the buttons; Space ticks a page,
+/// the keys of the grid and the viewer reach nothing under it, Esc closes.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tab_goes_through_the_pages() {
+    if own_folder("window_keys::dialogs::tab_goes_through_the_pages") {
+        return;
+    }
+    let mut h = Harness::new(&folder("keys-pages", &["a.png"]));
+    std::fs::write(crate::audit_family_1::guard().join("keys-pages/scan.tif"), crate::frames::pages::tests::tiff_pages(&[(8, 6, 10), (8, 6, 90)])).unwrap();
+    h.app.refresh();
+    h.until(|a| a.files().len() == 2, "scan.tif listed");
+    let scan = h.app.files().iter().find(|f| f.path.ends_with("scan.tif")).unwrap().path.clone();
+    h.app.open_pages(crate::pages_jobs::Op::Extract, Some(scan));
+    h.until(|a| a.page_choice.chosen() == Some(0), "the pages in the window");
+    tab_goes_through(&mut h, modal("pages"), |a| a.page_choice.open(), 5, true);
+    h.blur();
+    h.frame(Vec::new());
+    h.key(Key::Tab);
+    h.key(Key::Space);
+    h.frame(Vec::new());
+    assert_eq!(h.app.page_choice.chosen(), Some(1), "Space on the first box did not tick it alone");
+    let before = (h.app.selected, h.app.dir.clone());
+    for (key, modifiers) in [(Key::End, Modifiers::NONE), (Key::Delete, Modifiers::NONE), (Key::F2, Modifiers::NONE), (Key::E, Modifiers::COMMAND)] {
+        h.blur();
+        h.key_with(key, modifiers);
+        h.frame(Vec::new());
+        assert!(h.app.page_choice.open() && h.app.rename.is_none() && h.app.editor.is_none() && h.app.delete_restore.delete_confirm.is_none(), "{key:?} reached what is under the window");
+    }
+    assert_eq!((h.app.selected, h.app.dir.clone()), before);
+    h.key(Key::Escape);
+    assert!(!h.app.page_choice.open(), "Esc did not close Extract pages");
 }
 
 /// #311: Help > About had no control reachable from the keyboard: Tab goes through its links
@@ -418,4 +452,99 @@ fn enter_on_cancel_cancels() {
     h.frame(Vec::new());
     let w = h.app.editor.as_ref().expect("the editor closed");
     assert!(!w.resizing() && !crate::edit_page::Window::asking(w), "Enter on Cancel did not close Resize");
+}
+
+/// FINOP: the windows that tell how a work ended, with more to say than a small window holds (675
+/// x 300 points, the smallest): the title and the buttons stay on screen, the text scrolls with the
+/// wheel and starts from its top in a window opened again; the keys are those of a short one: Tab
+/// and the arrows go through the buttons and Copy, Enter on Copy takes the whole text and leaves
+/// the window, Enter on Close and Esc close it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_long_end_scrolls_and_keeps_its_buttons() {
+    if own_folder("window_keys::dialogs::a_long_end_scrolls_and_keeps_its_buttons") {
+        return;
+    }
+    let names: String = (1..=30).map(|i| format!("\n- name{i}")).collect();
+    let text = format!("Done\n\n**Not done**{names}");
+    type Open = fn(&mut App, &str);
+    type Up = fn(&App) -> bool;
+    let windows: [(&str, Open, Up); 3] = [
+        ("notice", |a, text| a.notice = Some(crate::save_dialogs::Notice { warning: true, open: Some("/".into()), ..crate::save_dialogs::Notice::new("Title".into(), text.into()) }), |a| a.notice.is_some()),
+        ("batch-summary", |a, text| a.batch_summary = Some(crate::batch_summary::Summary { title: "Title".into(), text: text.into(), warning: true, groups: Vec::new(), open: Some("/".into()), copy: crate::save_dialogs::plain(text) }), |a| a.batch_summary.is_some()),
+        ("jobs-report", |a, text| {
+            let part = crate::jobs_report::Part::of_notice(&crate::save_dialogs::Notice::new("Job".into(), text.into()));
+            a.jobs_report = Some(crate::jobs_report::Report { parts: vec![part.clone(), part], open: Some("/".into()) });
+        }, |a| a.jobs_report.is_some()),
+    ];
+    for (id, open, up) in windows {
+        let mut h = on_grid(&format!("long-{id}"));
+        (h.size, h.keep_painted) = (egui::vec2(675.0, 300.0), true);
+        let title = if id == "jobs-report" { h.app.i18n.t("jobs-report-title") } else { "Title".to_string() };
+        let fixed = [title, h.app.i18n.t("notice-close"), h.app.i18n.t("summary-open-folder")];
+        let shown = |h: &mut Harness| {
+            open(&mut h.app, &text);
+            (0..30).for_each(|_| h.frame(Vec::new()));
+        };
+        let whole = |h: &Harness| {
+            let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique(id))).expect("no window");
+            assert!(h.ctx.content_rect().contains_rect(window), "{id}: out of the screen: {window:?}");
+            fixed.iter().for_each(|t| assert!(h.visible(t), "{id}: {t:?} not seen"));
+        };
+        shown(&mut h);
+        whole(&h);
+        assert!(h.visible("name1") && !h.visible("name30"), "{id}: not from its top, or all of it seen");
+        tab_goes_through(&mut h, modal(id), up, 3, true);
+        // The wheel, over the text.
+        let at = h.painted.iter().find(|(t, _)| t == "name1").unwrap().1.center();
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        for _ in 0..60 {
+            h.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -100.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }]);
+        }
+        (0..30).for_each(|_| h.frame(Vec::new()));
+        whole(&h);
+        assert!(h.visible("name30") && !h.visible("name1"), "{id}: the wheel does not scroll it");
+        for key in [Key::Escape, Key::Enter] {
+            h.key(key);
+            h.frame(Vec::new());
+            assert!(!up(&h.app), "{id}: {key:?} did not close it");
+            h.frame(Vec::new());
+            shown(&mut h);
+            assert!(h.visible("name1"), "{id}: opened again, not from its top");
+        }
+        // Close, Open the folder, Copy: Enter there copies all of it.
+        h.key(Key::Tab);
+        h.key(Key::Tab);
+        h.key(Key::Enter);
+        assert!(h.copied.as_ref().is_some_and(|c| c.contains("- name30") && !c.contains("**")), "{id}: Copy took {:?}", h.copied);
+        h.frame(Vec::new());
+        assert!(up(&h.app), "{id}: Enter on Copy closed the window");
+    }
+}
+
+/// #19: the windows of Encrypt and Decrypt with a password.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tab_goes_through_encrypt_and_decrypt() {
+    if own_folder("window_keys::dialogs::tab_goes_through_encrypt_and_decrypt") {
+        return;
+    }
+    let mut h = on_grid("keys-encrypt");
+    h.app.open_encrypt(None);
+    h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.settled), "the sidecars");
+    tab_goes_through(&mut h, modal("encrypt"), |a| a.crypt.encrypt.is_some(), 5, true);
+    h.key(Key::Tab);
+    h.key(Key::Escape);
+    assert!(!h.app.crypt.asking(), "Esc did not close Encrypt");
+
+    let dir = crate::audit_family_1::folder("keys-decrypt", &[]);
+    std::fs::write(dir.join("a.png.age"), b"made up").unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 1, "the folder");
+    let sealed = h.app.files()[0].path.clone();
+    h.app.open_decrypt(Some(sealed));
+    tab_goes_through(&mut h, modal("decrypt"), |a| a.crypt.decrypt.is_some(), 2, false);
+    h.key(Key::Tab);
+    h.key(Key::Escape);
+    assert!(!h.app.crypt.asking(), "Esc did not close Decrypt");
 }

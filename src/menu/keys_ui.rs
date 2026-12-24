@@ -706,7 +706,7 @@ mod tests {
                 }
                 h.key(Key::ArrowDown);
                 h.frame(Vec::new());
-                unique(&open_letters(&h.ctx), &format!("{lang}, menu {menu}"));
+                unique(&h, &format!("{lang}, menu {menu}"));
                 in_its_menu(&h, name);
                 if menu == 3 {
                     // View: its three submenus, each opened with its letter.
@@ -717,7 +717,7 @@ mod tests {
                         h.key(key);
                         h.frame(Vec::new());
                         assert!(nav(&h.ctx).sub.is_some(), "{lang}: {c} opened no submenu");
-                        unique(&open_letters(&h.ctx), &format!("{lang}, submenu {c}"));
+                        unique(&h, &format!("{lang}, submenu {c}"));
                         in_its_menu(&h, sub);
                         h.key(Key::Escape);
                     }
@@ -745,9 +745,13 @@ mod tests {
     }
 
     #[track_caller]
-    fn unique(letters: &[Option<char>], what: &str) {
+    fn unique(h: &Harness, what: &str) {
+        let letters = open_letters(&h.ctx);
         assert!(!letters.is_empty(), "{what}: no entries drawn");
-        assert!(letters.iter().all(Option::is_some), "{what}: entries without a letter: {letters:?}");
+        let none = crate::menu::keys::NO_LETTER.iter().map(|id| h.app.i18n.t(id)).collect::<Vec<_>>();
+        for (text, letter) in open_texts(&h.ctx).iter().zip(&letters) {
+            assert_eq!(letter.is_none(), none.contains(&text.trim_start_matches("✔ ").to_owned()), "{what}: the letter of {text}: {letter:?}");
+        }
         let mut seen: Vec<char> = letters.iter().flatten().map(char::to_ascii_uppercase).collect();
         seen.sort_unstable();
         let n = seen.len();

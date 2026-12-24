@@ -224,7 +224,7 @@ fn the_box_of_the_options() {
         let top = |h: &Harness, id| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t(id)).unwrap_or_else(|| panic!("{lang}: {id} not painted")).1.top();
         assert!(top(&h, "default-app-pdf") < top(&h, "opt-pdf-print-rule"), "{lang}: the box is not at the top");
         assert!(window(&h).height() <= general.height() + 0.5, "{lang}: the window grew from {general:?} to {:?}", window(&h));
-        let last = h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("opt-pdf-print-scaling-about")).expect("the last line").1;
+        let last = h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("opt-wheel-pdf")).expect("the last line").1;
         assert!(last.bottom() <= window(&h).bottom(), "{lang}: the last line at {last:?}, out of {:?}", window(&h));
     }
     // A click on it.
@@ -348,7 +348,7 @@ fn started_with_a_photo_the_window_waits_for_the_grid() {
 }
 
 /// EyeCanSee closed from the photo: nothing remembered, the next start shows the window. Who
-/// installs it new and opens a photo waits for a normal start, as before.
+/// installs it new and opens a photo: `first_start_count::tests::installed_new_and_started_with_a_photo`.
 #[test]
 fn closed_from_the_photo_it_comes_the_next_time() {
     if own_folder("first_start_ui::pdf_tests::closed_from_the_photo_it_comes_the_next_time") {
@@ -358,13 +358,6 @@ fn closed_from_the_photo_it_comes_the_next_time() {
     let mut h = Harness::start_with(&photo, from_0_78);
     h.until(|a| a.viewing.is_some(), "the photo");
     assert!(!h.app.settings.addons_offered.iter().any(|k| k == KIND));
-    let mut first = Harness::start(&photo);
-    first.until(|a| a.viewing.is_some(), "the photo");
-    first.key(egui::Key::Escape);
-    for _ in 0..3 {
-        first.frame(Vec::new());
-    }
-    assert!(first.app.viewing.is_none() && first.app.first_start.is_none() && !first.app.settings.welcome_seen);
 }
 
 /// A card ticked with the mouse puts one more button in the row, Next: the keyboard goes to

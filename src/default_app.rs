@@ -49,6 +49,27 @@ pub(crate) fn way(copy: Copy, aumid: Option<&str>, registered: impl Fn(Hive) -> 
     }
 }
 
+/// The first build of Windows 11 (21H2); Windows 10 stops at 19045.
+const WINDOWS_11: u32 = 22_000;
+
+/// Whether `build` (`CurrentBuildNumber` in the registry) is of a Windows before 11, which opens
+/// the general Default apps page whatever the address names. Not known: as Windows 11.
+fn before_11(build: Option<&str>) -> bool {
+    build.and_then(|b| b.trim().parse::<u32>().ok()).is_some_and(|b| b < WINDOWS_11)
+}
+
+/// Whether the button opens the general page here, asked of Windows once. In the debug page on
+/// Linux: `EYECANSEE_DEFAULT_PAGE=10`.
+pub(crate) fn general_page() -> bool {
+    static HERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HERE.get_or_init(|| before_11(registry::build().as_deref()) || (debug_shown() && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some_and(|v| v == "10")))
+}
+
+/// The hint of the button in the Options; `general`: `general_page`.
+pub(crate) fn hint(general: bool) -> &'static str {
+    if general { "default-app-hint-w10" } else { "default-app-hint" }
+}
+
 /// A value of the address, escaped as `Uri.EscapeDataString` does: the unreserved characters of
 /// RFC 3986 as they are, every other byte as `%XX`.
 fn escape(value: &str) -> String {
@@ -63,7 +84,8 @@ pub(crate) fn explain(i18n: &crate::i18n::I18n, folder: &std::path::Path, copy: 
 }
 
 /// Debug builds and those of the pictures (`shots`), on Linux: `EYECANSEE_DEFAULT_PAGE=1` shows the page of the
-/// first-start window and the button of the Options, which then shows the message.
+/// first-start window and the button of the Options, which then shows the message; `=10` with the
+/// texts of Windows 10.
 fn debug_shown() -> bool {
     cfg!(any(debug_assertions, feature = "shots")) && std::env::var_os("EYECANSEE_DEFAULT_PAGE").is_some()
 }
@@ -164,6 +186,19 @@ mod registry {
         let read = unsafe { RegGetValueW(root, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
         read == ERROR_SUCCESS
     }
+
+    /// The build of Windows, as the registry has it ("19045").
+    pub(super) fn build() -> Option<String> {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (key, value) = (wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), wide("CurrentBuildNumber"));
+        let mut text = [0u16; 32];
+        let mut bytes = std::mem::size_of_val(&text) as u32;
+        // SAFETY: both strings end with a NUL; the buffer is `bytes` long, and a longer value is
+        // an error, not cut short.
+        let read = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes) };
+        let end = text.iter().position(|c| *c == 0)?;
+        (read == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&text[..end]))
+    }
 }
 
 /// Off Windows `desktop_icon::me` is `None`: never reached.
@@ -171,6 +206,9 @@ mod registry {
 mod registry {
     pub(super) fn has(_hive: super::Hive, _name: &str) -> bool {
         false
+    }
+    pub(super) fn build() -> Option<String> {
+        None
     }
 }
 
@@ -192,6 +230,43 @@ mod tests {
         assert_eq!(way(Copy::Test, None, |h| h == Hive::User), page("registeredAppUser=EyeCanSee%20prova"));
         assert_eq!(way(Copy::Installer, None, |_| false), Way::Explain);
         assert_eq!(way(Copy::Zip, None, |_| true), Way::Explain);
+    }
+
+    /// W10P: Windows 10 (up to build 19045) opens the general page, Windows 11 (from 22000) the one
+    /// of EyeCanSee; a build that cannot be read counts as Windows 11.
+    #[test]
+    fn windows_10_opens_the_general_page() {
+        for (build, general) in [("10240", true), ("19045", true), ("21999", true), ("22000", false), ("26200", false), ("", false), ("x", false)] {
+            assert_eq!(before_11(Some(build)), general, "{build}");
+        }
+        assert!(!before_11(None));
+        assert_eq!((hint(true), hint(false)), ("default-app-hint-w10", "default-app-hint"));
+        #[cfg(windows)]
+        assert!(registry::build().is_some_and(|b| b.parse::<u32>().is_ok()), "{:?}", registry::build());
+    }
+
+    /// W10P: the texts of Windows 10 name the link and the button of its page, in bold; those
+    /// of Windows 11 do not.
+    #[test]
+    fn the_texts_of_windows_10() {
+        for (lang, link, manage) in [("en", "**Set defaults by app**", "**Manage**"), ("it", "**Configura le impostazioni predefinite in base all'app**", "**Gestisci**")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for id in ["default-app-hint", "default-app-opened", "default-app-text"] {
+                let (now, ten) = (i18n.t(id), i18n.t(&format!("{id}-w10")));
+                assert!(ten.contains(link) && ten.contains("**EyeCanSee**") && ten.contains(manage), "{lang} {id}: {ten}");
+                assert!(!now.contains("**"), "{lang} {id}: {now}");
+            }
+            assert_eq!(i18n.t("default-app-text").lines().next(), i18n.t("default-app-text-w10").lines().next(), "{lang}");
+            // Drawn with the names in the bold font, without the asterisks.
+            let (ctx, _) = crate::addons_ui::tests::headless();
+            crate::addons_ui::tests::frame(&ctx, Vec::new(), |ui| {
+                let job = crate::save_dialogs::rich(ui, &i18n.t(hint(true)));
+                let bold = |f: &eframe::egui::text::LayoutSection| f.format.font_id.family == eframe::egui::FontFamily::Name(crate::BOLD.into());
+                let names: Vec<&str> = job.sections.iter().filter(|s| bold(s)).map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0]).collect();
+                assert_eq!(names, [link.trim_matches('*'), "EyeCanSee", manage.trim_matches('*')], "{lang}");
+                assert!(!job.text.contains('*'), "{lang}: {}", job.text);
+            });
+        }
     }
 
     /// The message of the zip copy names its folder in bold, in both languages, with the steps.

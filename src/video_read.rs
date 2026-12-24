@@ -208,7 +208,7 @@ pub(crate) async fn meta_key(op: &Store, file: &File) -> File {
     let mut beside = String::new();
     if let Some((stem, _)) = file.path.rsplit_once('.') {
         for ext in ["SRT", "srt"] {
-            if let Ok(size) = op.size(&format!("{stem}.{ext}")).await {
+            if let Some(size) = size_beside(op, &file.path, &format!("{stem}.{ext}")).await {
                 beside += &format!(" srt {size}");
                 break;
             }
@@ -223,13 +223,26 @@ pub(crate) async fn meta_key(op: &Store, file: &File) -> File {
     File { modified: format!("{}|{}", file.modified, beside.trim()), ..file.clone() }
 }
 
+/// The size of `beside`, a file next to `video`, if it is there. On a phone the last reading of
+/// their folder says that it is not: asked for, the whole folder was listed again, twice for each
+/// video without a `.SRT`.
+async fn size_beside(op: &Store, video: &str, beside: &str) -> Option<u64> {
+    if let Store::Mtp(phone) = op
+        && phone.known(video)
+        && !phone.known(beside)
+    {
+        return None;
+    }
+    op.size(beside).await.ok()
+}
+
 /// A drone's position when the video started, from the first frame of the `.SRT` with the same
 /// name (`gps_track::srt_start`); any source, only its first 2 KB read.
 pub(crate) async fn drone_start(op: &Store, path: &str) -> Option<(f64, f64)> {
     let stem = path.rsplit_once('.')?.0;
     for ext in ["SRT", "srt"] {
         let srt = format!("{stem}.{ext}");
-        if let Ok(size) = op.size(&srt).await {
+        if let Some(size) = size_beside(op, path, &srt).await {
             let head = op.read_range(&srt, 0, size.min(crate::gps_track::SRT_HEAD)).await.ok()?;
             return crate::gps_track::srt_start(&String::from_utf8_lossy(&head));
         }
@@ -1145,7 +1158,7 @@ mod tests {
         assert!(!same_drive(r"\\nas\Media\a.mkv", r"\\nas\Media"));
     }
 
-    /// The same on Windows with the real home folder (runs only there: winvm).
+    /// The same on Windows with the real home folder (runs only there: Windows 11).
     #[cfg(windows)]
     #[test]
     fn home_disk_with_verbatim_paths() {

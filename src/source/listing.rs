@@ -6,6 +6,7 @@ use crate::decode::is_media;
 use crate::settings::SortBy;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The order of names wherever they are listed (the grid, the tree, the lists of the messages;
 /// Piero, 21/11: "img10" came before "img2"): capitals and small letters together, numbers by
@@ -86,7 +87,7 @@ pub struct Listing {
     /// `kinds`, worked out once: the status bar asked it of every file at every pass (audit 1.9),
     /// the menu bar's buttons of the add-ons at every frame (audit 6/12 P.1). A listing made anew
     /// starts without it; one whose `files` change in place is given `OnceLock::new()`
-    /// (`App::renamed`).
+    /// (`App::renamed`), as one sorted again (`sort_items`, `sort_pixels`).
     pub kinds: std::sync::OnceLock<Kinds>,
     /// The folder was not found, or is not a folder (`local::list`): read as empty. A share of the
     /// network that cannot be reached gives it too (on Windows ERROR_BAD_NETPATH is io's
@@ -98,7 +99,7 @@ pub struct Listing {
 }
 
 /// What the files of a listing are, as their names say (`Listing::kinds`).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Kinds {
     pub videos: usize,
     pub audio: usize,
@@ -108,6 +109,11 @@ pub struct Kinds {
     pub occt: bool,
     /// PDFs (`decode::is_pdf`: none without the feature `pdf`), shown by the PDF engine.
     pub pdfs: usize,
+    /// Files encrypted with a password (`decode::is_encrypted`): the viewer goes past them.
+    pub encrypted: usize,
+    /// With some encrypted, the positions in `files` of the others: those the viewer moves among,
+    /// asked for at every frame (`App::viewer_set`, audit V.2 of the 0.80.0).
+    pub clear: Option<Arc<[usize]>>,
 }
 
 #[derive(Clone)]
@@ -155,19 +161,22 @@ impl Listing {
 
     /// What the files are, looked at once (`kinds`).
     pub fn kinds(&self) -> Kinds {
-        *self.kinds.get_or_init(|| {
+        self.kinds.get_or_init(|| {
             #[cfg(test)]
             KINDS_LOOKED.with(|n| n.set(n.get() + self.files.len()));
             let count = |kind: fn(&str) -> bool| self.files.iter().filter(|f| kind(&f.path)).count();
             let any = |kind: fn(&str) -> bool| self.files.iter().any(|f| kind(&f.path));
+            let encrypted = count(crate::decode::is_encrypted);
             Kinds {
                 videos: count(crate::decode::is_video),
                 audio: count(crate::decode::is_audio),
                 magick: any(crate::decode::is_magick),
                 occt: any(crate::occt::occt_name),
                 pdfs: count(crate::decode::is_pdf),
+                encrypted,
+                clear: (encrypted > 0).then(|| (0..self.files.len()).filter(|&i| !crate::decode::is_encrypted(&self.files[i].path)).collect()),
             }
-        })
+        }).clone()
     }
 
     /// How many of the files are videos, and how many audio files (the status bar), counted once.
@@ -212,6 +221,26 @@ impl Listing {
             primary.then_with(|| natural(&a.path, &b.path))
         });
         self.files = keyed.into_iter().map(|(_, f)| f).collect();
+        // `Kinds::clear` is by position.
+        self.kinds = Default::default();
+    }
+
+    /// By the number of pixels of each file (`of`), those without one last in descending order too,
+    /// ties broken by name; the folders by name (#449, the details view's Resolution).
+    pub fn sort_pixels(&mut self, of: impl Fn(&File) -> Option<u64>, desc: bool) {
+        self.dirs.sort_by(|a, b| natural(a, b));
+        let mut keyed: Vec<(Option<u64>, File)> = std::mem::take(&mut self.files).into_iter().map(|f| (of(&f), f)).collect();
+        keyed.sort_by(|(x, a), (y, b)| {
+            let primary = match (x, y) {
+                (Some(x), Some(y)) if desc => y.cmp(x),
+                (Some(x), Some(y)) => x.cmp(y),
+                _ => x.is_none().cmp(&y.is_none()),
+            };
+            primary.then_with(|| natural(&a.path, &b.path))
+        });
+        self.files = keyed.into_iter().map(|(_, f)| f).collect();
+        // As in `sort_items`.
+        self.kinds = Default::default();
     }
 
     /// The folders by date with `SortBy::Date`, those without one after the others, in
@@ -248,6 +277,29 @@ enum Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By pixels: 10 × 10 and 5 × 20 are the same, by name; without a size last both ways, by name;
+    /// the folders A-Z both ways, whatever order they were in.
+    #[test]
+    fn sort_pixels() {
+        let f = |path: &str| File { path: path.into(), size: 1, modified: String::new() };
+        let of = |f: &File| match f.path.as_str() {
+            "big.png" => Some(4_000_000_000 * 3),
+            "same10.png" | "same2.png" => Some(100),
+            "small.png" => Some(1),
+            _ => None,
+        };
+        let files = ["same10.png", "none2.mp3", "big.png", "none1.pdf", "same2.png", "small.png"];
+        for (desc, wanted) in [
+            (false, ["small.png", "same2.png", "same10.png", "big.png", "none1.pdf", "none2.mp3"]),
+            (true, ["big.png", "same2.png", "same10.png", "small.png", "none1.pdf", "none2.mp3"]),
+        ] {
+            let mut l = Listing { dirs: vec!["b/".into(), "a10/".into(), "a2/".into()], files: files.map(f).to_vec(), ..Default::default() };
+            l.sort_pixels(of, desc);
+            assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), wanted, "descending {desc}");
+            assert_eq!(l.dirs, ["a2/", "a10/", "b/"], "descending {desc}");
+        }
+    }
 
     #[test]
     fn sort_items() {

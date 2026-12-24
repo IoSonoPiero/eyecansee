@@ -10,7 +10,7 @@ use krilla::image::Image;
 use krilla::page::PageSettings;
 
 use super::Picture;
-use crate::print_layout::{Page, Sheet};
+use crate::print_layout::{Placed, Sheet};
 
 /// The quality of the JPEG of each page: at 300 dpi its marks do not show on paper.
 const QUALITY: i32 = 92;
@@ -26,24 +26,24 @@ impl Pdf {
     }
 
     /// `picture` on a page of its own: `paper` turned like it, the picture where `print::page_for`
-    /// puts it, at most `print::PRINT_DPI`. The pixels go as soon as they are a JPEG.
-    pub(super) fn add(&mut self, picture: Picture, paper: &Sheet) -> Result<Page, String> {
-        let page = super::page_for(&picture, paper).ok_or("the image does not fit on the paper")?;
-        let pixels = super::reduced(picture.pixels, &page.image);
+    /// puts it, cut to what goes on the sheet, at most `print::PRINT_DPI`. The pixels go as soon as they are a JPEG.
+    pub(super) fn add(&mut self, picture: Picture, paper: &Sheet) -> Result<(Sheet, Placed), String> {
+        let (sheet, placed) = super::page_for(&picture, paper).ok_or("the image does not fit on the paper")?;
+        let pixels = super::reduced(super::cut(picture.pixels, &placed.keep), &placed.image);
         let jpeg = jpeg(&super::on_white(&pixels))?;
         drop(pixels);
         let image = Image::from_jpeg(jpeg.into(), true)?;
-        let settings = PageSettings::from_wh(page.sheet.width as f32, page.sheet.height as f32).ok_or("the size of the paper")?;
-        let size = Size::from_wh(page.image.width as f32, page.image.height as f32).ok_or("the size of the image")?;
+        let settings = PageSettings::from_wh(sheet.width as f32, sheet.height as f32).ok_or("the size of the paper")?;
+        let size = Size::from_wh(placed.image.width as f32, placed.image.height as f32).ok_or("the size of the image")?;
         let mut p = self.doc.start_page_with(settings);
         let mut surface = p.surface();
-        surface.push_transform(&Transform::from_translate(page.image.x as f32, page.image.y as f32));
+        surface.push_transform(&Transform::from_translate(placed.image.x as f32, placed.image.y as f32));
         surface.draw_image(image, size);
         surface.pop();
         surface.finish();
         p.finish();
         self.pages += 1;
-        Ok(page)
+        Ok((sheet, placed))
     }
 
     pub(super) fn pages(&self) -> usize {
@@ -87,7 +87,7 @@ mod tests {
     }
 
     fn picture(w: u32, h: u32) -> Picture {
-        Picture { pixels: RgbaImage::from_pixel(w, h, Rgba([200, 30, 30, 255])), density: None, scaling: crate::settings::PrintScaling::Shrink }
+        Picture { pixels: RgbaImage::from_pixel(w, h, Rgba([200, 30, 30, 255])), density: None, layout: crate::print_layout::Layout::plain(crate::settings::PrintScaling::Shrink) }
     }
 
     /// One page an image, in their order, each sheet turned like its image: landscape A4 for a
@@ -104,10 +104,10 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-"));
         assert_eq!(media_boxes(&bytes), [(842, 595), (595, 842), (842, 595)]);
         // Each image centred on its sheet when the margins let it.
-        assert!((wide.image.x + wide.image.width / 2.0 - wide.sheet.width / 2.0).abs() < 1e-6);
-        assert!((tall.image.x + tall.image.width / 2.0 - tall.sheet.width / 2.0).abs() < 1e-6);
+        assert!((wide.1.image.x + wide.1.image.width / 2.0 - wide.0.width / 2.0).abs() < 1e-6);
+        assert!((tall.1.image.x + tall.1.image.width / 2.0 - tall.0.width / 2.0).abs() < 1e-6);
         // 40 × 30 pixels at 96 dpi: 30 × 22.5 points, not enlarged.
-        assert!((small.image.width - 30.0).abs() < 1e-6);
+        assert!((small.1.image.width - 30.0).abs() < 1e-6);
     }
 
     /// The image is a JPEG in the file (DCTDecode), not its pixels: 200 pages stay small.
@@ -128,5 +128,19 @@ mod tests {
         let mut pdf = Pdf::new();
         assert!(pdf.add(picture(0, 0), &a4).is_err());
         assert_eq!(pdf.pages(), 0);
+    }
+
+    /// `Fill`: the page's picture covers the printable area, cut before it is written: 800 × 200
+    /// pixels on a landscape A4, 287 × 200 mm printable, keep 287 of them.
+    #[test]
+    fn fill_writes_what_goes_on_the_sheet() {
+        let a4 = Sheet::with_margins(mm(210.0), mm(297.0), mm(5.0), mm(5.0), mm(5.0), mm(5.0));
+        let mut pdf = Pdf::new();
+        let layout = crate::print_layout::Layout::plain(crate::settings::PrintScaling::Fill);
+        let (sheet, placed) = pdf.add(Picture { layout, ..picture(800, 200) }, &a4).unwrap();
+        assert_eq!(placed.image, sheet.printable);
+        let bytes = pdf.finish().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/Width 287") && text.contains("/Height 200"), "not cut");
     }
 }

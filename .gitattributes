@@ -2,3 +2,8 @@
 * text=auto eol=lf
 # The installer's notice pages (tools/eyecansee.iss, InfoBeforeFile): Windows line endings for Inno Setup.
 tools/installer-info.*.txt text eol=crlf
+# Encrypted files of the tests (src/crypt/tests.rs): never touched, whatever bytes they have.
+src/crypt/testkit/** -text
+src/crypt/fixed/** -text
+# Encrypted PDFs of the tests of the PDF engine: the same.
+pdf-engine/src/fixtures/** -text

@@ -31,15 +31,35 @@ pub(crate) struct Playing {
     click: crate::video_click::Click,
 }
 
+#[cfg(test)]
+impl Playing {
+    /// The video `path` playing with `player` (a test's, held: `mpv_player::tests::held_on`).
+    pub(crate) fn with(path: String, player: mpv::Player) -> Playing {
+        Playing { path, no_engine: false, player: Ok(player), texture: None, wheel: 0.0, copying: None, hide: Default::default(), opened: std::time::Instant::now(), back: Default::default(), click: Default::default() }
+    }
+}
+
 /// How long a video may take to its first frame without a spinner: a quicker one does not flash
 /// it (Piero, 22/11).
 const SPIN_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How long the window may wait before it is drawn again for the time on the bar, on a file that
+/// sends no frames: the time the handle takes to move one pixel of a bar `pixels` wide, for a file
+/// of `length` seconds at `speed`. At most 60 times a second (a short file), at least 4 (a long
+/// one, or a length not known: the seconds written still change in time).
+fn bar_tick(length: f64, pixels: f64, speed: f64) -> std::time::Duration {
+    let one = length / (pixels * speed);
+    std::time::Duration::from_secs_f64(if one > 0.0 { one.clamp(1.0 / 60.0, 0.25) } else { 0.25 })
+}
 
 /// `None`: the spinner shows now; otherwise the time until it may, after `waited`.
 fn spin_in(waited: std::time::Duration) -> Option<std::time::Duration> {
     SPIN_AFTER.checked_sub(waited).filter(|left| !left.is_zero())
 }
 
+
+/// Said of a video without a picture, in its place and where what works on it is off (#446).
+pub(crate) const SOUND_ONLY: &str = "video-sound-only";
 
 /// Seconds a jump with Ctrl and an arrow moves a video (issue #10).
 pub(crate) const JUMP: f64 = 5.0;
@@ -68,6 +88,12 @@ impl App {
     pub(crate) fn player_of(&self, path: &str) -> Option<&mpv::Player> {
         let v = self.video.as_ref().filter(|v| v.path == path && !decode::is_audio(path))?;
         v.player.as_ref().ok().filter(|p| p.video_size().is_some())
+    }
+
+    /// The video shown has no picture, only sound (an MP4 of a recorder): known once its tracks are
+    /// read, not while it opens (#446). Not a sound file (MP3, M4A), whose commands say their own.
+    pub(crate) fn video_without_picture(&self) -> bool {
+        self.viewing_video() && self.playing().is_some_and(|(path, p)| self.viewed(path) && !decode::is_audio(path) && p.sound_only())
     }
 
     /// The video or audio file open and its player, once it opened (#193).
@@ -235,6 +261,7 @@ impl App {
             return;
         }
         if let Some(e) = self.video.as_ref().and_then(|v| self.video_failure(v)) {
+            self.card_wheel(ui);
             match crate::component::VIDEO {
                 Some(c) if !engine => self.component_ui(ui, c),
                 // The message is in the bar (`viewer_error`): here only its start.
@@ -361,6 +388,13 @@ impl App {
         })
     }
 
+    /// The viewer shows the video open by a card in its place, not playing (`video_view`): no
+    /// engine, or it cannot be played (#446). Not a Motion Photo's video.
+    pub(crate) fn video_card_shown(&self) -> bool {
+        let viewed = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.as_str());
+        self.video.as_ref().is_some_and(|v| Some(v.path.as_str()) == viewed && decode::is_played(&v.path) && self.video_failure(v).is_some())
+    }
+
     /// The path of the video open, if the slideshow passes over it as over a file that cannot be
     /// opened: it cannot be played (`video_failed`), or its phone or server gives no data for a
     /// while (Piero, 22/11: the slideshow never stops on it).
@@ -460,10 +494,16 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Respons
     let area = if bare { rect } else { Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - BAR)) };
     let response = ui.allocate_rect(area, egui::Sense::click());
     v.back.before_paint(ui.ctx(), player, &mut v.texture);
+    let (audio, sound_only) = (decode::is_audio(&v.path), player.sound_only());
     if !paint_fitted(ui.painter(), area, player, &mut v.texture, turn) && player.video_size().is_none() {
-        if decode::is_audio(&v.path) {
-            // An audio file without a cover never gets a picture: a note, not a spinner forever.
-            crate::icons::paint(ui.painter(), crate::icons::Icon::Audio, Rect::from_center_size(area.center(), vec2(160.0, 160.0)));
+        if audio || sound_only {
+            // Without a picture or a cover none ever comes: a note, not a spinner forever.
+            let note = Rect::from_center_size(area.center(), vec2(160.0, 160.0));
+            crate::icons::paint(ui.painter(), crate::icons::Icon::Audio, note);
+            if !audio {
+                // Named as a video: said why there is no picture (Piero, 22/12).
+                ui.painter().text(note.center_bottom() + vec2(0.0, 16.0), egui::Align2::CENTER_TOP, i18n.t(SOUND_ONLY), egui::FontId::proportional(18.0), Color32::from_gray(220));
+            }
         } else if let Some((share, text)) = wait {
             // No frames come while copying: the bar moves only if asked.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
@@ -480,9 +520,11 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Respons
     if player.stalled() {
         stalled_note(ui, area, i18n, copying);
     }
-    // An audio file sends no frames (a cover is one): the time on the bar moves only if asked.
-    if decode::is_audio(&v.path) && !player.paused() {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    // Sound alone sends no frames (a cover is one): the time on the bar moves only if asked, a
+    // pixel at a time (Piero, 22/12: the handle jumped). At the end mpv is paused (`keep-open`).
+    if (audio || sound_only) && !player.paused() {
+        let pixels = f64::from(rect.width() * ui.ctx().pixels_per_point());
+        ui.ctx().request_repaint_after(bar_tick(player.duration(), pixels, player.speed()));
     }
     let delay = wait_double.then(|| ui.ctx().options(|o| o.input_options.max_double_click_delay));
     let (clicked, again) = v.click.step(ui.input(|i| i.time), response.clicked(), response.double_clicked(), delay);
@@ -495,7 +537,7 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Respons
     let rect_bar = Rect::from_min_max(pos2(rect.min.x, rect.max.y - BAR), rect.max);
     let mut asks = Vec::new();
     let full = (!decode::is_audio(&v.path)).then(|| crate::viewer::full_screen(ui.ctx()));
-    let bar = Bar { held: v.back.held_at(), time_left, now: jiff::Zoned::now().time(), full };
+    let bar = Bar { held: v.back.held_at(), time_left, now: jiff::ZonedDateTime::now().time(), full };
     if !bare {
         v.hide.reset();
         asks = controls(ui, rect_bar, player, sound, i18n, &bar);
@@ -558,7 +600,7 @@ fn bar_shown(ui: &egui::Ui, hide: &mut crate::video_full::Hide, bar: Rect) -> Op
 fn paint_fitted(painter: &egui::Painter, area: Rect, player: &mpv::Player, texture: &mut Option<TextureHandle>, turn: Turn) -> bool {
     let video = player.video_size();
     if let Some(image) = player.frame()
-        && (texture.is_none() || video.is_none_or(|v| same_shape(image.size, v)))
+        && (texture.is_none() || video.is_none_or(|v| same_shape(image.resolution(), v)))
     {
         crate::mipmap::put_in(texture, painter.ctx(), "video", image);
     }
@@ -568,7 +610,7 @@ fn paint_fitted(painter: &egui::Painter, area: Rect, player: &mpv::Player, textu
     let (drawn, shown) = frame_sizes(turned(video, turn), room);
     player.set_size(turned(drawn, turn));
     let Some(t) = texture else { return false };
-    let shown = if same_shape(t.size(), video) { shown } else { frame_sizes(turned(t.size().map(|v| v as u32), turn), room).1 };
+    let shown = if same_shape(t.resolution(), video) { shown } else { frame_sizes(turned(t.resolution().map(|v| v as u32), turn), room).1 };
     let shown = Rect::from_center_size(area.center(), vec2(shown[0] as f32, shown[1] as f32) / ppp);
     crate::paint::paint_frame(painter, t.id(), shown, turn);
     true
@@ -598,6 +640,10 @@ fn frame_sizes(video: [u32; 2], room: [f32; 2]) -> ([u32; 2], [u32; 2]) {
     let shown = [(w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32];
     (if scale > 1.0 { video } else { shown }, shown)
 }
+
+#[cfg(test)]
+#[path = "video_sound_tests.rs"]
+mod sound_tests;
 
 #[cfg(test)]
 mod tests {
@@ -703,7 +749,7 @@ mod tests {
         assert_eq!(en.cannot_load("a.mp4", "video-no-frame\u{1}"), "Cannot open a.mp4\nNo frame can be shown: the video is damaged.");
         let it = crate::i18n::I18n::new("it");
         assert_eq!(it.cannot_load("a.mp4", "video-not-video\u{1}"), "Impossibile aprire a.mp4\nIl file non è un video, o è rovinato.");
-        assert_eq!(it.cannot_load("a.mp4", "video-no-frame\u{1}"), "Impossibile aprire a.mp4\nNessun fotogramma si può mostrare: il video è rovinato.");
+        assert_eq!(it.cannot_load("a.mp4", "video-no-frame\u{1}"), "Impossibile aprire a.mp4\nNon si può mostrare nessun fotogramma: il video è rovinato.");
     }
 
     /// A jump of 5 seconds back from 3 lands at 0, forward near the end stops just before it.

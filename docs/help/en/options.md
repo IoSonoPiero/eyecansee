@@ -4,7 +4,7 @@ The options change how EyeCanSee starts, looks, moves between images, deletes, s
 
 ## Opening the options
 
-Choose **Tools > Options…** (![Options…](icon://settings)). The window is divided into tabs: **General**, **Appearance**, **Viewer**, **Slideshow**, **Video**, **PDF**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
+Choose **Tools > Options…** (![Options…](icon://settings)); in the editor, which has no menu bar, **Options…** is at the bottom of the menu of the arrow next to Save copy ([Saving an edited image](editor-save.md)). The window is divided into tabs: **General**, **Appearance**, **Viewer**, **Slideshow**, **Video**, **PDF**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
 
 Every change is saved at once in `settings.json`: in `~/.config/eyecansee` on Linux and in `%APPDATA%\eyecansee` on Windows. It is a text file you can also edit by hand. If EyeCanSee cannot read it (for example because it was saved as UTF-16 or is not valid JSON), the file is set aside as `settings.json.bad` and EyeCanSee starts with the default settings. If the file cannot be set aside, or is there but cannot be opened (for example while another program holds it), EyeCanSee starts with the default settings, leaves the file as it is and tells you so at the bottom of the window: the changes you make last until you close it, then they are lost. If it can read the file but does not know one of the values, that setting takes its default and the others are kept; a copy of the file as it was goes to `settings.json.bad`.
 
@@ -21,7 +21,7 @@ On Windows, **Tools > Create desktop icon**, just above **Options…**, puts an 
 - **Language**: **Same as the system** (English if the system's language is not available) or one of the languages listed, each shown by its own name. The change applies at once, this guide included.
 - **Check for updates at startup** (on): see [Updates](updates.md). Not shown in the Flatpak, in the Fedora package or in the copy installed with Scoop, which the system updates; in the copy from the Microsoft Store it asks the Store.
 - **Count this copy among those in use** (off): see [Updates](updates.md).
-- **Make EyeCanSee the default…** (on Windows only): opens EyeCanSee in Default apps in Windows Settings (**Settings > Apps > Default apps**), where you choose the file types EyeCanSee opens. Windows leaves this choice to you: EyeCanSee never changes it by itself. The copy from the installer and the one from the Microsoft Store are there with every type EyeCanSee opens. The zip copy writes nothing to the system, so Windows does not list it: the button says how to choose it from a file, with **Open with > Choose another app**, then **Choose an app on your PC**, the file **eyecansee.exe** in its folder, and **Always**. It does the same for an installed copy whose registration was removed from Windows. The first time EyeCanSee starts, the copy from the installer and the one from the Store show the same button on a page of their own.
+- **Make EyeCanSee the default…** (on Windows only): opens EyeCanSee in Default apps in Windows Settings (**Settings > Apps > Default apps**), where you choose the file types EyeCanSee opens. On Windows 10 the general **Default apps** page opens: choose **Set defaults by app**, then **EyeCanSee**, then **Manage**. Windows leaves this choice to you: EyeCanSee never changes it by itself. The copy from the installer and the one from the Microsoft Store are there with every type EyeCanSee opens. The zip copy writes nothing to the system, so Windows does not list it: the button says how to choose it from a file, with **Open with > Choose another app**, then **Choose an app on your PC**, the file **eyecansee.exe** in its folder, and **Always**. It does the same for an installed copy whose registration was removed from Windows. The first time EyeCanSee starts, the copy from the installer and the one from the Store show the same button on a page of their own.
 
 The copy from the installer also adds **Open with EyeCanSee** to the menu of a right click on the files EyeCanSee opens, whatever program opens them by default: on Windows 11 it is under **Show more options**. Uninstalling EyeCanSee takes away the entry and removes EyeCanSee from Default apps.
 
@@ -35,7 +35,7 @@ The copy from the installer also adds **Open with EyeCanSee** to the menu of a r
 
 - **After the last image start again from the first** (off): going back from the first image shows the last one. Off: the viewer stops at the first and the last image.
 - **The window's ✕ goes back to the grid** (on): the ✕ at the top right works like Esc, one step at a time: first it closes the editor, then the viewer, then EyeCanSee. When off, the ✕ closes EyeCanSee even from the viewer and the editor, and so does **Esc** in the viewer (from version 0.78; in full screen the first Esc leaves full screen, and holding Esc down does not close EyeCanSee); with changes not saved it asks once whether to save them. Esc in the editor still closes the editor only, and **Enter** in the viewer always goes back to the grid.
-- **Mouse wheel in the viewer**: **Zooms in and out** (the default) or **Shows the next or previous image**. Holding Ctrl, the wheel always zooms.
+- **Mouse wheel in the viewer**: **Zooms in and out** (the default) or **Shows the next or previous image**. Holding Ctrl, the wheel always zooms. Set to show the next image, it also changes file on a file the viewer cannot show: a PDF or a video whose engine is not downloaded yet, or a damaged file.
 - **Double click in the viewer**: **Goes back to the grid** (the default) or **Goes to full screen**: then at full screen another double click goes back to the window, as Esc does. While measuring, the double click stays Measure's.
 - **Largest zoom in the viewer** (2000% by default): how far the wheel and **+** can enlarge an image. At 100% one pixel of the image takes one pixel of the screen (for an SVG drawing smaller than 2048 pixels, one of the 2048 pixels it is drawn at).
 
@@ -59,13 +59,22 @@ The tab also shows which ones are in use now, with their versions. A change appl
 
 ## PDF
 
+**Default app**
+
 - **Open PDF documents with EyeCanSee** (on Linux, with the PDF engine downloaded): a double click on a PDF opens EyeCanSee. The box shows what the system does now, also when you chose another program elsewhere. Unticked, PDFs go back to the program of before. It is there in the Fedora package, in the copy installed by `install-linux.sh` and in the Flatpak; in the AppImage only if you added it to the applications menu.
-- On a [PDF document](pdf.md) the mouse wheel always scrolls the pages; **Ctrl** + wheel zooms.
+
+**Document restrictions**
+
 - **Respect the PDF's restriction on printing** (on): a PDF whose author does not allow printing it is not printed. In the viewer **File > Print…** is grey and says why; in the grid the PDF is left out of the print and the status bar says so, and with only such PDFs chosen the print window does not open. Off: it prints anyway.
 - **Respect the PDF's restriction on copying its text** (on): the text of a PDF whose author does not allow copying it can be selected and searched, but **Ctrl + C** copies nothing and the status bar says why. Off: it is copied anyway.
+- **Respect the PDF's restriction on changing it** (on): the pages of a PDF whose author does not allow changing it can be looked at in **Edit pages…**, but not rotated, moved, removed or extracted, and a line at the top says why. Off: they are changed anyway. See [PDF documents](pdf.md).
 - The password to open a PDF is not a restriction of these: it is always needed.
 
-**Print scaling**: **None** prints PDF pages at their true size. **Shrink to printable area** makes smaller only the pages that go past the printer's margins; **Fit to printable area** brings every page to the size of the printable area. Images do not change. See [Printing](print.md).
+**Mouse wheel**
+
+- On a [PDF document](pdf.md) the mouse wheel always scrolls the pages; **Ctrl** + wheel zooms.
+
+How the pages go on the paper is chosen in the Print window: see [Printing](print.md).
 
 ## Editor
 
@@ -93,7 +102,7 @@ See [Deleting and the trash](delete.md).
 - **Clean up the thumbnail cache** (off): once each time EyeCanSee starts, for each address you open, removes the thumbnails of deleted images and makes again those of changed images; then removes the least recently used thumbnails until the cache is within **Cache limit** (1024 MB by default). Folders that cannot be found or reached are skipped, so a disconnected disk or a switched-off NAS keeps its thumbnails.
 - **Empty the thumbnail cache…**: deletes all the saved thumbnails, after a confirmation saying how many and how much space is freed. Your images are not touched: the thumbnails of the open folder are made again at once, the others when you open their folder.
 - **Space for the copies of the files opened from phones and servers** (2 GB by default), in **MB** or **GB**: an image, a 3D model or a drawing opened from a phone or a server is kept on this computer, and opened again from there while it has not changed (see [Disks and USB sticks](devices.md)). When the copies fill the space, the least recently opened are deleted; those of the images open now stay until EyeCanSee is closed, even beyond it. With 0 no copy stays after EyeCanSee is closed. Changing the unit keeps the space (2 GB become 2048 MB).
-- **Delete the copies…**: deletes all the copies, after a confirmation saying how many and how much space is freed. The files on the phones and servers are not touched: they are downloaded again the next time you open them.
+- **Delete the copies…**: deletes all the copies, after a confirmation saying how many and how much space is freed. The files on the phones and servers are not touched: they are downloaded again the next time you open them. A copy that cannot be deleted is still counted in the confirmation, is no longer opened, and EyeCanSee tries to delete it again the next time and when you close it.
 
 ## Diagnostics
 

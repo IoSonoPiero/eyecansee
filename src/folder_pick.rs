@@ -303,7 +303,7 @@ fn folders_ui(ui: &mut egui::Ui, p: &mut Picker, i18n: &I18n, rt: &Handle) {
         if ui.add_enabled(can, new).on_hover_text(i18n.t("menu-new-folder")).clicked() {
             p.ask_name(i18n);
         }
-        ui.add(egui::Label::new(egui::RichText::new(p.address()).strong()).truncate());
+        crate::convert::folder::address_line(ui, &p.address());
     });
     if let Some(e) = &p.made_error {
         crate::error_bar::inline(ui, &i18n.error(e.0, &e.1));
@@ -388,6 +388,26 @@ fn naming_window(ctx: &egui::Context, p: &mut Picker, i18n: &I18n, rt: &Handle, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folder looked at, when its address is long: its last folders are seen, with the whole
+    /// address in one tooltip (D240 of 24/12), with the separators of Linux and of Windows.
+    /// Made-up folders.
+    #[test]
+    fn a_long_folder_shows_its_end() {
+        let (rt, ctx, i18n) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default(), I18n::new("en"));
+        let mut p = Picker::open(&std::env::temp_dir().to_string_lossy(), rt.handle(), &ctx);
+        p.dir = format!("{}pdf/copie/", "made-up folder/".repeat(12));
+        for (base, end) in [("/", "/pdf/copie/"), ("C:\\", "\\pdf\\copie\\")] {
+            p.base = base.into();
+            let whole = p.address();
+            let seen = crate::theme::tests::texts_pointed(egui::pos2(150.0, 12.0), |ui| {
+                ui.set_max_width(400.0);
+                folders_ui(ui, &mut p, &i18n, rt.handle());
+            });
+            assert!(seen.iter().any(|s| s.starts_with('…') && s.ends_with(end)), "{base}: {seen:?}");
+            assert_eq!(seen.iter().filter(|s| **s == whole).count(), 1, "{base}: {seen:?}");
+        }
+    }
 
     #[test]
     fn subfolders_and_up() {

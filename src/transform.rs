@@ -103,6 +103,11 @@ impl Turn {
         Turn { flip, quarter }
     }
 
+    /// The EXIF orientation (1 to 8) that asks for this turn: `from_orientation` back.
+    pub fn orientation(self) -> u8 {
+        (1..=8).find(|o| Orientation::from_exif(*o).map(Turn::from_orientation) == Some(self)).unwrap_or(1)
+    }
+
     /// `img` turned, made from it without a copy of it first (audit 3.11); `None`: no turn.
     pub fn turned(self, img: &DynamicImage) -> Option<DynamicImage> {
         let flipped = self.flip.then(|| img.fliph());

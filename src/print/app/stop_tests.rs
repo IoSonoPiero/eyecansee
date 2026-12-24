@@ -1,6 +1,6 @@
 //! Esc while the sheets of a print are counted ("Preparing to print…", #385), with the counting
-//! held as by a slow phone or server. Every print here has more than `MANY` sheets: the question,
-//! never the system's print window, when Esc did not stop it.
+//! held as by a slow phone or server. When Esc did not stop it, EyeCanSee's print window opens,
+//! never the system's.
 
 use std::sync::Mutex;
 
@@ -70,7 +70,7 @@ fn again(h: &mut Harness, what: &str) {
     h.app.ask_print(&ctx);
     assert!(h.app.print.running, "{what}: not asked again");
     drop(held);
-    h.until(|a| a.print.asking.is_some(), "the question of the print asked again");
+    h.until(|a| a.print.asking.is_some(), "the window of the print asked again");
     h.app.print.asking = None;
     settle(h);
     assert!(h.app.print.asking.is_none() && !h.app.print.running, "{what}: the one given up came too");
@@ -159,7 +159,7 @@ fn print_esc_with_the_print_window_open_is_as_before() {
     h.key(Key::Escape);
     assert!(h.app.drag.now.is_none() && h.app.print.running, "Esc was not the drag's");
     drop(held);
-    h.until(|a| a.print.asking.is_some(), "the question");
+    h.until(|a| a.print.asking.is_some(), "the window");
 }
 
 /// Given up, the files left are not read.
@@ -263,4 +263,71 @@ fn print_esc_in_the_keys_list_only_while_it_works() {
     assert!(listed(&mut h), "the pages made");
     assert!(stop.go());
     assert!(!listed(&mut h), "handed over");
+}
+
+/// LL4 (Piero, 16/12): the window's ✕ while a print is prepared closed EyeCanSee without a word.
+/// It asks first (`quit_jobs`); "Keep preparing" (Esc) changes nothing; "Close EyeCanSee" gives
+/// the print up, as Esc does, and closes at once: the counting let go afterwards prints nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll4_the_x_asks_while_a_print_is_prepared() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::ll4_the_x_asks_while_a_print_is_prepared") {
+        return;
+    }
+    let mut h = files(false);
+    choose(&mut h, ".png");
+    let ctx = h.ctx.clone();
+    let held = HOLD.lock().unwrap();
+    h.app.ask_print(&ctx);
+    h.frame(Vec::new());
+    assert!(h.app.print_being_prepared(), "nothing being prepared");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ closed during the print");
+    h.frame(Vec::new());
+    assert_eq!(h.app.help_spot(&h.ctx), "help:print", "F1 on the question");
+    h.key(Key::Escape);
+    assert!(!h.app.ending.quit_jobs.asking && h.app.print_being_prepared(), "Keep preparing: the print given up");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the second ✕ did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(h.commands.contains(&egui::ViewportCommand::Close), "Close EyeCanSee did not close: {:?}", h.commands);
+    assert!(!h.app.print.running && !h.app.print_being_prepared(), "the print not given up");
+    drop(held);
+    settle(&mut h);
+    assert!(h.app.print.asking.is_none() && !h.app.print.running, "printed after Close EyeCanSee");
+}
+
+/// Third pass (Piero, 19/12 evening): on Windows, past the print window ("Preparing 30 pages…"),
+/// each sheet goes to the printer as soon as it is made and Esc no longer gives the print up; the
+/// ✕ closed EyeCanSee without a word. It asks first, with a text of its own (sheets already sent
+/// may come out); "Close EyeCanSee" closes at once. The Windows way is chosen by hand here.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ll4_the_x_asks_while_the_sheets_go_to_the_printer() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::ll4_the_x_asks_while_the_sheets_go_to_the_printer") {
+        return;
+    }
+    let mut h = files(false);
+    let stop = Stop::default();
+    (h.app.print.running, h.app.print.stop) = (true, stop.clone());
+    h.app.print_pages_made(30, true);
+    h.frame(Vec::new());
+    assert!(!h.app.print_being_prepared(), "Esc would give up a print already at the printer");
+    assert_eq!(h.app.quit_jobs(), [crate::quit_jobs::Job::Sheets]);
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ closed while the sheets went to the printer");
+    h.frame(Vec::new());
+    assert_eq!(h.app.help_spot(&h.ctx), "help:print", "F1 on the question");
+    h.key(Key::Escape);
+    assert!(!h.app.ending.quit_jobs.asking && h.app.print.running, "Keep printing: the print changed");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "the second ✕ did not ask");
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    assert!(h.commands.contains(&egui::ViewportCommand::Close), "Close EyeCanSee did not close: {:?}", h.commands);
+
+    // Once the print has ended, nothing to ask about.
+    let mut h = files(false);
+    h.app.print.running = true;
+    h.app.print_pages_made(30, true);
+    let ctx = h.ctx.clone();
+    h.app.on_printed(&ctx, Outcome::Printed { pages: 30, unreadable: 0 });
+    assert!(h.app.quit_jobs().is_empty(), "a print ended still asked about");
 }

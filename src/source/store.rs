@@ -22,11 +22,12 @@ impl Store {
     }
 
     /// A read's result, with a file gone noticed (`GONE`) and a local name that cannot be read
-    /// (`bad_name`) said as such.
-    fn noticed<T>(&self, r: Result<T, Error>, path: &str) -> Result<T, Error> {
+    /// (`bad_name`) said as such. Not one being saved over while it was read (`saves`), nor one
+    /// EyeCanSee itself has just deleted on a phone (`Phone::just_gone`).
+    fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
         match r {
             Err((NOT_FOUND, _)) if matches!(self, Store::Dal(op) if bad_name(op, path)) => Err((BAD_NAME, name(path).to_string())),
-            Err(e) if is_gone(&e) => {
+            Err(e) if is_gone(&e) && !saves.saw(self, path) && !matches!(self, Store::Mtp(phone) if phone.just_gone(path)) => {
                 mark_gone(path.to_string());
                 Err(e)
             }
@@ -53,30 +54,43 @@ impl Store {
     /// Written as the paths of the source (without the final "/"), so a path that goes through
     /// no link is its own real path.
     pub async fn real_path(&self, path: &str) -> Option<String> {
+        self.real_path_asked(path).await.ok().flatten()
+    }
+
+    /// `real_path`, with the error where it was asked and not answered (B1C, 19/12: on SFTP the
+    /// end of a move does not go on without it).
+    pub async fn real_path_asked(&self, path: &str) -> Result<Option<String>, Error> {
         match self {
             Store::Dal(op) if op.info().scheme() == "fs" => {
-                let (root, real) = (Path::new(&op.info().root()).canonicalize().ok()?, local_path(op, path).canonicalize().ok()?);
+                let real = |p: &Path| p.canonicalize().map_err(|e| ("error-detail", e.to_string()));
+                let (root, real) = (real(Path::new(&op.info().root()))?, real(&local_path(op, path))?);
                 let real = real.strip_prefix(&root).unwrap_or(&real);
-                Some(real.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/"))
+                Ok(Some(real.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/")))
             }
-            Store::Sftp(server) => server.real_path(path).await.ok().map(|p| p.trim_start_matches('/').to_string()),
-            _ => None,
+            Store::Sftp(server) => server.real_path(path).await.map(|p| Some(p.trim_start_matches('/').to_string())),
+            _ => Ok(None),
         }
     }
 
     /// Whether `path` (a folder: "/" at its end) is a link, where that is known: this computer and
-    /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Server::link_gone`),
-    /// nor a phone, which has none.
-    pub async fn is_link(&self, path: &str) -> bool {
+    /// SFTP (16/12, FTL). Not FTP, which may show a link as a folder (`ftp::Teller`),
+    /// nor a phone, which has none. On SFTP one that cannot be read is an error (B1 of 18/12); one
+    /// not there is no link. On this computer one that cannot be read is no link, as before
+    /// (Piero, 19/12: the move on this computer stays as it was).
+    pub async fn is_link(&self, path: &str) -> Result<bool, Error> {
         let link = path.trim_end_matches('/');
-        match self {
-            Store::Dal(op) if op.info().scheme() == "fs" => local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()),
+        let r = match self {
+            Store::Dal(op) if op.info().scheme() == "fs" => Ok(local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())),
             Store::Sftp(server) => server.is_link(link).await,
-            _ => false,
+            _ => Ok(false),
+        };
+        match r {
+            Err((NOT_FOUND, _)) => Ok(false),
+            r => r,
         }
     }
 
-    /// Whether the folder `path` is a link the last listing of its folder showed: on FTP only,
+    /// Whether the folder or file `path` is a link the last listing of its folder showed: on FTP only,
     /// where a listing tells links but no real path (Duplicates, 16/12, FTL).
     pub fn is_known_link(&self, path: &str) -> bool {
         matches!(self, Store::Ftp(server) if server.is_known_link(path))
@@ -91,8 +105,24 @@ impl Store {
         }
     }
 
-    /// Images and folders of `dir`, after tidying up what an interrupted "Save" left there.
+    /// Images and folders of `dir`, after tidying up what an interrupted "Save" left there. One
+    /// read while a file of it was being saved over, and was not there for a moment, is read again
+    /// once that save has ended (SALVGR).
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
+        // Each time for another save: a few, never for ever.
+        for _ in 0..5 {
+            let saves = crate::save_lock::watch();
+            // On the heap: held in the futures of all that lists, it is too much for a thread's stack.
+            let listing = Box::pin(self.list_tidied(dir)).await?;
+            // Out of `watched`: waiting for a save is no silence of the place.
+            if !Box::pin(saves.read_too_soon(self, dir, &listing)).await {
+                return Ok(listing);
+            }
+        }
+        Box::pin(self.list_tidied(dir)).await
+    }
+
+    async fn list_tidied(&self, dir: &str) -> Result<Listing, Error> {
         crate::place_watch::watched(self.place(dir), async {
             if is_trash(dir) {
                 // Android's trashed files of the folder show up in its trash, with the trash folder's
@@ -200,12 +230,13 @@ impl Store {
     }
 
     pub async fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
                     match a_file(op, path).await {
-                        Ok(()) => read_told(op, path, ..).await.map_err(dal_error),
+                        Ok(()) => read_told(op, path, ..).await,
                         Err(e) => Err(e),
                     }
                 }
@@ -215,13 +246,14 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path)
+            self.noticed(r, path, &saves)
         })
         .await
     }
 
     /// `len` bytes from `offset`: videos are read a piece at a time (`mpv::Reader`).
     pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             #[cfg(test)]
             if tests::NEVER_READ.lock().unwrap().iter().any(|p| p == path) {
@@ -231,7 +263,7 @@ impl Store {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, path).await;
                     match a_file(op, path).await {
-                        Ok(()) => read_told(op, path, offset..offset + len).await.map_err(dal_error),
+                        Ok(()) => read_told(op, path, offset..offset + len).await,
                         Err(e) => Err(e),
                     }
                 }
@@ -241,7 +273,7 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path)
+            self.noticed(r, path, &saves)
         })
         .await
     }
@@ -303,8 +335,8 @@ impl Store {
                 // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
                 Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
                 Store::Dal(op) => {
-                    op.create_dir(to_dir).await.map_err(dal_error)?;
-                    op.rename(path, &to).await.map_err(dal_error)?;
+                    dal::create_dir(op, to_dir).await?;
+                    dal::rename(op, path, &to).await?;
                 }
                 Store::Mtp(phone) => phone.move_into(path, to_dir, new_name).await?,
                 // On the server itself, folders too.
@@ -348,7 +380,7 @@ impl Store {
         DIRS_ASKED.with(|n| n.set(n.get() + 1));
         crate::place_watch::watched(self.place(dir), async {
             Ok::<bool, Error>(match self {
-                Store::Dal(op) => op.stat(dir).await.is_ok_and(|m| m.is_dir()),
+                Store::Dal(op) => dal::is_folder(op, dir).await.unwrap_or(false),
                 Store::Mtp(phone) => phone.check_dir(dir).await.is_ok(),
                 Store::Sftp(server) => server.is_dir(dir).await,
                 Store::Ftp(server) => server.is_dir(dir).await,
@@ -383,10 +415,10 @@ impl Store {
                 // Only the tests' stores (OpenDAL's memory) come here: the program opens `fs` only.
                 Store::Dal(_) if path.ends_with('/') => return Err(("error-detail", path.to_string())),
                 Store::Dal(op) => {
-                    if op.exists(&to).await.unwrap_or(false) {
+                    if dal::is_folder(op, &to).await.is_ok() {
                         return Err(("error-exists", to));
                     }
-                    op.rename(path, &to).await.map_err(dal_error)?;
+                    dal::rename(op, path, &to).await?;
                 }
                 Store::Mtp(phone) => phone.rename(path, new_name).await?,
                 Store::Sftp(server) => {
@@ -432,17 +464,18 @@ impl Store {
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
                 Store::Dal(op) => match a_file(op, path).await {
-                    Ok(()) => op.stat(path).await.map(|m| m.content_length()).map_err(dal_error),
+                    Ok(()) => dal::size(op, path).await,
                     Err(e) => Err(e),
                 },
                 Store::Mtp(phone) => phone.size(path).await,
                 Store::Sftp(server) => server.size(path).await,
                 Store::Ftp(server) => server.size(path).await,
             };
-            self.noticed(r, path)
+            self.noticed(r, path, &saves)
         })
         .await
     }
@@ -489,7 +522,7 @@ impl Store {
             match self {
                 Store::Dal(op) => {
                     let _permit = gvfs_permit(op, dir).await;
-                    op.create_dir(dir).await.map_err(dal_error)
+                    dal::create_dir(op, dir).await
                 }
                 Store::Mtp(phone) => phone.create_dir(dir).await,
                 Store::Sftp(server) => server.create_dir(dir).await,
@@ -516,7 +549,7 @@ impl Store {
                     .map_err(|e| ("error-detail", e.to_string()))?
                     .map_err(|e| ("error-detail", e.to_string()))
                 }
-                Store::Dal(op) => op.delete(dir).await.map_err(dal_error),
+                Store::Dal(op) => dal::remove_dir(op, dir).await,
                 Store::Mtp(phone) => phone.remove_empty_dir(dir).await,
                 Store::Sftp(server) => server.remove_dir(dir).await,
                 Store::Ftp(server) => server.remove_dir(dir).await,
@@ -557,10 +590,11 @@ impl Store {
     /// `error-cancelled` when `cancel` is set. An error also goes into `out`, so the writer
     /// knows the file is incomplete.
     pub async fn send_chunks(&self, path: &str, size: u64, out: Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+        let saves = crate::save_lock::watch();
         crate::place_watch::watched_counting(self.place(path), done, async {
             crate::open_copy::forget(self, path);
             // Also what a phone on Windows answers after a stale handle (the whole copy of a video).
-            let r = self.noticed(self.send(path, size, &out, done, cancel).await, path);
+            let r = self.noticed(self.send(path, size, &out, done, cancel).await, path, &saves);
             if let Err((_, detail)) = &r {
                 let _ = out.send(Err(std::io::Error::other(detail.clone()))).await;
             }
@@ -583,7 +617,7 @@ impl Store {
             Store::Dal(op) => {
                 let _permit = gvfs_permit(op, path).await;
                 a_file(op, path).await?;
-                let reader = op.reader(path).await.map_err(dal_error)?;
+                let reader = dal::reader(op, path).await?;
                 let mut at = 0;
                 // A file that became shorter meanwhile: nothing more, or a range past its end.
                 let shrank = || (crate::fault::FILE_SHRANK, format!("{}\u{1}", name(path)));
@@ -601,6 +635,10 @@ impl Store {
                     }
                     at += chunk.len() as u64;
                     push(chunk).await?;
+                    #[cfg(test)]
+                    if at >= 2 * CHUNK && at < size {
+                        half_way().await;
+                    }
                 }
             }
             Store::Sftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
@@ -670,11 +708,17 @@ impl Store {
         if path.ends_with('/') { self.is_dir(path).await } else { self.size(path).await.is_ok() }
     }
 
+    /// Whether `path`, which the listing of its folder does not show, is there all the same: asked
+    /// (`there`) on FTP only, the one whose listings may leave names out (#459).
+    pub(crate) async fn unlisted(&self, path: &str) -> bool {
+        matches!(self, Store::Ftp(_)) && self.there(path).await
+    }
+
     /// Is there an item named `path`? An answer that does not come counts as no.
     pub async fn exists(&self, path: &str) -> bool {
         crate::place_watch::watched(self.place(path), async {
             Ok::<bool, Error>(match self {
-                Store::Dal(op) => op.exists(path).await.unwrap_or(false),
+                Store::Dal(op) => dal::is_folder(op, path).await.is_ok(),
                 Store::Mtp(phone) => phone.exists(path).await,
                 Store::Sftp(server) => server.exists(path).await,
                 Store::Ftp(server) => server.exists(path).await,
@@ -695,7 +739,7 @@ impl Store {
                     tokio::task::spawn_blocking(move || std::fs::metadata(top)).await.map_err(|e| ("error-detail", e.to_string()))?.map(|_| ()).map_err(|e| ("error-detail", e.to_string()))
                 }
                 Store::Dal(_) if dir.is_empty() => Ok(()),
-                Store::Dal(op) => op.stat(dir).await.map(|_| ()).map_err(dal_error),
+                Store::Dal(op) => dal::is_folder(op, dir).await.map(drop),
                 Store::Mtp(phone) => phone.check_dir(dir).await,
                 Store::Sftp(server) => server.check_dir(dir).await,
                 Store::Ftp(server) => server.check_dir(dir).await,
@@ -721,11 +765,11 @@ async fn a_file(op: &opendal::Operator, path: &str) -> Result<(), Error> {
 /// `range` of the file `path`, read as `Operator::read` reads it, a piece at a time (2 MiB on a
 /// share), each piece told to `place_watch::arrived`: a share slow that goes on sending answers
 /// (audit 15/12 T.1).
-async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal::BytesRange>) -> opendal::Result<Vec<u8>> {
+async fn read_told(op: &opendal::Operator, path: &str, range: impl Into<opendal::BytesRange>) -> Result<Vec<u8>, Error> {
     use futures_util::TryStreamExt;
-    let mut stream = op.reader(path).await?.into_stream(range).await?;
+    let mut stream = dal::reader(op, path).await?.into_stream(range).await.map_err(dal_error)?;
     let mut pieces = Vec::new();
-    while let Some(piece) = stream.try_next().await? {
+    while let Some(piece) = stream.try_next().await.map_err(dal_error)? {
         crate::place_watch::arrived(piece.len() as u64);
         pieces.push(piece);
     }

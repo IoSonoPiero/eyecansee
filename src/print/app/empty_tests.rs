@@ -19,14 +19,13 @@ fn counted(h: &mut Harness, names: &[&str]) -> Job {
 }
 
 /// Ctrl + P on the files of `h` with these `names`, until its pages are counted: what the status
-/// bar and the error bar say, and whether the question before many sheets is open.
+/// bar and the error bar say, and whether EyeCanSee's print window is open.
 fn ctrl_p(h: &mut Harness, names: &[&str]) -> (Option<String>, Option<String>, bool) {
     h.app.marked = h.app.files().iter().map(|f| f.path.clone()).filter(|p| names.contains(&crate::source::name(p))).collect();
     (h.app.status.status_note, h.app.error) = (None, None);
     let ctx = h.ctx.clone();
     h.app.ask_print(&ctx);
     h.until(|a| !a.print.running, "the pages counted");
-    // A print that went on ends with an error: the session bus is made up.
     (h.app.status.status_note.take(), h.app.error.take(), h.app.print.asking.is_some())
 }
 

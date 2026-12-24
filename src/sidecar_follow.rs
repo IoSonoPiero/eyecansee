@@ -5,27 +5,94 @@
 //! (`a.CR2.xmp` or `a.xmp`) under the photo's new name (`sidecar::renamed`), and a name is free
 //! only when it is free for the photo and its sidecars together (`sidecar::free_pair`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::sidecar::{among, free_pair, renamed};
-use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, is_taken, name, parent, taken_as};
+use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, is_taken, name, parent, same_name, taken_as};
 
 /// The sidecars that follow the photo `path`, as paths, among `names` (those of its folder): a
-/// `foo.xmp` only if it is its own (`sidecar::is_its`, read from the file).
+/// `foo.xmp` only if it is its own (`sidecar::is_its`, read from the file), and not one it
+/// shares with another photo of its name (`sidecar::shared`, TD13), which stays for that one.
 pub async fn following(op: &Store, path: &str, names: &HashSet<String>) -> Vec<String> {
+    its_sidecars(op, path, names).await.into_iter().filter(|(_, shared)| !shared).map(|(p, _)| p).collect()
+}
+
+/// The sidecars of the photo `path` among `names` (`following`), those shared with another photo
+/// too, each with whether it is (`sidecar::shared`): a copy takes them all.
+pub async fn its_sidecars(op: &Store, path: &str, names: &HashSet<String>) -> Vec<(String, bool)> {
+    found(op, path, names).await.into_iter().filter(|s| s.unread.is_none()).map(|s| (s.path, s.shared)).collect()
+}
+
+/// What `along` found.
+#[derive(Debug, Default, PartialEq)]
+pub struct Along {
+    /// The sidecars that go with the photos.
+    pub with: Vec<String>,
+    /// Those that stay, being also of a photo not among them.
+    pub stay: Vec<String>,
+    /// Those that cannot be read, each with why: they may be of another photo.
+    pub unread: Vec<(String, String)>,
+}
+
+/// The sidecars that go with `photos` when they leave their folders together (encrypted, D263), as
+/// the deletion of one after the other takes them (`delete`): one shared by two photos goes with the
+/// last of them, and stays when one of them does. One that cannot be read, which a deletion leaves
+/// without a word, is told.
+pub async fn along(op: &Store, photos: &[String]) -> Along {
+    let mut folders = Folders::new();
+    let (mut out, mut stay) = (Along::default(), std::collections::BTreeSet::new());
+    for photo in photos.iter().filter(|p| !crate::sidecar::names(p).is_empty()) {
+        let dir = parent(photo);
+        if !folders.contains_key(&dir) {
+            folders.insert(dir.clone(), op.names(&dir).await.unwrap_or_default());
+        }
+        let Some(names) = folders.get_mut(&dir) else { continue };
+        for side in found(op, photo, names).await {
+            if side.unread.is_none() && side.shared {
+                stay.insert(side.path);
+                continue;
+            }
+            names.remove(name(&side.path));
+            stay.remove(&side.path);
+            match side.unread {
+                Some(why) => out.unread.push((side.path, why)),
+                None => out.with.push(side.path),
+            }
+        }
+        names.remove(name(photo));
+    }
+    out.stay = stay.into_iter().collect();
+    out
+}
+
+/// A sidecar of a photo.
+struct Side {
+    path: String,
+    /// Also of another photo (`sidecar::shared`).
+    shared: bool,
+    /// Why it cannot be read: whose it is goes by its name alone, as if it named no extension.
+    unread: Option<String>,
+}
+
+/// The sidecars of the photo `path` among `names`, those that cannot be read too.
+async fn found(op: &Store, path: &str, names: &HashSet<String>) -> Vec<Side> {
     let dir = parent(path);
     let mut out = Vec::new();
     for side in among(name(path), names) {
         let full = format!("{dir}{side}");
-        let its = match crate::sidecar::surely(path, &full) {
-            Some(sure) => sure,
-            None => match op.read(&full).await {
-                Ok(x) => crate::sidecar::is_its(op, path, &full, &x, Some(names)).await,
-                Err(_) => false,
-            },
+        if let Some(sure) = crate::sidecar::surely(path, &full) {
+            if sure {
+                out.push(Side { path: full, shared: false, unread: None });
+            }
+            continue;
+        }
+        let (xmp, unread) = match op.read(&full).await {
+            Ok(xmp) => (xmp, None),
+            Err((_, why)) => (Default::default(), Some(why)),
         };
-        if its {
-            out.push(full);
+        if crate::sidecar::is_its(op, path, &full, &xmp, Some(names)).await {
+            let shared = crate::sidecar::shared(path, &full, &xmp, names);
+            out.push(Side { path: full, shared, unread });
         }
     }
     out
@@ -47,6 +114,55 @@ async fn of(op: &Store, path: &str, cache: &mut Folders) -> (Vec<String>, HashSe
         },
     };
     (following(op, path, &names).await, names)
+}
+
+/// New names for the photos among the files `files` of the folder `dir` (names) and for their
+/// sidecars, all going where `taken` are the names (TD13): a photo whose name, or a sidecar's, is
+/// taken there takes a new name with them (`free_pair`, "a (2).CR2" with "a (2).CR2.xmp"), free
+/// of the other files too; two photos sharing a sidecar (`sidecar::shared`) take one together
+/// ("a (2).CR2", "a (2).NEF", "a (2).xmp"). Each took a free name by itself before, "a.CR2.xmp"
+/// becoming "a.CR2 (2).xmp", no longer the photo's. A sidecar is read only for a photo in the way
+/// of something. The names given go into `taken`. By item: its new name; the others go their way.
+pub async fn new_pair_names(op: &Store, dir: &str, files: &HashSet<String>, taken: &mut HashSet<String>) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut photos: Vec<&String> = files.iter().filter(|n| !among(n, files).is_empty()).collect();
+    photos.sort();
+    for photo in photos {
+        let raws: Vec<&String> = crate::sidecar::photos_named(photo, files).filter(|r| *r != photo).collect();
+        let mut near = std::iter::once(photo).chain(raws.iter().copied()).flat_map(|p| std::iter::once(p.clone()).chain(among(p, files)));
+        if out.contains_key(photo) || !near.any(|n| is_taken(taken, &n)) {
+            continue;
+        }
+        let group = group(op, dir, photo, &raws, files).await;
+        let group: Vec<String> = group.into_iter().filter(|n| !out.contains_key(n)).collect();
+        if group.is_empty() {
+            continue;
+        }
+        let own = |n: &str| same_name(n, photo) || group.iter().any(|s| same_name(n, s));
+        let chosen = free_pair(|n| is_taken(taken, n) || (!own(n) && is_taken(files, n)), photo, &group);
+        for (item, new) in std::iter::once((photo.clone(), chosen.clone())).chain(group.iter().map(|s| (s.clone(), renamed(photo, s, &chosen)))) {
+            taken.insert(new.clone());
+            out.insert(item, new);
+        }
+    }
+    out
+}
+
+/// What goes with the photo `photo` of `dir` (`new_pair_names`): its sidecars and, when it shares
+/// one, the other photos of its name (`raws`) with theirs; names.
+async fn group(op: &Store, dir: &str, photo: &str, raws: &[&String], files: &HashSet<String>) -> Vec<String> {
+    let mine = its_sidecars(op, &format!("{dir}{photo}"), files).await;
+    let shares = mine.iter().any(|(_, shared)| *shared);
+    let mut out: Vec<String> = mine.into_iter().map(|(p, _)| name(&p).to_string()).collect();
+    for raw in raws.iter().filter(|_| shares) {
+        out.push(raw.to_string());
+        for (p, _) in its_sidecars(op, &format!("{dir}{raw}"), files).await {
+            if !out.iter().any(|n| n == name(&p)) {
+                out.push(name(&p).to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The names of the folders read, by folder.
@@ -205,7 +321,7 @@ async fn free_on_disk(op: &Store, dest: &str, own: &str, side_names: &[String], 
 /// `ftp::Server::exists`), so there the folder is read for each item, as before.
 async fn surely_absent(op: &Store, path: &str) -> bool {
     match op {
-        Store::Dal(dal) => matches!(dal.exists(path).await, Ok(false)),
+        Store::Dal(dal) => matches!(crate::source::dal_is_folder(dal, path).await, Err((crate::source::NOT_FOUND, _))),
         Store::Sftp(server) => server.absent(path).await,
         Store::Mtp(_) | Store::Ftp(_) => false,
     }
@@ -450,6 +566,176 @@ mod tests {
         // The message names the file that is there (prova W5, RN).
         assert_eq!(r, Err(("error-exists", "d/SKY.ARW.xmp".to_string())));
         assert_eq!(f.files("d"), s(&[("SEA.ARW", "raw"), ("SEA.ARW.xmp", "dt"), ("SKY.ARW.xmp", "other")]));
+    }
+
+    /// TD13 (Piero, 19/12): a `foo.xmp` naming no extension beside two RAW photos named `foo`
+    /// counts for both. A folder with "a.CR2", "a.NEF" and their "a.xmp", made up for the tests.
+    fn shared_xmp(tag: &str, dirs: &[&str]) -> Folder {
+        let f = Folder::new(tag);
+        for d in dirs {
+            f.put(&format!("{d}/a.CR2"), "cr2");
+            f.put(&format!("{d}/a.NEF"), "nef");
+            f.put(&format!("{d}/a.xmp"), "<x:xmpmeta/>");
+        }
+        f
+    }
+
+    /// Pastes `paths` of `f` into `to` (`cut`: a move; `base`: the source's, another one for a
+    /// move between devices), with the answers `choices`.
+    fn paste(f: &Folder, paths: &[&str], to: &str, cut: bool, base: &str, choices: &[(&str, crate::transfer::Choice)]) {
+        use crate::transfer::{Clip, Progress, run};
+        let clip = Clip { op: f.op.clone(), base: base.into(), paths: paths.iter().map(|p| p.to_string()).collect(), cut, text: String::new() };
+        let choices = choices.iter().map(|(p, c)| (p.to_string(), *c)).collect();
+        std::fs::create_dir_all(f.root.join(to)).unwrap();
+        f.rt.block_on(run(&clip, &f.op, "local-td13://", to, &choices, &Progress::default())).1.unwrap();
+    }
+
+    fn names(f: &Folder, rel: &str) -> Vec<String> {
+        f.files(rel).into_iter().map(|(n, _)| n).collect()
+    }
+
+    /// A copy of one of the two takes a copy of the shared sidecar; a copy of both takes it once,
+    /// with the first not left out by Skip; with Keep both it takes the new name of the first.
+    #[test]
+    fn td13_a_shared_sidecar_copied() {
+        use crate::transfer::Choice;
+        let f = shared_xmp("td13-copy", &["d"]);
+        paste(&f, &["d/a.NEF"], "c1/", false, "local-td13://", &[]);
+        assert_eq!(names(&f, "c1"), ["a.NEF", "a.xmp"]);
+        paste(&f, &["d/a.CR2", "d/a.NEF"], "c2/", false, "local-td13://", &[]);
+        assert_eq!(names(&f, "c2"), ["a.CR2", "a.NEF", "a.xmp"]);
+        f.put("c3/a.CR2", "there");
+        paste(&f, &["d/a.CR2", "d/a.NEF"], "c3/", false, "local-td13://", &[("d/a.CR2", Choice::Skip)]);
+        assert_eq!(names(&f, "c3"), ["a.CR2", "a.NEF", "a.xmp"]);
+        f.put("c4/a.CR2", "there");
+        paste(&f, &["d/a.CR2", "d/a.NEF"], "c4/", false, "local-td13://", &[("d/a.CR2", Choice::KeepBoth)]);
+        assert_eq!(names(&f, "c4"), ["a (2).CR2", "a (2).xmp", "a.CR2", "a.NEF"]);
+        assert_eq!(names(&f, "d"), ["a.CR2", "a.NEF", "a.xmp"], "the originals stay");
+    }
+
+    /// Moving one of the two leaves the shared sidecar for the other, on the same device and to
+    /// another one; moving both takes it along, but not when one of them is left out by Skip;
+    /// with one RAW photo left it follows that one.
+    #[test]
+    fn td13_a_shared_sidecar_moved() {
+        use crate::transfer::Choice;
+        let f = shared_xmp("td13-move", &["d", "e", "g", "h"]);
+        paste(&f, &["d/a.CR2"], "m1/", true, "local-td13://", &[]);
+        assert_eq!((names(&f, "m1"), names(&f, "d")), (vec!["a.CR2".to_string()], vec!["a.NEF".to_string(), "a.xmp".to_string()]));
+        paste(&f, &["d/a.NEF"], "m2/", true, "local-td13://", &[]);
+        assert_eq!((names(&f, "m2"), names(&f, "d")), (vec!["a.NEF".to_string(), "a.xmp".to_string()], vec![]), "one RAW photo left: it follows");
+        paste(&f, &["e/a.CR2"], "m3/", true, "elsewhere-td13://", &[]);
+        assert_eq!((names(&f, "m3"), names(&f, "e")), (vec!["a.CR2".to_string()], vec!["a.NEF".to_string(), "a.xmp".to_string()]), "to another device");
+        paste(&f, &["g/a.CR2", "g/a.NEF"], "m4/", true, "local-td13://", &[]);
+        assert_eq!((names(&f, "m4"), names(&f, "g")), (vec!["a.CR2".to_string(), "a.NEF".to_string(), "a.xmp".to_string()], vec![]), "moved together");
+        f.put("m5/a.CR2", "there");
+        paste(&f, &["h/a.CR2", "h/a.NEF"], "m5/", true, "local-td13://", &[("h/a.CR2", Choice::Skip)]);
+        assert_eq!((names(&f, "m5"), names(&f, "h")), (vec!["a.CR2".to_string(), "a.NEF".to_string()], vec!["a.CR2".to_string(), "a.xmp".to_string()]), "one left out by Skip");
+    }
+
+    /// Renaming one of the two leaves the shared sidecar for the other.
+    #[test]
+    fn td13_a_shared_sidecar_renamed() {
+        let f = shared_xmp("td13-rename", &["d"]);
+        assert_eq!(f.rt.block_on(rename(&f.op, "d/a.CR2", "b.CR2")).unwrap(), "d/b.CR2");
+        assert_eq!(names(&f, "d"), ["a.NEF", "a.xmp", "b.CR2"]);
+    }
+
+    /// Deleting one of the two leaves the shared sidecar for the other; the last one takes it
+    /// into the trash. Put back one at a time, it stays in the trash for the other, then follows
+    /// the last.
+    #[test]
+    fn td13_a_shared_sidecar_deleted_and_restored() {
+        let f = shared_xmp("td13-delete", &["d"]);
+        let mut cache = Folders::new();
+        f.rt.block_on(delete(&f.op, "d/a.CR2", Deletion::TrashFolder, &mut cache)).unwrap();
+        assert_eq!(names(&f, "d"), ["a.NEF", "a.xmp"]);
+        f.rt.block_on(delete(&f.op, "d/a.NEF", Deletion::TrashFolder, &mut cache)).unwrap();
+        assert!(names(&f, "d").is_empty());
+        let t = format!("d/{TRASH_DIR}");
+        assert_eq!(names(&f, &t), ["a.CR2", "a.NEF", "a.xmp"]);
+        let mut run = Folders::new();
+        f.rt.block_on(restore(&f.op, &format!("{t}/a.CR2"), Conflict::Ask, &mut run)).unwrap();
+        assert_eq!(names(&f, &t), ["a.NEF", "a.xmp"]);
+        f.rt.block_on(restore(&f.op, &format!("{t}/a.NEF"), Conflict::Ask, &mut run)).unwrap();
+        assert_eq!(names(&f, "d"), ["a.CR2", "a.NEF", "a.xmp"]);
+    }
+
+    /// D263: the sidecars encrypted with some photos are those a deletion of the same photos takes: the
+    /// photo's own, a shared one with the last of its photos, that of a RAW photo not with the
+    /// "a.JPG" beside it.
+    #[test]
+    fn along_as_a_deletion() {
+        let jpeg = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><r xmlns:p="http://ns.adobe.com/photoshop/1.0/" p:SidecarForExtension="JPG"/></x:xmpmeta>"#;
+        type Names = &'static [&'static str];
+        let cases: [(Names, &str, Names, Names); 9] = [
+            (&["a.CR2"], "", &["a.CR2"], &["a.xmp"]),
+            (&["a.CR2", "a.CR2.xmp"], "", &["a.CR2"], &["a.CR2.xmp", "a.xmp"]),
+            (&["a.CR2", "a.JPG"], "", &["a.CR2"], &["a.xmp"]),
+            (&["a.CR2", "a.JPG"], "", &["a.JPG"], &[]),
+            (&["a.CR2", "a.JPG"], "", &["a.JPG", "a.CR2"], &["a.xmp"]),
+            (&["a.CR2", "a.JPG"], jpeg, &["a.CR2"], &[]),
+            (&["a.CR2", "a.NEF"], "", &["a.CR2"], &[]),
+            (&["a.CR2", "a.NEF"], "", &["a.CR2", "a.NEF"], &["a.xmp"]),
+            (&["b.CR2"], "", &["b.CR2"], &[]),
+        ];
+        for (there, xmp, chosen, wanted) in cases {
+            let f = Folder::new("d263");
+            there.iter().for_each(|n| f.put(&format!("d/{n}"), "made up"));
+            f.put("d/a.xmp", if xmp.is_empty() { "<x:xmpmeta/>" } else { xmp });
+            let chosen: Vec<String> = chosen.iter().map(|n| format!("d/{n}")).collect();
+            let Along { with, stay, unread } = f.rt.block_on(along(&f.op, &chosen));
+            assert!(unread.is_empty());
+            let mut with: Vec<String> = with.iter().map(|p| name(p).to_string()).collect();
+            with.sort();
+            // Said to stay: only one that is also of a photo left behind.
+            let shared = there == ["a.CR2", "a.NEF"] && chosen.len() == 1;
+            assert_eq!(stay, if shared { vec!["d/a.xmp"] } else { Vec::new() }, "{there:?}, {chosen:?}");
+            assert_eq!(with, wanted, "{there:?}, {chosen:?}");
+            let mut cache = Folders::new();
+            chosen.iter().for_each(|p| f.rt.block_on(delete(&f.op, p, Deletion::Permanent, &mut cache)).unwrap());
+            let left = names(&f, "d");
+            assert!(with.iter().all(|n| !left.contains(n)) && left.contains(&"a.xmp".to_string()) == !with.contains(&"a.xmp".to_string()), "a deletion leaves {left:?}");
+        }
+    }
+
+    /// One that cannot be read may be of the "a.JPG" there: it does not go with the RAW photo, and is
+    /// told, once; a deletion leaves it, as before. "a.CR2.xmp" goes by its name.
+    #[cfg(unix)]
+    #[test]
+    fn along_with_one_not_readable() {
+        let f = Folder::new("d263-unread");
+        for name in ["a.CR2", "a.NEF", "a.JPG", "a.xmp", "a.CR2.xmp"] {
+            f.put(&format!("d/{name}"), "<x:xmpmeta/>");
+        }
+        let mode = |name: &str, mode| std::fs::set_permissions(f.root.join("d").join(name), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        mode("a.xmp", 0o000);
+        mode("a.CR2.xmp", 0o000);
+        for chosen in [&["d/a.CR2"][..], &["d/a.CR2", "d/a.NEF"], &["d/a.JPG", "d/a.CR2"]] {
+            let found = f.rt.block_on(along(&f.op, &chosen.iter().map(|p| p.to_string()).collect::<Vec<_>>()));
+            assert_eq!((found.with, found.stay), (vec!["d/a.CR2.xmp".to_string()], Vec::new()), "{chosen:?}");
+            assert_eq!(found.unread.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["d/a.xmp"], "{chosen:?}");
+        }
+        for photo in ["d/a.NEF", "d/a.CR2"] {
+            f.rt.block_on(delete(&f.op, photo, Deletion::Permanent, &mut Folders::new())).unwrap();
+        }
+        mode("a.xmp", 0o600);
+        assert_eq!(names(&f, "d"), ["a.JPG", "a.xmp"]);
+    }
+
+    /// The same without RAW photos (Piero, 19/12): "a.jpg" and "a.png" share "a.xmp".
+    #[test]
+    fn td13_a_sidecar_shared_without_raw_photos() {
+        let f = Folder::new("td13-noraw");
+        f.put("d/a.jpg", "jpg");
+        f.put("d/a.png", "png");
+        f.put("d/a.xmp", "<x:xmpmeta/>");
+        paste(&f, &["d/a.jpg", "d/a.png"], "c/", false, "local-td13://", &[]);
+        assert_eq!(names(&f, "c"), ["a.jpg", "a.png", "a.xmp"]);
+        paste(&f, &["d/a.jpg"], "m/", true, "local-td13://", &[]);
+        assert_eq!((names(&f, "m"), names(&f, "d")), (vec!["a.jpg".to_string()], vec!["a.png".to_string(), "a.xmp".to_string()]));
+        f.rt.block_on(delete(&f.op, "c/a.jpg", Deletion::TrashFolder, &mut Folders::new())).unwrap();
+        assert_eq!(names(&f, "c"), ["a.png", "a.xmp"]);
     }
 
     /// On a server: copied there and moved back with their photos, renamed, into the trash folder

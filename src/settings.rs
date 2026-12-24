@@ -38,9 +38,20 @@ pub struct Settings {
     pub pdf_print_rule: bool,
     /// The text of a PDF whose owner forbids copying it is not copied (Options > PDF): on at first.
     pub pdf_copy_rule: bool,
-    /// How a PDF's pages are scaled on the sheet when printed (Options > PDF, Print scaling, as
-    /// Papers): at their true size at first. Images are not concerned (`print_layout::place`).
+    /// The pages of a PDF whose owner forbids changing it are not changed (Options > PDF, `pdf_pages`):
+    /// on at first.
+    pub pdf_change_rule: bool,
+    /// How a PDF's pages are scaled on the sheet when printed (the print window, as Papers; in
+    /// Options > PDF up to 0.79.0): at their true size at first. Images have theirs, `print_scaling`.
     pub pdf_print_scaling: PrintScaling,
+    /// The last choices of the print window (PS4, `print::options`), each a key of its own, so that
+    /// one a version does not know leaves the others: the scaling of images (that of PDFs is
+    /// `pdf_print_scaling`), where the picture goes, the margin in millimetres beyond the printer's.
+    pub print_scaling: PrintScaling,
+    pub print_position: crate::print_layout::Position,
+    pub print_margin_mm: f32,
+    /// The paper of the last print, which the print window's preview shows.
+    pub print_paper: crate::print_layout::Paper,
     /// Largest zoom in the viewer, in percent of the image's pixels.
     pub max_zoom: u32,
     /// Pictures shown smaller than 100% are filtered (`mipmap`, `smooth_gpu`, #151); off: the
@@ -58,6 +69,8 @@ pub struct Settings {
     pub meta_size: f32,
     pub sort_by: SortBy,
     pub sort_desc: bool,
+    /// The grid as thumbnails or as rows with details.
+    pub view: crate::grid_list::View,
     /// Which files the grid shows.
     pub show: Show,
     pub thumb_maintenance: bool,
@@ -283,7 +296,7 @@ impl Show {
     pub fn allows(self, path: &str) -> bool {
         match self {
             Show::All => true,
-            Show::Images => !crate::decode::is_played(path),
+            Show::Images => !crate::decode::is_played(path) && !crate::decode::is_encrypted(path),
             Show::Videos => crate::decode::is_video(path),
             Show::Audio => crate::decode::is_audio(path),
         }
@@ -306,8 +319,9 @@ impl SpaceUnit {
 }
 
 /// How the window opens: one choice at a time.
-/// How a PDF's pages are scaled on the sheet when printed (`Settings::pdf_print_scaling`; Piero,
-/// 11/12, after an A4 form came out at 94 %): the three choices of Papers.
+/// How a PDF's pages and the images are scaled on the sheet when printed
+/// (`Settings::pdf_print_scaling`, Piero, 11/12, after an A4 form came out at 94 %;
+/// `Settings::print_scaling`, PS4): the three choices of Papers, and `Fill`.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PrintScaling {
@@ -319,6 +333,8 @@ pub enum PrintScaling {
     Shrink,
     /// Every page made larger or smaller to the size of the printable area.
     Fit,
+    /// The printable area covered whole: what goes past it is left out (PS4).
+    Fill,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -347,7 +363,12 @@ impl Default for Settings {
             pdf_strip: true,
             pdf_print_rule: true,
             pdf_copy_rule: true,
+            pdf_change_rule: true,
             pdf_print_scaling: PrintScaling::None,
+            print_scaling: PrintScaling::Shrink,
+            print_position: Default::default(),
+            print_margin_mm: 0.0,
+            print_paper: Default::default(),
             // As GNOME's image viewer (Loupe).
             max_zoom: 2000,
             smooth: true,
@@ -358,6 +379,7 @@ impl Default for Settings {
             meta_size: 0.25,
             sort_by: SortBy::Name,
             sort_desc: false,
+            view: Default::default(),
             show: Show::All,
             thumb_maintenance: false,
             thumb_cache_mb: 1024,
@@ -577,10 +599,12 @@ impl Settings {
         true
     }
 
-    /// The add-ons offered by another window since this one read the settings: the window of the
-    /// new ones, which here waited for the grid, comes once (`App::first_start_later`).
-    pub(crate) fn read_addons_offered(&mut self) {
-        let disk = path().and_then(|p| crate::settings_merge::now(&p, "addons_offered")).and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
+    /// The welcome seen and the add-ons offered in another window since this one read the settings:
+    /// the first-start window, which here waited for the grid, comes once (`App::first_start_later`).
+    pub(crate) fn read_first_start(&mut self) {
+        let now = |key| path().and_then(|p| crate::settings_merge::now(&p, key));
+        self.welcome_seen |= now("welcome_seen") == Some(serde_json::Value::Bool(true));
+        let disk = now("addons_offered").and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
         for kind in disk.unwrap_or_default() {
             if !self.addons_offered.contains(&kind) {
                 self.addons_offered.push(kind);
@@ -789,7 +813,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_print_scaling", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "view", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
@@ -803,13 +827,13 @@ mod tests {
     #[test]
     fn the_pdf_rules_kept_at_first() {
         let old: Settings = serde_json::from_str(r#"{"pdf_strip": false}"#).unwrap();
-        assert!(old.pdf_print_rule && old.pdf_copy_rule);
-        let off = Settings { pdf_print_rule: false, pdf_copy_rule: false, ..Settings::default() };
+        assert!(old.pdf_print_rule && old.pdf_copy_rule && old.pdf_change_rule);
+        let off = Settings { pdf_print_rule: false, pdf_copy_rule: false, pdf_change_rule: false, ..Settings::default() };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
-        assert!(!back.pdf_print_rule && !back.pdf_copy_rule);
+        assert!(!back.pdf_print_rule && !back.pdf_copy_rule && !back.pdf_change_rule);
     }
 
-    /// The print scaling of PDFs (Options > PDF): true size at first, also in a settings.json
+    /// The print scaling of PDFs: true size at first, also in a settings.json
     /// written before the choice; a choice saved is kept.
     #[test]
     fn pdf_print_scaling_true_size_at_first() {
@@ -823,6 +847,34 @@ mod tests {
         }
         let fit: Settings = serde_json::from_str(r#"{"pdf_print_scaling": "fit"}"#).unwrap();
         assert_eq!(fit.pdf_print_scaling, PrintScaling::Fit);
+    }
+
+    /// PS4: a settings.json of 0.79.0 or 0.80.0, without the keys of the print window, prints as
+    /// before, with the PDF scaling chosen in Options; a value not known (as "fill" is to 0.79.0) or
+    /// wrong takes that key alone back to its default, the others stay.
+    #[test]
+    fn print_window_keys_of_other_versions() {
+        use crate::print_layout::{Paper, Position};
+        let read = |text: &str| serde_json::from_str::<Settings>(text).ok().or_else(|| Settings::tolerant(text)).unwrap().upgraded();
+        let old = read(r#"{"pdf_print_scaling": "shrink", "max_zoom": 700}"#);
+        let want = Settings { pdf_print_scaling: PrintScaling::Shrink, max_zoom: 700, ..Settings::default() };
+        assert_eq!(old, want);
+        assert_eq!((old.print_scaling, old.print_position, old.print_margin_mm, old.print_paper), (PrintScaling::Shrink, Position::Centre, 0.0, Paper::default()));
+        let good = r#""print_scaling": "fill", "pdf_print_scaling": "fit", "print_position": "bottom_right", "print_margin_mm": 7.5, "print_paper": {"width": 100.0, "height": 150.0, "margins": [1.0, 2.0, 3.0, 4.0]}, "max_zoom": 700"#;
+        let s = read(&format!("{{{good}}}"));
+        let paper = Paper { width: 100.0, height: 150.0, margins: [1.0, 2.0, 3.0, 4.0] };
+        let want = Settings { print_scaling: PrintScaling::Fill, pdf_print_scaling: PrintScaling::Fit, print_position: Position::BottomRight, print_margin_mm: 7.5, print_paper: paper, max_zoom: 700, ..Settings::default() };
+        assert_eq!(s, want);
+        let first = Settings::default;
+        for (from, to, only) in [
+            (r#""fill""#, r#""of_a_newer_version""#, Settings { print_scaling: first().print_scaling, ..want.clone() }),
+            (r#""fit""#, r#""of_a_newer_version""#, Settings { pdf_print_scaling: first().pdf_print_scaling, ..want.clone() }),
+            (r#""bottom_right""#, r#""of_a_newer_version""#, Settings { print_position: first().print_position, ..want.clone() }),
+            ("7.5", "null", Settings { print_margin_mm: first().print_margin_mm, ..want.clone() }),
+            ("[1.0, 2.0, 3.0, 4.0]", "[1.0]", Settings { print_paper: first().print_paper, ..want.clone() }),
+        ] {
+            assert_eq!(read(&format!("{{{}}}", good.replace(from, to))), only, "{from} as {to}");
+        }
     }
 
     /// "Size it had when closed" is the default (#221), but a settings.json that holds a choice
@@ -1225,7 +1277,7 @@ mod tests {
         assert!(!again, "said again after a new start");
     }
 
-    /// #130, N2 (winvm, 7/12): two windows open, the other one says "Servers saved in plain text"
+    /// #130, N2 (Windows 11, 7/12): two windows open, the other one says "Servers saved in plain text"
     /// and writes so; this one, which read the settings before, said it again.
     #[test]
     fn plain_servers_warned_once_for_all_the_windows() {

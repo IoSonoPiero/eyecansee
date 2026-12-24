@@ -24,9 +24,11 @@ fn untouched(seen: &fake::Seen, what: &str) {
 }
 
 /// The folder that holds the link goes, with its file and the link; where the link leads stays.
+/// The folder above it listed as ProFTPD lists it too (`Seen::tells`), to tell the folder chosen.
 #[test]
 fn ftl_delete_of_a_folder_with_a_link_shown_as_a_folder() {
     let (target, seen) = fake::start();
+    seen.tells.store(true, std::sync::atomic::Ordering::SeqCst);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let server = Server::shared(target);
         for dir in OFF {
@@ -187,9 +189,11 @@ fn moved(target: crate::ftp::Target, dir: &str) -> (Result<(), crate::source::Er
     (r, arrived)
 }
 
-/// A folder that holds a link the server shows as a folder, moved to this computer: what the link
-/// leads to is copied (FTP cannot tell the link), then only the link goes from the server, never
-/// the files of the folder it leads to.
+/// A folder that holds a link the server shows as a folder, moved to this computer: before, what
+/// the link leads to was copied (FTP could not tell the link), then only the link went from the
+/// server. Its ".." tells it now (FCU, 19/12): it is left out and named, as where the server says
+/// it is a link (#183), so it stays on the server with the folder that holds it; never the files
+/// of the folder it leads to.
 #[test]
 fn ftl_move_of_a_folder_with_a_link_shown_as_a_folder() {
     // `a*b` cannot be a folder's name on Windows: that case only on Linux.
@@ -199,7 +203,8 @@ fn ftl_move_of_a_folder_with_a_link_shown_as_a_folder() {
         println!("move of {dir}/: {r:?}; arrived {arrived:?}");
         untouched(&seen, dir);
         assert_eq!(r, Ok(()), "{dir}");
-        assert!(seen.deleted(dir, "link") && seen.deleted("", dir), "{dir}: the link or the folder is still there");
+        assert!(!arrived.iter().any(|a| a.starts_with(&format!("{dir}/link"))), "{dir}: the link was gone down: {arrived:?}");
+        assert!(!seen.deleted(dir, "link") && !seen.deleted("", dir), "{dir}: the link left out went, or its folder");
     }
 }
 
@@ -221,16 +226,46 @@ fn ftl_move_of_the_link_itself() {
 /// Duplicates with the subfolders, on FTP: one file reached by two paths (`move/a.jpg` and
 /// `move/keep/back/a.jpg`, `back` a link to `/move/`) is one file, not a copy: deleting the "copy"
 /// deletes it. On this computer and on SFTP the real paths tell them apart (`duplicates::distinct`);
-/// on FTP the links the listing tells are not gone down (this server has no MLST).
+/// on FTP the links the listing tells are not gone down (this server has no MLST). The folders
+/// are, on a server whose LIST shows every link (vsftpd): `move/sub/b.jpg` is a copy (FTPDUP).
 #[test]
 fn ftl_duplicates_one_file_through_a_link_is_no_copy() {
-    let (target, _) = fake::start();
+    let (target, seen) = fake::start();
+    *seen.greeting.lock().unwrap() = Some("(vsFTPd 3.0.5)");
     let op = crate::source::Store::Ftp(Server::shared(target));
     let groups = tokio::runtime::Runtime::new().unwrap().block_on(crate::duplicates::find(&op, "move/", true, &Default::default())).unwrap();
     let paths: Vec<Vec<String>> = groups.iter().map(|g| g.files.iter().map(|f| f.path.clone()).collect()).collect();
     println!("groups: {paths:?}");
     let twice = paths.iter().any(|g| g.contains(&"move/a.jpg".to_string()) && g.contains(&"move/keep/back/a.jpg".to_string()));
     assert!(!twice, "move/a.jpg and move/keep/back/a.jpg, one file, given as copies: {paths:?}");
+    assert_eq!(paths, [["move/a.jpg", "move/sub/b.jpg"]], "the copy in a folder not found");
+}
+
+/// FTPDUP (23/12): Duplicates with the subfolders on a server that shows a link to a folder as the
+/// folder and tells nothing of it: no `unique`, no "." nor "..", a greeting not known. The same
+/// file was given twice (`dup-untold/link/x.jpg`, `dup-untold/real/x.jpg`), and deleting the
+/// "copy" deleted the only one. Such folders are left out, and named.
+#[test]
+fn ftpdup_folders_not_told_from_links_are_left_out() {
+    let (target, _) = fake::start();
+    let op = crate::source::Store::Ftp(Server::shared(target));
+    let p = crate::duplicates::Progress::default();
+    let groups = tokio::runtime::Runtime::new().unwrap().block_on(crate::duplicates::find(&op, "dup-untold/", true, &p)).unwrap();
+    let paths: Vec<Vec<String>> = groups.iter().map(|g| g.files.iter().map(|f| f.path.clone()).collect()).collect();
+    assert!(paths.is_empty(), "one file given as copies: {paths:?}");
+    let left = p.left_out.lock().unwrap().clone();
+    assert_eq!(left, ["dup-untold/link/", "dup-untold/real/"], "the folders left out not named");
+}
+
+/// FTPDUP (23/12): a link to a file beside it, which the listing shows as a link, is no copy of
+/// it either: with the link kept and the file deleted, nothing was left.
+#[test]
+fn ftpdup_a_link_to_a_file_is_no_copy() {
+    let (target, _) = fake::start();
+    let op = crate::source::Store::Ftp(Server::shared(target));
+    let groups = tokio::runtime::Runtime::new().unwrap().block_on(crate::duplicates::find(&op, "dup-file/", false, &Default::default())).unwrap();
+    let paths: Vec<Vec<String>> = groups.iter().map(|g| g.files.iter().map(|f| f.path.clone()).collect()).collect();
+    assert!(paths.is_empty(), "a file and a link to it given as copies: {paths:?}");
 }
 
 /// Duplicates with the subfolders, on FTP, where the server shows a link to a folder as the
@@ -246,12 +281,11 @@ fn ftl_duplicates_one_file_through_a_link_shown_as_a_folder() {
     assert!(paths.is_empty(), "one file given as copies: {paths:?}");
 }
 
-/// A copy of a folder that holds a link the server shows as a folder: `walk` cannot tell the link
-/// (nothing in MLSD nor LIST does, and DELE would take it away), so it goes down it and the copy
-/// brings the files of the folder it leads to; a link to a folder above would bring them again and
-/// again. Copy and Merge from FTP: Piero, 16/12, for the 0.80.0 (`piani/spostamenti.txt`).
+/// A copy of a folder that holds a link the server shows as a folder: neither MLSD nor LIST says
+/// it is a link, and `walk` went down it, the copy bringing the files of the folder it leads to; a
+/// link to a folder above brought them again and again. Its ".." tells it (FCU, 19/12,
+/// `tree.rs`): it is left out.
 #[test]
-#[ignore = "16/12 FTL: Copy and Merge from FTP with ShowSymlinks off, for the 0.80.0 (Piero)"]
 fn ftl_walk_leaves_out_a_link_shown_as_a_folder() {
     let (target, _) = fake::start();
     tokio::runtime::Runtime::new().unwrap().block_on(async {

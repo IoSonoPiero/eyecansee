@@ -162,7 +162,7 @@ pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n
 }
 
 /// The add-on's name with the version people see (`Component::shown`): "Video engine 1.1",
-/// "FFmpeg 9.0", "CAD engine 1.1" (Piero, 23/11/2026).
+/// "FFmpeg 9.0", "CAD engine 2.0" (Piero, 23/11/2026).
 fn title(i18n: &I18n, a: &Addon) -> String {
     format!("{} {}", i18n.t(a.name), a.component.shown)
 }
@@ -250,7 +250,7 @@ fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
     // red (Piero, 20/11).
     ui.horizontal(|ui| {
         crate::theme::warning_icon(ui, 14.0);
-        ui.add(egui::Label::new(&text).truncate()).on_hover_text(&text);
+        crate::theme::one_line(ui, &text, &text);
     });
 }
 
@@ -312,13 +312,13 @@ pub(crate) mod tests {
         let it = crate::i18n::I18n::new("it");
         let titles: Vec<String> = crate::component::addons().iter().map(|a| super::title(&it, a)).collect();
         // The additional formats are an add-on on Windows only (#389).
-        let mut want = vec!["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 1.1"];
+        let mut want = vec!["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 2.0"];
         if cfg!(all(windows, feature = "magick")) {
-            want.push("Formati aggiuntivi 1.0");
+            want.push("Formati aggiuntivi 1.1");
         }
-        // The PDF engine (#396): "1.0" in the first version with the PDFs (Piero, 8/12).
+        // The PDF engine (#396): "1.0" in 0.79.0, the first version with the PDFs.
         if cfg!(feature = "pdf") {
-            want.push("Motore PDF 1.0");
+            want.push("Motore PDF 1.1");
         }
         assert_eq!(titles, want);
     }
@@ -468,6 +468,8 @@ pub(crate) mod tests {
         assert!(matches!(right(&have, &State::Idle, &Control::Button), Right::Button("addon-update")));
         // Options > Add-ons: Update painted once, on the PDF engine's card (the nearest title).
         let mut h = Harness::new(&folder("pdf-older-addons", &["a.png"]));
+        // The window of the first grid offers the same update: closed, or Update is there twice.
+        assert!(h.app.first_start.take().is_some(), "an older engine not offered at the grid");
         h.keep_painted = true;
         (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
         let (pdf, update) = (title(&h.app.i18n, &a), h.app.i18n.t("addon-update"));

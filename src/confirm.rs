@@ -68,6 +68,16 @@ pub(crate) enum Nav {
     Press,
 }
 
+/// What is in front in a window that asks a name and a folder: itself, with its field, the folder
+/// chooser over it, or the name of a new folder over that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
+pub(crate) enum Front {
+    Window,
+    Chooser,
+    NewFolder,
+}
+
 /// Where the `Nav` of this frame waits for the row of buttons of the window on top.
 fn nav_id() -> egui::Id {
     egui::Id::unique("confirm-nav")
@@ -261,14 +271,25 @@ pub(crate) fn on_top(ctx: &egui::Context, id: &str) -> bool {
     answers(ctx.memory(|m| m.top_modal_layer()), id)
 }
 
+/// The modal window `id` was drawn over `top`, a modal, in the frame before. egui takes a modal
+/// opened over another one as the one on top only from its third frame (`Memory::set_modal_layer`
+/// leaves out a layer in the frame it is first drawn, its place among the others not known yet):
+/// in its second frame it is on top already.
+fn drawn_over(ctx: &egui::Context, top: egui::LayerId, id: &str) -> bool {
+    let layer = modal_layer(id);
+    ctx.memory(|m| m.areas().visible_last_frame(&layer) && m.layer_ids().skip_while(|l| *l != top).any(|l| l == layer))
+}
+
 /// Enter (`Some(true)`) or Esc (`Some(false)`) pressed while a window asks (`App::key_answer`,
 /// from `raw_input_hook`), for the window whose modal is `id`: only the window on top takes it,
 /// the others under it wait. One answer for all of them went to the first one drawn: Enter on a
 /// message confirmed the deletion under it (audit 1.6, #196). Not taken by the end of the frame,
-/// it is forgotten (`App::windows`), so it never answers a window that comes on top later.
+/// it is forgotten (`App::windows`), so it never answers a window that comes on top later. A
+/// window just opened over another takes it in its second frame too (`drawn_over`): there the key
+/// was lost (the folder chooser over Save as… of the pages of a PDF, #453).
 pub(crate) fn answer(ctx: &egui::Context, key: &mut Option<bool>, id: &str) -> Option<bool> {
     let top = ctx.memory(|m| m.top_modal_layer());
-    if !answers(top, id) {
+    if !answers(top, id) && !top.is_some_and(|top| drawn_over(ctx, top, id)) {
         return None;
     }
     key.take()
@@ -283,13 +304,15 @@ impl App {
         ctx.data_mut(|d| d.remove::<Nav>(nav_id()));
         // The folder chooser of Save as and Convert, a modal: its folders and buttons take Tab,
         // the arrows and Enter as egui gives them (Piero, 24/11, W3.4).
-        let picking = self.convert.as_ref().is_some_and(crate::convert::Window::picking) || (self.batch.is_some() && self.batch_form.as_ref().is_some_and(crate::batch_page::Form::picking));
+        let picking = self.convert.as_ref().is_some_and(crate::convert::Window::picking) || (self.batch.is_some() && self.batch_form.as_ref().is_some_and(crate::batch_page::Form::picking)) || self.pdf_pages_name() == Some(Front::Chooser);
         // Modals with fields and no row of buttons (`keys`): Tab with nothing focused goes to their
         // controls too, as in Server manager (Piero, 24/11).
-        let own_ring = picking || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.pdf_password_open() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::resizing);
+        let own_ring = picking || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.pdf_password_open() || self.crypt.asking() || self.pdf_pages_name() == Some(Front::Window) || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::resizing);
         let fields = own_ring || self.forms();
-        // A question inside a form has the keys of a question, unless a text field has them (#311).
-        let fields = fields && !(self.form_asks() && !ctx.text_edit_focused());
+        // A question inside a form has the keys of a question, unless a text field has them (#311);
+        // a message over a form too: Esc only took the keyboard from its Close.
+        let told = self.notice.is_some() && on_top(ctx, "notice");
+        let fields = fields && !((self.form_asks() || told) && !ctx.text_edit_focused());
         // An open drop-down list (Language, Unit) has its own keys too (`browser::menu_keys`). Under
         // the guide only a text field keeps them: Enter on a highlighted button answered the window.
         let own = ctx.text_edit_focused() || (!self.help.open && (ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx)));
@@ -374,7 +397,7 @@ impl App {
     /// (emptying the thumbnail cache, `form_asks`) is answered.
     pub(crate) fn answering(&self) -> bool {
         let pasting = self.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty()));
-        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.print_asking() || self.pdf_password_open()
+        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.left_asking() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.kept_start_asking() || self.crypt_left_asking() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open() || self.pdf_pages_question() || self.crypt.asking()
     }
 
     /// The window that asks the password of a PDF (PDFPW); never without the PDFs.
@@ -385,13 +408,29 @@ impl App {
         false
     }
 
-    /// File > Print…'s question before many images (#385); never without printing.
-    #[cfg(not(feature = "print"))]
-    fn print_asking(&self) -> bool {
+    /// The windows of a save of the pages of a PDF; never without the PDFs.
+    fn pdf_pages_question(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        return self.pdf_pages_asking();
+        #[cfg(not(feature = "pdf"))]
         false
     }
 
-    /// Rename, New folder, Options and New image: windows with fields, whose keys reach nothing
+    /// Save as… of the pages of a PDF, asking the folder and the name; never without the PDFs.
+    fn pdf_pages_name(&self) -> Option<Front> {
+        #[cfg(feature = "pdf")]
+        return self.pdf_pages_front();
+        #[cfg(not(feature = "pdf"))]
+        None
+    }
+
+    /// EyeCanSee's print window (#385, PS4), with its fields; never without printing.
+    #[cfg(not(feature = "print"))]
+    pub(crate) fn print_asking(&self) -> bool {
+        false
+    }
+
+    /// Rename, New folder, Options, New image and Print: windows with fields, whose keys reach nothing
     /// under them either (#311).
     fn forms(&self) -> bool {
         self.options || self.other_forms()
@@ -399,7 +438,7 @@ impl App {
 
     /// The windows of `forms` but the Options.
     fn other_forms(&self) -> bool {
-        self.rename.is_some() || self.new_folder.is_some() || self.new_image.is_some() || self.convert.as_ref().is_some_and(crate::convert::Window::naming)
+        self.rename.is_some() || self.new_folder.is_some() || self.new_image.is_some() || self.print_asking() || self.convert.as_ref().is_some_and(crate::convert::Window::naming) || self.pdf_pages_name() == Some(Front::NewFolder)
     }
 
     /// A question inside a form, in place of its buttons: deleting a server, removing the master
@@ -466,6 +505,21 @@ pub(crate) fn choice<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V,
     r
 }
 
+/// A drop-down list in place of a row of round buttons for each of many choices: every entry in
+/// view, `current` with the keyboard on it (`choice`). Each of `entries` is its value, its text and,
+/// when it cannot be chosen, why (under the pointer).
+pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &mut V, entries: Vec<(V, String, Option<String>)>) {
+    let shown = entries.iter().find(|(v, ..)| v == current).map(|(_, text, _)| text.clone()).unwrap_or_default();
+    egui::ComboBox::from_id_salt(id).width(150.0).height(300.0).selected_text(shown).show_list(ui, |ui| {
+        for (value, text, off) in entries {
+            let r = ui.add_enabled_ui(off.is_none(), |ui| choice(ui, current, value, text)).inner;
+            if let Some(why) = off {
+                r.on_disabled_hover_text(why);
+            }
+        }
+    });
+}
+
 /// What `choice` does for an entry drawn otherwise (`selectable_label` with its own logic).
 pub(crate) fn list_entry(ui: &egui::Ui, r: &egui::Response, selected: bool) {
     let Some((layer, fresh)) = ui.data(|d| d.get_temp::<(egui::LayerId, bool)>(egui::Id::unique(LIST_ID))) else { return };
@@ -493,7 +547,14 @@ pub(crate) fn follow_focus(ui: &egui::Ui) {
     if ctx.data(|d| d.get_temp::<egui::Id>(seen)) == Some(id) {
         return;
     }
-    let Some(r) = ctx.read_response(id) else { return };
+    let read = ctx.read_response(id);
+    // Reading it takes the keyboard from it in the pass of a click elsewhere, as the one that opened
+    // a list on its entry: given back (a widget left by the click has lost it when drawn). The
+    // window's button got it, and Enter on the open list pressed that one (PS4).
+    if ctx.memory(|m| m.focused().is_none()) {
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+    let Some(r) = read else { return };
     // A widget of this list is cut by its clip: its sensitive part is inside it, or nothing when
     // out of sight. A button under the list that its contents reach past, as Download under the
     // five add-ons of the first start, is not of the list (IMN: the list ran to its bottom).
@@ -518,6 +579,33 @@ mod tests {
         assert!(answers(Some(modal_layer("delete")), "delete"));
         assert!(!answers(Some(modal_layer("notice")), "delete"));
         assert!(!answers(Some(modal_layer("notice")), "about"));
+    }
+
+    /// A modal opened over another one takes Enter and Esc from its second frame, the first after
+    /// it is drawn; egui calls it the one on top only from its third (#453).
+    #[test]
+    fn a_modal_just_opened_over_another_answers() {
+        let ctx = egui::Context::default();
+        let modal = |ui: &egui::Ui, id: &str| _ = egui::Modal::new(egui::Id::unique(id)).show(ui.ctx(), |ui| ui.label(id));
+        let draw = |over: bool| {
+            crate::addons_ui::tests::frame(&ctx, Vec::new(), |ui| {
+                modal(ui, "under");
+                if over {
+                    modal(ui, "over");
+                }
+            });
+        };
+        draw(false);
+        draw(false);
+        assert_eq!(answer(&ctx, &mut Some(true), "over"), None, "not drawn yet");
+        draw(true);
+        assert_eq!(answer(&ctx, &mut Some(true), "over"), Some(true), "in its second frame");
+        draw(true);
+        assert_eq!(answer(&ctx, &mut Some(false), "over"), Some(false), "in its third frame");
+        assert_eq!(answer(&ctx, &mut Some(true), "under"), None, "the window under it");
+        // Closed: the window under it again.
+        draw(false);
+        assert_eq!((answer(&ctx, &mut Some(true), "over"), answer(&ctx, &mut Some(true), "under")), (None, Some(true)));
     }
 
     /// The default button at first, the first usable after it when it is greyed out; Tab and the

@@ -20,7 +20,7 @@ With several files selected, Enter opens the first of them, and the viewer moves
 | ←, Backspace, Page Up | Previous photo |
 | Home, End | First, last photo |
 
-The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server.
+The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server. STEP, IGES and BREP models are read only when you get to them, so that a slow one does not hold up the photos near it.
 
 ## Very large images
 
@@ -30,7 +30,14 @@ An image larger than 8192 pixels on its long side is shown reduced to 8192 pixel
 
 Animated GIF, WebP and PNG (APNG) images play in the viewer in a loop. **Space** pauses and resumes them, as does the button in the small bar at the bottom of the image, which also shows the frame (for example Frame 3 / 20, also in the status bar). The animation stops when you move to another image and starts again from the first frame when you come back. A very long or very large animation (more than 256 MB once decoded) is not played: the viewer shows its first frame and says why.
 
-A TIFF with several pages (a scanned document, a fax) opens on its first page. **Page Down** and **Page Up** turn the pages, as do the arrows in the bar at the bottom, which shows the page (for example Page 2 / 5, also in the status bar); past the last page Page Down goes to the next file, and before the first Page Up to the previous one. Each page is fitted to the window. A TIFF of more than 1000 pages, or of more than 256 MB once decoded, shows only its first page, and the viewer says why.
+A TIFF with several pages (a scanned document, a fax) opens on its first page. **Page Down** and **Page Up** turn the pages, as do the arrows in the bar at the bottom, which shows the page (for example Page 2 / 5, also in the status bar); past the last page Page Down goes to the next file, and before the first Page Up to the previous one. Each page is fitted to the window. However many pages there are, only those near the one shown are kept in memory: a page far away can take a moment to appear, and the viewer says so meanwhile. A page that cannot be read says so in its own place, and the others open; a file cut short shows the pages it has, and the bar says that some may be missing. If you rotated or flipped a page without saving, going to another page first asks whether to save (see [Rotating and flipping](rotate.md)).
+
+**Extract pages…** and **Remove pages…**, in the **File** menu and in the right-click menu of a TIFF with several pages, in the viewer and in the grid, open a window with the pages small, each with a check box; from the viewer the page shown is already ticked. A click on a page ticks it too, and **Shift** + click ticks all the pages up to that one.
+
+- **Extract pages…** copies the pages ticked, as they are, into a new file in the same folder, named after the original and the pages (for example `scan (pages 2-4).tif`). The original does not change, and a file already there is never replaced.
+- **Remove pages…** takes the pages ticked out of the file, after a confirmation that says how many go and how many stay. The original, with all its pages, goes where **Save** sends it (usually the trash, see [Rotating and flipping](rotate.md)). At least one page must stay, and no page is removed from a damaged file.
+
+The pages are not compressed again, so they lose no quality. Where a file cannot be replaced (some servers and shared folders), Remove pages… is off and says why: use Extract pages… and tick the pages to keep.
 
 ## Motion photos
 
@@ -66,7 +73,7 @@ A photo opens fitted to the window, and a small photo at its real size, not enla
 
 ## The status bar of the viewer
 
-At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
+At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**; while the file is being saved, also from the grid, **Saving…**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
 
 The **Keys** button on the right lists the keys of what you are looking at (a photo, a video, a 3D model or a CAD drawing), and those to move to another file and to leave, in groups with a title (**Zoom and move**, **Other files**, **View and exit**…); with a window open over it (a job under way, the guide, the Options), that window's keys too, at the top under **Now**, where Measure's keys also go while it is on. The keys for files (copy, rename, delete…) work in the viewer as well and are in [Keyboard shortcuts](keyboard.md). The list shows while the mouse is on the button, or until you click it again.
 

@@ -147,6 +147,8 @@ pub enum Line {
     Refresh,
     Info,
     Grid,
+    /// The details view: a row for each item.
+    List,
     RotateCcw,
     RotateCw,
     NewFolder,
@@ -185,6 +187,9 @@ pub enum Line {
     Crop,
     Undo,
     Redo,
+    /// All as it was at the start (Lucide's rotate-ccw-clock): the pages of a PDF.
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
+    Restore,
     Close,
     Down,
     ZoomIn,
@@ -334,7 +339,7 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Star => lucide!("star").into(),
         Line::StarFilled => lucide!("star").replacen("fill=\"none\"", "fill=\"currentColor\"", 1).into(),
         Line::Bookmark => lucide!("bookmark").into(),
-        Line::Palette | Line::Puzzle | Line::Eye => few_svg(icon).into(),
+        Line::List | Line::Palette | Line::Puzzle | Line::Eye | Line::Restore => few_svg(icon).into(),
         Line::Back | Line::Forward | Line::ToFront | Line::ToBack => own(arrow(icon)),
         Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn | Line::FullScreen | Line::LeaveFull | Line::Subtitles | Line::SubtitlesOff | Line::AudioTrack => video_svg(icon),
         Line::HeadFilled => format!(r#"{LINE}<path d="M3 12h11"/><path d="M13 7l8 5-8 5z" fill="currentColor"/></svg>"#).into(),
@@ -352,11 +357,13 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
 }
 
 /// Lucide's icons of one window each: the tabs of the Options window (Appearance, Add-ons), the
-/// windows that ask a password (`password_form`).
+/// windows that ask a password (`password_form`), the pages of a PDF (`pdf_pages`).
 fn few_svg(icon: Line) -> &'static str {
     match icon {
+        Line::List => lucide!("list"),
         Line::Palette => lucide!("palette"),
         Line::Puzzle => lucide!("puzzle"),
+        Line::Restore => lucide!("rotate-ccw-clock"),
         _ => lucide!("eye"),
     }
 }
@@ -516,22 +523,22 @@ mod tests {
     #[test]
     fn line_icons_draw() {
         use Line::*;
-        for icon in [Up, Refresh, Info, Grid, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach, Pages] {
+        for icon in [Up, Refresh, Info, Grid, List, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Restore, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach, Pages] {
             let img = render(&line_svg(icon).replace("currentColor", "#ff0000"), 24);
-            let red = img.pixels.iter().filter(|p| p.a() > 128 && p.r() > 200 && p.g() < 60).count();
+            let red = img.pixels().iter().filter(|p| p.a() > 128 && p.r() > 200 && p.g() < 60).count();
             assert!(red > 10, "{icon:?}: {red} pixels");
         }
         for f in crate::edit::filter::Filter::ALL {
             let img = render(&line_svg(Filter(f)).replace("currentColor", "#ff0000"), 24);
-            assert!(img.pixels.iter().filter(|p| p.a() > 128 && p.r() > 200).count() > 10, "{f:?}");
+            assert!(img.pixels().iter().filter(|p| p.a() > 128 && p.r() > 200).count() > 10, "{f:?}");
         }
         for b in crate::edit::bubble::Balloon::ALL {
             let img = render(&line_svg(Balloon(b)).replace("currentColor", "#ff0000"), 24);
-            assert!(img.pixels.iter().filter(|p| p.a() > 128 && p.r() > 200).count() > 10, "{b:?}");
+            assert!(img.pixels().iter().filter(|p| p.a() > 128 && p.r() > 200).count() > 10, "{b:?}");
         }
         for &stamp in crate::edit::doc::Stamp::ALL {
             let img = render(&line_svg(Mark(stamp)).replace("currentColor", "#ff0000"), 24);
-            assert!(img.pixels.iter().filter(|p| p.a() > 128 && p.r() > 200).count() > 10, "{stamp:?}");
+            assert!(img.pixels().iter().filter(|p| p.a() > 128 && p.r() > 200).count() > 10, "{stamp:?}");
         }
     }
 
@@ -539,8 +546,8 @@ mod tests {
     #[test]
     fn lock_draws() {
         let img = render(svg(Icon::Lock), 48);
-        let gold = img.pixels.iter().filter(|p| p.a() > 200 && p.r() > 200 && p.g() > 130 && p.b() < 100).count();
-        let shackle = img.pixels.iter().filter(|p| p.a() > 200 && p.r() < 160 && p.b() > p.r()).count();
+        let gold = img.pixels().iter().filter(|p| p.a() > 200 && p.r() > 200 && p.g() > 130 && p.b() < 100).count();
+        let shackle = img.pixels().iter().filter(|p| p.a() > 200 && p.r() < 160 && p.b() > p.r()).count();
         assert!(gold > 500 && shackle > 50, "gold {gold}, shackle {shackle}");
     }
 
@@ -548,8 +555,8 @@ mod tests {
     #[test]
     fn pdf_draws() {
         let img = render(svg(Icon::Pdf), 48);
-        let white = |x: std::ops::Range<usize>| (0..48 * 48).filter(|i| x.contains(&(i % 48))).filter(|&i| img.pixels[i].g() > 200).count();
-        let red = img.pixels.iter().filter(|p| p.a() > 200 && p.r() > 180 && p.g() < 60).count();
+        let white = |x: std::ops::Range<usize>| (0..48 * 48).filter(|i| x.contains(&(i % 48))).filter(|&i| img.pixels()[i].g() > 200).count();
+        let red = img.pixels().iter().filter(|p| p.a() > 200 && p.r() > 180 && p.g() < 60).count();
         assert!(red > 1000, "red {red}");
         for letter in [9..19, 20..30, 31..41] {
             assert!(white(letter.clone()) > 20, "{letter:?}: {} pixels", white(letter.clone()));
@@ -559,7 +566,7 @@ mod tests {
     /// The lit star of a bookmark is the empty one filled: the same outline, far more ink.
     #[test]
     fn star_filled_is_filled() {
-        let ink = |icon| render(&line_svg(icon).replace("currentColor", "#ff0000"), 24).pixels.iter().filter(|p| p.a() > 128).count();
+        let ink = |icon| render(&line_svg(icon).replace("currentColor", "#ff0000"), 24).pixels().iter().filter(|p| p.a() > 128).count();
         let (empty, filled) = (ink(Line::Star), ink(Line::StarFilled));
         assert!(filled > empty * 3 / 2, "empty {empty}, filled {filled}");
     }

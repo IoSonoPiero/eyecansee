@@ -101,10 +101,9 @@ impl App {
     }
 
     /// The grid's lists of keys (Piero, 5/12): in groups, with the keys of the box of the letters
-    /// only while it is open and those of the panel on the left only while it has the keyboard.
+    /// only while it is open; with the keyboard in the panel on the left, those that work there.
     pub(crate) fn grid_key_lists(&self) -> Vec<&'static str> {
-        let left = matches!(self.focus, Focus::Tree | Focus::Bookmarks(_) | Focus::Devices(_) | Focus::Network(_));
-        grid_lists(left, self.names.jump.is_some())
+        grid_lists(self.focus, self.names.jump.is_some())
     }
 
     /// The rows of the keys window for the lists `ids`, out of their groups: the keys and what
@@ -116,15 +115,18 @@ impl App {
 
     /// The rows of the lists `ids` in groups: a list with a title (`group_title`) starts a group,
     /// one without goes on with the group before (the first ones make a group without a title).
+    /// A group left without keys is not shown (a video's turns and frame on the card of one that is
+    /// not turned, #446).
     pub(crate) fn keys_groups(&self, ids: &[&str]) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
         for id in ids {
             let rows = self.list_rows(id);
-            match (group_title(id), groups.last_mut()) {
+            match (self.title_of(id), groups.last_mut()) {
                 (None, Some(last)) => last.rows.extend(rows),
                 (title, _) => groups.push(Group { title: title.map(|t| self.i18n.t(t)), rows, whole: title.is_some() }),
             }
         }
+        groups.retain(|g| !g.rows.is_empty());
         groups
     }
 
@@ -141,13 +143,73 @@ impl App {
         #[cfg(not(feature = "pdf"))]
         let (strip, layered) = (false, false);
         let layers = |k: &str| id != "hint-pdf-view" || layered || k != "Ctrl + L";
-        key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect()
+        // Of a video's turns and frame, only the rows whose keys do something on it (#446).
+        let works = |k: &str| id != "hint-video-turn" || self.video_turn_row(k);
+        // → and ← only on the device in use, the one shown as a tree (`device_node`).
+        let node = |k: &str| id != "hint-grid-devices" || k != "→ ←" || matches!(self.focus, Focus::Devices(i) if self.device_node(i).is_some());
+        let rows: Vec<(String, String)> = key_rows(&text).into_iter().filter(|(_, w)| clicks || *w != double).filter(|(k, _)| strip || *k != "F9").filter(|(k, _)| layers(k)).filter(|(k, _)| works(k) && node(k)).map(|(k, w)| (k.to_string(), w.to_string())).collect();
+        #[cfg(feature = "pdf")]
+        let rows = self.pdf_pages_rows(id, rows);
+        rows
+    }
+
+    /// Ctrl + E on a PDF, which has its pages in place of the editor (`pdf_pages`): in the grid
+    /// with a PDF selected, and among the pages of the viewer. On the page itself, no key that
+    /// changes a PDF that cannot be changed.
+    #[cfg(feature = "pdf")]
+    fn pdf_pages_rows(&self, id: &str, mut rows: Vec<(String, String)>) -> Vec<(String, String)> {
+        let barred = || self.pdf_pages_barred();
+        let edit = || (self.i18n.t("key-edit"), self.i18n.t("keys-edit-pages"));
+        match id {
+            "hint-pages-edit" if barred() => rows.clear(),
+            "hint-pages-file" if barred() => rows.retain(|(k, _)| !k.starts_with(&self.i18n.t("key-save"))),
+            "hint-pdf-pages" if self.pdf_pages_off(None).is_none() => {
+                let at = rows.iter().position(|(k, _)| k == "Ctrl + P").unwrap_or(rows.len());
+                rows.insert(at, edit());
+            }
+            "hint-grid-images" if self.pdf_pages_off(None).is_none() => {
+                rows.iter_mut().filter(|(k, _)| *k == self.i18n.t("key-edit")).for_each(|r| *r = edit());
+            }
+            _ => {}
+        }
+        rows
+    }
+
+    /// Whether the keys `k` of `hint-video-turn` do something on the video shown (#446): the turns
+    /// and their save as `turns_shown` says; Save frame as… and Copy frame where the menus have them
+    /// on (`save_as_off`, `copies_image`: not while the video opens, not without a picture, the
+    /// first not in a trash), and not with a card in place of the video. In the grid (the tests),
+    /// every row.
+    fn video_turn_row(&self, k: &str) -> bool {
+        match FRAME_KEYS.iter().position(|id| self.i18n.t(id) == k) {
+            _ if self.viewing.is_none() => true,
+            None => self.turns_shown(),
+            Some(_) if self.video_card_shown() => false,
+            Some(at) if FRAME_KEYS[at] == "key-save-copy" => self.save_as_off().is_none(),
+            Some(_) => self.copies_image(),
+        }
+    }
+
+    /// Whether Ctrl + R turns the file shown (`turn_fits`: not an AVI, not an MP4 in a trash, not
+    /// one with sound only).
+    fn turns_shown(&self) -> bool {
+        self.turn_fits(crate::transform::Op::Cw).is_some()
+    }
+
+    /// The title of the group the list `id` starts (`group_title`): not that of the turns over the
+    /// rows of the frame alone, on a video that is not turned (#446).
+    fn title_of(&self, id: &str) -> Option<&'static str> {
+        match id {
+            "hint-video-turn" if self.viewing.is_some() && !self.turns_shown() => Some("keys-group-frame"),
+            _ => group_title(id),
+        }
     }
 
     /// Whether the viewer shows something a double click reaches: a video, a motion photo playing,
-    /// a 3D model or a picture (a drawing's too). "Loading…" and the cards of an error are not.
+    /// a 3D model or a picture (a drawing's too). "Loading…" and the cards of an error are not, nor
+    /// a video's or a sound's in place of its player (#446).
     pub(crate) fn viewer_clickable(&self, current: usize) -> bool {
-        self.viewing_video() || self.playing_motion() || self.viewed_mesh().is_some() || matches!(self.full.get(&current), Some(Ok(_)))
+        (self.viewing_video() && !self.video_card_shown()) || self.playing_motion() || self.viewed_mesh().is_some() || matches!(self.full.get(&current), Some(Ok(_)))
     }
 
     /// The keys of the file shown (a 3D model, a CAD drawing, a video or sound, an image): the
@@ -162,20 +224,22 @@ impl App {
             return Some("hint-model");
         }
         let path = &self.files().get(current)?.path;
-        Some(file_keys(path, self.cad_has_sheets(current), self.sphere_shown(), self.playing_motion()))
+        Some(file_keys(path, self.cad_has_sheets(current), self.sphere_shown(), self.playing_motion(), self.video_card_shown()))
     }
 }
 
 /// The Fluent id of the keys of the file at `path` in the viewer (not a model, not measuring):
 /// `sheets`, a drawing with layouts; `sphere`, a 360° panorama seen from inside (#188); `motion`,
-/// a motion photo playing its video, which has the keys of a video (`viewer_keys`, #331).
-fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool) -> &'static str {
+/// a motion photo playing its video, which has the keys of a video (`viewer_keys`, #331); `card`,
+/// a video or a sound with a card in its place (no engine, or it cannot be played), where Space
+/// goes to the next file (#446).
+fn file_keys(path: &str, sheets: bool, sphere: bool, motion: bool, card: bool) -> &'static str {
     match () {
         _ if motion => "hint-video",
         _ if crate::cad::is_cad(path) => if sheets { "hint-cad-layouts" } else { "hint-cad" },
         // No turns, no frames and no saves on a sound (#331).
-        _ if crate::decode::is_audio(path) => "hint-audio",
-        _ if crate::decode::is_played(path) => "hint-video",
+        _ if crate::decode::is_audio(path) => if card { "hint-audio-card" } else { "hint-audio" },
+        _ if crate::decode::is_played(path) => if card { "hint-video-card" } else { "hint-video" },
         // Its pages, no turns, edits or saves yet (#396).
         _ if crate::decode::is_pdf(path) => "hint-pdf",
         _ if sphere => "hint-pano",
@@ -193,7 +257,13 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
         "hint-image" => &["hint-image-files", "hint-image-zoom", "hint-image-edit", "hint-image-view"],
         "hint-pano" => &["hint-pano-files", "hint-pano-zoom", "hint-pano-edit", "hint-pano-view"],
         "hint-video" => &["hint-video-play", "hint-video-volume", "hint-video-turn", "hint-media-files", "hint-viewer-leave"],
+        // With a card in place of the video or the sound (#446), only the keys that do something
+        // there (the chat, 21/12): no playback and no volume, which reach no player; Space to the
+        // next file, as on a drawing, the keys of the other files with Space; a video's turns and
+        // their save without the frame's rows (`video_turn_row`).
+        "hint-video-card" => &["hint-video-turn", "hint-cad-files", "hint-viewer-leave"],
         "hint-audio" => &["hint-audio-play", "hint-audio-volume", "hint-media-files", "hint-viewer-leave"],
+        "hint-audio-card" => &["hint-cad-files", "hint-viewer-leave"],
         "hint-pdf" => &["hint-pdf-pages", "hint-pdf-zoom", "hint-pdf-text", "hint-pdf-view", "hint-pdf-files"],
         "hint-model" => &["hint-model-turn", "hint-model-section", "hint-viewer-measure", "hint-model-files", "hint-viewer-leave"],
         "hint-cad" => &["hint-cad-zoom", "hint-cad-layers", "hint-viewer-measure", "hint-cad-files", "hint-viewer-leave"],
@@ -204,6 +274,11 @@ pub(crate) fn viewer_lists(screen: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+
+/// The keys of the rows of a video's frame (Save frame as…, Copy frame), as the menus write them:
+/// left out of its turns and saves with a card in place of the video, where there is no frame
+/// (#446).
+const FRAME_KEYS: [&str; 2] = ["key-save-copy", "key-copy"];
 
 /// The Fluent ids of the lists of the page of the duplicates (#150), in groups with a title as
 /// the grid's (#331).
@@ -235,16 +310,24 @@ fn measure_keys(model: bool, sheets: bool) -> &'static str {
     }
 }
 
-/// The grid's lists of keys, in their groups (Piero, 5/12): `left`, the panel on the left has
-/// the keyboard (its arrows, Enter on a bookmark, a device or a network folder); `letters`, the
-/// box of the letters is open (its arrows and Backspace). Dragging is in the guide only.
-fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
-    let mut ids = vec!["hint-grid-move"];
-    ids.extend(left.then_some("hint-grid-tree"));
-    ids.push("hint-grid-select");
-    ids.extend(letters.then_some("hint-grid-letters"));
-    ids.extend(["hint-grid-files", "hint-grid-images", "hint-grid-other"]);
-    ids
+/// The grid's lists of keys, in their groups (Piero, 5/12): `focus`, the part with the keyboard;
+/// `letters`, the box of the letters is open (its arrows and Backspace; the grid's only). In the
+/// panel on the left nothing counts as selected (`App::chosen`): there only the keys of its block
+/// and those of the grid that do something (#384). Dragging is in the guide only.
+fn grid_lists(focus: Focus, letters: bool) -> Vec<&'static str> {
+    let block = match focus {
+        Focus::Grid => {
+            let mut ids = vec!["hint-grid-move", "hint-grid-tab", "hint-grid-select"];
+            ids.extend(letters.then_some("hint-grid-letters"));
+            ids.extend(["hint-grid-files", "hint-grid-images", "hint-grid-other"]);
+            return ids;
+        }
+        Focus::Tree => "hint-grid-tree",
+        Focus::Bookmarks(_) => "hint-grid-bookmarks",
+        Focus::Devices(_) => "hint-grid-devices",
+        Focus::Network(_) => "hint-grid-network",
+    };
+    vec![block, "hint-grid-tab", "hint-grid-panel-find", "hint-grid-panel-files", "hint-grid-panel-images", "hint-grid-other"]
 }
 
 /// The Fluent id of the title of the group the list `id` starts (`keys_groups`): the grid's and
@@ -254,17 +337,17 @@ fn grid_lists(left: bool, letters: bool) -> Vec<&'static str> {
 /// (`App::shown_groups`).
 fn group_title(id: &str) -> Option<&'static str> {
     Some(match id {
-        "hint-grid-move" => "keys-group-move",
-        "hint-grid-select" => "keys-group-select",
-        "hint-grid-files" => "keys-group-files",
-        "hint-grid-images" => "keys-group-images",
+        "hint-grid-move" | "hint-grid-tree" | "hint-grid-bookmarks" | "hint-grid-devices" | "hint-grid-network" => "keys-group-move",
+        "hint-grid-select" | "hint-grid-panel-find" => "keys-group-select",
+        "hint-grid-files" | "hint-grid-panel-files" => "keys-group-files",
+        "hint-grid-images" | "hint-grid-panel-images" => "keys-group-images",
         "hint-grid-other" => "keys-group-other",
         "hint-measure-cad-points" | "hint-measure-3d-points" => "keys-group-now",
         "hint-image-files" | "hint-pano-files" => "keys-group-other-images",
         "hint-image-zoom" | "hint-pano-zoom" | "hint-pdf-zoom" | "hint-cad-zoom" => "keys-group-zoom-move",
         "hint-image-edit" | "hint-pano-edit" => "keys-group-edit",
         "hint-image-view" | "hint-pano-view" | "hint-pdf-view" | "hint-viewer-leave" | "hint-measure-cad-view" | "hint-measure-3d-view" => "keys-group-leave",
-        "hint-pdf-pages" => "keys-group-pages",
+        "hint-pdf-pages" | "hint-pages-choose" => "keys-group-pages",
         "hint-pdf-text" => "keys-group-text",
         "hint-pdf-files" | "hint-media-files" | "hint-model-files" | "hint-cad-files" | "hint-cad-layouts-files" | "hint-measure-cad-files" | "hint-measure-3d-files" => "keys-group-other-files",
         "hint-video-play" | "hint-audio-play" => "keys-group-playback",
@@ -276,8 +359,8 @@ fn group_title(id: &str) -> Option<&'static str> {
         "hint-cad-layers" | "hint-cad-layouts-layers" | "hint-measure-cad-layouts" => "keys-group-layers",
         "hint-edit-tools" => "keys-group-tools",
         "hint-edit-view" => "keys-group-view",
-        "hint-edit-changes" => "keys-group-changes",
-        "hint-edit-file" => "keys-group-file",
+        "hint-edit-changes" | "hint-pages-edit" => "keys-group-changes",
+        "hint-edit-file" | "hint-pages-file" => "keys-group-file",
         "hint-dup-copies" => "keys-group-copies",
         "hint-dup-other" => "keys-group-other",
         _ if id.starts_with("hint-edit-") => "keys-group-now",
@@ -313,10 +396,14 @@ fn double_keys(to_full: bool) -> &'static str {
 
 /// "Wheel: zoom | Drag: move" → ("Wheel", "zoom"), ("Drag", "move"): the keys and what they do,
 /// as the `hint-*` texts write them.
-fn key_rows(text: &str) -> Vec<(&str, &str)> {
+pub(crate) fn key_rows(text: &str) -> Vec<(&str, &str)> {
     text.split('|').filter_map(|part| part.split_once(':')).map(|(k, w)| (k.trim(), w.trim())).collect()
 }
 
 #[cfg(test)]
 #[path = "keys_list_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "keys_panel_tests.rs"]
+mod panel_tests;

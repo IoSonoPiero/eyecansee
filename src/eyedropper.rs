@@ -15,19 +15,19 @@ use crate::fault::said;
 pub async fn pick() -> Result<[u8; 3], String> {
     use std::collections::HashMap;
 
-    use zbus::zvariant::{Structure, Value};
+    use zbus::{Structure, Variant};
 
     let err = |e: zbus::Error| portal_error(&e.to_string());
     let conn = zbus::Connection::session().await.map_err(err)?;
     let token = crate::portal_request::token();
-    let options: HashMap<&str, Value> = HashMap::from([("handle_token", Value::from(token.as_str()))]);
+    let options: HashMap<&str, Variant> = HashMap::from([("handle_token", Variant::from(token.as_str()))]);
     let answer = crate::portal_request::ask(&conn, "org.freedesktop.portal.Screenshot", "PickColor", &token, &(crate::window_parent::portal(), options)).await.map_err(err)?;
     let (code, results) = answer.ok_or_else(|| said(NO_ANSWER, ""))?;
     if code != 0 {
         return Err("cancelled".into());
     }
     let colour = results.get("color").ok_or_else(|| said(NO_COLOUR, ""))?;
-    let fields = Structure::try_from(Value::try_from(colour).map_err(|_| said(NO_COLOUR, ""))?).map_err(|_| said(NO_COLOUR, ""))?;
+    let fields = Structure::try_from(Variant::try_from(colour).map_err(|_| said(NO_COLOUR, ""))?).map_err(|_| said(NO_COLOUR, ""))?;
     let channel = |i: usize| fields.fields().get(i).and_then(|v| f64::try_from(v).ok()).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).ok_or_else(|| said(NO_COLOUR, ""));
     Ok([channel(0)?, channel(1)?, channel(2)?])
 }

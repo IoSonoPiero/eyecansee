@@ -5,13 +5,14 @@
 
 use eframe::egui::{self, Color32, Key};
 
-use super::bar_fit::{self, ARROW_ICON, ARROW_MIN, BarParts, SAVE_GAP, SEPARATOR};
+use super::bar_fit::{self, BarParts, SEPARATOR};
 use super::{Ask, Tool, Window};
 use crate::App;
 use crate::actions::Act;
 use crate::edit::geom::Kind;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
+use crate::page_bar::{bar_button, close_button, keys_button, save_split, tip};
 use crate::zoom::Ask as ZoomAsk;
 
 /// The tools: icon, name, key (alone, no Ctrl).
@@ -42,24 +43,10 @@ impl Window {
     }
 }
 
-/// "Name (key)".
-pub(super) fn tip(i18n: &I18n, id: &str, key: &str) -> String {
-    format!("{} ({key})", i18n.t(id))
-}
-
 /// The label of the main save button on the bar: Overwrite the original… is shortened to
 /// Overwrite…, so the bar keeps one row in a 1200 px window; its tip has the whole name.
 pub(super) fn bar_label(id: &'static str) -> &'static str {
     if id == "edit-overwrite" { "edit-overwrite-short" } else { id }
-}
-
-/// A button of a bar: on hover its name and key, when off also why.
-pub(super) fn bar_button(ui: &mut egui::Ui, button: egui::Button, tip: String, off: Option<String>) -> bool {
-    let r = ui.add_enabled(off.is_none(), button).on_hover_text(&tip);
-    match off {
-        Some(why) => r.on_disabled_hover_text(format!("{tip}\n{why}")).clicked(),
-        None => r.clicked(),
-    }
 }
 
 impl App {
@@ -71,7 +58,7 @@ impl App {
         let mut both = (&mut *self, &mut *w);
         let (ask, copy) = bar_fit::split(
             ui,
-            parts,
+            bar_fit::group_width(parts),
             &mut both,
             |ui, (app, w)| {
                 undo_redo_buttons(ui, w, &app.i18n);
@@ -90,7 +77,7 @@ impl App {
     fn right_row(&self, ui: &mut egui::Ui, w: &mut Window) -> (Option<Ask>, bool) {
         let i18n = &self.i18n;
         let mut ask = self.save_buttons(ui, w);
-        if bar_button(ui, icons::button(ui, Line::Close), tip(i18n, "rc-close", &i18n.t("key-esc")), None) {
+        if close_button(ui, i18n) {
             ask = Some(Ask::Close);
         }
         if w.copying {
@@ -102,52 +89,21 @@ impl App {
         (ask, copy)
     }
 
-    /// Save copy, and its arrow with Save as… and Overwrite the original…: drawn right to left.
-    /// With Overwrite chosen as the main save in the Options (issue #96) the two swap places.
+    /// Save copy, and its arrow with Save as…, Overwrite the original… and Options… (TD23): drawn
+    /// right to left. With Overwrite chosen as the main save in the Options (issue #96) the two
+    /// saves swap places.
     fn save_buttons(&self, ui: &mut egui::Ui, w: &Window) -> Option<Ask> {
         let i18n = &self.i18n;
         let mut ask = None;
         // While the last save is still being sent (a phone, a server): the next one waits for it.
         let off = save_off(w.preparing, self.edit_sending(w), w.changed()).map(|id| i18n.t(id));
         let over_main = self.main_overwrites(w);
-        let copy = copy_text(w.copy.done.is_some());
-        let solid = crate::theme::solid(ui.visuals());
-        ui.spacing_mut().item_spacing.x = SAVE_GAP;
-        let arrow = egui::Button::image(icons::line_in(ui.ctx(), Line::Down, ARROW_ICON, Color32::WHITE)).fill(solid).min_size(egui::vec2(ARROW_MIN, icons::BUTTON.y));
-        let (r, _) = egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| {
-            if over_main {
-                let r = ui.add_enabled(off.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t(copy.0))).on_hover_text(i18n.t(copy.1));
-                if r.clicked() {
-                    ask = Some(Ask::Save);
-                }
-            }
-            let save_as = egui::Button::image_and_text(icons::line(ui, Line::SaveAs, 16.0), i18n.t("menu-save-copy")).shortcut_text(i18n.t("key-save-copy"));
-            let r = ui.add_enabled(!w.preparing, save_as).on_hover_text(i18n.t("rc-save-as-hint"));
-            if r.clicked() {
-                ask = Some(Ask::SaveAs);
-            }
-            if over_main {
-                return;
-            }
-            let why = off.clone().or_else(|| self.why_not_overwrite(w));
-            let r = ui.add_enabled(why.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t("edit-overwrite"))).on_hover_text(i18n.t("edit-overwrite-hint"));
-            if let Some(why) = why {
-                // Written for the message windows (`**bold**`, escaped names): drawn the same way.
-                r.on_disabled_hover_ui(|ui| {
-                    ui.set_max_width(320.0);
-                    crate::save_dialogs::notice_text(ui, &why);
-                });
-            } else if r.clicked() {
-                ask = Some(Ask::Overwrite);
-            }
-        });
-        r.on_hover_text(i18n.t("edit-save-more"));
         let (main_ask, label, hint) = self.main_save_of(w);
-        let off = match main_ask {
+        let main_off = match main_ask {
             Ask::SaveAs => w.preparing.then(|| i18n.t("edit-off-preparing")),
             // The tip is plain text: the message's bold and escapes go (Piero, 28/11).
-            Ask::Overwrite => off.or_else(|| self.why_not_overwrite(w).map(|why| crate::save_dialogs::plain(&why))),
-            _ => off,
+            Ask::Overwrite => off.clone().or_else(|| self.why_not_overwrite(w).map(|why| crate::save_dialogs::plain(&why))),
+            _ => off.clone(),
         };
         // The tip has the whole name: on the bar Overwrite the original… is only Overwrite….
         let mut tip = format!("{} ({})\n{}", i18n.t(label), i18n.t("key-save"), i18n.t(hint));
@@ -155,12 +111,47 @@ impl App {
         if self.settings.edit_main_overwrite && !w.new && let Some(why) = self.why_never_overwrite(w) {
             tip = format!("{tip}\n\n{}", crate::help_search::plain(&why));
         }
-        let main = crate::theme::main_button(ui, i18n.t(bar_label(label))).min_size(egui::vec2(0.0, icons::BUTTON.y));
-        if bar_button(ui, main, tip, off) {
-            ask = Some(main_ask);
+        let clicked = save_split(ui, i18n, (i18n.t(bar_label(label)), tip, main_off), |ui| {
+            self.save_items(ui, w, over_main, off.as_deref(), &mut ask);
+            // The menu bar is not drawn over the editor: the Options from here (TD23).
+            ui.separator();
+            if ui.add(egui::Button::image_and_text(icons::line(ui, Line::Settings, 16.0), i18n.t("menu-options"))).clicked() {
+                ask = Some(Ask::Options);
+            }
+        });
+        if clicked { Some(main_ask) } else { ask }
+    }
+
+    /// The saves in the menu of Save copy's arrow: Save as…, and Overwrite the original… or, with
+    /// Overwrite as the main save, Save copy (`off`: why a save waits); what was clicked in `ask`.
+    fn save_items(&self, ui: &mut egui::Ui, w: &Window, over_main: bool, off: Option<&str>, ask: &mut Option<Ask>) {
+        let i18n = &self.i18n;
+        let copy = copy_text(w.copy.done.is_some());
+        if over_main {
+            let r = ui.add_enabled(off.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t(copy.0))).on_hover_text(i18n.t(copy.1));
+            if r.clicked() {
+                *ask = Some(Ask::Save);
+            }
         }
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ask
+        let save_as = egui::Button::image_and_text(icons::line(ui, Line::SaveAs, 16.0), i18n.t("menu-save-copy")).shortcut_text(i18n.t("key-save-copy"));
+        let r = ui.add_enabled(!w.preparing, save_as).on_hover_text(i18n.t("rc-save-as-hint"));
+        if r.clicked() {
+            *ask = Some(Ask::SaveAs);
+        }
+        if over_main {
+            return;
+        }
+        let why = off.map(str::to_string).or_else(|| self.why_not_overwrite(w));
+        let r = ui.add_enabled(why.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t("edit-overwrite"))).on_hover_text(i18n.t("edit-overwrite-hint"));
+        if let Some(why) = why {
+            // Written for the message windows (`**bold**`, escaped names): drawn the same way.
+            r.on_disabled_hover_ui(|ui| {
+                ui.set_max_width(320.0);
+                crate::save_dialogs::notice_text(ui, &why);
+            });
+        } else if r.clicked() {
+            *ask = Some(Ask::Overwrite);
+        }
     }
 
     /// What the main save button asks, its label and its hint, for this page (`main_save`).
@@ -204,7 +195,6 @@ impl App {
     /// The Keys button, as the viewer's (`keys_window`).
     pub(super) fn edit_status(&self, ui: &mut egui::Ui, w: &mut Window) -> egui::Response {
         let i18n = &self.i18n;
-        ui.visuals_mut().override_text_color = Some(Color32::WHITE);
         // A colour just taken: its codes, and that its hex code is on the clipboard.
         if let Some(c) = w.just_picked.take() {
             w.note = Some((i18n.t_args("edit-picked", &[("codes", &crate::eyedropper::codes(c).replace('\n', " · "))]), ui.input(|i| i.time) + 8.0));
@@ -224,6 +214,9 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label(crate::source::name(&w.path));
+            if let Some(page) = self.edit_page_of(w) {
+                ui.label(page);
+            }
             let (pw, ph) = w.doc.crop.pixels();
             ui.label(format!("{pw} × {ph}"));
             if let Some(id) = w.remote {
@@ -244,8 +237,7 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Blue on white, as the viewer's: the bar makes every text white.
-                let keys = ui.add(crate::icons::bar_text(ui, i18n.t("keys-button")));
+                let keys = keys_button(ui, i18n);
                 ui.separator();
                 // −, the percentage to type, the slider and +, as in the viewer (#152).
                 let ppp = ui.ctx().pixels_per_point();

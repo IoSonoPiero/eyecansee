@@ -39,22 +39,29 @@ impl App {
             self.delete_restore.restore_conflict.is_some().then_some("help:delete"),
             self.new_image.is_some().then_some("help:new-image"),
             (self.new_folder.is_some() || self.rename.is_some()).then_some("help:rename"),
+            self.print_asking().then_some("help:print"),
             // The phone copying by itself (#354): the page that says why it waits.
             (self.phone_copy_modal() || matches!(self.ending.quit_phone.asking, Some(crate::quit_phone::Asked::Phone(..)))).then_some("help:phone"),
             (self.transfer.is_some() || pasting || self.undo_quit_asking()).then_some("help:copy-move"),
             // The ✕ during a conversion (CC): the page that says what Cancel does.
             self.ending.quit_convert.asking.then(|| self.quit_convert_spot()),
+            // The ✕ during the other long jobs (LL3, LL4): the page of the job asked about.
+            self.ending.quit_jobs.asking.then(|| self.quit_jobs_spot()),
+            self.crypt.asking().then_some(crate::crypt_said::HELP),
             self.unlock.is_some().then_some("help:passwords"),
             self.bookmarks.configuring.then_some("help:bookmarks"),
             self.server_manager.is_some().then_some("help:server-manager"),
             self.open_address.is_some().then_some("help:address"),
             self.host_ask.then_some("help:servers"),
             self.kiod_ask.then_some("help:phone"),
-            self.kept.first().map(|k| if k.store.is_none() { "help:phone" } else { "help:servers" }),
+            self.kept_start_asking().then_some("help:editor-save"),
+            self.crypt_left_asking().then_some(crate::crypt_said::HELP),
+            self.kept.first().map(|k| if crate::kept::on_phone(&k.base) { "help:phone" } else { "help:servers" }),
             // A notice that names a page of the guide (the end of a copy) gives it; the others
             // have no page: F1 gives the one of what is under them.
             self.notice.as_ref().and_then(|n| n.help),
-            (self.batch_turn.is_some() || self.save_ready.is_some() || self.after_turn.is_some()).then_some("help:rotate"),
+            (self.batch_turn.is_some() || self.save_ready.is_some() || self.after_turn.is_some() || self.left_asking()).then_some("help:rotate"),
+            self.page_choice.open().then_some("help:viewer"),
             self.delete_restore.delete_confirm.is_some().then_some("help:delete"),
             self.batch_summary.is_some().then_some("help:convert"),
             self.jobs_report.as_ref().map(crate::jobs_report::Report::help),
@@ -69,6 +76,10 @@ impl App {
 
     /// The page that covers the window, in the order `panels()` draws them.
     fn page_spot(&self) -> Option<&'static str> {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return Some("help:pdf");
+        }
         if self.show.is_some() {
             Some("help:slideshow")
         } else if self.convert.is_some() {

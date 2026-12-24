@@ -22,7 +22,9 @@
 //! - `/disk/`: the files of a folder of this computer (`Seen::disk`), for the tests on real files;
 //! - for a move onto itself through a link (audit 27/11 F.1): `/photos/album/x.jpg`, `/desk/album`
 //!   (a link to `/photos/album/`), `/via` (a link to `/photos/album/` too), and another folder of
-//!   that name, `/other/album/y.jpg`.
+//!   that name, `/other/album/y.jpg`; a level below (FCU, 19/12): `/f1-from/album/2024/x.jpg`
+//!   and `/f1-to/album/`, a real folder, holding `2024`, a link to `/f1-from/album/2024/`; both listed as ProFTPD lists them (`fake/proftpd.rs`).
+//!   The same in `/f2-from/` and `/f2-to/`, listed with LIST only (no MLSD nor MLST, as vsftpd).
 //! - for a link to a folder as each server writes it in MLSD (audit 27/11 DS7): `/target/` with
 //!   `precious.jpg`, and one folder per server (`DIALECTS`), each with `link`, a link to
 //!   `/target/`; `/pyftpdlib/` holds `sub/b.jpg` and the link, the others `a.jpg` and the link.
@@ -43,7 +45,19 @@
 //!   `/hush/`, in `/dotless-stuck/` (`a.jpg`) as in `/stuck/`; `/dotless-to/` and
 //!   `/dotless-stuck-to/` hold another `a.jpg`. SIZE and CWD find a hidden item all the same.
 //!   `/dotless-dir/` holds the folder `album` left aside by a move (`.album.eyecansee-moving`,
-//!   with `b.jpg`), which its LIST does not show.
+//!   with `b.jpg`), which its LIST does not show. So too `/py-dotless/` (`HIDDEN_LINK`), as
+//!   pyftpdlib lists it in MLSD: `a.jpg` and `.hidden`, a link to `/target/`, a folder in MLSD;
+//! - the greeting "220 test server", or the name of a server a test sets (`Seen::greeting`);
+//! - for the names a listing could mix up and for vsftpd's `LIST -a` (review of 19/12, third
+//!   round; `fake/odd.rs`): `/vs-trash/` (its `.EyeCanSee-trash/` with `a.jpg` and `sub/b.jpg`),
+//!   `/vs-trash-link/` (`.EyeCanSee-trash`, a link to `/target/`), `/vs-no-a/` (a trash, its
+//!   `LIST -a` refused) and `/vs-hidden/` (`.album/c.jpg`), all `DOTLESS`; folders beside links
+//!   with names read alike: `/sp/` (` x`, `x`), `/tsp/` (`x `, `x`), `/hsp/` (` .x`, `.x`,
+//!   `DOTLESS`), `/arr/` (`a`, `a -> b`), `/arr2/` (`a -> b`, `a`), `/cs/` (`X`, `x`), `/go-odd/`
+//!   (`a`, `a -> b`, listed as SFTPGo lists `GO`) and `/semi/` (`a;x`, `x`, as pyftpdlib), each
+//!   link to `/target/`, each folder with `in.jpg`. `LIST -a` adds "." and ".." and the hidden
+//!   names, as vsftpd does; `/lsp/` (`a.jpg`, then the folder ` x` with `in.jpg`, no `x`
+//!   beside it, as pyftpdlib: MLSD with no "." nor "..");
 //!
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
@@ -67,8 +81,42 @@
 //!   For Duplicates, `/dup-off/` (its folder `real/` with `x.jpg`, and `link`, to `real/`, so
 //!   listed). Where there is MLSD (`GO`, `DIALECTS`) there is MLST, its `unique` fact the same
 //!   for an item and for one reached through a link (as ProFTPD, 16/12: the device and inode);
+//!   the same in `/dup-untold/`, on a server that tells nothing (FTPDUP, 23/12; `UNTOLD`), and
+//!   `/dup-file/`: `x.jpg` and `l.jpg`, a link to it, which LIST shows as a link;
+//! - for a link to a file shown as the file it leads to (FTPFC, 23/12): `/dup-apache/`,
+//!   `/dup-apache-two/`, `/dup-big/` and `/dup-big-two/` (`fake/followed.rs`);
+//! - `/pf/`, listed as ProFTPD with `ShowSymlinks off` lists a folder, the folders "." and ".."
+//!   too (19/12, FCU): `fake/proftpd.rs`; so too the folders of `OFF` and where their links lead,
+//!   and every folder once a test sets `Seen::tells` (B2C, 19/12: where the listings tell no link
+//!   from a folder, nothing is deleted, and a test of something else needs a server that tells);
+//! - for a link to a file that MLSD shows as a file with the length of the path the link holds
+//!   (FTPLF, 23/12, seen on ProFTPD 1.3.8 with `ShowSymlinks off`, whose LIST and SIZE give the
+//!   file's): `/lf/` (`a.jpg`, `long.jpg`, `short.jpg` and the hidden `.dot.jpg`, links to files
+//!   of `/lf-real/` longer and shorter than their paths; LIST leaves the hidden one out), and
+//!   `/nosize/lk/l.jpg`, a link LIST shows as one where there is no SIZE;
+//! - `/ve/`, with the empty folder `empty/` and `more/` (the empty folder `deep/`), listed with LIST
+//!   only (FTPVUO, 23/12);
+//! - for the links that lead nowhere, in a trash and out of it (FTPRB, 23/12): `/rb/` and
+//!   `/rb-off/` (`fake/broken.rs`);
+//! - for the names that start with a space, with LIST only (SPX, 23/12; `fake/spaces.rs`): `/fsp/`
+//!   (`x.jpg` and ` x.jpg`, another photo), `/fsp-trash/` (the same, with a trash), `/fsp-alone/` (` x.jpg` alone), `/nosize/two/`
+//!   (` x.jpg` and `  x.jpg`); on a server that puts spaces of its own before the names, `/pad/`
+//!   (`x.jpg`, `sub/`), `/pad-two/` (`x.jpg` and ` x.jpg`) and `/pad-years/` (`x.jpg`, `y.jpg`);
+//! - for a name that ends with a space (23/12, `transfer::end_space`): `/end-space/`, listed with
+//!   MLSD as pyftpdlib (`DIALECTS`), and `/end-space-list/`, with LIST only, each with `foto.jpg `;
+//!   `/end-space-two/`, with MLSD too, with `foto.jpg` and `foto.jpg `, another photo;
+//! - for a name a hidden item has already, which no listing shows (#459; `DOTLESS`):
+//!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
+//!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
+//!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
+//!   original an earlier save left aside, with an empty trash), `/hname-kept/` (`.x.jpg` and its
+//!   copy `.x (edited).jpg`); and for an original this process
+//!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
+//!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
+//!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
+//!   folder, are not made, the server gone as in `/down/`;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
-//!   implemented"; it lists `b.jpg`;
+//!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
 //!   `/mute.jpg` closes it without an answer; the SIZE of `/meet.jpg` is answered only once the
@@ -77,13 +125,20 @@
 //! Files are measured (SIZE), read (RETR) and deleted (DELE), folders deleted only when empty
 //! (RMD), items renamed (RNFR, RNTO: a file there is replaced, a folder is not), as a real server
 //! does. A link leads nowhere once what it leads to is gone or renamed. A file sent (STOR) is kept
-//! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path. It has no MLSD (as vsftpd) but in `GO` and in
+//! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path.
+//! One named `slow-up…` is taken 16 KiB every 50 ms, there from its start; `mute-up…` the same up to
+//! 64 KiB, then the server never answers again (`Seen::mute`). It has no MLSD (as vsftpd) but in `GO` and in
 //! the folders of `DIALECTS`: the client falls back to LIST, whose Unix lines describe the links.
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
+mod broken;
+mod followed;
 mod glob;
+mod odd;
+mod proftpd;
 mod session;
+mod spaces;
 
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
@@ -96,7 +151,7 @@ use crate::ftp::Target;
 const LINKS: usize = 40;
 const PHOTO: &[u8] = b"not a jpeg";
 const HOSTILE: &[u8] = b"written by the server";
-const UNO: &[u8] = b"the first photo, longer than the path of a link";
+pub(super) const UNO: &[u8] = b"the first photo, longer than the path of a link";
 /// Another file with the name of one moved (MNT, #424).
 pub const ELSE: &[u8] = b"another file, already there";
 
@@ -124,16 +179,25 @@ const DIALECTS: &[(&str, &str)] = &[
     ("pure-ftpd", "OS.unix=slink:"),
     (REFUSED, "dir"),
     (UNREAD, "dir"),
+    (HIDDEN_LINK, "dir"),
     ("Foto [2024]", "dir"),
     ("a*b", "dir"),
     ("dup-off", "dir"),
     ("dup-off/real", "dir"),
+    ("semi", "dir"),
+    ("lsp", "dir"),
+    ("end-space", "dir"),
+    ("end-space-two", "dir"),
 ];
 
 /// The folders whose LIST shows a link to a folder as the folder (`drwxr-xr-x`), as ProFTPD with
 /// `ShowSymlinks off` (16/12, FTL: `drwxr-xr-x   1 ftptest  root   16 Dec 16 09:07 link`); their
 /// MLSD (`DIALECTS`) says `type=dir` too.
 const OFF: &[&str] = &["proftpd-off", "Foto [2024]", "a*b", "dup-off"];
+
+/// A folder with LIST only (no MLSD nor MLST) that shows a link to a folder as the folder: nothing
+/// tells it (FTPDUP, 23/12; a ProFTPD set up so in podman, its `unique` left out).
+const UNTOLD: &str = "dup-untold";
 
 /// A folder of `DIALECTS` whose LIST is refused, and one whose LIST has a line no client reads:
 /// the line of its link (audit 6/12 T.2).
@@ -142,7 +206,18 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept"];
+
+/// A folder of `DOTLESS` whose `LIST -a` is refused.
+pub(super) const NO_A: &str = "vs-no-a";
+
+/// A folder listed as `GO` is, with a link whose name holds " -> " beside a folder `a`.
+const GO_ODD: &str = "go-odd";
+
+/// A folder of `DIALECTS` listed as pyftpdlib does (MLSD calls a link to a folder a folder) whose
+/// LIST leaves out the names that begin with a dot (`DOTLESS`): `a.jpg` and `.hidden`, a link to
+/// `/target/` that only MLSD shows, as a folder (19/12, `lists_links`).
+const HIDDEN_LINK: &str = "py-dotless";
 
 enum Kind {
     Dir,
@@ -194,6 +269,20 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "other", Kind::Dir),
     ("other", "album", Kind::Dir),
     ("other/album", "y.jpg", Kind::File(PHOTO)),
+    ("", "f1-from", Kind::Dir),
+    ("f1-from", "album", Kind::Dir),
+    ("f1-from/album", "2024", Kind::Dir),
+    ("f1-from/album/2024", "x.jpg", Kind::File(PHOTO)),
+    ("", "f1-to", Kind::Dir),
+    ("f1-to", "album", Kind::Dir),
+    ("f1-to/album", "2024", Kind::Link("f1-from/album/2024")),
+    ("", "f2-from", Kind::Dir),
+    ("f2-from", "album", Kind::Dir),
+    ("f2-from/album", "2024", Kind::Dir),
+    ("f2-from/album/2024", "x.jpg", Kind::File(PHOTO)),
+    ("", "f2-to", Kind::Dir),
+    ("f2-to", "album", Kind::Dir),
+    ("f2-to/album", "2024", Kind::Link("f2-from/album/2024")),
     ("", "target", Kind::Dir),
     ("target", "precious.jpg", Kind::File(PHOTO)),
     ("", "pyftpdlib", Kind::Dir),
@@ -203,6 +292,9 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "proftpd-off", Kind::Dir),
     ("proftpd-off", "a.jpg", Kind::File(PHOTO)),
     ("proftpd-off", "link", Kind::Link("target")),
+    ("", HIDDEN_LINK, Kind::Dir),
+    (HIDDEN_LINK, "a.jpg", Kind::File(PHOTO)),
+    (HIDDEN_LINK, ".hidden", Kind::Link("target")),
     ("", "pure-ftpd-b", Kind::Dir),
     ("pure-ftpd-b", "a.jpg", Kind::File(PHOTO)),
     ("pure-ftpd-b", "link", Kind::Link("target")),
@@ -240,6 +332,27 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("dup-off", "real", Kind::Dir),
     ("dup-off/real", "x.jpg", Kind::File(PHOTO)),
     ("dup-off", "link", Kind::Link("dup-off/real")),
+    ("", UNTOLD, Kind::Dir),
+    (UNTOLD, "real", Kind::Dir),
+    ("dup-untold/real", "x.jpg", Kind::File(PHOTO)),
+    (UNTOLD, "link", Kind::Link("dup-untold/real")),
+    ("", "dup-file", Kind::Dir),
+    ("dup-file", "x.jpg", Kind::File(PHOTO)),
+    ("dup-file", "l.jpg", Kind::FileLink("dup-file", "x.jpg")),
+    ("", "dup-apache", Kind::Dir),
+    ("dup-apache", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-apache", "link.jpg", Kind::FileLink("dup-apache", "photo.jpg")),
+    ("dup-apache", "copy.jpg", Kind::File(followed::BIG)),
+    ("", "dup-apache-two", Kind::Dir),
+    ("dup-apache-two", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-apache-two", "link.jpg", Kind::FileLink("dup-apache-two", "photo.jpg")),
+    ("", "dup-big", Kind::Dir),
+    ("dup-big", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-big", "link.jpg", Kind::FileLink("dup-big", "photo.jpg")),
+    ("dup-big", "twin.jpg", Kind::File(followed::BIG)),
+    ("", "dup-big-two", Kind::Dir),
+    ("dup-big-two", "photo.jpg", Kind::File(followed::BIG)),
+    ("dup-big-two", "link.jpg", Kind::FileLink("dup-big-two", "photo.jpg")),
     ("", "refuse", Kind::Dir),
     ("refuse", "free.jpg", Kind::File(PHOTO)),
     ("refuse", "taken.jpg", Kind::File(PHOTO)),
@@ -292,8 +405,169 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("caps-stuck-dir", "album", Kind::Dir),
     ("", IN_REFUSED, Kind::Dir),
     (IN_REFUSED, "a.jpg", Kind::File(ELSE)),
+    ("", "pf", Kind::Dir),
+    ("pf", "walk", Kind::Dir),
+    ("pf/walk", "a.jpg", Kind::File(PHOTO)),
+    ("pf/walk", "sub", Kind::Dir),
+    ("pf/walk/sub", "b.jpg", Kind::File(PHOTO)),
+    ("pf/walk", "sib", Kind::Dir),
+    ("pf/walk/sib", "s.jpg", Kind::File(PHOTO)),
+    ("pf/walk/sib", "deep", Kind::Link("pf/walk/sub")),
+    ("pf/walk", "out", Kind::Link("pf/keep")),
+    ("pf/walk", "self", Kind::Link("pf/walk")),
+    ("pf/walk", "up", Kind::Link("pf")),
+    ("pf/walk", "zsib", Kind::Link("pf/walk/sib")),
+    ("pf", "keep", Kind::Dir),
+    ("pf/keep", "k.jpg", Kind::File(PHOTO)),
+    ("pf", "locked", Kind::Dir),
+    ("pf/locked", "a.jpg", Kind::File(PHOTO)),
+    ("pf/locked", "link", Kind::Link("pf/keep")),
+    ("", "lf", Kind::Dir),
+    ("lf", "a.jpg", Kind::File(PHOTO)),
+    ("lf", "long.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("lf", "short.jpg", Kind::FileLink("lf-real", "short.jpg")),
+    ("lf", ".dot.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("", "lf-real", Kind::Dir),
+    ("lf-real", "long.jpg", Kind::File(UNO)),
+    ("lf-real", "short.jpg", Kind::File(PHOTO)),
+    ("nosize", "lk", Kind::Dir),
+    ("nosize/lk", "l.jpg", Kind::FileLink("lf-real", "long.jpg")),
+    ("", "ve", Kind::Dir),
+    ("ve", "empty", Kind::Dir),
+    ("ve", "more", Kind::Dir),
+    ("ve/more", "deep", Kind::Dir),
+    ("", "rb", Kind::Dir),
+    ("rb", "keep", Kind::Dir),
+    ("rb/keep", "k.jpg", Kind::File(PHOTO)),
+    ("rb", "out", Kind::Dir),
+    ("rb/out", "gone", Kind::Link("nowhere")),
+    ("rb/out", "o.jpg", Kind::File(PHOTO)),
+    ("rb", ".EyeCanSee-trash", Kind::Dir),
+    ("rb/.EyeCanSee-trash", "tr", Kind::Dir),
+    ("rb/.EyeCanSee-trash/tr", "t.jpg", Kind::File(PHOTO)),
+    ("rb/.EyeCanSee-trash/tr", "gone", Kind::Link("nowhere")),
+    ("rb/.EyeCanSee-trash/tr", "live", Kind::Link("rb/keep")),
+    ("rb/.EyeCanSee-trash", "dead.jpg", Kind::FileLink("nowhere", "x.jpg")),
+    ("rb/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
+    ("", "rb-off", Kind::Dir),
+    ("rb-off", "keep", Kind::Dir),
+    ("rb-off/keep", "k.jpg", Kind::File(PHOTO)),
+    ("rb-off", "out", Kind::Dir),
+    ("rb-off/out", "gone", Kind::Link("nowhere")),
+    ("rb-off/out", "o.jpg", Kind::File(PHOTO)),
+    ("rb-off", ".EyeCanSee-trash", Kind::Dir),
+    ("rb-off/.EyeCanSee-trash", "tr", Kind::Dir),
+    ("rb-off/.EyeCanSee-trash/tr", "t.jpg", Kind::File(PHOTO)),
+    ("rb-off/.EyeCanSee-trash/tr", "gone", Kind::Link("nowhere")),
+    ("rb-off/.EyeCanSee-trash/tr", "live", Kind::Link("rb-off/keep")),
+    ("rb-off/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
+    ("", "vs-trash", Kind::Dir),
+    ("vs-trash", ".EyeCanSee-trash", Kind::Dir),
+    ("vs-trash/.EyeCanSee-trash", "a.jpg", Kind::File(PHOTO)),
+    ("vs-trash/.EyeCanSee-trash", "sub", Kind::Dir),
+    ("vs-trash/.EyeCanSee-trash/sub", "b.jpg", Kind::File(PHOTO)),
+    ("", "vs-trash-link", Kind::Dir),
+    ("vs-trash-link", ".EyeCanSee-trash", Kind::Link("target")),
+    ("", NO_A, Kind::Dir),
+    (NO_A, ".EyeCanSee-trash", Kind::Dir),
+    ("vs-no-a/.EyeCanSee-trash", "a.jpg", Kind::File(PHOTO)),
+    ("", "vs-hidden", Kind::Dir),
+    ("vs-hidden", ".album", Kind::Dir),
+    ("vs-hidden/.album", "c.jpg", Kind::File(PHOTO)),
+    ("", "hname", Kind::Dir),
+    ("hname", "x.jpg", Kind::File(PHOTO)),
+    ("hname", ".x.jpg", Kind::File(ELSE)),
+    ("", "hname-from", Kind::Dir),
+    ("hname-from", ".x.jpg", Kind::File(PHOTO)),
+    ("", "hname-bin", Kind::Dir),
+    ("hname-bin", ".x.jpg", Kind::File(ELSE)),
+    ("hname-bin", ".x (2).jpg", Kind::File(ELSE)),
+    ("hname-bin", ".EyeCanSee-trash", Kind::Dir),
+    ("hname-bin/.EyeCanSee-trash", ".x.jpg", Kind::File(PHOTO)),
+    ("", "hname-dir", Kind::Dir),
+    ("hname-dir", "d", Kind::Dir),
+    ("hname-dir/d", "a.jpg", Kind::File(PHOTO)),
+    ("hname-dir", ".album", Kind::Dir),
+    ("hname-dir/.album", "in.jpg", Kind::File(ELSE)),
+    ("", "hname-save", Kind::Dir),
+    ("hname-save", "a.jpg", Kind::File(PHOTO)),
+    ("hname-save", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
+    ("hname-save", ".EyeCanSee-trash", Kind::Dir),
+    ("", "hname-kept", Kind::Dir),
+    ("hname-kept", ".x.jpg", Kind::File(ELSE)),
+    ("hname-kept", ".x (edited).jpg", Kind::File(ELSE)),
+    ("", "hname-lost", Kind::Dir),
+    ("hname-lost", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-gone", Kind::Dir),
+    ("hname-gone", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-aside", Kind::Dir),
+    ("hname-aside", "x.jpg", Kind::File(ELSE)),
+    ("", "sp", Kind::Dir),
+    ("sp", " x", Kind::Dir),
+    ("sp/ x", "in.jpg", Kind::File(PHOTO)),
+    ("sp", "x", Kind::Link("target")),
+    ("", "tsp", Kind::Dir),
+    ("tsp", "x", Kind::Link("target")),
+    ("tsp", "x ", Kind::Dir),
+    ("tsp/x ", "in.jpg", Kind::File(PHOTO)),
+    ("", "hsp", Kind::Dir),
+    ("hsp", " .x", Kind::Dir),
+    ("hsp/ .x", "in.jpg", Kind::File(PHOTO)),
+    ("hsp", ".x", Kind::Link("target")),
+    ("", "arr", Kind::Dir),
+    ("arr", "a", Kind::Dir),
+    ("arr/a", "in.jpg", Kind::File(PHOTO)),
+    ("arr", "a -> b", Kind::Link("target")),
+    ("", "arr2", Kind::Dir),
+    ("arr2", "a", Kind::Link("target")),
+    ("arr2", "a -> b", Kind::Dir),
+    ("arr2/a -> b", "in.jpg", Kind::File(PHOTO)),
+    ("", "cs", Kind::Dir),
+    ("cs", "X", Kind::Dir),
+    ("cs/X", "in.jpg", Kind::File(PHOTO)),
+    ("cs", "x", Kind::Link("target")),
+    ("", GO_ODD, Kind::Dir),
+    (GO_ODD, "a", Kind::Dir),
+    ("go-odd/a", "in.jpg", Kind::File(PHOTO)),
+    (GO_ODD, "a -> b", Kind::Link("target")),
+    ("", "semi", Kind::Dir),
+    ("semi", "a;x", Kind::Dir),
+    ("semi/a;x", "in.jpg", Kind::File(PHOTO)),
+    ("semi", "x", Kind::Link("target")),
+    ("", "lsp", Kind::Dir),
+    ("lsp", "a.jpg", Kind::File(PHOTO)),
+    ("lsp", " x", Kind::Dir),
+    ("lsp/ x", "in.jpg", Kind::File(PHOTO)),
+    ("", "fsp", Kind::Dir),
+    ("fsp", "x.jpg", Kind::File(PHOTO)),
+    ("fsp", " x.jpg", Kind::File(UNO)),
+    ("", "fsp-trash", Kind::Dir),
+    ("fsp-trash", "x.jpg", Kind::File(PHOTO)),
+    ("fsp-trash", " x.jpg", Kind::File(UNO)),
+    ("fsp-trash", ".EyeCanSee-trash", Kind::Dir),
+    ("", "fsp-alone", Kind::Dir),
+    ("fsp-alone", " x.jpg", Kind::File(UNO)),
+    ("", "pad", Kind::Dir),
+    ("pad", "x.jpg", Kind::File(PHOTO)),
+    ("pad", "sub", Kind::Dir),
+    ("", "pad-two", Kind::Dir),
+    ("pad-two", "x.jpg", Kind::File(PHOTO)),
+    ("pad-two", " x.jpg", Kind::File(UNO)),
+    ("", "pad-years", Kind::Dir),
+    ("pad-years", "x.jpg", Kind::File(PHOTO)),
+    ("pad-years", "y.jpg", Kind::File(PHOTO)),
+    ("nosize", "two", Kind::Dir),
+    ("nosize/two", " x.jpg", Kind::File(PHOTO)),
+    ("nosize/two", "  x.jpg", Kind::File(UNO)),
+    ("", "end-space", Kind::Dir),
+    ("end-space", "foto.jpg ", Kind::File(UNO)),
+    ("", "end-space-list", Kind::Dir),
+    ("end-space-list", "foto.jpg ", Kind::File(UNO)),
+    ("", "end-space-two", Kind::Dir),
+    ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
+    ("end-space-two", "foto.jpg ", Kind::File(UNO)),
 ];
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
@@ -338,8 +612,9 @@ pub struct Seen {
     pub connections: AtomicUsize,
     /// The folders of MNT whose fault came once already (`fault`).
     faulted: Mutex<HashSet<&'static str>>,
-    /// The server is gone (`Fault::Gone`): a new connection is closed at once.
-    gone: std::sync::atomic::AtomicBool,
+    /// The server is gone (`Fault::Gone`): a new connection is closed at once. Set to false by a
+    /// test, it is back.
+    pub gone: std::sync::atomic::AtomicBool,
     /// As a server over a network: every answer waits this long (a round trip), and the files of
     /// `disk` are sent at these bytes a second.
     pub pace: Mutex<Option<(std::time::Duration, u64)>>,
@@ -348,6 +623,16 @@ pub struct Seen {
     pub sent: std::sync::atomic::AtomicU64,
     /// Every SIZE and CWD, with its path, in order.
     pub asked: Mutex<Vec<String>>,
+    /// The server stopped answering (a STOR of `mute-up`): neither the connections open nor new ones.
+    pub mute: std::sync::atomic::AtomicBool,
+    /// The path of every DELE, in order.
+    pub deles: Mutex<Vec<String>>,
+    /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
+    /// whose listings tell a link from a folder (B2C, 19/12).
+    pub tells: std::sync::atomic::AtomicBool,
+    /// What the server says after "220" on a new connection, its name ("test server" if none):
+    /// one that names a server whose LIST writes every link as one (`tree::lists_links`).
+    pub greeting: Mutex<Option<&'static str>>,
 }
 
 impl Seen {
@@ -444,7 +729,7 @@ impl Seen {
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
         let dotless = DOTLESS.contains(&dir.as_str());
-        let lines = self.children(&dir).into_iter().filter(|(name, _)| !(dotless && name.starts_with('.'))).map(|(name, kind)| line(&dir, &name, kind));
+        let lines = self.children(&dir).into_iter().filter(|(name, kind)| !(dotless && name.starts_with('.') || broken::off(&dir) && self.dangling(kind))).map(|(name, kind)| line(&dir, &name, kind));
         Some(lines.collect())
     }
 
@@ -467,10 +752,16 @@ impl Seen {
     /// The lines of MLSD for a folder of `GO` or of `DIALECTS`; `None` elsewhere (no MLSD there).
     fn mlsd(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
+        if proftpd::faithful(&dir) || self.tells.load(Ordering::SeqCst) {
+            return Some(self.mlsd_proftpd(&dir));
+        }
+        if followed::here(&dir) {
+            return Some(self.mlsd_followed(&dir));
+        }
         if let Some((_, link)) = DIALECTS.iter().find(|(d, _)| *d == dir) {
             return Some(self.mlsd_as(&dir, link));
         }
-        let dir = Some(dir).filter(|d| d == GO)?;
+        let dir = Some(dir).filter(|d| d == GO || d == GO_ODD)?;
         let lines = self.children(&dir).into_iter().map(|(name, kind)| match kind {
             Kind::Dir => format!("Type=dir;Size=0;Modify=20261121082501; {name}\r\n"),
             Kind::File(c) => format!("Type=file;Size={};Modify=20261121082501; {name}\r\n", c.len()),
@@ -501,6 +792,11 @@ impl Seen {
         if !self.has_mlst(path) {
             return None;
         }
+        if followed::here(&dir) {
+            let lines = self.mlsd_followed(&dir);
+            let facts = lines.lines().find(|l| l.ends_with(&format!("; {name}")))?;
+            return Some(format!("250-Start of list for {path}\r\n {facts}\r\n250 End of list"));
+        }
         let unique = match self.folder(path) {
             Some(real) => format!("d{real}"),
             None => format!("f{}", real_path(&self.found(&dir, name)?.1)),
@@ -524,8 +820,11 @@ impl Seen {
     }
 
     /// The file an item is, a link to a file followed; `None`: not a file.
-    /// The bytes of a file: one of `ITEMS` (`content`) or one of `disk`.
+    /// The bytes of a file: one sent (`stored`), one of `ITEMS` (`content`) or one of `disk`.
     fn bytes(&self, path: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
+        if let Some(sent) = self.stored.lock().unwrap().get(path) {
+            return Some(sent.clone().into());
+        }
         if let Some(c) = self.content(path) {
             return Some(c.into());
         }
@@ -556,7 +855,7 @@ impl Seen {
             return true;
         }
         let Some((dir, name)) = self.split(path) else { return false };
-        let empty = || self.listing(path).is_some_and(|l| l.is_empty());
+        let empty = || self.folder(path).is_some_and(|real| self.children(&real).is_empty());
         let Some((kind, original)) = self.found(&dir, name) else { return false };
         let deletable = match kind {
             Kind::Dir => folder && empty(),
@@ -602,9 +901,12 @@ impl Seen {
             "down" if aside(to) => (false, Fault::Gone),
             "dotless" if aside(to) => (false, Fault::HungUp),
             "dotless-stuck" if aside(from) => (false, Fault::Refused),
+            "hname-lost" if to.ends_with(".eyecansee-old") => (false, Fault::HungUp),
+            "hname-gone" if from.ends_with(".eyecansee-new") => (false, Fault::Gone),
+            "hname-aside" if folder(from) != "hname-aside" => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 
@@ -612,6 +914,12 @@ impl Seen {
     fn rename(&self, from: &str, to: &str) -> bool {
         let sent = self.stored.lock().unwrap().remove(from);
         if let Some(data) = sent {
+            // One of `ITEMS` it was sent over goes with it.
+            if let Some((dir, name)) = self.split(from)
+                && let Some((_, original)) = self.found(&dir, name)
+            {
+                self.removed.lock().unwrap().insert(original);
+            }
             self.stored.lock().unwrap().insert(to.to_string(), data);
             return true;
         }
@@ -639,7 +947,10 @@ impl Seen {
 
 /// A line of LIST for the item `name` of the real folder `dir` (`Seen::listing`).
 fn line(dir: &str, name: &str, kind: &Kind) -> String {
-    let (go, unread, off) = (dir == GO, dir == UNREAD, OFF.contains(&dir));
+    if let Some(line) = followed::line(dir, name, kind).or_else(|| spaces::line(dir, name, kind)) {
+        return line;
+    }
+    let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || (proftpd::faithful(dir) && !broken::on(dir)));
     match kind {
         Kind::Dir => format!("drwxr-xr-x    2 me       users        4096 Oct 30 09:10 {name}\r\n"),
         Kind::Link(_) if off => format!("drwxr-xr-x    1 me       users          16 Oct 30 09:10 {name}\r\n"),
@@ -648,6 +959,13 @@ fn line(dir: &str, name: &str, kind: &Kind) -> String {
         Kind::Link(_) | Kind::FileLink(..) if go => format!("Lrwxrwxrwx 1 ftp ftp {:>12} Nov 21 08:25 {name}\r\n", link_size(kind)),
         Kind::Link(to) if unread => format!("lrwxrwxrwx    1 me       users           1 2026-10-30 09:10 {name} -> /{to}\r\n"),
         Kind::Link(to) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{to}\r\n"),
+        Kind::FileLink(d, n) if off => {
+            let size = ITEMS.iter().find_map(|(dir, name, k)| match k {
+                Kind::File(c) if dir == d && name == n => Some(c.len()),
+                _ => None,
+            });
+            format!("-rw-r--r--    1 me       users {:>11} Oct 30 09:10 {name}\r\n", size.unwrap_or_default())
+        }
         Kind::FileLink(d, n) => format!("lrwxrwxrwx    1 me       users           1 Oct 30 09:10 {name} -> /{d}/{n}\r\n"),
     }
 }

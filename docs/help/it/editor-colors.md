@@ -9,7 +9,7 @@ La barra delle proprietà, in alto, contiene lo stile di ciò che disegni: color
 La barra comincia con una di queste due scritte:
 
 - **Prossimo oggetto:** non c'è niente di selezionato. Lo stile vale per il prossimo oggetto che disegni con questo strumento.
-- **Oggetto selezionato:** le modifiche vanno all'oggetto selezionato, e restano per i prossimi dello stesso tipo.
+- **Oggetto selezionato:** le modifiche vanno all'oggetto selezionato e restano per i prossimi dello stesso tipo.
 
 EyeCanSee ricorda l'ultimo stile di ogni tipo di oggetto, anche dopo la chiusura. Gli spessori restano in proporzione all'immagine, così una linea si vede uguale su una foto piccola e su una grande.
 
@@ -17,7 +17,7 @@ EyeCanSee ricorda l'ultimo stile di ogni tipo di oggetto, anche dopo la chiusura
 
 - Otto colori pronti: rosso, arancione, giallo, verde, blu, viola, nero e bianco. Quello in uso è cerchiato.
 - **Altro colore**: il pulsante dopo di loro apre un selettore di colore.
-- Rettangoli, ellissi e fumetti hanno due file: **Bordo:** e **Riempimento:**. Il riempimento può anche mancare (il quadratino bianco barrato di rosso).
+- Rettangoli, ellissi e fumetti hanno due righe: **Bordo:** e **Riempimento:**. Il riempimento può anche mancare (il quadratino bianco barrato di rosso).
 - Un fumetto ha anche il colore delle sue **Lettere:**.
 
 ## Spessore, dimensione e opacità

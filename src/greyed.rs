@@ -2,7 +2,7 @@
 //! both places, shown on hover over the greyed-out entry (as in the right-click menus).
 //! The choices are plain functions on what is in front (testable); `App` gives them its state.
 
-use crate::App;
+use crate::{Act, App};
 use crate::selection::{Kind, SAVED_AS, kind};
 
 /// Why an entry that needs one item chosen is off (Fluent id): nothing chosen.
@@ -158,7 +158,7 @@ impl App {
     /// says why and offers Save as…).
     pub(crate) fn save_off(&self) -> Option<String> {
         let changed = self.viewing.is_some() && self.turn_changed() && self.save_ready.is_none();
-        self.trash_off().or_else(|| self.off(save_id(self.shown(), changed)))
+        self.trash_off().or_else(|| self.sound_only_off()).or_else(|| self.off(save_id(self.shown(), changed)))
     }
 
     /// The name of Save as…: on a video in the viewer it saves its frame (#16).
@@ -171,7 +171,7 @@ impl App {
         let files = self.files_chosen_now();
         let saved = files.iter().filter(|p| SAVED_AS.contains(&kind(p))).count();
         let frame = self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| self.player_of(&f.path).is_some());
-        self.trash_off().or_else(|| self.off(save_as_id(self.shown(), saved, frame)))
+        self.trash_off().or_else(|| self.sound_only_off()).or_else(|| self.off(save_as_id(self.shown(), saved, frame)))
     }
 
     /// Export drawing…, on how the CAD drawings fit the files chosen (`selection::fits`): one
@@ -199,6 +199,13 @@ impl App {
     /// Why what changes the file chosen (turns, the editor, Save, Save as…) is off in a trash.
     fn trash_off(&self) -> Option<String> {
         self.off(self.chosen_in_trash().then_some("off-trash-change"))
+    }
+
+    /// Why what works on the picture of a video (turns, the editor, Save, Save frame as…) is off on
+    /// one with sound only: what the viewer says in its place (#446), not that the frame comes once
+    /// it has opened, nor that this kind of video keeps no rotation.
+    pub(crate) fn sound_only_off(&self) -> Option<String> {
+        self.off(self.video_without_picture().then_some(crate::video::SOUND_ONLY))
     }
 
     /// Restore of the File and Edit menus, inside a trash: its label, and why it is off.
@@ -230,7 +237,8 @@ impl App {
     }
 
     pub(crate) fn paste_off(&self) -> Option<String> {
-        self.off(paste_id(self.viewing.is_some(), self.clip.is_some(), self.can_paste(&self.dir)))
+        let waits = self.clip.as_ref().and_then(|_| self.waits(&Act::Paste(None)));
+        waits.or_else(|| self.off(paste_id(self.viewing.is_some(), self.clip.is_some(), self.can_paste(&self.dir))))
     }
 
     /// Select all, Redo all thumbnails: the grid, with something in it.
@@ -274,12 +282,23 @@ impl App {
         let videos: Vec<&String> = files.iter().filter(|p| crate::decode::is_video(p)).collect();
         let video = (!videos.is_empty()).then(|| videos.iter().any(|p| crate::video_turn::holds_rotation(p)));
         let id = turn_id(crate::video_turn::turns_videos(op), self.turn_fits(op).is_some(), self.shown(), video);
-        self.trash_off().or_else(|| self.off(id))
+        self.trash_off().or_else(|| self.sound_only_off()).or_else(|| self.off(id))
     }
 
     /// Edit image… and Rotate and crop…: one picture, not animated, not in a trash.
     pub(crate) fn editor_off(&self) -> Option<String> {
         self.trash_off().or_else(|| self.edit_off(None))
+    }
+
+    /// Ctrl + E and its entry of the menus on the files chosen (`path`: the one under the pointer):
+    /// "Edit image…", or "Edit pages…" on a PDF. The label, what it does, and why it is off.
+    pub(crate) fn edit_entry(&self, path: Option<String>) -> (&'static str, Act, Option<String>) {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_offered(&self.pdf_pages_chosen(path.clone())) {
+            return ("menu-edit-pages", Act::PdfPages(path.clone()), self.pdf_pages_off(path));
+        }
+        let off = if path.is_none() { self.editor_off() } else { self.edit_off(path.clone()) };
+        ("menu-edit-image", Act::Edit(path), off)
     }
 }
 

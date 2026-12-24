@@ -62,6 +62,7 @@ impl App {
             && self.transfer.is_none()
             && self.paste_ask.is_none()
             && !self.undoing_files()
+            && !self.originals_in_use()
             && !(self.base.starts_with("mtp://") && dir.is_empty())
             && !source::is_trash(dir)
     }
@@ -75,7 +76,7 @@ impl App {
         if self.viewing.is_none() && self.rename.is_none() && self.new_folder.is_none() && self.own_image_held() {
             log!("paste: the viewer's image still on the clipboard, the files without reading it");
             self.paste(Some(dir));
-        } else if self.can_paste(&dir) {
+        } else if self.can_paste(&dir) && !self.clipboard_taken() {
             self.paste_to = Some((dir, std::time::Instant::now()));
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
@@ -96,7 +97,7 @@ impl App {
     /// The items dragged onto a folder (#362), `clip` (not the clipboard's: that one stays), into
     /// `to`, which may be another place than the one open: the same questions and copy box as Ctrl+V.
     pub(crate) fn paste_dropped(&mut self, clip: transfer::Clip, to: transfer::Dest) {
-        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() {
+        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.originals_in_use() {
             return;
         }
         log!("drop: {} items {} into {:?} of {:?}", clip.paths.len(), if clip.cut { "moved" } else { "copied" }, to.dir, crate::address::without_password(&to.base));
@@ -104,7 +105,11 @@ impl App {
     }
 
     /// First the loader looks for names already in the folder of `to`; `dropped`: `clip` is a drag's.
+    /// A move of photos all still being saved is not begun; the clipboard keeps them.
     fn check_paste(&mut self, clip: transfer::Clip, to: transfer::Dest, dropped: bool) {
+        if clip.cut && self.not_being_saved(&clip.base, clip.paths.clone()).is_none() {
+            return;
+        }
         let Some(loader) = &self.loader else { return };
         // Its own number: the answer of a check asked before (a slow phone or server, left
         // meanwhile) is dropped instead of answering this paste (audit 27/11 F.2).
@@ -133,6 +138,10 @@ impl App {
         for p in &clip.paths {
             choices.entry(p.clone()).or_insert(transfer::Choice::KeepBoth);
         }
+        if self.paste_waits_for_saves(&clip, &to, &mut choices) {
+            return;
+        }
+        let Some(loader) = &self.loader else { return };
         // A file replaced on this computer goes to the trash, and Undo brings it back (#377).
         let progress = Arc::new(transfer::Progress { replaced: crate::replaced::Replaced::Trash, ..Default::default() });
         loader.paste(clip.clone(), to.clone(), choices, progress.clone());
@@ -238,7 +247,7 @@ impl App {
                 ui.set_width(360.0);
                 // The app's bold font: `strong()` is only a darker colour (Piero, 25/11: "bold?").
                 ui.add(egui::Label::new(egui::RichText::new(current).family(egui::FontFamily::Name(crate::BOLD.into()))).truncate());
-                ui.add(egui::Label::new(to).truncate()).on_hover_text(whole);
+                theme::one_line(ui, to, whole);
                 ui.label(counts);
                 // Even empty, so the window keeps its height.
                 ui.label(left);
@@ -365,6 +374,9 @@ impl App {
     /// The confirmation for `paths`; `size` of their images, when the open folder cannot tell it
     /// (the duplicates, from any folder).
     pub(crate) fn ask_delete_paths(&mut self, paths: Vec<String>, permanent: bool, size: Option<u64>) {
+        // Without what is left out, still being saved.
+        let size = size.map(|s| s.saturating_sub(self.images_size(&paths.iter().filter(|p| self.saves_in(&self.base, p)).cloned().collect::<Vec<_>>())));
+        let Some(paths) = self.not_being_saved(&self.base.clone(), paths) else { return };
         let Some(path) = paths.first().cloned() else { return };
         let Some(loader) = &self.loader else { return };
         let (hows, off) = self.delete_hows(loader, &paths, permanent);
@@ -526,7 +538,7 @@ impl App {
             return;
         }
         let path = path.or_else(|| self.target()).filter(|p| self.can_change(p) && !source::is_trash(p) && !source::in_trash(p));
-        if let Some(path) = path {
+        if let Some(path) = path.filter(|p| self.not_being_saved(&self.base.clone(), vec![p.clone()]).is_some()) {
             log!("rename? {path:?}");
             self.rename = Some((source::name(&path).to_string(), path, true));
         }

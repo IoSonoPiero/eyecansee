@@ -12,6 +12,11 @@ use crate::window_front;
 #[cfg(windows)]
 use crate::window_place;
 
+/// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
+pub(crate) fn version() -> &'static str {
+    include_str!("../VERSION").trim()
+}
+
 pub(crate) fn run() -> eframe::Result {
     new_window::from_env();
     // Before the first line of the log: where it goes (Options > Diagnostics, #189).
@@ -22,7 +27,10 @@ pub(crate) fn run() -> eframe::Result {
     // (only the zip copy on Windows: elsewhere nothing).
     old_magick::at_start();
     // Each start marked, also in a log file shared with an earlier instance.
-    log!("EyeCanSee {} started, process {}", crate::version(), std::process::id());
+    log!("EyeCanSee {} started, process {}", version(), std::process::id());
+    // For the uninstaller, which asks to close the program first.
+    #[cfg(windows)]
+    crate::update::running::hold();
     let arg = std::env::args_os().nth(1).map(|a| argument::argument(&a.to_string_lossy()));
     #[cfg(feature = "shots")]
     shots::virtual_phone();
@@ -57,14 +65,15 @@ pub(crate) fn run() -> eframe::Result {
     let mut settings = Settings::load();
     let backends = gpu_start::before_window(&mut settings);
     engine::set_choice(settings.video_engine);
-    // The window is matched to its .desktop file by this id (in Flatpak, the id of the app).
-    let app_id = flatpak_id.unwrap_or_else(|| crate::test_copy::NAME.into());
-    let viewport = window_options::started(window_options::viewport(app_id), &settings);
+    let app_id = window_options::app_id(flatpak_id);
+    let viewport = window_options::started(window_options::viewport(app_id.clone()), &settings);
     // Not maximized: on Windows moved inside the screen's free area once made (#109).
     #[cfg(windows)]
     let fit_window = window_options::fits(&settings);
     let mut options = eframe::NativeOptions {
         viewport,
+        // Copy, cut and paste are read by EyeCanSee itself (`clip_keys`).
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     window_options::gpu(&mut options, settings.graphics, backends);
@@ -77,6 +86,7 @@ pub(crate) fn run() -> eframe::Result {
             {
                 window_front::remember(cc);
                 crate::window_parent::remember(cc);
+                window_options::x11_class::set(&app_id);
             }
             #[cfg(windows)]
             system_theme::caption::remember(cc, match settings.theme {
@@ -88,7 +98,9 @@ pub(crate) fn run() -> eframe::Result {
             if fit_window {
                 window_place::place(cc);
             }
-            Ok(Box::new(App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_single(&cc.egui_ctx, inbox)))
+            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox);
+            app.maximize_at_start();
+            Ok(Box::new(app))
         }),
     );
     if let Err(e) = &result {
@@ -101,4 +113,12 @@ pub(crate) fn run() -> eframe::Result {
         crate::process_end::now(0);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_matches_cargo() {
+        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"), "VERSION and Cargo.toml must match");
+    }
 }

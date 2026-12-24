@@ -117,6 +117,13 @@ impl App {
         }
     }
 
+    /// The row (`tree_rows`) of the device `i` of the Devices block, if it is a tree: the one in use.
+    pub(crate) fn device_node(&self, i: usize) -> Option<usize> {
+        let d = self.devices.iter().filter(|d| !d.internal).nth(i)?;
+        let dir = if d.path == self.base { "" } else { d.path.trim_start_matches('/') };
+        self.tree_rows.get(..self.tree_split)?.iter().position(|(_, r)| r == dir)
+    }
+
     /// In the Devices block: up and down change the highlighted device, Enter opens it.
     pub(crate) fn devices_keys(&mut self, ctx: &egui::Context, i: usize) {
         if ctx.egui_wants_keyboard_input() {
@@ -127,12 +134,7 @@ impl App {
             (p(Key::ArrowDown), p(Key::ArrowUp), p(Key::Enter), p(Key::ArrowRight), p(Key::ArrowLeft))
         });
         let external = self.external();
-        // The device in the block, if it is a tree: row and state (open or closed).
-        let node = external.get(i).and_then(|d| {
-            let dir = if d.path == self.base { String::new() } else { d.path.trim_start_matches('/').to_string() };
-            let at = self.tree_rows[..self.tree_split].iter().position(|(_, r)| *r == dir)?;
-            Some((at, CollapsingState::load(ctx, self.tree_rows[at].0)?))
-        });
+        let node = self.device_node(i).and_then(|at| Some((at, CollapsingState::load(ctx, self.tree_rows[at].0)?)));
         let open = node.as_ref().is_some_and(|(_, s)| s.is_open());
         // Right and left open and close it.
         if (right || left) && let Some((_, mut state)) = node {
@@ -216,6 +218,16 @@ impl App {
             block_title(ui, &self.i18n.t("servers"));
             if leaf(ui, Icon::Server, self.i18n.t("vault-unlock-row")).clicked() {
                 self.ask_master(crate::vault_page::Then::Panel);
+            }
+            ui.separator();
+            return false;
+        }
+        // Their plain file there and unreadable (SVL): one row saying it, which opens the manager.
+        if self.saved_servers.is_empty() && self.servers_unreadable {
+            block_title(ui, &self.i18n.t("servers"));
+            if leaf(ui, Icon::Server, self.i18n.t("srv-unreadable-row")).clicked() {
+                log!("panel: servers file unreadable, server manager");
+                self.open_server_manager(None, |_| {});
             }
             ui.separator();
             return false;
@@ -342,7 +354,7 @@ impl App {
 
     pub(crate) fn tree_blocks(&mut self, ui: &mut Ui) {
         let local = self.base == "/";
-        // On Windows the internal drives go under "This computer", in drive letter order.
+        // The internal drives go under "This computer", in the order of their letters or folders.
         let (mut internal, external): (Vec<_>, Vec<_>) = self.devices.iter().cloned().partition(|d| d.internal);
         internal.sort_by(|a, b| a.path.cmp(&b.path));
         self.bookmark_block(ui);
@@ -387,9 +399,8 @@ impl App {
         // The current folder is shown open in one block only: if it is inside a device,
         // the main tree does not open all the way to /run/user/…, nor into a share of the
         // Network block, whose row shows it open (ALBT).
-        let in_device = local
-            && (self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')))
-                || crate::network::mount_holding(&self.shares.network, &self.dir).is_some());
+        let in_share = local && crate::network::mount_holding(&self.shares.network, &self.dir).is_some();
+        let in_device = in_share || local && self.devices.iter().any(|d| d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')));
         let base = self.base.clone();
         if !base.contains("://") {
             block_title(ui, &self.i18n.t("this-computer"));
@@ -400,20 +411,25 @@ impl App {
             if let Some(at) = self.tree_scroll.next.take() {
                 ui.scroll_to_rect(Rect::from_min_size(origin + at, egui::Vec2::splat(1.0)), Some(egui::Align::Min));
             }
-            self.drag_scroll(ui);
             // Tree of the open source; the other internal drives open with a click.
             if !internal.iter().any(|d| d.path == base) {
                 let icon = if base.starts_with("mtp://") { Icon::Phone } else { Icon::Folder };
                 self.tree_node(ui, "tree", String::new(), icon, &base, !in_device);
             }
             for d in internal.iter().filter(|_| !remote) {
-                if d.path == base {
+                if local {
+                    // Linux: a disk is a folder of the same source, with its own row besides "/".
+                    let dir = d.path.trim_start_matches('/').to_string();
+                    self.tree_node(ui, INTERNAL, dir, Icon::InternalDisk, &d.name, !in_share);
+                } else if d.path == base {
                     self.tree_node(ui, "tree", String::new(), Icon::InternalDisk, &d.name, !in_device);
                 } else if leaf(ui, Icon::InternalDisk, d.name.as_str()).clicked() {
                     let ctx = ui.ctx().clone();
                     self.open_source(&ctx, &d.path);
                 }
             }
+            // After the rows: how far the tree goes is known (`drag::edge_step`).
+            self.drag_scroll(ui);
             origin
         });
         self.tree_scroll_to_open(ui.ctx(), &out);
@@ -428,7 +444,8 @@ impl App {
         let (origin, view) = (out.inner, out.inner_rect.size());
         let max = out.content_size - view;
         let tops: Vec<f32> = self.tree_scroll.tops.iter().map(|t| t - origin.y).collect();
-        let x = (row.center().x - origin.x - view.x / 2.0).clamp(0.0, max.x.max(0.0));
+        // Across, its start in the middle: a long name kept the tree at its end (ALBT).
+        let x = (start_of(row, view.x).center().x - origin.x - view.x / 2.0).clamp(0.0, max.x.max(0.0));
         let y = whole_rows(row.center().y - origin.y - view.y / 2.0, &tops, max.y);
         self.tree_scroll.next = Some(egui::vec2(x, y));
         ctx.request_repaint();
@@ -523,7 +540,7 @@ impl App {
         }
         let mut clicked = false;
         let mut rect = Rect::NOTHING;
-        if salt == "tree" {
+        if in_computer(salt) {
             self.tree_scroll.tops.push(ui.cursor().top());
         }
         let header = state.show_header(ui, |ui| {
@@ -540,10 +557,11 @@ impl App {
             DRAWN.with(|d| d.borrow_mut().push((dir.clone(), rect, response.id)));
             if reveal && selected {
                 // "This computer" on whole rows (`tree_scroll_to_open`); the other blocks as egui does.
-                if salt == "tree" {
+                if in_computer(salt) {
                     self.tree_scroll.reveal = Some(rect);
                 } else {
-                    response.scroll_to_me(Some(egui::Align::Center));
+                    // Across, as "This computer": the start of the row (ALBT).
+                    ui.scroll_to_rect(start_of(rect, ui.clip_rect().width()), Some(egui::Align::Center));
                 }
                 self.reveal = false;
             }
@@ -590,7 +608,7 @@ impl App {
                         && closed
                         && !near_view(ui, pitch)
                     {
-                        if salt == "tree" {
+                        if in_computer(salt) {
                             self.tree_scroll.tops.push(ui.cursor().top());
                         }
                         self.row_out_of_view(ui, id, child, pitch, beside + name_width(ui, &label));
@@ -612,7 +630,7 @@ impl App {
             // Only the start of the message, on one line: the whole one is in the grid (the red
             // paragraph under a phone that is not there filled the column, Piero 20/11).
             Some(Err(e)) => {
-                ui.add(egui::Label::new(crate::error_bar::short_text(ui, e)).truncate()).on_hover_text(e.as_str());
+                crate::theme::one_line(ui, crate::error_bar::short_text(ui, e), e.as_str());
             }
             None => {
                 self.request_listing(dir);
@@ -620,6 +638,14 @@ impl App {
             }
         }
     }
+}
+
+/// The `salt` (`App::tree_node`) of the internal disks of Linux, under the tree of "/".
+const INTERNAL: &str = "internal-disk";
+
+/// Whether a row of `salt` is in the scrolling tree of "This computer".
+fn in_computer(salt: &str) -> bool {
+    salt == "tree" || salt == INTERNAL
 }
 
 /// The room a closed row of the tree takes, measured on one drawn (R2): down the panel, with the
@@ -679,6 +705,13 @@ pub(crate) struct TreeScroll {
     reveal: Option<Rect>,
     /// Where to scroll it in the next frame, from the top left of its rows.
     next: Option<egui::Vec2>,
+}
+
+/// The start of the row `row` that the tree scrolls by itself to show in a view `view` wide: up to
+/// half the view, so that a very long name (a share mounted by GNOME, `smb-share:server=…`) does not
+/// take the tree across to its middle, the other names read only in part (ALBT, Piero 9/12).
+fn start_of(row: Rect, view: f32) -> Rect {
+    Rect::from_min_max(row.min, egui::pos2(row.min.x + row.width().min(view / 2.0), row.max.y))
 }
 
 /// How far the tree scrolls down by itself to show a row (`wanted`, from the top of its rows): up
@@ -830,6 +863,16 @@ mod tests {
         assert_eq!(super::computer_folders(&last, &[unmounted], &[], "/home/me").len(), 2);
     }
 
+    /// ALBT: the part of a row the tree scrolls by itself to show: a short row whole, of a long one
+    /// its start, half the view wide.
+    #[test]
+    fn the_start_of_a_long_row() {
+        let row = |x: f32, w: f32| Rect::from_min_size(egui::pos2(x, 100.0), egui::vec2(w, 20.0));
+        assert_eq!(super::start_of(row(40.0, 80.0), 240.0), row(40.0, 80.0));
+        assert_eq!(super::start_of(row(40.0, 1400.0), 240.0), row(40.0, 120.0));
+        assert_eq!(super::start_of(row(400.0, 1400.0), 240.0), row(400.0, 120.0), "deep in the tree, its start");
+    }
+
     /// The offset of the tree scrolled by itself: up to the top of a row, within what it can scroll.
     #[test]
     fn whole_rows_only() {
@@ -880,6 +923,71 @@ mod tests {
         }
     }
 
+    /// P241 of the 0.80.0: a folder moved in part (a file of it not read), into the folder open: the
+    /// tree stays where it is, the folder open in sight in every frame. The listings of all the
+    /// folders above the file left were dropped, "/" included: the tree, a spinner in its place,
+    /// scrolled to its top. Read again: the destination and, among the folders the move changed,
+    /// the one open in the tree; one closed there is let go, and nothing above them is read.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_moved_in_part_leaves_the_tree_in_place() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::a_folder_moved_in_part_leaves_the_tree_in_place") {
+            return;
+        }
+        const N: usize = 40;
+        let root = folder("tree-part", &["a.png"]);
+        for i in 0..N {
+            std::fs::create_dir(root.join(format!("d{i:02}"))).unwrap();
+        }
+        folder("tree-part/d20/trip", &["left.png"]);
+        let mut h = Harness::new(&root);
+        h.size = egui::vec2(1280.0, 600.0);
+        let here = h.app.dir.clone();
+        let (from, trip, to) = (format!("{here}d20/"), format!("{here}d20/trip/"), format!("{here}d25/"));
+        for from_open in [true, false] {
+            for dir in [&trip, &to] {
+                h.app.set_dir(dir.clone());
+                h.until(|app| !app.reveal && app.listing_pending.is_empty(), "the folder open shown in the tree");
+                settle(&mut h);
+            }
+            for (id, dir) in h.app.tree_rows.clone() {
+                if dir == trip || dir == from {
+                    let mut state = egui::collapsing_header::CollapsingState::load(&h.ctx, id).unwrap();
+                    state.set_open(from_open && dir == from);
+                    state.store(&h.ctx);
+                }
+            }
+            settle(&mut h);
+            assert!([&from, &trip].iter().all(|d| h.app.listings.contains_key(*d)), "read before the move");
+            let p = std::sync::Arc::new(crate::transfer::Progress::default());
+            p.tops.set([from.clone(), to.clone()]).unwrap();
+            p.failed.lock().unwrap().push((format!("{trip}left.png"), ("error-detail", "made up".into())));
+            h.app.transfer = Some((p, true, h.app.base.clone(), to.clone()));
+            h.keep_painted = true;
+            h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Ok(()))).unwrap();
+            // The readings started in that frame, not those still on their way after it: a quick
+            // disk answers within it.
+            crate::loader::LISTED.with(|l| l.borrow_mut().clear());
+            h.frame(Vec::new());
+            assert!(h.app.transfer.is_none(), "the end of the move taken in");
+            let mut read = crate::loader::LISTED.with(|l| l.take());
+            read.sort();
+            read.dedup();
+            let trip_kept = h.app.listings.contains_key(&trip);
+            for k in 0..90 {
+                let seen = h.painted.iter().zip(&h.painted_clip).any(|((t, r), c)| t == "d25" && c.left() < 400.0 && c.contains_rect(*r));
+                assert!(seen, "frame {k}: the folder open not in sight in the tree (d20/ open: {from_open})");
+                h.frame(Vec::new());
+            }
+            let wanted = if from_open { vec![from.clone(), to.clone()] } else { vec![to.clone()] };
+            assert_eq!(read, wanted, "the folders read again (d20/ open in the tree: {from_open})");
+            assert!(!trip_kept, "a folder changed and closed in the tree, kept as it was");
+            h.keep_painted = false;
+            h.app.notice = None;
+        }
+    }
+
     /// Piero, 9/12: a folder of a share of the network goes under its row of the Network block,
     /// not under "This computer" too: a share mounted on Linux, a drive mapped to it or the share
     /// by its address on Windows.
@@ -927,6 +1035,114 @@ mod tests {
         assert_eq!(h.app.shares.network.len(), 1, "the shares of this computer in place of the test one");
         let opened: Vec<String> = h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&gvfs)).collect();
         assert_eq!(opened, [gvfs], "the tree opened by itself into the share");
+    }
+
+    /// LDI: a disk inside mounted by Linux has its row under "This computer": a click opens it
+    /// there, "/" not opened by itself down to it; unmounted, its row goes and the home folder
+    /// opens.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_internal_disk_under_this_computer() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::an_internal_disk_under_this_computer") {
+            return;
+        }
+        let root = folder("tree-internal", &["a.png"]);
+        std::fs::create_dir_all(root.join("mnt/disk/2024/sea")).unwrap();
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        // The devices and the shares of this computer, sent at the start, taken in first.
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        let path = format!("{here}mnt/disk/");
+        h.app.devices = vec![Device { name: "Fake disk".into(), ..disk(&format!("/{path}"), true) }];
+        h.until(|app| !app.reveal, "the folder open shown in the tree");
+        settle(&mut h);
+        let below = |h: &Harness| h.app.tree_rows.iter().map(|(_, d)| d.clone()).filter(|d| d.starts_with(&path)).collect::<Vec<_>>();
+        assert_eq!(below(&h), [path.as_str()], "its row, closed");
+        // Its row comes after the whole tree of "/", open here down to the test's folder: as many
+        // rows above it as this computer has folders on the way, and the tree scrolled across to
+        // the folder open, its first rows cut on the left (the middle of the disk's name was out of
+        // the panel: a click there opened nothing). "/" closed by hand, as with its arrow: the two
+        // rows alone, in sight whatever this computer holds.
+        let (slash, _) = h.app.tree_rows.iter().find(|(_, d)| d.is_empty()).expect("no row for \"/\"");
+        let mut state = egui::collapsing_header::CollapsingState::load(&h.ctx, *slash).unwrap();
+        state.set_open(false);
+        state.store(&h.ctx);
+        settle(&mut h);
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(s, r)| s == text && r.left() < 400.0).map(|(_, r)| r.center());
+        assert!(at(&h, &h.app.i18n.t("devices").to_uppercase()).is_none(), "among the devices to unplug");
+        let row = at(&h, "Fake disk").expect("no row for the disk inside");
+        assert!(h.visible("Fake disk"), "the row of the disk inside not in sight");
+        h.click(row);
+        assert_eq!(h.app.dir, path);
+        h.app.set_dir(format!("{path}2024/sea/"));
+        settle(&mut h);
+        let sub = |s: &str| format!("{path}{s}");
+        assert_eq!(below(&h), [path.clone(), sub("2024/"), sub("2024/sea/")], "open once, under its own row");
+        h.app.tx.send(crate::loader::Msg::Devices(Vec::new())).unwrap();
+        h.frame(Vec::new());
+        settle(&mut h);
+        assert!(!h.app.dir.starts_with(&path), "still in the disk unmounted");
+        assert_eq!(h.app.error, Some(h.app.i18n.t_plain("place-unreached-home", &[("place", "Fake disk")])));
+        assert!(at(&h, "Fake disk").is_none(), "the row of a disk unmounted");
+    }
+
+    /// ALBT (Piero, 9/12): a folder of this computer with a very long name open, the tree does not
+    /// slide across to the middle of its name: the other folders beside it are still read whole.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_long_name_open_does_not_slide_the_tree() {
+        if crate::audit_family_1::own_folder("tree::tests::a_long_name_open_does_not_slide_the_tree") {
+            return;
+        }
+        long_name_open("tree-long", false);
+    }
+
+    /// ALBT, on a USB stick: its tree in the Devices block does not slide either.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_long_name_open_does_not_slide_a_stick() {
+        if crate::audit_family_1::own_folder("tree::tests::a_long_name_open_does_not_slide_a_stick") {
+            return;
+        }
+        long_name_open("tree-long-stick", true);
+    }
+
+    /// A folder with a very long name opened beside "aaa" and "zzz", in "This computer" or on a
+    /// stick (`stick`): both still in sight, whole, in the panel.
+    fn long_name_open(name: &str, stick: bool) {
+        use crate::audit_family_1::{Harness, folder};
+        let root = folder(name, &["a.png"]);
+        // A made-up name, as long as a share mounted by GNOME with a long one.
+        let long = format!("smb-share:server=nas-prova,share={}", "cartella-finta-".repeat(12));
+        for d in ["aaa", "zzz", long.as_str()] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        let mut h = Harness::new(&root);
+        let here = h.app.dir.clone();
+        h.until(|app| app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here)).count() > 3, "the subfolders rows of the tree");
+        if stick {
+            // The devices of this computer, sent at the start, taken in first; then the test's stick.
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            h.app.devices = vec![Device { path: format!("/{here}"), ..disk("", false) }];
+        }
+        h.app.set_dir(format!("{here}{long}/"));
+        h.until(|app| !app.reveal, "the folder open shown in the tree");
+        // The scrolling may glide (egui's animation): its end.
+        for _ in 0..90 {
+            h.frame(Vec::new());
+        }
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        assert!(!stick || h.app.devices.len() == 1, "the devices of this computer in place of the test's stick");
+        for name in ["aaa", "zzz"] {
+            let (r, clip) = h.painted.iter().zip(&h.painted_clip).find(|((t, _), c)| t == name && c.left() < 400.0).map(|((_, r), c)| (*r, *c)).unwrap_or_else(|| panic!("{name} not painted in the panel"));
+            assert!(clip.expand(0.5).contains_rect(r), "{name} cut: drawn at {r:?}, the panel shows {clip:?}");
+        }
     }
 
     /// A click on a stick opens the folder last visited on it, if it is still there, otherwise

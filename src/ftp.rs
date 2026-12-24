@@ -21,11 +21,13 @@ use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod data;
 mod listing;
+mod spaces;
+pub(crate) mod stopped;
 mod tls;
-use data::{Data, close_data, open_data, resync};
+use data::{Data, abort, close_data, open_data, resync};
 #[cfg(test)]
 use data::{epsv_port, pasv_port};
-use listing::Item;
+use listing::{Dots, Item};
 pub use tls::{Unknown, forget, pending, trust, unknown};
 #[cfg(test)]
 pub use tls::changed;
@@ -88,8 +90,10 @@ pub struct Server {
     over: AtomicU8,
     /// The server answered MLST "not implemented" (`unique`): not asked again.
     no_mlst: AtomicBool,
-    /// The links to folders the listings showed (`is_known_link`).
+    /// The links the listings showed, to folders and to files (`is_known_link`).
     links: Mutex<HashSet<String>>,
+    /// Its greeting names a server whose LIST writes every link as one (`tree::lists_links`).
+    lists_links: AtomicBool,
 }
 
 const UNKNOWN: u8 = 0;
@@ -309,8 +313,10 @@ macro_rules! with {
     }};
 }
 
-// After `with!`, which it uses.
+// After `with!`, which they use.
+mod stamp;
 mod tree;
+pub(crate) use tree::FileTold;
 
 impl Server {
     /// The server already in use for this address, or a new one (connected at the first request).
@@ -322,7 +328,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default() });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), lists_links: AtomicBool::new(false) });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -349,9 +355,10 @@ impl Server {
             Ok(Err(e)) => return Err(("error-detail", format!("{label}: {e}"))),
             Ok(Ok(s)) => s,
         };
+        self.lists_links.store(tree::lists_links(s.get_welcome_msg().unwrap_or_default()), Ordering::Relaxed);
         // EPSV in IPv6, where PASV cannot work (a Storage Box answers it with 421); PASV in IPv4,
         // where old servers may lack EPSV.
-        if s.get_ref().peer_addr().is_ok_and(|a| a.is_ipv6()) {
+        if s.get_ref().await.peer_addr().is_ok_and(|a| a.is_ipv6()) {
             s.set_mode(Mode::ExtendedPassive);
         } else {
             s.set_mode(Mode::Passive);
@@ -406,20 +413,21 @@ impl Server {
     /// otherwise LIST. A small file of MLSD may be a link: then one LIST of the folder tells the
     /// links (`listing::mark_links`), never a request for each item.
     async fn entries(&self, dir: &str) -> Result<Vec<Item>, Error> {
-        self.entries_for(dir, false).await
+        self.entries_for(dir, false).await.map(|(items, _)| items)
     }
 
     /// `entries` for going down the folders (`walk`, `delete_but`): a folder of MLSD may be a
     /// link too (pyftpdlib, ProFTPD with `ShowSymlinks off`, Pure-FTPd with `-b` follow it), so
     /// one LIST tells the links among the folders as well (audit 27/11 DS7: the deletion went
     /// down such a link and deleted what is in the folder it leads to). If that LIST fails, so
-    /// does this (audit 6/12 T.2); `entries` goes on with MLSD.
-    async fn entries_below(&self, dir: &str) -> Result<Vec<Item>, Error> {
+    /// does this (audit 6/12 T.2); `entries` goes on with MLSD. With the `unique` of the folder
+    /// and of the one above it, where MLSD gives them (`listing::Dots`, `tree.rs`).
+    async fn entries_below(&self, dir: &str) -> Result<(Vec<Item>, Dots), Error> {
         self.entries_for(dir, true).await
     }
 
     /// `entries`; `folders`: a folder of MLSD may be a link (`entries_below`).
-    async fn entries_for(&self, dir: &str, folders: bool) -> Result<Vec<Item>, Error> {
+    async fn entries_for(&self, dir: &str, folders: bool) -> Result<(Vec<Item>, Dots), Error> {
         let (text, mlsd) = with!(self, dir, transfer |c| async {
             match self.listing(&mut c.s, "MLSD", dir).await {
                 Ok(text) => Ok((text, true)),
@@ -430,7 +438,8 @@ impl Server {
             }
         }
         .await)?;
-        let mut items = listing::items(&text, mlsd);
+        let mut items = if mlsd { listing::items(&text, true) } else { self.read_list(dir, &text).await? };
+        let dots = if mlsd { listing::dots(&text) } else { Dots::default() };
         if mlsd && listing::may_hide_links(&items, folders) {
             match with!(self, dir, transfer |c| self.listing(&mut c.s, "LIST", dir).await) {
                 Ok(list) => listing::mark_links(&mut items, &list, folders),
@@ -444,7 +453,7 @@ impl Server {
                 }
             }
         }
-        Ok(items)
+        Ok((items, dots))
     }
 
     /// Is this entry a folder? A symlink is followed.
@@ -472,7 +481,7 @@ impl Server {
             let size = if is_dir { f.size } else { self.file_size(&at, &f).await };
             let path = format!("{at}{}", if is_dir { "/" } else { "" });
             let modified = f.modified.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_default();
-            if is_dir && f.link {
+            if f.link {
                 links.push(path.clone());
             }
             listing.add(path, &f.name, is_dir, size, modified, true);
@@ -482,15 +491,16 @@ impl Server {
         Ok(listing)
     }
 
-    /// The links to folders the listing of `dir` showed, in place of those it showed before.
+    /// The links the listing of `dir` showed, in place of those it showed before.
     fn saw_links(&self, dir: &str, links: Vec<String>) {
         let mut known = self.links.lock().unwrap();
         known.retain(|l| l.strip_prefix(dir).is_none_or(|name| name.trim_end_matches('/').contains('/')));
         known.extend(links);
     }
 
-    /// Whether the folder `path` is a link, as the last listing of its folder showed: Duplicates
-    /// does not go down it (16/12, FTL), as `walk` does not.
+    /// Whether the folder or file `path` is a link, as the last listing of its folder showed:
+    /// Duplicates does not go down it (16/12, FTL), as `walk` does not, nor takes a link to a file
+    /// for a copy of it (23/12, FTPDUP).
     pub fn is_known_link(&self, path: &str) -> bool {
         self.links.lock().unwrap().contains(path)
     }
@@ -591,7 +601,7 @@ impl Server {
             let data = read_up_to(&mut d, len).await?;
             if (data.len() as u64) < len {
                 waited(close_data(&mut c.s, d, false)).await?;
-            } else if let Err(e) = waited(async { c.s.abort(d).await?; resync(&mut c.s).await }).await {
+            } else if let Err(e) = waited(async { abort(&mut c.s, d).await?; resync(&mut c.s).await }).await {
                 log!("ftp: abort after a partial read of {path}: {e}");
                 c.ok = false;
             }
@@ -617,6 +627,7 @@ impl Server {
             with!(self, path, transfer |c| async {
                 let mut d = waited(self.data(&mut c.s, format!("STOR {}", abs(path)), 0)).await?;
                 once(&began)?;
+                crate::save_stop::opened();
                 while let Some(chunk) = chunks.recv().await {
                     match chunk {
                         Ok(chunk) => {
@@ -669,8 +680,18 @@ impl Server {
         Ok(())
     }
 
-    /// Renames or moves a file or folder on the server itself (RNFR, RNTO); `to` must be free.
+    /// Renames or moves a file or folder on the server itself (RNFR, RNTO); `to` must be free. The
+    /// server is asked for `to` itself just before, a file by SIZE, a folder by CWD: many servers
+    /// replace a file there with RNTO, and the listings the callers looked at may leave it out
+    /// (vsftpd, the names with a dot: #459). "Already exists" then. A server without SIZE renames
+    /// as before; one that does not answer is not asked for the rename too.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Error> {
+        let there = if from.ends_with('/') { self.check_dir(to).await } else { self.size(to).await.map(drop) };
+        match there {
+            Ok(()) => return Err(("error-exists", to.to_string())),
+            Err(e) if e.0 == SILENT => return Err(e),
+            Err(_) => {}
+        }
         with!(self, from, |c| c.s.rename(abs(from), abs(to)).await)
     }
 
@@ -731,7 +752,7 @@ impl Server {
                     };
                     if let Some(e) = failed {
                         *pushed.lock().unwrap() = Some(e);
-                        if waited(async { c.s.abort(r).await?; resync(&mut c.s).await }).await.is_err() {
+                        if waited(async { abort(&mut c.s, r).await?; resync(&mut c.s).await }).await.is_err() {
                             c.ok = false;
                         }
                         return Ok(());
@@ -752,11 +773,23 @@ impl Server {
 #[cfg(test)]
 pub(crate) mod tests {
     pub(crate) mod fake;
+    mod aborts;
+    mod broken_links;
+    mod file_links;
+    mod files_told;
+    mod hidden_live;
+    mod hidden_names;
+    mod links_listed;
     mod links_off;
+    mod links_told;
     mod move_told;
+    pub(crate) mod names_told;
     mod pool;
     mod proftpd_live;
+    mod size_told;
     mod slow;
+    mod spaces;
+    mod why_told;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
     /// said in the user's language, with the server's name, as one that does not answer the
@@ -895,12 +928,14 @@ pub(crate) mod tests {
     /// A move of a folder with links to folders left out (#183): only what was copied goes from
     /// the server; the links stay where they were, with the folders that hold them, and the
     /// folder is not gone. Server: `tests/fake.rs` (`move/keep/back` → `move/`, `move/out` →
-    /// `loop/`: on FTP both left out).
+    /// `loop/`: on FTP both left out), listing as one that tells links (`Seen::tells`: where the
+    /// listings do not, nothing goes, B2C of 19/12).
     #[test]
     fn move_keeps_links_left_out() {
         use crate::source::Store;
         use crate::transfer::{Clip, Progress, run};
-        let (target, _) = fake::start();
+        let (target, seen) = fake::start();
+        seen.tells.store(true, std::sync::atomic::Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!("eyecansee-ftp-move-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("dest")).unwrap();
@@ -951,8 +986,9 @@ pub(crate) mod tests {
     /// Audit 27/11 DS7: a link to a folder that MLSD lists as a folder (`type=dir`: pyftpdlib,
     /// ProFTPD with `ShowSymlinks off`, Pure-FTPd with `-b` follow the link) was gone down by the
     /// deletion of the folder that holds it, which deleted what is in the folder it leads to, and
-    /// then failed on the link (RMD). The link goes, where it leads is not touched.
-    /// Server: `tests/fake.rs` (`DIALECTS`, each `link` → `/target/`).
+    /// then failed on the link (RMD). These servers give no lines "." and ".." in MLSD, and
+    /// nothing tells the link without touching it: nothing goes (B2C, 19/12; DELE told it before),
+    /// where it leads least of all. Server: `tests/fake.rs` (`DIALECTS`, each `link` → `/target/`).
     #[test]
     fn ds7_delete_does_not_go_down_a_link_mlsd_calls_a_folder() {
         let (target, seen) = fake::start();
@@ -962,16 +998,16 @@ pub(crate) mod tests {
                 let r = server.delete(&format!("{dir}/")).await;
                 println!("delete of {dir}/: {r:?}; listed {:?}", seen.listed.lock().unwrap());
                 assert!(!seen.deleted("target", "precious.jpg"), "{dir}: the file where the link leads was deleted");
-                assert_eq!(r, Ok(()), "{dir}");
-                assert!(seen.deleted(dir, "link") && seen.deleted("", dir), "{dir}: the link or the folder is still there");
+                assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"), "{dir}");
+                assert!(!seen.deleted(dir, "link") && !seen.deleted("", dir), "{dir}: deleted, not told");
             }
         });
     }
 
     /// Audit 27/11 DS7: the same link gone down by `walk`, so a copy brought the files of the
     /// folder it leads to and a move took them from there. Now it is left out and said (#183).
-    /// Not where LIST too shows the link as a folder (ProFTPD with `ShowSymlinks off`, 16/12, FTL:
-    /// `links_off.rs`, the copy for the 0.80.0).
+    /// Where LIST too shows the link as a folder (ProFTPD with `ShowSymlinks off`, 16/12, FTL), its
+    /// ".." tells it: `links_off.rs`, `links_told.rs` (FCU, 19/12).
     #[test]
     fn ds7_walk_leaves_out_a_link_mlsd_calls_a_folder() {
         let (target, _) = fake::start();
@@ -990,8 +1026,9 @@ pub(crate) mod tests {
     /// Audit 27/11 DS7 (Q2), the other way of MLSD: ProFTPD (`OS.unix=symlink`,
     /// `OS.unix=slink:/…`) and Pure-FTPd (`OS.unix=slink:`) say the link is one. `suppaftp` does
     /// not read that type, and the line was left out: the deletion did not see the link and
-    /// ended with an error (RMD refused, the folder not empty). The link goes (DELE), where it
-    /// leads is not touched, and the folder goes.
+    /// ended with an error (RMD refused, the folder not empty). The link is seen
+    /// (`ds7_os_unix_link_listed_as_a_link`); the folder that holds it, with no lines "." and ".."
+    /// in this MLSD, is not told from a link without touching it: nothing goes (B2C, 19/12).
     #[test]
     fn ds7_delete_with_a_link_mlsd_calls_os_unix() {
         let (target, seen) = fake::start();
@@ -1001,8 +1038,8 @@ pub(crate) mod tests {
                 let r = server.delete(&format!("{dir}/")).await;
                 println!("delete of {dir}/: {r:?}");
                 assert!(!seen.deleted("target", "precious.jpg"), "{dir}: the file where the link leads was deleted");
-                assert_eq!(r, Ok(()), "{dir}");
-                assert!(seen.deleted(dir, "a.jpg") && seen.deleted(dir, "link") && seen.deleted("", dir), "{dir}: the link or the folder is still there");
+                assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"), "{dir}");
+                assert!(!seen.deleted(dir, "a.jpg") && !seen.deleted(dir, "link") && !seen.deleted("", dir), "{dir}: deleted, not told");
             }
             assert!(!seen.deleted("", "target"), "the folder where the links lead was deleted");
         });
@@ -1067,9 +1104,9 @@ pub(crate) mod tests {
     }
 
     /// Audit 6/12 T.2: the same LIST with the line of the link in a form no client reads. A folder
-    /// of MLSD that the LIST does not show counts as a link: the deletion takes the link away
-    /// (DELE), not what it leads to; `walk` leaves it out and says it (#183); `sub`, which the
-    /// LIST shows, is gone down as before.
+    /// of MLSD that the LIST does not show counts as a link: `walk` leaves it out and says it
+    /// (#183); `sub`, which the LIST shows, is gone down as before. The deletion, with no lines
+    /// "." and ".." in this MLSD to tell the folders, deletes nothing (B2C, 19/12).
     /// Server: `tests/fake.rs` (`/list-unread/`, `link` → `/target/`).
     #[test]
     fn t2_list_not_understood_does_not_go_down_the_link() {
@@ -1084,8 +1121,8 @@ pub(crate) mod tests {
             let r = server.delete("list-unread/").await;
             println!("delete of list-unread/: {r:?}; listed {:?}", seen.listed.lock().unwrap());
             assert!(!seen.deleted("target", "precious.jpg"), "the file where the link leads was deleted");
-            assert_eq!(r, Ok(()));
-            assert!(seen.deleted("list-unread/sub", "b.jpg") && seen.deleted("list-unread", "link") && seen.deleted("", "list-unread"));
+            assert_eq!(r.map_err(|e| e.0), Err("delete-folder-or-link"));
+            assert!(!seen.deleted("list-unread/sub", "b.jpg") && !seen.deleted("list-unread", "link") && !seen.deleted("", "list-unread"));
         });
     }
 
@@ -1124,7 +1161,8 @@ pub(crate) mod tests {
     /// the copy stopped there, and the files after it were never copied. Now it is left out, the
     /// others are copied, the message at the end names it with the server's answer (not "early
     /// eof"), and nothing of it is left at the destination. Moved, the files copied go from the
-    /// server, the one not read stays, with its folder. Server: `tests/fake.rs` (`/cut/`).
+    /// server, the one not read stays, with its folder. Server: `tests/fake.rs` (`/cut/`), listing
+    /// as one that tells links (`Seen::tells`, B2C of 19/12).
     #[test]
     fn a_file_not_read_is_left_out_and_said() {
         use crate::source::Store;
@@ -1136,7 +1174,8 @@ pub(crate) mod tests {
             for cut in [false, true] {
                 let to = if cut { "moved/" } else { "copied/" };
                 std::fs::create_dir_all(dir.join(to)).unwrap();
-                let (target, _) = fake::start();
+                let (target, seen) = fake::start();
+                seen.tells.store(true, std::sync::atomic::Ordering::SeqCst);
                 let server = Store::Ftp(super::Server::shared(target));
                 let clip = Clip { op: server.clone(), base: "ftp://test-cut/".into(), paths: vec!["cut/".into()], cut, text: String::new() };
                 let p = Progress::default();
@@ -1243,7 +1282,7 @@ pub(crate) mod tests {
     /// the move said it worked, the folder showed a file of 0 bytes and the server's file was
     /// deleted. On Windows such a name is now left out, alone or in a folder moved, the rest is
     /// moved and the copy ends with a message naming it; elsewhere the name is copied as it is. Server:
-    /// `tests/fake.rs`.
+    /// `tests/fake.rs`, listing as one that tells links (`Seen::tells`, B2C of 19/12).
     #[test]
     fn audit_2_4_windows_colon_in_a_name_from_a_server() {
         use crate::source::Store;
@@ -1258,7 +1297,8 @@ pub(crate) mod tests {
             // The file alone, then its folder: a server each, as found at the start.
             for (path, to) in [("beach/Mare 12:30.jpg", "alone/"), ("beach/", "folder/")] {
                 std::fs::create_dir_all(dir.join(to)).unwrap();
-                let (target, _) = fake::start();
+                let (target, seen) = fake::start();
+                seen.tells.store(true, std::sync::atomic::Ordering::SeqCst);
                 let server = Store::Ftp(super::Server::shared(target));
                 let clip = Clip { op: server.clone(), base: "ftp://test-colon/".into(), paths: vec![path.into()], cut: true, text: String::new() };
                 let p = Progress::default();
@@ -1373,8 +1413,14 @@ pub(crate) mod tests {
     /// A move on the fake server with Replace for each item (`fake.rs`): what `run` gave, and
     /// the items gone.
     fn moved_on_the_server(items: &[&str], to_dir: &str) -> (std::sync::Arc<fake::Seen>, Vec<String>, Result<(), crate::source::Error>) {
+        moved_on(items, to_dir, false)
+    }
+
+    /// `moved_on_the_server`; `tells`: the server lists as one that tells links (`Seen::tells`).
+    fn moved_on(items: &[&str], to_dir: &str, tells: bool) -> (std::sync::Arc<fake::Seen>, Vec<String>, Result<(), crate::source::Error>) {
         use crate::transfer::{Choice, Clip, Progress, run};
         let (target, seen) = fake::start();
+        seen.tells.store(tells, std::sync::atomic::Ordering::SeqCst);
         let server = crate::source::Store::Ftp(super::Server::shared(target));
         let paths: Vec<String> = items.iter().map(|i| i.to_string()).collect();
         let replace = paths.iter().map(|p| (p.clone(), Choice::Replace)).collect();
@@ -1417,17 +1463,44 @@ pub(crate) mod tests {
         assert_eq!(names_on(&seen, "photos/album"), ["x.jpg"], "nothing left aside");
     }
 
+    /// Audit F.1 of 27/11 (#195) on FTP, a level below (FCU, 19/12): `f1-from/album/` cut and
+    /// merged (Replace) into `f1-to/`, whose `album` is a real folder but holds `2024`, a link of
+    /// the server to `f1-from/album/2024/`. Each file of `2024` was written over itself through the
+    /// link, then deleted as the original. The move stops before anything is written, saying so.
+    #[test]
+    fn fcu_ftp_folder_merged_into_a_folder_with_a_link_to_itself() {
+        let (seen, gone, r) = moved_on_the_server(&["f1-from/album/"], "f1-to/");
+        println!("paste: {r:?}, gone: {gone:?}, sent: {:?}", seen.stors.lock().unwrap());
+        assert!(!seen.deleted("f1-from/album/2024", "x.jpg"), "x.jpg is gone (paste: {r:?}, gone: {gone:?})");
+        assert!(seen.stors.lock().unwrap().is_empty(), "written over itself: {:?}", seen.stors.lock().unwrap());
+        assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    /// The same with a server that has LIST only, no MLSD nor MLST (as vsftpd): the `unique` of
+    /// MLST cannot tell the link (`/f2-to/album/2024`, a link to `/f2-from/album/2024/`).
+    #[test]
+    fn fcu_ftp_merged_into_a_folder_with_a_link_to_itself_list_only() {
+        let (seen, gone, r) = moved_on_the_server(&["f2-from/album/"], "f2-to/");
+        println!("paste: {r:?}, gone: {gone:?}, sent: {:?}", seen.stors.lock().unwrap());
+        assert!(!seen.deleted("f2-from/album/2024", "x.jpg"), "x.jpg is gone (paste: {r:?}, gone: {gone:?})");
+        assert!(seen.stors.lock().unwrap().is_empty(), "written over itself: {:?}", seen.stors.lock().unwrap());
+        assert_eq!(r.map_err(|e| e.0), Err("error-move-same-item"));
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
     /// Next to the two above: a move on the same FTP server with Replace onto an item that is
     /// another one still replaces it. A file over a file with its name (`loop/a.jpg` into `move/`),
-    /// a folder merged into a real folder with its name (`other/album/` into `photos/`).
+    /// a folder merged into a real folder with its name (`other/album/` into `photos/`), on a
+    /// server whose listings tell links (`Seen::tells`: where they do not, nothing goes, B2C).
     #[test]
     fn f1_ftp_replace_onto_another_item_still_moves() {
-        let (seen, gone, r) = moved_on_the_server(&["loop/a.jpg"], "move/");
+        let (seen, gone, r) = moved_on(&["loop/a.jpg"], "move/", true);
         assert_eq!((r, gone), (Ok(()), vec!["loop/a.jpg".to_string()]));
         assert!(seen.deleted("move", "a.jpg"), "the file there was replaced");
         assert_eq!(names_on(&seen, "loop"), ["again"]);
         assert!(names_on(&seen, "move").contains(&"a.jpg".to_string()));
-        let (seen, gone, r) = moved_on_the_server(&["other/album/"], "photos/");
+        let (seen, gone, r) = moved_on(&["other/album/"], "photos/", true);
         assert_eq!((r, gone), (Ok(()), vec!["other/album/".to_string()]));
         assert_eq!(seen.stored.lock().unwrap().get("/photos/album/y.jpg").map(Vec::as_slice), Some(&b"not a jpeg"[..]));
         assert!(seen.deleted("other/album", "y.jpg") && seen.deleted("other", "album"));

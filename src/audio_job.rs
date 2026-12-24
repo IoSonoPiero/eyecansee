@@ -6,9 +6,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::batch::{Progress, SKIP_VIDEO, keep_thumbnail};
 use crate::ffmpeg_files::{Input, Output, failed, send};
+use crate::ffmpeg_tracks::Tracks;
+use crate::mp4_data::DataTracks;
 use crate::source::{self, Store};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,11 +31,28 @@ fn ext_of(file: &str) -> String {
     file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// The metadata copied, then the file. MP4, MOV and their kin write only a few tags unless asked,
-/// as in `ffmpeg::args`.
+/// FFmpeg's muxer for the container of `file`, by its extension, as `ffmpeg_tracks` names those
+/// that hold subtitles; empty for the others.
+pub(crate) fn muxer_of(file: &str) -> &'static str {
+    match ext_of(file).as_str() {
+        "mp4" | "m4v" | "3gp" => "mp4",
+        "mov" => "mov",
+        "mkv" => "matroska",
+        "webm" => "webm",
+        _ => "",
+    }
+}
+
+/// Whether FFmpeg writes only a few tags into `file` unless asked, as in `ffmpeg::args`: MP4, MOV and
+/// their kin. `tags` then puts them in their places.
+fn few_tags(file: &str) -> bool {
+    matches!(ext_of(file).as_str(), "mp4" | "m4v" | "mov" | "3gp" | "m4a")
+}
+
+/// The metadata copied, then the file.
 fn output(a: &mut Vec<String>, file: &str) {
     a.extend(["-map_metadata".into(), "0".into()]);
-    if matches!(ext_of(file).as_str(), "mp4" | "m4v" | "mov" | "3gp" | "m4a") {
+    if few_tags(file) {
         a.extend(["-movflags".into(), "+use_metadata_tags".into()]);
     }
     a.push(file.into());
@@ -48,6 +68,7 @@ pub fn strip_args(input: &str, file: &str, data: bool) -> Vec<String> {
     if !data {
         a.extend(["-map".into(), "-0:d".into()]);
     }
+    a.extend(crate::ffmpeg_tracks::marks_kept(muxer_of(file)).iter().map(|s| s.to_string()));
     a.extend(["-c".into(), "copy".into()]);
     output(&mut a, file);
     a
@@ -108,11 +129,12 @@ pub fn new_names(job: AudioJob, name: &str, codecs: &[String], taken: &HashSet<S
         .collect()
 }
 
-/// The codecs of the audio tracks of a local file. `ffmpeg -i` without an output ends with an
-/// error, after listing the streams.
-fn tracks(program: &Path, input: &Path) -> Result<Vec<String>, String> {
+/// The codecs of the audio tracks of a local file, and all its tracks. `ffmpeg -i` without an
+/// output ends with an error, after listing the streams.
+fn tracks(program: &Path, input: &Path) -> Result<(Vec<String>, Tracks), String> {
     let out = crate::ffmpeg::describe(program, input).output().map_err(|e| e.to_string())?;
-    Ok(audio_codecs(&String::from_utf8_lossy(&out.stderr)))
+    let text = String::from_utf8_lossy(&out.stderr);
+    Ok((audio_codecs(&text), Tracks::of(&text)))
 }
 
 /// One video of `batch::run`: the new files written into the folder `dest` of `out` with free
@@ -128,19 +150,33 @@ pub async fn run(op: &Store, (base, path): (&str, &str), out: &Store, dest: &str
     let input = Input::fetch(op, path, (out, dest), p).await?;
     // The same pictures without the audio: the original's thumbnail, not a frame made again.
     let thumb = (job == AudioJob::Strip).then(|| crate::thumbcache::stored(base, path)).flatten();
-    write(&program, &input, (out, dest), job, taken, thumb, crate::mp4::copy_preview).await.map_err(|e| e.unwrap_or_else(|e| failed(&name, e)))
+    write(&program, &input, (out, dest), job, taken, thumb, PUT).await.map_err(|e| e.unwrap_or_else(|e| failed(&name, e)))
 }
 
 /// What writes the camera's preview of a video into its copy (`mp4::copy_preview`).
 pub(crate) type PutPreview = fn(&Path, &Path) -> std::io::Result<bool>;
 
+/// What writes the camera's data tracks of a video into its copy (`mp4_data::copy_data_tracks`),
+/// stopped by Cancel.
+pub(crate) type PutData = fn(&Path, &Path, &AtomicBool) -> std::io::Result<DataTracks>;
+
+/// What writes into a copy what the camera stored beside the picture and the sound, which
+/// FFmpeg leaves out; in the tests also on a disk that fills up.
+#[derive(Clone, Copy)]
+pub(crate) struct Put {
+    pub(crate) preview: PutPreview,
+    pub(crate) data: PutData,
+}
+
+pub(crate) const PUT: Put = Put { preview: crate::mp4::copy_preview, data: crate::mp4_data::copy_data_tracks };
+
 /// The work of `run` once the video is a local file, the preview written by `put`. `Err(Ok)`: an
 /// error with its Fluent id, `Err(Err)`: what ffmpeg or the copy said.
-async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: AudioJob, taken: &mut HashSet<String>, thumb: Option<(u64, Vec<u8>)>, put: PutPreview) -> Result<Vec<String>, Result<source::Error, String>> {
+async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: AudioJob, taken: &mut HashSet<String>, thumb: Option<(u64, Vec<u8>)>, put: Put) -> Result<Vec<String>, Result<source::Error, String>> {
     // The original's name: a temporary copy has another one.
     let name = input.name.clone();
     let (p, file) = (program.to_path_buf(), input.file.clone());
-    let codecs = tokio::task::spawn_blocking(move || tracks(&p, &file)).await.unwrap_or_else(|e| Err(e.to_string())).map_err(Err)?;
+    let (codecs, all) = tokio::task::spawn_blocking(move || tracks(&p, &file)).await.unwrap_or_else(|e| Err(e.to_string())).map_err(Err)?;
     if codecs.is_empty() {
         return Err(Ok((NO_AUDIO, name)));
     }
@@ -148,46 +184,115 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
     let mut outputs = Output::free_all(out, dest, &names).await.map_err(Ok)?;
     let paths: Vec<String> = outputs.iter().map(|o| o.file.to_string_lossy().into_owned()).collect();
     let source = input.file.to_string_lossy().into_owned();
-    // With the data tracks, unless FFmpeg could not copy them.
-    let mut data = true;
+    // The data tracks of a camera's MP4 or MOV are copied after FFmpeg (VTR), which loses those
+    // it does not know; the others with FFmpeg, unless it could not copy them.
+    let camera = job == AudioJob::Strip && {
+        let file = input.file.clone();
+        tokio::task::spawn_blocking(move || crate::mp4_data::has_data_tracks(&file)).await.unwrap_or(false)
+    };
+    let mut data = !camera;
     let mut r = match job {
         AudioJob::Strip => input.ffmpeg(program, strip_args(&source, &paths[0], data)).await,
         AudioJob::Extract => input.ffmpeg(program, extract_args(&source, &paths)).await,
     };
-    if job == AudioJob::Strip && r.is_err() && !input.cancelled() {
+    if job == AudioJob::Strip && data && r.is_err() && !input.cancelled() {
         log!("ffmpeg: again without the data tracks");
         data = false;
         r = input.ffmpeg(program, strip_args(&source, &paths[0], data)).await;
     }
-    let mut without_preview = false;
+    let mut without = (false, false);
     if r.is_ok() && job == AudioJob::Strip {
-        (r, without_preview) = with_preview(program, input, &outputs[0], (&source, data), thumb, put).await;
+        (r, without) = with_camera(program, input, &outputs[0], (&source, data, camera), thumb, put).await;
+        if r.is_ok() {
+            subtitles_off(muxer_of(&name), &all, &outputs[0]).await;
+        }
+    } else if r.is_ok() {
+        for o in &outputs {
+            r = r.and(tags(program, input, o, &[]).await);
+        }
     }
     send(out, &mut outputs, &input.phases, r.map_err(Err), Err).await?;
-    if without_preview {
-        input.phases.p.no_preview.lock().unwrap().push(outputs[0].name().to_string());
+    let p = &input.phases.p;
+    for (left_out, names) in [(without.0, &p.no_preview), (without.1, &p.data_not_written)] {
+        if left_out {
+            names.lock().unwrap().push(outputs[0].name().to_string());
+        }
     }
     taken.extend(outputs.iter().map(|o| o.name().to_string()));
     Ok(outputs.iter().map(|o| o.to.clone()).collect())
 }
 
 /// The video without its audio, made by FFmpeg from `source` into `output` (with the data tracks
-/// when `data`): the camera's preview put in (`preview`) and the thumbnail kept. A write of the
-/// preview that fails may leave the copy cut off half way (a full disk): the copy is made again
-/// without the preview, and `true` says so (#216). The result is that of FFmpeg's new run.
-async fn with_preview(program: &Path, input: &Input, output: &Output, (source, data): (&str, bool), thumb: Option<(u64, Vec<u8>)>, put: PutPreview) -> (Result<(), String>, bool) {
-    let (copied, without) = match preview(&input.file, output, put).await {
-        Ok(copied) => (copied, false),
+/// when `data`): the camera's preview put in (`put.preview`), its data tracks too when `camera`
+/// (`put.data`, VTR), and the thumbnail kept. A write that fails may leave the copy cut off half
+/// way (a full disk): the copy is made again without them, and the two flags say what it lacks,
+/// the preview (#216) and the data tracks. The result is that of FFmpeg's new run.
+async fn with_camera(program: &Path, input: &Input, output: &Output, (source, data, camera): (&str, bool, bool), thumb: Option<(u64, Vec<u8>)>, put: Put) -> (Result<(), String>, (bool, bool)) {
+    let again = || input.ffmpeg(program, strip_args(source, &output.file.to_string_lossy(), data));
+    let (mut copied, mut without) = match preview(&input.file, output, put.preview).await {
+        Ok(copied) => (copied, (false, false)),
         Err(e) => {
             log!("ffmpeg: the camera's preview not copied ({e}): the copy made again without it");
-            (false, true)
+            (false, (true, false))
         }
     };
-    let r = if without { input.ffmpeg(program, strip_args(source, &output.file.to_string_lossy(), data)).await } else { Ok(()) };
+    let mut r = if without.0 { again().await } else { Ok(()) };
+    if r.is_ok() && camera {
+        match data_tracks(input, output, put.data).await {
+            Ok(c) => without.1 = c == DataTracks::NotWritten,
+            Err(e) if input.cancelled() => r = Err(e),
+            Err(e) => {
+                log!("ffmpeg: the camera's data tracks not copied ({e}): the copy made again without them");
+                (without, copied) = ((without.0 || copied, true), false);
+                r = again().await;
+            }
+        }
+    }
+    // Before the thumbnail, kept with the size of the file.
+    if r.is_ok() {
+        r = tags(program, input, output, &[]).await;
+    }
     if r.is_ok() {
         keep_thumb(output, thumb, copied).await;
     }
     (r, without)
+}
+
+/// The camera's data tracks copied by `put` from the original into the new video (VTR). `Err`:
+/// the copy may be cut off, to be made again, or Cancel (`Input::cancelled`).
+pub(crate) async fn data_tracks(input: &Input, output: &Output, put: PutData) -> Result<DataTracks, String> {
+    let (original, to, p) = (input.file.clone(), output.file.clone(), input.phases.p.clone());
+    let copied = tokio::task::spawn_blocking(move || put(&original, &to, &p.cancel)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    log!("ffmpeg: the camera's data tracks of {}: {copied:?}", output.to);
+    Ok(copied)
+}
+
+/// The tags of the new MP4, MOV or M4A, with those of `extra`, put by `mp4::tags` where File Explorer
+/// looks and where phones do (#457); nothing for a file of another kind. When they cannot be, the new
+/// file stays as FFmpeg (`program`) made it, with every tag, and the log says so. `Err`: Cancel.
+pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)]) -> Result<(), String> {
+    // By the name asked: a temporary file may have the ending of the original.
+    if !few_tags(output.name()) {
+        return Ok(());
+    }
+    let (program, original, to) = (program.to_path_buf(), input.file.clone(), output.file.clone());
+    let (extra, p) = (extra.to_vec(), input.phases.p.clone());
+    let kept = tokio::task::spawn_blocking(move || crate::mp4::tags::keep(&program, &original, &to, &extra, &p.cancel)).await;
+    if input.cancelled() {
+        return Err("cancelled".into());
+    }
+    match kept.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
+        Ok(written) => log!("ffmpeg: the classic tags of {}: {}", output.to, if written { "written" } else { "none to write" }),
+        Err(e) => log!("ffmpeg: the classic tags of {} not written ({e}): the file as FFmpeg made it", output.to),
+    }
+    Ok(())
+}
+
+/// The subtitles off in the original, whose `tracks` these are, turned off in the new file of
+/// `muxer` too, after all else is written into it (`ffmpeg_tracks::keep_off`, SUBDEF).
+pub(crate) async fn subtitles_off(muxer: &'static str, tracks: &Tracks, output: &Output) {
+    let (tracks, file) = (tracks.clone(), output.file.clone());
+    let _ = tokio::task::spawn_blocking(move || crate::ffmpeg_tracks::keep_off(muxer, &tracks, &file)).await;
 }
 
 /// The camera's preview, which FFmpeg leaves out, copied by `put` from the original into the
@@ -246,18 +351,17 @@ mod tests {
         let a = strip_args("in.mp4", "out.mp4", true).join(" ");
         assert!(a.ends_with("-i in.mp4 -map 0 -map -0:a -c copy -map_metadata 0 -movflags +use_metadata_tags out.mp4"), "{a}");
         let a = strip_args("in.mkv", "out.mkv", false).join(" ");
-        assert!(a.ends_with("-map 0 -map -0:a -map -0:d -c copy -map_metadata 0 out.mkv"), "{a}");
+        assert!(a.ends_with("-map 0 -map -0:a -map -0:d -disposition +0 -default_mode passthrough -c copy -map_metadata 0 out.mkv"), "{a}");
         let a = extract_args("in.mkv", &["a.m4a".into(), "b.opus".into()]).join(" ");
         assert!(a.ends_with("-i in.mkv -vn -map 0:a:0 -c:a copy -map_metadata 0 -movflags +use_metadata_tags a.m4a -vn -map 0:a:1 -c:a copy -map_metadata 0 b.opus"), "{a}");
     }
 
-    /// Audit 4.16: the files `output` asks for every tag (`-movflags +use_metadata_tags`), for
-    /// every name it is given. Copy without sound writes the original's own name, and only videos
+    /// Audit 4.16: the files `output` asks for every tag, and `tags` then goes through, for every name
+    /// it is given. Copy without sound writes the original's own name, and only videos
     /// reach it (`decode::is_video`, through `selection::kind`); Save the sound as a file writes
     /// the names of `audio_ext`. "3g2" is neither: `output` never sees it.
     #[test]
     fn metadata_tags_for_every_name_written() {
-        let tags = |name: &str| strip_args("in", name, true).join(" ").contains("-movflags +use_metadata_tags");
         let videos: [(&str, bool); 16] = [
             ("mp4", true),
             ("m4v", true),
@@ -279,12 +383,12 @@ mod tests {
         for (e, with_tags) in videos {
             let name = format!("a.{e}");
             assert!(crate::decode::is_video(&name), "{name} is a video");
-            assert_eq!(tags(&new_names(AudioJob::Strip, &name, &[], &HashSet::new())[0]), with_tags, "{name}");
+            assert_eq!(few_tags(&new_names(AudioJob::Strip, &name, &[], &HashSet::new())[0]), with_tags, "{name}");
         }
         let codecs = ["aac", "alac", "opus", "mp3", "flac", "vorbis", "ac3", "eac3", "amr_nb", "amr_wb", "pcm_s16le", "pcm_u8", "truehd"];
         for codec in codecs {
             let name = &new_names(AudioJob::Extract, "a.mp4", &[codec.to_string()], &HashSet::new())[0];
-            assert_eq!(tags(name), name.ends_with(".m4a"), "{codec}: {name}");
+            assert_eq!(few_tags(name), name.ends_with(".m4a"), "{codec}: {name}");
         }
         assert!(!crate::decode::is_video("a.3g2"), "3g2 became a video: `output` reaches it");
     }
@@ -299,7 +403,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-name-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("ffmpeg");
-        let text = "#!/bin/sh\nprev=\nfor a; do [ \"$prev\" = -i ] && input=$a; prev=$a; last=$a; done\nif [ $# -le 5 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp \"$input\" \"$last\"\n";
+        let text = "#!/bin/sh\nprev=\nfor a; do [ \"$prev\" = -i ] && input=$a; prev=$a; last=$a; done\n[ \"$last\" = - ] && exit 1\nif [ $# -le 5 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp \"$input\" \"$last\"\n";
         std::fs::write(&script, text).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
@@ -308,7 +412,7 @@ mod tests {
             o.write("trip/v-name.mp4", b"the video".to_vec()).await.unwrap();
             let input = Input::fetch(&op, "trip/v-name.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
             let mut taken = HashSet::new();
-            let saved = write(&script, &input, (&op, "out/"), AudioJob::Extract, &mut taken, None, crate::mp4::copy_preview).await.unwrap();
+            let saved = write(&script, &input, (&op, "out/"), AudioJob::Extract, &mut taken, None, PUT).await.unwrap();
             assert_eq!(saved, ["out/v-name.m4a"]);
             assert_eq!(op.read("out/v-name.m4a").await.unwrap(), b"the video");
         });
@@ -384,14 +488,14 @@ mod tests {
         let moov_at = made.len() - 8 - 12 - 8 - 28;
         std::fs::write(dir.join("made.mp4"), &made).unwrap();
         let script = dir.join("ffmpeg");
-        let text = format!("#!/bin/sh\nfor a; do last=$a; done\nif [ $# -le 5 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp '{}' \"$last\"\n", dir.join("made.mp4").display());
+        let text = format!("#!/bin/sh\nfor a; do last=$a; done\n[ \"$last\" = - ] && exit 1\nif [ $# -le 5 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\ncp '{}' \"$last\"\n", dir.join("made.mp4").display());
         std::fs::write(&script, text).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let p = Arc::new(Progress::default());
         let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(&op, "cam.mp4", (&op, "out/"), &p).await.unwrap();
-            write(&script, &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, full::full_disk).await
+            write(&script, &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, Put { preview: full::full_disk, ..PUT }).await
         });
         let delivered = std::fs::read(dir.join("out").join("cam.mp4")).ok();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -406,6 +510,174 @@ mod tests {
             }
             Err(e) => assert!(delivered.is_none(), "{e:?}: the broken copy left in the folder"),
         }
+    }
+
+    /// VTR (Piero, 19/12): Copy without audio of a camera's video with a data track (a GoPro's
+    /// GPS, made up here) lost it, or wrote it where it could no longer be read. Now the copy has
+    /// the same samples, without the audio, and FFmpeg reads all of it; Copy without audio has no
+    /// Keep the metadata, they always go. When they cannot be written (a disk that fills up, or a
+    /// copy cut off), the copy is whole without them and the summary names it.
+    #[cfg(unix)]
+    #[test]
+    fn camera_data_tracks_kept_without_audio() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac"]) {
+            return crate::test_skip::skip(&why);
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac", "gps.mp4"]).status();
+        assert!(made.unwrap().success());
+        let samples: [&[u8]; 2] = [b"made-up GPS 1", b"made-up GPS 2"];
+        crate::mp4_data::tests::put_data_track(&dir.join("gps.mp4"), &samples);
+        /// Writes a few bytes over the copy, then stops: a made-up full disk.
+        fn cut_off(_: &Path, copy: &Path, _: &AtomicBool) -> std::io::Result<DataTracks> {
+            std::fs::write(copy, b"cut off")?;
+            Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cases = [("kept/", PUT, false), ("full/", Put { data: crate::mp4_data::tests::full_disk, ..PUT }, true), ("cut/", Put { data: cut_off, ..PUT }, true)];
+        for (sub, put, lost) in cases {
+            std::fs::create_dir(dir.join(sub)).unwrap();
+            let p = Arc::new(Progress::default());
+            let saved = rt.block_on(async {
+                let input = Input::fetch(&op, "gps.mp4", (&op, sub), &p).await.unwrap();
+                write(Path::new("ffmpeg"), &input, (&op, sub), AudioJob::Strip, &mut HashSet::new(), None, put).await.unwrap()
+            });
+            let file = dir.join(sub).join("gps.mp4");
+            let about = std::process::Command::new("ffmpeg").args(["-hide_banner", "-i"]).arg(&file).output().unwrap();
+            let about = String::from_utf8_lossy(&about.stderr);
+            let whole = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&file).args(["-f", "null", "-"]).output().unwrap();
+            assert_eq!(saved, [format!("{sub}gps.mp4")]);
+            assert!(whole.status.success() && whole.stderr.is_empty(), "{sub}: {}", String::from_utf8_lossy(&whole.stderr));
+            assert!(audio_codecs(&about).is_empty() && about.contains("Video: mpeg4"), "{sub}: {about}");
+            let data = crate::mp4_data::tests::data_of(&file);
+            if lost {
+                assert!(data.is_empty() && !about.contains("Data: "), "{sub}: {about}");
+                assert_eq!(*p.data_not_written.lock().unwrap(), ["gps.mp4"], "{sub}: the summary names it");
+            } else {
+                assert_eq!(data, [[samples.concat()]], "{sub}");
+                assert!(about.contains("Data: ") && p.data_not_written.lock().unwrap().is_empty(), "{sub}: {about}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit V.1 of the 0.80.0: Cancel while the data tracks are copied: no new file is left, the
+    /// original is as it was, and the summary does not name the video as saved without them.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_while_the_data_tracks_are_copied() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac"]) {
+            return crate::test_skip::skip(&why);
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac", "gps.mp4"]).status();
+        assert!(made.unwrap().success());
+        crate::mp4_data::tests::put_data_track(&dir.join("gps.mp4"), &[b"made-up GPS"]);
+        let before = std::fs::read(dir.join("gps.mp4")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let p = Arc::new(Progress::default());
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &p).await.unwrap();
+            let put = Put { data: crate::mp4_data::tests::cancelled, ..PUT };
+            write(Path::new("ffmpeg"), &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, put).await
+        });
+        let left: Vec<_> = std::fs::read_dir(dir.join("out")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let after = std::fs::read(dir.join("gps.mp4")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(r, Err(Err(_))), "{r:?}");
+        assert!(left.is_empty(), "{left:?} left in the folder");
+        assert!(after == before, "the original touched");
+        assert!(p.data_not_written.lock().unwrap().is_empty());
+    }
+
+    /// SUBDEF (#442): Copy without audio of a video with its subtitles off turned the first one on,
+    /// in an MP4 or a MOV (also with chapters, a camera's preview and its data tracks, all made
+    /// up) and, when there are two, in an MKV; a player showed it by itself. Each stays as it is
+    /// in the original, one that is on too.
+    #[cfg(unix)]
+    #[test]
+    fn subtitles_stay_as_they_are_without_audio() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac", "srt", "mov_text"]) {
+            return crate::test_skip::skip(&why);
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-subtitles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("fake.srt"), "1\n00:00:00,000 --> 00:00:00,800\nMade-up line\n").unwrap();
+        std::fs::write(dir.join("chapters.txt"), ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=Made-up chapter\n").unwrap();
+        let ffmpeg = |args: &[&str]| assert!(std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y"]).args(args).status().unwrap().success(), "{args:?}");
+        let mkv = |name: &str, first: &str, second: &str| ffmpeg(&["-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-i", "fake.srt", "-i", "fake.srt", "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "mpeg4", "-c:a", "aac", "-c:s", "srt", "-default_mode", "passthrough", "-disposition:s:0", first, "-disposition:s:1", second, name]);
+        mkv("off.mkv", "0", "0");
+        mkv("second.mkv", "0", "default");
+        // FFmpeg cannot write an MP4 or a MOV with every subtitle off: turned off here.
+        let off = Tracks::read(Path::new("ffmpeg"), &dir.join("off.mkv"));
+        for (name, muxer) in [("off.mp4", "mp4"), ("cam.mp4", "mp4"), ("off.mov", "mov")] {
+            let chapters = if name == "cam.mp4" { "0" } else { "1" };
+            ffmpeg(&["-i", "off.mkv", "-i", "chapters.txt", "-map", "0", "-map_chapters", chapters, "-c", "copy", "-c:s", "mov_text", name]);
+            crate::ffmpeg_tracks::keep_off(muxer, &off, &dir.join(name));
+        }
+        ffmpeg(&["-i", "second.mkv", "-map", "0", "-c", "copy", "-c:s", "mov_text", "second.mp4"]);
+        crate::mp4::tests::put_camera_preview(&dir.join("cam.mp4"), &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+        crate::mp4_data::tests::put_data_track(&dir.join("cam.mp4"), &[b"made-up gps"]);
+        let on = |file: &Path| -> Vec<bool> { Tracks::read(Path::new("ffmpeg"), file).subtitles.iter().map(|t| t.default).collect() };
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut wrong = Vec::new();
+        for (name, want) in [("off.mp4", [false, false]), ("cam.mp4", [false, false]), ("off.mov", [false, false]), ("off.mkv", [false, false]), ("second.mp4", [false, true]), ("second.mkv", [false, true])] {
+            assert_eq!(on(&dir.join(name)), want, "{name}: the original");
+            rt.block_on(async {
+                let input = Input::fetch(&op, name, (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(Path::new("ffmpeg"), &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, PUT).await.unwrap();
+            });
+            let file = dir.join("out").join(name);
+            let whole = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&file).args(["-f", "null", "-"]).output().unwrap();
+            if on(&file) != want || !whole.status.success() || !whole.stderr.is_empty() {
+                wrong.push(format!("{name}: on {:?}, not {want:?}; {}", on(&file), String::from_utf8_lossy(&whole.stderr)));
+            }
+        }
+        let cam = dir.join("out/cam.mp4");
+        let (preview, data) = (crate::mp4::tests::camera_preview_of(&cam).is_some(), crate::mp4_data::tests::data_of(&cam).len());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!((preview, data), (true, 1), "the camera's preview and data track");
+    }
+
+    /// #457: the video without its audio, and the audio alone in an M4A, have the title where
+    /// Windows' File Explorer looks and the phone's own keys; the thumbnail kept for the video is
+    /// found with the size the file has in the end. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn classic_tags_and_the_phones() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac"]) {
+            return crate::test_skip::skip(&why);
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-tags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac", "-metadata", "title=Made-up title", "-metadata", "com.android.version=99", "-movflags", "+use_metadata_tags", "tagged-phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut got = Vec::new();
+        for (job, new) in [(AudioJob::Strip, "tagged-phone.mp4"), (AudioJob::Extract, "tagged-phone.m4a")] {
+            let thumb = (job == AudioJob::Strip).then(|| (0, b"made-up thumbnail".to_vec()));
+            let saved = rt.block_on(async {
+                let input = Input::fetch(&op, "tagged-phone.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(Path::new("ffmpeg"), &input, (&op, "out/"), job, &mut HashSet::new(), thumb, PUT).await.unwrap()
+            });
+            let bytes = std::fs::read(dir.join("out").join(new)).unwrap();
+            let classic = bytes.windows(8).enumerate().any(|(i, w)| w[..4] == *b"\xA9nam" && bytes[i + 8..].starts_with(b"data"));
+            let keys = bytes.windows(19).any(|w| w == b"com.android.version");
+            let thumb = crate::thumbcache::take(&saved[0], bytes.len() as u64).is_some();
+            got.push((new, classic, keys, thumb));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [("tagged-phone.mp4", true, true, true), ("tagged-phone.m4a", true, true, false)]);
     }
 
     /// The jobs that copy the streams (both audio jobs and "Same as the original") on

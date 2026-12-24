@@ -29,7 +29,7 @@ pages![
     "index", "start", "grid", "folders", "address", "bookmarks", "selection", "viewer", "metadata", "slideshow", "video",
     "model-3d", "model-export", "cad", "pdf", "editor", "editor-marquee", "editor-lines", "editor-draw", "editor-text", "editor-lens",
     "editor-stamps", "editor-cover", "editor-filters", "editor-crop", "editor-colors", "editor-save", "rotate", "save-as",
-    "convert", "convert-video", "print", "copy-move", "rename", "delete", "new-image", "duplicates", "devices", "phone", "servers",
+    "convert", "convert-video", "print", "copy-move", "rename", "delete", "new-image", "duplicates", "encrypt", "devices", "phone", "servers",
     "server-manager", "passwords", "options", "updates", "components", "keyboard", "formats", "limits",
 ];
 
@@ -50,12 +50,12 @@ images![
     [
         "trash-strip", "phone", "bookmarks-menu", "cad", "convert", "convert-video", "devices", "duplicates", "editor", "editor-crop",
         "editor-props", "metadata-panel", "model-3d", "new-image", "open-location", "options", "save-as", "server-manager",
-        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles", "pdf",
+        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles", "pdf", "print", "encrypt",
     ],
     "it": [
         "trash-strip", "phone", "bookmarks-menu", "cad", "convert", "convert-video", "devices", "duplicates", "editor", "editor-crop",
         "editor-props", "metadata-panel", "model-3d", "new-image", "open-location", "options", "save-as", "server-manager",
-        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles", "pdf",
+        "side-panel", "start", "tips", "video", "viewer", "viewer-360", "drag", "video-subtitles", "pdf", "print", "encrypt",
     ],
 ];
 
@@ -407,9 +407,16 @@ impl App {
         });
         if self.help.open && self.help.page == id {
             self.help.open = false;
-        } else {
-            self.open_help(id);
+            return;
         }
+        // The pages of a PDF have a section of the page on PDFs, not a page of their own.
+        #[cfg(feature = "pdf")]
+        if id == "pdf" && self.pdf_pages_shown() {
+            let title = self.i18n.t("pdfpages-help-section");
+            self.open_help_at(id, &title);
+            return;
+        }
+        self.open_help(id);
     }
 
     /// Opens the guide on the page `id` at its section `title` (`Guide::at`).
@@ -715,7 +722,7 @@ mod tests {
     fn pages_and_points() {
         let ids = |lang| PAGES.iter().filter(|p| p.0 == lang).map(|p| p.1).collect::<Vec<_>>();
         assert_eq!(ids("en"), ids("it"));
-        assert_eq!(ids("en").len(), 48);
+        assert_eq!(ids("en").len(), 49);
         assert_eq!(page_id("help:editor-crop"), Some("editor-crop"));
         assert_eq!(page_id("grid"), Some("grid"));
         // Built at run time: a "help:…" literal must name a real page (help_check).

@@ -61,16 +61,15 @@ impl App {
 
     fn image_ops(&self) -> Vec<Op> {
         let t = |id| self.i18n.t(id);
-        let viewing = self.viewing.is_some();
         // As the Image menu: in the viewer the picture shown, in the grid the pictures chosen.
         let rotate = |op, icon, label, keys| Op { icon, label, keys: t(keys), act: Act::Transform(op, None), off: self.turn_op_off(op) };
+        let (edit_label, edit, edit_off) = self.edit_entry(None);
         vec![
             rotate(transform::Op::Ccw, Line::RotateCcw, "tf-rotate-ccw", "key-rotate-ccw"),
             rotate(transform::Op::Cw, Line::RotateCw, "tf-rotate-cw", "key-rotate-cw"),
-            Op { icon: Line::Edit, label: "menu-edit-image", keys: t("key-edit"), act: Act::Edit(None), off: self.editor_off() },
+            Op { icon: Line::Edit, label: edit_label, keys: t("key-edit"), act: edit, off: edit_off },
             Op { icon: Line::Save, label: "menu-save", keys: t("key-save"), act: Act::Save, off: self.save_off() },
-            // Ctrl+Shift+S works in the viewer only.
-            Op { icon: Line::SaveAs, label: self.save_as_label(), keys: if viewing { t("key-save-copy") } else { String::new() }, act: Act::Convert(None), off: self.save_as_off() },
+            Op { icon: Line::SaveAs, label: self.save_as_label(), keys: t("key-save-copy"), act: Act::Convert(None), off: self.save_as_off() },
         ]
     }
 
@@ -148,7 +147,10 @@ impl App {
     pub(crate) fn toolbar_ops(&mut self, ui: &mut egui::Ui, fit: Fit) {
         let mut chosen = None;
         // Weighed together: the files chosen are worked out once for all the entries (audit 1.1).
-        let (file, image, tools) = self.weighing(|app| (app.file_ops(), app.image_ops(), app.tool_ops()));
+        let (mut file, mut image, mut tools) = self.weighing(|app| (app.file_ops(), app.image_ops(), app.tool_ops()));
+        for op in [&mut file, &mut image, &mut tools].into_iter().flatten().filter(|op| op.off.is_none()) {
+            op.off = self.waits(&op.act);
+        }
         let (kept, gone) = file.split_at(fit.file_kept());
         if !kept.is_empty() {
             group(ui, kept, &self.i18n, &mut chosen);

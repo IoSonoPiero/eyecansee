@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 
 use crate::loader::{Msg, THUMB_SIDE, siblings};
 use crate::source::{self, File, Store};
+use crate::thumb_details::Read;
 use crate::thumb_memory::{self, Budget, Reservation};
 use crate::video_read::{SLOW, preview, slow_video, video_still};
 use crate::view_memory::NotRead;
@@ -309,7 +310,10 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
 /// picture whose thumbnail is already made (a cache from before #139), read from the file once and
 /// saved. `None` while its thumbnail is still to be made: `generate` saves them with it. Videos,
 /// sounds, models and drawings: nothing read, nothing to show.
-pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
+/// A TIFF whose details were kept before its pages were (#439) has them counted, if that costs
+/// little (`count_pages`). `read`: with `No` only that, no file read for the details not kept; with
+/// `Start` never a file read whole for them (`None` when its start does not say).
+pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -> Option<crate::thumb_details::Info> {
     let (b, f) = (base.to_string(), file.clone());
     let (info, thumb) = tokio::task::spawn_blocking(move || match thumbcache::load_info(&b, &f) {
         Some(info) => (Some(info), None),
@@ -317,19 +321,31 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<cra
     })
     .await
     .ok()?;
-    if info.is_some() {
-        return info;
+    if let Some(mut info) = info {
+        if info.pages.is_none() && tiff_name(&file.path) {
+            info.pages = count_pages(op, file).await;
+            if info.pages.is_some() {
+                thumbcache::save_info(base, file, &info);
+            }
+        }
+        return Some(info);
+    }
+    if read == Read::No {
+        return None;
     }
     let path = &file.path;
     // A DWG or DXF whose thumbnail was made before its number was kept with it: read once.
     if crate::cad_convert::can_convert(path) {
+        if read == Read::Start {
+            return None;
+        }
         let (bytes, name) = (op.read(path).await.ok()?, path.clone());
         let drawing = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
         let info = crate::thumb_details::Info { drawing, ..Default::default() };
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
-    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) {
+    if without_pixels(path) {
         return Some(Default::default());
     }
     if decode::is_played(path) {
@@ -361,20 +377,62 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File) -> Option<cra
         None => crate::thumb_details::Info::default(),
     };
     if info.pixels.is_none() && file.size > HEAD {
+        if read == Read::Start {
+            return None;
+        }
         info = of(op.read(path).await.ok()?).await.ok()?;
+    }
+    // Not all in what was read of it.
+    if info.pages.is_none() && tiff_name(path) && op.local_file(path).is_some() {
+        info.pages = count_pages(op, file).await;
     }
     thumbcache::save_info(base, file, &info);
     Some(info)
 }
 
+/// Whether the file called `path` has no size in pixels to read: a model, a drawing, a PDF, one
+/// that needs an engine not there, or an encrypted one, which is never read.
+pub(crate) fn without_pixels(path: &str) -> bool {
+    crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) || decode::is_encrypted(path)
+}
+
+/// Whether the name `path` is that of a TIFF.
+pub(crate) fn tiff_name(path: &str) -> bool {
+    crate::encode::Format::of_file(path) == Some(crate::encode::Format::Tiff)
+}
+
+/// The pages of the TIFF `file`, never reading it whole for that: on this computer only where its
+/// directories are, elsewhere only its start (`HEAD`). `None` when that does not say, or where
+/// there are only whole reads: counted when its thumbnail is made again, or it is opened.
+async fn count_pages(op: &Store, file: &File) -> Option<u32> {
+    if let Some(path) = op.local_file(&file.path).filter(|_| !op.gvfs(&file.path)) {
+        return tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut f = std::fs::File::open(&path).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
+            let mut head = Vec::new();
+            f.by_ref().take(HEAD).read_to_end(&mut head).ok()?;
+            let raw = !tiff_name(&crate::inside::real_name(&head, &path.to_string_lossy()));
+            // One that does not read is not looked at again.
+            Some(if raw { 1 } else { crate::tiff_file::pages(&mut f).map_or(1, |p| p.list.len() as u32) })
+        })
+        .await
+        .ok()?;
+    }
+    if crate::video_read::whole_only(op) {
+        return None;
+    }
+    let head = op.read_range(&file.path, 0, HEAD.min(file.size)).await.ok()?;
+    crate::thumb_details::pages_in(&head, &file.path)
+}
+
 /// How much of a photo is read for its details when its thumbnail is already made.
-const HEAD: u64 = 256 * 1024;
+pub(crate) const HEAD: u64 = 256 * 1024;
 
 /// A video's or a sound's details: from the metadata the panel read already, else read as the
 /// panel does (container and tracks, not the whole file) and kept for both. A phone on Windows
 /// without partial reads would copy the whole video first: nothing then (the viewer reads it
 /// when the video is opened). Without the video engine nothing is read either.
-async fn video_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
+pub(crate) async fn video_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
     let key = crate::video_read::meta_key(op, file).await;
     let (b, k) = (base.to_string(), key.clone());
     let saved = tokio::task::spawn_blocking(move || thumbcache::load_meta(&b, &k)).await.ok().flatten();
@@ -450,6 +508,9 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     if decode::is_pdf(&file.path) {
         return crate::loader::pdf_thumbnail(op, base, file).await;
     }
+    if picture && let Some(img) = from_inside(op, base, &file).await {
+        return Ok(img);
+    }
     let read = async { if picture { read_picture(op, &file, thumb_memory::budget()).await } else { op.read(&file.path).await.map_err(|(_, detail)| not_tried(detail)) } };
     let bytes = unless_unwanted(op, read, &wanted).await?;
     #[cfg(test)]
@@ -461,7 +522,7 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
         // Given back when the thumbnail is made, or the decoder fails or panics.
         let _memory = memory;
         let img = if crate::model::is_model(&file.path) {
-            crate::occt::from_file(local, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
+            crate::occt::from_file_as(local, crate::occt_engine::Use::Thumbnail, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
         } else if crate::cad::is_cad(&file.path) {
             let missed = missed(&base);
             let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);
@@ -480,6 +541,28 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     })
     .await
     .unwrap_or_else(|e| Err(not_tried(e)))
+}
+
+/// A phone's JPEG photo from the picture inside its start (`exif_thumb`, TD3): its first bytes
+/// read, not the whole photo; `None` when it has none that can stand for it, and the photo is
+/// read whole, as before.
+async fn from_inside(op: &Store, base: &str, file: &File) -> Option<ColorImage> {
+    if !matches!(op, Store::Mtp(_)) || file.size <= crate::exif_thumb::HEAD || !crate::exif_thumb::named(&file.path) {
+        return None;
+    }
+    let head = op.read_range(&file.path, 0, crate::exif_thumb::HEAD).await.ok()?;
+    let (base, file) = (base.to_string(), file.clone());
+    tokio::task::spawn_blocking(move || {
+        let (img, own) = crate::exif_thumb::from_head(&head, THUMB_SIDE)?;
+        let img = if img.width().max(img.height()) > THUMB_SIDE { img.thumbnail(THUMB_SIDE, THUMB_SIDE) } else { img };
+        log!("thumbnail of {}: the picture inside its first {} KB", file.path, head.len() >> 10);
+        thumbcache::save_info(&base, &file, &crate::thumb_details::Info::of(&head, &file.path, (img.width(), img.height()), Some(own)));
+        thumbcache::save(&base, &file, &img);
+        Some(decode::to_color_image(img))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// A drawing's thumbnail, with the memory of the pictures next to it reserved in `budget` as each
@@ -690,6 +773,11 @@ pub(crate) async fn maintain(op: &Store, base: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod td3_live;
+#[cfg(test)]
+mod td3_phone;
 
 #[cfg(test)]
 pub(super) mod tests {

@@ -377,7 +377,7 @@ impl App {
                             }
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(b.label()).strong().size(15.0)).truncate());
-                                ui.add(egui::Label::new(egui::RichText::new(&b.address).weak()).truncate()).on_hover_text(&b.address);
+                                crate::theme::one_line(ui, egui::RichText::new(&b.address).weak(), &b.address);
                             });
                         });
                     });
@@ -429,7 +429,7 @@ pub(crate) fn menu_button(ui: &egui::Ui) -> egui::Button<'static> {
 mod tests {
     use super::*;
 
-    /// A share opened at its root shows `\\nas-prova\foto\` (winvm, 9/12; it showed
+    /// A share opened at its root shows `\\nas-prova\foto\` (Windows 11, 9/12; it showed
     /// `\\nas-prova\foto`): a bookmark saved before, without the "\" at the end, written with "/"
     /// or in other capitals, is still its place on Windows, highlighted and not added twice.
     /// Elsewhere capitals and "//" are other folders, as before.

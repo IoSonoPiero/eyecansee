@@ -173,10 +173,40 @@ fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListe
     seen.stors.lock().unwrap().push(path.to_string());
     say("150 send it")?;
     let (mut from, _) = listener.accept()?;
+    if path.contains("slow-up") || path.contains("mute-up") {
+        return receive_slowly(say, from, path, seen);
+    }
     let mut got = Vec::new();
     std::io::Read::read_to_end(&mut from, &mut got)?;
     seen.stored.lock().unwrap().insert(path.to_string(), got);
     say("226 received")
+}
+
+/// `receive` of a file taken slowly, in the folder from its first bytes, as a server writes it;
+/// one deleted meanwhile stays so. `mute-up`: after 64 KiB nothing more is read or answered.
+fn receive_slowly(say: &mut impl FnMut(&str) -> std::io::Result<()>, mut from: TcpStream, path: &str, seen: &Seen) -> std::io::Result<()> {
+    seen.stored.lock().unwrap().insert(path.to_string(), Vec::new());
+    let (mut piece, mut had) = (vec![0; 16 << 10], 0);
+    loop {
+        let n = std::io::Read::read(&mut from, &mut piece)?;
+        if n == 0 {
+            return say("226 received");
+        }
+        had += n;
+        if let Some(file) = seen.stored.lock().unwrap().get_mut(path) {
+            file.extend_from_slice(&piece[..n]);
+        }
+        if path.contains("mute-up") && had >= 64 << 10 {
+            seen.mute.store(true, Ordering::SeqCst);
+            silence();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Nothing more from this connection, left open (longer than any test waits).
+fn silence() {
+    std::thread::sleep(std::time::Duration::from_secs(120));
 }
 
 /// STOR `path`: refused in `IN_REFUSED` (TFD), else received (`receive`).
@@ -191,6 +221,9 @@ fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListe
 }
 
 pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
+    if seen.mute.load(Ordering::SeqCst) {
+        silence();
+    }
     let mut out = control.try_clone()?;
     let rtt = seen.pace.lock().unwrap().map(|p| p.0);
     let mut say = |line: &str| {
@@ -199,7 +232,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         }
         out.write_all(format!("{line}\r\n").as_bytes())
     };
-    say("220 test server")?;
+    say(&format!("220 {}", seen.greeting.lock().unwrap().unwrap_or("test server")))?;
     let mut data: Option<TcpListener> = None;
     let mut renaming: Option<String> = None;
     let mut rest = 0;
@@ -263,11 +296,23 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 None => say("550 no such file")?,
             },
             "RNFR" | "RNTO" => if renamed(seen, command, path, &mut renaming, &mut say)? { return Ok(()) },
-            "DELE" | "RMD" => say(if seen.delete(path, command.eq_ignore_ascii_case("RMD")) { "250 deleted" } else { "550 not deleted" })?,
+            "DELE" => say(dele(seen, path))?,
+            "RMD" => say(if seen.delete(path, true) { "250 deleted" } else { "550 Directory not empty" })?,
             _ => say("500 unknown command")?,
         }
     }
     Ok(())
+}
+
+/// DELE `path`, written in `Seen::deles`: as a server refuses it in `/pf/` (`proftpd::refused`),
+/// elsewhere a file or a link deleted.
+fn dele(seen: &Seen, path: &str) -> &'static str {
+    seen.deles.lock().unwrap().push(path.to_string());
+    match super::proftpd::refused(seen, path) {
+        Some(answer) => answer,
+        None if seen.delete(path, false) => "250 deleted",
+        None => "550 not deleted",
+    }
 }
 
 /// CWD `path`: the folder of a LIST with no path (`cwd`), if it is one.
@@ -280,8 +325,17 @@ fn changed(seen: &Seen, path: &str, cwd: &mut String) -> &'static str {
 }
 
 /// LIST `path`; `bare`: with no path, the folder of the last CWD, its name not read as a pattern.
+/// `LIST -a <path>`: as vsftpd, hidden names too (`Seen::list_all`).
 fn listed(seen: &Seen, path: &str, bare: bool, data: Option<TcpListener>, say: &mut impl FnMut(&str) -> std::io::Result<()>) -> std::io::Result<()> {
-    match (if bare { seen.listing(path) } else { seen.list_answer(path) }, data) {
+    let answer = match path.strip_prefix("-a ") {
+        Some(all) => match seen.list_all(all) {
+            Ok(lines) => Some(lines),
+            Err(refusal) => return say(refusal),
+        },
+        None if bare => seen.listing(path),
+        None => seen.list_answer(path),
+    };
+    match (answer, data) {
         (Some(lines), Some(listener)) => {
             seen.listed.lock().unwrap().push(path.to_string());
             send(say, listener, lines.as_bytes())

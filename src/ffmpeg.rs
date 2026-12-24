@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::batch::Size;
+use crate::ffmpeg_tracks::Tracks;
 use crate::transform::Turn;
 
 mod system;
@@ -307,9 +308,10 @@ fn qsv_scale(size: Size, enlarge: bool) -> Option<String> {
 /// The arguments of ffmpeg for one video. `audio_encoders`: those this FFmpeg has. FFmpeg turns
 /// the picture as the phone recorded it by itself; `turn` comes after.
 /// `(input, output)`: the files. `tags`: container tags added to the file (`-metadata`) when `v.meta`, such as a dashcam's position.
+/// Every audio track FFmpeg can read goes, and every subtitle of `tracks` the container can hold (#442, `ffmpeg_tracks`).
 /// `on_card`: the video read, turned and resized by the encoder's card (`Probe::card` says where it works).
 #[allow(clippy::too_many_arguments)]
-pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (input, output): (&str, &str), audio_encoders: &[String], tags: &[(String, String)]) -> Vec<String> {
+pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (input, output): (&str, &str), audio_encoders: &[String], (tags, tracks): (&[(String, String)], &Tracks)) -> Vec<String> {
     let c = &CONTAINERS[v.container];
     let vaapi = v.encoder.ends_with("_vaapi");
     let copy = v.encoder == "copy";
@@ -331,8 +333,10 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
     // the container holds it).
     let audio = if copy { Some(&"copy") } else { c.audio.iter().find(|e| audio_encoders.iter().any(|a| a == *e)) }.filter(|_| v.audio);
     if audio.is_some() {
-        a.extend(["-map".into(), "0:a:0?".into()]);
+        a.extend(crate::ffmpeg_tracks::audio_maps(tracks));
     }
+    a.extend(crate::ffmpeg_tracks::subtitle_maps(c.muxer, tracks));
+    a.extend(crate::ffmpeg_tracks::marks_kept(c.muxer).iter().map(|s| s.to_string()));
     let filters: Vec<String> = match card {
         _ if copy => Vec::new(),
         Some(card) => card_filters(card, v.encoder, size, enlarge, turn),
@@ -360,14 +364,18 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
         Some(e) => a.extend(["-c:a".into(), e.to_string(), "-b:a".into(), ["192k", "128k", "96k"][v.quality as usize].into()]),
         None => a.push("-an".into()),
     }
-    a.extend(["-sn".into(), "-dn".into(), "-map_metadata".into(), if v.meta { "0" } else { "-1" }.into()]);
+    a.extend(crate::ffmpeg_tracks::subtitle_codecs(c.muxer, tracks));
+    a.extend(["-dn".into(), "-map_metadata".into(), if v.meta { "0" } else { "-1" }.into()]);
     if v.meta {
         for (k, value) in tags {
             a.extend(["-metadata".into(), format!("{k}={value}")]);
         }
+    } else {
+        a.extend(crate::ffmpeg_tracks::languages(c.muxer, tracks, audio.is_some()));
     }
     if matches!(c.muxer, "mp4" | "mov") {
         // MP4 writes only a few tags unless asked: the phone's place and model are among the others.
+        // `mp4::tags` then puts the title and the like where File Explorer looks (#457).
         a.extend(["-movflags".into(), if v.meta { "+faststart+use_metadata_tags" } else { "+faststart" }.into()]);
     }
     a.extend(["-f".into(), c.muxer.into(), output.into()]);
@@ -781,7 +789,7 @@ mod tests {
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
         let sound = crate::audio_convert::Sound { format: 0, quality: Quality::Medium };
         let mut all: Vec<(&str, Vec<String>)> = vec![
-            ("convert", args(&v, Size::Same, false, Turn::default(), false, ("in.mov", "out.mp4"), &["aac".into()], &[])),
+            ("convert", args(&v, Size::Same, false, Turn::default(), false, ("in.mov", "out.mp4"), &["aac".into()], (&[], &Tracks::default()))),
             ("strip", crate::audio_job::strip_args("in.mp4", "out.mp4", true)),
             ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()])),
             ("turn", crate::video_turn::args("in.mkv", "out.mkv", 90)),
@@ -802,15 +810,15 @@ mod tests {
     #[test]
     fn arguments_without_faststart() {
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mp4"), &["aac".into()], &[]);
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mp4"), &["aac".into()], (&[], &Tracks::default()));
         let b = without_faststart(a.clone());
         assert_eq!(b.join(" "), a.join(" ").replace("+faststart+use_metadata_tags", "+use_metadata_tags"));
         let v = Video { container: 3, meta: false, ..v };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mov"), &["aac".into()], &[]);
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mov"), &["aac".into()], (&[], &Tracks::default()));
         assert_eq!(without_faststart(a.clone()).join(" "), a.join(" ").replace(" -movflags +faststart", ""));
         // No flags to take away (MKV): the same arguments.
         let v = Video { container: 1, ..v };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mkv"), &["aac".into()], &[]);
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("in.mp4", "out.mkv"), &["aac".into()], (&[], &Tracks::default()));
         assert_eq!(without_faststart(a.clone()), a);
     }
 
@@ -818,53 +826,68 @@ mod tests {
     fn arguments() {
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: true };
         let turn = Turn::default().then(Op::FlipH).then(Op::Cw);
-        let a = args(&v, Size::Fit(1920, 1080), false, turn, false, ("in.mov", "out.mp4"), &["aac".into()], &[]).join(" ");
-        assert!(a.contains("-i in.mov -map 0:V:0 -map 0:a:0?"), "{a}");
+        let a = args(&v, Size::Fit(1920, 1080), false, turn, false, ("in.mov", "out.mp4"), &["aac".into()], (&[], &Tracks::default())).join(" ");
+        assert!(a.contains("-i in.mov -map 0:V:0 -map 0:a? -vf"), "{a}");
         assert!(a.contains("-vf hflip,transpose=clock,scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"), "{a}");
         assert!(a.contains("-c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a aac -b:a 128k"), "{a}");
         assert!(a.ends_with("-map_metadata 0 -movflags +faststart+use_metadata_tags -f mp4 out.mp4"), "{a}");
         // No audio encoder for WebM here: no sound. No metadata, no filters.
         let v = Video { container: 2, encoder: "libsvtav1", quality: Quality::High, audio: true, meta: false };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], &[("location".to_string(), "+12.5+067.8/".to_string())]).join(" ");
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[("location".to_string(), "+12.5+067.8/".to_string())], &Tracks::default())).join(" ");
         assert!(a.contains("-c:v libsvtav1 -crf 24 -preset 8 -an -sn -dn -map_metadata -1 -f webm b"), "{a}");
         assert!(!a.contains("-vf") && !a.contains("-metadata"), "{a}"); // no tags without meta
         let v = Video { meta: true, ..v };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], &[("location".to_string(), "+12.5+067.8/".to_string())]).join(" ");
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[("location".to_string(), "+12.5+067.8/".to_string())], &Tracks::default())).join(" ");
         assert!(a.contains("-map_metadata 0 -metadata location=+12.5+067.8/ -f webm b"), "{a}");
         // Copy: no filters, no quality, the sound copied too.
         let v = Video { container: 0, encoder: "copy", quality: Quality::Small, audio: true, meta: true };
-        let a = args(&v, Size::Percent(50), false, Turn::default().then(Op::Cw), false, ("a", "b"), &["aac".into()], &[]).join(" ");
-        assert!(a.contains("-fflags +genpts -protocol_whitelist file,pipe -i a -map 0:V:0 -map 0:a:0? -c:v copy -c:a copy -sn -dn -map_metadata 0"), "{a}");
+        let a = args(&v, Size::Percent(50), false, Turn::default().then(Op::Cw), false, ("a", "b"), &["aac".into()], (&[], &Tracks::default())).join(" ");
+        assert!(a.contains("-fflags +genpts -protocol_whitelist file,pipe -i a -map 0:V:0 -map 0:a? -c:v copy -c:a copy -sn -dn -map_metadata 0"), "{a}");
         assert!(!a.contains("-vf"), "{a}");
         // Copied into WebM: the sound kept without an Opus or Vorbis encoder here.
         let v = Video { container: 2, ..v };
-        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], &[]).join(" ");
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &Tracks::default())).join(" ");
         assert!(a.contains("-c:v copy -c:a copy -sn -dn -map_metadata 0 -f webm b"), "{a}");
         // VA-API: the device, and frames uploaded to the card.
         let v = Video { container: 1, encoder: "hevc_vaapi", quality: Quality::Small, audio: false, meta: true };
-        let a = args(&v, Size::Percent(50), false, Turn::default(), false, ("a", "b"), &[], &[]).join(" ");
+        let a = args(&v, Size::Percent(50), false, Turn::default(), false, ("a", "b"), &[], (&[], &Tracks::default())).join(" ");
         assert!(a.contains("-vaapi_device /dev/dri/renderD128 -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf scale=w='trunc(iw*50/200)*2':h=-2,format=nv12,hwupload -c:v hevc_vaapi -rc_mode CQP -global_quality:v 30 -an"), "{a}");
         // On the card: read there, turned and resized there; H.264 brought to 8 bits there.
         let v = Video { container: 0, encoder: "h264_nvenc", quality: Quality::Medium, audio: false, meta: false };
-        let a = args(&v, Size::Fit(1920, 1080), false, Turn::default().then(Op::Cw), true, ("a", "b"), &[], &[]).join(" ");
+        let a = args(&v, Size::Fit(1920, 1080), false, Turn::default().then(Op::Cw), true, ("a", "b"), &[], (&[], &Tracks::default())).join(" ");
         assert!(a.contains("-hwaccel cuda -hwaccel_output_format cuda -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf transpose_cuda=dir=clock,scale_cuda=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:format=nv12 -c:v h264_nvenc"), "{a}");
         let v = Video { container: 1, encoder: "hevc_vaapi", quality: Quality::Small, audio: false, meta: true };
-        let a = args(&v, Size::Same, false, Turn::default().then(Op::FlipH), true, ("a", "b"), &[], &[]).join(" ");
+        let a = args(&v, Size::Same, false, Turn::default().then(Op::FlipH), true, ("a", "b"), &[], (&[], &Tracks::default())).join(" ");
         assert!(a.contains("-vaapi_device /dev/dri/renderD128 -hwaccel vaapi -hwaccel_output_format vaapi -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf transpose_vaapi=dir=hflip -c:v hevc_vaapi"), "{a}");
         // Quick Sync: its own turn filter and flip names, sizes worked out by hand.
         let v = Video { container: 0, encoder: "h264_qsv", quality: Quality::Medium, audio: false, meta: false };
-        let a = args(&v, Size::Fit(1920, 1080), false, Turn::default().then(Op::FlipH).then(Op::Cw), true, ("a", "b"), &[], &[]).join(" ");
+        let a = args(&v, Size::Fit(1920, 1080), false, Turn::default().then(Op::FlipH).then(Op::Cw), true, ("a", "b"), &[], (&[], &Tracks::default())).join(" ");
         assert!(a.contains("-hwaccel qsv -hwaccel_output_format qsv -protocol_whitelist file,pipe -i a"), "{a}");
         assert!(a.contains("-vf vpp_qsv=transpose=cclock_hflip,scale_qsv=w='round(iw*min(1,min(1920/iw,1080/ih))/2)*2':h='round(ih*min(1,min(1920/iw,1080/ih))/2)*2':format=nv12 -c:v h264_qsv"), "{a}");
         let v = Video { encoder: "hevc_qsv", ..v };
-        let a = args(&v, Size::Percent(50), false, Turn::default(), true, ("a", "b"), &[], &[]).join(" ");
+        let a = args(&v, Size::Percent(50), false, Turn::default(), true, ("a", "b"), &[], (&[], &Tracks::default())).join(" ");
         assert!(a.contains("-vf scale_qsv=w='round(iw*50/100/2)*2':h='round(ih*50/100/2)*2' -c:v hevc_qsv"), "{a}");
+        // #442: every audio track, and the subtitles the container holds, each with its language
+        // also without the metadata; a subtitle made of pictures does not go into MP4.
+        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), default: false };
+        let tracks = Tracks { video: vec![track("h264", None)], audio: vec![track("aac", Some("ita")), track("ac3", Some("eng"))], subtitles: vec![track("hdmv_pgs_subtitle", None), track("subrip", Some("eng"))] };
+        let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: false };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[], &tracks)).join(" ");
+        assert!(a.contains("-i a -map 0:V:0 -map 0:a? -map 0:s:1 -c:v libx264"), "{a}");
+        assert!(a.contains("-c:a aac -b:a 128k -c:s:0 mov_text -dn -map_metadata -1 -metadata:s:a:0 language=ita -metadata:s:a:1 language=eng -metadata:s:s:0 language=eng -movflags"), "{a}");
+        let v = Video { container: 1, encoder: "copy", meta: true, ..v };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
+        assert!(a.contains("-map 0:V:0 -map 0:a? -map 0:s:0 -map 0:s:1 -disposition +0 -default_mode passthrough -c:v copy -c:a copy -c:s:0 copy -c:s:1 copy -dn -map_metadata 0 -f matroska b"), "{a}");
+        // AVI: no subtitles; the sound without a language when it does not go.
+        let v = Video { container: 4, encoder: "mpeg4", audio: false, meta: false, ..v };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
+        assert!(a.contains("-an -sn -dn -map_metadata -1 -f avi b"), "{a}");
         // A processor's encoder stays on the processor even if asked.
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: false, meta: false };
-        assert!(!args(&v, Size::Same, false, Turn::default(), true, ("a", "b"), &[], &[]).join(" ").contains("-hwaccel"));
+        assert!(!args(&v, Size::Same, false, Turn::default(), true, ("a", "b"), &[], (&[], &Tracks::default())).join(" ").contains("-hwaccel"));
     }
 
     /// Every flip and turn done by the card's one transposition gives the same picture as the
@@ -976,10 +999,10 @@ mod tests {
                         let out = dir.join(format!("out.{}", c.ext));
                         let v = Video { container, encoder, quality, audio, meta: true };
                         // Not smaller: NVENC refuses frames under 160 px wide (RTX 4070).
-                        let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, &[("location".into(), "+45.0+009.0/".into())]);
+                        let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[("location".into(), "+45.0+009.0/".into()), title()], &Tracks::default()));
                         for (a, how) in both_ways(a, c.muxer) {
                             runs += 1;
-                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), c.muxer));
                             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                             let _ = std::fs::remove_file(&out);
                             match r {
@@ -993,12 +1016,34 @@ mod tests {
             }
         }
         copy_matrix(p, &dir, &mut runs, &mut failed);
+        // Two audio tracks and two subtitles (#442).
+        crate::ffmpeg_tracks::tests::matrix(p, &dir, &mut runs, &mut failed);
         // Saving photos as HEIC: their own options (`heic_plugin::args`), same rule.
         #[cfg(feature = "heif")]
         crate::heic_write::live::heic_matrix(&p.program, &mut runs, &mut failed);
         std::fs::remove_dir_all(&dir).unwrap();
         println!("{runs} runs, {} failed", failed.len());
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// A made-up title, for `tagged` to have a tag to move.
+    fn title() -> (String, String) {
+        ("title".to_string(), "Made-up title".to_string())
+    }
+
+    /// The step after FFmpeg of a new MP4 or MOV (`mp4::tags`, #457) on `out`, made from `input`
+    /// with `title`: it must be done, and every packet still be at its place.
+    fn tagged(program: &Path, (input, out): (&Path, &Path), muxer: &str) -> Result<(), String> {
+        if !matches!(muxer, "mp4" | "mov") {
+            return Ok(());
+        }
+        let packets = || command(program).args(["-v", "error", "-i"]).arg(out).args(["-map", "0", "-c", "copy", "-f", "streamhash", "-"]).output().map(|o| o.stdout);
+        let before = packets().map_err(|e| e.to_string())?;
+        let added = crate::mp4::tags::keep(program, input, out, &[title()], &AtomicBool::new(false));
+        match (added, packets()) {
+            (Ok(true), Ok(after)) if !before.is_empty() && before == after => Ok(()),
+            (added, _) => Err(format!("the tags in their places: {added:?}, or the packets not as before")),
+        }
     }
 
     /// `a` as the matrices run it, and for MP4 and MOV also without `+faststart`, as a video with
@@ -1034,15 +1079,16 @@ mod tests {
             let make = ["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v"];
             let a: Vec<String> = make.iter().chain(video).chain(&["-c:a", audio, "-shortest"]).map(|s| s.to_string()).chain([input.to_string_lossy().into()]).collect();
             run(&p.program, &a, |_| {}, &AtomicBool::new(false)).unwrap();
+            let tracks = Tracks::read(&p.program, &input);
             for (chosen, c) in CONTAINERS.iter().enumerate().filter(|(_, c)| c.codecs.contains(&Codec::Copy)) {
-                let container = crate::video_copy::for_file(chosen, name, &p.program, &input);
+                let container = crate::video_copy::for_file(chosen, name, &tracks);
                 for audio in [true, false] {
                     let out = dir.join(format!("copy-out.{}", CONTAINERS[container].ext));
                     let v = Video { container, encoder: "copy", quality: Quality::Medium, audio, meta: true };
-                    let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, &[]);
+                    let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[title()], &tracks));
                     for (a, how) in both_ways(a, CONTAINERS[container].muxer) {
                         *runs += 1;
-                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), CONTAINERS[container].muxer));
                         let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                         let _ = std::fs::remove_file(&out);
                         let what = format!("copy {name} into {} (as {}) audio={audio}{how}", c.name, CONTAINERS[container].name);
@@ -1082,7 +1128,7 @@ mod tests {
         let encoder = p.of(Codec::H264)[0];
         let out = std::env::temp_dir().join(format!("eyecansee-ffmpeg-live-{}.mp4", std::process::id()));
         let v = Video { container: 0, encoder, quality: Quality::Medium, audio: true, meta: true };
-        let a = args(&v, Size::Fit(1280, 720), false, Turn::default().then(Op::Cw), false, (&input, &out.to_string_lossy()), &p.audio, &[]);
+        let a = args(&v, Size::Fit(1280, 720), false, Turn::default().then(Op::Cw), false, (&input, &out.to_string_lossy()), &p.audio, (&[], &Tracks::default()));
         let t = std::time::Instant::now();
         let last = Mutex::new(0.0);
         run(&p.program, &a, |f| *last.lock().unwrap() = f, &AtomicBool::new(false)).unwrap();

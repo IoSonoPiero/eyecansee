@@ -107,7 +107,7 @@ impl App {
         } else {
             items.extend(self.file_items(path, in_viewer));
         }
-        items
+        self.waiting_items(items)
     }
 
     /// The right-click menu of the viewer (every kind of file): Full screen second, after Back to
@@ -144,6 +144,7 @@ impl App {
         items.push(None);
         items.push(self.bookmark_entry(target, self.chosen(path.clone()).len() > 1));
         items.push(Some((t("menu-duplicates"), String::new(), Act::Duplicates(Some(target.to_string())))));
+        items.extend(self.crypt_entries(path.clone()));
         items.extend(self.rename_delete(path));
         items
     }
@@ -221,12 +222,10 @@ impl App {
             entry(THUMBED, "menu-redo-thumbs", String::new(), Act::RedoThumbs(path.clone())),
             None,
         ];
-        let edit = match self.edit_off(path.clone()) {
-            Some(why) => Act::Off(why),
-            None => Act::Edit(path.clone()),
-        };
+        let (label, edit, off) = self.edit_entry(path.clone());
+        let edited = if label == "menu-edit-image" { Kind::Picture } else { Kind::Document };
         // Ctrl+E works in the grid too (`global_keys`).
-        items.push(entry(&[Kind::Picture], "menu-edit-image", t("key-edit"), edit));
+        items.push(entry(&[edited], label, t("key-edit"), off.map_or(edit, Act::Off)));
         // With every entry inside greyed out (an AVI), Transform is greyed out itself, with their reason.
         let turns = self.turn_items(path.clone());
         items.push(entry(&[Kind::Picture, Kind::Video], "menu-transform", String::new(), all_off(&turns).map_or(Act::Submenu(turns), Act::Off)));
@@ -244,7 +243,7 @@ impl App {
             // The frame shown (#16), on its own: a video is not among `SAVED_AS` in the grid.
             items.push(Some((t("menu-save-frame"), t("key-save-copy"), self.save_as_off().map_or(convert, Act::Off))));
         } else {
-            items.push(entry(save_as, "menu-save-copy", if in_viewer { t("key-save-copy") } else { String::new() }, convert));
+            items.push(entry(save_as, "menu-save-copy", t("key-save-copy"), convert));
         }
         // The two exports, each with its window, in the grid and in the viewer (issue #128).
         items.push(entry(&[Kind::Model], "menu-export-3d", String::new(), Act::ExportModel(path.clone())));
@@ -254,8 +253,14 @@ impl App {
         if !in_viewer && files.iter().any(|p| crate::cad::is_cad(p)) {
             items.push(Some((t("menu-compare"), String::new(), self.compare_off(&files).map_or(Act::Compare, Act::Off))));
         }
+        if self.pages_offered(&files) {
+            for (op, label) in crate::pages_jobs::MENU {
+                items.push(Some((t(label), String::new(), self.pages_off(op, path.clone()).map_or(Act::Pages(op, path.clone()), Act::Off))));
+            }
+        }
         if !in_viewer {
             items.extend(self.tool_items(path.clone(), self.tools_off(), &partial));
+            items.extend(self.crypt_entries(path.clone()));
         }
         items.push(None);
         items.push(Some((t("menu-cut"), t("key-cut"), Act::Cut(path.clone()))));

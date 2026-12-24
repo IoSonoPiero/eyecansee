@@ -91,19 +91,21 @@ pub const FFMPEG: Option<Component> = Some(Component {
     shown: "9.1",
 });
 
-/// The CAD engine (`occt.rs`): Open CASCADE Technology 8.0.2 with our C interface
-/// (`tools/occt/ecs_occt.cpp`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh`
-/// (Ubuntu 22.04, libstdc++ inside: 28 MB, 11 MB compressed). Loaded as soon as it is there.
+/// The CAD engine (`occt_engine.rs`): Open CASCADE Technology 8.0.2 with our program around it
+/// (`tools/occt/`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh` (Ubuntu 22.04,
+/// libstdc++ inside: 28 MB, 11 MB compressed). A program of its own since 8.0.2-2 (#175), shown as
+/// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release. Today it
+/// is 8.0.2-3, built on 24/12 from 49d57395, still shown as 2.0: no published version had 8.0.2-2.
 #[cfg(not(windows))]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-1",
-    file: "libecs_occt.so",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-1.tar.gz",
+    version: "8.0.2-3",
+    file: crate::occt_engine::PROGRAM,
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-3.tar.gz",
     archive: true,
-    sha256: "a8937abe5c9b496eb3bb1d77ac61101d1580b6d870109ed95717ad8968662418",
-    size: 11_205_792,
-    shown: "1.1",
+    sha256: "47d904a9221eaa09fde2a38d19efb1c1a431979ccb4f461eda82769c41bdc12c",
+    size: 11_221_369,
+    shown: "2.0",
 });
 
 /// The same on Windows, built by `tools/build-occt-windows.ps1` (static C runtime, only system DLLs:
@@ -111,13 +113,13 @@ pub const OCCT: Option<Component> = Some(Component {
 #[cfg(windows)]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-1",
-    file: "ecs_occt.dll",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-1.tar.gz",
+    version: "8.0.2-2",
+    file: crate::occt_engine::PROGRAM,
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-2.tar.gz",
     archive: true,
-    sha256: "de20e3a06c6d3a67464d1059b4ceae068ad46ef197dc05fe1112812e4a001722",
-    size: 7_853_672,
-    shown: "1.1",
+    sha256: "4b31e3f9bcfbb53a0bf9fc6c1eb788fb79c4dc5765f4cf781f7544d554332e53",
+    size: 7_854_917,
+    shown: "2.0",
 });
 
 /// The PDF engine (#396, `pdf_engine.rs`): our program (`pdf-engine/`: PDFium first, hayro when
@@ -128,39 +130,42 @@ pub const OCCT: Option<Component> = Some(Component {
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is 8206-1: PDFium chromium/8206, which has the fix of CVE-2026-153142 (pdfium 2a42d28da2, not in
-/// chromium/8193 of 8193-6), with the engine of 8193-6: engine 1.4 of the protocol (what the owner
-/// allows, the password of a PDF, the layers), which shuts itself in before it reads a PDF
-/// (`pdf-engine/src/fence_linux.rs`): built on 18/12 from ad88efb3, which its LICENSES-PDF.txt
-/// names. Shown as 1.0 in the first version with the PDFs (Piero, 8/12): an update is told by the
-/// folder's name, not by this number.
+/// is 8206-4: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
+/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.6 with protocol 3: it takes the PDFs as
+/// bytes, shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`) and writes a PDF anew
+/// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453), saying what of the
+/// others may stay in it. Built on 24/12 from de205d9d, which its LICENSES-PDF.txt names. 8206-1
+/// stays in the release for 0.79.0, which showed it as 1.0; an update is told by the folder's name,
+/// not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-1",
+    version: "8206-4",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-4.tar.gz",
     archive: true,
-    sha256: "0153c35110b76e85a409b407142c1bbefe270b480f575b3f70e11ccd0eabf73f",
-    size: 7_223_942,
-    shown: "1.0",
+    sha256: "a7947e5345917b8cf94ac8e5cb9778341ef1b8667ad0e4fb0eb96b5f2c488a0d",
+    size: 7_283_305,
+    shown: "1.1",
 });
 
-/// The engine on Windows, with pdfium.dll next to it, built in winvm by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-1, PDFium chromium/8206 as Linux's (the fix
-/// of CVE-2026-153142), engine 1.4 of the protocol, which shuts itself in before it reads a PDF
-/// (`pdf-engine/src/fence_windows.rs`): built on 18/12 in winvm from ad88efb3, which its
-/// LICENSES-PDF.txt names. Shown as 1.0, like Linux's.
+/// The engine on Windows, with pdfium.dll next to it, built on Windows 11 by
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-3, PDFium chromium/8206 as 8206-1 (the fix
+/// of CVE-2026-153142), engine 1.5 with protocol 2: it takes the PDFs as bytes, so it works in its
+/// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
+/// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on Windows 11 from 3a3cb086, which its
+/// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-1",
+    version: "8206-3",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-3.tar.gz",
     archive: true,
-    sha256: "7589596650e9acfb159eb46631ff3af8d67e12344d248b71cfd5d63b7f239d97",
-    size: 7_324_936,
-    shown: "1.0",
+    sha256: "62326ac389b683b9923bba6abeb9a880bfb46d1d463800d753037b005c0a9583",
+    size: 7_389_879,
+    shown: "1.1",
 });
 
 /// Without the feature `pdf` there is no PDF engine to offer.
@@ -175,22 +180,22 @@ pub const MAGICK: Option<Component> = None;
 #[cfg(all(windows, feature = "magick"))]
 pub const MAGICK: Option<Component> = Some(MAGICK_WINDOWS);
 
-/// ImageMagick 7.1.2-37 for Windows, the official build (`IM_VERSION` of
+/// ImageMagick 7.1.2-38 for Windows, the official build (`IM_VERSION` of
 /// `.github/actions/windows-deps`), with the Microsoft runtime it needs, all in one folder
 /// (`tools/magick-component.ps1`): MagickWand is the file looked for. Published in the release
-/// "components" on 12/12/2026, after 7.1.2-36-1 of 6/12 (left there for the trial copies made
-/// with it); still "1.0", as no released EyeCanSee had an older one. Also in the tests
-/// elsewhere: its download is checked on Linux too (`magick_component_unpacked_live`).
+/// "components" on 24/12/2026; 7.1.2-37-1, shown as "1.0", stays there for EyeCanSee 0.79.0.
+/// Also in the tests elsewhere: its download is checked on Linux too
+/// (`magick_component_unpacked_live`).
 #[cfg(any(test, all(windows, feature = "magick")))]
 pub(crate) const MAGICK_WINDOWS: Component = Component {
     kind: "magick",
-    version: "7.1.2-37-1",
+    version: "7.1.2-38-1",
     file: "CORE_RL_MagickWand_.dll",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-37-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-38-1.tar.gz",
     archive: true,
-    sha256: "3098447d2299b27a3b724ca188440a8cc1f93a8cf9a283e83ea6936c788d876c",
-    size: 17_794_645,
-    shown: "1.0",
+    sha256: "5883d3ed791b04c2ac519ee7257a9a18b905a32ab31fcfb56c42ebbb18ce4964",
+    size: 15_822_518,
+    shown: "1.1",
 };
 
 /// Where components go: the app's data folder (`%LOCALAPPDATA%\eyecansee\components` on Windows,
@@ -790,7 +795,17 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The PDF engine with the same number shown ("1.0"): a copy with
+    /// An add-on is downloaded only when its archive is the one named here: a size and a SHA-256
+    /// left to be filled in would be found out by the user.
+    #[test]
+    fn every_archive_has_its_size_and_sha256() {
+        for c in addons_with(Some(MAGICK_WINDOWS)).iter().map(|a| a.component) {
+            assert!(c.size > 0 && c.sha256.len() == 64 && c.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{}: {} bytes, SHA-256 {:?}", folder(&c), c.size, c.sha256);
+            assert!(c.url.contains(c.version), "{}: {}", folder(&c), c.url);
+        }
+    }
+
+    /// The PDF engine with the same number shown: a copy with
     /// an engine of before still gets the update, told by the folder's name.
     #[cfg(feature = "pdf")]
     #[test]
@@ -798,7 +813,7 @@ mod tests {
         let c = PDF.unwrap();
         // An engine of before with the same number shown (a copy may still have 8193-1 or 8193-4).
         let old = Component { version: "8193-0", ..c };
-        assert_eq!((c.shown, old.shown), ("1.0", "1.0"));
+        assert_eq!((c.shown, old.shown), ("1.1", "1.1"));
         assert_ne!(c.version, old.version);
         let dir = scratch("pdf-update");
         std::fs::create_dir_all(dir.as_path().join(folder(&old))).unwrap();

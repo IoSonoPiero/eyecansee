@@ -18,7 +18,7 @@ impl App {
 /// Modification date in the computer's time zone, in the language's format. `modified` stays
 /// as it arrived (the thumbnail cache needs it): see `parse_modified`.
 pub(crate) fn date(i18n: &I18n, modified: &str) -> Option<String> {
-    let local = parse_modified(modified)?.to_zoned(jiff::tz::TimeZone::system());
+    let local = parse_modified(modified)?.to_zoned_datetime(jiff::tz::TimeZone::system());
     Some(local.strftime(&i18n.t("date-format")).to_string())
 }
 
@@ -81,7 +81,7 @@ pub(crate) fn parse_modified_in(modified: &str, tz: &jiff::tz::TimeZone) -> Opti
     if let Ok(secs) = modified.parse::<i64>() {
         return jiff::Timestamp::from_second(secs).ok();
     }
-    let civil = || modified.parse::<jiff::civil::DateTime>().ok()?.to_zoned(tz.clone()).ok().map(|z| z.timestamp());
+    let civil = || modified.parse::<jiff::civil::DateTime>().ok()?.to_zoned_datetime(tz.clone()).ok().map(|z| z.timestamp());
     modified.parse().ok().or_else(civil)
 }
 

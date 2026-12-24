@@ -51,8 +51,9 @@ pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static
     match last {
         _ if viewing => Some("tb-off-viewer"),
         _ if busy => Some("off-undo-busy"),
-        Last::Nothing => Some("off-undo-nothing"),
+        Last::Nothing => Some("edit-off-undo"),
         Last::Remote => Some("off-undo-remote"),
+        Last::Saved(why) => Some(why),
         Last::Local(_) => None,
     }
 }
@@ -60,6 +61,7 @@ pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static
 /// The menu's label for what can be undone: the move or the copy, by name.
 pub(crate) fn undo_label(last: &Last) -> &'static str {
     match last {
+        Last::Local(r) if r.saved => "menu-undo-save",
         Last::Local(r) if r.cut => "menu-undo-move",
         Last::Local(_) => "menu-undo-copy",
         _ => "menu-undo",
@@ -86,6 +88,11 @@ impl App {
         self.files_undo.asking
     }
 
+    /// That question is open, or EyeCanSee closes once the undo has stopped.
+    pub(crate) fn undo_quit_waits(&self) -> bool {
+        self.files_undo.asking || self.files_undo.quit.is_some() && self.undoing_files()
+    }
+
     pub(crate) fn undo_files_off(&self) -> Option<String> {
         let busy = self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.files_undo.sealing.is_some();
         undo_id(self.viewing.is_some(), busy, &self.files_undo.last).map(|id| self.i18n.t(id))
@@ -96,14 +103,18 @@ impl App {
         (self.i18n.t(undo_label(&self.files_undo.last)), self.i18n.t("key-undo"))
     }
 
-    /// Ctrl+Z in the grid (in the viewer it undoes the turns, `turn_undo`). When there is nothing
-    /// it can undo, the status bar says why, as the tip of the menu's entry.
+    /// Ctrl+Z over the grid (in the viewer it undoes the turns, `turn_undo`), whichever has the
+    /// keyboard, the grid or a block of the panel on the left: a click there to open the folder of
+    /// a paste left Ctrl+Z without effect (CZPAN). Not from a field, nor while the grid turns
+    /// (`list_hidden`). When there is nothing it can undo, the status bar says why, as the tip of
+    /// the menu's entry.
     pub(crate) fn undo_files_key(&mut self, ctx: &egui::Context) {
         // A window that asks or tells is on top, or the guide: the keys are not the grid's.
-        if self.asking() || self.help.open || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+        let elsewhere = self.asking() || self.help.open || self.list_hidden() || ctx.egui_wants_keyboard_input();
+        if elsewhere || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             return;
         }
-        match self.undo_files_off() {
+        match self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles)) {
             Some(why) => {
                 // One line: the status bar keeps its height.
                 self.status.status_note = Some(crate::save_dialogs::plain(&why).replace('\n', " "));
@@ -138,7 +149,7 @@ impl App {
             return;
         }
         let Last::Local(rec) = std::mem::take(&mut self.files_undo.last) else { return };
-        log!("undo of the last {}: {} items", if rec.cut { "move" } else { "copy" }, rec.entries.len());
+        log!("undo of the last {}: {} items", if rec.saved { "save" } else if rec.cut { "move" } else { "copy" }, rec.entries.len());
         let u = Arc::new(Undoing { total: rec.items(), ..Default::default() });
         let (task_rec, task_u, task_ctx) = (rec.clone(), u.clone(), ctx.clone());
         self.rt.spawn(async move {
@@ -218,14 +229,14 @@ impl App {
         if ctx.input(|i| i.time) - run.since < BOX_AFTER {
             return;
         }
-        let (u, cut) = (run.u.clone(), run.rec.cut);
+        let (u, title) = (run.u.clone(), if run.rec.saved { "undo-saving-title" } else if run.rec.cut { "undo-moving-title" } else { "undo-copying-title" });
         let (done, total) = (u.items.load(Ordering::Relaxed), u.total);
         let (bytes, size) = (u.bytes.load(Ordering::Relaxed), u.size.load(Ordering::Relaxed));
         let fraction = if size > 0 { bytes as f32 / size as f32 } else { done as f32 / total.max(1) as f32 };
         let counts = self.i18n.t_args("undo-counts", &[("n", &done.to_string()), ("total", &total.to_string())]);
         let current = u.current.lock().unwrap().clone();
         let cancelling = u.cancel.load(Ordering::Relaxed);
-        let shown = egui::Window::new(self.i18n.t(if cut { "undo-moving-title" } else { "undo-copying-title" }))
+        let shown = egui::Window::new(self.i18n.t(title))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::RIGHT_BOTTOM, crate::box_keys::offset(ctx, "undo"))
@@ -265,14 +276,47 @@ impl App {
             self.files_undo.last = Last::Local(Record { entries: report.rest.clone(), ..rec.clone() });
         }
         self.reread_undone(&rec);
+        if rec.saved {
+            self.undone_save(ctx, rec, report);
+            return;
+        }
         let dir = crate::navigation::shown(&rec.from_base, &rec.entries.first().map(|e| crate::source::parent(&e.from_path)).unwrap_or_default());
-        let intro = undone_text(&self.i18n, rec.cut, report.done, &dir);
+        let called = self.folder_called(&dir);
+        let intro = [called.as_str(), dir.as_str()].map(|dir| undone(&self.i18n, rec.cut, report, dir));
         if report.left.is_empty() && report.rest.is_empty() {
-            self.status.status_note = Some(crate::save_dialogs::plain(&intro));
+            self.status.status_note = Some(crate::save_dialogs::plain(&intro[1]));
             self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
             return;
         }
         let n = Notice { job: true, ..undone_notice(&self.i18n, rec.cut, &intro, report) };
+        self.job_ended(JobPart::of_notice(&n), None, Waiting::Notice(n));
+    }
+
+    /// The end of the undo of a save: said in the status bar, or in a message why it was not done.
+    fn undone_save(&mut self, ctx: &egui::Context, rec: Record, report: &Report) {
+        let name = rec.entries.first().map(|e| md(crate::source::name(&e.to_path))).unwrap_or_default();
+        let Some((_, why)) = report.left.first() else {
+            if report.done > 0 {
+                self.status.status_note = Some(crate::save_dialogs::plain(&self.i18n.t_args("undo-save-done", &[("name", &name)])));
+                self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
+            }
+            return;
+        };
+        let id = match why {
+            Why::Cancelled => return,
+            Why::Changed => "undo-save-changed",
+            Why::Gone | Why::InTrash => "undo-save-gone",
+            Why::Taken | Why::Failed(_) => "undo-save-failed",
+        };
+        let mut text = self.i18n.t_args(id, &[("name", &name)]);
+        if let Why::Failed(e) = why {
+            if !e.is_empty() {
+                text = format!("{text}\n\n({})", self.i18n.told_known(e).unwrap_or_else(|| md(e)));
+            }
+            // Everything is as it was: it can be tried again.
+            self.files_undo.last = Last::Local(rec);
+        }
+        let n = Notice { job: true, warning: true, ..Notice::new(self.i18n.t("menu-undo-save"), text) };
         self.job_ended(JobPart::of_notice(&n), None, Waiting::Notice(n));
     }
 
@@ -300,6 +344,17 @@ fn undone_text(i18n: &crate::i18n::I18n, cut: bool, n: usize, dir: &str) -> Stri
     }
 }
 
+/// `undone_text` of `report`: in a move, the copies of originals that had stayed in their place are
+/// said as trashed, not as put back, after the items that did go back, if any.
+fn undone(i18n: &crate::i18n::I18n, cut: bool, report: &Report, dir: &str) -> String {
+    let trashed = if cut { report.trashed } else { 0 };
+    match report.done - trashed {
+        0 if trashed > 0 => undone_text(i18n, false, trashed, dir),
+        back if trashed > 0 => format!("{} {}", undone_text(i18n, true, back, dir), undone_text(i18n, false, trashed, dir)),
+        done => undone_text(i18n, cut, done, dir),
+    }
+}
+
 /// The log line of the close that did not wait for the undo `u` (D16, 16/12), with the copy it
 /// leaves halfway at the item's place of origin (Piero, 16/12).
 fn forced_close(u: &Undoing) -> String {
@@ -310,14 +365,19 @@ fn forced_close(u: &Undoing) -> String {
     format!("undo: not stopped {CLOSE_AT_MOST} s after the ✕, closing all the same; {half}")
 }
 
-/// The message of an undo that left items as they were, or that Cancel stopped.
-fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &str, report: &Report) -> Notice {
+/// The message of an undo that left items as they were, or that Cancel stopped. `intro`: what it
+/// did (`undone_text`), with the folder's name and with its address, for Copy.
+fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &[String; 2], report: &Report) -> Notice {
+    let shown = |path: &std::path::Path| crate::source::shown_path(&path.to_string_lossy()).trim_end_matches(['/', '\\']).to_string();
+    let left: Vec<(String, &Why)> = report.left.iter().map(|(path, why)| (shown(path), why)).collect();
+    let top = crate::notice_list::common_folder(left.iter().map(|(path, _)| path.as_str()));
     let entries = |f: fn(&Why) -> bool| -> Vec<Entry> {
-        report
-            .left
-            .iter()
-            .filter(|(_, why)| f(why))
-            .map(|(path, why)| Entry { name: crate::source::shown_path(&path.to_string_lossy()).trim_end_matches(['/', '\\']).to_string(), why: if let Why::Failed(e) = why { e.clone() } else { String::new() }, whole: None })
+        let named = left.iter().filter(|(_, why)| f(why));
+        named
+            .map(|(path, why)| match why {
+                Why::Failed(e) if !e.is_empty() => Entry { why: e.clone(), whole: Some(format!("{path}: {e}")), ..Entry::below(top, path) },
+                _ => Entry::below(top, path),
+            })
             .collect()
     };
     let parts = vec![
@@ -328,13 +388,13 @@ fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &str, report: &Repo
         Part::of(i18n, "undo-failed-heading", "", entries(|w| matches!(w, Why::Failed(_)))),
     ];
     let stopped = !report.rest.is_empty();
-    let intro = if stopped { format!("{intro}\n{}", i18n.t("undo-stopped-rest")) } else { intro.to_string() };
+    let intro = intro.each_ref().map(|intro| if stopped { format!("{intro}\n{}", i18n.t("undo-stopped-rest")) } else { intro.clone() });
     let title = i18n.t(if stopped { "undo-stopped-title" } else { "undo-partly-title" });
-    told(i18n, title, &intro, parts)
+    told(i18n, title, [&intro[0], &intro[1]], parts)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::i18n::I18n;
     use crate::save_dialogs::plain;
@@ -351,9 +411,9 @@ mod tests {
         held && !h.commands.contains(&egui::ViewportCommand::Close)
     }
 
-    fn record(cut: bool) -> Last {
+    pub(crate) fn record(cut: bool) -> Last {
         let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
-        Last::Local(Record { cut, to: op, to_base: "/".into(), from_base: "/".into(), entries: Vec::new() })
+        Last::Local(Record { cut, saved: false, to: op, to_base: "/".into(), from_base: "/".into(), entries: Vec::new() })
     }
 
     /// Off in the viewer (Ctrl+Z is the turns' there), with nothing to undo, after a phone or a
@@ -361,12 +421,37 @@ mod tests {
     #[test]
     fn when_undo_is_off() {
         assert_eq!(undo_id(true, false, &record(true)), Some("tb-off-viewer"));
-        assert_eq!(undo_id(false, false, &Last::Nothing), Some("off-undo-nothing"));
+        assert_eq!(undo_id(false, false, &Last::Nothing), Some("edit-off-undo"));
         assert_eq!(undo_id(false, false, &Last::Remote), Some("off-undo-remote"));
         assert_eq!(undo_id(false, true, &record(true)), Some("off-undo-busy"));
         assert_eq!(undo_id(false, true, &Last::Nothing), Some("off-undo-busy"), "the undo under way, not nothing to undo");
         assert_eq!(undo_id(false, false, &record(false)), None);
+        assert_eq!(undo_id(false, false, &Last::Saved("off-undo-save-gone")), Some("off-undo-save-gone"));
+        // The saves of the pages of a PDF are undone too: only of a copy or a move is one named.
+        for id in ["edit-off-undo", "off-undo-save-gone", "off-undo-save-remote"] {
+            for (lang, words) in [("en", ["move", "copy"]), ("it", ["spostament", "copia"])] {
+                let said = crate::i18n::I18n::new(lang).t(id).to_lowercase();
+                assert!(said != id && !words.iter().any(|w| said.contains(w)), "{said}");
+            }
+        }
+        let Last::Local(mut save) = record(false) else { unreachable!() };
+        save.saved = true;
+        assert_eq!(undo_label(&Last::Local(save)), "menu-undo-save");
         assert_eq!((undo_label(&record(true)), undo_label(&record(false)), undo_label(&Last::Remote)), ("menu-undo-move", "menu-undo-copy", "menu-undo"));
+    }
+
+    /// FINOP: the undo of a save that could not be done says why with the triangle.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_save_not_undone_has_the_triangle() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::a_save_not_undone_has_the_triangle") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("undo-save-sign", &["a.png"]));
+        let Last::Local(rec) = record(false) else { unreachable!() };
+        let ctx = h.ctx.clone();
+        h.app.undone_save(&ctx, rec, &Report { left: vec![(PathBuf::from("a.png"), Why::Changed)], ..Report::default() });
+        assert!(h.app.notice.as_ref().is_some_and(|n| n.warning && n.title == h.app.i18n.t("menu-undo-save")));
     }
 
     /// The whole app: a file cut and pasted into a folder, then Ctrl+Z in the grid puts it back,
@@ -395,8 +480,63 @@ mod tests {
         assert_eq!(h.app.status.status_note.as_deref(), Some(said.as_str()));
         assert!(said.contains(&*dir.to_string_lossy()), "{said}");
         h.key_with(Key::Z, Modifiers::COMMAND);
-        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("off-undo-nothing")));
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("edit-off-undo")));
         h.until(|app| app.files().len() == 2, "the file back in the grid");
+    }
+
+    /// CZPAN: the whole app, a move into a folder opened from the panel on the left, then Ctrl+Z
+    /// with the keyboard still in the panel (on the bookmark clicked, on the folders): one press
+    /// undoes it, once. Nothing with the cursor in a field, under a message or under the guide
+    /// (nor while the grid turns: `share_wait`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn czpan_ctrl_z_with_the_keyboard_in_the_panel() {
+        use crate::Focus;
+        if crate::audit_family_1::own_folder("file_undo_app::tests::czpan_ctrl_z_with_the_keyboard_in_the_panel") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("undo-panel", &["a.png", "b.png"]);
+        let to = dir.join("dest");
+        std::fs::create_dir_all(&to).unwrap();
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.until(|app| app.files().len() == 2 && app.listing_pending.is_empty(), "the folder listed");
+        let here = h.app.dir.clone();
+        let mark = |name: &str, address: String| crate::bookmarks::Bookmark { name: name.into(), address };
+        h.app.settings.bookmarks = vec![mark("Made up", format!("{}/", to.display()))];
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let at = |h: &crate::audit_family_1::Harness, text: &str| h.painted.iter().find(|p| p.0 == text && p.1.max.x < 260.0).unwrap_or_else(|| panic!("{text} not in the panel")).1.center();
+        let title = h.app.i18n.t("bm-title").to_uppercase();
+        for (row, focus) in [("Made up", Focus::Bookmarks(0)), (title.as_str(), Focus::Tree)] {
+            h.click(at(&h, row));
+            h.until(|app| app.listing_pending.is_empty(), "the folder of the panel listed");
+            let op = h.app.loader.as_ref().unwrap().store();
+            h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: true, text: String::new() });
+            h.app.paste(Some(format!("{here}dest/")));
+            h.until(|app| app.paste_ask.is_none() && app.transfer.is_none() && app.files_undo.sealing.is_none(), "the move done");
+            assert_eq!(h.app.focus, focus, "the keyboard not in the panel");
+            let still = |h: &mut crate::audit_family_1::Harness, why: &str| {
+                h.key_with(Key::Z, Modifiers::COMMAND);
+                assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)) && to.join("a.png").exists(), "undone {why}");
+            };
+            h.app.notice = Some(Notice::new("t".into(), "x".into()));
+            still(&mut h, "behind a message");
+            h.app.notice = None;
+            h.app.help.open = true;
+            still(&mut h, "under the guide");
+            h.app.help.open = false;
+            h.frame(Vec::new());
+            h.focus_somewhere();
+            still(&mut h, "from a field");
+            h.blur();
+            h.app.status.status_note = None;
+            h.key_with(Key::Z, Modifiers::COMMAND);
+            // A second one in the same press would find the undo running, and say so.
+            assert_ne!(h.app.status.status_note, Some(h.app.i18n.t("off-undo-busy")), "twice for one press");
+            assert!(!matches!(h.app.files_undo.last, Last::Local(_)), "Ctrl+Z did nothing with the keyboard on {focus:?}");
+            h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
+            assert!(dir.join("a.png").exists() && !to.join("a.png").exists(), "{focus:?}");
+        }
     }
 
     /// The whole app: a copy into a folder, then Ctrl+Z sends the copy to the trash (the one of
@@ -651,8 +791,8 @@ mod tests {
         assert!(half.contains("\"/made-up/a/sub\"") && half.contains(&format!("{CLOSE_AT_MOST}")), "{half}");
     }
 
-    /// What was left as it was, under a heading for each reason, the folder in bold; in both
-    /// languages.
+    /// What was left as it was, under a heading for each reason, named from the folder that holds
+    /// them all, the whole paths in Copy; in both languages.
     #[test]
     fn what_was_left_is_listed() {
         for lang in ["en", "it"] {
@@ -660,31 +800,46 @@ mod tests {
             let report = Report {
                 done: 2,
                 left: vec![(PathBuf::from("/d/b/x.jpg"), Why::Changed), (PathBuf::from("/d/a/v.jpg"), Why::Taken), (PathBuf::from("/d/b/sub/"), Why::Changed), (PathBuf::from("/d/b/w.jpg"), Why::InTrash), (PathBuf::from("/d/b/u.jpg"), Why::Gone)],
-                rest: Vec::new(),
+                ..Report::default()
             };
-            let intro = undone_text(&i18n, true, 2, "/d/a");
-            assert!(intro.contains(&format!("**{}**", md("/d/a"))) && plain(&intro).contains("/d/a"), "{intro}");
+            let intro = ["a", "/d/a"].map(|dir| undone_text(&i18n, true, 2, dir));
             let n = undone_notice(&i18n, true, &intro, &report);
             let text = plain(&n.text);
-            assert!(n.warning && text.contains("- /d/b/sub\n- /d/b/x.jpg") && text.contains("- /d/a/v.jpg"), "{text}");
+            assert!(n.warning && text.contains("- b/sub\n- b/x.jpg") && text.contains("- a/v.jpg") && !text.contains("/d/"), "{text}");
+            let copy = n.copy.unwrap();
+            assert!(copy.contains("/d/a") && copy.contains("- /d/b/sub\n- /d/b/x.jpg") && copy.contains("- /d/a/v.jpg"), "{copy}");
             // #377: the files replaced, under headings of their own.
-            for (path, heading, why) in [("/d/b/w.jpg", "undo-in-trash-heading", "undo-in-trash-why"), ("/d/b/u.jpg", "undo-gone-heading", "undo-gone-why")] {
+            for (path, heading, why) in [("b/w.jpg", "undo-in-trash-heading", "undo-in-trash-why"), ("b/u.jpg", "undo-gone-heading", "undo-gone-why")] {
                 let one = |id: &str| plain(&i18n.t_args(id, &[("n", "1")]));
-                assert!(text.contains(&format!("{}\n{}\n- {path}", one(heading), one(why))), "{lang}: {text}");
+                assert!(text.contains(&format!("{}\n- {path}\n\n{}", one(heading), one(why))), "{lang}: {text}");
             }
             assert_eq!(n.title, i18n.t("undo-partly-title"));
-            let stopped = undone_notice(&i18n, false, &undone_text(&i18n, false, 1, ""), &Report { done: 1, left: Vec::new(), rest: vec![] });
+            let stopped = undone_notice(&i18n, false, &["", ""].map(|dir| undone_text(&i18n, false, 1, dir)), &Report { done: 1, ..Report::default() });
             assert!(!stopped.warning, "nothing left: no list");
         }
     }
 
+    /// D245: copies of originals that had stayed in their place are said as trashed, not as put
+    /// back; with items that did go back, both.
+    #[test]
+    fn d245_copies_trashed_are_not_said_put_back() {
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let said = |done, trashed| undone(&i18n, true, &Report { done, trashed, ..Report::default() }, "a");
+            let (back, copies) = (undone_text(&i18n, true, 1, "a"), undone_text(&i18n, false, 2, "a"));
+            assert_eq!((said(2, 2), said(1, 0)), (copies.clone(), back.clone()));
+            assert_eq!(said(3, 2), format!("{back} {copies}"));
+            assert_eq!(said(0, 0), undone_text(&i18n, true, 0, "a"));
+        }
+    }
+
     /// #377 on Windows: the items left are listed as File Explorer writes them, without the "\\?\"
-    /// of the paths the undo works on (seen in winvm, 30/11: "\\?\C:\prova-377\…").
+    /// of the paths the undo works on (seen on Windows 11, 30/11: "\\?\C:\prova-377\…").
     #[test]
     fn left_listed_without_the_prefix_of_windows() {
         let i18n = I18n::new("en");
         let left = vec![(PathBuf::from(r"\\?\C:\Photos\In\x.jpg"), Why::Changed), (PathBuf::from(r"\\?\C:\Photos\In\w.jpg"), Why::InTrash), (PathBuf::from(r"\\?\E:\Old\sub\"), Why::Taken)];
-        let text = plain(&undone_notice(&i18n, true, "", &Report { done: 0, left, rest: Vec::new() }).text);
+        let text = plain(&undone_notice(&i18n, true, &Default::default(), &Report { left, ..Report::default() }).text);
         assert!(!text.contains(r"\\?\"), "{text}");
         for path in [r"- C:\Photos\In\x.jpg", r"- C:\Photos\In\w.jpg", r"- E:\Old\sub"] {
             assert!(text.contains(path), "{path} in {text}");

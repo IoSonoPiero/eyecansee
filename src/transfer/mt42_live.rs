@@ -145,7 +145,7 @@ async fn paste_cancelled(on: &OnPhone<'_>, pc: &Store, dir: &str, size: u64, s: 
     s.after_paste = (t.elapsed().as_millis(), names.map_or_else(|e| vec![format!("ERROR {e:?}")], |n| n.into_iter().collect()));
     s.size_there = on.phone.size(&dest).await.ok();
     let listed = on.phone.list(dir).await.unwrap().files;
-    s.date_there = listed.iter().find(|f| f.path == dest).and_then(|f| crate::human::parse_modified(&f.modified)).map(std::time::SystemTime::from);
+    s.date_there = listed.iter().find(|f| f.path == dest).and_then(|f| crate::human::parse_modified(&f.modified)).and_then(|t| std::time::SystemTime::try_from(t).ok());
     println!("{}: paste with Cancel half way: {} ({} ms after Cancel), busy said {busy}; listing after {} ms: {:?}; there {:?} bytes, date {:?}", s.storage, s.pasted, s.cancel_to_end_ms, s.after_paste.0, s.after_paste.1, s.size_there, s.date_there);
 }
 

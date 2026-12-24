@@ -39,13 +39,19 @@ fn document(bytes: &[u8], name: &str) -> Result<CadDocument, String> {
 /// Why `convert_checked` gave no file.
 #[derive(Debug, PartialEq)]
 pub enum Refused {
-    /// The original does not open: the library's text (said as a file that does not open).
+    /// The original does not open: why, as `cad::read` says it.
     NotRead(String),
-    /// The new file could not be written or read back: the library's text.
+    /// The new file could not be written or read back: the library's text, for the log.
     NotMade(String),
     /// The new file would show less than the original: what would be lost, as `lost` writes it
     /// for `said`.
     WouldLose(String),
+}
+
+/// The new file does not open: not said as the user's own file that does not ("the file is
+/// damaged"), which is fine, but as an error not expected (`fault::job_failed`), why in the log.
+fn not_read_back(e: String) -> Refused {
+    Refused::NotMade(format!("the new file read back: {}", e.replace('\u{1}', " ")))
 }
 
 /// As `convert`, read back and compared with the original: refused when it shows less than the
@@ -55,7 +61,7 @@ pub enum Refused {
 pub fn convert_checked(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, Refused> {
     let before = crate::cad::read(bytes, name).map_err(Refused::NotRead)?;
     let out = convert(bytes, name, to).map_err(Refused::NotMade)?;
-    let after = crate::cad::read(&out, &format!("x.{}", to.ext())).map_err(Refused::NotMade)?;
+    let after = crate::cad::read(&out, &format!("x.{}", to.ext())).map_err(not_read_back)?;
     match lost(&before, &after) {
         Some(what) => Err(Refused::WouldLose(what)),
         None => Ok(out),
@@ -143,6 +149,14 @@ pub fn convert(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new file that does not open is not said with the words of the user's file (ERR2D).
+    #[test]
+    fn a_new_file_not_read_back() {
+        let Refused::NotMade(e) = not_read_back(crate::occt_engine::unreadable()) else { panic!("not of the new file") };
+        let (id, detail) = crate::ffmpeg_files::failed("a.dxf", e);
+        assert_eq!(crate::i18n::I18n::new("it").error(id, &detail), "a.dxf: errore imprevisto");
+    }
 
     const DXF: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n62\n1\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n0\nCIRCLE\n8\n0\n10\n50\n20\n25\n30\n0\n40\n10\n0\nENDSEC\n0\nEOF\n";
 

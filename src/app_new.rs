@@ -73,6 +73,7 @@ impl App {
             zoom: None,
             zoom_of: None,
             turn: Default::default(),
+            turn_of: None,
             turn_saved_as: None,
             turn_steps: Default::default(),
             files_undo: Default::default(),
@@ -86,6 +87,7 @@ impl App {
             held: None,
             after_turn: None,
             after_save: None,
+            left_saves: Vec::new(),
             notice: None,
             kiod_ask: false,
             host_ask: false,
@@ -94,6 +96,7 @@ impl App {
             bookmarks: Default::default(),
             unlock: None,
             saved_servers: servers::load(),
+            servers_unreadable: servers::unreadable(),
             last_dirs: HashMap::new(),
             place_key: None,
             status: Default::default(),
@@ -113,11 +116,13 @@ impl App {
             wheel_notches: 0.0,
             pending: HashSet::new(),
             thumb_size: 160.0,
+            grid_shown: Default::default(),
             address: String::new(),
             error: None,
             lasting_closed: None,
             settings_unread_closed: false,
             kept: Vec::new(),
+            kept_start: crate::kept::start::State::at_start(),
             title: String::new(),
             help: help::Guide::default(),
             tip: None,
@@ -161,6 +166,7 @@ impl App {
             duplicates: None,
             batch: None,
             batch_form: None,
+            crypt: Default::default(),
             show: None,
             maintained: HashSet::new(),
             delete_restore: Default::default(),
@@ -169,6 +175,9 @@ impl App {
             new_folder: None,
             new_image: None,
             model_export: None,
+            page_choice: Default::default(),
+            #[cfg(feature = "pdf")]
+            pdf_pages: Default::default(),
             model_export_kind: crate::model_export::Kind::Stl,
             select_after: None,
             watcher: None,
@@ -184,6 +193,7 @@ impl App {
             relist_again: HashSet::new(),
             act: None,
             single: Default::default(),
+            start_maximized: Default::default(),
         };
         app.watcher = watch::folder_watcher(app.tx.clone(), ctx.clone());
         let wake = ctx.clone();
@@ -193,9 +203,9 @@ impl App {
         devices::watch(app.tx.clone(), ctx.clone());
         crate::network::watch(app.tx.clone(), ctx.clone());
         if app.settings.check_updates {
-            app.check_updates(ctx);
+            app.check_updates(ctx, false);
         }
-        crate::copy_count::at_start(&app.settings);
+        crate::copy_count::read_now(&app.settings);
         let home = crate::navigation::home_or("/");
         let last = app.settings.last_location.clone().filter(|_| app.settings.remember_location);
         // The last start with Vulkan never drew, or the driver does not work (`gpu_start`): said
@@ -207,6 +217,7 @@ impl App {
             // The first-start window (#212) and the tip are never shown one after the other.
             app.tip_at_start(arg.is_some());
         }
+        app.crypt_left_at_start(ctx);
         match (arg, last) {
             (Some(arg), _) => {
                 app.open_outside(ctx, &arg);

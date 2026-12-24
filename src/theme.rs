@@ -124,6 +124,73 @@ pub fn card(v: &Visuals) -> egui::Frame {
     egui::Frame::new().fill(v.panel_fill).stroke(v.widgets.noninteractive.bg_stroke).corner_radius(v.window_corner_radius).inner_margin(12)
 }
 
+/// A `card` as wide as `width`, edges included, with what `body` shows in it.
+pub fn plain_card<R>(ui: &mut egui::Ui, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let frame = card(ui.visuals());
+    let shown = frame.show(ui, |ui| {
+        ui.set_width(width - frame.total_margin().sum().x);
+        ui.vertical(body).inner
+    });
+    shown.inner
+}
+
+/// A `plain_card` with its name in bold over what `body` shows.
+pub fn titled_card<R>(ui: &mut egui::Ui, width: f32, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    plain_card(ui, width, |ui| {
+        ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
+        ui.add_space(8.0 - ui.spacing().item_spacing.y);
+        body(ui)
+    })
+}
+
+/// The space between two cards, one under the other.
+pub fn card_gap(ui: &mut egui::Ui) {
+    ui.add_space(8.0 - ui.spacing().item_spacing.y);
+}
+
+/// A `titled_card` of choices seldom made: closed (`open`) it is its title alone, with what is
+/// chosen in it beside (`said`, faint when that is nothing: `false`); a click on the row, Space or
+/// Enter opens and closes it.
+pub fn fold_card(ui: &mut egui::Ui, width: f32, name: &str, said: (&str, bool), open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
+    plain_card(ui, width, |ui| {
+        fold_row(ui, name, said, open);
+        if *open {
+            body(ui);
+        }
+    });
+}
+
+/// The row of a `fold_card`, all of it to click, with the triangle of egui's `CollapsingHeader`.
+fn fold_row(ui: &mut egui::Ui, name: &str, (said, chosen): (&str, bool), open: &mut bool) {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y), egui::Sense::click());
+    if r.clicked() {
+        *open = !*open;
+    }
+    let told = if *open { name.to_string() } else { format!("{name}: {said}") };
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), &told));
+    ui.ctx().accesskit_node_builder(r.id, |node| node.set_expanded(*open));
+    let look = *ui.style().interact(&r);
+    if r.has_focus() {
+        ui.painter().rect_stroke(rect.expand2(egui::vec2(4.0, 2.0)), look.corner_radius, look.bg_stroke, egui::StrokeKind::Inside);
+    }
+    let indent = ui.spacing().indent;
+    let (mut icon, _) = ui.spacing().icon_rectangles(rect);
+    icon.set_center(egui::pos2(rect.left() + indent / 2.0, rect.center().y));
+    egui::collapsing_header::paint_default_icon(ui, if *open { 1.0 } else { 0.0 }, &r.clone().with_new_rect(icon));
+    let mut left = rect.left() + indent;
+    let mut write = |text: egui::RichText, colour: Color32| {
+        let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), rect.right() - left, egui::TextStyle::Body);
+        let (at, wide) = (egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley.size().x);
+        ui.painter().galley(at, galley, colour);
+        left += wide + 14.0;
+    };
+    write(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())), look.text_color());
+    if !*open {
+        let v = ui.visuals();
+        write(egui::RichText::new(said), if chosen { v.strong_text_color() } else { v.weak_text_color() });
+    }
+}
+
 /// A card that is chosen (an add-on ticked): the fill of the selected tile, the accent at its edge.
 pub fn card_chosen(v: &Visuals) -> egui::Frame {
     card(v).fill(tile_selected(v)).stroke(Stroke::new(1.0, accent(v)))
@@ -265,6 +332,8 @@ pub fn strip(v: &Visuals) -> [Color32; 4] {
 pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     ctx.set_visuals_of(Theme::Light, light());
     ctx.set_visuals_of(Theme::Dark, dark());
+    // Rows 3 points apart, as up to egui 0.37 (0.38 made it 4: every list and window grew).
+    ctx.all_styles_mut(|s| s.spacing.item_spacing.y = 3.0);
     choose(ctx, choice);
 }
 
@@ -296,6 +365,12 @@ pub fn viewer_bar() -> [Color32; 5] {
     [w.inactive.bg_fill, w.inactive.bg_stroke.color, v.weak_text_color(), v.text_color(), w.hovered.fg_stroke.color]
 }
 
+/// Inline code (`code` in the guide) as egui 0.37 drew it: square corners, no room beside the
+/// letters, the background one pixel above and below them; egui 0.38 rounds it and pads it.
+fn code(bg_color: Color32) -> egui::style::CodeVisuals {
+    egui::style::CodeVisuals { bg_color, corner_radius: CornerRadius::ZERO, margin: egui::Margin { left: 0, right: 0, top: 1, bottom: 1 }, ..Default::default() }
+}
+
 /// Buttons with the same rounding as windows and tiles.
 fn rounded(v: &mut Visuals) {
     let r = CornerRadius::same(5);
@@ -313,7 +388,7 @@ fn light() -> Visuals {
     v.window_fill = rgb(255, 255, 255);
     v.extreme_bg_color = rgb(255, 255, 255);
     v.faint_bg_color = rgb(238, 240, 242);
-    v.code_bg_color = rgb(236, 238, 241);
+    v.code = code(rgb(236, 238, 241));
     v.window_stroke = Stroke::new(1.0, rgb(208, 212, 218));
     v.weak_text_color = Some(rgb(87, 96, 106));
     v.hyperlink_color = rgb(31, 95, 214);
@@ -355,7 +430,7 @@ fn dark() -> Visuals {
     v.window_fill = rgb(38, 40, 43);
     v.extreme_bg_color = rgb(20, 21, 23);
     v.faint_bg_color = rgb(38, 40, 43);
-    v.code_bg_color = rgb(44, 46, 50);
+    v.code = code(rgb(44, 46, 50));
     v.window_stroke = Stroke::new(1.0, rgb(58, 61, 66));
     v.weak_text_color = Some(rgb(139, 145, 153));
     v.hyperlink_color = rgb(121, 168, 255);
@@ -462,22 +537,75 @@ pub fn hint_width(ui: &egui::Ui, hint: &str) -> f32 {
 /// and the contents with a copy of them taken as the area begins: the contents get the colours of
 /// before back, so the controls inside stay as everywhere else.
 pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    solid_bars_shown(ui, area, add).inner
+}
+
+/// `solid_bars`, with what egui tells of the area it showed.
+pub(crate) fn solid_bars_shown<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
     let before = ui.style().clone();
     crate::grid_bar::bar_style(ui, egui::style::ScrollStyle::solid());
     let widgets = before.visuals.widgets.clone();
-    let r = area
-        .show(ui, |ui| {
-            ui.visuals_mut().widgets = widgets;
-            add(ui)
-        })
-        .inner;
+    let shown = area.show(ui, |ui| {
+        ui.visuals_mut().widgets = widgets;
+        add(ui)
+    });
     ui.set_style(before);
-    r
+    shown
+}
+
+/// `text` on one line, cut where the room ends, with `whole` under the pointer: once, as egui adds
+/// a tooltip of its own to a label it cut (two boxes, one on the other).
+pub(crate) fn one_line(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, whole: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Label::new(text).truncate().show_tooltip_when_elided(false)).on_hover_text(whole)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The texts `draw` paints with the pointer resting at `at`, tooltips included, without a screen.
+    pub(crate) fn texts_pointed(at: egui::Pos2, mut draw: impl FnMut(&mut egui::Ui)) -> Vec<String> {
+        fn texts(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let (ctx, area) = crate::addons_ui::tests::headless();
+        ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+        let mut seen = Vec::new();
+        for i in 0..6 {
+            let events = if i == 0 { vec![egui::Event::PointerMoved(area.min + at.to_vec2())] } else { Vec::new() };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), time: Some(f64::from(i)), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| draw(ui));
+            out.textures_delta.clear();
+            seen.clear();
+            out.shapes.iter().for_each(|s| texts(&s.shape, &mut seen));
+        }
+        seen
+    }
+
+    /// A line cut has one tooltip, the whole text (D236 of 24/12: egui's own came over ours).
+    #[test]
+    fn a_line_cut_has_one_tooltip() {
+        let whole = "/made-up/folder".repeat(12);
+        let seen = texts_pointed(egui::pos2(30.0, 8.0), |ui| {
+            ui.set_max_width(200.0);
+            one_line(ui, &whole, &whole);
+        });
+        assert_eq!(seen, [whole.as_str(), whole.as_str()], "the line and one tooltip");
+    }
+
+    /// egui 0.38 put 4 points between rows, 3 before: every list, menu and window grew taller.
+    #[test]
+    fn rows_as_close_as_before() {
+        let ctx = egui::Context::default();
+        apply(&ctx, ThemeChoice::Dark);
+        for theme in [Theme::Light, Theme::Dark] {
+            assert_eq!(ctx.style_of(theme).spacing.item_spacing, egui::vec2(8.0, 3.0), "{theme:?}");
+        }
+    }
 
     /// WCAG contrast ratio of two colours.
     fn contrast(a: Color32, b: Color32) -> f32 {

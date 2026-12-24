@@ -45,16 +45,67 @@ impl Steps {
         Some(step.0)
     }
 
+    /// Ctrl+Y on `path`, now turned `now`, has a step to do again.
+    fn can_redo(&self, path: &str, now: Turn) -> bool {
+        path == self.path && self.ahead.last().is_some_and(|s| s.0 == now)
+    }
+
     /// The turn to show after Ctrl+Y on `path`, now turned `now`.
     pub fn redo(&mut self, path: &str, now: Turn) -> Option<Turn> {
-        let step = self.ahead.last().copied().filter(|s| path == self.path && s.0 == now)?;
-        self.ahead.pop();
+        let step = if self.can_redo(path, now) { self.ahead.pop()? } else { return None };
         self.back.push(step);
         Some(step.1)
     }
 }
 
 impl App {
+    /// Every frame: a turn made while a video opened goes once it is known to have sound only
+    /// (#446): nothing is seen turned, and Save would fail. What waited for the question about it
+    /// (the next file, closing) is done, as with nothing changed.
+    pub(crate) fn drop_turn_of_sound(&mut self, ctx: &egui::Context) {
+        if !self.video_without_picture() {
+            return;
+        }
+        // Nor done again with Ctrl+Y.
+        self.turn_steps = Steps::default();
+        if self.turn.is_none() {
+            return;
+        }
+        log!("viewer: the turn of a video with sound only dropped");
+        self.turn = Turn::default();
+        self.save_ready = None;
+        self.ffmpeg_not_for_save();
+        let after = (self.after_turn.take(), self.after_save.take().and_then(|l| l.after));
+        if let Some(after) = after.0.or(after.1) {
+            self.run_after(ctx, after);
+        }
+    }
+
+    /// Every frame, and before a turn: the turn not saved and the question about it are of one file.
+    /// Once the viewer shows another, however it got there (a folder read again without the file,
+    /// a picture left while it is written), both go: Save wrote the turn of a file gone over the
+    /// one beside it. The grid or the slideshow in front, or a folder being read, is no other file.
+    /// Save chosen already is done all the same, over its own file, also with the viewer closed.
+    pub(crate) fn turn_keeps_to_its_file(&mut self) {
+        if self.viewing.is_none() {
+            self.leave_the_save();
+        }
+        let Some(now) = self.viewing.and_then(|i| self.files().get(i)).map(|f| &f.path).filter(|p| self.turn_of.as_ref() != Some(p)).cloned() else { return };
+        // The first file shown since the start: nothing is of another.
+        let Some(was) = self.turn_of.replace(now) else { return };
+        self.after_turn = None;
+        self.leave_the_save();
+        if !self.turn.is_none() {
+            log!("viewer: the turn of {was:?} dropped, another file shown");
+            self.turn = Turn::default();
+        }
+    }
+
+    /// The turn is of the file in the viewer now (`turn_keeps_to_its_file`).
+    pub(crate) fn turn_of_viewed(&self) -> bool {
+        self.turn_of.as_ref().is_none_or(|p| self.viewed(p))
+    }
+
     /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z on the picture shown.
     pub(crate) fn turn_undo_keys(&mut self, ctx: &egui::Context, current: usize) {
         if ctx.egui_wants_keyboard_input() {
@@ -65,6 +116,10 @@ impl App {
             (redo, i.consume_key(Modifiers::COMMAND, Key::Z))
         });
         let Some(path) = self.files().get(current).map(|f| f.path.clone()) else { return };
+        let changes = if redo { self.turn_steps.can_redo(&path, self.turn) } else { undo && !self.turn.is_none() };
+        if changes && self.told_being_saved(&path) {
+            return;
+        }
         let turned = if redo {
             self.turn_steps.redo(&path, self.turn)
         } else if undo {

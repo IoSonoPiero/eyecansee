@@ -181,6 +181,8 @@ fn act(name: &str) -> Act {
         "batch" => Act::Batch(None),
         "resize" => Act::ResizeCustom(None),
         "duplicates" => Act::Duplicates(None),
+        "encrypt" => Act::Encrypt(None),
+        "decrypt" => Act::Decrypt(None),
         "slideshow" => Act::Slideshow(None),
         "options" => Act::Options,
         "servers" => Act::Servers,
@@ -218,6 +220,8 @@ impl crate::App {
     pub(crate) fn shots_input(&mut self, raw: &mut egui::RawInput) {
         RUN.with_borrow_mut(|run| {
             let Some(run) = run else { return };
+            // On a virtual screen nothing gives the window the keyboard: Tab moved nothing there.
+            raw.focused = true;
             raw.events.append(&mut run.queue);
             raw.events.push(Event::ModifiersChanged(run.mods));
         });
@@ -305,9 +309,9 @@ impl crate::App {
 
 /// The date `stage.sh` gives to every file, so that no picture shows when it was taken.
 fn fake_date(path: &std::path::Path) {
-    let when = jiff::civil::datetime(2025, 7, 14, 18, 30, 0, 0).to_zoned(jiff::tz::TimeZone::system()).expect("shots: date");
+    let when = jiff::civil::datetime(2025, 7, 14, 18, 30, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::system()).expect("shots: date");
     let file = std::fs::File::options().write(true).open(path).unwrap_or_else(|e| panic!("shots: date {}: {e}", path.display()));
-    file.set_modified(when.timestamp().into()).expect("shots: date");
+    file.set_modified(std::time::SystemTime::try_from(when.timestamp()).expect("shots: date")).expect("shots: date");
 }
 
 /// Asks egui for the window's pixels; the picture is written when they arrive.
@@ -329,8 +333,8 @@ fn shot(ctx: &egui::Context, run: &Run, name: String, part: Option<Rect>, width:
 /// The part (in points) of the window's pixels, made `width` pixels wide (default: one pixel per
 /// point), as a lossy WebP. Returns its size and bytes.
 fn save(img: &egui::ColorImage, ppp: f32, part: Option<Rect>, width: Option<u32>, to: &std::path::Path) -> Result<(u32, u32, usize), String> {
-    let [iw, ih] = img.size;
-    let rgb: Vec<u8> = img.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
+    let [iw, ih] = img.resolution();
+    let rgb: Vec<u8> = img.pixels().iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
     let full = image::RgbImage::from_raw(iw as u32, ih as u32, rgb).ok_or("size")?;
     let part = part.unwrap_or(Rect::from_min_size(Pos2::ZERO, vec2(iw as f32, ih as f32) / ppp));
     let px = |v: f32, max: usize| ((v * ppp).round().max(0.0) as u32).min(max as u32);

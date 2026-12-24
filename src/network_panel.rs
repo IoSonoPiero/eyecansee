@@ -471,6 +471,38 @@ mod tests {
         assert_eq!(rows[1].under.as_ref().map(|(_, s)| s.as_str()), Some("old"));
     }
 
+    /// DRLMP (Piero, 9/12): a file dragged over the row of a share flickered it fast. Near the top
+    /// of the Network block, all its rows in sight, the drag asked it to scroll up at every frame;
+    /// egui moved it past its start and back, its fade at the edge pulsing over the row. Now the
+    /// block stays still: no fade drawn over the row, frame after frame.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_row_under_a_drag_does_not_flicker() {
+        if own_folder("network_panel::tests::the_row_under_a_drag_does_not_flicker") {
+            return;
+        }
+        let (mut h, photos) = with_shares("net-panel-drlmp");
+        // One share, as Piero's NAS: the block one row high.
+        let media = photos.replace("photos/", "media/");
+        h.app.shares.network.retain(|s| s.path == media);
+        h.until(|a| a.files().len() == 1, "the folder listed");
+        h.frame(Vec::new());
+        let a = *crate::drag::tests::cells(&h).last().expect("a.png in the grid");
+        crate::drag::tests::drag_to(&mut h, a.center(), a.center() + egui::vec2(40.0, 40.0));
+        let zone = |h: &Harness| h.app.drag.now.as_ref().and_then(|d| d.seen.iter().find(|(_, t)| matches!(&t.to, crate::drag::To::Address(a) if *a == media)).map(|(r, _)| *r));
+        // The first row, at the top of the block.
+        let row = zone(&h).expect("the row of media (nas) a place to drop");
+        h.keep_painted = true;
+        // A fade is a mesh shaded from one colour to another.
+        let shaded = |s: &egui::Shape| matches!(s, egui::Shape::Mesh(m) if m.vertices.windows(2).any(|v| v[0].color != v[1].color));
+        for i in 0..30 {
+            h.frame(vec![egui::Event::PointerMoved(row.center())]);
+            assert_eq!(zone(&h), Some(row), "frame {i}: the row moved");
+            let over: Vec<egui::Rect> = h.shapes.iter().filter(|s| shaded(s) && s.visual_bounding_rect().intersects(row)).map(|s| s.visual_bounding_rect()).collect();
+            assert!(over.is_empty(), "frame {i}: a fade over the row {row:?}: {over:?}");
+        }
+    }
+
     /// The row of `before` found in `after` by what it opens, capitals or not.
     #[test]
     fn the_same_row_after_a_change() {
