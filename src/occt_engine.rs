@@ -134,6 +134,8 @@ fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration,
     let output = child.child.stdout.take().expect("piped");
     let (tx, said) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("occt-engine-reader".into()).spawn(move || tx.send(listen(BufReader::new(output)))).map_err(|e| not_working(&e.to_string()))?;
+    #[cfg(test)]
+    let start = working(start);
     let answer = said.recv_timeout(wait.saturating_sub(start.elapsed()));
     match answer {
         Ok(Said::Model(raw)) => Ok(raw),
@@ -147,6 +149,24 @@ fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration,
         }
         Err(RecvTimeoutError::Disconnected) => Err(not_working("its reader ended")),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether the pretend engine works at the model, for the tests of a time that ends: the time
+    /// of a model read from this thread is counted from then, not from a start that a busy
+    /// computer makes longer than the whole of it.
+    pub(crate) static WORKING: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// From when the time of the engine started at `start` is counted (`WORKING`).
+#[cfg(test)]
+fn working(start: Instant) -> Instant {
+    WORKING.with_borrow(|working| {
+        let Some(working) = working else { return start };
+        crate::test_wait::Wait::within(60).until("the pretend engine at work", working);
+        Instant::now()
+    })
 }
 
 /// The engine `cmd`, held in from its start (`held`).
