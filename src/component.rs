@@ -129,21 +129,22 @@ pub const OCCT: Option<Component> = Some(Component {
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is 8206-3: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
-/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.5 with protocol 2: it takes the PDFs as
+/// is 8206-4: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
+/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.6 with protocol 3: it takes the PDFs as
 /// bytes, shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`) and writes a PDF anew
-/// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453). Built on 23/12 from
-/// 3a3cb086, which its LICENSES-PDF.txt names. 8206-1 stays in the release for 0.79.0, which showed
-/// it as 1.0; an update is told by the folder's name, not by this number.
+/// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453), saying what of the
+/// others may stay in it. Built on 24/12 from 80e781f2, which its LICENSES-PDF.txt names. 8206-1
+/// stays in the release for 0.79.0, which showed it as 1.0; an update is told by the folder's name,
+/// not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-3",
+    version: "8206-4",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-3.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-4.tar.gz",
     archive: true,
-    sha256: "b307da9bbc524f04ada20e662fa7d7a25fb46f9757c932c662aff47c53927418",
-    size: 7_280_575,
+    sha256: "f5dd37df65209d716b51b731c00304c3642334296ce9eef21085dcc8bf9547de",
+    size: 7_283_090,
     shown: "1.1",
 });
 
