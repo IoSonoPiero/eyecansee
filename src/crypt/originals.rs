@@ -12,6 +12,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 use super::list::{self, Original, Stamp};
 use super::verify::Checked;
+#[cfg(unix)]
+use super::Error;
 use super::{Phase, Progress, disk, part, unfinished};
 
 /// What can be said of the files deleted from a place.
@@ -54,6 +56,16 @@ pub(crate) enum Left {
     /// Written over, all or in part, and then not deleted, with the system's words: what is there
     /// is ruined, and good only in the encrypted file.
     Ruined(String),
+}
+
+impl Left {
+    /// Between where the file is now and the system's words, in a reason of `hidden`.
+    pub(crate) const AT: char = '\u{2}';
+
+    /// Not deleted, with the system's words `why`, and not given its own name back: it is at `hidden`.
+    pub(crate) fn hidden(hidden: &Path, why: &str) -> Left {
+        Left::Refused(format!("{}{}{why}", hidden.display(), Left::AT))
+    }
 }
 
 /// What `destroy` did.
@@ -294,7 +306,7 @@ pub(super) fn delete(path: &Path, hidden: &Path, file: &File) -> Result<(), Left
         Ok(_) => left,
         Err(e) => {
             log!("crypt: {path:?} is now {hidden:?}: {e:?}");
-            Left::Refused(format!("{}: {e:?}", hidden.display()))
+            Left::hidden(hidden, &if let Error::Write(e) = &e { e.to_string() } else { format!("{e:?}") })
         }
     })
 }
@@ -321,7 +333,7 @@ pub(super) fn delete(path: &Path, hidden: &Path, file: &File) -> Result<(), Left
         Err(_) if disk::is_at(file, path) => Err(refused(why)),
         Err(e) => {
             log!("crypt: {path:?} is now {hidden:?}: {e}");
-            Err(Left::Refused(format!("{}: {why}", hidden.display())))
+            Err(Left::hidden(hidden, &why.to_string()))
         }
     }
 }

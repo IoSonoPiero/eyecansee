@@ -164,7 +164,11 @@ pub(crate) fn still_there(i18n: &I18n, kept: &[(std::path::PathBuf, Left)]) -> N
 }
 
 /// What the system said, in the words the program has for it ("access denied"); any other as it is.
+/// Of a file left under its hidden name, that comes before: nothing else says where it is.
 fn reason(i18n: &I18n, e: &str) -> String {
+    if let Some((at, why)) = e.rsplit_once(Left::AT) {
+        return format!("{at}: {}", reason(i18n, why));
+    }
     i18n.told_known(e).unwrap_or_else(|| e.to_string())
 }
 
@@ -214,6 +218,12 @@ mod tests {
             ];
             assert!(told.iter().all(|t| t.contains(&words) && !t.contains("os error")), "{told:?}");
             assert!(left_why(&i18n, &Left::Refused("made-up reason".into())).ends_with("made-up reason"));
+            // Left under its hidden name: where it is stays, and the marker is not shown.
+            let Left::Refused(hidden) = Left::hidden(Path::new("/made/up/.0123456789abcdef"), &denied().to_string()) else { unreachable!() };
+            for left in [Left::Refused(hidden.clone()), Left::Ruined(hidden)] {
+                let told = left_why(&i18n, &left);
+                assert!(told.contains(&format!("/made/up/.0123456789abcdef: {words}")) && !told.contains(Left::AT), "{told}");
+            }
             // Of the ruined one, beside what failed: after "can be deleted" it would read as why it can.
             for (why, said) in [(denied().to_string(), words.as_str()), ("made-up reason".into(), "made-up reason")] {
                 let told = left_why(&i18n, &Left::Ruined(why));
