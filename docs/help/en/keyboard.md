@@ -271,7 +271,7 @@ See [Editing an image](editor.md).
 
 ## In other pages
 
-- **Save as**: **Tab** and **Shift + Tab** go through its controls, the arrows move between them, **Enter** or **Space** presses the highlighted one; **Esc** closes the page without saving.
+- **Save as**: **Tab** and **Shift + Tab** go through its controls, the arrows move between them, **Enter** or **Space** presses the highlighted one; on the comparison line **←** and **→** move it (with **Shift** further), **Home** and **End** take it to the edges. **Esc** closes the page without saving.
 - **Find duplicates**: **↑** and **↓** move between the copies, **Space** ticks or unticks, **Esc** closes. Enter does not delete. **Tab** goes to the controls of the page; there the arrows move between them.
 - **Encrypt with a password** (see [Encrypting files and folders](encrypt.md)): **Tab** and **Shift + Tab** move through its controls. **Enter** in a field encrypts only when the originals are kept; to destroy them press **Encrypt and destroy the originals**. **Esc** closes the window.
 - **Edit pages** of a PDF: the arrows move between the pages, **Space** ticks, **Ctrl + ←** and **Ctrl + →** move the ticked pages, **Del** removes them, **Esc** closes. All its keys are in [PDF documents](pdf.md).

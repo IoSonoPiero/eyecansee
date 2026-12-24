@@ -234,6 +234,17 @@ pub(crate) fn inline(ui: &mut egui::Ui, text: &str) -> egui::Response {
     .response
 }
 
+/// The height of `inline` in a column `width` wide, to make room for it before it is drawn.
+pub(crate) fn inline_height(ui: &egui::Ui, text: &str, width: f32) -> f32 {
+    let (lines, detail) = bar_jobs(text, &theme::error_bar(ui.visuals()), BAR);
+    // Beside the triangle, with the spaces of `inline`.
+    let width = width - 18.0 - 8.0 - ui.spacing().item_spacing.x;
+    let tall = |job: LayoutJob| egui::WidgetText::from(job).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body).size().y;
+    let detail = detail.map_or(0.0, |d| tall(d) + LINES);
+    let texts: Vec<f32> = lines.into_iter().map(tall).chain((detail > 0.0).then_some(detail)).collect();
+    (texts.iter().sum::<f32>() + LINES * (texts.len() - 1) as f32).max(19.0)
+}
+
 /// A hint while something is typed or chosen (a port that is not a number, an empty name, a
 /// size too large): no triangle, the theme's text, wrapped. Not an error, so not red either.
 pub(crate) fn hint(ui: &mut egui::Ui, text: &str) -> egui::Response {
@@ -307,6 +318,25 @@ mod tests {
 
     fn parts<'a>(lead: &'a str, rest: &'a str, lines: &[&'a str], detail: &[&'a str]) -> BarParts<'a> {
         BarParts { lead, rest, lines: lines.to_vec(), detail: detail.to_vec() }
+    }
+
+    /// The room made for a message is the one it takes: on one line, on many, with a detail.
+    #[test]
+    fn the_height_of_a_message() {
+        for text in ["Made-up error.", "Cannot save: the disk is full.", &"a made-up long message ".repeat(20), "The first: a line.\nThe second.\n(a made-up detail\non two lines)"] {
+            for width in [180.0, 400.0] {
+                let (ctx, _) = crate::addons_ui::tests::headless();
+                let mut heights = (0.0, 0.0);
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        ui.set_width(width);
+                        heights = (inline_height(ui, text, width), inline(ui, text).rect.height());
+                    });
+                    out.textures_delta.clear();
+                }
+                assert!((heights.0 - heights.1).abs() < 1.0, "{text:?} in {width}: {heights:?}");
+            }
+        }
     }
 
     /// One line: bold up to the first ": ", or whole without one.

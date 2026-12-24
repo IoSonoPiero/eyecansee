@@ -18,15 +18,17 @@ To convert or resize many images at once, use [Converting and resizing images](c
 
 ## What the page shows
 
-The page takes the whole window. On the left is the original, on the right the converted image, each with its format, its size in pixels and its size on disk; for the converted one also as a percentage of the original. The converted image's size in pixels is that of the file that will be written: swapped after a quarter turn in the viewer, reduced for an icon. A new image from the editor has no file yet, so its size on disk and the percentage are not shown.
+The page takes the whole window. The image is large on the left, divided by a line: left of the line is the original, right of it the converted image, at the same spot. Under the image are the format, the size in pixels and the size on disk of the original; those of the converted image are at the top right, in the **Converted** box, with its size on disk in large letters and its percentage of the original. The converted image's size in pixels is that of the file that will be written: swapped after a quarter turn in the viewer, reduced for an icon. A new image from the editor has no file yet, so its size on disk and the percentage are not shown.
 
-The image on the right is the real file: every time you change an option, EyeCanSee makes the file again and shows it. While it works, the size says "Working out the size…" and **Save** waits, so the size you see is always the size of the file you will get. For a PDF you see the image that goes on the page, without the margins around it.
+The part right of the line is the real file: every time you change an option, EyeCanSee makes the file again and shows it. While it works, the size says "Working out the size…" and **Save** waits, so the size you see is always the size of the file you will get. For a PDF you see the image that goes on the page, without the margins around it.
 
-An image flipped or rotated in the viewer is shown that way on both sides, so that the two match; under the original its size on disk stays, with what the viewer did, for example "rotated 90° clockwise in the viewer". After a quarter turn the size written on the left is that of the turned image too, the same as on the right: "4000 × 3000 pixels · rotated 90° clockwise in the viewer".
+An image flipped or rotated in the viewer is shown that way on both sides of the line, so that the two match; under the image the original's size on disk stays, with what the viewer did, for example "rotated 90° clockwise in the viewer". After a quarter turn the size written under the image is that of the turned image too, the same as in the **Converted** box: "4000 × 3000 pixels · rotated 90° clockwise in the viewer".
 
-Under the converted image are the format with its options, then the folder and the name of the new file. When you change the format, the options or the name, the images, the fields and the buttons stay where they are; in a low window the options scroll.
+Drag the line, by its handle or by any other point of it, to see more of the original or more of the converted image; a double click puts it back in the middle. From the keyboard reach it with **Tab** (it comes after the **100%** box): **←** and **→** move it a little at a time, with **Shift** further, **Home** and **End** take it to the edges. When a format has no preview, or the conversion fails, you see the whole original, without the line.
 
-Tick **100%** to see the real pixels. Then drag either image to move both, so you compare the same spot.
+Under the **Converted** box are **Format**, with the metadata, and the options of the format you chose; at the bottom **Where**, with the folder and the name of the new file, then **Save** and **Cancel**. When you change the format, the options or the name, the image, the fields and the buttons stay where they are; in a low window the options scroll. If something fails, the reason appears over the lower part of the image.
+
+Tick **100%** to see the real pixels. Then drag the image: the original and the converted one move together and the line stays still, so you bring a detail under the line and compare it.
 
 ## Saving
 
@@ -89,7 +91,7 @@ The choice starts again on **All** each time the page opens.
 - The **resolution** (for example the 600 dpi of a scan) is part of the metadata: with **None** the file is saved without it, also when the original has nothing else.
 - The orientation is set to upright, since the saved pixels are already turned, and the sizes written inside are those of the new image.
 - Left out: the small previews that cameras store inside the file and the video of a motion photo, which the new file does not have; the Lightroom and Camera Raw settings of a RAW file, which EyeCanSee does not use when it develops it. Those of other photos stay, marked as already applied, also with **All but the place**; with **None** they go, as the maker note does.
-- A JPEG holds at most 64 KB of EXIF and 64 KB of IPTC, and an XMP larger than that only when it can be split: an EXIF too large loses first the thumbnail of the original and then, if needed, the maker note, so that the camera, the date and the place stay. What does not fit even so is left out, and a line under **Metadata** says which part.
+- A JPEG holds at most 64 KB of EXIF and 64 KB of IPTC, and an XMP larger than that only when it can be split: an EXIF too large loses first the thumbnail of the original and then, if needed, the maker note, so that the camera, the date and the place stay. What does not fit even so is left out, and a yellow line under the options says which part.
 - An **Ultra HDR** phone photo stays HDR when you save it as JPEG with the metadata, also from the editor: its HDR part is turned, cropped and covered together with the photo. Without the place it stays HDR too. In another format, or with **None**, it loses its HDR, and the page tells you before you save.
 
 ## Things to know

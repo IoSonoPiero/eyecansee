@@ -160,7 +160,9 @@ pub(crate) fn address_line(ui: &mut egui::Ui, address: &str) {
 }
 
 /// The folder the file goes into, and Browse… (off while saving, `on`) to choose another: `true` when
-/// it is pressed (the chooser opens after drawing).
+/// it is pressed (the chooser opens after drawing). In the Save as… of the pages of a PDF; the page
+/// of Save as… has its own (`panel`).
+#[cfg(any(test, feature = "pdf"))]
 pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &I18n, shown: &str, on: bool) -> bool {
     let address = |ui: &mut egui::Ui, room: f32| {
         ui.scope(|ui| {
