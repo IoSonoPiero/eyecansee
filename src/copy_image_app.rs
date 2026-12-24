@@ -40,7 +40,8 @@ pub(crate) struct State {
     /// The clipboard is not to be read while an image goes on it (`App::clipboard_taken`): on
     /// Windows (the tests say so themselves).
     pub(crate) alone: bool,
-    /// The clipboard read for Ctrl + V (`clip_keys`; the tests put their own).
+    /// The clipboard read for Ctrl + V (`clip_keys`) and before a copy of the image
+    /// (`App::forget_clip_before_image`); the tests put their own.
     pub(crate) clipboard: crate::clip_keys::Read,
 }
 
@@ -127,6 +128,9 @@ impl App {
         let Some((path, facts)) = self.copy_image_facts() else { return };
         let plan = copy_image::plan(&facts);
         log!("copy image of {path:?}: {plan:?}");
+        if !matches!(plan, Plan::Off(_)) {
+            self.forget_clip_before_image();
+        }
         let asked = crate::convert::ask();
         let started = match plan {
             Plan::Off(_) => false,

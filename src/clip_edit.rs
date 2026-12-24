@@ -306,6 +306,20 @@ impl App {
         }
     }
 
+    /// The viewer's image is about to take the place of what is on the clipboard (`copy_image`): if
+    /// another program's copy is there, the files copied or cut before it are over now, as at a
+    /// Ctrl + V (D242). Afterwards only our image would be seen there, and Ctrl + V would paste, or
+    /// move, those files. An image of ours is not read, nor is the clipboard while one is going on
+    /// it (`own_image_held`, D237); nothing read, the files stay (#430).
+    pub(crate) fn forget_clip_before_image(&mut self) {
+        if self.clip.is_none() || self.own_image_held() {
+            return;
+        }
+        if let Some(read) = (self.copy_image.clipboard)(true) {
+            self.forget_stale_clip(&[read]);
+        }
+    }
+
     /// In the status bar: "N copied: Ctrl + V to paste", with where the copy comes from on hover,
     /// and the ✕ that takes everything out (`Act::TakeOutAll`), light as the Keys button.
     pub(crate) fn clip_status(&self, ui: &mut egui::Ui) -> Option<crate::actions::Act> {
