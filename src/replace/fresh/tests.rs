@@ -48,7 +48,8 @@ fn paste(op: &Store, path: &str, size: u64) -> (Sender, tokio::task::JoinHandle<
 /// The paste of the whole file `data`.
 async fn whole(op: &Store, path: &str, size: u64, data: &'static [u8]) -> Result<(), Error> {
     let (tx, r) = paste(op, path, size);
-    tx.send(Ok(Bytes::from_static(data))).await.unwrap();
+    // Refused already, nobody takes them: the answer says it.
+    let _ = tx.send(Ok(Bytes::from_static(data))).await;
     drop(tx);
     r.await.unwrap()
 }

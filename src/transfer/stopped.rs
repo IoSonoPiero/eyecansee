@@ -77,6 +77,16 @@ struct Place<'a> {
     begin: fn(),
 }
 
+/// Waits for a part of the big file under its hidden name, not of the small one of a folder, which
+/// goes first.
+async fn half_there(place: &Place<'_>) {
+    let hidden = format!(".{}", place.big.trim_end_matches(".jpg"));
+    let half = |(n, size): &(String, u64)| crate::source::name(n).starts_with(&hidden) && n.contains(".eyecansee-") && *size > 0;
+    while !place.op.walk(place.top, &Progress::default()).await.is_ok_and(|all| all.iter().any(half)) {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
 /// One paste stopped, and what must be true then.
 async fn stopped(place: &Place<'_>, stop: Stop, how: How) {
     let Place { op, top, big, size, cut, begin } = *place;
@@ -104,12 +114,7 @@ async fn stopped(place: &Place<'_>, stop: Stop, how: How) {
         if stop == Stop::Write {
             return std::future::pending().await;
         }
-        // Of the big file, not of the small one of a folder, which goes first.
-        let hidden = format!(".{}", big.trim_end_matches(".jpg"));
-        let half = |(n, size): &(String, u64)| crate::source::name(n).starts_with(&hidden) && n.contains(".eyecansee-") && *size > 0;
-        while !op.walk(top, &Progress::default()).await.is_ok_and(|all| all.iter().any(half)) {
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
+        half_there(place).await;
         match stop {
             Stop::Cancel => p.cancel.store(true, Ordering::Relaxed),
             Stop::Read => std::fs::OpenOptions::new().write(true).open(from.join(&src)).unwrap().set_len(1).unwrap(),
@@ -121,8 +126,8 @@ async fn stopped(place: &Place<'_>, stop: Stop, how: How) {
         }
     };
     begin();
-    let pasting = run(&clip, op, "test-stopped-b://", top, &choices, &p);
-    let (mut halfway, mut pasting) = (std::pin::pin!(halfway), std::pin::pin!(pasting));
+    // On the heap: together they are large for the stack of a test.
+    let (mut halfway, mut pasting) = (Box::pin(halfway), Box::pin(run(&clip, op, "test-stopped-b://", top, &choices, &p)));
     let (gone, r) = tokio::select! {
         () = &mut halfway => pasting.await,
         r = &mut pasting => {
