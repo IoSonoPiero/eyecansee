@@ -41,10 +41,14 @@ static OURS: Mutex<Ours> = Mutex::new(Ours { ended: 0, names: BTreeMap::new() })
 /// Those of others seen by the listings (`left_behind`): phone and path, size and date, and since when.
 static SEEN: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
 
+/// Says of a folder whether a listing of it just answered waits (`HELD`).
+#[cfg(test)]
+pub(super) type Held = Box<dyn Fn(&str) -> bool>;
+
 #[cfg(test)]
 thread_local! {
     /// While it says so of a folder, a listing of it answered on this thread is not looked at yet (`answered`).
-    pub(super) static HELD: std::cell::RefCell<Option<Box<dyn Fn(&str) -> bool>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static HELD: std::cell::RefCell<Option<Held>> = const { std::cell::RefCell::new(None) };
 }
 
 /// In the tests, the listing of `dir` just answered waits here while `HELD` says so: what it saw
