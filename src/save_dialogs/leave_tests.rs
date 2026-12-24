@@ -212,7 +212,6 @@ fn asked_again_when_the_trash_changed() {
 }
 
 /// Save pressed as by the button, with `change` before the next frame reads what was prepared.
-#[cfg(unix)]
 fn press_save_then(h: &mut Harness, change: impl FnOnce(&mut Harness)) {
     let after = h.app.after_turn.take().unwrap();
     let path = h.app.files()[h.app.viewing.unwrap()].path.clone();
