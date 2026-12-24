@@ -17,6 +17,7 @@ use suppaftp::types::FileType;
 use suppaftp::{FtpError, Mode, Status};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
+use crate::source::grown::{Span, grew};
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod data;
@@ -715,8 +716,8 @@ impl Server {
         self.names(&crate::source::parent(path)).await.is_ok_and(|n| n.contains(name))
     }
 
-    /// Reads a file of `size` bytes from `from` in chunks of `chunk` bytes, handing each to `push`.
-    pub async fn send<F, Fut>(&self, path: &str, from: u64, size: u64, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
+    /// Reads a span of a file in chunks of `chunk` bytes, handing each to `push`.
+    pub async fn send<F, Fut>(&self, path: &str, Span { from, size, whole }: Span, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
     where
         F: Fn(Bytes) -> Fut,
         Fut: std::future::Future<Output = Result<(), Error>>,
@@ -757,6 +758,14 @@ impl Server {
                         }
                         return Ok(());
                     }
+                }
+                // The server sends to the end of the file: one byte more, it is longer.
+                if whole && waited(async { r.read_exact(&mut [0]).await.map_err(FtpError::ConnectionError) }).await.is_ok() {
+                    *pushed.lock().unwrap() = Some(grew(path));
+                    if waited(async { abort(&mut c.s, r).await?; resync(&mut c.s).await }).await.is_err() {
+                        c.ok = false;
+                    }
+                    return Ok(());
                 }
                 waited(close_data(&mut c.s, r, false)).await
             }
