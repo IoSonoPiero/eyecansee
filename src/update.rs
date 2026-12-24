@@ -801,6 +801,8 @@ fn powershell(script: &str) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
+mod killed;
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 

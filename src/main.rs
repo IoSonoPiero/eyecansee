@@ -344,6 +344,8 @@ mod test_skip;
 #[cfg(test)]
 mod test_wait;
 #[cfg(test)]
+mod killed;
+#[cfg(test)]
 mod read_live;
 #[cfg(all(test, unix))]
 mod still_reads;

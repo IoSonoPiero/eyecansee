@@ -48,6 +48,8 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 
 The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the big copies); the server is only a test account, given as `EYECANSEE_SFTP=sftp://<user>:<password>@<host>/<folder>/` and `EYECANSEE_FTP=ftp://…`, never written in a file.
 
+`tools/live-tests.sh` runs all of these the same way at the start of each cycle, and by group: `phone`, `sftp`, `ftp`, `gvfs`, `disks`, `killed` (none named: all). It takes the tests of this section by the variables a line names; one that a test can do without goes in brackets. What is missing is said "skipped: why", never passed; it ends with an error if a test failed.
+
 - `mtp_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_copy_inside_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_copy_cancel_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
@@ -74,6 +76,17 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `pages_on_a_server_live` (src/pages_jobs/tests.rs): needs a server: EYECANSEE_SFTP or EYECANSEE_FTP
 - `leave_server_live` (src/save_dialogs/leave_tests.rs): needs a real server: EYECANSEE_SFTP or EYECANSEE_FTP
 - `unused_folder_server_live` (src/batch/made_dir.rs): needs a real server: EYECANSEE_SFTP or EYECANSEE_FTP
+- `spg_two_disks_live` (src/transfer/grown.rs): a folder moved between two real disks, a file growing after its size was read: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
+- `spg_sftp_live` (src/transfer/grown.rs): files moved from a real SFTP server (only the test account), one growing after its size was read, in a new folder that is deleted: EYECANSEE_SFTP
+- `spv_gvfs_live` (src/transfer/grown.rs): a move into a folder mounted by gvfs, of a server that refuses late.jpg at its end: EYECANSEE_GVFS_DIR
+- `spa_two_disks_live` (src/file_undo.rs): the undo of a folder moved between two real disks, a file arriving in it meanwhile: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
+- `d16d_stopped_server_live` (src/transfer/stopped.rs): a paste stopped on a real SFTP server (only the test account) leaves nothing of the file under way (D16D): Cancel, an original cut short, a name taken before the last rename, also with the connection dropped, folders too; in a new folder that is deleted, files of 96 MB: EYECANSEE_SFTP, --nocapture
+- `save_live_gvfs` (src/loader.rs): needs a file on a gvfs mount: EYECANSEE_GVFS_FILE
+- `convert_a_video_live` (src/killed/saved.rs): EyeCanSee killed halfway through the conversion of a video: needs FFmpeg
+* `killed::pasted` (src/killed/pasted.rs): killed halfway: Copy and Move, in `cargo test` too
+* `killed::saved` (src/killed/saved.rs): killed halfway: Save, Save as…, a PDF, Convert, in `cargo test` too
+* `killed::crypted` (src/killed/crypted.rs): killed halfway: Encrypt and Decrypt, in `cargo test` too
+* `update::killed` (src/update/killed.rs): killed halfway: the update, in `cargo test` too
 
 ## Every release, on Windows
 
@@ -138,16 +151,11 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `td3_phone_thumbnails_live` (src/thumb_queue/td3_live.rs): a measure of TD3 (the thumbnails of a phone's photos), needs the phone, EYECANSEE_MTP=<serial> and TD3_DIR
 - `merge94_live` (src/transfer/merge94_live.rs): a measure of #94 (a merge where every file is replaced), on a real server or the phone: EYECANSEE_SFTP, or EYECANSEE_MTP=<serial> and MERGE94_DIR
-- `spg_two_disks_live` (src/transfer/grown.rs): a folder moved between two real disks, a file growing after its size was read: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
-- `spg_sftp_live` (src/transfer/grown.rs): files moved from a real SFTP server (only the test account), one growing after its size was read, in a new folder that is deleted: EYECANSEE_SFTP
-- `spv_gvfs_live` (src/transfer/grown.rs): a move into a folder mounted by gvfs, of a server that refuses late.jpg at its end: EYECANSEE_GVFS_DIR
-- `spa_two_disks_live` (src/file_undo.rs): the undo of a folder moved between two real disks, a file arriving in it meanwhile: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
 - `d16d_speed_disk` (src/replace/fresh/speed.rs): a measure of D16D (the new files of a paste written under a hidden name first, beside the time under their own names from the start): 1000 files of 8 KB and 60 of 4 MB, TMPDIR on a real disk: by name, in --release, --nocapture
 - `d16d_speed_sftp` (src/replace/fresh/speed.rs): the same measure on the pretend SFTP server of the tests (nothing to plug in), behind a line with a delay of 0, 5 and 20 ms: in --release, --nocapture
 - `d16d_speed_server_live` (src/replace/fresh/speed.rs): the same measure on a real SFTP server (only the test account), in a new folder that is deleted, with a file of 200 MB too: EYECANSEE_SFTP, in --release, --nocapture
 - `d16d_stopped_here_live` (src/transfer/stopped.rs): a paste stopped on this computer (Cancel, an original cut short, a name taken before the last rename) while the disk writes a file of 512 MB, with nothing that makes it wait, leaves nothing of it (D16D): about 5 GB written in all, a file or two at a time, TMPDIR on a real disk
 - `d16d_a_full_disk_live` (src/transfer/stopped.rs): Linux: a paste stopped by a real disk that fills up (a made-up disk of 8 MB, in memory) leaves nothing of the file under way, in every kind of paste (D16D): `unshare --user --map-root-user --mount <test program> --ignored --exact transfer::stopped::d16d_a_full_disk_live`
-- `d16d_stopped_server_live` (src/transfer/stopped.rs): a paste stopped on a real SFTP server (only the test account) leaves nothing of the file under way (D16D): Cancel, an original cut short, a name taken before the last rename, also with the connection dropped, folders too; in a new folder that is deleted, files of 96 MB: EYECANSEE_SFTP, --nocapture
 - `audit_2_1_phone_move_deletes_a_photo_taken_meanwhile` (src/audit_family_1.rs): audit 2.1 (#194): needs the phone, EYECANSEE_MTP=<serial>
 - `audit_5_12_measure_a_pan_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `audit_5_12_measure_the_objects_drawn_again_at_every_pan` (src/edit/render.rs): a measure: by name, in --release
@@ -268,7 +276,6 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `samples` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
 - `save_live_dir` (src/loader.rs): needs a folder on a stick: EYECANSEE_SAVE_DIR
 - `save_live_excluded` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
-- `save_live_gvfs` (src/loader.rs): needs a file on a gvfs mount: EYECANSEE_GVFS_FILE
 - `save_live_lossless` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_readonly` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_usbw_paste_on_a_stick` (src/transfer/on_stick.rs): needs a USB stick: EYECANSEE_STICK
