@@ -32,6 +32,8 @@ mod merge94_live;
 mod mt42_live;
 mod names;
 pub(crate) use names::folds;
+#[cfg(all(test, unix))]
+mod not_made_live;
 #[cfg(test)]
 mod on_stick;
 mod originals;
