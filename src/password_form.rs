@@ -69,9 +69,9 @@ pub(crate) fn draw(ctx: &egui::Context, id: &str, texts: &Texts, field: Field, k
             ui.add(egui::Label::new(egui::RichText::new(shown).font(font.clone()).color(ui.visuals().strong_text_color())).extend()).on_hover_text(name);
             ui.add_space(4.0);
         }
-        ui.add(egui::Label::new(texts.text.as_str()).wrap());
+        ask_look::words(ui, &texts.text, false, false);
         ui.add_space(12.0);
-        password_row(ui, field.typed, field.shown, field.focus, field.busy);
+        password_row(ui, field.typed, field.shown, field.focus, field.busy, None);
         ui.add_space(4.0);
         let under = match &texts.wrong {
             Some(w) => egui::RichText::new(w).size(NOTE).color(crate::theme::danger(ui.visuals())),
@@ -96,11 +96,15 @@ pub(crate) fn draw(ctx: &egui::Context, id: &str, texts: &Texts, field: Field, k
     said
 }
 
-/// The field, as wide as the window, with the eye at its right.
-fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bool, focus: &mut bool, busy: bool) {
+/// The field, as wide as the window, with the eye at its right (`eye`: what it says on hover).
+pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bool, focus: &mut bool, busy: bool, eye: Option<&str>) {
     let size = egui::vec2(ui.available_width(), FIELD);
     ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.add(icons::toggle(ui, *shown, Line::Eye)).clicked() {
+        let mut r = ui.add(icons::toggle(ui, *shown, Line::Eye));
+        if let Some(says) = eye {
+            r = r.on_hover_text(says);
+        }
+        if r.clicked() {
             *shown = !*shown;
         }
         let edit = egui::TextEdit::singleline(typed).password(!*shown).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0));

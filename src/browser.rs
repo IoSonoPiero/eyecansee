@@ -144,6 +144,7 @@ impl App {
         items.push(None);
         items.push(self.bookmark_entry(target, self.chosen(path.clone()).len() > 1));
         items.push(Some((t("menu-duplicates"), String::new(), Act::Duplicates(Some(target.to_string())))));
+        items.extend(self.crypt_entries(path.clone()));
         items.extend(self.rename_delete(path));
         items
     }
@@ -259,6 +260,7 @@ impl App {
         }
         if !in_viewer {
             items.extend(self.tool_items(path.clone(), self.tools_off(), &partial));
+            items.extend(self.crypt_entries(path.clone()));
         }
         items.push(None);
         items.push(Some((t("menu-cut"), t("key-cut"), Act::Cut(path.clone()))));

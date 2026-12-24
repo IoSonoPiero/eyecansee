@@ -50,14 +50,14 @@ pub(crate) enum Change {
 }
 
 /// The strength a new master password needs ("strong" for zxcvbn).
-const STRONG: u8 = 3;
+pub(crate) const STRONG: u8 = 3;
 
 /// Is it an address of a server (the master password may hold its password and key)?
 pub(crate) fn remote(address: &str) -> bool {
     ["ftp://", "ftps://", "sftp://"].iter().any(|s| address.trim().to_ascii_lowercase().starts_with(s))
 }
 
-fn strength_color(score: u8) -> Color32 {
+pub(crate) fn strength_color(score: u8) -> Color32 {
     match score {
         0 | 1 => Color32::from_rgb(0xd3, 0x2f, 0x2f),
         2 => Color32::from_rgb(0xf5, 0x7c, 0x00),

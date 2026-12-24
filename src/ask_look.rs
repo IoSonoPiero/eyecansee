@@ -288,6 +288,11 @@ pub(crate) fn full_button(ui: &egui::Ui, label: String) -> egui::Button<'static>
     button(ui, &label, Kind::Full).min_size(egui::vec2(0.0, ROW))
 }
 
+/// The button that deletes for good, of a row drawn by hand (`right`): red, never filled.
+pub(crate) fn red_button(ui: &egui::Ui, label: String) -> egui::Button<'static> {
+    button(ui, &label, Kind::Red).min_size(egui::vec2(0.0, ROW))
+}
+
 /// A plain button as those of `row`, for a row drawn by hand (`right`).
 pub(crate) fn plain_button(label: String) -> egui::Button<'static> {
     egui::Button::new(label).min_size(egui::vec2(0.0, ROW))

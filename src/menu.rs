@@ -299,6 +299,8 @@ impl App {
             act.set(Some(a));
         }
         entry(ui, act, self.duplicates_off(), item(t("menu-duplicates"), t("key-duplicates")), Act::Duplicates(None));
+        let (label, off, a) = self.crypt_item(None);
+        entry(ui, act, off, item(label, String::new()), a);
         partial_note(ui, partial.get(), &self.i18n);
         ui.separator();
         // Windows only, in the copies that can have one (#210).

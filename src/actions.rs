@@ -78,6 +78,8 @@ pub(crate) enum Act {
     CopyMeta(Option<String>),
     /// The window of Convert… on the audio only: taken out of the videos, or extracted (same `None`).
     Audio(crate::audio_job::AudioJob, Option<String>),
+    /// Encrypt with a password… (#19), its window (same `None`).
+    Encrypt(Option<String>),
     /// Slideshow of the marked images, or of the folder from this one (`None` = the selected one
     /// or the one in the viewer).
     Slideshow(Option<String>),
@@ -401,6 +403,7 @@ impl App {
             Act::ExportDrawings(path) => self.open_drawings(path),
             Act::CopyMeta(path) => self.open_copy_meta(path),
             Act::Audio(job, path) => self.open_audio(job, path),
+            Act::Encrypt(path) => self.open_encrypt(path),
             Act::Slideshow(path) => self.start_show(ctx, path),
             Act::RedoThumbs(path) => self.redo_thumbs(ctx, self.chosen(path)),
             Act::RedoAllThumbs => self.redo_all_thumbs(ctx),

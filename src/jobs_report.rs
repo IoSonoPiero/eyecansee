@@ -147,7 +147,7 @@ impl App {
             return;
         }
         // Another job still under way: a Convert, a copy or an export (#312).
-        let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running();
+        let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running() || self.crypt.job.is_some();
         if running {
             self.jobs_quiet.push(part);
         } else {

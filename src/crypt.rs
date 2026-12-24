@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) use aged::SecretString;
-pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy};
+pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise};
 
 mod aged;
 mod archive;

@@ -61,12 +61,13 @@ mod convert;
 mod copy_count;
 mod copy_image;
 mod copy_image_app;
-// Its windows come later (#19): until then only the tests call it, and `crypt::tidy` at the start.
-#[cfg_attr(not(test), expect(dead_code, reason = "no menu leads to it yet"))]
+#[cfg_attr(not(test), allow(dead_code, reason = "Decrypt is in no menu yet"))]
 mod crypt;
-#[allow(dead_code, reason = "no menu leads to it yet")]
+mod crypt_app;
+#[allow(dead_code, reason = "Decrypt is in no menu yet")]
 mod crypt_job;
-#[allow(dead_code, reason = "no menu leads to it yet")]
+mod crypt_page;
+#[cfg_attr(not(test), allow(dead_code, reason = "Decrypt is in no menu yet"))]
 mod crypt_said;
 #[cfg(debug_assertions)]
 mod debug_shot;
@@ -669,6 +670,8 @@ struct App {
     duplicates: Option<dup_page::Window>,
     /// Convert and resize several images: the choices, then the work.
     batch: Option<batch_page::Window>,
+    /// Encrypting and decrypting with a password: the windows and the job (#19).
+    crypt: crypt_app::State,
     /// The choices of the last one, kept while the program is open.
     batch_form: Option<batch_page::Form>,
     /// The slideshow under way, at full screen.

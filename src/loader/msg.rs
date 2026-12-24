@@ -113,6 +113,8 @@ pub enum Msg {
     /// A 3D model saved in another 3D format: the new file's path, the model's, and what was
     /// read differently from the model (`Mesh::warnings`, #179); or the model's path and why not.
     Exported(Result<(String, String, Vec<&'static str>), (String, String)>),
+    /// An encryption or a decryption ended (`crypt_app`, #19), also in a place left meanwhile.
+    Crypt(Box<crate::crypt_job::Ended>),
     /// Two CAD drawings compared (`Loader::compare_drawings`); or the name of the one that did
     /// not open and why, `name\u{1}raw` (said by `I18n::compare_failed`).
     Compared(Result<crate::cad_compare::Compared, String>),
