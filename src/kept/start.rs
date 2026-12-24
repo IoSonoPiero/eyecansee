@@ -113,16 +113,16 @@ async fn sent(root: &Path, store: &Store, left: &Left, way: Option<Way>, rules: 
             if names.is_empty() {
                 store.check_dir(&dir).await?;
             }
-            // There, but not among the images listed: nothing is known of it.
-            let there = names.contains(left.name());
+            // There, but not among the images listed, or not listed at all (a hidden name on some
+            // FTP servers, #459): nothing is known of it.
+            let there = names.contains(left.name()) || now.is_none() && store.unlisted(&path).await;
             let found = match now {
                 None if there => found(&Note { original: Original::Unknown, ..left.note.clone() }, Some((0, ""))),
                 now => found(&left.note, now.map(|f| (f.size, f.modified.as_str()))),
             };
             log!("kept copy {:?}: the original {found:?}", left.file);
             if found != Found::Same {
-                let taken: Vec<String> = names.into_iter().collect();
-                let beside = format!("{dir}{}", crate::edit::save::copy_name(left.name(), None, &rules.word, &taken));
+                let beside = format!("{dir}{}", beside(store, &dir, left.name(), &rules.word, names.into_iter().collect()).await);
                 return Ok(Err(Box::new(Question { left: left.clone(), found, how, beside })));
             }
             // Over a file EyeCanSee itself had written: deleted, as that save would have done.
@@ -135,6 +135,20 @@ async fn sent(root: &Path, store: &Store, left: &Left, way: Option<Way>, rules: 
     };
     forget_in(root, &left.file);
     Ok(Ok(path))
+}
+
+/// The name of a copy of `name` free in `dir`, whose names are `taken`: free also of the items its
+/// listing leaves out (`Store::unlisted`, #459).
+async fn beside(store: &Store, dir: &str, name: &str, word: &str, mut taken: Vec<String>) -> String {
+    let mut free = crate::edit::save::copy_name(name, None, word, &taken);
+    for _ in 0..crate::trash::UNLISTED_TRIES {
+        if !store.unlisted(&format!("{dir}{free}")).await {
+            break;
+        }
+        taken.push(free);
+        free = crate::edit::save::copy_name(name, None, word, &taken);
+    }
+    free
 }
 
 /// Where the original of `left` goes when it is replaced: as its note says, else as the settings.

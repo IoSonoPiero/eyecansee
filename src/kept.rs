@@ -644,6 +644,17 @@ pub(crate) mod tests {
         assert!(seen.stors.lock().unwrap().is_empty(), "written over: {:?}", seen.stors.lock().unwrap());
     }
 
+    /// The same onto the name of a hidden file no listing shows (vsftpd, #459): refused as the file
+    /// is written (`replace::write_new`). Server: `ftp::tests::fake`, `/hname-kept/`.
+    #[test]
+    fn a_copy_never_goes_over_a_name_not_listed() {
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(create(&op, "hname-kept/.x.jpg", b"copy".to_vec()));
+        assert_eq!(r, Err(("error-exists", ".x.jpg".to_string())));
+        assert!(seen.stors.lock().unwrap().is_empty(), "written over: {:?}", seen.stors.lock().unwrap());
+    }
+
     /// The editor's copy: a new file, kept on the computer until it is there; never over an item
     /// of the same name (the copy stays kept, sent as a copy again). Its overwrite, with a trash
     /// that cannot be made: the original as it was, the new image kept, to be sent the same way.
