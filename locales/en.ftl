@@ -1695,10 +1695,16 @@ default-app-title = Default app
 default-app-text =
     Windows lets only you choose the app that opens each type of file.
     The button opens EyeCanSee in Default apps in Windows Settings: there you choose the file types EyeCanSee should open.
+# …-w10: on Windows 10, where the button opens the general Default apps page.
+default-app-text-w10 =
+    Windows lets only you choose the app that opens each type of file.
+    The button opens Default apps in Windows Settings. There choose **Set defaults by app**, then **EyeCanSee** and the file types it should open.
 default-app-button = Make EyeCanSee the default…
 default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where you choose the file types it opens. Windows leaves this choice to you.
+default-app-hint-w10 = Opens Default apps in Windows Settings. There choose **Set defaults by app**, then **EyeCanSee**. Windows leaves this choice to you.
 default-app-later = You can do it at any time from Tools > Options… > General.
 default-app-opened = Windows Settings is open at EyeCanSee: choose the types there, then come back here.
+default-app-opened-w10 = Windows Settings is open at Default apps. Choose **Set defaults by app**, then **EyeCanSee** and the types. Then come back here.
 default-app-failed = Windows Settings could not be opened.
 default-app-pdf = Open PDF documents with EyeCanSee
 default-app-pdf-text = If you want, PDFs open with EyeCanSee when you double-click them.

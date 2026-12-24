@@ -701,6 +701,17 @@ pub(crate) fn paragraphs(ui: &mut egui::Ui, text: &str, gap: f32, heads: bool) {
     }
 }
 
+/// `text` with its `**bold**` in the bold font, for a label or a hint of its own.
+pub(crate) fn rich(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (run, look) in spans(text) {
+        let family = if look == Look::Bold { egui::FontFamily::Name(BOLD.into()) } else { font.family.clone() };
+        job.append(&run, 0.0, egui::TextFormat::simple(egui::FontId::new(font.size, family), ui.visuals().text_color()));
+    }
+    job
+}
+
 /// How a run of a message is shown.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Look {
