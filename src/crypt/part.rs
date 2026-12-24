@@ -50,7 +50,7 @@ impl Part {
         let to = rename(&self.path, wanted)?;
         // The hidden name is free again: another window may have taken it already.
         self.published = true;
-        folder_on_disk(to.parent().unwrap_or(Path::new("")))?;
+        crate::source::folder_on_disk(to.parent().unwrap_or(Path::new(""))).map_err(Error::Write)?;
         Ok(to)
     }
 }
@@ -88,22 +88,6 @@ fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
         }
         None => crate::trash::free_name_by(taken, name),
     }
-}
-
-/// The names in the folder `dir` written to the disk. Windows writes them with the file; a disk
-/// that cannot (some FUSE and network ones) does not make the job fail.
-pub(super) fn folder_on_disk(dir: &Path) -> Result<(), Error> {
-    #[cfg(unix)]
-    {
-        let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-        match File::open(dir).and_then(|d| d.sync_all()) {
-            Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => return Err(Error::Write(e)),
-            _ => {}
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
 }
 
 /// Removes what is at `path`, a hidden name of ours: a folder with all it holds, no link followed.

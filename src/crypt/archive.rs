@@ -199,7 +199,7 @@ pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progr
         return part.publish(&wanted);
     }
     let to = super::part::rename(&part.path.join(first), &dir.join(first))?;
-    super::part::folder_on_disk(dir)?;
+    crate::source::folder_on_disk(dir).map_err(Error::Write)?;
     Ok(to)
 }
 

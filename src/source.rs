@@ -21,7 +21,7 @@ mod store;
 pub(crate) use store::tests as store_tests;
 pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
-pub(crate) use local::{gone, local_path, rename_free, set_modified};
+pub(crate) use local::{folder_on_disk, gone, local_path, rename_free, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
 pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, typed_name_fits, windows_folder, windows_name, windows_temp_copy};
 
