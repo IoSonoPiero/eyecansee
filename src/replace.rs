@@ -174,7 +174,7 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
 /// short after its new version took the name, is deleted first, as that paste would have done.
 pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, source::Error> {
     let Err(e) = raw_rename(op, path, old).await else { return Ok(true) };
-    match (op.exists(path).await, op.exists(old).await) {
+    match (op.exists(path).await, op.exists(old).await || op.unlisted(old).await) {
         (true, true) => {
             op.delete(old, source::Deletion::Permanent).await?;
             raw_rename(op, path, old).await.map(|()| true)
@@ -186,8 +186,8 @@ pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, sou
     }
 }
 
-/// `from` renamed `to` (a path of the same folder) on a server without asking first whether `to`
-/// is free, which costs a request: the server refuses, or replaces it (some FTP servers).
+/// `from` renamed `to` (a path of the same folder) on a server without reading the folder first to
+/// see whether `to` is free: the server refuses, or is asked for `to` alone (`ftp::Server::rename`).
 async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Error> {
     match op {
         Store::Sftp(server) => server.rename(from, to).await,
@@ -438,8 +438,8 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     let mut left = leave(op, path, &old, how, strict).await;
     // An original left by an earlier save cut short after its new version took the name: it goes
     // where that save would have sent it, then this one leaves. Looked for only when needed: the
-    // folder is not read for every save.
-    if left.is_err() && op.exists(&old).await && op.exists(path).await {
+    // folder is not read for every save. Asked itself too, where a listing leaves it out (#459).
+    if left.is_err() && (op.exists(&old).await || op.unlisted(&old).await) && op.exists(path).await {
         left = match put_away_leftover(op, &old, own, how).await {
             Ok(()) => leave(op, path, &old, how, strict).await,
             Err(e) => Err(e),
@@ -503,17 +503,28 @@ async fn back(op: &Store, path: &str, new: &str, old: &str) {
     }
     .await;
     log!("save {path:?}: put back as it was: {r:?}");
+    if r.is_err() {
+        op.left_aside(old);
+    }
 }
 
 /// After a failed step of `swap`: the original back under its name if that is free (never over
-/// another file), the new file gone.
+/// another file), the new file gone. The hidden files are asked themselves where the listing leaves
+/// them out (`Store::unlisted`, #459). An original that may stay hidden, the server gone, is
+/// remembered for the next listing of its folder (`Store::left_aside`).
 pub(crate) async fn undo(op: &Store, path: &str, new: &str, old: &str) {
-    let names = op.names(&source::parent(path)).await.unwrap_or_default();
-    if names.contains(source::name(old)) && !names.contains(source::name(path)) {
+    let names = op.names(&source::parent(path)).await;
+    let listed = |p: &str| names.as_ref().is_ok_and(|n| n.contains(source::name(p)));
+    let mut left = names.is_err();
+    if names.is_ok() && !listed(path) && (listed(old) || op.unlisted(old).await) {
         let r = op.rename(old, source::name(path)).await;
         log!("save {path:?}: original back: {r:?}");
+        left = r.is_err();
     }
-    if names.contains(source::name(new)) {
+    if left {
+        op.left_aside(old);
+    }
+    if listed(new) || op.unlisted(new).await {
         let _ = op.delete(new, source::Deletion::Permanent).await;
     }
 }
