@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::source::{Deletion, Error, Store, name, parent};
+use crate::source::{Error, Store, name, parent};
 use crate::thumbcache;
 
 mod by_phone;
@@ -308,7 +308,8 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     announce(clip, to, to_dir, p);
     let present = Names::read(to, to_dir).await?;
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
-    let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sidecars(clip).await);
+    let sides_of = sidecars(clip).await;
+    let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sides_of);
     // Before anything is made; a rename (`std::fs`) keeps any name, asked below if it cannot be made.
     plan.retain(|e| renames::renamed(clip, same, e) || exact::item(clip, to, e, p));
     p.skipped.store(skips(clip, &here, choices), Ordering::Relaxed);
@@ -338,6 +339,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
 
     // The names in each destination folder of a merge, read once (`Present`).
     let mut there = Present::new(to_dir, present);
+    let mut to_go = originals::Sides::new(&sides_of, &copies);
     for (item, list) in copies.iter().zip(lists) {
         let copied = copy_item(clip, to, item, list, &mut there, p).await?;
         let (src, dest, _, sides) = item;
@@ -349,9 +351,9 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
             }
         }
         // Moved between devices: the original goes only once all of it has been copied, its
-        // sidecars before it (stopped between the two, the photo stays with no sidecar of its
-        // own left behind); of a folder only what was copied (`originals`). A folder with an item
-        // left out because of its name stays whole.
+        // sidecars after it (`originals::Sides`: a photo that stays keeps them); of a folder only
+        // what was copied (`originals`). A folder with an item left out because of its name stays
+        // whole.
         // A photo not copied (`failed`) stays, with its sidecars.
         let photo_failed = !src.is_empty() && !src.ends_with('/') && !copied.contains(src);
         if clip.cut && left_below(src, p) {
@@ -359,12 +361,14 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
             p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {
-            for (s, _, _) in sides.iter().filter(|(s, _, _)| !failed(s, p)) {
-                clip.op.delete(s, Deletion::Permanent).await?;
-            }
-            if !src.is_empty() && originals::delete(&clip.op, src, &copied, p).await? {
+            sides.iter().filter(|(s, _, _)| !failed(s, p)).for_each(|(s, _, _)| to_go.copied(s));
+            if !src.is_empty() {
+                if !originals::delete(&clip.op, src, &copied, p).await? {
+                    continue;
+                }
                 gone.push(src.clone());
             }
+            to_go.photo_went(&clip.op, src, p).await?;
         }
     }
     Ok(())

@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::source::Deletion;
 
 // Made-up contents: no real file.
 const PLAIN: &str = "the photo named without the space";

@@ -93,6 +93,8 @@ fn said_alone(r: &Result<(), source::Error>, telling: bool) -> bool {
 pub(crate) fn quiet_copy(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: &Result<(), crate::source::Error>, p: &crate::transfer::Progress) -> Part {
     let (files, total) = (p.files.load(Ordering::Relaxed), p.files_total.load(Ordering::Relaxed));
     let done = Done::of(p, cut);
+    // Copied, but the original still there: not moved.
+    let files = files.saturating_sub(done.kept);
     let cancelled = r.as_ref().is_err_and(|(id, _)| *id == "error-cancelled");
     let [text, whole] = in_folder(to, |dir| match r {
         Err(_) if cancelled && total == 0 => i18n.t_args("transfer-to", &[("dir", dir)]),
@@ -116,7 +118,7 @@ fn in_folder(to: [&str; 2], say: impl Fn(&str) -> String) -> [String; 2] {
 /// unplugged; the error bar that said it, a change of place clears). The same with a list under it
 /// (audit F.6 (b) of 27/11: that one said only where).
 fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress) -> String {
-    let (files, total) = (p.files.load(Ordering::Relaxed), p.files_total.load(Ordering::Relaxed));
+    let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(Done::of(p, cut).kept), p.files_total.load(Ordering::Relaxed));
     let done = if total > 0 {
         let id = if cut { "transfer-moved-before-error" } else { "transfer-done-before-error" };
         i18n.t_args(id, &[("n", &files.to_string()), ("total", &total.to_string()), ("dir", dir)])

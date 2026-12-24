@@ -90,7 +90,7 @@ impl Ticket {
     pub(crate) fn end(self, error: Option<&Error>) {
         // A phone's session that broke is no answer either; its place is left only once a new
         // session failed too (`App::phone_lost`, #40).
-        let unreached = error.is_some_and(|(id, detail)| matches!(*id, crate::source::NETWORK_UNREACHED | crate::mtp::DISCONNECTED) || crate::fault::unreached(cfg!(windows), detail));
+        let unreached = error.is_some_and(out_of_reach);
         let no_phone = error.is_some_and(|(id, _)| NO_PHONE.contains(id));
         with(|p| {
             if let Some(place) = p.get_mut(&self.place)
@@ -279,8 +279,13 @@ pub(crate) fn renewed(place: String) {
     with(|p| p.entry(place).or_insert_with(|| Place::new(Instant::now())).renewed = true);
 }
 
+/// Whether `error` says the place is out of reach: the network, or the session of a phone broken.
+pub(crate) fn out_of_reach((id, detail): &Error) -> bool {
+    matches!(*id, crate::source::NETWORK_UNREACHED | crate::mtp::DISCONNECTED) || crate::fault::unreached(cfg!(windows), detail)
+}
+
 /// The errors that say a phone is not there, once its session was opened anew (`renewed`).
-const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
+pub(crate) const NO_PHONE: [&str; 2] = ["error-no-device", "error-not-ready"];
 
 /// When `place` last answered, data that came meanwhile included (`alive`); `None`: never asked,
 /// or left. A folder waited for counts its silence from there (`App::give_up_waiting`): the

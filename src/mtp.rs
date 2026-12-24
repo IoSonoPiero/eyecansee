@@ -46,6 +46,9 @@ mod wait;
 mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
+#[cfg(test)]
+pub(crate) use cache::REFUSED;
+pub(crate) use across::unanswering;
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
@@ -404,6 +407,8 @@ impl Phone {
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
+        #[cfg(test)]
+        cache::delete_refused(path)?;
         self.own.mark(handle);
         self.queued("delete", path, storage.delete(handle)).await.map_err(error)?;
         cache::forget(&mut self.handles.lock().unwrap(), path);

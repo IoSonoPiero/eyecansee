@@ -116,7 +116,7 @@ fn left_at_work(e: &Error) -> bool {
 
 /// Whether `e` is of a phone that answers nothing now: left at work, or gone. Nothing more is
 /// asked of it to tidy up (each call would wait for it again, 30 s or more).
-pub(super) fn unanswering(e: &Error) -> bool {
+pub(crate) fn unanswering(e: &Error) -> bool {
     left_at_work(e) || e.0 == "error-phone-disconnected"
 }
 

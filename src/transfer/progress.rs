@@ -66,7 +66,8 @@ pub struct Progress {
     /// box, said as folders at the end (#356: "1 file moved" for a folder).
     pub folders_moved: AtomicUsize,
     /// Files a move copied without moving them: their folder stays whole, with an item below it
-    /// left out for its name (`left_below`); said as copied at the end (audit F.8 of 27/11).
+    /// left out for its name (`left_below`), or the original could not go, or the move stopped
+    /// before it went (`originals::delete`); said as copied at the end (audit F.8 of 27/11).
     pub kept: AtomicUsize,
     /// Why, on FTP: the first folder of the move that could not be told from a link
     /// (`originals::Links::on_ftp`, `ftp::stopped`); said under their count (NOMSP).
