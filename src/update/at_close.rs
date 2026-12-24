@@ -104,6 +104,10 @@ impl App {
     }
 }
 
+/// The helper itself started, in a real window.
+#[cfg(all(test, target_os = "linux"))]
+mod live;
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};

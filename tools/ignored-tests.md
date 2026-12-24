@@ -40,6 +40,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `text_live` (src/model_text.rs): needs the system's fonts
 - `a_start_in_another_pid_namespace_hands_over` (src/single.rs): needs unshare and user namespaces open to users: cargo test a_start_in_another_pid_namespace -- --ignored
 - `a_disk_unmounted_goes_home_live` (src/folder_gone.rs): needs unshare and user namespaces open to users: cargo test --no-run, then unshare --user --map-root-user --mount <the test program> --ignored --exact folder_gone::tests::a_disk_unmounted_goes_home_live
+- `p1_the_helper_starts_only_as_it_closes_live` (src/update/at_close/live.rs): opens a window for a few seconds, on a Wayland screen of its own: `dbus-run-session -- mutter --headless --no-x11 --virtual-monitor 1920x1080 --wayland-display ecs-test -- env -u DISPLAY WAYLAND_DISPLAY=ecs-test cargo test p1_the_helper_starts -- --ignored --nocapture` (the update of an AppImage, with made-up files: nothing downloaded)
 - `a_million_pages_in_less_than_a_frame` (src/pdf_column/tests.rs): a time, with the feature pdf: cargo test --release --features heif,magick,pdf a_million_pages -- --ignored --nocapture
 
 ## Every release, with the test phone or the test server
