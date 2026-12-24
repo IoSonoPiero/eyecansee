@@ -193,6 +193,10 @@ fn a_photo_takes_its_sidecar() {
         for (name, wanted) in [("b.CR2", "b.CR2.age"), ("c.CR2", "c.CR2.age")] {
             let path = format!("{}{name}", h.app.dir);
             h.app.open_encrypt(Some(path));
+            h.keep_painted = true;
+            (0..2).for_each(|_| h.frame(Vec::new()));
+            // The one that stays is named before anything is encrypted.
+            assert_eq!(h.painted.iter().any(|(t, _)| t.contains("c.xmp")), name == "c.CR2", "{name}: {:?}", h.painted);
             assert_eq!(h.app.crypt.encrypt.take().unwrap().name, wanted);
         }
         asked(&mut h, "a.CR2");

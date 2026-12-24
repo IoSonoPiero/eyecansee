@@ -213,7 +213,7 @@ impl Loader {
     }
 
     /// The sidecars that go with the `photos` of this computer (`sidecar_follow::along`), read now.
-    pub fn sidecars_along(&self, photos: &[String]) -> Vec<String> {
+    pub fn sidecars_along(&self, photos: &[String]) -> (Vec<String>, Vec<String>) {
         self.rt.block_on(crate::sidecar_follow::along(&self.op, photos))
     }
 

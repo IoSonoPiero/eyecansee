@@ -17,6 +17,8 @@ pub(crate) struct Window {
     /// Where the items are (`App::base`), as listed and on the disk.
     base: String,
     items: Vec<(String, PathBuf)>,
+    /// The names of the sidecars of the photos chosen that stay, being also of a photo not chosen.
+    pub(crate) stay: Vec<String>,
     /// The folder they are in, where the encrypted file goes.
     dir: PathBuf,
     /// `.age` or `.zip.age`.
@@ -63,7 +65,7 @@ impl Window {
         let (asked, all) = (promise.clone(), items.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
         std::thread::spawn(move || asked.set(crypt::promise_of(&all)));
         let name = format!("{}{end}", after.to_string_lossy());
-        Some(Window { base, items, dir, end, name, first: String::new(), again: String::new(), shown: false, focus: true, destroy: true, skip_check: false, promise })
+        Some(Window { base, items, stay: Vec::new(), dir, end, name, first: String::new(), again: String::new(), shown: false, focus: true, destroy: true, skip_check: false, promise })
     }
 
     /// The new file; `None` when its name is not one.
@@ -94,13 +96,27 @@ fn called(path: &Path) -> String {
     crate::save_dialogs::md(&path.file_name().unwrap_or_default().to_string_lossy())
 }
 
+/// That the sidecars `stay` are not encrypted, with their names: the first ones of many.
+fn staying(i18n: &crate::i18n::I18n, stay: &[String]) -> String {
+    const NAMED: usize = 3;
+    let mut names: Vec<String> = stay.iter().take(NAMED).map(|p| format!("\"{}\"", crate::save_dialogs::md(crate::source::name(p)))).collect();
+    if stay.len() > NAMED {
+        names.push("…".into());
+    }
+    i18n.t_args("crypt-sidecar-stays", &[("n", &stay.len().to_string()), ("names", &names.join(", "))])
+}
+
 impl App {
     /// Encrypt with a password…, on the item clicked or on those chosen.
     pub(crate) fn open_encrypt(&mut self, path: Option<String>) {
         match self.encrypted_items(path) {
             Ok(items) => {
                 let chosen = items.len();
-                self.crypt.encrypt = Window::new(self.base.clone(), self.with_sidecars(items), chosen);
+                let (items, stay) = self.with_sidecars(items);
+                self.crypt.encrypt = Window::new(self.base.clone(), items, chosen);
+                if let Some(w) = &mut self.crypt.encrypt {
+                    w.stay = stay;
+                }
             }
             Err(why) => log!("encrypt: not opened, {why}"),
         }
@@ -161,6 +177,10 @@ impl App {
         };
         let said = |ui: &mut egui::Ui, text: &str| ask_look::words(ui, text, false, false);
         said(ui, &what);
+        if !w.stay.is_empty() {
+            ui.add_space(6.0);
+            said(ui, &staying(&self.i18n, &w.stay));
+        }
         ui.add_space(10.0);
         let label = ui.label(t("crypt-name"));
         ui.add(egui::TextEdit::singleline(&mut w.name).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);

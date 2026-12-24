@@ -53,3 +53,15 @@ fn what_it_needs() {
     assert!(job.destroy && job.check, "the check skipped");
     assert!(w.first.is_empty() && w.again.is_empty(), "the password still in the fields");
 }
+
+/// The sidecars that stay are named, the first three of many.
+#[test]
+fn names_the_sidecars_that_stay() {
+    let paths = |n: usize| (1..=n).map(|i| format!("d/made_up{i}.xmp")).collect::<Vec<_>>();
+    for code in ["en", "it"] {
+        let said = |n| crate::save_dialogs::plain(&super::staying(&crate::i18n::I18n::new(code), &paths(n)));
+        assert!(said(1).starts_with("\"made_up1.xmp\" "), "{}", said(1));
+        assert!(said(3).starts_with("\"made_up1.xmp\", \"made_up2.xmp\", \"made_up3.xmp\" "), "{}", said(3));
+        assert!(said(5).starts_with("\"made_up1.xmp\", \"made_up2.xmp\", \"made_up3.xmp\", … ") && !said(5).contains("made_up4"), "{}", said(5));
+    }
+}

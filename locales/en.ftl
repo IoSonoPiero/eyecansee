@@ -3675,6 +3675,10 @@ crypt-items = { $n ->
     [one] **1 item** becomes a single encrypted file: names, number and folders cannot be seen from outside.
    *[other] **{ $n } items** become a single encrypted file: names, number and folders cannot be seen from outside.
 }
+crypt-sidecar-stays = { $n ->
+    [one] **{ $names }** stays as it is, not encrypted: it also belongs to a photo you did not choose.
+   *[other] **{ $names }** stay as they are, not encrypted: they also belong to photos you did not choose.
+}
 crypt-name = Name of the encrypted file
 crypt-name-seen = Anyone can see this name: change it if it says too much.
 crypt-password = Password

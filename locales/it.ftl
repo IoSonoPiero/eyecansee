@@ -3688,6 +3688,10 @@ crypt-items = { $n ->
     [one] **1 elemento** diventa un solo file cifrato: da fuori non si vedono nomi, numero e cartelle.
    *[other] **{ $n } elementi** diventano un solo file cifrato: da fuori non si vedono nomi, numero e cartelle.
 }
+crypt-sidecar-stays = { $n ->
+    [one] **{ $names }** resta in chiaro: vale anche per una foto che non hai scelto.
+   *[other] **{ $names }** restano in chiaro: valgono anche per foto che non hai scelto.
+}
 crypt-name = Nome del file cifrato
 crypt-name-seen = Il nome resta visibile a tutti: se dice troppo, cambialo.
 crypt-password = Password

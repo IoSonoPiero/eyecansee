@@ -26,23 +26,27 @@ pub async fn its_sidecars(op: &Store, path: &str, names: &HashSet<String>) -> Ve
 /// The sidecars that go with `photos` when they leave their folders together (encrypted, D263), as
 /// the deletion of one after the other takes them (`delete`): one shared by two photos goes with the
 /// last of them, and stays when one of them does. One that cannot be read counts as naming no
-/// extension, so that who takes it says so.
-pub async fn along(op: &Store, photos: &[String]) -> Vec<String> {
+/// extension, so that who takes it says so. The second list: those that stay, being also of a photo
+/// not among `photos`.
+pub async fn along(op: &Store, photos: &[String]) -> (Vec<String>, Vec<String>) {
     let mut folders = Folders::new();
-    let mut out = Vec::new();
+    let (mut out, mut stay) = (Vec::new(), std::collections::BTreeSet::new());
     for photo in photos.iter().filter(|p| !crate::sidecar::names(p).is_empty()) {
         let dir = parent(photo);
         if !folders.contains_key(&dir) {
             folders.insert(dir.clone(), op.names(&dir).await.unwrap_or_default());
         }
         let Some(names) = folders.get_mut(&dir) else { continue };
-        let sides: Vec<String> = found(op, photo, names, true).await.into_iter().filter(|(_, shared)| !shared).map(|(p, _)| p).collect();
+        let (shared, sides): (Vec<_>, Vec<_>) = found(op, photo, names, true).await.into_iter().partition(|(_, shared)| *shared);
+        stay.extend(shared.into_iter().map(|(p, _)| p));
+        let sides: Vec<String> = sides.into_iter().map(|(p, _)| p).collect();
         for gone in std::iter::once(photo).chain(&sides) {
             names.remove(name(gone));
         }
         out.extend(sides);
     }
-    out
+    stay.retain(|p| !out.contains(p));
+    (out, stay.into_iter().collect())
 }
 
 /// `its_sidecars`; `unread`: also those that cannot be read, as if they named no extension.
@@ -652,8 +656,12 @@ mod tests {
             there.iter().for_each(|n| f.put(&format!("d/{n}"), "made up"));
             f.put("d/a.xmp", if xmp.is_empty() { "<x:xmpmeta/>" } else { xmp });
             let chosen: Vec<String> = chosen.iter().map(|n| format!("d/{n}")).collect();
-            let mut with: Vec<String> = f.rt.block_on(along(&f.op, &chosen)).iter().map(|p| name(p).to_string()).collect();
+            let (with, stay) = f.rt.block_on(along(&f.op, &chosen));
+            let mut with: Vec<String> = with.iter().map(|p| name(p).to_string()).collect();
             with.sort();
+            // Said to stay: only one that is also of a photo left behind.
+            let shared = there == ["a.CR2", "a.NEF"] && chosen.len() == 1;
+            assert_eq!(stay, if shared { vec!["d/a.xmp"] } else { Vec::new() }, "{there:?}, {chosen:?}");
             assert_eq!(with, wanted, "{there:?}, {chosen:?}");
             let mut cache = Folders::new();
             chosen.iter().for_each(|p| f.rt.block_on(delete(&f.op, p, Deletion::Permanent, &mut cache)).unwrap());
@@ -670,7 +678,7 @@ mod tests {
         f.put("d/a.CR2", "made up");
         f.put("d/a.xmp", "<x:xmpmeta/>");
         std::fs::set_permissions(f.root.join("d/a.xmp"), std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-        assert_eq!(f.rt.block_on(along(&f.op, &["d/a.CR2".into()])), ["d/a.xmp"]);
+        assert_eq!(f.rt.block_on(along(&f.op, &["d/a.CR2".into()])), (vec!["d/a.xmp".to_string()], Vec::new()));
     }
 
     /// The same without RAW photos (Piero, 19/12): "a.jpg" and "a.png" share "a.xmp".

@@ -75,16 +75,18 @@ impl App {
     }
 
     /// `items` and, after them, the sidecars of the photos among them (D263): those a deletion of
-    /// the photos takes too (`sidecar_follow::along`).
-    pub(crate) fn with_sidecars(&self, mut items: Vec<(String, PathBuf)>) -> Vec<(String, PathBuf)> {
-        let Some(loader) = &self.loader else { return items };
+    /// the photos takes too (`sidecar_follow::along`); and the sidecars that stay, as listed, being
+    /// also of a photo not among them.
+    pub(crate) fn with_sidecars(&self, mut items: Vec<(String, PathBuf)>) -> (Vec<(String, PathBuf)>, Vec<String>) {
+        let Some(loader) = &self.loader else { return (items, Vec::new()) };
         let photos: Vec<String> = items.iter().map(|(p, _)| p.clone()).collect();
-        for side in loader.sidecars_along(&photos) {
+        let (along, stay) = loader.sidecars_along(&photos);
+        for side in along {
             if !photos.contains(&side) && let Some(file) = loader.store().local_file(&side) {
                 items.push((side, file));
             }
         }
-        items
+        (items, stay)
     }
 
     /// The items clicked or chosen for Encrypt and Decrypt, as listed and on the disk; or why not.
