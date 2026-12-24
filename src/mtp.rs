@@ -37,6 +37,8 @@ mod paced;
 mod paced_tests;
 mod part;
 #[cfg(test)]
+mod part_live;
+#[cfg(test)]
 mod probe;
 mod refused;
 mod remove;

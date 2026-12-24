@@ -20,20 +20,20 @@ const BIG: u64 = 48 * MIB;
 const DCIM: &str = "Internal storage/DCIM/";
 
 /// 15/7/2025 10:20:30 UTC, made up and far from now.
-fn then() -> SystemTime {
+pub(super) fn then() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_752_574_830)
 }
 
 /// A virtual phone with the folder `DCIM`, unregistered and its folder deleted when dropped.
-struct Virtual {
+pub(super) struct Virtual {
     root: PathBuf,
-    serial: String,
+    pub(super) serial: String,
     location: u64,
     _one: MutexGuard<'static, ()>,
 }
 
 impl Virtual {
-    fn new(test: &str, config: VirtualDeviceConfig) -> Self {
+    pub(super) fn new(test: &str, config: VirtualDeviceConfig) -> Self {
         let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = std::env::temp_dir().join(format!("eyecansee-mt62-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -55,7 +55,7 @@ impl Virtual {
     }
 
     /// The names in DCIM as they are on the phone, hidden ones too.
-    fn names(&self) -> Vec<String> {
+    pub(super) fn names(&self) -> Vec<String> {
         let mut names: Vec<_> = std::fs::read_dir(self.root.join("phone/DCIM")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
@@ -70,7 +70,7 @@ impl Drop for Virtual {
 }
 
 /// A phone that keeps dates in windows too, as the Redmi Note 9 Pro.
-fn redmi() -> VirtualDeviceConfig {
+pub(super) fn redmi() -> VirtualDeviceConfig {
     VirtualDeviceConfig { windowed_uploads_keep_dates: true, ..Default::default() }
 }
 

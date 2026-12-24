@@ -44,7 +44,7 @@ fn stats(ms: &[f64]) -> String {
 
 /// The file's bytes, `size` of them in chunks of 1 MiB from a xorshift seed, added to `hash` as
 /// they are made; a line every 256 MiB.
-fn made(size: u64, hash: Arc<Mutex<ring::digest::Context>>, start: Instant) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send {
+pub(super) fn made(size: u64, hash: Arc<Mutex<ring::digest::Context>>, start: Instant) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send {
     Box::pin(futures_util::stream::unfold((0u64, 0x9E37_79B9_7F4A_7C15u64), move |(done, mut x)| {
         let hash = hash.clone();
         async move {
@@ -69,7 +69,7 @@ fn made(size: u64, hash: Arc<Mutex<ring::digest::Context>>, start: Instant) -> i
     }))
 }
 
-fn hex(d: ring::digest::Digest) -> String {
+pub(super) fn hex(d: ring::digest::Digest) -> String {
     d.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -216,7 +216,7 @@ async fn fresh(phone: &Phone, dir: &str) {
 }
 
 /// The file at `path` read whole, as a copy to this computer reads it: its size and SHA-256.
-async fn read_back(phone: &Phone, path: &str) -> (u64, String) {
+pub(super) async fn read_back(phone: &Phone, path: &str) -> (u64, String) {
     let mut back = ring::digest::Context::new(&ring::digest::SHA256);
     let mut read = 0u64;
     let mut d = phone.download(path).await.unwrap();
