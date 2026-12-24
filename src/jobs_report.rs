@@ -24,8 +24,11 @@ pub(crate) struct Part {
 
 impl Part {
     pub(crate) fn of_notice(n: &Notice) -> Self {
-        let copy = n.copy.clone().unwrap_or_else(|| plain(&n.text));
-        Part { title: n.title.clone(), text: n.text.clone(), groups: Vec::new(), copy, warning: n.warning, help: n.help, folder: n.open.clone() }
+        let (mut text, mut copy) = (n.text.clone(), n.copy.clone().unwrap_or_else(|| plain(&n.text)));
+        if let Some([over, whole]) = &n.counted {
+            (text, copy) = (format!("{over}\n\n{text}"), format!("{whole}\n\n{copy}"));
+        }
+        Part { title: n.title.clone(), text, groups: Vec::new(), copy, warning: n.warning, help: n.help, folder: n.open.clone() }
     }
 
     pub(crate) fn of_summary(s: &Summary) -> Self {

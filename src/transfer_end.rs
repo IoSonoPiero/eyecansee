@@ -33,9 +33,18 @@ impl App {
             }
             // A long one (a big file the phone moved, minutes) ends with a message, not in silence
             // (Piero, 25/11), and so does a move that left originals where they were, however short
-            // (FTPAVV); any other short one quietly, as before.
+            // (FTPAVV), and one cancelled with files already replaced, which are in the trash: they
+            // alone in its window (the originals go at the end of each folder, so "N of M moved"
+            // would be wrong there), the count only in a report of more jobs. Any other short one
+            // quietly, as before.
             None => {
                 let part = quiet_copy(&self.i18n, cut, named, r, p);
+                let cancelled = r.as_ref().is_err_and(|(id, _)| *id == "error-cancelled");
+                if let Some(replaced) = in_trash(&self.i18n, cut, p).filter(|_| cancelled) {
+                    let n = Notice { job: true, open, counted: Some([part.text, part.copy]), ended: true, ..Notice::new(part.title, replaced) };
+                    self.job_ended(Part::of_notice(&n), None, crate::jobs_report::Waiting::Notice(n));
+                    return false;
+                }
                 let long = p.begun.get().is_some_and(|t| t.elapsed() >= LONG_JOB);
                 if said_alone(r, long || Done::of(p, cut).kept > 0) {
                     let n = Notice { job: true, open: open.clone(), warning: part.warning, copy: Some(part.copy.clone()), ended: true, ..Notice::new(part.title.clone(), part.text.clone()) };
@@ -78,7 +87,7 @@ fn nothing_arrived(p: &transfer::Progress) -> bool {
 /// something to say (`telling`: a long one, Piero, 25/11; a move that left originals where they
 /// were, FTPAVV), and one stopped by an error. The error bar said that one, but what cleared it
 /// (an unplugged phone takes the window to the home folder, P7 of 26/11) left the copy stopped
-/// without a word. Cancelled or short: the copy box just goes.
+/// without a word. Cancelled or short: the copy box just goes (but `in_trash`, `tell_transfer`).
 fn said_alone(r: &Result<(), source::Error>, telling: bool) -> bool {
     match r {
         Ok(()) => telling,
@@ -149,7 +158,7 @@ fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
 /// unless `ended_lines` says it; the files that could not be read (L17 of 2026-11-21),
 /// each with why in a few words when it is known, the whole sentence in Copy. It was a long error
 /// in the bar (Piero, 20/11: "non si capisce niente"), then a window for each. `None` with
-/// nothing to say, or when it was cancelled: the copy box just goes.
+/// nothing to say, or when it was cancelled (`tell_transfer` then).
 pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: &Result<(), source::Error>, p: &transfer::Progress) -> Option<Notice> {
     use crate::notice_list::{Entry, Part, told, with_guide};
     if r.as_ref().is_err_and(|(id, _)| *id == "error-cancelled") {
@@ -762,6 +771,40 @@ mod tests {
             let w = window(&mut h, cut, halfway(n, cut, false)).expect("no window for a paste stopped");
             assert!(!w.text.contains("trash"), "{n} replaced, cut {cut}: {}", w.text);
         }
+    }
+
+    /// A move cancelled with files already replaced: a window with its title and how many are in the
+    /// trash, no count of the files moved and no triangle; none with no file replaced, nor for a
+    /// copy. Beside a Convert the report has the count too, over them, also in Copy.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_cancelled_move_says_the_files_in_the_trash() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("transfer_end::tests::a_cancelled_move_says_the_files_in_the_trash") {
+            return;
+        }
+        let mut h = Harness::new(&folder("move-cancelled", &["a.png"]));
+        for (lang, n, said) in IN_TRASH {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let w = window(&mut h, true, halfway(n, true, true)).expect("no window for the files in the trash");
+            let (heading, why) = said.split_once('\n').unwrap();
+            assert_eq!((w.title, w.text, w.warning, w.copy), (h.app.i18n.t("transfer-move-cancelled"), format!("**{heading}**\n{why}"), false, None));
+        }
+        for (n, cut) in [(0, true), (5, false)] {
+            assert!(window(&mut h, cut, halfway(n, cut, true)).is_none(), "{n} replaced, cut {cut}: a window");
+        }
+        assert!(h.app.error.is_none(), "{:?}", h.app.error);
+        let convert = crate::jobs_report::tests::convert_runs(&mut h);
+        let shown = window(&mut h, true, halfway(5, true, true));
+        assert!(shown.is_some() && h.app.jobs_quiet.is_empty(), "beside a Convert: not said at once, or kept for later too");
+        h.app.notice = shown;
+        crate::jobs_report::tests::convert_ends(&mut h, &convert);
+        let report = h.app.jobs_report.clone().expect("no report of the two jobs");
+        let part = report.parts.iter().find(|p| p.title == "Move cancelled").expect("no move in the report");
+        for text in [&plain(&part.text), &part.copy] {
+            assert!(text.contains(" files moved to ") && text.ends_with(&format!(" before you cancelled.\n\n{}", IN_TRASH[3].2)), "{text}");
+        }
+        assert!(!part.warning);
     }
 
     /// Piero, 28/11: the bold of "To **folder**" is the message's at the end; the box of the copy
