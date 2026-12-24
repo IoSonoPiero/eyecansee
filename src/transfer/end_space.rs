@@ -25,7 +25,7 @@ const FTP_PLAIN: &str = "not a jpeg";
 const FTP_SPACED: &str = "the first photo, longer than the path of a link";
 
 /// A folder of this computer for one test, gone at its end.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -34,7 +34,7 @@ impl Drop for Folder {
 }
 
 impl Folder {
-    fn new(what: &str, files: &[(&str, &str)]) -> Folder {
+    pub(super) fn new(what: &str, files: &[(&str, &str)]) -> Folder {
         let dir = Folder(std::env::temp_dir().join(format!("eyecansee-end-space-{}-{what}", std::process::id())));
         let _ = std::fs::remove_dir_all(&dir.0);
         std::fs::create_dir_all(&dir.0).unwrap();
@@ -83,7 +83,7 @@ impl Folder {
     }
 }
 
-fn store_of(dir: &Path) -> Store {
+pub(super) fn store_of(dir: &Path) -> Store {
     Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap())
 }
 
@@ -99,7 +99,7 @@ fn files(files: &[(&str, &str)]) -> Held {
 }
 
 /// The names left out of a paste, or left on a server.
-fn names(names: &[&str]) -> Vec<String> {
+pub(super) fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|n| n.to_string()).collect()
 }
 
@@ -108,7 +108,7 @@ fn bad<T>() -> Result<T, Error> {
     Err((crate::source::BAD_NAME, "foto.jpg ".to_string()))
 }
 
-fn rt() -> tokio::runtime::Runtime {
+pub(super) fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().unwrap()
 }
 
@@ -129,7 +129,7 @@ async fn paste(from: (&Store, &str), paths: &[&str], cut: bool, to: (&Store, &st
     (asked.len(), r, refused)
 }
 
-const PC: &str = "test-end-space-pc://";
+pub(super) const PC: &str = "test-end-space-pc://";
 
 /// The folder `src` of the fake FTP server pasted into `to/` of a folder of this computer that
 /// holds `there`: the questions asked, how it ended, what `to/` holds after, and the names the
@@ -311,7 +311,7 @@ fn at_its_end(p: &Progress, came: usize, what: &str) {
 }
 
 /// A phone of this computer's folder `phone/` with `capacity` bytes, for `paste`; made-up serial.
-fn virtual_phone(dir: &Folder, what: &str, capacity: u64) -> (u64, Store, String) {
+pub(super) fn virtual_phone(dir: &Folder, what: &str, capacity: u64) -> (u64, Store, String) {
     use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
     let serial = format!("eyecansee-test-phone-{what}-{}", std::process::id());
     let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity, backing_dir: dir.0.join("phone"), read_only: false };
@@ -366,6 +366,37 @@ fn a_folder_the_phone_does_not_make_is_left_out_unless_it_is_full_or_gone() {
         let left = [&photo, &inside, "pc/trip/y.jpg"].map(|f| std::fs::read_to_string(dir.0.join(f)).ok());
         assert_eq!(left, [PLAIN, PLAIN, SPACED].map(|c| Some(c.to_string())), "{what}: the originals");
     }
+}
+
+/// A folder the phone did not make and lists all the same until its next session, as Android does
+/// (24/12): a second paste in the same session does not take it for one that is there. No question
+/// about it, its files are left out again and stay on this computer in a move, and the grid does
+/// not show it; once something is in it, it is there. The virtual phone lists no such folder:
+/// here it makes it, and its answer is turned into the refusal (`mtp::LISTED_ONLY`).
+#[test]
+fn a_folder_not_made_and_still_listed_is_not_there() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = Folder::new("ghost", &[("pc/album/a.jpg", PLAIN), ("phone/DCIM/", "")]);
+    let (location, phone, base) = virtual_phone(&dir, "ghost", 1 << 30);
+    let (runtime, to) = (rt(), "Internal storage/DCIM/");
+    let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&["album/"]), cut: true, text: String::new() };
+    let asked = || runtime.block_on(conflicts(&clip, &phone, &base, to)).unwrap().len();
+    crate::mtp::LISTED_ONLY.with(|l| *l.borrow_mut() = Some(format!("{to}album/")));
+    for paste in ["first", "second"] {
+        assert_eq!(asked(), 0, "{paste}: asked about");
+        let p = Progress::default();
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &base, to, &HashMap::new(), &p));
+        let failed = vec![("album/".to_string(), (crate::mtp::UNEXPLAINED, "album".to_string()))];
+        assert_eq!((r, gone, p.failed.into_inner().unwrap()), (Ok(()), Vec::new(), failed), "{paste}");
+        assert_eq!((dir.holds("phone/DCIM"), dir.holds("pc")), (files(&[("album/", "")]), files(&[("album/a.jpg", PLAIN)])), "{paste}: (listed by the phone, on this computer)");
+        assert_eq!(runtime.block_on(phone.list(to)).unwrap().dirs, [""; 0], "{paste}: in the grid");
+    }
+    crate::mtp::LISTED_ONLY.with(|l| *l.borrow_mut() = None);
+    dir.put(&[("phone/DCIM/album/there.jpg", THEIRS)]);
+    assert_eq!(runtime.block_on(phone.list(to)).unwrap().dirs, [format!("{to}album/")], "with a file in it");
+    assert_eq!(asked(), 1, "and asked about");
+    drop((phone, runtime));
+    mtp_rs::virtual_device::unregister_virtual_device(location);
 }
 
 /// A file the phone does not make and does not say why (24/12): it stopped the paste. Left out with
