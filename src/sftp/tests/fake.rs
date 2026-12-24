@@ -37,6 +37,9 @@
 //!   as OpenSSH answers a full disk in SFTP v3 [Inference: ENOSPC is not one of v3's codes];
 //! - `/unsaid/`, with `a.jpg` and `sub/b.jpg`, and any file of `start` named `unsaid…`: a
 //!   deletion there is done, and the connection ended instead of the answer (24/12);
+//! - `/wide/`, a folder of `WIDE` files listed in one answer of some 400 KB, more than OpenSSH
+//!   ever sends (100 names an answer) but allowed to a server whose packets are longer, and
+//!   `/too-wide/`, of `TOO_WIDE` files in one answer of more than 1 MiB;
 //! - `limits@openssh.com`, only when `World::limits` is set (before the first request, which
 //!   connects): the server then says those limits and answers a read with at most that many
 //!   bytes, as OpenSSH does with its own. It takes packets up to `LARGE`'s from the client.
@@ -82,6 +85,9 @@ pub const FULL: usize = 64 << 10;
 /// The limits a real server said on 24/12 (packet, read, write, open handles), twice those of
 /// OpenSSH (262144, 261120, 261120): a read of 256 KiB is answered whole there.
 pub const LARGE: [u64; 4] = [524_288, 523_264, 523_264, 1016];
+/// The files of `/wide/` and of `/too-wide/`, each folder listed in one answer.
+pub const WIDE: usize = 2000;
+pub const TOO_WIDE: usize = 6000;
 /// The link whose `lstat` always fails (B1 of 18/12).
 const NUMB: &str = "/numb/link";
 /// The folder whose `realpath` is answered once only (B1C, 19/12).
@@ -132,6 +138,8 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("unsaid", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("unsaid", "sub", Item::Dir),
     ("unsaid/sub", "b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("", "wide", Item::Dir),
+    ("", "too-wide", Item::Dir),
     ("", "up", Item::Dir),
     ("up", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("up", "full-b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
@@ -461,6 +469,10 @@ impl russh_sftp::server::Handler for Sftp {
             return Ok(Name { id, files: files.collect() });
         }
         let Some(real) = self.unread.remove(&handle) else { return Err(StatusCode::Eof) };
+        if let Some(count) = [("/wide", WIDE), ("/too-wide", TOO_WIDE)].iter().find_map(|(dir, n)| (real == *dir).then_some(*n)) {
+            let files = (0..count).map(|i| File::new(format!("{i:0ENDLESS_NAME$}.jpg"), file_attrs(1)));
+            return Ok(Name { id, files: files.collect() });
+        }
         let items = self.world.items(real.trim_start_matches('/'));
         let files = items.into_iter().map(|(name, item)| match item {
             Item::Dir => File::new(name, attrs(0o040_755, 4096)),

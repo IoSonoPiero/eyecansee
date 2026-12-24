@@ -86,3 +86,18 @@ fn a_server_with_large_limits_is_written_whole() {
         assert_eq!(world.connections.load(Ordering::SeqCst), 1, "the write ended its connection");
     });
 }
+
+/// A folder listed in one answer of some 400 KB (`/wide/`), over the 256 KiB that were the
+/// longest packet taken: the channel ended, on every try. It is read now, on the one connection.
+/// An answer over `PACKET_IN` (`/too-wide/`) is still refused, not kept in memory: an error, and
+/// the next request is answered on a new connection.
+#[test]
+fn a_listing_in_one_long_answer_is_read() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (server, world) = fake::start(&[]).await;
+        assert_eq!(server.names("wide/").await.map(|n| n.len()), Ok(fake::WIDE));
+        assert_eq!(world.connections.load(Ordering::SeqCst), 1, "the listing ended its connection");
+        assert!(server.names("too-wide/").await.is_err(), "an answer over the longest packet taken");
+        assert_eq!(server.names("wide/").await.map(|n| n.len()), Ok(fake::WIDE));
+    });
+}

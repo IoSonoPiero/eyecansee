@@ -555,7 +555,7 @@ async fn start(handle: Handle<connect::Client>, t: &Target) -> Result<Conn, Erro
     let channel = handle.channel_open_session().await.map_err(|e| detail(&e))?;
     // A server with SSH but no SFTP (a NAS with SFTP off) refuses here.
     channel.request_subsystem(true, "sftp").await.map_err(|e| ("error-no-sftp", format!("{}: {e}", t.host)))?;
-    let config = russh_sftp::client::Config { max_packet_len: PACKET, ..Default::default() };
+    let config = russh_sftp::client::Config { max_packet_len: PACKET_IN, ..Default::default() };
     let mut raw = RawSftpSession::new_with_config(channel.into_stream(), config);
     let version = raw.init().await.map_err(|e| ("error-no-sftp", format!("{}: {e}", t.host)))?;
     let posix_rename = version.extensions.get(POSIX_RENAME).is_some_and(|v| v == "1");
@@ -570,9 +570,16 @@ async fn start(handle: Handle<connect::Client>, t: &Target) -> Result<Conn, Erro
     Ok(Conn { handle, raw, read_len, write_len, posix_rename, watch: Watch::default() })
 }
 
-/// The longest SFTP packet taken from a server, as russh-sftp is told (its own default too). A
+/// The longest SFTP packet taken from a server, as russh-sftp is told (256 KiB when not told). A
 /// longer one ends the SFTP channel there, and every request waiting on it fails ("sender
-/// dropped"); the connection is then made again, for nothing.
+/// dropped"); the connection is then made again, for nothing. Four times the packet our own
+/// requests are made for (`PACKET`), for an answer whose length is the server's choice: the
+/// names of a folder, which no limit of `limits@openssh.com` binds (OpenSSH sends 100 at a time,
+/// some 55 KB). It is also the most memory a server can make a packet cost, one packet at a time,
+/// and it changes nothing of what is sent.
+const PACKET_IN: u32 = 1 << 20;
+/// The packet a piece read or written must fit in with its header: the longest OpenSSH takes and
+/// sends, and so does its own client.
 const PACKET: u32 = 256 << 10;
 /// The room left in a packet for what goes with the bytes of a read or of a write (kind, id,
 /// handle, place, length: 9 bytes in the answer to a read, some 30 in a write), as OpenSSH leaves
