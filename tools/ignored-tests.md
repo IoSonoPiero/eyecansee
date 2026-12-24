@@ -52,6 +52,10 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `mtp_copy_inside_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_copy_cancel_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_copy_replace_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `mt62_part_left_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>]
+- `mt62_saved_twice_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>]
+- `mt62_name_refused_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>]
+- `mt62_copied_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>]
 - `mtp_save_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `c1b_close_eyecansee_live` (src/mtp/left/closing.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Linux: a copy inside the phone left by Close EyeCanSee)
