@@ -287,6 +287,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The place of the originals taken out while they wait (its folder with another name, here): all
+    /// of it, or the folder of all but the first. None still there is told as gone.
+    #[test]
+    fn d16d_the_originals_taken_out_halfway_a_group_are_not_told_as_gone() {
+        for (folder, first) in [("a", 0), ("a/f", 1)] {
+            let (dir, from, to) = folders("from-gone");
+            let names = more(&dir, 40);
+            let path = |i: usize| if folder == "a" || i < first { names[i].clone() } else { format!("f/{}", names[i]) };
+            let paths: Vec<String> = (0..names.len()).map(path).collect();
+            for (f, path) in names.iter().zip(&paths) {
+                std::fs::rename(dir.join("a").join(f), dir.join("a").join(path)).unwrap();
+            }
+            let (place, away) = (dir.join(folder), dir.join("away"));
+            let (gone, r, p) = paste_until(&from, &to, &paths.iter().map(String::as_str).collect::<Vec<_>>(), true, 7, |_| std::fs::rename(&place, &away).unwrap());
+            assert!(r.is_err() && gone.len() < 40, "{folder}: {r:?}, {} gone", gone.len());
+            let mut both = 0;
+            for (f, path) in names.iter().zip(&paths) {
+                let whole = |file: PathBuf| std::fs::read_to_string(file).is_ok_and(|t| t == f.repeat(9000));
+                let old = whole(dir.join("a").join(path)) || whole(away.join(f));
+                let new = whole(dir.join("b").join(f));
+                assert!(old || new, "{folder}: {f} is nowhere");
+                assert_eq!(gone.contains(path), !old, "{folder}: {f}, told as gone or not");
+                both += usize::from(old && new);
+            }
+            assert_eq!(p.kept.load(Ordering::Relaxed), both, "{folder}: the files told as kept");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     /// Files and a folder with one more inside, all waiting for the disk to write three folders: one
     /// refused, none of the originals goes, and all are told as kept.
     #[test]

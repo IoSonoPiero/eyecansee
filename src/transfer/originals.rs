@@ -256,6 +256,16 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
 /// (`source_gone`) or its folder cannot be reached either (as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
 /// an FTP server may answer so for a file it does not let go (vsftpd), which is still there then.
 async fn remove_file(from: &Store, path: &str) -> Result<bool, Error> {
+    // OpenDAL says "deleted" of a file of this computer that is not there: so it would of every one
+    // on a disk taken out, still there with it (D16D). Its folder tells the two apart; the delete is
+    // asked all the same, for a link that leads nowhere.
+    if from.local_file(path).is_some()
+        && matches!(from.size(path).await, Err((NOT_FOUND, _)))
+        && let Err(gone) = from.check_dir(&parent(path)).await
+    {
+        log!("move: {path:?} not there, nor its folder ({gone:?}): stopping");
+        return Err(gone);
+    }
     let e = match from.delete(path, Deletion::Permanent).await {
         Ok(()) => return Ok(true),
         Err(e) if e.0 == "error-cancelled" => return Err(e),
@@ -805,7 +815,9 @@ mod tests {
         let (from, tree) = server(&["a.jpg", "b.jpg", "c.jpg"], &[("a.jpg", DENIED, true)]);
         let (gone, r, there, p) = moved("d246-gone", &from, &["album/a.jpg", "album/b.jpg", "album/c.jpg"]);
         assert_eq!(r.clone().map_err(|e| e.0), Err("error-permission"));
-        assert_eq!((still(&tree).len(), there, gone.len(), kept(&p)), (3, vec!["a.jpg".to_string()], 0, 1));
+        // How many were copied first depends on the time: the originals go in groups (`synced`).
+        assert_eq!((still(&tree).len(), gone.len(), kept(&p)), (3, 0, there.len()), "{there:?}");
+        assert_eq!((there.first().map(String::as_str), tree.lock().unwrap().log.iter().filter(|l| l.starts_with("DELE")).count()), (Some("a.jpg"), 1));
         assert_eq!(told(&r, &p), ("Move stopped".into(), "0 of 3 files moved to /to/ before it stopped.".into()));
         // In a folder: one DELE, no more.
         let (from, tree) = server(&["a.jpg", "b.jpg", "c.jpg"], &[("a.jpg", DENIED, true)]);
@@ -813,6 +825,20 @@ mod tests {
         let r = tokio::runtime::Runtime::new().unwrap().block_on(remove_folder(&from, "album/", &here, &HashSet::from(["album/"]), &Progress::default()));
         assert_eq!(r.map_err(|e| e.0), Err("error-permission"));
         assert_eq!(tree.lock().unwrap().log.iter().filter(|l| l.starts_with("DELE")).count(), 1);
+    }
+
+    /// D16D: the place gone once a first group of originals went, wherever the groups end: those are
+    /// told moved, the others stay and nothing more is asked. Made-up names.
+    #[test]
+    fn d16d_a_folder_gone_after_a_group_stops_the_move() {
+        let names: Vec<String> = (0..60).map(|i| format!("f{i:02}.jpg")).collect();
+        let paths: Vec<String> = names.iter().map(|f| format!("album/{f}")).collect();
+        let (from, tree) = server(&names.iter().map(String::as_str).collect::<Vec<_>>(), &[("f50.jpg", DENIED, true)]);
+        let (gone, r, there, p) = moved("d16d-gone-group", &from, &paths.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!((r.clone().map_err(|e| e.0), gone, still(&tree)), (Err("error-permission"), paths[..50].to_vec(), names[50..].to_vec()));
+        assert!(there.len() > 50 && there[..] == names[..there.len()] && kept(&p) == there.len() - 50, "{there:?}, kept {}", kept(&p));
+        assert_eq!(tree.lock().unwrap().log.iter().filter(|l| l.starts_with("DELE")).count(), 51);
+        assert_eq!(told(&r, &p), ("Move stopped".into(), "50 of 60 files moved to /to/ before it stopped.".into()));
     }
 
     /// Cancelled while the originals go: those still there are not said moved ("3 of 3 files moved").
