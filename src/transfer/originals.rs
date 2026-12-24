@@ -401,7 +401,8 @@ impl Drop for Removing<'_> {
 async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<&str>, p: &Progress) -> Result<bool, Error> {
     let (sides, others): (Vec<&str>, Vec<&str>) = here.iter().partition(|f| f.to_ascii_lowercase().ends_with(".xmp"));
     let mut stay = HashSet::new();
-    let mut held: HashSet<String> = HashSet::new();
+    // A photo left out of the copy stays: its sidecars with it (SPX, 24/12).
+    let mut held: HashSet<String> = left_out(dir, p).iter().flat_map(|photo| crate::sidecar::names(photo)).collect();
     for file in others.into_iter().chain(sides) {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
@@ -417,6 +418,16 @@ async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<
         stay.insert(file);
     }
     remove_if_empty(from, dir, (walked, &stay), p).await
+}
+
+/// The files of the folder `dir` left out of the copy, as `super::failed` tells them, and those
+/// whose name the phone refused.
+fn left_out(dir: &str, p: &Progress) -> Vec<String> {
+    let mut out: Vec<String> = p.failed.lock().unwrap().iter().map(|(path, _)| path.clone()).collect();
+    out.extend(p.not_replaced.lock().unwrap().iter().map(|(path, _, _)| path.clone()));
+    out.extend(p.refused.lock().unwrap().iter().cloned());
+    out.retain(|path| parent(path) == dir);
+    out
 }
 
 /// A link to a folder copied through: the link goes, what it leads to stays. If it cannot go (on

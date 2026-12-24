@@ -137,6 +137,21 @@ fn spg_a_file_grown_is_left_out_here() {
     }
 }
 
+/// In a folder moved, a photo not copied, whatever the reason, keeps its `.xmp`: it is copied and
+/// its original stays too, counted among those copied and not moved; the others go (SPX, 24/12).
+#[test]
+fn spx_a_photo_left_out_of_a_folder_keeps_its_sidecar() {
+    let d = Folders::new("spx");
+    d.write("from/f/a.mp4", &vec![7; BIG]);
+    for name in ["b.jpg", "b.jpg.xmp", "c.jpg", "c.jpg.xmp", "c.xmp"] {
+        d.write(&format!("from/f/{name}"), name.as_bytes());
+    }
+    let (_, r, p) = rt().block_on(pasted(d.store("from"), &d.store("to"), &["f/"], true, listed, || add(&d.0.join("from/f/c.jpg"), ", more")));
+    assert_eq!((r, not_read(&p)), (Ok(()), vec![("f/c.jpg".to_string(), GREW)]));
+    assert_eq!(d.names("from/f"), ["c.jpg", "c.jpg.xmp", "c.xmp"]);
+    assert_eq!(p.kept.load(Ordering::Relaxed), 2);
+}
+
 /// A photo chosen with the grid, grown: its `.xmp` stays with it, not copied either.
 #[test]
 fn spg_a_photo_grown_keeps_its_sidecar() {
