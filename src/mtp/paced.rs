@@ -282,7 +282,10 @@ impl Phone {
                 let _waiting = Waiting::start(&self.serial, "upload", path);
                 upload.write_chunk(chunk).await
             };
-            r.map_err(|e| (e.source, e.partial))?;
+            if let Err(mut e) = r {
+                self.heard("upload", path, &mut e.source).await;
+                return Err((e.source, e.partial));
+            }
             if !upload.holds_session() && window.take().is_some() {
                 windows += 1;
                 log!("phone {}: upload of {path}: window {windows}, {} bytes in {:.2} s", self.serial, upload.bytes_written() - opened.1, opened.0.elapsed().as_secs_f32());
@@ -291,10 +294,13 @@ impl Phone {
         if window.is_none() {
             window = Some(self.turn.lock().await);
         }
-        let r = {
+        let mut r = {
             let _waiting = Waiting::start(&self.serial, "upload", path);
             upload.finish().await
         };
+        if let Err(e) = &mut r {
+            self.heard("upload", path, &mut e.source).await;
+        }
         drop(window);
         let r = r.map_err(|e| (e.source, e.partial));
         if let Some(h) = r.as_ref().ok().copied().or(r.as_ref().err().and_then(|e| e.1)) {

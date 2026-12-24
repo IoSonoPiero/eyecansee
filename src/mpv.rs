@@ -452,7 +452,8 @@ pub struct Info {
     /// Container tags found among `TAGS` (key as written there, value).
     pub tags: Vec<(&'static str, String)>,
     pub duration: Option<f64>,
-    /// First video track: codec name ("hevc"), stored size, rotation in degrees, frames a second.
+    /// First video track: codec name ("hevc"), stored size ([0, 0] when the file does not say it and
+    /// no frame was decoded: `decoded_size`), rotation in degrees, frames a second.
     pub video: Option<(String, [i64; 2], i64, Option<f64>)>,
     /// First audio track: codec name, sample rate, channels.
     pub audio: Option<(String, Option<i64>, Option<i64>)>,
@@ -507,7 +508,10 @@ pub fn info(input: Input) -> Result<Info, String> {
         let codec = mpv.string(&t("codec")).unwrap_or_default();
         match mpv.string(&t("type")).as_deref() {
             Some("video") if info.video.is_none() && mpv.property::<c_int>(&t("image"), FORMAT_FLAG) != Some(1) => {
-                let size = [mpv.property(&t("demux-w"), FORMAT_INT64).unwrap_or(0), mpv.property(&t("demux-h"), FORMAT_INT64).unwrap_or(0)];
+                let mut size = [mpv.property(&t("demux-w"), FORMAT_INT64).unwrap_or(0), mpv.property(&t("demux-h"), FORMAT_INT64).unwrap_or(0)];
+                if size.contains(&0) {
+                    size = decoded_size(&mpv, deadline);
+                }
                 let rotation = mpv.property(&t("demux-rotation"), FORMAT_INT64).unwrap_or(0);
                 info.video = Some((codec, size, rotation, mpv.property(&t("demux-fps"), FORMAT_DOUBLE)));
             }
@@ -518,6 +522,24 @@ pub fn info(input: Input) -> Result<Info, String> {
         }
     }
     Ok(info)
+}
+
+/// The stored size of the video playing, from its first frame decoded: of a file whose tracks
+/// do not say it. MPEG-4 Part 2 and H.263 in MP4, MOV and 3GP: FFmpeg leaves their size to the
+/// decoder (`mov.c`), and a 1920 × 1080 video was "0 × 0" under its thumbnail and among its
+/// metadata (Piero, 24/12). [0, 0] when no frame comes by `deadline`: no size is shown then.
+fn decoded_size(mpv: &Mpv, deadline: Instant) -> [i64; 2] {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match mpv.wait(left.as_secs_f64()) {
+            EVENT_PLAYBACK_RESTART => break,
+            EVENT_END_FILE | EVENT_SHUTDOWN => return [0, 0],
+            _ if left.is_zero() => return [0, 0],
+            _ => {}
+        }
+    }
+    let side = |side: &str| mpv.property(&format!("video-params/{side}"), FORMAT_INT64).unwrap_or(0);
+    [side("w"), side("h")]
 }
 
 /// "m:ss" or "h:mm:ss".
@@ -773,6 +795,36 @@ pub(crate) mod tests {
         println!("{said:?}\nsilent: {}\nsound: {}", mpv_state(&silent), mpv_state(&sound));
         assert!(said.0.is_some() && said.0 != Some(Failure::NoSound), "without sound: {:?}", said.0);
         assert!(said.1.is_some() && said.1 != Some(Failure::NoSound), "with sound: {:?}", said.1);
+    }
+
+    /// Piero, 24/12: an MPEG-4 (Part 2) video in an MP4, 1920 × 1080, was "0 × 0" under its
+    /// thumbnail and among its metadata. FFmpeg leaves the size of MPEG-4 Part 2 and H.263 in MP4,
+    /// MOV and 3GP to the decoder, and `info` decoded nothing: the first frame says it. Small
+    /// made-up videos, from a file and as a phone gives them; skipped without libmpv or an ffmpeg
+    /// with those encoders.
+    #[test]
+    fn the_size_of_a_video_whose_tracks_do_not_say_it() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "h263"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-size0-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sizes = |name: &str, size: &str, codec: &str| {
+            let (file, source) = (dir.join(name), format!("testsrc=d=0.4:s={size}:r=10"));
+            let made = std::process::Command::new("ffmpeg").args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", &source, "-an", "-c:v", codec]).arg(&file).status();
+            assert!(made.is_ok_and(|s| s.success()), "ffmpeg made no {name}");
+            let size = |input| info(input).unwrap().video.map(|(codec, size, ..)| (codec, size));
+            (size(stream(std::fs::read(&file).unwrap())), size(Input::File(file)))
+        };
+        let found = [sizes("a.mp4", "64x32", "mpeg4"), sizes("b.mov", "64x32", "mpeg4"), sizes("c.3gp", "176x144", "h263")];
+        let _ = std::fs::remove_dir_all(&dir);
+        let same = |codec: &str, size| (Some((codec.to_string(), size)), Some((codec.to_string(), size)));
+        assert_eq!(found, [same("mpeg4", [64, 32]), same("mpeg4", [64, 32]), same("h263", [176, 144])]);
     }
 
     /// 30 s of a Matroska video with sound whose frames all fail to decode: an H.264 track marked

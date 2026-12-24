@@ -349,6 +349,56 @@ fn dotted(at: &At) {
     });
 }
 
+/// P267 (Piero, 24/12): a big file written to the phone when it leaves the USB devices, as with
+/// the cable pulled. No hand needed: once 64 MiB were handed over the phone's "File transfer" is
+/// switched off by adb, and on again once the copy ended (USB debugging on, `adb` installed;
+/// left to the phone itself, "on again" never came: its shell ends with the USB link). The copy
+/// ends saying that the phone was unplugged, or that it answers no more, never with the words of
+/// the USB library ("I/O error: hardware fault or protocol violation" in the window, that day).
+/// Once the phone answers again, a session of its own reads the folder and writes to it.
+fn unplugged(at: &At) {
+    const SIZE: u64 = 1024 * MIB;
+    let serial = at.serial.as_str();
+    let adb = |ask: &[&str]| std::process::Command::new("adb").args(["-s", serial]).args(ask).status();
+    in_a_folder(at, "unplugged", |dir| {
+        let cut = session(serial, async |phone| {
+            let handed = AtomicUsize::new(0);
+            let data = made(SIZE, Arc::new(Mutex::new(Context::new(&SHA256))), std::time::Instant::now()).inspect(|_| {
+                if handed.fetch_add(1, Ordering::Relaxed) == 64 {
+                    println!("file transfer switched off by adb: {:?}", adb(&["shell", "svc", "usb", "setFunctions"]));
+                }
+            });
+            phone.upload(&format!("{dir}big.mp4"), SIZE, None, Box::pin(data)).await
+        });
+        println!("the copy cut: {cut:?}");
+        println!("file transfer switched on again by adb: {:?}", adb(&["wait-for-device", "shell", "svc", "usb", "setFunctions", "mtp"]));
+        // Until the phone answers again nothing is checked: the folder is deleted at the end
+        // whatever comes of the checks. Asked every second, for two minutes at most.
+        let back = (0..120).find(|_| {
+            let answers = session(serial, async |phone| phone.list("").await).is_ok();
+            if !answers {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            answers
+        });
+        println!("the phone answers again: after {back:?} s");
+        let (id, detail) = cut.expect_err("the phone left while the file was written");
+        assert!(matches!(id, super::DISCONNECTED | "error-phone-timeout"), "said with the library's words: {id}: {detail}");
+        assert!(back.is_some(), "the phone did not come back");
+        session(serial, async |phone| {
+            println!("in the folder after it: {:?}", names(phone, dir).await);
+            let sent = phone.upload(&format!("{dir}after.mp4"), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
+            assert_eq!((sent, phone.size(&format!("{dir}after.mp4")).await), (Ok(()), Ok(7)), "(sent, its size) a file after the phone came back");
+        });
+    });
+}
+
+#[test]
+#[ignore = "needs the phone with USB debugging on and adb, EYECANSEE_MTP=<serial>: its file transfer goes off and on again"]
+fn p267_unplugged_during_a_copy_live() {
+    unplugged(&At::real());
+}
+
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
 fn mt62_part_left_live() {

@@ -87,11 +87,16 @@ impl Meta {
     }
 
     /// `None` if it does not read back (saved by another version): it is read from the file again.
+    /// So is one kept with a width or a height of 0, a video whose size was not found before
+    /// `mpv::decoded_size` (0.79.0 and before).
     pub fn from_json(json: &str) -> Option<Meta> {
         let stored: Stored = serde_json::from_str(json).ok().filter(|s: &Stored| s.version == STORED)?;
         let mut fields = Vec::new();
         for (g, l, v) in stored.fields {
             let group = Group::ALL.into_iter().find(|x| x.key() == g)?;
+            if matches!(l.as_str(), "meta-width" | "meta-height") && v == "0" {
+                return None;
+            }
             fields.push((group, intern(&l), v));
         }
         Some(Meta { fields, gps: stored.gps })
@@ -645,8 +650,10 @@ pub fn from_video(info: &crate::mpv::Info, size: u64) -> Meta {
     if let Some((codec, [w, h], rotation, fps)) = &info.video {
         let (w, h) = if rotation % 180 == 90 { (h, w) } else { (w, h) };
         add(Group::Shot, "meta-fps", fps.map(trimmed));
-        add(Group::Image, "meta-width", Some(w.to_string()));
-        add(Group::Image, "meta-height", Some(h.to_string()));
+        // Not known (`mpv::Info::video`): no size, never "0 × 0".
+        let known = *w > 0 && *h > 0;
+        add(Group::Image, "meta-width", known.then(|| w.to_string()));
+        add(Group::Image, "meta-height", known.then(|| h.to_string()));
         add(Group::Image, "meta-video-codec", Some(codec_name(codec)));
     }
     if let Some((codec, rate, channels)) = &info.audio {
@@ -961,6 +968,17 @@ mod tests {
         let m = from_video(&mkv, 1);
         assert!(m.fields.iter().any(|(_, l, _)| *l == "meta-taken"));
         assert_eq!(super::video_start(&mkv), Some(1_792_422_689));
+        // A size the file does not say and no frame gave (`mpv::decoded_size`): none, never
+        // "0 × 0" (an MPEG-4 Part 2 video in an MP4, Piero, 24/12); the rest stays.
+        let unknown = crate::mpv::Info { video: Some(("mpeg4".into(), [0, 0], 90, None)), ..Default::default() };
+        let m = from_video(&unknown, 1);
+        assert_eq!(m.fields.iter().map(|f| f.1).collect::<Vec<_>>(), ["meta-video-codec"]);
+        assert!(super::Meta::from_json(&m.to_json()).is_some());
+        // Kept as 0 × 0 by a version before: as not kept, so the file is read again.
+        for side in ["meta-width", "meta-height"] {
+            let kept = super::Meta { fields: vec![(super::Group::Image, side, "0".into()), (super::Group::Image, "meta-video-codec", "mpeg4".into())], gps: None };
+            assert!(super::Meta::from_json(&kept.to_json()).is_none(), "{side}");
+        }
     }
 
     #[test]

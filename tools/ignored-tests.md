@@ -57,6 +57,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `mt62_name_refused_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>]
 - `mt62_copied_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>]
 - `d319_name_with_a_dot_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>]; also on its memory card (EYECANSEE_MTP_STORAGE=1), which is where it failed
+- `p267_unplugged_during_a_copy_live` (src/mtp/part_live.rs): needs the phone with USB debugging on and `adb`, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>]: its "File transfer" is switched off by adb while 1 GiB is written to it, as with the cable pulled, and on again after
 - `mtp_save_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `c1b_close_eyecansee_live` (src/mtp/left/closing.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Linux: a copy inside the phone left by Close EyeCanSee)
