@@ -382,3 +382,28 @@ fn one_file_not_sent() {
     h.key(egui::Key::Escape);
     assert!(file.exists() && h.app.kept.is_empty());
 }
+
+/// On an FTP server whose listings leave out the names that begin with a dot (vsftpd as installed,
+/// #459), an original with such a name is there: it was said to be gone, and Save next to it
+/// proposed the name of another hidden file, then refused. Save next to it and Replace both go
+/// through. Server: `ftp::tests::fake`, `/hname-kept/`.
+#[test]
+fn an_original_the_server_does_not_list_is_there() {
+    for (send, what) in [(Send::Replace, Found::Unknown), (Send::Create, Found::Changed)] {
+        for beside in [false, true] {
+            let place = Place::new(&format!("unlisted-{what:?}-{beside}"));
+            let (target, seen) = crate::ftp::tests::fake::start();
+            let server = Store::Ftp(crate::ftp::Server::shared(target));
+            let left = place.left(Note { path: "hname-kept/.x.jpg".into(), ..note(Original::Unknown, send) });
+            let go = |way| place.rt.block_on(sent(&place.dir.join("edits"), &server, &left, way, &rules()));
+            let q = go(None).unwrap().unwrap_err();
+            assert_eq!((q.found, q.beside.as_str()), (what, "hname-kept/.x (edited 2).jpg"));
+            assert!(seen.stors.lock().unwrap().is_empty() && left.file.exists(), "sent before the answer");
+            let (way, at) = if beside { (Way::New(q.beside.clone()), q.beside) } else { (Way::Over(Deletion::Permanent), "hname-kept/.x.jpg".to_string()) };
+            assert_eq!(go(Some(way)).unwrap().unwrap(), at);
+            assert_eq!(place.rt.block_on(server.read(&at)).unwrap(), b"edited");
+            assert_eq!(seen.deleted("hname-kept", ".x.jpg"), !beside);
+            assert!(!seen.deleted("hname-kept", ".x (edited).jpg") && !left.file.exists());
+        }
+    }
+}

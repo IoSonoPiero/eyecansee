@@ -204,9 +204,9 @@ pub(crate) fn image_of(dir: &str, file: &File) -> Option<String> {
     owner(dir, name(&file.path), &HashSet::new()).map(|image| format!("{dir}{image}"))
 }
 
-/// How many names Keep both asks a server for, each taken by an item its listing leaves out: one
-/// that says yes to any name does not keep it for ever.
-const UNLISTED_TRIES: usize = 100;
+/// How many names Keep both and Save next to it (`kept::start`) ask a server for, each taken by an
+/// item its listing leaves out: one that says yes to any name does not keep them for ever.
+pub(crate) const UNLISTED_TRIES: usize = 100;
 
 /// What to do when an item put back from the trash finds its name taken (`Store::restore`).
 #[derive(Clone, Copy, PartialEq, Debug)]

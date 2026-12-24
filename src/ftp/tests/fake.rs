@@ -109,7 +109,8 @@
 //!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
 //!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
 //!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
-//!   original an earlier save left aside, with an empty trash); and for an original this process
+//!   original an earlier save left aside, with an empty trash), `/hname-kept/` (`.x.jpg` and its
+//!   copy `.x (edited).jpg`); and for an original this process
 //!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
 //!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
 //!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
@@ -205,7 +206,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -494,6 +495,9 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("hname-save", "a.jpg", Kind::File(PHOTO)),
     ("hname-save", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
     ("hname-save", ".EyeCanSee-trash", Kind::Dir),
+    ("", "hname-kept", Kind::Dir),
+    ("hname-kept", ".x.jpg", Kind::File(ELSE)),
+    ("hname-kept", ".x (edited).jpg", Kind::File(ELSE)),
     ("", "hname-lost", Kind::Dir),
     ("hname-lost", "a.jpg", Kind::File(PHOTO)),
     ("", "hname-gone", Kind::Dir),
