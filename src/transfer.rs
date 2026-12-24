@@ -668,9 +668,10 @@ enum Fail {
 }
 
 /// Whether the file `path` of the source was left out of the copy: not read (`Progress::failed`),
-/// or the file it would replace kept by a trash that refused it (`Progress::not_replaced`).
+/// the file it would replace kept by a trash that refused it (`Progress::not_replaced`), or its
+/// name refused by the phone (`Progress::refused`): a sidecar moved with its photo stays then.
 fn failed(path: &str, p: &Progress) -> bool {
-    p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
+    p.refused.lock().unwrap().iter().any(|f| f == path) || p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
 }
 
 /// The file `src` that could not be read, `e`: left out, and the copy goes on, unless its folder
