@@ -114,9 +114,11 @@ fn the_x_while_it_is_prepared_asks() {
         h.key(Key::Enter);
         assert!(h.app.ending.quitting.is_some() && h.app.saving.is_empty(), "left {left}: not closing");
         assert!(h.close() && h.app.after_turn.is_none(), "left {left}: asked again");
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // The picture was made all the same: its answer comes only now.
+        h.app.tx.send(made(&answers)).unwrap();
         pass(&h, &answers, |_| true);
         h.frame(Vec::new());
+        assert!(h.app.saving.is_empty(), "left {left}: being written after all");
         assert_eq!(size(&dir.join("a.png")), (8, 6), "left {left}: written after all");
     }
 }

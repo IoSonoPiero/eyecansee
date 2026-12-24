@@ -87,7 +87,6 @@ fn audit_5_1_save_as_cancelled_becomes_the_editors_photo() {
     }
     let dir = crate::audit_family_1::guard().join("five-one");
     std::fs::create_dir_all(&dir).unwrap();
-    // Large enough that the result of Save as… takes a moment to make.
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4000, 3000, image::Rgb([128, 128, 128]))).save(dir.join("a.png")).unwrap();
     let mut h = Harness::new(&dir);
     editor(&mut h, "a.png");
@@ -95,25 +94,28 @@ fn audit_5_1_save_as_cancelled_becomes_the_editors_photo() {
     let read = w.full.clone().unwrap();
     let side = w.doc.objects.len();
     w.doc.objects.push(Obj { shape: Shape::Cover(Area { centre: Pt::new(0.0, 0.0), w: 4000.0, h: 3000.0, rot: 0.0 }), style: Style { color: [255, 0, 0], ..Style::default() } });
-    // Ctrl+Shift+S, then Esc at once.
+    // Ctrl+Shift+S, then Esc before the result comes: it is held until then.
+    let (held, results) = std::sync::mpsc::channel();
+    let tx = std::mem::replace(&mut h.app.tx, held);
     h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
     assert!(h.app.convert.is_some(), "Save as… open");
     let dropped = crate::convert::dropped();
+    h.app.tx = tx;
     h.key(egui::Key::Escape);
     let closed_before = h.app.convert.is_none() && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read));
-    eprintln!("Save as… closed with Esc before its result came: {closed_before}");
-    assert!(closed_before, "race lost (the result came first): run again");
-    let start = std::time::Instant::now();
+    assert!(closed_before, "Esc did not close Save as…, or the editor's photo changed before the result came");
+    let wait = crate::test_wait::Wait::within(60);
     // Until the result came and went to no page, or it took the editor's photo.
-    while start.elapsed() < crate::test_wait::limit(crate::test_wait::SECS) && crate::convert::dropped() == dropped && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read)) {
+    while !wait.over() && crate::convert::dropped() == dropped && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read)) {
+        results.try_iter().for_each(|m| h.app.tx.send(m).unwrap());
         h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(crate::convert::dropped() > dropped || !std::sync::Arc::ptr_eq(h.app.editor.as_ref().unwrap().full.as_ref().unwrap(), &read), "the result of Save as… never came");
     let w = h.app.editor.as_ref().unwrap();
     let now = w.full.clone().unwrap();
     let px = now.image.to_rgb8().get_pixel(2000, 1500).0;
-    eprintln!("after {:.1?}: the editor's photo replaced {}, its middle pixel {px:?} (read: [128, 128, 128]); objects on the page {} (before the cover {side})", start.elapsed(), !std::sync::Arc::ptr_eq(&now, &read), w.doc.objects.len());
+    eprintln!("the editor's photo replaced {}, its middle pixel {px:?} (read: [128, 128, 128]); objects on the page {} (before the cover {side})", !std::sync::Arc::ptr_eq(&now, &read), w.doc.objects.len());
     assert!(std::sync::Arc::ptr_eq(&now, &read), "the photo of the editor is now the result of Save as… (middle pixel {px:?})");
 }
 
