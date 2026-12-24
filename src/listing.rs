@@ -219,6 +219,7 @@ impl App {
     pub(crate) fn renamed(&mut self, old: &str, new: &str) {
         self.marked.remove(old);
         self.filter_renamed(old, new);
+        self.pixels_renamed(old, new);
         let dir = source::parent(old);
         if dir == self.dir {
             self.select_after = Some(new.to_string());

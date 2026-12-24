@@ -8,13 +8,16 @@ use std::sync::atomic::Ordering;
 use eframe::egui;
 
 use crate::address::{AddressForm, without_password};
-use crate::{App, RETRY_SECS, devices, source, update, version};
+use crate::{App, devices, source, update, version};
 use crate::loader::Msg;
 use crate::source::Listing;
 use crate::listing::Arrival;
 
 mod read;
 mod save;
+
+/// Seconds between attempts on a phone that shows no storage (like the device check).
+const RETRY_SECS: f64 = 2.0;
 
 /// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
 /// once they are all told (`relist`, `App::relist_deleted`). On a share of the network, the
@@ -53,7 +56,7 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
 /// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
 fn keeps_deletions(app: &App, msg: &Msg) -> bool {
     match msg {
-        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
+        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Pixels { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
         Msg::Devices(d) => !app.open_device_gone(d),
         _ => false,
     }
@@ -78,6 +81,7 @@ impl App {
                 Msg::Loaded { generation, index, thumb, image, halves } if generation == self.generation => self.on_loaded(ctx, index, thumb, image, halves),
                 Msg::Meta { generation, index, meta } if generation == self.generation => self.on_meta(index, meta),
                 Msg::Info { generation, file, info } if generation == self.generation => self.on_info(file, info),
+                Msg::Pixels { of, found, sort } => self.on_pixels(&of, found, sort),
                 Msg::Mesh { generation, index, mesh } if generation == self.generation => self.on_mesh(index, mesh),
                 Msg::Drawing { generation, index, drawing } if generation == self.generation => self.on_drawing(index, drawing),
                 Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } => {} // folder has changed in the meantime
@@ -273,7 +277,7 @@ impl App {
             let show = self.settings.show;
             l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
             l.files.retain(|f| show.allows(&f.path));
-            l.sort_items(self.settings.sort_by, self.settings.sort_desc);
+            self.put_in_order(&dir, l);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
             if self.base.starts_with("mtp://") && !dir.is_empty() {
@@ -312,6 +316,7 @@ impl App {
         // After the files followed: the viewer and the selection already on their file by then.
         if dir == self.dir {
             self.start_found();
+            self.pixels_again();
         }
     }
 

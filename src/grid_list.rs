@@ -61,6 +61,10 @@ pub(crate) struct Shown {
     pub(crate) seen: std::ops::Range<usize>,
     /// The view was changed: the item to put at the top.
     pub(crate) top: Option<usize>,
+    /// The item clicked last: a double click is two on the same one (`App::cell_clicks`).
+    pub(crate) clicked: Option<String>,
+    /// The open folder is in order of resolution (#449), not of the order chosen.
+    pub(crate) by_pixels: Option<crate::pixel_order::ByPixels>,
 }
 
 impl App {
@@ -104,8 +108,16 @@ impl App {
     /// A click on the title of a column: that order, ascending; on the one sorted by, the other
     /// direction.
     pub(crate) fn sort_column(&mut self, by: SortBy) {
-        let desc = self.settings.sort_by == by && !self.settings.sort_desc;
+        let desc = self.sorted_column() == (Some(by), false);
         self.set_sort(by, desc);
+    }
+
+    /// The order there is (none of `SortBy` by resolution, `pixel_order`), and whether descending.
+    fn sorted_column(&self) -> (Option<SortBy>, bool) {
+        match &self.grid_shown.by_pixels {
+            Some(order) => (None, order.desc),
+            None => (Some(self.settings.sort_by), self.settings.sort_desc),
+        }
     }
 
     /// The titles of the columns, above the rows and always in sight; `bar`: the width of the
@@ -130,23 +142,19 @@ impl App {
     fn list_title(&mut self, ui: &Ui, rect: Rect, column: Column) {
         let label = self.i18n.t(column.label());
         let id = ui.scope_id().with(("title", column.label()));
-        let sorted = column.sort() == Some(self.settings.sort_by);
-        let desc = self.settings.sort_desc;
+        let (by, desc) = self.sorted_column();
+        let sorted = column.sort() == by;
         let mut color = ui.visuals().text_color();
-        if let Some(by) = column.sort() {
-            let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let order = if desc { "sort-desc" } else { "sort-asc" };
-            let said = if sorted { format!("{label}, {}", self.i18n.t(order)) } else { label.clone() };
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
-            if response.hovered() {
-                ui.painter().rect_filled(rect.shrink2(vec2(1.0, 2.0)), 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
-                color = ui.visuals().strong_text_color();
-            }
-            if response.clicked() {
-                self.act = Some(Act::SortColumn(by));
-            }
-        } else {
-            ui.interact(rect, id, Sense::hover()).widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
+        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        let order = if desc { "sort-desc" } else { "sort-asc" };
+        let said = if sorted { format!("{label}, {}", self.i18n.t(order)) } else { label.clone() };
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
+        if response.hovered() {
+            ui.painter().rect_filled(rect.shrink2(vec2(1.0, 2.0)), 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            color = ui.visuals().strong_text_color();
+        }
+        if response.clicked() {
+            self.act = Some(column.sort().map_or(Act::SortPixels, Act::SortColumn));
         }
         // The arrow after the title; before it where the texts end at the right, so that it does
         // not move the title.
@@ -202,7 +210,8 @@ impl App {
         };
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection, as a cell (#362).
-        let mut response = ui.interact(rect, ui.scope_id().with(("row", i)), Sense::click_and_drag());
+        // Known by its path, as a cell (`cell_clicks`).
+        let mut response = ui.interact(rect, ui.scope_id().with(("row", &path)), Sense::click_and_drag());
         if file.is_none() {
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }
@@ -224,10 +233,10 @@ impl App {
         }
         self.clip_badge(&painter, ui.visuals(), thumb, &path);
         let named = row_texts(ui, &painter, rect, (&name, &texts), shown, selected);
-        self.cell_clicks(ui, &response, i, &path);
+        let opened = self.cell_clicks(ui, &response, i, &path);
         let grip = Rect::from_x_y_ranges(rect.left()..=named.right(), rect.y_range());
         self.cell_drag(ui, &response, grip, i, &path);
-        response.double_clicked()
+        opened
     }
 
     /// What a file's row says under the pointer: its details, as over its cell, and why it has no
@@ -297,4 +306,4 @@ fn said(response: &egui::Response, text: &str, selected: bool) {
 
 #[cfg(test)]
 #[path = "grid_list_tests.rs"]
-mod tests;
+pub(crate) mod tests;

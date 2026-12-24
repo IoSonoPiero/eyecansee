@@ -156,6 +156,9 @@ pub enum Msg {
     /// The details of a file for the line under its thumbnail (#139); `None`: not known yet (its
     /// thumbnail is still to be made, and with it they are saved).
     Info { generation: u64, file: File, info: Option<crate::thumb_details::Info> },
+    /// Of the files of a folder being sorted by resolution (#449), asked by `of`: how many pixels
+    /// each has, `None` for one that does not say; `sort`: time to put them in order.
+    Pixels { of: std::sync::Weak<()>, found: Vec<(crate::thumb_details::Version, Option<u64>)>, sort: bool },
 }
 
 /// The message at the end of a save over the original: `NotReplaced` when it failed with the new

@@ -12,6 +12,11 @@ use crate::window_front;
 #[cfg(windows)]
 use crate::window_place;
 
+/// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
+pub(crate) fn version() -> &'static str {
+    include_str!("../VERSION").trim()
+}
+
 pub(crate) fn run() -> eframe::Result {
     new_window::from_env();
     // Before the first line of the log: where it goes (Options > Diagnostics, #189).
@@ -22,7 +27,7 @@ pub(crate) fn run() -> eframe::Result {
     // (only the zip copy on Windows: elsewhere nothing).
     old_magick::at_start();
     // Each start marked, also in a log file shared with an earlier instance.
-    log!("EyeCanSee {} started, process {}", crate::version(), std::process::id());
+    log!("EyeCanSee {} started, process {}", version(), std::process::id());
     // For the uninstaller, which asks to close the program first.
     #[cfg(windows)]
     crate::update::running::hold();
@@ -108,4 +113,12 @@ pub(crate) fn run() -> eframe::Result {
         crate::process_end::now(0);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_matches_cargo() {
+        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"), "VERSION and Cargo.toml must match");
+    }
 }
