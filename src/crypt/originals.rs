@@ -2,8 +2,6 @@
 //! which only `verify` makes): written over once and deleted where that helps, only deleted where the
 //! disk would write elsewhere, never through a trash. Not one byte goes before that, and a file
 //! changed since, or another one under its name, stays. A link is never followed nor deleted.
-//!
-//! In no menu yet (#19): nothing outside the tests may call it before its windows are approved.
 
 use std::collections::HashMap;
 use std::fs::File;

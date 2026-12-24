@@ -91,7 +91,7 @@ fn lock(items: &[PathBuf], wanted: &Path) -> Result<Encrypted, Error> {
 }
 
 fn unlock(file: &Path, dir: &Path) -> Result<PathBuf, Error> {
-    decrypt(file, dir, &good(), &Progress::default())
+    decrypt(file, dir, &good(), &Progress::default()).map(|d| d.path)
 }
 
 #[test]
