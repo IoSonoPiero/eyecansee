@@ -47,27 +47,33 @@ fn tags_as_ffmpeg_lists_them() {
     assert_eq!(listed(";FFMETADATA1\ntitle=cut\\"), Some(Vec::new()));
 }
 
-/// What FFmpeg wrote is not repeated (FFmpeg 9 reads "title;title"); what it did not goes as the
-/// original has it; nothing of the original's container.
+/// The keys FFmpeg wrote, as the original has them and each in its place: once, or FFmpeg 9 reads
+/// "title;title"; nothing of the original's container.
 #[test]
-fn only_what_is_missing() {
-    let wanted = [
-        tag("major_brand", "isom"),
-        tag("encoder", "Made-up 1"),
-        tag("ARTIST", "Nobody Fake"),
-        tag("title", "Made-up title"),
-        tag("creation_time", "2001-02-03T04:05:06Z"),
-        tag("location", "+01.2346+002.3457/"),
-        tag("com.android.version", "99"),
-        tag("com.android.capture.fps", "30"),
+fn each_tag_in_its_place() {
+    let binary = (b"com.example.binary".to_vec(), mp4_box(b"data", &[0; 12]));
+    let keys = vec![
+        key("major_brand", "isom"),
+        key("encoder", "Made-up 1"),
+        key("ARTIST", "Nobody Fake"),
+        key("title", "Made-up title"),
+        key("comment", ""),
+        key("creation_time", "2001-02-03T04:05:06Z"),
+        key("location", "+01.2346+002.3457/"),
+        key("com.android.version", "99"),
+        key("com.android.capture.fps", "30"),
     ];
-    let raw = vec![rate("com.android.capture.fps"), key("location", "+01.23456+002.34567/"), key("com.android.version", "99"), key("title", "Made-up title"), (b"com.example.binary".to_vec(), mp4_box(b"data", &[0; 12]))];
-    let made = [tag("artist", "Nobody Fake"), tag("title", "Made-up title"), tag("creation_time", "2001-02-03T04:05:06.000000Z"), tag("location", "+01.2346+002.3457/"), tag("encoder", "Lavf")];
-    let keys = keys_to_write(&wanted, raw, &made).unwrap();
-    assert_eq!(keys, [key("location", "+01.23456+002.34567/"), key("com.android.version", "99"), rate("com.android.capture.fps"), (b"com.example.binary".to_vec(), mp4_box(b"data", &[0; 12]))]);
-    // A date read twice, which FFmpeg could not write: the first of the two.
-    let twice = [tag("creation_time", "2001-02-03T04:05:06.000000Z;2001-02-03T04:05:06Z")];
-    assert_eq!(keys_to_write(&twice, Vec::new(), &[]).unwrap(), [key("creation_time", "2001-02-03T04:05:06.000000Z")]);
+    // The original's: a number, a precise place, a title FFmpeg read otherwise, one it cannot read.
+    let raw = vec![rate("com.android.capture.fps"), key("location", "+01.23456+002.34567/"), key("title", "Old made-up title"), binary.clone()];
+    let keys = as_they_were(keys, raw);
+    let (classic, others) = sorted(keys.clone(), true).unwrap();
+    assert_eq!(classic, [(b"\xA9too", text("Made-up 1").unwrap()), (b"\xA9ART", text("Nobody Fake").unwrap()), (b"\xA9nam", text("Made-up title").unwrap())]);
+    let left = vec![key("comment", ""), key("location", "+01.23456+002.34567/"), key("com.android.version", "99"), rate("com.android.capture.fps"), binary];
+    assert_eq!(others, left);
+    // Not in the header: the date stays a key, the first of one read twice.
+    assert!(sorted(keys, false).unwrap().1.contains(&key("creation_time", "2001-02-03T04:05:06Z")));
+    let twice = vec![key("creation_time", "2001-02-03T04:05:06.000000Z;2001-02-03T04:05:06Z")];
+    assert_eq!(sorted(twice, false).unwrap().1, [key("creation_time", "2001-02-03T04:05:06.000000Z")]);
 }
 
 #[test]
@@ -79,25 +85,36 @@ fn keys_written_are_read_back() {
     let udta = mp4_box(b"udta", &mp4_box(b"meta", &[&[0; 4][..], &meta[8..]].concat()));
     assert_eq!(keys_of(&udta), keys);
     // The classic tags are not keys.
-    assert_eq!(keys_of(&mp4_box(b"udta", &classic_box(&[(b"\xA9nam", "Made-up")]).unwrap())), []);
+    assert_eq!(keys_of(&mp4_box(b"udta", &classic_box(&[(b"\xA9nam", text("Made-up").unwrap())]).unwrap())), []);
 }
 
 /// The chunks after `moov` move by what it grows, those before it stay, and offsets past 4 GB get
-/// 64 bits, which makes it grow more.
+/// 64 bits, which makes it grow more. The keys FFmpeg wrote in `udta` give way to the classic tags.
 #[test]
 fn chunks_follow_the_data() {
     let max = u64::from(u32::MAX);
     let old = [trak(b"stco", &[40, 5000]), trak(b"stco", &[max - 10, max]), trak(b"co64", &[30, 7000, max + 5])].concat();
     let end = 1000 + old.len() as u64 + 8;
-    let new = with_boxes(&old, &keys_box(&[key("com.android.version", "99")]).unwrap(), &[]).unwrap();
+    let new = with_boxes(&old, &[key("com.android.version", "99")], &[]).unwrap();
     let whole = placed(&new, (1000, end)).unwrap();
     let delta = whole.len() as u64 - (end - 1000);
     // The key, and four more bytes for each chunk of the second track.
     assert_eq!(delta, (new.len() - old.len()) as u64 + 8);
     assert_eq!(offsets(&whole[8..]), [(false, vec![40, 5000 + delta]), (true, vec![max - 10 + delta, max + delta]), (true, vec![30, 7000 + delta, max + 5 + delta])]);
     // `moov` last: no chunk after it, none moves.
-    let last = placed(&with_boxes(&trak(b"stco", &[40, 5000]), &[0; 0], &classic_box(&[(b"\xA9nam", "a")]).unwrap()).unwrap(), (9000, 9000 + 8 + trak(b"stco", &[40, 5000]).len() as u64)).unwrap();
+    let (track, title) = (trak(b"stco", &[40, 5000]), [(b"\xA9nam", text("a").unwrap())]);
+    let last = placed(&with_boxes(&track, &[], &title).unwrap(), (9000, 9000 + 8 + track.len() as u64)).unwrap();
     assert_eq!(offsets(&last[8..]), [(false, vec![40, 5000])]);
+    // Smaller than it was: the chunks come nearer. What else is in `udta` stays.
+    let written = mp4_box(b"meta", &[&[0; 4][..], &keys_box(&[key("title", "a"), key("major_brand", "isom")]).unwrap()[8..]].concat());
+    let old = [track, mp4_box(b"udta", &[written, mp4_box(b"loci", b"made up")].concat())].concat();
+    let new = with_boxes(&old, &[], &title).unwrap();
+    let less = (old.len() - new.len()) as u64;
+    let whole = placed(&new, (1000, 1008 + old.len() as u64)).unwrap();
+    assert_eq!(offsets(&whole[8..]), [(false, vec![40, 5000 - less])]);
+    let udta = content(&whole[8..], &[b"udta"]).unwrap();
+    assert_eq!((keys_of(&whole[8..]), content(udta, &[b"loci"])), (vec![], Some(&b"made up"[..])));
+    assert_eq!(kids(udta).unwrap().iter().filter(|b| &b.0 == b"meta").count(), 1);
 }
 
 /// An index that cannot be made again safely is refused: a chunk inside it, a table shorter than it
@@ -120,10 +137,12 @@ fn unsafe_indexes_refused() {
 /// Damaged boxes, cut at every byte or with one byte changed: an answer, never a panic.
 #[test]
 fn damaged_boxes_never_panic() {
-    let moov = [trak(b"stco", &[40, 5000]), keys_box(&[key("com.android.version", "99"), rate("com.android.capture.fps")]).unwrap(), mp4_box(b"udta", &classic_box(&[(b"\xA9nam", "a")]).unwrap())].concat();
+    let moov = [trak(b"stco", &[40, 5000]), keys_box(&[key("com.android.version", "99"), rate("com.android.capture.fps")]).unwrap(), mp4_box(b"udta", &classic_box(&[(b"\xA9nam", text("a").unwrap())]).unwrap())].concat();
     let read = |b: &[u8]| {
         let _ = keys_of(b);
-        let _ = with_boxes(b, &[1; 8], &[2; 8]).and_then(|m| placed(&m, (100, 100 + b.len() as u64)));
+        let _ = dated(b);
+        let _ = sorted(as_they_were(keys_of(b), keys_of(b)), false);
+        let _ = with_boxes(b, &[key("a", "b")], &[(b"\xA9nam", text("a").unwrap())]).and_then(|m| placed(&m, (100, 100 + b.len() as u64)));
     };
     for i in 0..moov.len() {
         read(&moov[..i]);
@@ -147,36 +166,44 @@ fn folder(what: &str) -> std::path::PathBuf {
 #[test]
 fn not_written_leaves_the_file() {
     let dir = folder("left");
-    let (file, wanted) = (dir.join("a.mp4"), [tag("com.android.version", "99")]);
+    let file = dir.join("a.mp4");
+    let keep = |cancel: bool| keep(Path::new("no-such-program"), &file, &file, &[], &AtomicBool::new(cancel));
     let whole = |moov: &[u8]| [mp4_box(b"ftyp", b"isomisom"), mp4_box(b"moov", moov), mp4_box(b"mdat", &[7; 100])].concat();
-    let good = whole(&trak(b"stco", &[200]));
+    let written = |keys: &[Key]| mp4_box(b"udta", &mp4_box(b"meta", &[&[0; 4][..], &keys_box(keys).unwrap()[8..]].concat()));
+    let tags = written(&[key("title", "Made-up title"), key("com.android.version", "99")]);
+    let good = whole(&[trak(b"stco", &[1000]), tags.clone()].concat());
     let cases = [
         ("cancel", good.clone(), true),
-        ("fragments", whole(&mp4_box(b"mvex", &[0; 4])), false),
+        ("fragments", whole(&[mp4_box(b"mvex", &[0; 4]), tags.clone()].concat()), false),
         ("fragments after", [good.clone(), mp4_box(b"moof", &[0; 8])].concat(), false),
-        ("keys there", whole(&keys_box(&[key("a", "b")]).unwrap()), false),
+        ("done already", whole(&[keys_box(&[key("a", "b")]).unwrap(), tags].concat()), false),
+        ("tags not read", whole(&trak(b"stco", &[1000])), false),
         ("not an MP4", b"made-up bytes, not a video".to_vec(), false),
         ("empty", Vec::new(), false),
     ];
     for (what, bytes, cancel) in cases {
         std::fs::write(&file, &bytes).unwrap();
-        let r = write(&file, &wanted, Vec::new(), Vec::new(), &AtomicBool::new(cancel));
+        let r = keep(cancel);
         assert!(r.is_err(), "{what}: {r:?}");
         assert!(std::fs::read(&file).unwrap() == bytes, "{what}: the file changed");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "{what}: something left beside it");
     }
+    // No title nor the like: not written again.
+    let plain = whole(&[trak(b"stco", &[1000]), written(&[key("encoder", "Made-up 1"), key("com.android.version", "99")])].concat());
+    std::fs::write(&file, &plain).unwrap();
+    assert!(!keep(false).unwrap() && std::fs::read(&file).unwrap() == plain);
     std::fs::write(&file, &good).unwrap();
     #[cfg(unix)]
     std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-    assert!(write(&file, &wanted, Vec::new(), Vec::new(), &AtomicBool::new(false)).unwrap());
+    assert!(keep(false).unwrap());
     let new = std::fs::read(&file).unwrap();
-    let grown = (new.len() - good.len()) as u64;
     let (_, moov) = moov_of(&mut File::open(&file).unwrap()).unwrap().unwrap();
     #[cfg(unix)]
     assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600, "still the user's alone");
     let left = std::fs::read_dir(&dir).unwrap().count();
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!((keys_of(&moov[8..]), offsets(&moov[8..])), (vec![key("com.android.version", "99")], vec![(false, vec![200 + grown])]));
+    let at = 1000 + new.len() as u64 - good.len() as u64;
+    assert_eq!((keys_of(&moov[8..]), offsets(&moov[8..])), (vec![key("com.android.version", "99")], vec![(false, vec![at])]));
     assert!(new.ends_with(&good[good.len() - 108..]) && left == 1);
 }
 
@@ -200,7 +227,7 @@ fn frames(file: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// #457: a phone's video made again by FFmpeg as each job does, into every file of the kind, `moov`
+/// #457: a phone's video made again by FFmpeg as each job does, then `keep`, into every file of the kind, `moov`
 /// first or last: the classic title, artist and comment File Explorer reads, every tag of the
 /// original once, the same frames. Before, the classic ones were not there.
 #[test]
@@ -218,7 +245,7 @@ fn both_kinds_in_the_new_files() {
     ffmpeg(&[clip.clone(), ["-movflags", "+use_metadata_tags", "phone.mp4"].map(String::from).to_vec()].concat());
     ffmpeg(&[clip, vec!["other.mkv".into()]].concat());
     let video = |container, encoder| crate::ffmpeg::Video { container, encoder, quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
-    let args = |v: &crate::ffmpeg::Video, from: &str, to: &str| crate::ffmpeg::args(v, crate::batch::Size::Same, false, Default::default(), false, (from, to), &["aac".into()], (&[], &Default::default()));
+    let args = |v: &crate::ffmpeg::Video, from: &str, to: &str| crate::ffmpeg::args(v, crate::batch::Size::Same, false, Default::default(), false, (from, to), &["aac".into()], (&[tag("speed_top_kmh", "11")], &Default::default()));
     let jobs = [
         ("phone.mp4", "a.mp4", args(&video(0, "mpeg4"), "phone.mp4", "a.mp4")),
         ("phone.mp4", "b.mov", args(&video(3, "copy"), "phone.mp4", "b.mov")),
@@ -233,8 +260,9 @@ fn both_kinds_in_the_new_files() {
         ffmpeg(&a);
         let (original, new) = (dir.join(from), dir.join(to));
         let (before, order) = (frames(&new), top_boxes(&new));
-        let extra = [tag("speed_top_kmh", "11")];
-        assert!(keep(Path::new("ffmpeg"), &original, &new, &extra, &AtomicBool::new(false)).unwrap(), "{to}");
+        // Added on the way by Convert alone.
+        let extra: &[Tag] = if a.contains(&"speed_top_kmh=11".to_string()) { &[tag("speed_top_kmh", "11")] } else { &[] };
+        assert!(keep(Path::new("ffmpeg"), &original, &new, extra, &AtomicBool::new(false)).unwrap(), "{to}");
         assert!(frames(&new) == before && top_boxes(&new) == order, "{to}: the frames or the boxes changed");
         let (_, moov) = moov_of(&mut File::open(&new).unwrap()).unwrap().unwrap();
         let ilst = content(&moov[8..], &[b"udta", b"meta"]).and_then(|m| content(&m[4..], &[b"ilst"])).unwrap_or_default();
@@ -244,13 +272,13 @@ fn both_kinds_in_the_new_files() {
             }
         }
         let tags = read_tags(Path::new("ffmpeg"), &new).unwrap();
-        for (k, v) in MADE_UP.iter().chain([&("speed_top_kmh", "11")]) {
+        for (k, v) in MADE_UP.iter().copied().chain(extra.iter().map(|(k, v)| (k.as_str(), v.as_str()))) {
             let got = value(&tags, k).unwrap_or("none");
-            let same = match *k {
+            let same = match k {
                 "creation_time" => got.starts_with("2001-02-03T04:05:06") && !got.contains(';'),
                 // The box FFmpeg writes has four decimals.
                 "location" => got.starts_with("+01.23") && !got.contains(';'),
-                _ => got == *v,
+                _ => got == v,
             };
             if !same {
                 wrong.push(format!("{to}: {k} is {got:?}, not {v:?}"));

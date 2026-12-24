@@ -1,12 +1,13 @@
 //! The tags of the original in a new MP4, MOV or M4A (#457). FFmpeg writes either the classic tags
 //! (`udta/meta`, "mdir"), which Windows' File Explorer shows, or every tag as a QuickTime key
-//! (`+use_metadata_tags`), never both. It writes the classic ones; those it left out, such as a
-//! phone's (`com.android.*`, `com.apple.quicktime.*`), are added here as QuickTime keys
-//! (`moov/meta`, "mdta"), as phones write them, and nothing is encoded again. The larger `moov`
-//! moves what comes after it, so the chunk offsets in it change too.
+//! (`+use_metadata_tags`, "mdta"), never both. It writes the keys, which lose nothing; here the
+//! title, the artist and the like become classic tags, and the others, such as a phone's
+//! (`com.android.*`, `com.apple.quicktime.*`), go in `moov/meta`, as phones write them. Nothing is
+//! encoded again. The `moov` changes size and moves what comes after it, so the chunk offsets in it
+//! change too. When this cannot be done the file stays as FFmpeg made it, with every tag as a key.
 //!
-//! A tag FFmpeg wrote is not repeated among the keys: read from both places, FFmpeg 9 and the
-//! players made with it show it twice ("title;title"). Without the interface.
+//! A classic tag is not kept among the keys too: read from both places, FFmpeg 9 and the players
+//! made with it show it twice ("title;title"). Without the interface.
 
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -14,7 +15,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::mp4::find_in_file;
-use crate::mp4_data::{content, kids, make, moov_of, replaced, table, u32_at, u64_at};
+use crate::mp4_data::{Kid, content, kids, make, moov_of, replaced, table, u32_at, u64_at};
 
 /// A tag as FFmpeg reads it: its name and its value.
 type Tag = (String, String);
@@ -22,14 +23,14 @@ type Tag = (String, String);
 /// A QuickTime key: its name and the content of its `ilst` item, the `data` box with its type.
 type Key = (Vec<u8>, Vec<u8>);
 
-/// Tags of a file about itself, which FFmpeg writes anew into the new one: the original's say
-/// nothing of it.
-const OWN: [&str; 4] = ["major_brand", "minor_version", "compatible_brands", "encoder"];
+/// A classic tag: its code and the content of its `ilst` item, the same as a key's.
+type Classic = (&'static [u8; 4], Vec<u8>);
 
-/// The classic tags made of text: FFmpeg's names of them and their codes in `udta/meta/ilst`, for
-/// the files FFmpeg makes without that box (MOV: QuickTime's own form alone, which File Explorer
-/// does not show; 3GP: none of them).
-const CLASSIC: [(&str, &[u8; 4]); 12] = [
+/// Tags of the original about its own container: they say nothing of the new file, which has its own.
+const OWN: [&str; 3] = ["major_brand", "minor_version", "compatible_brands"];
+
+/// The classic tags made of text: FFmpeg's names of them and their codes in `udta/meta/ilst`.
+const CLASSIC: [(&str, &[u8; 4]); 13] = [
     ("title", b"\xA9nam"),
     ("artist", b"\xA9ART"),
     ("album_artist", b"aART"),
@@ -42,7 +43,11 @@ const CLASSIC: [(&str, &[u8; 4]); 12] = [
     ("grouping", b"\xA9grp"),
     ("description", b"desc"),
     ("synopsis", b"ldes"),
+    (ENCODER, b"\xA9too"),
 ];
+
+/// The tag FFmpeg writes into every file.
+const ENCODER: &str = "encoder";
 
 /// Bytes copied between two looks at Cancel.
 const PIECE: u64 = 16 << 20;
@@ -50,14 +55,43 @@ const PIECE: u64 = 16 << 20;
 /// Left free on the disk beyond the new file.
 const MARGIN: u64 = 16 << 20;
 
-/// The tags of `original` that `new`, made from it by FFmpeg (`program`), does not have, written
-/// into `new`; `extra`: those added on the way (`-metadata`). The file is written beside `new` and
-/// takes its place when whole: at any error `new` stays as FFmpeg made it. `false`: nothing to add.
+/// The tags of `new`, made by FFmpeg (`program`) from `original` with `+use_metadata_tags`, put
+/// where File Explorer and the phones' programs look for them; `extra`: those added on the way
+/// (`-metadata`). The file is written beside `new` and takes its place when whole: at any error
+/// `new` stays as FFmpeg made it. `false`: no classic tag to write, `new` as it was.
 pub(crate) fn keep(program: &Path, original: &Path, new: &Path, extra: &[Tag], cancel: &AtomicBool) -> std::io::Result<bool> {
-    let wanted = merged(read_tags(program, original)?, extra);
-    let raw = original_keys(original, extra);
-    let made = read_tags(program, new)?;
-    write(new, &wanted, raw, made, cancel)
+    let mut f = File::open(new)?;
+    let len = f.metadata()?.len();
+    // Of a file in fragments, other boxes hold offsets too.
+    for kind in [b"moof", b"mfra", b"meta"] {
+        if find_in_file(&mut f, len, kind)?.is_some() {
+            return Err(unread());
+        }
+    }
+    let (at, old) = moov_of(&mut f)?.filter(|(_, m)| u32_at(m, 0).is_some_and(|size| size as usize == m.len())).ok_or_else(unread)?;
+    let (moov, end) = (&old[8..], at + old.len() as u64);
+    if content(moov, &[b"meta"]).or(content(moov, &[b"mvex"])).is_some() {
+        return Err(unread());
+    }
+    let mut keys = keys_of(moov);
+    let none = keys.is_empty();
+    if none {
+        // Into a 3GP FFmpeg writes neither.
+        let tags = merged(read_tags(program, original)?, extra);
+        keys = tags.iter().map(|(k, v)| Some((k.as_bytes().to_vec(), text(v)?))).collect::<Option<_>>().ok_or_else(unread)?;
+    }
+    let (classic, keys) = sorted(as_they_were(keys, original_keys(original, extra)), dated(moov)).ok_or_else(unread)?;
+    // Without a title or the like the file is right as it is, and is not written again.
+    if classic.iter().all(|(code, _)| CLASSIC.contains(&(ENCODER, code))) && (!none || keys.is_empty()) {
+        return Ok(false);
+    }
+    let moov = with_boxes(moov, &keys, &classic).and_then(|m| placed(&m, (at, end))).ok_or_else(unread)?;
+    exchange(f, new, (at, end, len), &moov, cancel)?;
+    Ok(true)
+}
+
+fn unread() -> Error {
+    Error::new(ErrorKind::InvalidData, "an index that cannot be made again")
 }
 
 /// The tags of a file as FFmpeg reads them.
@@ -145,30 +179,51 @@ fn text(value: &str) -> Option<Vec<u8>> {
     make(b"data", &[&1u32.to_be_bytes()[..], &[0; 4], value.as_bytes()].concat())
 }
 
-/// The keys to write: the tags `wanted` that the new file, whose tags are `made`, does not have or
-/// has with another value (a place with fewer decimals), those of `raw` as they are there; then
-/// the ones of `raw` FFmpeg cannot read.
-fn keys_to_write(wanted: &[Tag], mut raw: Vec<Key>, made: &[Tag]) -> Option<Vec<Key>> {
-    let own = |k: &str| OWN.iter().any(|o| o.eq_ignore_ascii_case(k));
-    let mut keys: Vec<Key> = Vec::new();
-    for (k, v) in wanted {
-        let as_it_is = raw.iter().position(|(name, _)| name == k.as_bytes()).map(|i| raw.swap_remove(i));
-        let date = k == "creation_time";
-        // FFmpeg reads the place with the four decimals of its own box, the key may have more.
-        let precise = as_it_is.as_ref().filter(|_| k == "location");
-        let same = |m: &str| precise.map_or(m == v, |(_, item)| text(m).as_ref() == Some(item));
-        // The date is in `mvhd`, written in another way; one read twice there ("a;b") is not.
-        if own(k) || value(made, k).is_some_and(|m| date || same(m)) {
+/// The text of a key, `None` for a value of another type.
+fn text_of(item: &[u8]) -> Option<&str> {
+    let data = content(item, &[b"data"])?;
+    std::str::from_utf8(data.get(8..).filter(|_| u32_at(data, 0) == Some(1))?).ok()
+}
+
+/// The `keys` FFmpeg wrote, all of text, as the original has them (`raw`): a number a number again,
+/// the place with all its decimals; and those of the original FFmpeg cannot read. A text FFmpeg
+/// read otherwise stays as it did.
+fn as_they_were(mut keys: Vec<Key>, raw: Vec<Key>) -> Vec<Key> {
+    for (name, item) in raw {
+        match keys.iter_mut().find(|(k, _)| *k == name) {
+            Some(key) if text_of(&item).is_none_or(|t| name == b"location" || text_of(&key.1) == Some(t)) => key.1 = item,
+            Some(_) => {}
+            None => keys.push((name, item)),
+        }
+    }
+    keys
+}
+
+/// Whether `moov` (its content) has the date in its header, `mvhd`.
+fn dated(moov: &[u8]) -> bool {
+    let date = content(moov, &[b"mvhd"]).and_then(|c| if *c.first()? == 1 { u64_at(c, 4) } else { u32_at(c, 4).map(u64::from) });
+    date.is_some_and(|d| d > 0)
+}
+
+/// `keys` as classic tags, those that can be, and keys, the others. The date is left out when it is
+/// in the header (`dated`); one read twice ("a;b"), which FFmpeg does not write there, is the first.
+fn sorted(keys: Vec<Key>, dated: bool) -> Option<(Vec<Classic>, Vec<Key>)> {
+    let (mut classic, mut others): (Vec<Classic>, _) = (Vec::new(), Vec::new());
+    for (name, mut item) in keys {
+        let is = |n: &str| name.eq_ignore_ascii_case(n.as_bytes());
+        if OWN.iter().any(|n| is(n)) || (dated && is("creation_time")) {
             continue;
         }
-        keys.push(match as_it_is {
-            Some(key) if !date => key,
-            _ => (k.as_bytes().to_vec(), text(if date { crate::meta::first(v) } else { v })?),
-        });
+        if is("creation_time") && let Some(date) = text_of(&item).map(crate::meta::first) {
+            item = text(date)?;
+        }
+        let code = CLASSIC.iter().find(|(n, _)| is(n)).map(|c| c.1);
+        match code.filter(|c| text_of(&item).is_some_and(|t| !t.is_empty()) && !classic.iter().any(|(there, _)| there == c)) {
+            Some(code) => classic.push((code, item)),
+            None => others.push((name, item)),
+        }
     }
-    raw.retain(|(k, _)| std::str::from_utf8(k).is_ok_and(|k| !own(k) && value(wanted, k).is_none()));
-    keys.extend(raw);
-    Some(keys)
+    Some((classic, others))
 }
 
 /// `moov/meta` with `keys`, in QuickTime's form as phones write it: exiftool does not read the
@@ -183,43 +238,38 @@ fn keys_box(keys: &[Key]) -> Option<Vec<u8>> {
     make(b"meta", &[hdlr, make(b"keys", &names)?, make(b"ilst", &items)?].concat())
 }
 
-/// `udta/meta` with the classic `tags`, as FFmpeg writes it into an MP4.
-fn classic_box(tags: &[(&[u8; 4], &str)]) -> Option<Vec<u8>> {
+/// `udta/meta` with the `classic` tags, as FFmpeg writes it into an MP4.
+fn classic_box(classic: &[Classic]) -> Option<Vec<u8>> {
     let mut items = Vec::new();
-    for (code, v) in tags {
-        items.extend(make(code, &text(v)?)?);
+    for (code, item) in classic {
+        items.extend(make(code, item)?);
     }
     let hdlr = make(b"hdlr", &[&[0; 8][..], b"mdirappl", &[0; 9]].concat())?;
     make(b"meta", &[vec![0; 4], hdlr, make(b"ilst", &items)?].concat())
 }
 
-/// `moov` (its content) with `keys` before `udta` and `classic` first in it: of a tag that is in
-/// two places FFmpeg shows the last, so its own stay the ones shown.
-fn with_boxes(moov: &[u8], keys: &[u8], classic: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(moov.len() + keys.len() + classic.len() + 8);
-    let mut left = Some((keys, classic));
-    for (kind, whole, header) in kids(moov)? {
-        match left.take_if(|_| &kind == b"udta") {
-            Some((keys, classic)) => {
-                out.extend_from_slice(keys);
-                out.extend(make(b"udta", &[classic, &whole[header..]].concat())?);
-            }
-            None => out.extend_from_slice(whole),
-        }
+/// `moov` (its content) with `keys` in a `meta` before `udta`, and in `udta` the `classic` tags first,
+/// in place of the keys FFmpeg wrote there: of a tag that is in two places FFmpeg shows the last, so
+/// the place of its own box stays the one shown.
+fn with_boxes(moov: &[u8], keys: &[Key], classic: &[Classic]) -> Option<Vec<u8>> {
+    let boxes = kids(moov)?;
+    let udta = boxes.iter().position(|b| &b.0 == b"udta");
+    let join = |boxes: &[Kid]| boxes.iter().flat_map(|b| b.1.iter().copied()).collect::<Vec<u8>>();
+    let mut new = if keys.is_empty() { Vec::new() } else { keys_box(keys)? };
+    let mut inside = if classic.is_empty() { Vec::new() } else { classic_box(classic)? };
+    if let Some((_, whole, header)) = udta.map(|i| boxes[i]) {
+        let kept: Vec<Kid> = kids(&whole[header..])?.into_iter().filter(|b| &b.0 != b"meta").collect();
+        inside.extend(join(&kept));
     }
-    if let Some((keys, classic)) = left {
-        out.extend_from_slice(keys);
-        if !classic.is_empty() {
-            out.extend(make(b"udta", classic)?);
-        }
-    }
-    Some(out)
+    new.extend(make(b"udta", &inside)?);
+    let (before, after) = boxes.split_at(udta.unwrap_or(boxes.len()));
+    Some([join(before), new, join(after.get(1..).unwrap_or_default())].concat())
 }
 
 /// The sample table (`stbl`'s content) with the chunks from `end` on moved by `delta`: an `stco`
 /// whose offsets no longer fit 32 bits becomes a `co64`. `None` for one that cannot be read, a
 /// chunk inside `moov` (`at..end`), or offsets of another kind (encrypted samples).
-fn moved_stbl(stbl: &[u8], (at, end): (u64, u64), delta: u64) -> Option<Vec<u8>> {
+fn moved_stbl(stbl: &[u8], (at, end): (u64, u64), delta: i64) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(stbl.len());
     for (kind, whole, header) in kids(stbl)? {
         let c = &whole[header..];
@@ -235,7 +285,7 @@ fn moved_stbl(stbl: &[u8], (at, end): (u64, u64), delta: u64) -> Option<Vec<u8>>
         let moved = |o: Option<u64>| match o? {
             o if o < at => Some(o),
             o if o < end => None,
-            o => o.checked_add(delta),
+            o => o.checked_add_signed(delta),
         };
         let offsets = offsets.into_iter().map(moved).collect::<Option<Vec<u64>>>()?;
         let narrow: Option<Vec<[u8; 4]>> = if &kind == b"stco" { offsets.iter().map(|&o| u32::try_from(o).ok().map(u32::to_be_bytes)).collect() } else { None };
@@ -248,55 +298,25 @@ fn moved_stbl(stbl: &[u8], (at, end): (u64, u64), delta: u64) -> Option<Vec<u8>>
     make(b"stbl", &out)
 }
 
-/// `moov` (its content, larger than what is at `at..end` in the file) as a whole box, with the
-/// chunks after it where they will be. An `stco` that becomes a `co64` makes it larger still.
+/// `moov` (its content, for what is at `at..end` in the file) as a whole box, with the chunks after
+/// it where they will be. An `stco` that becomes a `co64` makes it larger, and moves them more.
 fn placed(moov: &[u8], (at, end): (u64, u64)) -> Option<Vec<u8>> {
-    let mut delta = 0;
-    loop {
+    let moved = |delta: i64| {
         let minf = |c: &[u8]| make(b"minf", &replaced(c, b"stbl", |c| moved_stbl(c, (at, end), delta))?);
         let trak = |c: &[u8]| make(b"trak", &replaced(c, b"mdia", |c| make(b"mdia", &replaced(c, b"minf", minf)?))?);
         let whole = make(b"moov", &replaced(moov, b"trak", trak)?)?;
-        match (whole.len() as u64).checked_sub(end - at)? {
-            grown if grown == delta => return Some(whole),
-            grown if grown < delta => return None,
-            grown => delta = grown,
+        let grown = i64::try_from(whole.len()).ok()?.checked_sub_unsigned(end - at)?;
+        Some((whole, grown))
+    };
+    // The least it can grow (or shrink), then more as long as tables do.
+    let mut delta = moved(0)?.1;
+    loop {
+        match moved(delta)? {
+            (whole, grown) if grown == delta => return Some(whole),
+            (_, grown) if grown < delta => return None,
+            (_, grown) => delta = grown,
         }
     }
-}
-
-/// The tags `wanted` that `file` lacks (`made`: those it has) written into it, `raw` being the
-/// original's keys as they are. `false`: nothing to add, the file as it was.
-fn write(file: &Path, wanted: &[Tag], raw: Vec<Key>, mut made: Vec<Tag>, cancel: &AtomicBool) -> std::io::Result<bool> {
-    let unread = || Error::new(ErrorKind::InvalidData, "an index that cannot be made again");
-    let mut f = File::open(file)?;
-    let len = f.metadata()?.len();
-    // Of a file in fragments, other boxes hold offsets too.
-    for kind in [b"moof", b"mfra", b"meta"] {
-        if find_in_file(&mut f, len, kind)?.is_some() {
-            return Err(unread());
-        }
-    }
-    let (at, old) = moov_of(&mut f)?.filter(|(_, m)| u32_at(m, 0).is_some_and(|size| size as usize == m.len())).ok_or_else(unread)?;
-    let (moov, end) = (&old[8..], at + old.len() as u64);
-    if content(moov, &[b"meta"]).or(content(moov, &[b"mvex"])).is_some() {
-        return Err(unread());
-    }
-    let mut classic = Vec::new();
-    if content(moov, &[b"udta", b"meta"]).is_none() {
-        classic = CLASSIC.iter().filter_map(|&(name, code)| Some((name, code, value(wanted, name).filter(|v| !v.is_empty())?))).collect();
-        made.retain(|(k, _)| !classic.iter().any(|(name, ..)| k.eq_ignore_ascii_case(name)));
-        made.extend(classic.iter().map(|&(name, _, v)| (name.to_string(), v.to_string())));
-    }
-    let keys = keys_to_write(wanted, raw, &made).ok_or_else(unread)?;
-    if keys.is_empty() && classic.is_empty() {
-        return Ok(false);
-    }
-    let classic: Vec<_> = classic.into_iter().map(|(_, code, v)| (code, v)).collect();
-    let part = |empty, made: Option<Vec<u8>>| if empty { Some(Vec::new()) } else { made };
-    let boxes = part(keys.is_empty(), keys_box(&keys)).zip(part(classic.is_empty(), classic_box(&classic)));
-    let moov = boxes.and_then(|(keys, classic)| placed(&with_boxes(moov, &keys, &classic)?, (at, end))).ok_or_else(unread)?;
-    exchange(f, file, (at, end, len), &moov, cancel)?;
-    Ok(true)
 }
 
 /// `file` (`f`, of `len` bytes) written beside itself with `moov` in place of what is at `at..end`,

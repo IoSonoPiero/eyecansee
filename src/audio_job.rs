@@ -42,15 +42,19 @@ pub(crate) fn muxer_of(file: &str) -> &'static str {
     }
 }
 
-/// Whether FFmpeg writes only a few tags into `file`, the others added after it (`tags`): MP4, MOV
-/// and their kin.
+/// Whether FFmpeg writes only a few tags into `file` unless asked, as in `ffmpeg::args`: MP4, MOV and
+/// their kin. `tags` then puts them in their places.
 fn few_tags(file: &str) -> bool {
     matches!(ext_of(file).as_str(), "mp4" | "m4v" | "mov" | "3gp" | "m4a")
 }
 
 /// The metadata copied, then the file.
 fn output(a: &mut Vec<String>, file: &str) {
-    a.extend(["-map_metadata".into(), "0".into(), file.into()]);
+    a.extend(["-map_metadata".into(), "0".into()]);
+    if few_tags(file) {
+        a.extend(["-movflags".into(), "+use_metadata_tags".into()]);
+    }
+    a.push(file.into());
 }
 
 /// The video without its audio, every other track copied. `data` false leaves out the data
@@ -260,9 +264,9 @@ pub(crate) async fn data_tracks(original: &Path, output: &Output, put: PutData) 
     Ok(copied)
 }
 
-/// The tags of the original, and those of `extra`, that FFmpeg (`program`) left out of the new MP4,
-/// MOV or M4A, written into it (`mp4::tags`, #457); nothing for a file of another kind. When they
-/// cannot be, the new file stays as FFmpeg made it, and the log says so. `Err`: Cancel.
+/// The tags of the new MP4, MOV or M4A, with those of `extra`, put by `mp4::tags` where File Explorer
+/// looks and where phones do (#457); nothing for a file of another kind. When they cannot be, the new
+/// file stays as FFmpeg (`program`) made it, with every tag, and the log says so. `Err`: Cancel.
 pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)]) -> Result<(), String> {
     // By the name asked: a temporary file may have the ending of the original.
     if !few_tags(output.name()) {
@@ -275,8 +279,8 @@ pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: 
         return Err("cancelled".into());
     }
     match kept.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
-        Ok(written) => log!("ffmpeg: the tags of the original in {}: {}", output.to, if written { "added" } else { "nothing to add" }),
-        Err(e) => log!("ffmpeg: the tags it left out not added to {} ({e})", output.to),
+        Ok(written) => log!("ffmpeg: the classic tags of {}: {}", output.to, if written { "written" } else { "none to write" }),
+        Err(e) => log!("ffmpeg: the classic tags of {} not written ({e}): the file as FFmpeg made it", output.to),
     }
     Ok(())
 }
@@ -342,15 +346,15 @@ mod tests {
     #[test]
     fn arguments() {
         let a = strip_args("in.mp4", "out.mp4", true).join(" ");
-        assert!(a.ends_with("-i in.mp4 -map 0 -map -0:a -c copy -map_metadata 0 out.mp4"), "{a}");
+        assert!(a.ends_with("-i in.mp4 -map 0 -map -0:a -c copy -map_metadata 0 -movflags +use_metadata_tags out.mp4"), "{a}");
         let a = strip_args("in.mkv", "out.mkv", false).join(" ");
         assert!(a.ends_with("-map 0 -map -0:a -map -0:d -disposition +0 -default_mode passthrough -c copy -map_metadata 0 out.mkv"), "{a}");
         let a = extract_args("in.mkv", &["a.m4a".into(), "b.opus".into()]).join(" ");
-        assert!(a.ends_with("-i in.mkv -vn -map 0:a:0 -c:a copy -map_metadata 0 a.m4a -vn -map 0:a:1 -c:a copy -map_metadata 0 b.opus"), "{a}");
+        assert!(a.ends_with("-i in.mkv -vn -map 0:a:0 -c:a copy -map_metadata 0 -movflags +use_metadata_tags a.m4a -vn -map 0:a:1 -c:a copy -map_metadata 0 b.opus"), "{a}");
     }
 
-    /// Audit 4.16: the files that get the tags FFmpeg leaves out (`tags`), for every name `output`
-    /// is given. Copy without sound writes the original's own name, and only videos
+    /// Audit 4.16: the files `output` asks for every tag, and `tags` then goes through, for every name
+    /// it is given. Copy without sound writes the original's own name, and only videos
     /// reach it (`decode::is_video`, through `selection::kind`); Save the sound as a file writes
     /// the names of `audio_ext`. "3g2" is neither: `output` never sees it.
     #[test]

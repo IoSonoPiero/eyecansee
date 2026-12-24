@@ -1190,6 +1190,43 @@ mod tests {
         assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true)));
     }
 
+    /// #457 (Piero's rule: the original's metadata always go into the new file): when the classic tags
+    /// cannot be written, here because no file can be made in the folder any more, the video is saved
+    /// as FFmpeg made it, with the phone's keys, the place, the date, the title and the rotation, as
+    /// before them. The first way FFmpeg wrote the classic tags alone, and lost the keys. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn tags_not_written_lose_nothing() {
+        use crate::ffmpeg::{Quality, Video};
+        use std::os::unix::fs::PermissionsExt;
+        let Some((dir, op, mut probe)) = ffmpeg_folder("tags-closed") else { return };
+        clip(&dir, "plain.mp4", None);
+        let tags = ["title=Made-up title", "com.android.version=99", "com.apple.quicktime.make=FakeMake", "location=+01.2345+002.3456/", "creation_time=2001-02-03T04:05:06Z"];
+        let mut make = std::process::Command::new("ffmpeg");
+        make.current_dir(&dir).args(["-v", "error", "-display_rotation:v:0", "-90", "-i", "plain.mp4", "-c", "copy"]);
+        assert!(make.args(tags.iter().flat_map(|t| ["-metadata", t])).args(["-movflags", "+use_metadata_tags", "phone.mp4"]).status().unwrap().success());
+        // FFmpeg, then the folder closed to new files.
+        let closing = dir.join("closing");
+        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\nchmod 555 '{}'\nexit $r\n", dir.join("out").display())).unwrap();
+        std::fs::set_permissions(&closing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("ran"), "").unwrap();
+        probe.program = closing;
+        let mut got = Vec::new();
+        for (new, container) in [("a.mp4", 0), ("b.mov", 3)] {
+            let v = Video { container, encoder: "copy", quality: Quality::Medium, audio: true, meta: true };
+            converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
+            let closed = std::fs::File::create(dir.join("out/other")).is_err();
+            std::fs::set_permissions(dir.join("out"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            let classic = std::fs::read(&file).unwrap().windows(4).any(|w| w == b"\xA9nam");
+            let lost: Vec<&str> = ["Made-up title", "com.android.version: 99", "FakeMake", "+01.234", "2001-02-03T04:05:06", "rotation of -90"].into_iter().filter(|t| !about.contains(t)).collect();
+            got.push((new, closed, whole, classic, lost));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [("a.mp4", true, true, false, Vec::new()), ("b.mov", true, true, false, Vec::new())]);
+    }
+
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
     /// `EYECANSEE_META_OUT`, as Convert and resize writes them, to compare the metadata with exiftool:
     /// `EYECANSEE_META_IN=<dir> EYECANSEE_META_OUT=<dir> cargo test --release meta_files_live -- --ignored --nocapture`

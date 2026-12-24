@@ -84,7 +84,7 @@ fn keeps_camera_preview(v: &crate::ffmpeg::Video, turn: Turn) -> bool {
 /// video is converted as before. The data tracks left out by a container that cannot hold them
 /// are `NotHeld`; with Keep the metadata off they go unsaid. The subtitles off in the original
 /// are turned off in a new MP4 or MOV after that (`ffmpeg_tracks::keep_off`); last of all, with Keep
-/// the metadata on, it gets the tags FFmpeg left out (`audio_job::tags`, #457).
+/// the metadata on, its tags are put where File Explorer looks too (`audio_job::tags`, #457).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: (&[(String, String)], &crate::ffmpeg_tracks::Tracks), put: crate::audio_job::Put) -> Result<(CameraPreview, DataTracks), String> {
     let has = |f: fn(&std::path::Path) -> bool| {
