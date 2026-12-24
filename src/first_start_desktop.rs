@@ -147,7 +147,7 @@ pub(crate) fn line(ui: &mut egui::Ui, line: Line, i18n: &I18n) {
             ui.centered_and_justified(|ui| ui.label(egui::RichText::new(i18n.t(id)).weak()));
         }
         Line::Plain(id) => {
-            ui.centered_and_justified(|ui| ui.label(i18n.t(id)));
+            ui.centered_and_justified(|ui| ui.label(crate::save_dialogs::rich(ui, &i18n.t(id))));
         }
         Line::Failed(id_text, why) => {
             // `error_bar::inline` starts at the left: its width, known after it is drawn, puts it

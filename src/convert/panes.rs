@@ -1,155 +1,32 @@
-//! The two images of Save as…: the original and, decoded back, the file it will write; fitted, or
-//! both at 100% around the same point, moved together by dragging either; under the new one, its
-//! format and size.
+//! What Save as… says of its two images: the original's format and size with what the viewer did to
+//! it, the new one's size against it, and why the new one could not be made.
 
-use eframe::egui;
-
-use super::{GAP, Window};
+use super::Window;
 use crate::App;
-use crate::i18n::I18n;
-use crate::mipmap::Picture;
-use crate::paint::{paint_turned, paint_zoomed, turned_size};
 use crate::transform::Turn;
 
-/// The original and the new image side by side, each under its title.
-pub(super) fn convert_images(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, tex: &Picture, half: f32, pane: egui::Vec2) {
-    let t = |id| i18n.t(id);
-    let result_tex = match &w.result {
-        Some(Ok((_, Some(tex)))) => Some(tex),
-        _ => None,
-    };
-    // Titles in rows of the same height (the spinner is taller than the text), so the
-    // two images start at the same height.
-    let title = |ui: &mut egui::Ui, text: String, busy: bool| {
-        ui.allocate_ui_with_layout(egui::vec2(half, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_size(egui::vec2(half, 22.0));
-            ui.strong(text);
-            if busy {
-                ui.spinner();
-                ui.weak(t("convert-working"));
-            }
-        });
-    };
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = GAP;
-        ui.vertical(|ui| {
-            title(ui, t("convert-original"), w.grabbing);
-            // Turned and flipped as in the viewer, as the new image is: the same spot side by side.
-            let r = preview(ui, pane, Some(tex), None, w.options.turn, w.actual, &mut w.pan);
-            drag(&r, w.actual, &mut w.pan);
-        });
-        ui.vertical(|ui| {
-            title(ui, t("convert-result"), w.busy || w.grabbing);
-            let note = match &w.result {
-                _ if w.busy && result_tex.is_none() => Some(t("convert-working")),
-                Some(Ok((_, None))) => Some(t("convert-no-preview")),
-                _ => None,
-            };
-            // The file written, decoded back: already turned.
-            let r = preview(ui, pane, result_tex, note.as_deref(), Turn::default(), w.actual, &mut w.pan);
-            drag(&r, w.actual, &mut w.pan);
-        });
-    });
-}
-
-/// The image turned by `turn`, fitted into `size` (never enlarged), or at 100% around `pan`, a point
-/// of the turned image (the same for both images); grey when none.
-/// `note` is written in the middle when there is no image (converting, no preview for the format).
-fn preview(ui: &mut egui::Ui, size: egui::Vec2, tex: Option<&Picture>, note: Option<&str>, turn: Turn, actual: bool, pan: &mut egui::Vec2) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
-    let painter = ui.painter_at(rect);
-    // Grey ground and a border: on the window's own colour the two images ran into each other.
-    let ground = if ui.visuals().dark_mode { egui::Color32::from_gray(24) } else { egui::Color32::from_gray(200) };
-    painter.rect_filled(rect, 2.0, ground);
-    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Inside);
-    let Some(tex) = tex else {
-        if let Some(note) = note {
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, note, font, ui.visuals().text_color());
-        }
-        return response;
-    };
-    let ppp = ui.ctx().pixels_per_point();
-    let t = turned_size(tex, turn);
-    if actual {
-        paint_zoomed(&painter, rect, tex, 1.0, pan, turn);
-    } else {
-        let scale = (rect.width() / t.x).min(rect.height() / t.y).min(1.0 / ppp);
-        let dest = egui::Rect::from_center_size(rect.center(), t * scale);
-        paint_turned(&painter, tex, dest, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), turn);
-    }
-    response
-}
-
-/// Dragging either preview moves both, at 100%.
-fn drag(response: &egui::Response, actual: bool, pan: &mut egui::Vec2) {
-    if actual && response.dragged() {
-        *pan -= response.drag_delta() * response.ctx.pixels_per_point();
-    }
-}
-
 impl App {
-    /// The original's format and size as shown, what the viewer did to it, its size on disk and
-    /// the box to see both images at 100%.
-    pub(super) fn original_info(&self, ui: &mut egui::Ui, w: &mut Window, pixels: &str, size: Option<u64>) {
+    /// The original's format and size as shown, and what the viewer did to it.
+    pub(super) fn original_line(&self, w: &Window, pixels: &str) -> String {
         let i18n = &self.i18n;
         let ext = crate::source::name(&w.path).rsplit_once('.').map_or(String::new(), |(_, e)| e.to_uppercase());
-        // Its format and size as shown above, and what the viewer did to it.
         match (turn_note(w.options.turn), w.frame) {
-            (Some(turn), _) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)]))),
-            (None, Some(at)) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &super::frame_clock(at))]))),
-            (None, None) => ui.label(format!("{ext} · {pixels}")),
-        };
-        if let Some(size) = size {
-            ui.label(i18n.t_args("convert-file-size", &[("size", &self.human_size(size))]));
+            (Some(turn), _) => format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)])),
+            (None, Some(at)) => format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &super::frame_clock(at))])),
+            (None, None) => format!("{ext} · {pixels}"),
         }
-        ui.add_space(6.0);
-        ui.checkbox(&mut w.actual, i18n.t("convert-actual"));
     }
 
-    /// Format and size of the new file, against the original's; its error if it failed.
-    pub(super) fn result_info(&self, ui: &mut egui::Ui, w: &Window, pixels: &str, size: Option<u64>) {
-        let i18n = &self.i18n;
-        match &w.result {
-            // Options changed, new file not made yet: the old size would pass for the new one
-            // (the user saw 100 KB, saved, and got 150).
-            Some(Ok(_)) if !w.result_ready() => {
-                ui.label(format!("{} · {pixels}", w.options.format.label()));
-                // In a row as tall as the size it stands for: a taller one (a row's own height,
-                // the spinner's) moved the previews at every change (SL2, Piero 5/12 evening).
-                let line = ui.text_style_height(&egui::TextStyle::Body);
-                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), line), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Spinner::new().size(line));
-                    ui.label(i18n.t("convert-calculating"));
-                });
-            }
-            Some(Ok((bytes, _))) => {
-                ui.label(format!("{} · {pixels}", w.options.format.label()));
-                let on_disk = self.human_size(bytes.len() as u64);
-                // Of all the pages only the one shown is made before Save (`pages`).
-                let on_disk = match self.convert_page_count(w).filter(|_| self.convert_whole(w)) {
-                    Some(total) => i18n.t_args("convert-page-size", &[("n", &(w.at.unwrap_or(0) + 1).to_string()), ("total", &total.to_string()), ("size", &on_disk)]),
-                    None => i18n.t_args("convert-file-size", &[("size", &on_disk)]),
-                };
-                match ratio(bytes.len() as u64, size) {
-                    Some(percent) => ui.label(format!("{on_disk} ({})", i18n.t_args("convert-ratio", &[("percent", &percent.to_string())]))),
-                    None => ui.label(on_disk),
-                };
-            }
-            // Said with the name of the PDF, as Convert… says it.
-            Some(Err(e)) if e == crate::encode::pdf::PAST_LIMIT => {
-                let file = crate::batch::typed_name(&w.name, w.options.format);
-                crate::error_bar::inline(ui, &i18n.t_plain(e, &[("detail", &file)]));
-            }
-            Some(Err(e)) => {
-                // Never a library's English (Piero, 7/12, 17:42): logged by `convert_encoded`.
-                crate::error_bar::inline(ui, &i18n.told_plainly("convert-error", e, "convert-error-other"));
-            }
-            None => {
-                ui.label(" ");
-                ui.label(" ");
-            }
+    /// Why the new file could not be made.
+    pub(super) fn result_error(&self, w: &Window) -> Option<String> {
+        let Some(Err(e)) = &w.result else { return None };
+        // Said with the name of the PDF, as Convert… says it.
+        if e == crate::encode::pdf::PAST_LIMIT {
+            let file = crate::batch::typed_name(&w.name, w.options.format);
+            return Some(self.i18n.t_plain(e, &[("detail", &file)]));
         }
+        // Never a library's English (Piero, 7/12, 17:42): logged by `convert_encoded`.
+        Some(self.i18n.told_plainly("convert-error", e, "convert-error-other"))
     }
 }
 
@@ -159,8 +36,8 @@ pub(super) fn ratio(new: u64, original: Option<u64>) -> Option<u64> {
     original.filter(|&s| s > 0).map(|s| new * 100 / s)
 }
 
-/// The original's size as the image above shows it, turned as in the viewer: the same numbers as
-/// the new file's on the right (decided in chat for Piero, 6/12/2026: "4000 × 3000" on both sides,
+/// The original's size as the preview shows it, turned as in the viewer: the same numbers as
+/// the new file's (decided in chat for Piero, 6/12/2026: "4000 × 3000" on both sides,
 /// not the size on disk too).
 pub(super) fn shown_size((w, h): (u32, u32), turn: Turn) -> (u32, u32) {
     if turn.sideways() { (h, w) } else { (w, h) }
@@ -182,7 +59,10 @@ pub(super) fn turn_note(turn: Turn) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui;
+
     use super::*;
+    use crate::i18n::I18n;
     use crate::transform::Op;
 
     /// The eight orientations a viewer's flips and turns make.
@@ -194,9 +74,9 @@ mod tests {
         out
     }
 
-    /// The original drawn turned (each point of the pane taking the texture point `source_uv`
+    /// The original drawn turned (each point of the preview taking the texture point `source_uv`
     /// gives) shows at every point the pixel the new file has there (pixels turned by `apply`,
-    /// as `encode` does): the two panes show the same spot, fitted or at 100% around the same
+    /// as `encode` does): the two sides of the line show the same spot, fitted or at 100% around the same
     /// `pan`, for every turn and flip.
     #[test]
     fn original_shown_as_the_new_file() {

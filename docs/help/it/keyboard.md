@@ -7,9 +7,9 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | Tasto | Azione |
 |---|---|
 | F1 | Apre questa guida sulla pagina di ciò che stai facendo; di nuovo per chiuderla |
-| Esc due volte, rapidamente | Chiude questa guida, col puntatore sopra o mentre scrivi nel suo campo di ricerca (un solo Esc esce soltanto dal campo). Quando la guida è aperta sopra una finestra, per esempio un messaggio, si chiude ovunque sia il puntatore, e la finestra resta aperta |
+| Esc due volte, rapidamente | Chiude questa guida, se il puntatore o la tastiera sono nella guida (mentre scrivi nel suo campo di ricerca, un solo Esc esce soltanto dal campo). Quando la guida è aperta sopra una finestra, per esempio un messaggio, si chiude ovunque sia il puntatore, e la finestra resta aperta |
 | Tab, **Maiusc + Tab** (con questa guida aperta) | Passano tra il campo di ricerca, l'indice e la pagina di questa guida; non arrivano alla griglia o al visore sotto |
-| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia, una conversione o un'esportazione di modelli 3D (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
+| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia o il suo annullamento, una conversione, un'esportazione di modelli 3D, una cifratura o una decifratura (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
 
 ## La barra dei menu
 
@@ -67,7 +67,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + 1**, **Ctrl + 2** | Griglia, dettagli (vedi [La griglia delle miniature](grid.md), "La vista a dettagli") |
 | **Ctrl + A** | Seleziona tutto nella cartella |
 | Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
-| **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
+| **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di un lavoro in corso (quelli di **F6**), se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
 | **Ctrl + Maiusc + C** | Non copiare o non tagliare più i file selezionati (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | Esc | Chiude la casella delle lettere, poi il filtro, poi non copia più niente (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
@@ -78,6 +78,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Maiusc + Canc** | Elimina definitivamente |
 | **Ctrl + N** | Nuova immagine (vedi [Nuova immagine](new-image.md)) |
 | **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)); su un PDF, modifica le pagine (vedi [Documenti PDF](pdf.md)) |
+| **Ctrl + Maiusc + S** | Salva come: un'immagine, un modello 3D o un disegno CAD alla volta (vedi [Salva come](save-as.md)) |
 | **Ctrl + B** | Converti… (vedi [Convertire e ridimensionare le immagini](convert.md)) |
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
 | **Ctrl + P** | Stampa le immagini e i documenti PDF selezionati (vedi [Stampare](print.md)) |
@@ -95,7 +96,7 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | Backspace | Cartella superiore |
 | **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF, come nella griglia (vedi [Copiare e spostare](copy-move.md)) |
 | Esc | Chiude il filtro, poi non copia più niente, come nella griglia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
-| Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
+| Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di un lavoro in corso (quelli di **F6**), se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
 | **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza nessuno di questi, all'ultimo elemento della griglia) |
 
 Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle di rete; senza né gli uni né le altre, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
@@ -270,6 +271,7 @@ Vedi [Modificare un'immagine](editor.md).
 
 ## In altre pagine
 
-- **Salva come**: **Tab** e **Maiusc + Tab** passano tra i suoi controlli, le frecce passano dall'uno all'altro, **Invio** o **Spazio** premono quello evidenziato; **Esc** chiude la pagina senza salvare.
+- **Salva come**: **Tab** e **Maiusc + Tab** passano tra i suoi controlli, le frecce passano dall'uno all'altro, **Invio** o **Spazio** premono quello evidenziato; sulla linea di confronto **←** e **→** la spostano (con **Maiusc** di più), **Inizio** e **Fine** la portano ai bordi. **Esc** chiude la pagina senza salvare.
 - **Trova duplicati**: **↑** e **↓** passano tra le copie, **Spazio** mette o toglie la spunta, **Esc** chiude. Invio non elimina. **Tab** va ai controlli della pagina; lì le frecce passano dall'uno all'altro.
+- **Cifra con una password** (vedi [Cifrare file e cartelle](encrypt.md)): **Tab** e **Maiusc + Tab** passano tra i suoi controlli. **Invio** da un campo cifra solo quando gli originali restano; per distruggerli premi **Cifra e distruggi gli originali**. **Esc** chiude la finestra.
 - **Modifica pagine** di un PDF: le frecce passano tra le pagine, **Spazio** mette la spunta, **Ctrl + ←** e **Ctrl + →** spostano le pagine spuntate, **Canc** le toglie, **Esc** chiude. Tutti i suoi tasti sono in [Documenti PDF](pdf.md).

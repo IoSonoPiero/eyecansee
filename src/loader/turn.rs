@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use super::{Loader, Msg, replaced};
-use crate::replace::{turned, turned_bytes};
+use crate::replace::seen::Seen;
+use crate::replace::turned_bytes;
 use crate::save_back::pages;
 use crate::{source, tiff_file};
 
@@ -15,8 +16,8 @@ pub struct Made {
     pub data: Arc<Vec<u8>>,
     /// Whether it lost quality.
     pub lossy: bool,
-    /// The SHA-256 of the file it was made from: the one it may go over (`Loader::replace_with`).
-    pub seen: Option<[u8; 32]>,
+    /// The file it was made from: the one it may go over (`Loader::replace_with`).
+    pub(crate) seen: Option<Seen>,
 }
 
 impl Loader {
@@ -83,12 +84,12 @@ impl Loader {
     pub fn replace_with(&self, path: String, made: Made, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         self.rt.spawn(async move {
-            let still = match made.seen {
-                Some(seen) => pages::still(&op, &path, seen).await,
+            let still = match made.seen.as_ref().and_then(|s| s.sha) {
+                Some(sha) => pages::still(&op, &path, sha).await,
                 None => Ok(true),
             };
             let r = match still {
-                Ok(true) => crate::kept::replace(&op, &base, &path, made.data.to_vec(), how).await,
+                Ok(true) => crate::kept::send(&op, &base, &path, made.data.to_vec(), how, crate::kept::Send::Replace, made.seen.as_ref()).await,
                 Ok(false) => Err((changed(&path, tiff_file::is_paged(&made.data, source::name(&path))), None)),
                 Err(e) => Err((e, None)),
             };
@@ -127,8 +128,8 @@ impl Loader {
                 // A video: only its rotation changes, the streams copied, never read here whole (#125).
                 let r = match crate::inside::is_video(&op, &path).await {
                     Ok(true) => crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None)),
-                    Ok(false) => match turned(&op, &path, (turn, None), crate::view_memory::anyway(&base, &path, false)).await {
-                        Ok((data, _)) => crate::kept::replace(&op, &base, &path, data, how).await,
+                    Ok(false) => match all_turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
+                        Ok((data, seen)) => crate::kept::replace(&op, &base, &path, data, how, &seen).await,
                         Err(e) => Err((e, None)),
                     },
                     Err(e) => Err((e, None)),
@@ -145,8 +146,16 @@ fn changed(path: &str, several: bool) -> source::Error {
     (pages::changed(several), source::name(path).to_string())
 }
 
+/// The file `path` turned for `Loader::replace`, all its pages, and the file as it was read.
+async fn all_turned(op: &source::Store, path: &str, turn: crate::transform::Turn, anyway: bool) -> Result<(Vec<u8>, Seen), source::Error> {
+    let seen = Seen::of(op, path).await;
+    let (bytes, seen) = seen.read(crate::replace::read_to_turn(op, path, turn, anyway).await?).await?;
+    Ok((turned_bytes(bytes, path, turn, None).await?.0, seen))
+}
+
 /// The file `path` turned for `Loader::prepare`.
 async fn made(op: &source::Store, path: &str, (turn, page): (crate::transform::Turn, usize), pages_seen: Option<Arc<crate::frames::Sequence>>, anyway: bool) -> Result<Made, source::Error> {
+    let seen = Seen::of(op, path).await;
     let bytes = crate::replace::read_to_turn(op, path, turn, anyway).await?;
     let name = source::name(path).to_string();
     let look = move || {
@@ -154,7 +163,7 @@ async fn made(op: &source::Store, path: &str, (turn, page): (crate::transform::T
             // `pages_seen` are always two or more (`frames::Pages::new`).
             return Err(changed(&name, true));
         }
-        let seen = crate::tiff_file::mark::sha256(&bytes);
+        let seen = seen.with(crate::tiff_file::mark::sha256(&bytes));
         Ok((bytes, seen))
     };
     let (bytes, seen) = tokio::task::spawn_blocking(look).await.map_err(|e| ("error-detail", e.to_string()))??;
@@ -212,7 +221,7 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), op, "/".into(), tx, eframe::egui::Context::default());
         for (name, data, id) in files {
             std::fs::write(dir.join(name), b"another file").unwrap();
-            let made = Made { data: Arc::new(data), lossy: false, seen: Some([0; 32]) };
+            let made = Made { data: Arc::new(data), lossy: false, seen: Some(Seen { stamp: None, sha: Some([0; 32]) }) };
             loader.replace_with(name.into(), made, source::Deletion::Permanent);
             let Msg::Replaced(path, Err(e)) = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap() else { panic!("{name}: another message") };
             assert_eq!((path.as_str(), e), (name, (id, name.to_string())));

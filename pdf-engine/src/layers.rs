@@ -260,8 +260,10 @@ pub(crate) struct Trailer {
     size: u64,
     /// The file is encrypted: what is added to it would be read with another key.
     pub(crate) encrypted: bool,
-    /// ` /Root … /Info … /ID …`, as written.
+    /// ` /Root … /Info … /ID …`, as written, and /Encrypt when it is an object of its own.
     keep: Vec<u8>,
+    /// /Encrypt when it is written in the trailer itself.
+    encrypt: Option<Vec<u8>>,
 }
 
 fn position(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -283,23 +285,41 @@ pub(crate) fn last_trailer(data: &[u8]) -> Option<Trailer> {
     let (dict, stream) = if section.starts_with(b"xref") { (&section[position(section, b"trailer")? + 7..], false) } else { (&section[position(&section[..section.len().min(64)], b"obj")? + 3..], true) };
     let start = lex::skip_white(dict, 0);
     let dict = &dict[start..lex::value_end(dict, start)?];
-    let encrypted = lex::get(dict, b"Encrypt").is_some();
+    let encrypt = lex::get(dict, b"Encrypt");
+    let inside = encrypt.filter(|e| lex::reference(e).is_none());
     lex::get(dict, b"Root")?;
     let size = lex::int(lex::get(dict, b"Size")?)?;
     let mut keep = Vec::new();
-    for k in [&b"Root"[..], b"Info", b"ID"] {
-        if let Some(v) = lex::get(dict, k) {
+    for k in [&b"Root"[..], b"Info", b"ID", b"Encrypt"] {
+        if let Some(v) = lex::get(dict, k).filter(|_| k != b"Encrypt" || inside.is_none()) {
             keep.extend_from_slice(b" /");
             keep.extend_from_slice(k);
             keep.push(b' ');
             keep.extend_from_slice(v);
         }
     }
-    Some(Trailer { prev, stream, size, encrypted, keep })
+    Some(Trailer { prev, stream, size, encrypted: encrypt.is_some(), keep, encrypt: inside.map(<[u8]>::to_vec) })
 }
 
-/// `data` with `objects` written again after it, in a section of the same kind as its last.
+/// `data`, encrypted, with the /Encrypt of its trailer in an object of its own; `None` when it is
+/// already, or there is none. PDFium (chromium/8206) gives the one of a trailer the wrong number in
+/// the file it writes when the last object of `data` is one it leaves out: nothing in that file can
+/// be read.
+pub(crate) fn encrypt_apart(data: &[u8]) -> Option<Vec<u8>> {
+    let t = last_trailer(data).filter(|t| t.encrypt.is_some())?;
+    Some(update(data, &t, Vec::new()))
+}
+
+/// `data` with `objects` written again after it, in a section of the same kind as its last, and
+/// `encrypt_apart`. In an encrypted file `objects` have no texts: they would need its key.
 pub(crate) fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>)>) -> Vec<u8> {
+    let mut size = t.size;
+    let mut keep = String::from_utf8_lossy(&t.keep).into_owned();
+    if let Some(encrypt) = &t.encrypt {
+        objects.push((ObjRef::new(u32::try_from(size).unwrap_or(u32::MAX - 2), 0), encrypt.clone()));
+        keep += &format!(" /Encrypt {size} 0 R");
+        size += 1;
+    }
     objects.sort_by_key(|(r, _)| r.obj_number);
     let mut out = Vec::with_capacity(data.len() + 4096);
     out.extend_from_slice(data);
@@ -312,9 +332,8 @@ pub(crate) fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>
         out.extend_from_slice(b"\nendobj\n");
     }
     let xref = out.len();
-    let keep = String::from_utf8_lossy(&t.keep);
     if t.stream {
-        let n = u32::try_from(t.size).unwrap_or(u32::MAX - 1);
+        let n = u32::try_from(size).unwrap_or(u32::MAX - 1);
         at.push((n, 0, xref));
         let mut rows = Vec::new();
         for (_, g, off) in &at {
@@ -331,7 +350,7 @@ pub(crate) fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>
         for (n, g, off) in &at {
             out.extend_from_slice(format!("{n} 1\n{off:010} {g:05} n \n").as_bytes());
         }
-        out.extend_from_slice(format!("trailer\n<< /Size {} /Prev {}{keep} >>\n", t.size, t.prev).as_bytes());
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Prev {}{keep} >>\n", size, t.prev).as_bytes());
     }
     out.extend_from_slice(format!("startxref\n{xref}\n%%EOF\n").as_bytes());
     out

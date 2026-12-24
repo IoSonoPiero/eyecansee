@@ -102,6 +102,19 @@
 //!   (`x.jpg` and ` x.jpg`, another photo), `/fsp-trash/` (the same, with a trash), `/fsp-alone/` (` x.jpg` alone), `/nosize/two/`
 //!   (` x.jpg` and `  x.jpg`); on a server that puts spaces of its own before the names, `/pad/`
 //!   (`x.jpg`, `sub/`), `/pad-two/` (`x.jpg` and ` x.jpg`) and `/pad-years/` (`x.jpg`, `y.jpg`);
+//! - for a name that ends with a space (23/12, `transfer::end_space`): `/end-space/`, listed with
+//!   MLSD as pyftpdlib (`DIALECTS`), and `/end-space-list/`, with LIST only, each with `foto.jpg `;
+//!   `/end-space-two/`, with MLSD too, with `foto.jpg` and `foto.jpg `, another photo;
+//! - for a name a hidden item has already, which no listing shows (#459; `DOTLESS`):
+//!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
+//!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
+//!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
+//!   original an earlier save left aside, with an empty trash), `/hname-kept/` (`.x.jpg` and its
+//!   copy `.x (edited).jpg`); and for an original this process
+//!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
+//!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
+//!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
+//!   folder, are not made, the server gone as in `/down/`;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -173,6 +186,8 @@ const DIALECTS: &[(&str, &str)] = &[
     ("dup-off/real", "dir"),
     ("semi", "dir"),
     ("lsp", "dir"),
+    ("end-space", "dir"),
+    ("end-space-two", "dir"),
 ];
 
 /// The folders whose LIST shows a link to a folder as the folder (`drwxr-xr-x`), as ProFTPD with
@@ -191,7 +206,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -461,6 +476,34 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "vs-hidden", Kind::Dir),
     ("vs-hidden", ".album", Kind::Dir),
     ("vs-hidden/.album", "c.jpg", Kind::File(PHOTO)),
+    ("", "hname", Kind::Dir),
+    ("hname", "x.jpg", Kind::File(PHOTO)),
+    ("hname", ".x.jpg", Kind::File(ELSE)),
+    ("", "hname-from", Kind::Dir),
+    ("hname-from", ".x.jpg", Kind::File(PHOTO)),
+    ("", "hname-bin", Kind::Dir),
+    ("hname-bin", ".x.jpg", Kind::File(ELSE)),
+    ("hname-bin", ".x (2).jpg", Kind::File(ELSE)),
+    ("hname-bin", ".EyeCanSee-trash", Kind::Dir),
+    ("hname-bin/.EyeCanSee-trash", ".x.jpg", Kind::File(PHOTO)),
+    ("", "hname-dir", Kind::Dir),
+    ("hname-dir", "d", Kind::Dir),
+    ("hname-dir/d", "a.jpg", Kind::File(PHOTO)),
+    ("hname-dir", ".album", Kind::Dir),
+    ("hname-dir/.album", "in.jpg", Kind::File(ELSE)),
+    ("", "hname-save", Kind::Dir),
+    ("hname-save", "a.jpg", Kind::File(PHOTO)),
+    ("hname-save", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
+    ("hname-save", ".EyeCanSee-trash", Kind::Dir),
+    ("", "hname-kept", Kind::Dir),
+    ("hname-kept", ".x.jpg", Kind::File(ELSE)),
+    ("hname-kept", ".x (edited).jpg", Kind::File(ELSE)),
+    ("", "hname-lost", Kind::Dir),
+    ("hname-lost", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-gone", Kind::Dir),
+    ("hname-gone", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-aside", Kind::Dir),
+    ("hname-aside", "x.jpg", Kind::File(ELSE)),
     ("", "sp", Kind::Dir),
     ("sp", " x", Kind::Dir),
     ("sp/ x", "in.jpg", Kind::File(PHOTO)),
@@ -518,6 +561,13 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("nosize", "two", Kind::Dir),
     ("nosize/two", " x.jpg", Kind::File(PHOTO)),
     ("nosize/two", "  x.jpg", Kind::File(UNO)),
+    ("", "end-space", Kind::Dir),
+    ("end-space", "foto.jpg ", Kind::File(UNO)),
+    ("", "end-space-list", Kind::Dir),
+    ("end-space-list", "foto.jpg ", Kind::File(UNO)),
+    ("", "end-space-two", Kind::Dir),
+    ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
+    ("end-space-two", "foto.jpg ", Kind::File(UNO)),
 ];
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
@@ -562,8 +612,9 @@ pub struct Seen {
     pub connections: AtomicUsize,
     /// The folders of MNT whose fault came once already (`fault`).
     faulted: Mutex<HashSet<&'static str>>,
-    /// The server is gone (`Fault::Gone`): a new connection is closed at once.
-    gone: std::sync::atomic::AtomicBool,
+    /// The server is gone (`Fault::Gone`): a new connection is closed at once. Set to false by a
+    /// test, it is back.
+    pub gone: std::sync::atomic::AtomicBool,
     /// As a server over a network: every answer waits this long (a round trip), and the files of
     /// `disk` are sent at these bytes a second.
     pub pace: Mutex<Option<(std::time::Duration, u64)>>,
@@ -850,9 +901,12 @@ impl Seen {
             "down" if aside(to) => (false, Fault::Gone),
             "dotless" if aside(to) => (false, Fault::HungUp),
             "dotless-stuck" if aside(from) => (false, Fault::Refused),
+            "hname-lost" if to.ends_with(".eyecansee-old") => (false, Fault::HungUp),
+            "hname-gone" if from.ends_with(".eyecansee-new") => (false, Fault::Gone),
+            "hname-aside" if folder(from) != "hname-aside" => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 

@@ -279,7 +279,7 @@ impl Mpv {
 }
 
 /// `n` pixels to draw into, from memory the system gives already zeroed: no pass to fill them
-/// first, which mpv overwrites (2 ms a 4K frame, 0.4 ms at 2560x1440 on IronManL, #17).
+/// first, which mpv overwrites (2 ms a 4K frame, 0.4 ms at 2560x1440 on a desktop PC, #17).
 fn zeroed_pixels(n: usize) -> Vec<Color32> {
     if n == 0 {
         return Vec::new();
@@ -314,7 +314,7 @@ impl Drop for Mpv {
         // window's thread each video with sound closed undid one of the window's own COM
         // initializations: after two or three, the taskbar object winit keeps for full screen was
         // gone, and the next F11 or slideshow crashed in `MarkFullscreenWindow` (access
-        // violation; Piero on warmachinew, 2026-11-18: F11 twice, a video opened and closed three
+        // violation; seen on Windows 11, 2026-11-18: F11 twice, a video opened and closed three
         // times, F11).
         if cfg!(windows) {
             std::thread::scope(|s| {
@@ -706,7 +706,7 @@ pub(crate) mod tests {
     /// recognise (noise, as a file and as a stream), one that opens but has no frame that decodes,
     /// one whose stream fails (its own error); a file with sound only is not an error. Skipped
     /// without libmpv (the Windows CI). Without a sound output (`Player::open_silent`): on a
-    /// computer with none it failed (winvm, 9/12).
+    /// computer with none it failed (Windows 11, 9/12).
     #[test]
     fn broken_videos_say_why() {
         if !available() {
@@ -796,7 +796,7 @@ pub(crate) mod tests {
     /// Matroska H.264 track marked as MPEG-4 Part 2: the decoder opens, no frame comes out). The
     /// sound played under a spinner to the end of the file, and only then was it said. Said a few
     /// seconds in, and paused. Skipped without libmpv (the Windows CI) or ffmpeg. Without a sound
-    /// output (`Player::open_silent`): on a computer with none it failed (winvm, 9/12).
+    /// output (`Player::open_silent`): on a computer with none it failed (Windows 11, 9/12).
     #[test]
     fn sound_under_a_picture_that_does_not_decode() {
         if !available() {
@@ -831,14 +831,14 @@ pub(crate) mod tests {
         assert!(player.paused(), "the sound plays on under the message");
     }
 
-    /// NOAO (winvm, 9/12): such a video on a computer with no sound output at all. mpv turns the
+    /// NOAO (Windows 11, 9/12): such a video on a computer with no sound output at all. mpv turns the
     /// sound off, and with nothing to keep time it runs through the frames that do not decode as
     /// fast as it reads them: the rule of `sound_under_a_picture_that_does_not_decode` (seconds
     /// of sound with no picture) never began, and it was said only at the end of the file, once
     /// all of it had been read (a file here at once, from a phone or a server as long as reading
     /// all of it takes; here 11 MB read in about 6 s). Said a few seconds in here too, and
     /// paused. On Linux in a child process whose sound server cannot be reached
-    /// (`in_a_child_without_sound`); elsewhere only on a computer with no sound output (winvm).
+    /// (`in_a_child_without_sound`); elsewhere only on a computer with no sound output (a virtual machine).
     /// Skipped without libmpv or ffmpeg.
     #[test]
     fn no_sound_output_and_a_picture_that_does_not_decode() {

@@ -24,8 +24,11 @@ pub(crate) struct Part {
 
 impl Part {
     pub(crate) fn of_notice(n: &Notice) -> Self {
-        let copy = n.copy.clone().unwrap_or_else(|| plain(&n.text));
-        Part { title: n.title.clone(), text: n.text.clone(), groups: Vec::new(), copy, warning: n.warning, help: n.help, folder: n.open.clone() }
+        let (mut text, mut copy) = (n.text.clone(), n.copy.clone().unwrap_or_else(|| plain(&n.text)));
+        if let Some([over, whole]) = &n.counted {
+            (text, copy) = (format!("{over}\n\n{text}"), format!("{whole}\n\n{copy}"));
+        }
+        Part { title: n.title.clone(), text, groups: Vec::new(), copy, warning: n.warning, help: n.help, folder: n.open.clone() }
     }
 
     pub(crate) fn of_summary(s: &Summary) -> Self {
@@ -144,7 +147,7 @@ impl App {
             return;
         }
         // Another job still under way: a Convert, a copy or an export (#312).
-        let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running();
+        let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running() || self.crypt.job.is_some();
         if running {
             self.jobs_quiet.push(part);
         } else {
@@ -520,7 +523,7 @@ pub(crate) mod tests {
         }
         let mut h = Harness::new(&folder("jobs-tell", &["a.png"]));
         h.app.notice = Some(message("First message"));
-        h.app.tx.send(Msg::KeptSaved(Ok("/kept/a.jpg".into()))).unwrap();
+        h.app.tx.send(Msg::KeptSaved("/kept/a.jpg".into(), Ok("/copies/a.jpg".into()))).unwrap();
         h.app.tx.send(Msg::Prepared(h.app.base.clone(), "a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());

@@ -10,6 +10,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use crate::mp4::{Rewritten, box_header, find_in_file, read_at};
 
@@ -41,19 +42,19 @@ pub enum DataTracks {
     Nothing,
     /// Written into the new file.
     Copied,
-    /// Not written (a full disk, a fragmented video, a table that cannot be read): the new file
-    /// as FFmpeg made it, without them.
+    /// Not written (a full disk, a fragmented video, a table that cannot be read or asks for more
+    /// than the original holds): the new file as FFmpeg made it, without them.
     NotWritten,
     /// Left out by Convert: the format chosen cannot hold them (MKV, WebM, AVI, GIF).
     NotHeld,
 }
 
 /// A box: its type, all of it, the size of its header.
-type Kid<'a> = ([u8; 4], &'a [u8], usize);
+pub(crate) type Kid<'a> = ([u8; 4], &'a [u8], usize);
 
 /// The boxes inside `b`, the content of a box. A few bytes left at the end, too short for a
 /// box, are left out. `None` for a box cut off.
-fn kids(mut b: &[u8]) -> Option<Vec<Kid<'_>>> {
+pub(crate) fn kids(mut b: &[u8]) -> Option<Vec<Kid<'_>>> {
     let mut v = Vec::new();
     while b.len() >= 8 {
         let (kind, size) = box_header(b)?;
@@ -69,18 +70,18 @@ fn kids(mut b: &[u8]) -> Option<Vec<Kid<'_>>> {
 }
 
 /// The content of the first box along `path` inside `b`.
-fn content<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
+pub(crate) fn content<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
     path.iter().try_fold(b, |b, kind| kids(b)?.into_iter().find(|k| &k.0 == *kind).map(|(_, whole, header)| &whole[header..]))
 }
 
 /// A box of 32-bit size.
-fn make(kind: &[u8; 4], content: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn make(kind: &[u8; 4], content: &[u8]) -> Option<Vec<u8>> {
     let size = u32::try_from(content.len() + 8).ok()?;
     Some([&size.to_be_bytes()[..], kind, content].concat())
 }
 
 /// `b` (a box's content) with each box `kind` made again by `f` from its content.
-fn replaced(b: &[u8], kind: &[u8; 4], mut f: impl FnMut(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+pub(crate) fn replaced(b: &[u8], kind: &[u8; 4], mut f: impl FnMut(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(b.len());
     for (k, whole, header) in kids(b)? {
         if &k == kind {
@@ -92,11 +93,11 @@ fn replaced(b: &[u8], kind: &[u8; 4], mut f: impl FnMut(&[u8]) -> Option<Vec<u8>
     Some(out)
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn u64_at(b: &[u8], at: usize) -> Option<u64> {
+pub(crate) fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
 
@@ -130,7 +131,7 @@ fn timescale(moov: &[u8]) -> Option<u32> {
 }
 
 /// A table of a sample table box: its entries of `width` bytes after the version and the count.
-fn table(b: &[u8], width: usize) -> Option<impl Iterator<Item = &[u8]>> {
+pub(crate) fn table(b: &[u8], width: usize) -> Option<impl Iterator<Item = &[u8]>> {
     let count = usize::try_from(u32_at(b, 4)?).ok()?;
     let entries = b.get(8..8usize.checked_add(count.checked_mul(width)?)?)?;
     Some(entries.chunks_exact(width))
@@ -318,7 +319,7 @@ fn with_tracks(copy: &[u8], original: &[u8], tracks: &[Data], base: u64) -> Opti
 
 /// The `moov` of the MP4 or MOV `f`, whole, with where it starts. `None` without one, or one
 /// too large to read.
-fn moov_of(f: &mut (impl Read + Seek)) -> std::io::Result<Option<(u64, Vec<u8>)>> {
+pub(crate) fn moov_of(f: &mut (impl Read + Seek)) -> std::io::Result<Option<(u64, Vec<u8>)>> {
     let len = f.seek(SeekFrom::End(0))?;
     let Some((at, size)) = find_in_file(f, len, b"moov")? else { return Ok(None) };
     Ok(read_at(f, at, size)?.map(|m| (at, m)))
@@ -333,26 +334,35 @@ pub fn has_data_tracks(path: &Path) -> bool {
 
 /// The data tracks of `original` copied into `copy`, an MP4 or MOV that FFmpeg made from it with
 /// `moov` last. On a write that fails (a full disk) the copy is put back as FFmpeg made it and
-/// `NotWritten` returned; `Err` only when that fails too, and the copy may then be cut off.
-pub fn copy_data_tracks(original: &Path, copy: &Path) -> std::io::Result<DataTracks> {
-    copy_data_tracks_with(original, copy, |path| std::fs::OpenOptions::new().read(true).write(true).open(path))
+/// `NotWritten` returned; `Err` when that fails too, and the copy may then be cut off, or at
+/// Cancel (`Interrupted`), the copy put back.
+pub fn copy_data_tracks(original: &Path, copy: &Path, cancel: &AtomicBool) -> std::io::Result<DataTracks> {
+    copy_data_tracks_with(original, copy, |path| std::fs::OpenOptions::new().read(true).write(true).open(path), cancel)
 }
 
 /// `copy_data_tracks`, with the copy opened by `open`.
-pub(crate) fn copy_data_tracks_with<C: Rewritten>(original: &Path, copy: &Path, open: fn(&Path) -> std::io::Result<C>) -> std::io::Result<DataTracks> {
+pub(crate) fn copy_data_tracks_with<C: Rewritten>(original: &Path, copy: &Path, open: fn(&Path) -> std::io::Result<C>, cancel: &AtomicBool) -> std::io::Result<DataTracks> {
     let mut o = std::fs::File::open(original)?;
     let Some((_, omoov)) = moov_of(&mut o)? else { return Ok(DataTracks::Nothing) };
     let Some(tracks) = data_tracks(&omoov[8..]) else { return Ok(DataTracks::NotWritten) };
     if tracks.is_empty() {
         return Ok(DataTracks::Nothing);
     }
+    // The chunks of a real track do not overlap: together they are never more than the original. A
+    // table made to repeat them would fill the disk, so nothing is written. Held under the length
+    // of a file, the sums from here on (`with_tracks`) cannot overflow.
+    let whole = o.metadata()?.len();
+    let payload = tracks.iter().flat_map(|t| &t.chunks).try_fold(0u64, |sum, c| sum.checked_add(c.1)).filter(|sum| *sum <= whole);
+    let Some(payload) = payload else {
+        log!("mp4: the camera's data tracks not written: their tables ask for more than the original's {whole} bytes");
+        return Ok(DataTracks::NotWritten);
+    };
     let mut c = open(copy)?;
     let len = c.seek(SeekFrom::End(0))?;
     let Some((at, cmoov)) = moov_of(&mut c)?.filter(|(at, m)| at + m.len() as u64 == len) else { return Ok(DataTracks::NotWritten) };
-    let payload: u64 = tracks.iter().flat_map(|t| &t.chunks).map(|c| c.1).sum();
     let header = if payload + 8 > u64::from(u32::MAX) { 16 } else { 8 };
     let Some(moov) = cmoov.get(8..).and_then(|copied| with_tracks(copied, &omoov[8..], &tracks, at + header)) else { return Ok(DataTracks::NotWritten) };
-    match write(&mut c, &mut o, (at, header, payload), &tracks, &moov) {
+    match write(&mut c, &mut o, (at, header, payload), &tracks, &moov, cancel) {
         Ok(()) => Ok(DataTracks::Copied),
         Err(e) => {
             log!("mp4: the camera's data tracks not written ({e}): the copy put back as FFmpeg made it");
@@ -360,13 +370,14 @@ pub(crate) fn copy_data_tracks_with<C: Rewritten>(original: &Path, copy: &Path, 
             c.seek(SeekFrom::Start(at))?;
             c.write_all(&cmoov)?;
             c.set_len(at + cmoov.len() as u64)?;
-            Ok(DataTracks::NotWritten)
+            if e.kind() == std::io::ErrorKind::Interrupted { Err(e) } else { Ok(DataTracks::NotWritten) }
         }
     }
 }
 
-/// From `at` on in `c`: an `mdat` with the samples of `tracks` read from `o`, then `moov`.
-fn write(c: &mut impl Rewritten, o: &mut std::fs::File, (at, header, payload): (u64, u64, u64), tracks: &[Data], moov: &[u8]) -> std::io::Result<()> {
+/// From `at` on in `c`: an `mdat` with the samples of `tracks` read from `o`, then `moov`;
+/// `Interrupted` at Cancel.
+fn write(c: &mut impl Rewritten, o: &mut std::fs::File, (at, header, payload): (u64, u64, u64), tracks: &[Data], moov: &[u8], cancel: &AtomicBool) -> std::io::Result<()> {
     c.seek(SeekFrom::Start(at))?;
     if header == 16 {
         c.write_all(&[&1u32.to_be_bytes()[..], b"mdat", &(payload + 16).to_be_bytes()].concat())?;
@@ -375,9 +386,7 @@ fn write(c: &mut impl Rewritten, o: &mut std::fs::File, (at, header, payload): (
     }
     for &(from, size) in tracks.iter().flat_map(|t| &t.chunks) {
         o.seek(SeekFrom::Start(from))?;
-        if std::io::copy(&mut (&mut *o).take(size), c)? != size {
-            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "the original ends before a chunk of a data track"));
-        }
+        crate::mp4::tags::copy(o, c, size, cancel)?;
     }
     c.write_all(moov)?;
     let end = c.stream_position()?;

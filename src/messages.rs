@@ -105,6 +105,7 @@ impl App {
                 // Shown in a window only when asked from the Help menu (the window is open).
                 // To the page that asked for it, the editor or Save as… (#200).
                 Msg::Original(asked, r) => self.on_original(ctx, asked, r),
+                Msg::EditRead(asked, bytes, seen) => self.on_edit_read(asked, bytes, seen),
                 Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
@@ -132,18 +133,16 @@ impl App {
                 Msg::Saved(asked, r) if self.on_extracted(ctx, &asked, &r) => {}
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
+                Msg::Crypt(ended) => self.on_crypt(*ended),
                 Msg::Compared(r) => self.on_compared(r),
                 Msg::Prepared(base, path, of, r) => self.on_prepared(&base, path, of, r),
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
                 Msg::Renewed(base, store) => self.on_renewed(base, store),
-                Msg::KeptSaved(r) => self.on_kept_saved(r),
+                Msg::KeptSaved(file, r) => self.on_kept_saved(&file, r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
-                Msg::Purged(purged) => {
-                    log!("{purged}");
-                    self.refresh();
-                }
+                Msg::Purged(purged) => self.on_purged(&purged),
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
@@ -151,6 +150,12 @@ impl App {
             }
         }
         self.on_deleted_ok(deleted);
+    }
+
+    /// The thumbnail cache emptied: the thumbnails are made again.
+    fn on_purged(&mut self, said: &str) {
+        log!("{said}");
+        self.refresh();
     }
 
     /// `msg`, out of its `Msg::At`; `None` when it is about paths of a source left meanwhile,
@@ -328,6 +333,12 @@ impl App {
             self.selected = ndirs + i;
             self.cursor = true;
             self.scroll_to_selected = true;
+        }
+        // An encrypted file asks its password, over the grid (#19), also when Show leaves it out.
+        let there = || matches!(self.listings.get(&self.dir), Some(Ok(l)) if l.unseen.iter().any(|n| n == source::name(&start)));
+        if crate::decode::is_encrypted(&start) && (found.is_some() || there()) {
+            self.viewing = None;
+            self.open_decrypt(Some(start));
         }
     }
 
@@ -515,7 +526,7 @@ impl App {
             // 2026-11-21): the folders that hold them are read again, not shown as cached.
             let failed = p.failed.lock().unwrap().iter().map(|(f, _)| f.clone()).collect::<Vec<_>>();
             let links = if cut { [p.links_skipped.lock().unwrap().clone(), p.left.lock().unwrap().clone(), failed].concat() } else { Vec::new() };
-            self.listings.retain(|k, _| *k == open || !links.iter().any(|l| l.starts_with(k.as_str())));
+            self.reread_left(ctx, p.tops.get().map_or("", |[from, _]| from), &dir, &links);
             // (The destination, and a folder inside it, are read again just below.)
             if !open.starts_with(&dir) && links.iter().any(|l| l.starts_with(open.as_str())) {
                 self.relist(open.clone());

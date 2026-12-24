@@ -2,7 +2,8 @@
 //! read, and the metadata it gives. Moved out of `decode.rs` (R21), no change.
 //! Every call into ImageMagick passes `magick_init`, the one door: on Windows ImageMagick is an
 //! add-on downloaded when needed (`component::MAGICK`, #389), and without it the door gives
-//! `MISSING` instead of calling a library that is not there (`magick_win`).
+//! `MISSING` instead of calling a library that is not there (`magick_win`). A file's bytes pass
+//! `magick_door`, which also keeps from it the files it is never given (a Canon CR3).
 
 use super::*;
 
@@ -49,6 +50,59 @@ pub fn present() -> bool {
     return true;
     #[cfg(not(feature = "magick"))]
     false
+}
+
+/// A Canon CR3 (or CRM) by its content, whatever its name: `crx ` as the main brand of its `ftyp`
+/// box, whatever size the box says, or among the compatible ones, as rawler tells it.
+pub(crate) fn is_cr3(bytes: &[u8]) -> bool {
+    /// More than any `ftyp` box holds; a box without a plain size is looked at up to here.
+    const MOST: usize = 4096;
+    if bytes.get(4..8) != Some(b"ftyp") {
+        return false;
+    }
+    let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let end = if size < 16 { MOST } else { size.min(MOST) }.min(bytes.len());
+    let brand = |at: usize| bytes.get(at..at + 4) == Some(b"crx ");
+    brand(8) || (16..end).step_by(4).any(brand)
+}
+
+/// A Canon CR3 or CRM by its name: only rawler reads them, so ImageMagick is not offered for one.
+pub(crate) fn is_cr3_name(name: &str) -> bool {
+    ext(name).is_some_and(|e| CR3.contains(&e.as_str()))
+}
+
+/// The extensions of the files of `is_cr3`.
+const CR3: [&str; 2] = ["cr3", "crm"];
+
+/// Compressed whole, with gzip or bzip2: not given to ImageMagick. No picture EyeCanSee gives it
+/// starts so.
+#[cfg(feature = "magick")]
+fn packed(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1F, 0x8B]) || bytes.starts_with(b"BZh")
+}
+
+#[cfg(all(test, feature = "magick"))]
+thread_local! {
+    /// Files `magick_door` let through on this thread.
+    pub(super) static LET_IN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The door for a file's bytes, in front of every call that hands them to ImageMagick: a Canon
+/// CR3 never passes, whatever its name and the format asked for, only rawler reads it; nor does a
+/// compressed file (`packed`). Then `magick_init`: after, so that such a file is not said to need
+/// the additional formats, which would not open it.
+#[cfg(feature = "magick")]
+pub(super) fn magick_door(bytes: &[u8]) -> std::result::Result<(), String> {
+    if is_cr3(bytes) {
+        return Err("a Canon CR3 file is not given to ImageMagick".into());
+    }
+    if packed(bytes) {
+        return Err("a compressed file is not given to ImageMagick".into());
+    }
+    magick_init()?;
+    #[cfg(test)]
+    LET_IN.set(LET_IN.get() + 1);
+    Ok(())
 }
 
 /// ImageMagick after another reader failed with `e` (a RAW rawler does not know, a file its own
@@ -108,10 +162,12 @@ pub(super) static MAGICK_POLICY: std::sync::atomic::AtomicBool = std::sync::atom
 
 /// What ImageMagick may do here: read the formats of `magick_reads`, write those EyeCanSee asks
 /// it for (a PSD saved again, the profiles `magick_meta` takes out, MIFF in the tests), start no
-/// other program, apply no filter module, read no list of files named in a file. The same on every
-/// system, whatever `policy.xml` the package brings. From ImageMagick 7.1.2-38 (its commit d6324a1,
-/// `IsCoderAuthorized`) a coder is used only if the name of its module is allowed too: the profiles
-/// are coders of the module META, which no coder is named after.
+/// other program, apply no filter module, read no list of files named in a file. Up to ImageMagick
+/// 7.1.2-37 the same on every system, whatever `policy.xml` the package brings; from 7.1.2-38 (its
+/// commit d9f82b0) what that file forbids stays forbidden, and this can only forbid more (the
+/// `policy.xml` of our packages, ImageMagick's own, forbids nothing). From 7.1.2-38 too (d6324a1,
+/// `IsCoderAuthorized`) a coder is used only if the name of its module is allowed: the profiles are
+/// coders of the module META, which no coder is named after.
 #[cfg(feature = "magick")]
 pub(super) fn magick_policy() -> String {
     let read = magick_reads().join(",");
@@ -131,7 +187,7 @@ pub(super) fn magick_policy() -> String {
 /// The formats ImageMagick may read, by its names: the pictures EyeCanSee opens, by their
 /// extensions (those handed to it, `MAGICK`; the RAW files it develops when rawler cannot; the
 /// others, which may reach it by their content under a wrong extension, `decode_any`), never an
-/// SVG (`resvg` draws those). Not ImageMagick's drawings, documents, scripts, texts or addresses
+/// SVG (`resvg` draws those) nor a Canon CR3 (only rawler reads it: `magick_door` stops it first). Not ImageMagick's drawings, documents, scripts, texts or addresses
 /// (MVG, MSL, PS, PDF, TEXT, URL…), which can read other files or start other programs.
 #[cfg(feature = "magick")]
 pub(super) fn magick_reads() -> Vec<String> {
@@ -139,6 +195,7 @@ pub(super) fn magick_reads() -> Vec<String> {
     let raw = rawler::decoders::supported_extensions().iter().copied();
     let mut names: Vec<String> = MAGICK.iter().chain(EXTRA).chain(HEIF).chain(SONY_RAW).copied().chain(image).chain(raw).chain(["jxl", "jpeg", "tiff"]).map(str::to_uppercase).collect();
     names.retain(|n| kind(&format!("x.{}", n.to_lowercase())).is_some_and(|k| k != Kind::Svg));
+    names.retain(|n| !CR3.contains(&n.to_lowercase().as_str()));
     names.sort();
     names.dedup();
     names
@@ -148,7 +205,7 @@ pub(super) fn magick_reads() -> Vec<String> {
 /// (e.g. TGA) only get here if their dedicated decoder already exists.
 #[cfg(feature = "magick")]
 pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
-    magick_init()?;
+    magick_door(bytes)?;
     if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("ImageMagick: not used by the content without its policy".into());
     }
@@ -176,7 +233,7 @@ pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage>
 /// The pictures of the file as ImageMagick reads them, after their size is checked (`magick_size`).
 #[cfg(feature = "magick")]
 pub(super) fn magick_read(bytes: &[u8], format: Option<&str>) -> Result<magick_rust::MagickWand> {
-    magick_init()?;
+    magick_door(bytes)?;
     let mut wand = magick_rust::MagickWand::new();
     // The extension as a hint: some formats cannot be told from the content (PICT starts with
     // 512 empty bytes). A wrong one fails here and the caller tries again without it.
@@ -203,7 +260,7 @@ const FIRST: &str = "picture[0]";
 /// left to `read_image_blob`.
 #[cfg(feature = "magick")]
 pub(super) fn magick_size(bytes: &[u8], format: Option<&str>) -> Result<bool> {
-    magick_init()?;
+    magick_door(bytes)?;
     let pinged = |name: &str| -> Result<Option<magick_rust::MagickWand>> {
         let mut ping = magick_rust::MagickWand::new();
         if let Some(f) = format {
@@ -258,7 +315,7 @@ pub fn magick_meta(bytes: &[u8]) -> crate::meta_write::Extra {
 /// `MAGICK_POLICY`) or when ImageMagick cannot ping it.
 #[cfg(feature = "magick")]
 pub(super) fn meta_ping(bytes: &[u8]) -> Option<magick_rust::MagickWand> {
-    if magick_init().is_err() || !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
+    if magick_door(bytes).is_err() || !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
     // Only the first picture, the one shown and saved, as `magick_read` reads it: a file of a

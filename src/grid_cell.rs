@@ -177,6 +177,8 @@ impl App {
         let sign = Rect::from_center_size(thumb_rect.center(), egui::Vec2::splat(side * if small { 0.7 } else { 0.45 }));
         let dim = visuals.weak_text_color();
         match self.thumbs.get(&file) {
+            // An encrypted file (#19): the lock, by its name; it is never read here.
+            _ if self.files().get(file).is_some_and(|f| crate::decode::is_encrypted(&f.path)) => icons::paint(painter, Icon::Lock, sign),
             Some(Ok(tex)) => {
                 let size = tex.resolution_vec2();
                 let scale = (side / size.x).min(side / size.y).min(1.0);

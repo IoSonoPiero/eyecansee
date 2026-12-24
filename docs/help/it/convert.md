@@ -4,13 +4,13 @@ Converte tante immagini insieme: in un altro formato, più piccole o più grandi
 
 Converti lavora sui file selezionati nella griglia, così come sono sul disco, tutti con le stesse regolazioni. Per una sola immagine, così come la vedi nel visore o nell'editor, col nome che scegli, c'è [Salva come](save-as.md).
 
-Per una sola immagine con l'anteprima dal vivo usa [Salva come](save-as.md). I video passano dalla stessa finestra: vedi [Convertire i video](convert-video.md).
+I video passano dalla stessa finestra: vedi [Convertire i video](convert-video.md).
 
 ## Avviare la conversione
 
 1. Nella griglia seleziona le immagini (vedi [Selezionare i file](selection.md)). Se non hai selezionato niente, vale l'immagine su cui sta il cursore.
 2. Fai clic su ![Converti…](icon://scaling) nella barra strumenti, oppure scegli **Strumenti > Converti…** (**Ctrl + B**), oppure fai clic destro su uno dei file selezionati e scegli **Converti…**. La finestra si apre sul formato, con le dimensioni **Invariate** e senza rotazione né riflessione; **Ridimensiona > Personalizzata…** la apre sulle dimensioni (vedi più sotto).
-3. Fai le tue scelte nella finestra e premi **Converti**.
+3. Fai le tue scelte nella finestra e premi **Converti**. Ogni parte ha il suo riquadro: **Formato**, **Rotazione e riflessioni**, **Dimensioni**, **Dove**, e uno per i video o per i file audio quando ce ne sono.
 
 La finestra lavora su foto, video e file audio (vedi [Convertire i video](convert-video.md)). Gli altri file selezionati (modelli 3D, disegni CAD) restano fuori: la finestra dice quanti sono, il riepilogo finale quali. Non funziona dal visore, e si fa una conversione alla volta.
 
@@ -61,11 +61,15 @@ Da sapere:
 
 ## Rotazione e riflessioni
 
+Questa parte è chiusa quando si apre la finestra, e la sua riga dice cosa è scelto: **Nessuna rotazione**, oppure per esempio **Rifletti orizzontalmente, 90° in senso orario**. Fai clic sulla riga per aprirla, e di nuovo per chiuderla.
+
 - **Nessuna rotazione**, **90° in senso orario**, **180°** o **90° in senso antiorario**.
 - **Rifletti orizzontalmente** e **Rifletti verticalmente**. Con anche una rotazione, prima si riflette e poi si ruota.
 - Le foto JPEG solo ruotate, nel loro formato, vengono ruotate senza perdere qualità quando le loro dimensioni lo permettono, come fa Salva.
 
 ## Dimensioni
+
+Scegli il tipo di misura dall'elenco; accanto ci sono i numeri da scrivere per quel tipo, se ne ha.
 
 - **Invariate**.
 - **Percentuale dell'originale** (50 % come valore predefinito).
@@ -73,9 +77,9 @@ Da sapere:
 - **Lato lungo**, **Lato corto**, **Larghezza** o **Altezza** di tanti pixel, con le proporzioni: un lato lungo di 1920 porta le foto orizzontali e quelle verticali a 1920 pixel sul loro lato più lungo.
 - **Misura esatta, tagliata al centro**: esattamente la misura scritta; ciò che non entra nelle proporzioni viene tagliato in parti uguali dai due lati.
 - **Misura esatta, deformata**: esattamente la misura scritta, con l'immagine allungata o schiacciata.
-- Se tra i file selezionati ci sono dei video, si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: le altre misure valgono solo per le immagini.
-- **Ingrandisci anche i file più piccoli**: spenta in modo predefinito, così le immagini già più piccole della misura chiesta restano come sono (con una misura esatta, nessun lato diventa più grande di quello dell'originale). Con il formato **Uguale all'originale**, per un'immagine che verrebbe uguale all'originale non si fa nessuna copia, e il messaggio la elenca.
-- **Filtro**, cioè come si calcolano i pixel nuovi: **Lanczos** (il più nitido, quello predefinito), **Catmull-Rom**, **Gaussiano** (morbido), **Bilineare** (veloce), **Pixel più vicino** (tiene i bordi netti della pixel art).
+- Se tra i file selezionati ci sono dei video, si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: le altre misure valgono solo per le immagini, e nell'elenco sono grigie.
+- **Ingrandisci anche i file più piccoli**, che compare quando è scelta una misura: spenta in modo predefinito, così le immagini già più piccole della misura chiesta restano come sono (con una misura esatta, nessun lato diventa più grande di quello dell'originale). Con il formato **Uguale all'originale**, per un'immagine che verrebbe uguale all'originale non si fa nessuna copia, e il messaggio la elenca.
+- **Filtro**, che compare anche lui quando è scelta una misura, per le immagini: dice come si calcolano i pixel nuovi. Si sceglie tra **Lanczos** (il più nitido, quello predefinito), **Catmull-Rom**, **Gaussiano** (morbido), **Bilineare** (veloce), **Pixel più vicino** (tiene i bordi netti della pixel art).
 
 Quando non cambierebbe niente (stesso formato, stesse dimensioni, nessuna rotazione), **Converti** (o **Ridimensiona**) resta spento e una riga rossa lo dice: le immagini perderebbero solo qualità.
 
@@ -83,7 +87,7 @@ Quando non cambierebbe niente (stesso formato, stesse dimensioni, nessuna rotazi
 
 - **Accanto agli originali**.
 - **Nella sottocartella**, col nome che scrivi ("convertite" come nome predefinito). Se non c'è viene creata, e viene tolta di nuovo se non ci è stato salvato niente (lavoro annullato subito, o nessun file che si potesse convertire).
-- **In un'altra cartella, anche su un altro dispositivo**: scrivi una cartella o un indirizzo come nella barra degli indirizzi (`mtp://…` per un telefono, `sftp://…` per un server), oppure premi **Sfoglia…**. La finestra di scelta mostra a sinistra la cartella home, i dischi, i telefoni collegati e i server salvati: fai clic su una cartella per entrarci, poi **Usa questa cartella**. Un server salvato si apre nella cartella da cui parte, come nella griglia. ![Nuova cartella](icon://folder-plus) accanto all'indirizzo crea lì una cartella nuova: una piccola finestra ne chiede il nome, come **Nuova cartella** nella griglia ("Nuova cartella" già scritto e selezionato); scrivi quello che vuoi, poi **Invio** o **Crea**. La finestra di scelta entra poi nella cartella nuova.
+- **In un'altra cartella, anche su un altro dispositivo**: scrivi una cartella o un indirizzo come nella barra degli indirizzi (`mtp://…` per un telefono, `sftp://…` per un server), oppure premi **Sfoglia…**; il campo e il pulsante compaiono quando scegli questa voce. La finestra di scelta mostra a sinistra la cartella home, i dischi, i telefoni collegati e i server salvati: fai clic su una cartella per entrarci, poi **Usa questa cartella**. Un server salvato si apre nella cartella da cui parte, come nella griglia. ![Nuova cartella](icon://folder-plus) accanto all'indirizzo crea lì una cartella nuova: una piccola finestra ne chiede il nome, come **Nuova cartella** nella griglia ("Nuova cartella" già scritto e selezionato); scrivi quello che vuoi, poi **Invio** o **Crea**. La finestra di scelta entra poi nella cartella nuova.
 
 Un nome già presente prende " (2)": nessun file viene mai sovrascritto. Così puoi, per esempio, convertire le foto del telefono direttamente in una cartella del computer.
 

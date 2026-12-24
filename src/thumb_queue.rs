@@ -390,10 +390,10 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
     Some(info)
 }
 
-/// Whether the file called `path` has no size in pixels to read: a model, a drawing, a PDF, or one
-/// that needs an engine not there.
+/// Whether the file called `path` has no size in pixels to read: a model, a drawing, a PDF, one
+/// that needs an engine not there, or an encrypted one, which is never read.
 pub(crate) fn without_pixels(path: &str) -> bool {
-    crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path)
+    crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) || decode::is_encrypted(path)
 }
 
 /// Whether the name `path` is that of a TIFF.

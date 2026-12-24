@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::{Loader, Msg, siblings};
 use crate::decode;
+use crate::replace::seen::Seen;
 use crate::source::File;
 
 impl Loader {
@@ -20,6 +21,13 @@ impl Loader {
             let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
             let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
             let told = tx.clone();
+            // For the editor's saves over it: from its listing on a phone or a server, where the bytes
+            // may come from the copy kept of the file so listed, and nothing is asked for them.
+            let seen = match &listed {
+                _ if !edit => None,
+                Some(f) if crate::kept::remote(&op) => Some(Seen::listed(f)),
+                _ => Some(Seen::of(&op, &path).await),
+            };
             let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
                     let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
@@ -56,8 +64,13 @@ impl Loader {
                     // editor needs the whole XMP to save a phone photo as it was.
                     let mut original = if edit { original } else { original.alone() };
                     let size = bytes.len() as u64;
-                    // An Ultra HDR photo saved as JPEG stays one (#66).
-                    if !edit {
+                    // A page of several is looked for in the file as it is at each save (`edit_page::pages`).
+                    let several = original.mark.is_some_and(|m| m.several);
+                    if let Some(seen) = seen.filter(|_| !several) {
+                        let seen = seen.with(crate::tiff_file::mark::sha256(&bytes));
+                        let _ = told.send(Msg::EditRead(asked, Arc::new(bytes), seen));
+                    } else if !edit {
+                        // An Ultra HDR photo saved as JPEG stays one (#66).
                         original.hdr = crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new()).map(|s| Arc::new(s.beside(original.sidecar.clone())));
                     }
                     let preview = crate::mipmap::Halved::of(decode::preview(&original.image));

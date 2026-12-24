@@ -14,7 +14,7 @@ use crate::source::{Deletion, Store};
 pub(crate) fn last(op: &Store, base: &str, path: &str, away: Option<Away>) -> Last {
     let Some(to) = on_disk(op, path) else { return Last::Saved("off-undo-save-remote") };
     let (Some(away), Some(stamp)) = (away, stamp(&to)) else { return Last::Saved("off-undo-save-gone") };
-    let entry = Entry { from: to.clone(), to, to_path: path.to_string(), from_path: path.to_string(), stamp: Some(stamp), replaced: Some(away) };
+    let entry = Entry { from: to.clone(), to, to_path: path.to_string(), from_path: path.to_string(), stamp: Some(stamp), replaced: Some(away), original: None };
     Last::Local(Record { cut: false, saved: true, to: op.clone(), to_base: base.to_string(), from_base: base.to_string(), entries: vec![entry] })
 }
 

@@ -1,4 +1,4 @@
-//! The picture left while the Save chosen on leaving it (`Leaving`) is not done yet: a phone or a
+//! The picture left while its Save, chosen on leaving it or with Ctrl+S (`Leaving`), is not done yet: a phone or a
 //! server may take long to give the file, and Esc, the arrows and the ✕ did nothing meanwhile. It is
 //! left at once, and the save goes on by itself, over its own file, also with another place open.
 //! What still has to be asked (the new file loses quality, the original would be deleted for good,
@@ -72,10 +72,10 @@ impl Left {
 }
 
 impl App {
-    /// Save chosen on leaving the image `path`, then `after`.
-    pub(super) fn leaving(&self, after: After, path: String, told: source::Deletion) -> Leaving {
+    /// Save chosen on leaving the image `path`, then `after`; `None`: Ctrl+S.
+    pub(super) fn leaving(&self, after: impl Into<Option<After>>, path: String, told: source::Deletion) -> Leaving {
         let of = Of { turn: self.turn, page: self.page_on_screen(&path), seen: self.pages_seen(&path), note: self.only_this_page(&path) };
-        Leaving { after, path, told, of, writing: false }
+        Leaving { after: after.into(), path, told, of, writing: false }
     }
 
     /// The image of `after_save` is left before it is saved: the save goes on by itself.
@@ -90,11 +90,18 @@ impl App {
 
     fn let_go_of_save(&mut self, state: Option<State>) {
         let (Some(l), Some(loader)) = (self.after_save.take(), &self.loader) else { return };
-        // Neither prepared nor written: it waits for FFmpeg, or for an answer.
-        if !self.saving.contains(&l.path) {
-            return;
-        }
-        let state = state.unwrap_or(if l.writing { State::Writing } else { State::Preparing });
+        // Its question open: it goes on where the user is by then. Dropped, nothing more comes of it.
+        let ready = self.save_ready.take_if(|r| r.0 == l.path).map(|r| State::Ready(r.2));
+        let state = match ready.or_else(|| self.save_big.take_if(|b| b.0 == l.path).map(|b| State::TooLarge(b.2))) {
+            Some(_) if state.is_some() => return,
+            Some(asked) => {
+                self.saving.insert(l.path.clone());
+                asked
+            }
+            // Neither prepared nor written: it waits for FFmpeg.
+            None if !self.saving.contains(&l.path) => return,
+            None => state.unwrap_or(if l.writing { State::Writing } else { State::Preparing }),
+        };
         if matches!(state, State::Dropped) {
             self.saving.remove(&l.path);
         }
@@ -141,7 +148,9 @@ impl App {
         let State::Ready(made) = std::mem::replace(&mut l.state, State::Writing) else { return };
         log!("save {:?} {:?} {how:?}, its picture left", l.path, l.of.turn);
         let (path, turn, video) = (l.path.clone(), l.of.turn, made.data.is_empty());
-        let here = l.base == self.base;
+        let (here, base) = (l.base == self.base, l.base.clone());
+        self.note_original(&base, &path);
+        let l = &self.left_saves[at];
         l.loader.write_prepared(path.clone(), turn, made, how);
         // Asked to go where there was nothing (the last picture): still shown, as `save_window` does.
         if here && !video && self.turn == turn && self.viewed(&path) {
@@ -171,11 +180,13 @@ impl App {
         self.left_saves.iter().any(|l| l.at(&self.base, path) && l.unwritten())
     }
 
-    /// `path`, left, is still being saved: told, as from the grid, and `true`. A turn made
-    /// meanwhile would go when the file is written. The same path of another place too: `App::saving`
-    /// does not tell the two apart, and that turn would go without a question.
+    /// `path` is still being saved, left or shown, from the viewer or the grid: told, as from the
+    /// grid, and `true`. A turn made meanwhile would go when the file is written. Not while the
+    /// picture shown is only prepared (`turn_leaving`): turned again, it is not saved. The same path
+    /// of another place too: `App::saving` does not tell the two apart, and that turn would go
+    /// without a question.
     pub(crate) fn told_being_saved(&mut self, path: &str) -> bool {
-        let busy = self.left_saving(path);
+        let busy = self.saving.contains(path) && !(self.turn_leaving() && self.viewed(path));
         if busy {
             let text = self.i18n.t_args("batch-busy", &[("n", "1"), ("name", &md(source::name(path)))]);
             self.tell_notice(Notice::new(self.i18n.t("save-title"), text));
@@ -225,7 +236,7 @@ impl App {
         }
     }
 
-    /// A Save chosen on leaving a picture has nothing written yet (`quit_jobs`).
+    /// A Save from the viewer has nothing written yet, its picture shown or left (`quit_jobs`).
     pub(crate) fn save_being_prepared(&self) -> bool {
         self.turn_leaving() || self.left_saves.iter().any(Left::unwritten)
     }
@@ -237,6 +248,8 @@ impl App {
             self.ending.quit_dropped_turn = self.after_save.as_ref().is_some_and(|l| l.of.turned(self.turn));
             self.drop_the_save();
         }
+        // Left with nowhere to go (the last picture): still shown.
+        self.ending.quit_dropped_turn |= self.left_saves.iter().any(|l| l.unwritten() && l.at(&self.base, &l.path) && self.viewed(&l.path) && l.of.turned(self.turn));
         // What comes of those still prepared is thrown away; of the others nothing more comes.
         for at in (0..self.left_saves.len()).rev() {
             match self.left_saves[at].state {

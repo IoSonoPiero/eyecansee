@@ -41,7 +41,8 @@ pub(crate) fn changed(several: bool) -> &'static str {
 }
 
 /// Whether the file `path` is still the one whose SHA-256 is `seen`: asked after the question of a
-/// save, before writing.
+/// save, before writing. The copy kept of it answers while the file has its size and its date
+/// (`open_copy::kept`).
 pub(crate) async fn still(op: &Store, path: &str, seen: [u8; 32]) -> Result<bool, source::Error> {
     Ok(sha256(&crate::open_copy::read(op, path).await?) == seen)
 }

@@ -10,6 +10,7 @@ The grid shows what is in the open folder: first the ![..](icon://color-up) **..
 - **Audio files**, with their cover and the ![Audio](icon://color-audio) sign, or a musical note when they have no cover.
 - **3D models** and **CAD drawings**, with an image of the model or the drawing. See [3D models](model-3d.md) and [CAD drawings](cad.md).
 - **PDF documents**, with their first page, or a padlock when they need a password. See [PDF documents](pdf.md).
+- **Encrypted files** (`.age`), with a padlock: a double click asks for the password and decrypts them. See [Encrypting files and folders](encrypt.md).
 - **TIFF files with several pages**, with their first page and the number of pages in a small square at the bottom right. For files on a phone or a server EyeCanSee does not download a whole file only to count: a thumbnail made by an earlier version may have no number until you open the file.
 
 Rest the mouse on a file to see its details, in two columns: the full name with its extension (the name under the thumbnail may be cut short), the size, the file date and, once its metadata have been read, the size in pixels. On a folder you see its name.
@@ -48,10 +49,10 @@ Folders always come first. They are sorted by name, or by date when you choose *
 **View > Show** (also in the right-click menu on an empty space in the grid) chooses what the grid shows:
 
 - **Images, videos and audio** (the default): everything.
-- **Images only**: photos, 3D models, CAD drawings and PDF documents, without videos and audio.
+- **Images only**: photos, 3D models, CAD drawings and PDF documents, without videos, audio and encrypted files.
 - **Videos only** or **Audio only**.
 
-The choice stays for every folder until you change it. The status bar counts images (3D models and CAD drawings too), PDF documents, audio files and videos separately.
+The choice stays for every folder until you change it. The status bar counts images (3D models and CAD drawings too), PDF documents, encrypted files, audio files and videos separately.
 
 ## Finding a file by its name
 
@@ -83,8 +84,8 @@ If a thumbnail looks wrong, right-click the file (or several selected files) and
 
 ## The right-click menu
 
-- On a **file**: the actions that work on it, such as Open, Slideshow, Edit image…, Convert…, Resize, Cut, Copy, Rename… and Delete…. With several files selected, the menu works on all of them (see [Selecting files](selection.md)).
-- On a **folder**: Open, New folder inside…, Cut, Copy, Paste into this folder, Add this folder to the bookmarks (see [Bookmarks](bookmarks.md)), Find duplicates…, Rename…, Delete…, Delete for good….
+- On a **file**: the actions that work on it, such as Open, Slideshow, Edit image…, Convert…, Resize, Encrypt with a password… (see [Encrypting files and folders](encrypt.md)), Cut, Copy, Rename… and Delete…. With several files selected, the menu works on all of them (see [Selecting files](selection.md)).
+- On a **folder**: Open, New folder inside…, Cut, Copy, Paste into this folder, Add this folder to the bookmarks (see [Bookmarks](bookmarks.md)), Find duplicates…, Encrypt with a password…, Rename…, Delete…, Delete for good….
 - On an **empty space**: Paste (when you have copied something), Select all, New folder…, Parent folder, Refresh, Show and Find duplicates….
 
 An entry marked with **\*** works only on some of the selected files (for example Convert… on the photos and videos among them, Resize on the photos; folders selected with the files are left out too); a line at the bottom of the menu says so. An entry that works on none of them stays in its place, greyed out: hold the mouse over it to read why (for example "No image among the selected files").

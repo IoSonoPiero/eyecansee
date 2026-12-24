@@ -94,6 +94,45 @@ fn the_title_sorts() {
     assert_eq!((names(&h.app), shown(&h).as_deref()), (DOWN.to_vec(), Some("c.png")));
 }
 
+/// The viewer goes past an encrypted file (#19) in this order too: which files it moves among is
+/// kept by position (`Kinds::clear`), and the rows moved. Before the click the encrypted one is
+/// the first by name, after it the last, as any file without a size.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_viewer_goes_past_the_encrypted() {
+    if own_folder("pixel_order::tests::the_viewer_goes_past_the_encrypted") {
+        return;
+    }
+    let dir = without_a_size("pixels-encrypted", &["a.png.age"]);
+    for (name, side) in [("b.png", 30), ("c.png", 10), ("d.png", 20)] {
+        picture(&dir, name, side, side);
+    }
+    let mut h = details(&dir);
+    // The files the viewer moves among, in order.
+    let among = |app: &App| {
+        let set = app.viewer_set();
+        (0..set.len()).map(|k| app.files()[set.get(k)].path.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(among(&h.app), ["b.png", "c.png", "d.png"], "by name");
+    for (wanted, desc) in [(["c.png", "d.png", "b.png"], false), (["b.png", "d.png", "c.png"], true)] {
+        click(&mut h);
+        assert_eq!(names(&h.app)[3], "a.png.age", "descending {desc}");
+        assert_eq!(among(&h.app), wanted, "descending {desc}");
+    }
+    // Under the viewer, with two marked: the same two, where they are now.
+    h.app.marked = [0, 2].iter().filter_map(|i| h.app.item_path(*i)).collect();
+    h.app.activate(0);
+    h.frame(Vec::new());
+    assert_eq!(among(&h.app), ["b.png", "c.png"], "the marked ones");
+    h.app.act = Some(Act::SortPixels);
+    h.frame(Vec::new());
+    h.until(made, "the other way under the viewer");
+    assert_eq!(among(&h.app), ["c.png", "b.png"], "the marked ones, the other way");
+    h.app.set_sort(SortBy::Name, false);
+    h.app.marked.clear();
+    assert_eq!(among(&h.app), ["b.png", "c.png", "d.png"], "by name again");
+}
+
 /// Another title, or "Sort by" (the order it already shows too), leave the order by resolution;
 /// so does another folder, whose return finds the order chosen; the reading stops.
 #[test]
@@ -290,11 +329,7 @@ fn a_folder_that_does_not_answer() {
     if own_folder("pixel_order::tests::a_folder_that_does_not_answer") {
         return;
     }
-    // Not as root, who reads any folder (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
+    crate::test_skip::as_a_user();
     let dir = mixed("pixels-no-answer");
     let mut h = details(&dir);
     click(&mut h);

@@ -26,6 +26,31 @@ pub(crate) fn skip(why: &str) {
     assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
 }
 
+/// From here on the permissions of files and folders hold for this thread and those it starts, also
+/// as root (the CI's container), who reads and writes everything: without it "the folder cannot be
+/// written" is not tried there. At the top of the test, before a runtime starts its threads.
+#[cfg(unix)]
+pub(crate) fn as_a_user() {
+    #[cfg(target_os = "linux")]
+    {
+        /// CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH, what root passes over the permissions with.
+        const PASS_OVER: u32 = 1 << 1 | 1 << 2;
+        // _LINUX_CAPABILITY_VERSION_3 and this thread; then what it can do now, what it may take back
+        // and what it leaves to a program, in two halves.
+        let head = [0x2008_0522u32, 0];
+        let mut can = [[0u32; 3]; 2];
+        // SAFETY: the two structs of the calls as arrays of their fields, alive for both.
+        let r = unsafe {
+            let got = libc::syscall(libc::SYS_capget, head.as_ptr(), can.as_mut_ptr());
+            // The second too: `access` answers root by it.
+            can[0][0] &= !PASS_OVER;
+            can[0][1] &= !PASS_OVER;
+            (got, libc::syscall(libc::SYS_capset, head.as_ptr(), can.as_ptr()))
+        };
+        assert_eq!(r, (0, 0), "{}", std::io::Error::last_os_error());
+    }
+}
+
 /// `line` on the screen, in one write: straight to the error output, which libtest does not capture
 /// (it does `println!` and `eprintln!`, and shows them only if the test fails).
 pub(crate) fn say(line: &str) {
@@ -52,6 +77,25 @@ pub(crate) fn ffmpeg_turns(name: &str) -> bool {
 /// Whether the variable's value asks for no skip: set and not empty or "0".
 fn no_skip(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Fails as root without `as_a_user`: `unshare --user --map-root-user <test program> permissions_hold`.
+#[cfg(unix)]
+#[test]
+fn permissions_hold_as_root_too() {
+    use std::os::unix::fs::PermissionsExt;
+    as_a_user();
+    let dir = std::env::temp_dir().join(format!("eyecansee-as-a-user-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a"), b"made up").unwrap();
+    let mode = |path: &std::path::Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(&dir.join("a"), 0o000);
+    mode(&dir, 0o500);
+    let here = (std::fs::read(dir.join("a")).is_err(), std::fs::write(dir.join("b"), b"").is_err());
+    let there = std::thread::scope(|s| s.spawn(|| std::fs::write(dir.join("b"), b"").is_err()).join().unwrap());
+    mode(&dir, 0o700);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((here, there), ((true, true), true), "(not read, not written), not written by another thread");
 }
 
 #[test]

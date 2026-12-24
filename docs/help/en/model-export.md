@@ -41,5 +41,5 @@ glTF uses metres. A model whose file says its unit (STEP and IGES in millimetres
 
 ## Good to know
 
-- To save a model as an image instead, see [3D models](model-3d.md) (**Ctrl + Shift + S** in the viewer).
+- To save a model as an image instead, see [3D models](model-3d.md) (**Ctrl + Shift + S**).
 - The models EyeCanSee opens are listed in [Supported formats](formats.md).

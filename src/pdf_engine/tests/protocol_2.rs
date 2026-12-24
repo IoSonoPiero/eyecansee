@@ -142,7 +142,7 @@ fn outside_its_box_the_engine_starts_all_the_same() {
     assert_eq!(Some(child.id()), boxed_id, "the boxed one, not another");
     child.wait().unwrap();
     // Where there is no box. Windows' is tried with programs that need nothing outside it
-    // (`appcontainer_tests.rs`): this one does not start in it (seen in winvm, 21/12).
+    // (`appcontainer_tests.rs`): this one does not start in it (seen on Windows 11, 21/12).
     #[cfg(not(windows))]
     assert!(container::spawn(&mut program(), container::boxed).unwrap().wait().unwrap().success());
 }

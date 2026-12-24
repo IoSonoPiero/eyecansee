@@ -18,12 +18,14 @@ fn patient(wait: Duration, rebuild_wait: Duration) -> &'static Engine {
 
 #[test]
 fn the_answers_of_engine_1_5_are_read() {
-    let said = heard(b"writable 1 0 2 200\nwritable 0 1 0 1\npdf 3 5 0\n%P\nF\xffpdf 1 1 1\nxpages 4\n");
+    let said = heard(b"writable 1 0 2 200\nwritable 0 1 0 1\npdf 3 5 0\n%P\nF\xffpdf 1 1 1\nxpdf 1 1 2\nxpdf 1 1 3\nxpages 4\n");
     assert!(matches!(said[0], Said::Answer(Answer::Writable(Writable { pdfium: true, change: false, signatures: 2, pages: 200 }))));
     assert!(matches!(said[1], Said::Answer(Answer::Writable(Writable { pdfium: false, change: true, signatures: 0, pages: 1 }))));
-    assert!(matches!(&said[2], Said::Answer(Answer::Pdf { pages: 3, new: NewPdf { bytes, stuck: false } }) if bytes == b"%P\nF\xff"));
-    assert!(matches!(&said[3], Said::Answer(Answer::Pdf { pages: 1, new: NewPdf { bytes, stuck: true } }) if bytes == b"x"));
-    assert!(matches!(said[4], Said::Answer(Answer::Pages(4))));
+    assert!(matches!(&said[2], Said::Answer(Answer::Pdf { pages: 3, new: NewPdf { bytes, stuck: false, words: false } }) if bytes == b"%P\nF\xff"));
+    assert!(matches!(&said[3], Said::Answer(Answer::Pdf { pages: 1, new: NewPdf { bytes, stuck: true, words: false } }) if bytes == b"x"));
+    assert!(matches!(&said[4], Said::Answer(Answer::Pdf { new: NewPdf { stuck: false, words: true, .. }, .. })), "protocol 3");
+    assert!(matches!(&said[5], Said::Answer(Answer::Pdf { new: NewPdf { stuck: true, words: true, .. }, .. })), "protocol 3");
+    assert!(matches!(said[6], Said::Answer(Answer::Pages(4))));
 }
 
 /// What is not in the protocol ends the engine: cut short, too large, numbers missing, wrong or
@@ -34,7 +36,7 @@ fn wrong_answers_of_engine_1_5_end_the_engine() {
     let many = format!("pdf {} 3 0\nabc", MAX_PAGES + 1);
     let many_there = format!("writable 1 1 0 {}\n", MAX_PAGES + 1);
     let wrong = [
-        "pdf 3 5 0\nabcd", "pdf 3 5 0\n", "pdf 0 3 0\nabc", "pdf 3 0 0\n", "pdf 3\nabc", "pdf 3 3\nabc", "pdf 3 -3 0\nabc", "pdf 3 3 3\nabc", "pdf 3 3 0 0\nabc", "pdf x 3 0\nabc", "pdf\n",
+        "pdf 3 5 0\nabcd", "pdf 3 5 0\n", "pdf 0 3 0\nabc", "pdf 3 0 0\n", "pdf 3\nabc", "pdf 3 3\nabc", "pdf 3 -3 0\nabc", "pdf 3 3 4\nabc", "pdf 3 3 0 0\nabc", "pdf x 3 0\nabc", "pdf\n",
         &large, "pdf 3 99999999999 0\nabc", &many, "writable 1 1 0\n", "writable 1 1 0 3 4\n", "writable 2 1 0 3\n", "writable 1 2 0 3\n", "writable 1 1 -1 3\n", "writable\n", &many_there,
     ];
     for w in wrong {

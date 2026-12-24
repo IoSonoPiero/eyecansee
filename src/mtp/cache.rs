@@ -16,6 +16,21 @@ thread_local! {
     pub(super) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Folders of a phone asked for their objects on this thread, in order (`read`).
     pub(crate) static READ: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The error of every deletion on a phone of this thread, in place of asking it (as a phone
+    /// that answers nothing, without its 30 s), and the paths it was asked to delete.
+    pub(crate) static REFUSED: std::cell::RefCell<Option<(&'static str, Vec<String>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The error of `REFUSED`, if set, for the deletion of `path`.
+#[cfg(test)]
+pub(super) fn delete_refused(path: &str) -> Result<(), source::Error> {
+    REFUSED.with(|r| match &mut *r.borrow_mut() {
+        Some((id, asked)) => {
+            asked.push(path.to_string());
+            Err((*id, "made up".to_string()))
+        }
+        None => Ok(()),
+    })
 }
 
 /// `dir` about to be asked for its objects (`Phone::kinds`, `list`, `walk`): kept in `READ` by the
@@ -37,9 +52,9 @@ pub(super) fn same_name(handles: &Handles, dir: &str, name: &str) -> bool {
 }
 
 /// `path` deleted, moved or renamed: forgotten, a folder with the paths below it. A file only
-/// by its exact path: "a.jpg.xmp" starts with "a.jpg" and is still there (audit 2.12).
-pub(super) fn forget(handles: &mut Handles, path: &str) {
-    handles.retain(|p, _| if path.ends_with('/') { !p.starts_with(path) } else { p != path });
+/// by its exact path: "a.jpg.xmp" starts with "a.jpg" and is still there (audit 2.12). What was forgotten.
+pub(super) fn forget(handles: &mut Handles, path: &str) -> Vec<(String, ObjectHandle)> {
+    handles.extract_if(|p, _| if path.ends_with('/') { p.starts_with(path) } else { p == path }).collect()
 }
 
 /// `path` deleted, moved or renamed: a folder and the folders below it are no longer read whole.

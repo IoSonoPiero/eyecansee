@@ -23,7 +23,7 @@ If you close EyeCanSee (the window's ✕) while the sheets are going to the prin
 
 At the left there is the sheet, with the image or the page where it will be printed; the dashed line is the edge the printer reaches. Under it you read the size on paper, and in brackets how large that is compared with the true size. With more than one sheet, the arrows show the others.
 
-At the right you choose how everything goes on the sheets. The scaling, the position and the margin stay for the next print.
+At the right, in the first box, you choose how everything goes on the sheets. The scaling, the position and the margin stay for the next print.
 
 - **Image scaling** and **PDF scaling** (each only when there are images, or PDFs, to print):
   - **None**: the true size, made smaller only if it is larger than the paper. This is how PDFs start: an A4 form comes out the same size. If the printer does not reach the edge of the paper, a few millimetres at the edges of the page may not come out.
@@ -35,7 +35,7 @@ At the right you choose how everything goes on the sheets. The scaling, the posi
 
 The sheet always turns like the image or the page.
 
-With more than one sheet, **Sheets to print** says which ones:
+With more than one sheet, the box **Sheets to print** under it says which ones:
 
 - **All**.
 - **Only the page open in the viewer**, when you print a file with several pages from there.

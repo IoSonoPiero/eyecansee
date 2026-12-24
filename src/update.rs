@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::download_fault as dl;
 use crate::fault::said;
 
+pub(crate) mod at_close;
 #[cfg(windows)]
 pub(crate) mod running;
 
@@ -626,10 +627,15 @@ fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
     checked
 }
 
-/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
-/// The caller then closes the window.
-pub fn apply(ready: &Ready) -> Result<(), String> {
-    before_install(ready, PUBLIC_KEYS)?;
+/// `before_install` at the click on the red button: a file refused is said at once, before any
+/// question of the close.
+pub fn check_file(ready: &Ready) -> Result<(), String> {
+    before_install(ready, PUBLIC_KEYS)
+}
+
+/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it. Only
+/// with the window closing and the file just checked (`at_close::install`).
+fn apply(ready: &Ready) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| dl::local("update", &e))?;
     let pid = std::process::id();
     match &ready.kind {
@@ -728,7 +734,7 @@ pub(crate) fn restarted() -> std::io::Result<PathBuf> {
     appimage().map_or_else(crate::new_window::this_program, Ok)
 }
 
-/// EyeCanSee started again once this process has exited (the caller closes the window): after the
+/// EyeCanSee started again once this process has exited (the window closing, `at_close`): after the
 /// video engine is downloaded, which loaded only after a restart on Windows (2026-10-27). It opens
 /// on the last folder, saved at closing.
 pub fn restart() -> Result<(), String> {
@@ -974,7 +980,7 @@ pub(crate) mod tests {
     }
 
     /// Audit 2.22 (#338) with PowerShell itself: a script made as the update's (`quote`, `-Command`)
-    /// copies a file in a folder with ’ and ‘ in its name. Run in winvm: `--ignored
+    /// copies a file in a folder with ’ and ‘ in its name. Run on Windows 11: `--ignored
     /// quoted_paths_run_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -1070,7 +1076,7 @@ pub(crate) mod tests {
     }
 
     /// Audit C.1 with PowerShell itself, in folders with `[` and `]`: an update with the exe
-    /// replaces it, one without leaves the old exe in place. Run in winvm: `--ignored
+    /// replaces it, one without leaves the old exe in place. Run on Windows 11: `--ignored
     /// zip_script_runs_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -1092,7 +1098,7 @@ pub(crate) mod tests {
             std::fs::write(&exe, "old").unwrap();
             let zip = temp.join("EyeCanSee.zip");
             // The zip made by .NET: Compress-Archive of PowerShell 5.1 cannot take a folder named
-            // with "[x]" even with -LiteralPath, so the script itself was never reached (winvm, 28/11).
+            // with "[x]" even with -LiteralPath, so the script itself was never reached (Windows 11, 28/11).
             let pack = format!("$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory({}, {})", quote(&new), quote(&zip));
             let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &pack]).output().unwrap();
             assert!(out.status.success(), "{pack}\n{}", String::from_utf8_lossy(&out.stderr));

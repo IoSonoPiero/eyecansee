@@ -20,7 +20,7 @@ Con più file selezionati, Invio apre il primo, e il visore si muove solo tra qu
 | ←, Backspace, Pag↑ | Foto precedente |
 | Inizio, Fine | Prima, ultima foto |
 
-Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server.
+Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server. I modelli STEP, IGES e BREP si leggono solo quando ci arrivi, così uno lento non fa aspettare le foto vicine.
 
 ## Immagini molto grandi
 
@@ -73,7 +73,7 @@ Una foto si apre adattata alla finestra, e una foto piccola alla sua grandezza v
 
 ## La barra di stato del visore
 
-In fondo: il nome del file, la sua posizione nella cartella (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
+In fondo: il nome del file, la sua posizione nella cartella (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**; mentre il file si salva, anche dalla griglia, **Salvataggio in corso…**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
 
 Il pulsante **Tasti** a destra elenca i tasti di ciò che stai guardando (una foto, un video, un modello 3D o un disegno CAD) e quelli per passare a un altro file e per uscire, divisi in gruppi con un titolo (**Zoom e spostare**, **Altri file**, **Vista e uscire**…); con una finestra aperta sopra (un lavoro in corso, la guida, le Opzioni), anche i tasti di quella finestra, in cima sotto **Adesso**, dove vanno anche i tasti della Misura quando è accesa. I tasti dei file (copia, rinomina, elimina…) funzionano anche nel visore e sono in [Scorciatoie da tastiera](keyboard.md). L'elenco resta finché il mouse sta sul pulsante, o finché non ci fai clic di nuovo.
 

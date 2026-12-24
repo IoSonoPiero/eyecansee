@@ -78,6 +78,21 @@ fn greyed_with_why() {
     }
 }
 
+/// The status bar after Copy and after Cut: one item and several ("1 copiati" for a single one,
+/// D236 of 24/12).
+#[test]
+fn one_item_copied_or_several() {
+    for (code, id, one, several) in [
+        ("en", "status-copied", "1 item copied: Ctrl + V to paste", "3 items copied: Ctrl + V to paste"),
+        ("en", "status-cut", "1 item cut: Ctrl + V to move", "3 items cut: Ctrl + V to move"),
+        ("it", "status-copied", "1 elemento copiato: Ctrl + V per incollare", "3 elementi copiati: Ctrl + V per incollare"),
+        ("it", "status-cut", "1 elemento tagliato: Ctrl + V per spostare", "3 elementi tagliati: Ctrl + V per spostare"),
+    ] {
+        let i18n = crate::i18n::I18n::new(code);
+        assert_eq!([i18n.t_args(id, &[("n", "1")]), i18n.t_args(id, &[("n", "3")])], [one, several], "{code}: {id}");
+    }
+}
+
 /// Point 6: the clipboard read for a paste holds something else, or an image: the copy is stale.
 #[test]
 fn clipboard_of_another_program() {

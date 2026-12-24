@@ -359,7 +359,7 @@ mod tests {
         Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }
     }
 
-    /// Win + V (warmachinew): Windows keeps the press of V, the editor sees only V let go, with no
+    /// Win + V (Windows 11): Windows keeps the press of V, the editor sees only V let go, with no
     /// Ctrl (egui-winit puts no Win in the modifiers off the Mac): no paste, with Win let go after
     /// V or before. A quick Ctrl+V after it still pastes once.
     #[test]
@@ -407,6 +407,12 @@ mod tests {
             h.frame(Vec::new());
         }
         assert_eq!((objects(&h.app), reads.get()), (1, 1), "objects pasted, times read");
+        // While that image is going on the clipboard it is not read (D237): nothing to paste, said.
+        h.app.copy_image.alone = true;
+        h.app.copy_image.set_busy(true);
+        h.frame(vec![v_down(Modifiers::COMMAND)]);
+        h.frame(vec![v_up(Modifiers::COMMAND)]);
+        assert_eq!((objects(&h.app), reads.get()), (1, 1), "read while the image goes on the clipboard");
     }
 
     /// P101W (Piero, Windows): an object copied, then Ctrl and V pressed almost together with

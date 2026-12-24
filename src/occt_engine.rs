@@ -421,3 +421,6 @@ mod win_tests;
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod live_tests;
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod parts_live_tests;

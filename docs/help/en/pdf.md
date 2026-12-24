@@ -83,7 +83,7 @@ What happens when you save:
 - The titles of the bookmarks, also those of the pages left out: they no longer lead anywhere.
 - What belongs to the whole document: attachments, names of layers, title and author, and scripts, which can name a field that is gone.
 - In a PDF protected by a password or by its author, in one that is badly made, and in some forms made with Adobe's XFA system, what was written in the fields. EyeCanSee tells you before saving.
-- In a protected PDF the descriptions of the pictures and the links they name; in a badly made one they may stay too. EyeCanSee does not tell you about these.
+- In some badly made PDFs, the descriptions of the pictures and the comments. EyeCanSee tells you before saving.
 
 To give the pages to someone without any of this, print them to a new PDF instead.
 

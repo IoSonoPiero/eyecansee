@@ -2,9 +2,10 @@
 //! beside its pages, a tree of elements for those who listen to it (ISO 32000, 14.7): the text that
 //! stands for a picture, for an abbreviation, a title. An element all of whose content was on pages
 //! taken out keeps its place in the tree, which other lists of the file name, and nothing of what
-//! it said. The tree itself is not touched: with one that cannot be followed nothing changes.
+//! it said. The tree itself is not touched: with one that cannot be followed nothing changes, and
+//! `without` says so.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, Object};
@@ -41,26 +42,50 @@ struct Tree<'a, F> {
     pdf: &'a Pdf,
     pages_out: &'a HashSet<ObjRef>,
     note_goes: F,
-    seen: HashSet<ObjRef>,
+    /// The objects visited, with the place of the elements, which a file may list twice; `None`: one
+    /// still being followed (a circle), or without a place of its own.
+    seen: HashMap<ObjRef, Option<Place>>,
     visits: usize,
     /// Elements without content of their own, until one above says where they are; then those out.
     open: Vec<(ObjRef, Dict<'a>)>,
     out: Vec<(ObjRef, Dict<'a>)>,
+    /// An element with words, and not on a page that stays, is written inside another: it keeps them.
+    inside: bool,
 }
 
-/// The elements of the pages `pages_out` that say something, written again without it; `note_goes`
-/// tells the notes taken out.
-pub fn without<'a>(pdf: &'a Pdf, root: &Dict<'a>, pages_out: &'a HashSet<ObjRef>, note_goes: impl Fn(ObjRef) -> bool) -> Vec<(ObjRef, Vec<u8>)> {
-    let Some(top) = root.get::<Dict>(b"StructTreeRoot") else { return Vec::new() };
-    let mut tree = Tree { pdf, pages_out, note_goes, seen: HashSet::new(), visits: 0, open: Vec::new(), out: Vec::new() };
+/// The elements of the pages `pages_out` that say something, written again without it, and whether
+/// these are all of them; `note_goes` tells the notes taken out. `bare`: written without any text
+/// (an encrypted file: `forms`), so without /ID too.
+pub fn without<'a>(pdf: &'a Pdf, root: &Dict<'a>, pages_out: &'a HashSet<ObjRef>, note_goes: impl Fn(ObjRef) -> bool, bare: bool) -> (Vec<(ObjRef, Vec<u8>)>, bool) {
+    let Some(top) = root.get::<Dict>(b"StructTreeRoot") else { return (Vec::new(), true) };
+    let mut tree = Tree { pdf, pages_out, note_goes, seen: HashMap::new(), visits: 0, open: Vec::new(), out: Vec::new(), inside: false };
     if tree.kids(&top, None, 0).is_none() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
-    let silent = |(at, dict): &(ObjRef, Dict)| {
-        let drop: Vec<&[u8]> = lex::entries(dict.data())?.into_iter().map(|(k, _)| k).filter(|k| !KEPT.contains(k)).collect();
-        if drop.is_empty() { None } else { Some((*at, lex::rewrite(dict.data(), &drop, &[])?)) }
-    };
-    tree.out.iter().filter_map(silent).collect()
+    let mut all = !tree.inside;
+    let mut silent = Vec::new();
+    for (at, dict) in &tree.out {
+        let Some(mut drop) = said(dict) else {
+            all = false;
+            continue;
+        };
+        if drop.is_empty() {
+            continue;
+        }
+        if bare {
+            drop.push(b"ID");
+        }
+        match lex::rewrite(dict.data(), &drop, &[]).filter(|new| !bare || !lex::has_text(new)) {
+            Some(new) => silent.push((*at, new)),
+            None => all = false,
+        }
+    }
+    (silent, all)
+}
+
+/// The keys of an element that say something; `None` when it cannot be read.
+fn said<'b>(dict: &'b Dict) -> Option<Vec<&'b [u8]>> {
+    Some(lex::entries(dict.data())?.into_iter().map(|(k, _)| k).filter(|k| !KEPT.contains(k)).collect())
 }
 
 impl<'a, F: Fn(ObjRef) -> bool> Tree<'a, F> {
@@ -81,9 +106,10 @@ impl<'a, F: Fn(ObjRef) -> bool> Tree<'a, F> {
         let (at, kid) = match kid {
             MaybeRef::NotRef(o) => (None, o),
             MaybeRef::Ref(r) => {
-                if !self.seen.insert(r) {
-                    return None;
+                if let Some(known) = self.seen.get(&r) {
+                    return *known;
                 }
+                self.seen.insert(r, None);
                 let Some(o) = self.pdf.xref().get::<Object>(r.into()) else { return Some(Place::Nowhere) };
                 (Some(r), o)
             }
@@ -124,7 +150,13 @@ impl<'a, F: Fn(ObjRef) -> bool> Tree<'a, F> {
         if place == Place::Nowhere {
             place = own.unwrap_or(Place::Nowhere);
         }
-        self.open.extend(at.map(|at| (at, dict.clone())));
+        match at {
+            Some(at) => {
+                self.open.push((at, dict.clone()));
+                self.seen.insert(at, Some(place).filter(|p| *p != Place::Nowhere));
+            }
+            None => self.inside |= place != Place::Stays && said(dict).is_none_or(|keys| !keys.is_empty()),
+        }
         match place {
             Place::Out => self.out.extend(self.open.drain(mark..)),
             Place::Stays => self.open.truncate(mark),

@@ -186,7 +186,9 @@ error-device-busy =
 error-device-kde-back = KDE ha ripreso il telefono: chiudi Dolphin e premi di nuovo Libera il telefono.
 error-device-kde = KDE sta usando il telefono (con il suo servizio kiod).
     Premi F5 per aprirlo comunque in EyeCanSee.
-error-no-device = Il dispositivo non è stato trovato: se è collegato, sbloccalo e scegli "Trasferimento file".
+# The -once ones: for a save that nothing tries again by itself (fault::tried_once).
+error-no-device-once = Il dispositivo non è stato trovato: se è collegato, sbloccalo e scegli "Trasferimento file".
+error-no-device = { error-no-device-once }
     EyeCanSee riprova da solo ogni 2 secondi.
 error-phone-disconnected = Il telefono è stato scollegato.
 error-phone-busy =
@@ -195,12 +197,15 @@ error-phone-busy =
 error-phone-timeout = Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato.
 error-phone-name-taken = Il telefono ha rifiutato la copia: nella cartella c'è già un file con quel nome.
     Non è cambiato niente.
-error-not-ready = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
+error-not-ready-once = Il telefono non risponde: sbloccalo e scegli "Trasferimento file" nella sua notifica USB.
+error-not-ready = { error-not-ready-once }
     EyeCanSee riprova da solo ogni 2 secondi.
 error-use-mount = L'accesso diretto al dispositivo non è riuscito.
 settings-unread = Non è stato possibile leggere le tue impostazioni: EyeCanSee è partito con quelle predefinite.
     Il file è rimasto com'era. Le modifiche che fai adesso valgono finché non chiudi EyeCanSee, poi si perdono.
-error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
+error-no-storage-once = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
+    Se è già scelto, stacca e riattacca il cavo.
+error-no-storage = { error-no-storage-once }
     EyeCanSee riprova da solo ogni 2 secondi.
 
 menu-file = File
@@ -350,6 +355,10 @@ transfer-kept-why = { $n ->
     [one] È stato copiato, ma l'originale è rimasto dov'era.
    *[other] Sono stati copiati, ma gli originali sono rimasti dov'erano.
 }
+transfer-in-trash-heading = { $n ->
+    [one] 1 file sostituito nel cestino
+   *[other] { $n } file sostituiti nel cestino
+}
 transfer-kept-name = { $space ->
     [yes] Motivo: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
         Su questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente.
@@ -469,8 +478,8 @@ name-refused-heading = { $n ->
    *[other] { $n } file non copiati per il nome
 }
 name-refused-why = { $n ->
-    [one] Il suo nome non si può usare nella destinazione: è rimasto dov'era.
-   *[other] I loro nomi non si possono usare nella destinazione: sono rimasti dov'erano.
+    [one] Il suo nome non si può usare: è rimasto dov'era.
+   *[other] I loro nomi non si possono usare: sono rimasti dov'erano.
 }
 move-left-heading = { $n ->
     [one] 1 elemento non spostato
@@ -762,8 +771,14 @@ phone-stalled-upload =
     { "**" }{ $name }** andrà ricopiato.
 phone-stalled-why = Perché succede?
 phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.it.md
-status-copied = { $n } copiati: Ctrl + V per incollare
-status-cut = { $n } tagliati: Ctrl + V per spostare
+status-copied = { $n ->
+    [one] 1 elemento copiato: Ctrl + V per incollare
+   *[other] { $n } elementi copiati: Ctrl + V per incollare
+}
+status-cut = { $n ->
+    [one] 1 elemento tagliato: Ctrl + V per spostare
+   *[other] { $n } elementi tagliati: Ctrl + V per spostare
+}
 status-taken-out = { $cut ->
     [yes] Non più tagliati: { $n }
    *[no] Non più copiati: { $n }
@@ -1190,7 +1205,8 @@ convert-no-preview = Per questo formato non c'è l'anteprima: il file si può sa
 convert-calculating = Calcolo della dimensione in corso…
 convert-error = Impossibile convertire: { $detail }
 convert-error-other = Impossibile convertire l'immagine in questo formato.
-convert-actual = 100% (trascina le immagini per spostarti)
+convert-actual-one = 100% (trascina l'immagine per spostarti)
+convert-split = Linea di confronto: a sinistra l'originale, a destra l'immagine convertita. Trascinala, o usa i tasti freccia.
 convert-pixels = { $w } × { $h } pixel
 convert-frame-at = fotogramma a { $time }
 save-frame-subtitles = Con i sottotitoli
@@ -1569,9 +1585,9 @@ hint-grid-tab = Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnal
 hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi non copia più niente
 hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: non copia più i selezionati | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
-hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
-hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 hint-grid-other = Ctrl + Maiusc + D: segnalibri | Ctrl + 1, Ctrl + 2: griglia, dettagli | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Backspace: cartella superiore
@@ -1698,10 +1714,16 @@ default-app-title = App predefinita
 default-app-text =
     Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
     Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi di file che EyeCanSee deve aprire.
+# …-w10: su Windows 10, dove il pulsante apre la pagina generale App predefinite.
+default-app-text-w10 =
+    Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
+    Il pulsante apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**, e infine i tipi di file che deve aprire.
 default-app-button = Rendi EyeCanSee predefinito…
 default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows, dove scegli i tipi di file che apre. Windows lascia fare questa scelta solo a te.
+default-app-hint-w10 = Apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**. Windows lascia fare questa scelta solo a te.
 default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
 default-app-opened = Le Impostazioni di Windows sono aperte su EyeCanSee: scegli lì i tipi, poi torna qui.
+default-app-opened-w10 = Le Impostazioni di Windows sono aperte sulle App predefinite. Scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**, e infine i tipi. Alla fine torna qui.
 default-app-failed = Non è stato possibile aprire le Impostazioni di Windows.
 default-app-pdf = Apri i documenti PDF con EyeCanSee
 default-app-pdf-text = Se vuoi, i PDF si aprono con EyeCanSee quando fai doppio clic.
@@ -1723,6 +1745,7 @@ default-app-explain-gone =
     Altro nella guida (F1).
 convert-file-size = { $size } su disco
 convert-ratio = { $percent }% dell'originale
+convert-named = { $name }:
 convert-format = Formato
 convert-quality = Qualità
 convert-speed = Velocità
@@ -1758,6 +1781,7 @@ convert-name = Nome del file
 convert-save = Salva
 convert-cancel = Annulla
 convert-exists = Esiste già un elemento con questo nome: il file nuovo verrà salvato come { $name }.
+convert-other-ext = Il nome finisce in .{ $ext }, ma il file sarà in formato { $format }.
 convert-saved-elsewhere-title = Immagine salvata
 convert-saved-elsewhere = Salvata come **{ $path }**.
 
@@ -2312,6 +2336,8 @@ pdfpages-save-removed = { $n ->
 }
 # Nella domanda di Salva, Salva come ed Estrai, quando il PDF ha un modulo e qualche pagina resta fuori.
 pdfpages-form = Questo PDF contiene un modulo che EyeCanSee non riesce a ripulire. Ciò che è scritto nei campi delle pagine lasciate fuori **resta dentro il file nuovo**, anche se non si vede più.
+# As pdfpages-form, when the pages or the tags (descriptions of the pictures…) of the PDF cannot be followed; after it when both are said.
+pdfpages-words = Questo PDF è fatto in un modo che EyeCanSee non riesce a ripulire. Le descrizioni delle immagini e i commenti delle pagine lasciate fuori **possono restare dentro il file nuovo**, anche se non si vedono più.
 # Nel nome del file nuovo di Salva come: "scan (modificato).pdf".
 pdfpages-copy-word = modificato
 # Nella barra di stato.
@@ -2319,6 +2345,7 @@ pdfpages-saved = { $name } salvato.
 pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z annulla il salvataggio.
 # Perché Salva e Salva come sono spenti.
 pdfpages-nothing = Non è cambiato niente.
+pdfpages-too-large = Questo PDF è troppo grande per la memoria di questo computer: qui non si possono salvare le modifiche alle pagine né estrarre pagine.
 pdfpages-too-many = Troppe modifiche in una volta sola per il motore PDF. Annulla le ultime finché Salva non funziona, salva, poi fai le altre.
 # Al posto di kept-title, kept-failed-phone e kept-failed-server, per un PDF.
 pdfpages-kept-title = PDF non salvato
@@ -2326,16 +2353,12 @@ pdfpages-kept-phone = **{ $name }** non è stato salvato sul telefono.
 
     { $error }
 
-    L'originale sul telefono è intatto.
-
     Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul telefono:
 
     { $folder }
 pdfpages-kept-server = **{ $name }** non è stato salvato sul server.
 
     { $error }
-
-    L'originale sul server è intatto.
 
     Il PDF nuovo resta su questo computer, in questa cartella, finché non viene salvato sul server:
 
@@ -2433,11 +2456,10 @@ edit-overwrite-title = Sovrascrivi l'originale
 dup-ask-title = Cerca duplicati
 vault-plain-title = Server salvati in chiaro
 vault-rewritten-title = File dei server scritto di nuovo
+# $error: perché, poi kept-original-phone o kept-original-server, tranne quando un file o una cartella lì non si trova.
 kept-failed-phone = **{ $name }** non è stato salvato sul telefono.
 
     { $error }
-
-    L'originale sul telefono è intatto.
 
     L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul telefono:
 
@@ -2446,16 +2468,77 @@ kept-failed-server = **{ $name }** non è stato salvato sul server.
 
     { $error }
 
-    L'originale sul server è intatto.
-
     L'immagine modificata resta su questo computer, in questa cartella, finché non viene salvata sul server:
 
     { $folder }
+kept-original-phone = L'originale sul telefono è intatto.
+kept-original-server = L'originale sul server è intatto.
 kept-retry = Riprova
 kept-open-folder = Apri la cartella
 kept-saved = Salvata come **{ $path }**.
+# The changed versions left on this computer by an earlier start (src/kept/start_ui.rs).
+kept-start-phone = **{ $name }** non è ancora salvato sul telefono.
 
-    La copia su questo computer resta dov'era, finché l'immagine non viene salvata sul telefono o sul server.
+    La versione modificata è su questo computer, l'originale sul telefono è intatto.
+
+    Con **Più tardi** resta qui: EyeCanSee te la ripropone al prossimo avvio.
+kept-start-server = **{ $name }** non è ancora salvato sul server.
+
+    La versione modificata è su questo computer, l'originale sul server è intatto.
+
+    Con **Più tardi** resta qui: EyeCanSee te la ripropone al prossimo avvio.
+# Where the file goes, under its name.
+kept-start-place-phone = Telefono, { $folder }
+kept-start-save-phone = Salva sul telefono
+kept-start-save-server = Salva sul server
+kept-start-later = Più tardi
+kept-start-delete = La versione modificata di **{ $name }** viene eliminata **definitivamente**.
+
+    L'originale non viene toccato.
+kept-start-delete-many = Le versioni modificate di **{ $n } file** vengono eliminate **definitivamente**.
+
+    Gli originali non vengono toccati.
+kept-start-changed-title = Originale cambiato
+kept-start-changed = **L'originale di { $name } è cambiato** dopo la tua modifica.
+
+    { "**" }Sostituisci** mette la tua versione al suo posto: i cambiamenti fatti all'originale si perdono.
+
+    { "**" }Salva accanto** crea **{ $copy }** e lascia l'originale com'è.
+kept-start-unknown = **EyeCanSee non sa se l'originale di { $name } è cambiato** dopo la tua modifica.
+
+    { "**" }Sostituisci** mette la tua versione al suo posto: i cambiamenti fatti all'originale si perdono.
+
+    { "**" }Salva accanto** crea **{ $copy }** e lascia l'originale com'è.
+# After one of the two above: where the original replaced goes.
+kept-start-goes-folder = L'originale va nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristina con **Apri il cestino**.
+kept-start-goes-permanent = L'originale viene eliminato **definitivamente**.
+kept-start-beside = Salva accanto
+kept-start-gone = **{ $name }** non c'è nella cartella.
+
+    { "**" }Salva** lo crea con la tua versione.
+kept-start-many = **{ $n } file** non sono ancora salvati sul telefono o sul server.
+
+    Le versioni modificate sono su questo computer, gli originali sono intatti.
+kept-start-later-text = Con **Più tardi** restano qui: EyeCanSee te le ripropone al prossimo avvio.
+kept-start-folder = Salva in una cartella…
+kept-start-done-title = Salvato
+kept-start-done-phone = **{ $name }** è stato salvato sul telefono.
+kept-start-done-server = **{ $name }** è stato salvato sul server.
+kept-start-done-many = **{ $n } file salvati** al loro posto.
+# $list: a line for each file, its name and the error.
+kept-start-failed = { $k ->
+    [one] **1 file su { $n } non salvato.**
+
+    { $list }
+
+    Resta su questo computer: EyeCanSee te lo ripropone al prossimo avvio.
+   *[other] **{ $k } file su { $n } non salvati.**
+
+    { $list }
+
+    Restano su questo computer: EyeCanSee te li ripropone al prossimo avvio.
+}
+kept-start-folder-done = **{ $n } file** salvati in **{ $folder }**.
 status-modified = Modificata, non salvata
 status-saving = Salvataggio in corso…
 status-preparing = Preparo il salvataggio…
@@ -3462,6 +3545,8 @@ tip-print-text =
     - Stampante, carta e copie le scegli dopo, nella finestra di stampa del sistema.
 tip-rows-title = I file in righe
 tip-rows-text = **Visualizza > Dettagli** (**Ctrl + 2**) mostra una riga per file con nome, tipo, dimensione, risoluzione e data. Un clic su una colonna ordina, un altro inverte.
+tip-encrypt-title = Cifra con una password
+tip-encrypt-text = Tasto destro su file o cartelle, poi **Cifra con una password…**: diventano un file che si apre solo con la password.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare.
 pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.
@@ -3596,3 +3681,141 @@ print-win-long = { $n } fogli: la preparazione può essere lenta e usare molta m
 print-win-paper =
     L'anteprima è su carta { $paper }.
     Stampante e carta si scelgono dopo, nella finestra del sistema: con un'altra carta la misura può cambiare.
+
+# Cifrare e decifrare con una password (#19).
+menu-encrypt = Cifra con una password…
+menu-decrypt = Decifra…
+crypt-off-place = Si può fare solo sui dischi di questo computer: copia prima i file qui.
+crypt-off-choice = Seleziona prima un solo file cifrato (.age).
+crypt-title = Cifra con una password
+crypt-one = **"{ $name }"** diventa un file cifrato.
+crypt-items = { $n ->
+    [one] **1 elemento** diventa un solo file cifrato: da fuori non si vedono nomi, numero e cartelle.
+   *[other] **{ $n } elementi** diventano un solo file cifrato: da fuori non si vedono nomi, numero e cartelle.
+}
+crypt-sidecar-stays = { $n ->
+    [one] **{ $names }** resta in chiaro: vale anche per una foto che non hai scelto.
+   *[other] **{ $names }** restano in chiaro: valgono anche per foto che non hai scelto.
+}
+crypt-name = Nome del file cifrato
+crypt-name-seen = Il nome resta visibile a tutti: se dice troppo, cambialo.
+crypt-password = Password
+crypt-show = Mostra la password
+crypt-weak = Questa password si può indovinare: meglio più parole senza legame tra loro.
+crypt-lost = **Se perdi la password, questi file sono persi.** Nessuno può recuperarli, nemmeno EyeCanSee.
+crypt-destroy = Distruggi gli originali
+crypt-keep = Tieni gli originali
+crypt-skip-check = Salta la verifica (rischio di file rovinati)
+crypt-skip-check-off = Prima di distruggere gli originali il file cifrato si verifica sempre.
+crypt-go = Cifra
+crypt-go-destroy = Cifra e distruggi gli originali
+crypt-will-platters = Vengono sovrascritti e cancellati, senza passare dal cestino. I normali programmi di recupero non dovrebbero ritrovarli.
+crypt-will-flash = Vengono sovrascritti e cancellati, senza passare dal cestino. I normali programmi di recupero non dovrebbero ritrovarli, ma dentro il disco possono restare copie che solo un laboratorio può leggere.
+crypt-will-snapshots = Vengono cancellati, senza passare dal cestino, ma **non si può garantire** che siano irrecuperabili: questo disco può tenerne copie vecchie.
+crypt-will-unknown = Vengono sovrascritti e cancellati, senza passare dal cestino, ma **non si può garantire** che siano irrecuperabili: EyeCanSee non conosce questo tipo di disco.
+crypt-no-undo = Non si può annullare.
+decrypt-title = Decifra
+decrypt-text = Scrivi la password di **"{ $name }"**.
+decrypt-note = I file tornano in questa cartella. Il file cifrato resta dov'è.
+decrypt-go = Decifra
+crypt-at-encrypting = Cifratura di **{ $name }**
+crypt-at-checking = Verifica del file cifrato: **{ $name }**
+crypt-at-destroying = Distruzione degli originali: **{ $name }**
+crypt-at-decrypting = Decifratura di **{ $name }**
+crypt-cancel-destroying = Si ferma dopo il file in corso: quelli già distrutti non tornano.
+crypt-err-title = File non cifrati
+decrypt-err-title = File non decifrato
+crypt-untouched = Gli originali sono intatti.
+crypt-err-password = Password sbagliata, oppure l'inizio del file è rovinato.
+crypt-err-damaged = Il file è rovinato o incompleto, a circa { $where } dall'inizio: non è stato decifrato niente.
+crypt-err-not-age = Questo non è un file cifrato con age.
+crypt-err-newer = Questo file è stato cifrato con una versione più nuova del formato age: serve un EyeCanSee più recente.
+crypt-err-key = Questo file si apre con una chiave, non con una password: EyeCanSee non può decifrarlo.
+crypt-err-work = Per provare la password questo file chiede troppa memoria: è rovinato, o fatto apposta per bloccare il computer.
+crypt-err-name = Dentro c'è un nome che porta fuori dalla cartella, **"{ $name }"**: non è stato scritto niente.
+crypt-err-space = Non c'è abbastanza spazio: servono { $needed }, liberi { $free }.
+crypt-err-fat = Questo disco (FAT32) non tiene file oltre 4 GB. Copia prima i file su un altro disco, o cifra meno file alla volta.
+crypt-err-disk = **"{ $name }"** è un altro disco o una cartella di rete: lì gli originali non si possono distruggere insieme agli altri. Tieni gli originali, oppure apri quel disco e cifra i suoi file da lì.
+crypt-err-changed = **"{ $name }"** è cambiato durante la cifratura: chiudi il programma che lo usa e riprova.
+crypt-err-check = Riletto dal disco, il file cifrato non è uguale a **"{ $name }"**: è stato cancellato. Il disco può avere un problema.
+crypt-err-nothing = Qui non c'è niente che si possa cifrare: solo collegamenti, o file che non si possono leggere.
+crypt-err-read = **"{ $name }"** non si può leggere: { $reason }
+crypt-err-write = Il file nuovo non si può scrivere: { $reason }
+crypt-done-title = File cifrati
+crypt-part-title = Cifratura fatta in parte
+crypt-done = { $n ->
+    [one] 1 file cifrato in **"{ $name }"**.
+   *[other] { $n } file cifrati in **"{ $name }"**.
+}
+crypt-taken = **"{ $name }"** c'era già ed è rimasto com'era: il file cifrato è **"{ $new }"**.
+crypt-checked = Il file cifrato è stato riletto e confrontato con gli originali: è uguale.
+crypt-not-checked = Il file cifrato **non è stato verificato**.
+decrypt-done-title = File decifrati
+decrypt-done = Decifrato in **"{ $name }"**.
+decrypt-taken = **"{ $name }"** c'era già ed è rimasto com'era: i file decifrati sono in **"{ $new }"**.
+crypt-skipped = { $n ->
+    [one] 1 elemento non cifrato, rimasto in chiaro:
+   *[other] { $n } elementi non cifrati, rimasti in chiaro:
+}
+crypt-skip-link = è un collegamento
+crypt-skip-not-file = non è un file normale
+crypt-skip-name = il nome non si può mettere in un archivio
+crypt-skip-unreadable = non si può leggere: { $reason }
+crypt-gone-platters = { $n ->
+    [one] 1 originale sovrascritto e cancellato. I normali programmi di recupero non dovrebbero ritrovarlo.
+   *[other] { $n } originali sovrascritti e cancellati. I normali programmi di recupero non dovrebbero ritrovarli.
+}
+crypt-gone-flash = { $n ->
+    [one] 1 originale sovrascritto e cancellato. I normali programmi di recupero non dovrebbero ritrovarlo, ma dentro il disco possono restare copie che solo un laboratorio può leggere.
+   *[other] { $n } originali sovrascritti e cancellati. I normali programmi di recupero non dovrebbero ritrovarli, ma dentro il disco possono restare copie che solo un laboratorio può leggere.
+}
+crypt-gone-windows = Una copia di prima può essere ancora nei backup, negli snapshot e nei punti di ripristino di Windows: EyeCanSee non può toglierla.
+crypt-gone-snapshots = { $n ->
+    [one] 1 originale cancellato, ma **non si può garantire** che sia irrecuperabile: questo disco può tenerne copie vecchie.
+   *[other] { $n } originali cancellati, ma **non si può garantire** che siano irrecuperabili: questo disco può tenerne copie vecchie.
+}
+crypt-gone-unknown = { $n ->
+    [one] 1 originale sovrascritto e cancellato, ma **non si può garantire** che sia irrecuperabile: EyeCanSee non conosce questo tipo di disco.
+   *[other] { $n } originali sovrascritti e cancellati, ma **non si può garantire** che siano irrecuperabili: EyeCanSee non conosce questo tipo di disco.
+}
+crypt-gone-elsewhere = { $n ->
+    [one] 1 originale cancellato, ma **non si può garantire** che sia irrecuperabile: il disco lo teneva compresso, cifrato da Windows o con parti vuote, e lì sovrascrivere non serve.
+   *[other] { $n } originali cancellati, ma **non si può garantire** che siano irrecuperabili: il disco li teneva compressi, cifrati da Windows o con parti vuote, e lì sovrascrivere non serve.
+}
+crypt-gone-other-name = { $n ->
+    [one] 1 originale tolto solo da qui: lo stesso file ha un altro nome in un'altra cartella, dove **è ancora in chiaro**.
+   *[other] { $n } originali tolti solo da qui: lo stesso file ha un altro nome in un'altra cartella, dove **è ancora in chiaro**.
+}
+crypt-left = { $n ->
+    [one] 1 originale non distrutto:
+   *[other] { $n } originali non distrutti:
+}
+crypt-left-changed = è cambiato dopo la cifratura: è come l'hai lasciato, e nel file cifrato c'è la versione di prima
+crypt-left-no-copy = il file cifrato non c'è più, o è cambiato: l'originale è intatto
+crypt-left-stopped = hai annullato: è intatto
+crypt-left-not-empty = contiene ancora qualcosa
+crypt-left-refused = è intatto, il sistema non l'ha lasciato distruggere: { $reason }
+crypt-left-ruined = è già stato sovrascritto, ma non cancellato: **usa solo quello nel file cifrato**, questo si può eliminare. { $reason }
+crypt-traces = Miniature e dati di questi file possono essere rimasti nella cache: svuotala in Opzioni.
+quit-encrypt-ask = **Una cifratura è ancora in corso.**
+
+    Se chiudi adesso, la cifratura **viene annullata**:
+    - gli originali **restano come sono**
+    - nessun file cifrato **resta a metà**
+quit-encrypt-no = Continua la cifratura
+quit-destroy-ask = **La distruzione degli originali è ancora in corso.**
+
+    Se chiudi adesso, EyeCanSee **finisce il file in corso** e poi si chiude:
+    - quelli già distrutti **non tornano**: sono nel file cifrato
+    - gli altri **restano come sono**
+quit-destroy-no = Continua la distruzione
+quit-decrypt-ask = **Una decifratura è ancora in corso.**
+
+    Se chiudi adesso, la decifratura **viene annullata**:
+    - nessun file decifrato **resta a metà**
+    - il file cifrato **resta dov'è**
+quit-decrypt-no = Continua la decifratura
+crypt-tip = File cifrato: doppio clic per decifrarlo
+status-encrypted = File cifrati: { $n }
+letter-menu-encrypt = F
+letter-menu-decrypt = E

@@ -24,6 +24,8 @@ pub struct Progress {
     /// Destination folders that got something new since the UI last looked: it reads them again,
     /// so a copy shows up while it runs.
     pub touched: Mutex<Vec<String>>,
+    /// Destination folders whose new names are not known to be on the disk yet (`on_disk`).
+    pub unsynced: Mutex<std::collections::BTreeSet<String>>,
     /// Seconds spent looking, for the log.
     pub looked: Mutex<f64>,
     /// When the copy itself started, after looking: the UI works out speed and time left from it.
@@ -66,7 +68,8 @@ pub struct Progress {
     /// box, said as folders at the end (#356: "1 file moved" for a folder).
     pub folders_moved: AtomicUsize,
     /// Files a move copied without moving them: their folder stays whole, with an item below it
-    /// left out for its name (`left_below`); said as copied at the end (audit F.8 of 27/11).
+    /// left out for its name (`left_below`), or the original could not go, or the move stopped
+    /// before it went (`originals::delete`); said as copied at the end (audit F.8 of 27/11).
     pub kept: AtomicUsize,
     /// Why, on FTP: the first folder of the move that could not be told from a link
     /// (`originals::Links::on_ftp`, `ftp::stopped`); said under their count (NOMSP).
@@ -108,6 +111,15 @@ impl Progress {
     /// The folder `to` made by a merge for `from` (`file_undo::Did::Dir`).
     pub(super) fn made_dir(&self, from: &str, to: &str) {
         self.did.lock().unwrap().push(crate::file_undo::Did::Dir { from: from.to_string(), to: to.to_string() });
+    }
+
+    /// The originals of the folder `from` left where they are by a move that copied it
+    /// (`file_undo::Did::Stayed`); nothing when the paste did nothing yet: there is nothing to undo.
+    pub(super) fn stayed(&self, from: &str) {
+        let mut did = self.did.lock().unwrap();
+        if !did.is_empty() {
+            did.push(crate::file_undo::Did::Stayed { from: from.to_string() });
+        }
     }
 }
 

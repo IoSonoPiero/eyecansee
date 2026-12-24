@@ -630,7 +630,7 @@ impl App {
             // Only the start of the message, on one line: the whole one is in the grid (the red
             // paragraph under a phone that is not there filled the column, Piero 20/11).
             Some(Err(e)) => {
-                ui.add(egui::Label::new(crate::error_bar::short_text(ui, e)).truncate()).on_hover_text(e.as_str());
+                crate::theme::one_line(ui, crate::error_bar::short_text(ui, e), e.as_str());
             }
             None => {
                 self.request_listing(dir);
@@ -920,6 +920,71 @@ mod tests {
             let cut: Vec<&String> = painted.iter().filter(|(_, r, c)| *c == clip && r.top() < clip.top() - 0.5 && r.bottom() > clip.top() + 0.5).map(|(t, _, _)| *t).collect();
             assert!(cut.is_empty(), "{height}: {cut:?} cut at the top of the tree");
             h.keep_painted = false;
+        }
+    }
+
+    /// P241 of the 0.80.0: a folder moved in part (a file of it not read), into the folder open: the
+    /// tree stays where it is, the folder open in sight in every frame. The listings of all the
+    /// folders above the file left were dropped, "/" included: the tree, a spinner in its place,
+    /// scrolled to its top. Read again: the destination and, among the folders the move changed,
+    /// the one open in the tree; one closed there is let go, and nothing above them is read.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_moved_in_part_leaves_the_tree_in_place() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("tree::tests::a_folder_moved_in_part_leaves_the_tree_in_place") {
+            return;
+        }
+        const N: usize = 40;
+        let root = folder("tree-part", &["a.png"]);
+        for i in 0..N {
+            std::fs::create_dir(root.join(format!("d{i:02}"))).unwrap();
+        }
+        folder("tree-part/d20/trip", &["left.png"]);
+        let mut h = Harness::new(&root);
+        h.size = egui::vec2(1280.0, 600.0);
+        let here = h.app.dir.clone();
+        let (from, trip, to) = (format!("{here}d20/"), format!("{here}d20/trip/"), format!("{here}d25/"));
+        for from_open in [true, false] {
+            for dir in [&trip, &to] {
+                h.app.set_dir(dir.clone());
+                h.until(|app| !app.reveal && app.listing_pending.is_empty(), "the folder open shown in the tree");
+                settle(&mut h);
+            }
+            for (id, dir) in h.app.tree_rows.clone() {
+                if dir == trip || dir == from {
+                    let mut state = egui::collapsing_header::CollapsingState::load(&h.ctx, id).unwrap();
+                    state.set_open(from_open && dir == from);
+                    state.store(&h.ctx);
+                }
+            }
+            settle(&mut h);
+            assert!([&from, &trip].iter().all(|d| h.app.listings.contains_key(*d)), "read before the move");
+            let p = std::sync::Arc::new(crate::transfer::Progress::default());
+            p.tops.set([from.clone(), to.clone()]).unwrap();
+            p.failed.lock().unwrap().push((format!("{trip}left.png"), ("error-detail", "made up".into())));
+            h.app.transfer = Some((p, true, h.app.base.clone(), to.clone()));
+            h.keep_painted = true;
+            h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Ok(()))).unwrap();
+            // The readings started in that frame, not those still on their way after it: a quick
+            // disk answers within it.
+            crate::loader::LISTED.with(|l| l.borrow_mut().clear());
+            h.frame(Vec::new());
+            assert!(h.app.transfer.is_none(), "the end of the move taken in");
+            let mut read = crate::loader::LISTED.with(|l| l.take());
+            read.sort();
+            read.dedup();
+            let trip_kept = h.app.listings.contains_key(&trip);
+            for k in 0..90 {
+                let seen = h.painted.iter().zip(&h.painted_clip).any(|((t, r), c)| t == "d25" && c.left() < 400.0 && c.contains_rect(*r));
+                assert!(seen, "frame {k}: the folder open not in sight in the tree (d20/ open: {from_open})");
+                h.frame(Vec::new());
+            }
+            let wanted = if from_open { vec![from.clone(), to.clone()] } else { vec![to.clone()] };
+            assert_eq!(read, wanted, "the folders read again (d20/ open in the tree: {from_open})");
+            assert!(!trip_kept, "a folder changed and closed in the tree, kept as it was");
+            h.keep_painted = false;
+            h.app.notice = None;
         }
     }
 

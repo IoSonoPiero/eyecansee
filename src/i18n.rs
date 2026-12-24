@@ -172,6 +172,10 @@ mod tests {
                 paths.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
                 continue;
             }
+            // The encrypted files of the tests are not text.
+            if p.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
             let text = std::fs::read_to_string(&p).unwrap();
             for rest in text.split("\"error-").skip(1) {
                 let tail = rest.split('"').next().unwrap();

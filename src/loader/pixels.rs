@@ -97,8 +97,8 @@ async fn measure(op: &Store, base: &str, file: &File) -> Option<Option<u64>> {
 mod tests {
     use super::*;
 
-    /// The start of a file at most: a size further on is not known, nothing of a sound, a PDF or a
-    /// model is read; one that cannot be read is tried again, not taken for one without a size.
+    /// The start of a file at most: a size further on is not known, nothing of a sound, a PDF, a
+    /// model or an encrypted file is read; one that cannot be read is tried again, not taken for one without a size.
     #[test]
     fn never_read_whole() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -122,6 +122,7 @@ mod tests {
                 #[cfg(feature = "pdf")]
                 ("pages.pdf", Some(&made_up), Some(None), Some(0)),
                 ("model.stl", Some(&made_up), Some(None), Some(0)),
+                ("sealed.png.age", Some(&made_up), Some(None), Some(0)),
                 ("gone.png", None, None, None),
             ] {
                 if let Some(bytes) = bytes {
@@ -143,6 +144,7 @@ mod tests {
     #[test]
     fn files_gone_from_a_phone_cost_no_listing() {
         use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = std::env::temp_dir().join(format!("eyecansee-pixels-gone-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("DCIM/other")).unwrap();

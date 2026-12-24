@@ -221,15 +221,26 @@ impl Harness {
 
     /// `start`, with the settings of the tests changed by `change` first.
     pub fn start_with(address: &str, change: impl FnOnce(&mut Settings)) -> Self {
-        guard();
         let ctx = egui::Context::default();
+        let app = Self::app(&ctx, address, change);
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, clock: None, away: false }
+    }
+
+    /// The app of `start_with` alone, also for a test with a real window.
+    pub fn app(ctx: &egui::Context, address: &str, change: impl FnOnce(&mut Settings)) -> App {
+        guard();
         let mut settings = Settings { check_updates: false, tips: false, local_permanent: true, servers_plain_warned: true, ..Settings::default() };
         // The first-start window closed already, or it would come over the grid (PAV).
         settings.welcome_seen = true;
         settings.addons_offered = crate::component::addons().iter().map(|a| a.component.kind.to_string()).collect();
         change(&mut settings);
-        let app = App::new(&ctx, settings, Some(address.to_string()));
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, clock: None, away: false }
+        let mut app = App::new(ctx, settings, Some(address.to_string()));
+        // Never a copy that asks to be counted (#443), wherever the test program runs from: copied
+        // out of `target` on Windows it is a zip for `copy_count`, and the first-start
+        // window came over the grid and the viewer with that question, taking the clicks (SCW,
+        // 23/12). The tests of the question turn it on after the start.
+        app.first_start_after.count = false;
+        app
     }
 
     /// One frame, with `events` (keys) as the window would give them.

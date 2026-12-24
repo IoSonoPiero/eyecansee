@@ -6,6 +6,8 @@ width 1000
 3 mark Sunset.jpg
 3 mark Wilderness.jpg
 4 act batch
-8 click 286 378
+5 click 347 424   # Size
+6 click 307 502   # Inside, in its list
+6.5 move 300 760
 9 shot
 9.5 end

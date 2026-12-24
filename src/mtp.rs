@@ -30,6 +30,7 @@ mod busy;
 mod cache;
 mod download;
 mod events;
+mod gone;
 mod left;
 mod paced;
 #[cfg(test)]
@@ -46,12 +47,13 @@ mod wait;
 mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
+#[cfg(test)]
+pub(crate) use cache::{READ, REFUSED};
+pub(crate) use across::unanswering;
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
 pub(crate) use busy::{TESTS, copying_for_tests};
-#[cfg(test)]
-pub(crate) use cache::READ;
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
 pub use left::{Tidied, at_exit};
@@ -67,6 +69,8 @@ pub struct Phone {
     handles: Arc<Mutex<HashMap<String, ObjectHandle>>>,
     /// Objects this app added or removed: their events are not news (`events::Own`).
     own: Arc<events::Own>,
+    /// What it deleted a short while ago, not asked for (`gone.rs`).
+    gone: gone::Gone,
     /// Dropped with the phone: the events task stops.
     _events: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Folders whose every child is in `handles` (read with `names` or `walk`, or created here):
@@ -213,6 +217,7 @@ impl Phone {
             open: OnceCell::new(),
             handles: Arc::default(),
             own: Arc::default(),
+            gone: Default::default(),
             _events: Mutex::new(None),
             complete: Arc::default(),
             read_at: Mutex::default(),
@@ -305,6 +310,7 @@ impl Phone {
         let cached = |p: &str| self.handles.lock().unwrap().get(p).copied();
         let handle = match cached(path) {
             Some(h) => h,
+            None if self.just_gone(path) => return Err((NOT_FOUND, path.to_string())),
             None => {
                 // Never seen: list the parent, which records it.
                 Box::pin(self.list(&source::parent(trimmed))).await?;
@@ -324,7 +330,7 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         let located = began.elapsed().as_secs_f32();
         cache::read(dir);
-        let objects = self.queued("list", dir, storage.list_objects(handle)).await;
+        let objects = self.queued_on("list", dir, handle.unwrap_or(ObjectHandle::ROOT), storage.list_objects(handle)).await;
         // Every listing, not only the slow calls of `queued`: DCIM once took 40 s and the log
         // told nothing of it (TD6). The answer has the wait for the phone's turn in it.
         let took = began.elapsed().as_secs_f32();
@@ -388,14 +394,16 @@ impl Phone {
     {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        match self.queued(what, path, read(storage, handle)).await {
+        match self.queued_on(what, path, handle, read(storage, handle)).await {
             // Android can renumber handles during the session: list again and retry once.
             Err(e) if e.is_stale_handle() => {
-                self.handles.lock().unwrap().clear();
-                self.complete.lock().unwrap().clear();
+                // Not for a file deleted while this read waited: replaced, it is read anew.
+                if !self.dead(path, handle) {
+                    self.forget_all();
+                }
                 let (storage, handle) = self.locate(path).await?;
                 let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-                self.queued(what, path, read(storage, handle)).await.map_err(error)
+                self.queued_on(what, path, handle, read(storage, handle)).await.map_err(error)
             }
             r => r.map_err(error),
         }
@@ -406,9 +414,9 @@ impl Phone {
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        self.own.mark(handle);
-        self.queued("delete", path, storage.delete(handle)).await.map_err(error)?;
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        #[cfg(test)]
+        cache::delete_refused(path)?;
+        self.delete_object(&storage, path, handle).await?;
         cache::unread(&mut self.complete.lock().unwrap(), path);
         Ok(())
     }
@@ -500,7 +508,7 @@ impl Phone {
             }
             ((r, _), _) => r.map_err(error)?,
         }
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        self.went(path, None);
         let mut complete = self.complete.lock().unwrap();
         cache::unread(&mut complete, path);
         complete.remove(to_dir);
@@ -521,6 +529,7 @@ impl Phone {
         // Only once the name is free: a rename refused keeps the record of a copy left there
         // (audit 6/12 T.5).
         left::taken(&self.serial, &to);
+        self.back(&to);
         self.own.mark(handle);
         self.queued("rename", path, storage.rename(handle, new_name)).await.map_err(error)?;
         // The folder's paths below it are stale too: the cache fills again at the next listing.
@@ -542,7 +551,7 @@ impl Phone {
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        Ok(self.queued("size", path, storage.get_object_info(handle)).await.map_err(error)?.size)
+        Ok(self.queued_on("size", path, handle, storage.get_object_info(handle)).await.map_err(error)?.size)
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (`transfer::place`),
@@ -1422,7 +1431,7 @@ mod tests {
 
     /// A phone made of the folders under `root` (mtp-rs's virtual phone), its serial and the
     /// `Store` that opens it; `unregister_virtual_device` with the first once done.
-    fn virtual_phone(root: &std::path::Path, what: &str) -> (u64, crate::source::Store) {
+    pub(super) fn virtual_phone(root: &std::path::Path, what: &str) -> (u64, crate::source::Store) {
         use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
         let serial = format!("eyecansee-test-{what}-{}", std::process::id());
         let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.to_path_buf(), read_only: false };

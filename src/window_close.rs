@@ -30,6 +30,8 @@ pub(crate) struct Ending {
     /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
     /// the close is held back.
     pub(crate) quitting: Option<u64>,
+    /// The update to install, or EyeCanSee to open again, as it closes.
+    pub(crate) at_close: crate::update::at_close::AtClose,
 }
 
 /// What is in front when the ✕ is clicked.
@@ -170,6 +172,7 @@ impl App {
             }
             self.files_undo.stay_open();
         }
+        self.at_close_held_back();
         crate::theme::set_quitting(ctx, self.ending.quitting.is_some());
     }
 
@@ -238,8 +241,10 @@ impl App {
 }
 
 impl crate::App {
-    /// The window is closed: `at_exit`, then the process ends in `end_limit` at most.
+    /// The window is closed: what is still to start (`at_close`), `at_exit`, then the process ends
+    /// in `end_limit` at most.
     pub(crate) fn closed(&mut self) {
+        self.start_once_closed();
         self.at_exit();
         if let Some(limit) = self.end_limit() {
             crate::process_end::within(limit);
@@ -297,8 +302,8 @@ pub(crate) mod tests {
         assert!(h.app.viewing.is_some(), "File > Quit closed the viewer");
     }
 
-    /// CQ2: the red button of the update over the viewer: the helper waits for EyeCanSee to exit
-    /// (`update::apply`), and the close went back to the grid, so the update waited. It closes.
+    /// CQ2: the red button of the update over the viewer: the update is installed once EyeCanSee has
+    /// closed (`update::at_close`), and the close went back to the grid, so it waited. It closes.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn cq2_the_update_closes_eyecansee_over_the_viewer() {

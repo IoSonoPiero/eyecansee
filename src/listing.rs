@@ -180,11 +180,37 @@ impl App {
         if held <= kept_files() {
             return;
         }
-        let open = |id| eframe::egui::collapsing_header::CollapsingState::load(ctx, id).is_some_and(|s| s.is_open());
-        let open: HashSet<String> = self.tree_rows.iter().filter(|(id, _)| open(*id)).map(|(_, dir)| dir.clone()).collect();
+        let open = self.open_in_tree(ctx);
         let (before, here) = (self.listings.len(), &self.dir);
         self.listings.retain(|k, _| here.starts_with(k.as_str()) || open.contains(k));
         log!("listings: {held} files held, {} folders let go", before - self.listings.len());
+    }
+
+    /// The folders open in the left panel, whose subfolders it draws.
+    fn open_in_tree(&self, ctx: &eframe::egui::Context) -> HashSet<String> {
+        let open = |id| eframe::egui::collapsing_header::CollapsingState::load(ctx, id).is_some_and(|s| s.is_open());
+        self.tree_rows.iter().filter(|(id, _)| open(*id)).map(|(_, dir)| dir.clone()).collect()
+    }
+
+    /// The folders a move changed and could not take away, as they hold something it left (`left`),
+    /// from the folder its items were in (`from`) down: those above it did not change. Read again
+    /// in place if open in the left panel: with its listing dropped, the tree got shorter and
+    /// scrolled to its top (P241 of the 0.80.0). The others are let go, and read when visited. Not
+    /// the open folder nor `to`, the destination: `on_pasted` reads those again.
+    pub(crate) fn reread_left(&mut self, ctx: &eframe::egui::Context, from: &str, to: &str, left: &[String]) {
+        let holds = |k: &str| k.starts_with(from) && left.iter().any(|l| l.starts_with(k));
+        let changed: Vec<String> = self.listings.keys().filter(|k| **k != self.dir && *k != to && holds(k)).cloned().collect();
+        if changed.is_empty() {
+            return;
+        }
+        let open = self.open_in_tree(ctx);
+        for dir in changed {
+            if open.contains(&dir) {
+                self.relist(dir);
+            } else {
+                self.listings.remove(&dir);
+            }
+        }
     }
 
     /// Item renamed: its folder is read again (its place in the order may change) and the item is

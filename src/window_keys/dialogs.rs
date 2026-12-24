@@ -521,3 +521,30 @@ fn a_long_end_scrolls_and_keeps_its_buttons() {
         assert!(up(&h.app), "{id}: Enter on Copy closed the window");
     }
 }
+
+/// #19: the windows of Encrypt and Decrypt with a password.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn tab_goes_through_encrypt_and_decrypt() {
+    if own_folder("window_keys::dialogs::tab_goes_through_encrypt_and_decrypt") {
+        return;
+    }
+    let mut h = on_grid("keys-encrypt");
+    h.app.open_encrypt(None);
+    h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.settled), "the sidecars");
+    tab_goes_through(&mut h, modal("encrypt"), |a| a.crypt.encrypt.is_some(), 5, true);
+    h.key(Key::Tab);
+    h.key(Key::Escape);
+    assert!(!h.app.crypt.asking(), "Esc did not close Encrypt");
+
+    let dir = crate::audit_family_1::folder("keys-decrypt", &[]);
+    std::fs::write(dir.join("a.png.age"), b"made up").unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 1, "the folder");
+    let sealed = h.app.files()[0].path.clone();
+    h.app.open_decrypt(Some(sealed));
+    tab_goes_through(&mut h, modal("decrypt"), |a| a.crypt.decrypt.is_some(), 2, false);
+    h.key(Key::Tab);
+    h.key(Key::Escape);
+    assert!(!h.app.crypt.asking(), "Esc did not close Decrypt");
+}

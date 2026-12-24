@@ -21,9 +21,7 @@ fn a_file_of_this_computer_is_removed() {
     let raising = stop.clone();
     let watched = file.clone();
     let raiser = std::thread::spawn(move || {
-        while !std::fs::metadata(&watched).is_ok_and(|m| m.len() > 0) {
-            std::thread::yield_now();
-        }
+        crate::test_wait::Wait::new().until("something written", || std::fs::metadata(&watched).is_ok_and(|m| m.len() > 0));
         raising.raise();
     });
     // Large, so that it is not whole before the stop.

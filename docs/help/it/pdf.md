@@ -83,7 +83,7 @@ Cosa succede quando salvi:
 - I titoli dei segnalibri, anche quelli delle pagine lasciate fuori: non portano più da nessuna parte.
 - Ciò che appartiene a tutto il documento: allegati, nomi dei livelli, titolo e autore, e gli script, che possono nominare un campo che non c'è più.
 - In un PDF protetto da una password o dal suo autore, in uno fatto male, e in alcuni moduli fatti col sistema XFA di Adobe, ciò che era scritto nei campi. EyeCanSee lo dice prima di salvare.
-- In un PDF protetto, le descrizioni delle immagini e i collegamenti che nominano; in uno fatto male possono restare anche loro. Di questi EyeCanSee non avvisa.
+- In alcuni PDF fatti male, le descrizioni delle immagini e i commenti. EyeCanSee lo dice prima di salvare.
 
 Per dare le pagine a qualcuno senza niente di tutto questo, stampale invece in un PDF nuovo.
 

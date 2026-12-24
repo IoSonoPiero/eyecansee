@@ -233,7 +233,13 @@ enum Write {
     Purge { done: Purged },
     /// Deleted like `Delete`, then `done` is called once they are committed.
     Forget { source: String, paths: Vec<String>, done: Box<dyn FnOnce() + Send> },
+    /// Deleted like `Delete`, and no bytes of them left in the cache file; then `done` is called,
+    /// with whether it went so.
+    Erase { source: String, paths: Vec<String>, done: Erased },
 }
+
+/// What waits for an erase.
+type Erased = Box<dyn FnOnce(bool) + Send>;
 
 /// What waits for a purge: it gets the line for the log.
 type Purged = Box<dyn FnOnce(String) + Send>;
@@ -265,6 +271,7 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
         let (mut trimmed, mut emptied, mut shrink_to) = (0, false, None);
         let mut done = Vec::new();
         let mut purges: Vec<(Purged, rusqlite::Result<usize>)> = Vec::new();
+        let mut erases: Vec<(Erased, bool)> = Vec::new();
         for w in std::iter::once(first).chain(rx.try_iter()) {
             let _ = match w {
                 Write::Save { source, file, data } => tx.execute(
@@ -305,6 +312,12 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                     done.push(d);
                     paths.iter().try_fold(0, |n, path| forget_row(&tx, &source, path).map(|m| n + m))
                 }
+                Write::Erase { source, paths, done: d } => {
+                    // What is deleted from here on is written over with zeros.
+                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| forget_everywhere(&tx, &source, &paths));
+                    erases.push((d, gone.is_ok()));
+                    gone
+                }
             };
         }
         let ended = tx.commit();
@@ -327,7 +340,23 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
             // query can make it give up after the busy timeout; the next VACUUM tries again.
             let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         }
+        if !erases.is_empty() {
+            let clean = erased(&conn) && committed;
+            erases.into_iter().for_each(|(d, gone)| d(gone && clean));
+        }
     }
+}
+
+/// After rows deleted with `secure_delete` on: the zeros put in the file, then the file written
+/// again without its free pages, which keep the rows replaced or deleted before; the WAL, which
+/// has the old pages too, emptied each time. Whether it all went.
+fn erased(conn: &Connection) -> bool {
+    // The first column says that a reader was in the way.
+    let emptied = || conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)).is_ok_and(|busy| busy == 0);
+    let zeros = emptied();
+    let clean = conn.execute_batch("VACUUM").is_ok() && emptied();
+    let _ = conn.pragma_update(None, "secure_delete", false);
+    zeros && clean
 }
 
 /// Everything the cache keeps, and how many thumbnails there were. The thumbnails last: one
@@ -352,6 +381,25 @@ fn forget_row(conn: &Connection, source: &str, path: &str) -> rusqlite::Result<u
     let n = conn.execute("DELETE FROM thumbs WHERE source = ?1 AND path = ?2", params![source, path])?;
     let m = conn.execute("DELETE FROM meta WHERE source = ?1 AND path = ?2", params![source, path])?;
     Ok(n + m + conn.execute("DELETE FROM info WHERE source = ?1 AND path = ?2", params![source, path])?)
+}
+
+/// `forget_row` of `paths`, files of this computer, under every source that has them: "/" and
+/// "/media/stick/" both can.
+fn forget_everywhere(conn: &Connection, source: &str, paths: &[String]) -> rusqlite::Result<usize> {
+    let mut all = conn.prepare("SELECT source FROM thumbs UNION SELECT source FROM meta UNION SELECT source FROM info")?;
+    let mut sources = all.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    sources.retain(|s| s != source && !s.is_empty() && !s.contains("://"));
+    let mut n = 0;
+    for path in paths {
+        n += forget_row(conn, source, path)?;
+        let whole = format!("{source}{path}");
+        for other in &sources {
+            if let Some(rest) = whole.strip_prefix(other.as_str()) {
+                n += forget_row(conn, other, rest)?;
+            }
+        }
+    }
+    Ok(n)
 }
 
 fn send(w: Write) {
@@ -390,6 +438,49 @@ pub fn forget(source: &str, paths: Vec<String>, done: impl FnOnce() + Send + 'st
             }
         }
         None => done(),
+    }
+}
+
+/// `forget`, for files encrypted (#19): their thumbnails, metadata (the place where a photo was
+/// taken) and details leave no bytes in the cache file either. `done`: whether it went so; a busy
+/// or missing cache says no. Once for a job, with all its files: it writes the whole cache file
+/// again. What the disk keeps of the old pages is as for the files themselves.
+/// Under every place of this computer the files were seen through: a stick from its own entry and
+/// from the root of the disk are two sources.
+pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 'static) {
+    {
+        let mut pending = PENDING.lock().unwrap();
+        paths.iter().for_each(|path| drop(pending.remove(path)));
+    }
+    {
+        let mut late = ERASED.lock().unwrap();
+        late.retain(|_, at| at.elapsed() < LATE);
+        late.extend(paths.iter().map(|path| (format!("{source}{path}"), Instant::now())));
+    }
+    match writer() {
+        Some(tx) => {
+            if let Err(e) = tx.send(Write::Erase { source: source.to_string(), paths, done: Box::new(done) })
+                && let Write::Erase { done, .. } = e.0
+            {
+                done(false);
+            }
+        }
+        None => done(false),
+    }
+}
+
+/// The files erased a moment ago, by their whole path, and when: a thumbnail begun before (a slow
+/// video) would be saved after the erase.
+static ERASED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+// ponytail: a minute, longer than a thumbnail takes; a file decrypted back sooner is kept in the
+// cache only when its folder is opened again later.
+const LATE: Duration = Duration::from_secs(60);
+
+/// `w`, saved for `path` of `source`: sent, unless that file was just erased.
+fn send_of(source: &str, path: &str, w: Write) {
+    let late = ERASED.lock().unwrap();
+    if !late.get(&format!("{source}{path}")).is_some_and(|at| at.elapsed() < LATE) {
+        send(w);
     }
 }
 
@@ -542,11 +633,11 @@ pub(crate) fn load_infos(source: &str, files: &[File]) -> Vec<Option<crate::thum
 }
 
 pub fn save_info(source: &str, file: &File, info: &crate::thumb_details::Info) {
-    send(Write::SaveInfo { source: source.to_string(), file: file.clone(), json: info.to_json() });
+    send_of(source, &file.path, Write::SaveInfo { source: source.to_string(), file: file.clone(), json: info.to_json() });
 }
 
 pub fn save_meta(source: &str, file: &File, json: String) {
-    send(Write::SaveMeta { source: source.to_string(), file: file.clone(), json });
+    send_of(source, &file.path, Write::SaveMeta { source: source.to_string(), file: file.clone(), json });
 }
 
 /// Thumbnails waiting for the listing of a file just written (a converted video, a copied or
@@ -610,7 +701,7 @@ pub fn save(source: &str, file: &File, img: &DynamicImage) {
 
 /// A thumbnail as the cache stores it (`encode`, `stored`, `take`).
 pub fn save_data(source: &str, file: &File, data: Vec<u8>) {
-    send(Write::Save { source: source.to_string(), file: file.clone(), data });
+    send_of(source, &file.path, Write::Save { source: source.to_string(), file: file.clone(), data });
 }
 
 pub fn encode(img: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
@@ -1056,6 +1147,78 @@ mod tests {
         assert_eq!(emptied, "thumbnail cache: 2 removed, 0 not removed");
         assert_eq!(refused, "thumbnail cache: 0 removed, 2 not removed; kept by the test");
         assert_eq!(late, "thumbnail cache: 0 removed, 2 not removed; FOREIGN KEY constraint failed");
+    }
+
+    /// #19: a photo encrypted leaves nothing in the cache, not in its free pages nor in the WAL,
+    /// not even of a thumbnail replaced or deleted before; the others stay.
+    #[test]
+    fn erased_rows_leave_no_bytes() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-erase-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("thumbs.db");
+        let _reader = open_at(&db).unwrap();
+        let session = |writes: Vec<Write>| {
+            let conn = open_at(&db).unwrap();
+            let (tx, rx) = channel();
+            writes.into_iter().for_each(|w| tx.send(w).unwrap());
+            drop(tx);
+            write_loop(conn, rx);
+        };
+        let file = |path: &str| File { path: path.into(), size: 1, modified: String::new() };
+        // Made-up contents, long enough for pages of their own.
+        let save = |path: &str, mark: &str| Write::Save { source: "s".into(), file: file(path), data: mark.repeat(3000).into_bytes() };
+        let on_disk = |mark: &str| {
+            ["thumbs.db", "thumbs.db-wal"].iter().any(|f| std::fs::read(dir.join(f)).is_ok_and(|all| all.windows(mark.len()).any(|w| w == mark.as_bytes())))
+        };
+        session(vec![save("mine.jpg", "FIRSTTHUMB"), save("other.jpg", "OTHERTHUMB")]);
+        session(vec![
+            save("mine.jpg", "SECONDTHUMB"),
+            Write::SaveMeta { source: "s".into(), file: file("mine.jpg"), json: "PLACEOFTHEPHOTO".into() },
+            Write::SaveInfo { source: "s".into(), file: file("mine.jpg"), json: "DETAILSOFTHEPHOTO".into() },
+        ]);
+        let mine = ["FIRSTTHUMB", "SECONDTHUMB", "PLACEOFTHEPHOTO", "DETAILSOFTHEPHOTO", "mine.jpg"];
+        assert!(mine[1..].iter().all(|m| on_disk(m)));
+        let (tx, rx) = channel();
+        session(vec![Write::Erase { source: "s".into(), paths: vec!["mine.jpg".into()], done: Box::new(move |ok| tx.send(ok).unwrap()) }]);
+        assert!(rx.recv().unwrap());
+        assert_eq!(mine.iter().filter(|m| on_disk(m)).collect::<Vec<_>>(), Vec::<&&str>::new());
+        assert!(on_disk("OTHERTHUMB"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same through the app's own writer; what waits in memory goes too.
+    #[test]
+    fn erase_through_the_writer() {
+        let file = File { path: "erase-me.jpg".into(), size: 7, modified: "m".into() };
+        save_data("erase", &file, vec![1, 2, 3]);
+        keep(&file.path, 7, vec![1]);
+        let (tx, rx) = channel();
+        erase("erase", vec![file.path.clone()], move |ok| tx.send(ok).unwrap());
+        // Whether no other test was reading at that moment is not looked at.
+        rx.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(stored("erase", &file.path).is_none() && take(&file.path, 7).is_none());
+    }
+
+    /// #19: a file seen from the root of the disk and from its stick's own entry leaves nothing
+    /// under either; a thumbnail begun before the erase and saved after it is dropped.
+    #[test]
+    fn erase_every_place_and_what_comes_late() {
+        let file = |path: &str| File { path: path.into(), size: 7, modified: "m".into() };
+        let (whole, own, beside) = (file("made-up/stick/a.jpg"), file("a.jpg"), file("b.jpg"));
+        save_data("/", &whole, vec![1]);
+        save_data("/made-up/stick/", &own, vec![2]);
+        save_data("/made-up/stick/", &beside, vec![3]);
+        let (tx, rx) = channel();
+        erase("/", vec![whole.path.clone()], move |ok| tx.send(ok).unwrap());
+        rx.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(stored("/", &whole.path).is_none(), "left under the disk");
+        assert!(stored("/made-up/stick/", &own.path).is_none(), "left under the stick");
+        assert!(stored("/made-up/stick/", &beside.path).is_some(), "another file's gone");
+        save_data("/made-up/stick/", &own, vec![4]);
+        save_meta("/", &whole, "{}".into());
+        assert!(written(Duration::from_secs(60)));
+        assert!(stored("/made-up/stick/", &own.path).is_none() && load_meta("/", &whole).is_none(), "saved after the erase");
     }
 
     /// WL: the app keeps the cache in WAL (`open`), where a VACUUM writes the new file into

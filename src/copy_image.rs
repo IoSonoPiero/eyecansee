@@ -195,11 +195,11 @@ fn png(image: &RgbaImage) -> Result<Vec<u8>, String> {
 
 /// arboard's clipboard, kept for the whole run: on X11 the program that copied serves the paste
 /// while it lives (the doc of `arboard::Clipboard`). Used by one copy at a time.
-#[cfg(not(test))]
+#[cfg(any(not(test), windows))]
 static ARBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
 
-#[cfg(not(test))]
-fn through_arboard(image: &RgbaImage, print: u64) -> Copied {
+#[cfg(any(not(test), windows))]
+fn with_arboard(image: &RgbaImage, print: u64) -> Copied {
     let data = arboard::ImageData { width: image.width() as usize, height: image.height() as usize, bytes: std::borrow::Cow::Borrowed(image.as_raw()) };
     let r = ARBOARD.lock().map_err(|_| "clipboard in use".to_string()).and_then(|mut held| {
         if held.is_none() {
@@ -212,21 +212,37 @@ fn through_arboard(image: &RgbaImage, print: u64) -> Copied {
             clipboard_number::remember();
             Copied::Done(print)
         }
-        Err(e) => Copied::Not(Failure::Failed(e)),
+        Err(e) => {
+            clipboard_number::remember_empty();
+            Copied::Not(Failure::Failed(e))
+        }
     }
 }
 
-/// The tests never reach the clipboard of the desktop: the image counts as put.
+#[cfg(not(test))]
+use with_arboard as through_arboard;
+
+/// Asked by the tests by hand of the real clipboard of Windows (`clip_keys::live`).
+#[cfg(all(test, windows))]
+pub(crate) static REAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The tests never reach the clipboard of the desktop: the image counts as put, but with `REAL`.
 #[cfg(test)]
-fn through_arboard(_image: &RgbaImage, print: u64) -> Copied {
+fn through_arboard(image: &RgbaImage, print: u64) -> Copied {
+    let _ = image;
+    #[cfg(windows)]
+    if REAL.load(std::sync::atomic::Ordering::SeqCst) {
+        return with_arboard(image, print);
+    }
     Copied::Done(print)
 }
 
 /// Whether the clipboard holds the image put last still, known without reading it (#430, C3: eframe
 /// reads and decodes a whole PNG on the window's thread to paste it): on Wayland our own source not
 /// replaced since (`wayland_clip::holds`); on Windows the clipboard's number unchanged since the
-/// image went on it (`GetClipboardSequenceNumber`, one more for every change). Through X11 it is
-/// not known: `false`, and the clipboard is read as before.
+/// image went on it (`GetClipboardSequenceNumber`, one more for every change), or since an image
+/// that did not go on it left it empty (D237). Through X11 it is not known: `false`, and the
+/// clipboard is read as before.
 #[cfg(target_os = "linux")]
 pub(crate) fn still_ours() -> bool {
     crate::drag_out::wayland_clip::holds()
@@ -242,20 +258,31 @@ pub(crate) fn still_ours() -> bool {
     false
 }
 
-/// The clipboard's number on Windows when arboard put the image on it.
+/// The clipboard's number on Windows when arboard put the image on it, or left it empty.
 #[cfg(windows)]
 mod clipboard_number {
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    use windows_sys::Win32::System::DataExchange::{CountClipboardFormats, GetClipboardSequenceNumber};
 
     /// 0: none (Windows gives 0 when it cannot say).
     static PUT: AtomicU32 = AtomicU32::new(0);
 
-    #[cfg_attr(test, allow(dead_code))]
     pub(super) fn remember() {
         // SAFETY: no arguments; it only reads the number of the window station.
         PUT.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
+    }
+
+    /// An image not put: arboard empties the clipboard first, and the files copied before it still
+    /// paste (`App::own_image_held`) if it stayed empty. With anything on it (not emptied, another
+    /// program using it, or something copied since) the number is not kept. Read before the count:
+    /// what comes between the two changes it.
+    pub(super) fn remember_empty() {
+        // SAFETY: no arguments; they only read the number and the count, the clipboard not opened.
+        let (number, formats) = unsafe { (GetClipboardSequenceNumber(), CountClipboardFormats()) };
+        if formats == 0 {
+            PUT.store(number, Ordering::SeqCst);
+        }
     }
 
     pub(super) fn holds() -> bool {
@@ -265,10 +292,10 @@ mod clipboard_number {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 mod clipboard_number {
-    #[cfg_attr(test, allow(dead_code))]
     pub(super) fn remember() {}
+    pub(super) fn remember_empty() {}
 }
 
 /// Pixels compared by `fingerprint`, spread over the image: enough to tell two images apart, few

@@ -80,7 +80,7 @@ pub fn options_ui(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut p.name).id_salt(("preset-name", i)).desired_width(130.0).hint_text(t("opt-resize-name")));
                 kind_combo(ui, &mut p.size, i, i18n);
-                crate::batch_page::size_fields(ui, &mut p.size, true, true, i18n);
+                crate::batch_page::size_fields(ui, &mut p.size, true, i18n);
                 if ui.add(crate::icons::small(ui, crate::icons::Line::Close)).on_hover_text(t("opt-resize-remove")).clicked() {
                     remove = Some(i);
                 }

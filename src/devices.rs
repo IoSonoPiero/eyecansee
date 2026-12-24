@@ -259,7 +259,7 @@ fn ntfs_in(mounts: &str, path: &str) -> bool {
 
 /// The type of the file system that holds the absolute `path`, as `mounts` (/proc/self/mounts)
 /// says: the one mounted deepest above it.
-fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
+pub(crate) fn mount_kind<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
     mount_in(mounts, path).map(|(_, _, kind)| kind)
 }
 
@@ -322,7 +322,7 @@ pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
 /// system of this computer, by the mount table `mounts`; from the first item on a share of the
 /// network (gvfs too), or an automount, the rest as written, without touching it: a share that does not answer
 /// would wait, and through gvfs every step on a phone can take seconds (FATTI).
-fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
+pub(crate) fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
     use std::path::{Component, PathBuf};
     let mut todo: Vec<PathBuf> = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().rev().map(|c| PathBuf::from(c.as_os_str())).collect();
     let mut real = PathBuf::from("/");
@@ -405,7 +405,7 @@ const DRIVE_REMOTE: u32 = 4;
 
 /// Whether the root `root` of a path (`Z:\`, `\\server\share\`) is on the network, `GetDriveTypeW`
 /// giving `kind`; `known`: the roots found on the network before, in this run. A share switched
-/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (winvm, 9/12): a root
+/// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (Windows 11, 9/12): a root
 /// `\\server\share\` is of the network all the same, a letter if it was before, so that its
 /// folder keeps its timed reading and comes back by itself (`watch::NetworkReread`). A letter
 /// given to another disk is forgotten.
@@ -760,7 +760,7 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 mod tests {
     use super::*;
 
-    /// Winvm, 9/12: with the share switched off, or the network drive Z: disconnected,
+    /// Windows 11, 9/12: with the share switched off, or the network drive Z: disconnected,
     /// `GetDriveTypeW` gives DRIVE_NO_ROOT_DIR (1), not DRIVE_REMOTE (4): its folder, opened or
     /// read again with F5 then, was not taken for one of the network, had no timed reading and
     /// never came back by itself. A root `\\server\share\` is of the network all the same, a

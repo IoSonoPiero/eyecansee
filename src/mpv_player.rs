@@ -77,7 +77,7 @@ struct Shared {
     #[cfg(test)]
     hold: Option<Hold>,
     /// A test's player with no sound output (`ao=null`, as the tests that open mpv themselves):
-    /// on a computer without one (winvm) a file with sound was dropped (`Player::open_silent`).
+    /// on a computer without one (a virtual machine) a file with sound was dropped (`Player::open_silent`).
     #[cfg(test)]
     silent: bool,
 }
@@ -406,7 +406,7 @@ impl Player {
 
     /// The file plays on and no picture comes (audit 27/11 V.2a): a video track, not a cover, whose
     /// frames all fail to decode, mpv plays the sound on under the spinner to the end of the file.
-    /// Without sound (none in the file, or no sound output: NOAO, winvm 9/12) its time stays at the
+    /// Without sound (none in the file, or no sound output: NOAO, Windows 11 9/12) its time stays at the
     /// start while mpv runs through those frames as fast as it reads them: to the end, all of the
     /// file read, before anything was said. Said once PICTURELESS seconds of the file have played
     /// so (without sound, read for the decoder: `reader_pts`), pauses and, with sound, jumps left

@@ -74,7 +74,7 @@ pub(super) fn give(like: &Like, file: &Path) {
         // SAFETY: a self-relative descriptor read by `GetFileSecurityW`, alive for the calls.
         let read = unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) } != 0;
         let protected = read && control & SE_DACL_PROTECTED != 0;
-        // `SetFileSecurityW` drops "auto-inherited" unless asked for it again (seen in winvm, 30/11).
+        // `SetFileSecurityW` drops "auto-inherited" unless asked for it again (seen on Windows 11, 30/11).
         if read && control & SE_DACL_AUTO_INHERITED != 0 {
             // SAFETY: as above; the copy is ours to change.
             unsafe { SetSecurityDescriptorControl(sd, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ) };

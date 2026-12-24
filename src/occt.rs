@@ -4,7 +4,9 @@
 //! or a server goes to a temporary copy. Its surfaces come back as triangles with their colours
 //! and become a `model::Mesh` for the 3D viewer.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use crate::model::{Builder, Mesh};
@@ -161,8 +163,33 @@ fn read_with(program: Option<PathBuf>, use_: Use, wait: Duration, bytes: &[u8], 
         return Err(crate::occt_engine::endless());
     }
     let program = program.ok_or(MISSING)?;
+    let slow = (use_ == Use::Thumbnail).then(|| slow_key(bytes));
+    if slow.is_some_and(|key| too_slow().contains(&key)) {
+        log!("occt engine: not asked, no thumbnail in time before: {name}");
+        return Err(crate::occt_engine::timeout(wait));
+    }
     let (path, _copy) = engine_file(bytes, &ext)?;
-    mesh(crate::occt_engine::read(&program, &path, kind, use_, wait)?)
+    let read = crate::occt_engine::read(&program, &path, kind, use_, wait);
+    if let Some(key) = slow.filter(|_| read.as_ref().is_err_and(|e| *e == crate::occt_engine::timeout(wait))) {
+        too_slow().insert(key);
+    }
+    mesh(read?)
+}
+
+/// The models whose thumbnail took longer than its time, until EyeCanSee closes: every visit of
+/// their folder started the engine again for each of them, for all of that time. The viewer, which
+/// waits longer, still reads them.
+fn too_slow() -> std::sync::MutexGuard<'static, HashSet<(usize, u64)>> {
+    static MODELS: LazyLock<Mutex<HashSet<(usize, u64)>>> = LazyLock::new(Mutex::default);
+    MODELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What a model is known by in `too_slow`: its bytes, so that one changed is tried again, wherever
+/// it is.
+fn slow_key(bytes: &[u8]) -> (usize, u64) {
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hasher::write(&mut hash, bytes);
+    (bytes.len(), std::hash::Hasher::finish(&hash))
 }
 
 fn mesh(raw: Raw) -> Result<Mesh, String> {
@@ -175,9 +202,8 @@ fn mesh(raw: Raw) -> Result<Mesh, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[test]
     fn names() {
@@ -237,7 +263,7 @@ mod tests {
     /// Doubt DC2 of the audit of 27/11, on Windows: the STEP in `EYECANSEE_STEP_FILE`, copied to a
     /// path of over 260 characters and read as the viewer reads a local file (`local`,
     /// `from_file`), with the engine in `EYECANSEE_OCCT`. The same path in the plain form is
-    /// tried too and only printed: on 4/12 in winvm it gave "not a STEP file, or damaged".
+    /// tried too and only printed: on 4/12 on Windows 11 it gave "not a STEP file, or damaged".
     #[cfg(windows)]
     #[test]
     #[ignore = "needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE"]
@@ -326,7 +352,7 @@ mod tests {
 
     /// The pretend engine of `occt_engine`'s tests: it runs the model it is given as a shell script.
     #[cfg(target_os = "linux")]
-    fn fake(dir: &std::path::Path) -> PathBuf {
+    pub(crate) fn fake(dir: &std::path::Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let program = dir.join(crate::occt_engine::PROGRAM);
         std::fs::write(&program, "#!/bin/sh\n. \"$2\"\n").unwrap();
@@ -390,6 +416,26 @@ mod tests {
         let copy = PathBuf::from(std::fs::read_to_string(&seen).unwrap().trim_end());
         assert!(copy.file_name().unwrap().to_string_lossy().starts_with(&temp_prefix()), "{}", copy.display());
         assert!(!copy.exists(), "{} left", copy.display());
+    }
+
+    /// A model whose thumbnail took longer than its time does not start the engine again at the next
+    /// visit of its folder, and says the same; the viewer still reads it, and so does the
+    /// thumbnail once it is another file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_thumbnail_out_of_time_is_not_tried_again() {
+        let _one = COPIES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_folders::Scratch::new("eyecansee-occt-thumbnail-time");
+        let (engine, seen) = (fake(&dir), dir.join("seen"));
+        let script = format!("echo 'eyecansee-occt-engine 1'\necho started >> '{}'\nexec sleep 30\n", seen.display());
+        let wait = Duration::from_millis(500);
+        let started = |use_: Use, script: &str| {
+            assert_eq!(read_with(Some(engine.clone()), use_, wait, script.as_bytes(), "part.step").err(), Some(crate::occt_engine::timeout(wait)));
+            std::fs::read_to_string(&seen).unwrap().lines().count()
+        };
+        assert_eq!([started(Use::Thumbnail, &script), started(Use::Thumbnail, &script)], [1, 1]);
+        assert_eq!(started(Use::Viewer, &script), 2);
+        assert_eq!(started(Use::Thumbnail, &format!("{script}# changed\n")), 3);
     }
 
     /// What a model is read for, while it is read, and back after (also with a panic).

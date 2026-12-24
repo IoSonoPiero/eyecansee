@@ -274,3 +274,57 @@ fn english_guide_says_add_ons() {
         assert!(!rest.to_lowercase().contains("component"), "{id}.md still says component");
     }
 }
+
+fn guide_page(lang: &str, id: &str) -> &'static str {
+    crate::help::PAGES.iter().find(|p| p.0 == lang && p.1 == id).unwrap().2
+}
+
+/// Buttons a page explains, by the names they have in the program: those of the question of the ✕
+/// during an encryption, whose F1 opens that page, and those of the window of the changes still on
+/// this computer, for one file and for several.
+#[test]
+fn pages_name_the_buttons_as_the_windows_do() {
+    let named: [(&str, &[&str]); 2] = [
+        ("encrypt", &["quit-encrypt-no", "quit-destroy-no", "quit-decrypt-no", "quit-copy-yes", "delete-no"]),
+        ("editor-save", &["kept-start-save-phone", "kept-start-save-server", "menu-save-copy", "save-yes", "kept-start-folder", "menu-delete", "kept-start-later"]),
+    ];
+    for &(lang, _) in LANGS {
+        let i18n = crate::i18n::I18n::new(lang);
+        for (id, buttons) in named {
+            for button in buttons {
+                let name = format!("**{}**", i18n.t(button));
+                assert!(guide_page(lang, id).contains(&name), "{lang}/{id}.md does not name {name}");
+            }
+        }
+    }
+}
+
+/// What the page about encryption says of the originals destroyed is no more than the window
+/// promises (`crypt-will-*`): recovery programs "should not" find them, and nothing is sure on a
+/// disk EyeCanSee does not know.
+#[test]
+fn the_encrypt_page_promises_no_more_than_its_window() {
+    for (lang, hedged, sure, unknown) in [
+        ("en", "should not find", "do not find", "EyeCanSee does not know"),
+        ("it", "non dovrebbero ritrovar", "non ritrovano", "EyeCanSee non conosce"),
+    ] {
+        let i18n = crate::i18n::I18n::new(lang);
+        for id in ["crypt-will-platters", "crypt-will-flash"] {
+            assert!(i18n.t(id).contains(hedged), "{lang}: {id} has other words, look at the page again");
+        }
+        assert!(i18n.t("crypt-will-unknown").contains(unknown), "{lang}: crypt-will-unknown");
+        let page = guide_page(lang, "encrypt");
+        assert!(page.contains(hedged) && !page.contains(sure), "{lang}: the page promises more than the window");
+        assert!(page.contains(unknown), "{lang}: the page leaves out the disk not known");
+    }
+}
+
+/// The Italian guide calls the keys by their Italian names, as the Keys button does.
+#[test]
+fn italian_guide_names_the_keys_in_italian() {
+    for &(_, id, text) in crate::help::PAGES.iter().filter(|p| p.0 == "it") {
+        for key in ["**Home**", "**End**", "**Enter**", "**Space**", "**Del**", "**Shift**", "Shift +"] {
+            assert!(!text.contains(key), "it/{id}.md says {key}");
+        }
+    }
+}

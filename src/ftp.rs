@@ -313,7 +313,8 @@ macro_rules! with {
     }};
 }
 
-// After `with!`, which it uses.
+// After `with!`, which they use.
+mod stamp;
 mod tree;
 pub(crate) use tree::FileTold;
 
@@ -679,8 +680,18 @@ impl Server {
         Ok(())
     }
 
-    /// Renames or moves a file or folder on the server itself (RNFR, RNTO); `to` must be free.
+    /// Renames or moves a file or folder on the server itself (RNFR, RNTO); `to` must be free. The
+    /// server is asked for `to` itself just before, a file by SIZE, a folder by CWD: many servers
+    /// replace a file there with RNTO, and the listings the callers looked at may leave it out
+    /// (vsftpd, the names with a dot: #459). "Already exists" then. A server without SIZE renames
+    /// as before; one that does not answer is not asked for the rename too.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Error> {
+        let there = if from.ends_with('/') { self.check_dir(to).await } else { self.size(to).await.map(drop) };
+        match there {
+            Ok(()) => return Err(("error-exists", to.to_string())),
+            Err(e) if e.0 == SILENT => return Err(e),
+            Err(_) => {}
+        }
         with!(self, from, |c| c.s.rename(abs(from), abs(to)).await)
     }
 
@@ -766,13 +777,16 @@ pub(crate) mod tests {
     mod broken_links;
     mod file_links;
     mod files_told;
+    mod hidden_live;
+    mod hidden_names;
     mod links_listed;
     mod links_off;
     mod links_told;
     mod move_told;
-    mod names_told;
+    pub(crate) mod names_told;
     mod pool;
     mod proftpd_live;
+    mod size_told;
     mod slow;
     mod spaces;
     mod why_told;

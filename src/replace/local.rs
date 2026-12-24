@@ -72,7 +72,7 @@ fn store_path(op: &Store, real: &Path) -> Option<String> {
 
 /// An error of the disk about `file`, as OpenDAL words it: the error bar says it plainly with
 /// the image's name (`fault::recognise`).
-fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> Error {
+pub(super) fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> Error {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     move |e| ("error-detail", format!("{what}, context: {{ path: {name} }} => {e}"))
 }
@@ -204,12 +204,18 @@ fn links(_: &File, meta: &Metadata) -> u64 {
 
 #[cfg(windows)]
 fn links(file: &File, _: &Metadata) -> u64 {
+    by_handle(file).map_or(1, |info| info.nNumberOfLinks.into())
+}
+
+/// What Windows says of the file open as `file`: how many names it has, its disk and number.
+#[cfg(windows)]
+pub(crate) fn by_handle(file: &File) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
     // SAFETY: a plain struct filled by the call, on a handle that stays open meanwhile.
     unsafe {
         let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        if GetFileInformationByHandle(file.as_raw_handle(), &mut info) != 0 { info.nNumberOfLinks as u64 } else { 1 }
+        if GetFileInformationByHandle(file.as_raw_handle(), &mut info) != 0 { Ok(info) } else { Err(std::io::Error::last_os_error()) }
     }
 }
 
@@ -529,6 +535,7 @@ mod tests {
     #[test]
     fn closed_folder_written_in_place() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        crate::test_skip::as_a_user();
         let (dir, op, rt) = setup("closed");
         let closed = dir.join("closed");
         std::fs::create_dir_all(&closed).unwrap();
@@ -537,18 +544,14 @@ mod tests {
         std::fs::set_permissions(closed.join("b.jpg"), std::fs::Permissions::from_mode(0o444)).unwrap();
         let mode = |p: &Path| std::fs::metadata(p).unwrap().mode() & 0o7777;
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
-        // Not as root, who writes anyway.
-        // SAFETY: a plain call without arguments.
-        if unsafe { libc::geteuid() } != 0 {
-            let ino = std::fs::metadata(closed.join("a.jpg")).unwrap().ino();
-            rt.block_on(write_whole(&op, "closed/a.jpg", b"new".to_vec())).unwrap();
-            assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
-            assert_eq!(std::fs::metadata(closed.join("a.jpg")).unwrap().ino(), ino, "written in place");
-            let e = rt.block_on(write_whole(&op, "closed/b.jpg", b"new".to_vec())).unwrap_err();
-            assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("b.jpg".into()))), "{e:?}");
-            assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");
-            assert_eq!((names(&closed), mode(&closed)), (vec!["a.jpg".to_string(), "b.jpg".to_string()], 0o555));
-        }
+        let ino = std::fs::metadata(closed.join("a.jpg")).unwrap().ino();
+        rt.block_on(write_whole(&op, "closed/a.jpg", b"new".to_vec())).unwrap();
+        assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(closed.join("a.jpg")).unwrap().ino(), ino, "written in place");
+        let e = rt.block_on(write_whole(&op, "closed/b.jpg", b"new".to_vec())).unwrap_err();
+        assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("b.jpg".into()))), "{e:?}");
+        assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");
+        assert_eq!((names(&closed), mode(&closed)), (vec!["a.jpg".to_string(), "b.jpg".to_string()], 0o555));
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }

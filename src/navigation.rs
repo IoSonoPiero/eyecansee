@@ -188,6 +188,7 @@ impl App {
         self.page_choice.close();
         // Save chosen on leaving an image of the place left: it goes on there.
         self.leave_the_save();
+        self.saves_stay_behind();
         (self.save_ready, self.after_save, self.after_turn, self.ffmpeg_ask) = (None, None, None, None);
         if let Some(w) = self.duplicates.take() {
             w.stop();
@@ -893,7 +894,7 @@ mod tests {
 
     /// A folder of a source as the bar shows it: one separator between the base and the folder,
     /// also after a base without one at its end (a network share opened at its root,
-    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, winvm, 9/12); the base
+    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, Windows 11, 9/12); the base
     /// alone at the root. Linux and the servers as before.
     #[test]
     fn a_folder_shown_under_its_base() {

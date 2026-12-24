@@ -13,5 +13,5 @@ open /home/demo/Pictures/Holiday
 10 click 583 490
 10.2 key ctrl A
 10.4 type /Pictures
-11.5 shot open-location 362 263 476 276
+11.5 shot open-location 364 263 472 274
 12 end

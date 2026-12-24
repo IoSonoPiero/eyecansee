@@ -213,7 +213,8 @@ impl AddressForm {
 /// A row of the grid: label and one-line field.
 fn field(ui: &mut egui::Ui, label: String, text: &mut String, hint: String, password: bool) -> egui::Response {
     ui.label(label);
-    let response = ui.add(egui::TextEdit::singleline(text).hint_text(hint).password(password).desired_width(300.0));
+    let edit = egui::TextEdit::singleline(text).hint_text(hint).password(password).desired_width(300.0);
+    let response = if password { crate::password_form::secret_field(ui, true, edit) } else { ui.add(edit) };
     ui.end_row();
     response
 }
@@ -404,6 +405,50 @@ mod tests {
             let first = page.lines().next().unwrap_or_default();
             assert!(first.ends_with(&format!(" {title}")), "{code}: the guide's page is titled {first:?}");
             assert!(page.lines().any(|l| l == format!("## {title}")), "{code}: no section \"## {title}\" in the guide");
+        }
+    }
+
+    /// The password typed in Open location and in Server manager does not come back with Ctrl+Z in the
+    /// same window opened later, nor under another server.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_z_does_not_give_the_password_back() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::{Event, Key, Modifiers};
+        if own_folder("address::tests::ctrl_z_does_not_give_the_password_back") {
+            return;
+        }
+        const TYPED: &str = "made-up test password";
+        let mut h = Harness::new(&folder("address-undo", &["a.png"]));
+        let mut clock = 1000.0;
+        // egui keeps a step to go back to once the text has been still for a second.
+        let mut still = |h: &mut Harness| {
+            for _ in 0..4 {
+                clock += 1.0;
+                h.clock = Some(clock);
+                h.frame(Vec::new());
+            }
+        };
+        fn form(h: &mut Harness, manager: bool) -> &mut Option<super::AddressForm> {
+            if manager { &mut h.app.server_manager } else { &mut h.app.open_address }
+        }
+        for manager in [false, true] {
+            for typed in [true, false] {
+                *form(&mut h, manager) = Some(super::AddressForm { host: "made.up.invalid".into(), password_focus: true, ..Default::default() });
+                still(&mut h);
+                assert!(h.ctx.text_edit_focused(), "manager {manager}: no keyboard");
+                if typed {
+                    h.frame(vec![Event::Text(TYPED.into())]);
+                    still(&mut h);
+                    assert_eq!(form(&mut h, manager).as_ref().unwrap().password, TYPED, "manager {manager}");
+                } else {
+                    h.key_with(Key::Z, Modifiers::COMMAND);
+                    still(&mut h);
+                    assert_eq!(form(&mut h, manager).as_ref().unwrap().password, "", "manager {manager}: the password is back");
+                }
+                *form(&mut h, manager) = None;
+                still(&mut h);
+            }
         }
     }
 

@@ -13,14 +13,16 @@ use crate::encode::{Format, Options, Original};
 
 pub(crate) mod folder;
 mod format_ui;
+mod measures;
 pub(crate) mod name_row;
 mod pages;
+mod panel;
 mod panes;
+mod split;
 
+use format_ui::Names;
 pub(crate) use format_ui::{format_entries, format_entry, format_options, meta_choice};
-use format_ui::{format_choice, meta_options};
-use name_row::{Press, name_row};
-use panes::convert_images;
+use name_row::Press;
 
 /// The original decoded, its texture and file size.
 type Loaded = Result<(Arc<Original>, Picture, u64), String>;
@@ -41,12 +43,12 @@ pub struct Window {
     /// What the file shown leaves out of the original's metadata, too large for a JPEG (#217).
     left_out: crate::encoders::LeftOut,
     name: String,
+    /// Where the line between the two images is (`split`): 0 the left edge, 1 the right one.
+    split: f32,
     /// 100%: one image pixel per screen pixel, moved by dragging (`pan` = centre, in image pixels).
     actual: bool,
     pan: egui::Vec2,
     saving: bool,
-    /// Height of the part under the images, measured at the last frame.
-    bottom_h: f32,
     error: Option<String>,
     /// A new image from the editor: no file yet, so no size on disk to show or compare with.
     unsaved: bool,
@@ -128,10 +130,10 @@ impl Window {
             result: None,
             left_out: Default::default(),
             name,
+            split: 0.5,
             actual: false,
             pan: egui::Vec2::ZERO,
             saving: false,
-            bottom_h: 300.0,
             error: None,
             unsaved: false,
             place: None,
@@ -360,7 +362,7 @@ impl crate::App {
     }
 
     /// Drawn in place of the whole interface, as a page of its own: a window could not cover the
-    /// menu, tool and status bars, and the two images need all the room there is.
+    /// menu, tool and status bars, and the image needs all the room there is.
     pub(crate) fn convert_page(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
         let Some(mut w) = self.convert.take() else { return };
@@ -529,82 +531,39 @@ impl crate::App {
         }
     }
 
-    /// Everything under the title: the two images, then what each one is, with the options and
-    /// the name on the side of the new one, and the button pressed.
+    /// Everything under the title (`panel`), and the button pressed.
     fn convert_body(&self, ui: &mut egui::Ui, w: &mut Window, folder: &str) -> Option<Press> {
         let i18n = &self.i18n;
-        let t = |id| i18n.t(id);
-        let mut save = None;
         let original = match &w.original {
             None => {
                 ui.centered_and_justified(|ui| ui.spinner());
-                return save;
+                return None;
             }
             // Too large for the memory: the question is over the page (`convert_page`).
-            Some(Err(e)) if crate::view_memory::need_of(e).is_some() => return save,
+            Some(Err(e)) if crate::view_memory::need_of(e).is_some() => return None,
             Some(Err(e)) => {
                 crate::error_bar::inline(ui, &i18n.cannot_load(crate::source::name(&w.path), e));
-                return save;
+                return None;
             }
             Some(Ok(o)) => o.clone(),
         };
         // A new image has no file: no size on disk, no percentage of it (issue #99).
         let (image, tex, size) = (&original.0.image, &original.1, (!w.unsaved && w.frame.is_none()).then_some(original.2));
-        let half = (ui.available_width() - GAP) / 2.0;
-        // The images get what the options below leave (their height measured at the last frame).
-        let pane = egui::vec2(half, (ui.available_height() - 22.0 - 16.0 - w.bottom_h).max(120.0));
-        convert_images(ui, w, i18n, tex, half, pane);
-        ui.add_space(4.0);
         let size_text = |(w, h): (u32, u32)| i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]);
-        // As the image above shows it: turned as in the viewer, the numbers of the right side.
-        let pixels = size_text(panes::shown_size((image.width(), image.height()), w.options.turn));
-        // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
-        let saved = size_text(saved_size((image.width(), image.height()), &w.options));
         // The other frames or pages are not in the new file shown: its size says nothing beside
         // that of the whole original.
         let one_of_more = w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path) != Some(1);
-        let bottom = ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            ui.vertical(|ui| {
-                ui.set_width(half);
-                self.original_info(ui, w, &pixels, size);
-            });
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.set_width(half);
-                self.result_info(ui, w, &saved, size.filter(|_| !one_of_more));
-                ui.add_space(6.0);
-                format_choice(ui, w, i18n);
-                let image = &original.0.image;
-                format_options(ui, &mut w.options, image.color().has_alpha(), image.width().max(image.height()) > crate::encode::ICO_SIDE, i18n);
-                meta_options(ui, &mut w.options, (&original.0, w.covered), i18n);
-                if let Some(with) = &mut w.subtitles {
-                    ui.checkbox(with, t("save-frame-subtitles"));
-                }
-                self.pages_choice(ui, w);
-                // A 3D model read otherwise than its file says (#179): the new file has it so.
-                for line in crate::model::saved_lines(i18n, crate::source::name(&w.path), &original.0.notes) {
-                    ui.label(crate::theme::alert(line));
-                }
-                // Metadata too large for a JPEG (#217), for the file shown: kept, as its preview,
-                // while the next one is made (the line came and went, SL2).
-                if w.left_out.any() {
-                    ui.label(crate::theme::alert(i18n.t_args("convert-meta-too-large", &[("parts", &w.left_out.parts(&i18n.t("list-and")))])));
-                }
-                // The folder and the name belong to the new image, so they sit on its side.
-                ui.add_space(6.0);
-                w.browse |= folder::folder_row(ui, i18n, folder, !w.saving);
-                save = name_row(ui, w, i18n, half, |w| self.convert_dest(w).1);
-            });
-        })
-        .response;
-        // Measured, for the next frame: the options change with the format.
-        let used = bottom.rect.height() + 8.0;
-        if (used - w.bottom_h).abs() > 1.0 {
-            w.bottom_h = used;
-            ui.ctx().request_repaint();
-        }
-        save
+        let shown = panel::Shown {
+            original: &original.0,
+            // As the preview shows it: turned as in the viewer, the numbers of the new one.
+            pixels: size_text(panes::shown_size((image.width(), image.height()), w.options.turn)),
+            // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
+            saved: size_text(saved_size((image.width(), image.height()), &w.options)),
+            size,
+            compared: size.filter(|_| !one_of_more),
+            folder,
+        };
+        self.save_page(ui, w, &shown, tex)
     }
 }
 
@@ -647,9 +606,6 @@ fn max_side(f: Format) -> Option<u32> {
         _ => None,
     }
 }
-
-/// Space between the two halves of the page.
-const GAP: f32 = 16.0;
 
 /// Title of a page covering the window; `false` once closed (the window's ✕ or Esc, not Esc of a window over it).
 pub(crate) fn page_header(ui: &mut egui::Ui, title: &str) -> bool {
@@ -1176,8 +1132,8 @@ mod tests {
     /// another format or quality), the size of the new file gave way to a taller line with a
     /// spinner, "Working out the size…", and the note of the metadata left out went: the part
     /// under the images changed height, so the previews shrank and grew back, the page jumped.
-    /// The previews, their titles (with the working sign beside them or not) and the lines under
-    /// them stay where they are, the note with them.
+    /// The preview, the names over it (with the working sign or not) and the lines of the two images
+    /// stay where they are, the note with them.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn previews_stay_in_place_while_made_again() {
@@ -1192,18 +1148,16 @@ mod tests {
         h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the picture encoded");
         h.keep_painted = true;
         let note = "too large for a JPEG file";
-        // The previews (their grey ground) and the lines under them; the part under the images is
-        // measured a frame late, so a few frames each time.
+        // The preview, the names over it (that of the new one says the work under way too) and what is
+        // said of the two images.
         let places = |h: &mut Harness| {
             for _ in 0..4 {
                 h.frame(Vec::new());
             }
-            let ground = |c: egui::Color32| c == egui::Color32::from_gray(24) || c == egui::Color32::from_gray(200);
-            let previews: Vec<egui::Rect> = h.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = s { ground(r.fill).then_some(r.rect) } else { None }).collect();
-            assert_eq!(previews.len(), 2, "the two previews not found");
-            let titles = |t: &str| t == "Original" || t == "Converted";
-            let lines = h.painted.iter().filter(|(t, _)| titles(t) || t.starts_with("JPEG · ") || t.starts_with("100% ") || t.contains(note)).map(|(t, r)| (t.clone(), r.min.y));
-            (previews, lines.collect::<Vec<_>>())
+            let name = |t: &str| t.split(" · Converting…").next().unwrap().to_string();
+            let titles = |t: &str| matches!(name(t).as_str(), "Original" | "Converted");
+            let lines = h.painted.iter().filter(|(t, _)| titles(t) || t.starts_with("JPEG · ") || t.starts_with("100% ") || t.contains(note)).map(|(t, r)| (name(t), r.min.y));
+            (panel::tests::preview(h), lines.collect::<Vec<_>>())
         };
         fn w(h: &mut Harness) -> &mut Window {
             h.app.convert.as_mut().unwrap()
@@ -1212,8 +1166,8 @@ mod tests {
         // The frame of a video asked again: until it comes, the size is being worked out.
         w(&mut h).grabbing = true;
         let grabbing = places(&mut h);
-        assert!(h.visible("Working out the size…") && h.visible("Converting…"), "the working signs not shown");
-        assert_eq!(grabbing, ready, "the frame asked again moved the previews or the lines under them");
+        assert!(h.visible("Working out the size…") && h.visible("Converted · Converting…"), "the working signs not shown");
+        assert_eq!(grabbing, ready, "the frame asked again moved the preview or the lines of the two images");
         w(&mut h).grabbing = false;
         assert_eq!(places(&mut h), ready, "back after the frame came");
         // A file encoded again (another quality), with the note of the metadata left out: it stays.
@@ -1223,7 +1177,7 @@ mod tests {
         w(&mut h).busy = true;
         let encoding = places(&mut h);
         assert!(h.visible("Working out the size…"), "the working sign not shown");
-        assert_eq!(encoding, with_note, "the new file encoded moved the previews, or the note went");
+        assert_eq!(encoding, with_note, "the new file encoded moved the preview, or the note went");
     }
 
     /// SL (Piero, 5/12): another format, or the frame of a video grabbed again (the box With the
@@ -1338,7 +1292,7 @@ mod tests {
         assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
         assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
         // A name free, as long as that one: the room of the wrapped line stays (Piero, 14/12, #445).
-        let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
+        let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
         let still = row(&h);
         for name in ["Tramonta", "Tramonto", "Tramonti"] {
             h.app.convert.as_mut().unwrap().name = name.into();
@@ -1386,7 +1340,7 @@ mod tests {
         ];
         assert_eq!(line_of_the_name(&h).as_deref(), Some("Tramonto (2).jpg"), "before typing");
         // Where the name's row is: under the images, it moves with their size (Piero, 14/12).
-        let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
+        let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
         let still = row(&h);
         // Every frame that says something else, all listed: the frame of a letter was the wrong one.
         let mut wrong = Vec::new();
@@ -1523,9 +1477,8 @@ mod tests {
     /// list went past it in narrower windows. In both languages, every 20 points from a 400 point
     /// window (the narrowest the toolbar is made for, #231), Save, Cancel and Browse… are whole
     /// inside the window, and from 460 points no control of the page goes past its right edge (at
-    /// 400 some labels of the options do, by a few points); in Italian at 620 Save is under the
-    /// name; where the rows fit (the guide's picture is taken 1000 wide), Save stays on the row of
-    /// the name and the metadata list is drawn as before, whole, with its name beside it.
+    /// 400 some labels of the options do, by a few points); Save is under the name; where the rows fit,
+    /// the metadata list is whole, with its name before it.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn nothing_cut_in_a_narrow_window() {
@@ -1559,17 +1512,13 @@ mod tests {
                     assert!(right <= width + 0.5, "{lang} {width}: a control up to {right}, past the window's right edge");
                 }
                 let field = painted("Tramonto.jpg").center().y;
-                if lang == "it" && width == 620.0 {
-                    assert!(save > field + 10.0, "it 620: Save not under the name ({save} against {field})");
-                }
-                if width >= 1000.0 {
-                    assert!((field - save).abs() < 3.0, "{lang} {width}: Save off the row of the name ({save} against {field})");
-                    // The metadata list as before: its text whole, its name beside it.
+                assert!(save > field + 10.0, "{lang} {width}: Save not under the name ({save} against {field})");
+                if width >= 1100.0 {
                     let kept = h.app.i18n.t(crate::meta_strip::Keep::All.label());
-                    let (list, name) = (painted(&kept), painted(&h.app.i18n.t("meta-keep")));
+                    let (list, name) = (painted(&kept), painted(&format_ui::before(&h.app.i18n, &h.app.i18n.t("meta-keep"))));
                     let font = eframe::egui::TextStyle::Button.resolve(&h.ctx.global_style());
                     let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(kept.clone(), font, eframe::egui::Color32::WHITE).size().x);
-                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0, "{lang} {width}: the metadata list changed: {list:?}, {whole}, {name:?}");
+                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0 && name.right() < list.left(), "{lang} {width}: the metadata list: {list:?}, {whole}, {name:?}");
                 }
             }
         }

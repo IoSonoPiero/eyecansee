@@ -58,6 +58,8 @@ pub struct Form {
     flip_v: bool,
     /// Clockwise quarter turns, 0 to 3.
     quarter: u8,
+    /// The turn and the flips are shown, not only told: closed whenever the window opens.
+    turn_open: bool,
     place: Place,
     sub_name: String,
     /// Address of the other folder, as the address bar takes it.
@@ -130,6 +132,7 @@ impl Form {
             flip_h: false,
             flip_v: false,
             quarter: 0,
+            turn_open: false,
             place: Place::Sub,
             sub_name,
             other: String::new(),
@@ -165,7 +168,7 @@ impl Form {
             Part::Resize => self.resize = (self.size, self.sizes, (self.quarter, self.flip_h, self.flip_v)),
             Part::CopyMeta | Part::Audio => {}
         }
-        (self.part, self.scroll) = (to, true);
+        (self.part, self.scroll, self.turn_open) = (to, true, false);
         (self.format, self.place) = self.convert;
         if to == Part::Resize {
             (self.size, self.sizes, (self.quarter, self.flip_h, self.flip_v)) = self.resize;
@@ -1168,7 +1171,7 @@ mod tests {
     }
 
     /// Convert… and Copy with the metadata never start turned or flipped, whatever the last
-    /// Custom… did (#119, seen in winvm: photos copied mirrored); Custom… keeps its own.
+    /// Custom… did (#119, seen on Windows 11: photos copied mirrored); Custom… keeps its own.
     #[test]
     fn convert_and_copy_start_not_turned() {
         let mut f = Form::new("converted".into());
@@ -1186,7 +1189,7 @@ mod tests {
     }
 
     /// Custom… opens again on its own size, with its measure, and its turn after Copy with the
-    /// metadata of a video and a Convert… that changed the measures (#119, seen on IronManL:
+    /// metadata of a video and a Convert… that changed the measures (#119, seen on Linux:
     /// Unchanged with the turn kept). Convert… and Copy with the metadata still start unturned.
     #[test]
     fn custom_keeps_its_size_after_a_video() {

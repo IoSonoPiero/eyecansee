@@ -64,6 +64,9 @@ pub enum Msg {
     /// The picture of a page (Save in another format, the editor), with the number it was asked
     /// with (`convert::ask`): the original decoded, its preview with its halved copies and file size.
     Original(u64, Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String>),
+    /// The file of the picture the editor asked for with that number, sent before it: its bytes, and
+    /// what it was as they were read. Not of a TIFF of several pages.
+    EditRead(u64, Arc<Vec<u8>>, crate::replace::seen::Seen),
     /// The editor's result for the clipboard.
     /// The result for Copy, or why it could not be made (audit 5.15).
     EditCopy(Result<ColorImage, String>),
@@ -113,6 +116,8 @@ pub enum Msg {
     /// A 3D model saved in another 3D format: the new file's path, the model's, and what was
     /// read differently from the model (`Mesh::warnings`, #179); or the model's path and why not.
     Exported(Result<(String, String, Vec<&'static str>), (String, String)>),
+    /// An encryption or a decryption ended (`crypt_app`, #19), also in a place left meanwhile.
+    Crypt(Box<crate::crypt_job::Ended>),
     /// Two CAD drawings compared (`Loader::compare_drawings`); or the name of the one that did
     /// not open and why, `name\u{1}raw` (said by `I18n::compare_failed`).
     Compared(Result<crate::cad_compare::Compared, String>),
@@ -134,8 +139,8 @@ pub enum Msg {
     /// "Try again" of a kept image sent it through the phone opened anew (`kept::retried`): the
     /// place's address and the new session, for the open folder of that phone (#40).
     Renewed(String, source::Store),
-    /// A kept image saved elsewhere ("Save as…" of its window): where, or an error.
-    KeptSaved(Result<String, source::Error>),
+    /// A kept image (its file) saved elsewhere ("Save as…" of its window): where, or an error.
+    KeptSaved(std::path::PathBuf, Result<String, source::Error>),
     /// Thumbnails gone from the disk cache (`thumbcache::forget`): their paths.
     Forgotten(Vec<String>),
     /// File > New window did not start one (#130).

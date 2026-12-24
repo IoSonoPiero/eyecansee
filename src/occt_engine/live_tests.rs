@@ -64,3 +64,39 @@ fn occt_engine_low_cap_live() {
         assert!(t.elapsed() < Duration::from_secs(20), "{mb} MB: {:?}", t.elapsed());
     }
 }
+
+/// Memory that runs out is said by the engine itself, at the first allocation that fails, and is
+/// never a crash nor a model without some of its surfaces: Open CASCADE often goes on after one
+/// (`linkrods.step` of test-files came back with 9984 triangles of its 10096). On Windows
+/// `occt_engine_low_cap_live` sees it. With the engine in `EYECANSEE_OCCT` and the model in
+/// `EYECANSEE_STEP_FILE`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE"]
+fn occt_engine_whole_or_nothing_live() {
+    let (Ok(engine), Ok(model)) = (std::env::var("EYECANSEE_OCCT"), std::env::var("EYECANSEE_STEP_FILE")) else { return };
+    let kind = crate::occt::kind_of(&std::fs::read(&model).unwrap(), &model);
+    let answer = |cap: u64| {
+        let mut cmd = Command::new(&engine);
+        cmd.arg(kind.to_string()).arg(&model).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        held(&mut cmd, cap);
+        let mut engine = start_held(cmd, cap).unwrap();
+        let mut said = Vec::new();
+        engine.child.stdout.take().unwrap().read_to_end(&mut said).unwrap();
+        (engine.child.wait().unwrap(), said)
+    };
+    let (_, whole) = answer(MEMORY_CAP);
+    let memory = format!("{HELLO}\nerror {OUT_OF_MEMORY}\n").into_bytes();
+    let (mut read, mut refused) = (0, 0);
+    // From where the threads just fit to where the models of test-files are always read.
+    for mb in (262..700).step_by(4) {
+        let (status, said) = answer(mb << 20);
+        match status.code() {
+            Some(0) if said == whole => read += 1,
+            Some(1) if said == memory => refused += 1,
+            _ => panic!("{mb} MB: {status:?}, {} bytes of {}", said.len(), whole.len()),
+        }
+    }
+    println!("{read} read whole, {refused} out of memory");
+    assert!(read > 0 && refused > 0);
+}

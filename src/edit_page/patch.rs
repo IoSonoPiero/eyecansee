@@ -62,7 +62,7 @@ mod tests {
 
     /// A piece turned by its handle to a fraction of a degree stays so when the bar is drawn: the
     /// slider rounded it and the bar wrote it back, a change each frame that broke Undo
-    /// (warmachinew, 2026-11-14).
+    /// (Windows 11, 2026-11-14).
     #[test]
     fn drawing_keeps_the_angle() {
         use super::super::{Tool, Window};

@@ -208,7 +208,7 @@ fn missing(windows: bool, address: &str, network_letter: impl FnOnce(char) -> bo
 /// A path given on a drive letter (`given`, made absolute) that Windows made canonical as a path
 /// of a network share (`canonical`): a network drive. `Z:\foto` comes back as its share's
 /// `\\?\UNC\nas\photos\foto`, and its folders were shown, titled and put in the tree as
-/// `\\nas\photos\foto\` (winvm, 9/12). Kept on its letter: the root of the source is the drive's
+/// `\\nas\photos\foto\` (Windows 11, 9/12). Kept on its letter: the root of the source is the drive's
 /// own root made canonical (`drive_root` of the letter: `\\?\UNC\nas\photos\`, or a folder of the
 /// share when the drive leads there), the base shown "Z:\", and the items of the path under it.
 /// `None` for anything else, and when the path does not lead under its drive (a link out of it):
@@ -239,7 +239,7 @@ fn drive_letter(path: &str) -> Option<char> {
 /// "/" on Linux, "\\?\C:\" on Windows) and the base shown for it (`shown_path`). A network
 /// share opened at its root comes as `\\?\UNC\nas\photos`, without the "\" at the end that a
 /// share opened at one of its folders has: it gets it, so the same share has one base and its
-/// folders are not shown `\\nas\photosFilm\` (winvm, 9/12).
+/// folders are not shown `\\nas\photosFilm\` (Windows 11, 9/12).
 // ponytail: Windows' "\\?\" prefix is hidden only in the bar; it is really needed only for paths over 260 characters
 fn whole_root(root: &str) -> (String, String) {
     let root = match crate::devices::unc_root(root) && !root.ends_with('\\') {
@@ -319,7 +319,7 @@ mod tests {
         }
     }
 
-    /// A network drive (winvm, 9/12: "Z:\foto" shown and titled as "\\localhost\GiroProva\foto\"):
+    /// A network drive (Windows 11, 9/12: "Z:\foto" shown and titled as "\\localhost\GiroProva\foto\"):
     /// the folder opened on its letter stays there in the address bar and the title, also typed
     /// in small letters, as "\\?\Z:\", with the final "\" of the bar, or as a file; the source
     /// reads the drive's own root, also when the drive leads to a folder of the share.
@@ -351,7 +351,7 @@ mod tests {
     /// A network share opened at its root (`\\nas-prova\foto`, by its row, typed with "\" or "/",
     /// with or without the "\" at the end): Windows makes it canonical without the final "\"
     /// (`\\?\UNC\nas-prova\foto`), and its folder `Film` was shown and titled
-    /// `\\nas-prova\fotoFilm\` (winvm, 9/12). Its root and base end with "\", as when the share is
+    /// `\\nas-prova\fotoFilm\` (Windows 11, 9/12). Its root and base end with "\", as when the share is
     /// opened at one of its folders; a disk and Linux as before.
     #[test]
     fn a_share_opened_at_its_root() {

@@ -187,7 +187,9 @@ error-device-busy =
 error-device-kde-back = KDE took the phone back: close Dolphin and press Release the phone again.
 error-device-kde = KDE is using the phone (its kiod service).
     Press F5 to open it in EyeCanSee anyway.
-error-no-device = The device was not found: if it is connected, unlock it and choose "File transfer" on it.
+# The -once ones: for a save that nothing tries again by itself (fault::tried_once).
+error-no-device-once = The device was not found: if it is connected, unlock it and choose "File transfer" on it.
+error-no-device = { error-no-device-once }
     EyeCanSee retries by itself every 2 seconds.
 error-phone-disconnected = The phone was disconnected.
 error-phone-busy =
@@ -196,12 +198,15 @@ error-phone-busy =
 error-phone-timeout = The phone stopped answering: it may have been disconnected or locked.
 error-phone-name-taken = The phone refused the copy: the folder already has a file with that name.
     Nothing was changed.
-error-not-ready = The phone does not answer: unlock it and choose "File transfer" in its USB notification.
+error-not-ready-once = The phone does not answer: unlock it and choose "File transfer" in its USB notification.
+error-not-ready = { error-not-ready-once }
     EyeCanSee retries by itself every 2 seconds.
 error-use-mount = Direct access to the device failed.
 settings-unread = Your settings could not be read: EyeCanSee started with the default settings.
     The file was left as it was. The changes you make now last until you close EyeCanSee, then they are lost.
-error-no-storage = The device shows no storage: unlock it and choose "File transfer" on it.
+error-no-storage-once = The device shows no storage: unlock it and choose "File transfer" on it.
+    If it is already chosen, unplug the cable and plug it in again.
+error-no-storage = { error-no-storage-once }
     EyeCanSee retries by itself every 2 seconds.
 
 menu-file = File
@@ -351,6 +356,10 @@ transfer-kept-why = { $n ->
     [one] It was copied, but the original stayed where it was.
    *[other] They were copied, but the originals stayed where they were.
 }
+transfer-in-trash-heading = { $n ->
+    [one] 1 replaced file in the trash
+   *[other] { $n } replaced files in the trash
+}
 transfer-kept-name = { $space ->
     [yes] Reason: **{ $folder }** contains **“{ $name }”**, a name that begins with a space.
         On this server it could be mistaken for another name, so EyeCanSee deletes nothing there.
@@ -475,8 +484,8 @@ name-refused-heading = { $n ->
    *[other] { $n } files not copied because of their names
 }
 name-refused-why = { $n ->
-    [one] Its name cannot be used at the destination: it stayed where it was.
-   *[other] Their names cannot be used at the destination: they stayed where they were.
+    [one] Its name cannot be used: it stayed where it was.
+   *[other] Their names cannot be used: they stayed where they were.
 }
 move-left-heading = { $n ->
     [one] 1 item not moved
@@ -764,8 +773,14 @@ phone-stalled-upload =
     { "**" }{ $name }** will need copying again.
 phone-stalled-why = Why does this happen?
 phone-stalled-url = https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md
-status-copied = { $n } copied: Ctrl + V to paste
-status-cut = { $n } cut: Ctrl + V to move
+status-copied = { $n ->
+    [one] 1 item copied: Ctrl + V to paste
+   *[other] { $n } items copied: Ctrl + V to paste
+}
+status-cut = { $n ->
+    [one] 1 item cut: Ctrl + V to move
+   *[other] { $n } items cut: Ctrl + V to move
+}
 status-taken-out = { $cut ->
     [yes] No longer cut: { $n }
    *[no] No longer copied: { $n }
@@ -1192,7 +1207,8 @@ convert-no-preview = There is no preview for this format: the file can be saved 
 convert-calculating = Working out the size…
 convert-error = Cannot convert: { $detail }
 convert-error-other = The image cannot be converted to this format.
-convert-actual = 100% (drag the images to move around)
+convert-actual-one = 100% (drag the image to move around)
+convert-split = Comparison line: the original on its left, the converted image on its right. Drag it, or use the arrow keys.
 convert-pixels = { $w } × { $h } pixels
 convert-frame-at = frame at { $time }
 save-frame-subtitles = With the subtitles
@@ -1556,9 +1572,9 @@ hint-grid-tab = Tab, Shift + Tab: next, previous item, then the bookmarks, the d
 hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then stop copying everything
 hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: stop copying the selected | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
-hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
+hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
-hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
+hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
 hint-grid-other = Ctrl + Shift + D: bookmarks | Ctrl + 1, Ctrl + 2: grid, details | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Backspace: parent folder
@@ -1685,10 +1701,16 @@ default-app-title = Default app
 default-app-text =
     Windows lets only you choose the app that opens each type of file.
     The button opens EyeCanSee in Default apps in Windows Settings: there you choose the file types EyeCanSee should open.
+# …-w10: on Windows 10, where the button opens the general Default apps page.
+default-app-text-w10 =
+    Windows lets only you choose the app that opens each type of file.
+    The button opens Default apps in Windows Settings. There choose **Set defaults by app**, then **EyeCanSee**, then **Manage**, and finally the file types it should open.
 default-app-button = Make EyeCanSee the default…
 default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where you choose the file types it opens. Windows leaves this choice to you.
+default-app-hint-w10 = Opens Default apps in Windows Settings. There choose **Set defaults by app**, then **EyeCanSee**, then **Manage**. Windows leaves this choice to you.
 default-app-later = You can do it at any time from Tools > Options… > General.
 default-app-opened = Windows Settings is open at EyeCanSee: choose the types there, then come back here.
+default-app-opened-w10 = Windows Settings is open at Default apps. Choose **Set defaults by app**, then **EyeCanSee**, then **Manage**, and finally the types. Then come back here.
 default-app-failed = Windows Settings could not be opened.
 default-app-pdf = Open PDF documents with EyeCanSee
 default-app-pdf-text = If you want, PDFs open with EyeCanSee when you double-click them.
@@ -1710,6 +1732,8 @@ default-app-explain-gone =
     More in the guide (F1).
 convert-file-size = { $size } on disk
 convert-ratio = { $percent }% of the original
+# The name of a control written before it ("Quality:").
+convert-named = { $name }:
 convert-format = Format
 convert-quality = Quality
 convert-speed = Speed
@@ -1745,6 +1769,8 @@ convert-name = File name
 convert-save = Save
 convert-cancel = Cancel
 convert-exists = An item with this name already exists: the new file will be saved as { $name }.
+# Under the name in Save as, when it ends in the extension of another format. $ext: "png"; $format: "JPEG".
+convert-other-ext = The name ends in .{ $ext }, but the file will be in { $format } format.
 convert-saved-elsewhere-title = Image saved
 convert-saved-elsewhere = Saved as **{ $path }**.
 
@@ -2299,6 +2325,8 @@ pdfpages-save-removed = { $n ->
 }
 # In the question of Save, Save as and Extract, when the PDF has a form and pages are left out.
 pdfpages-form = This PDF has a form that EyeCanSee cannot clean. What is written in the fields of the pages left out **stays inside the new file**, even though it can no longer be seen.
+# As pdfpages-form, when the pages or the tags (descriptions of the pictures…) of the PDF cannot be followed; after it when both are said.
+pdfpages-words = This PDF is built in a way that EyeCanSee cannot clean up. The descriptions of the pictures and the comments of the pages left out **may stay inside the new file**, even though they can no longer be seen.
 # In the name of the new file of Save as: "scan (edited).pdf".
 pdfpages-copy-word = edited
 # In the status bar.
@@ -2306,6 +2334,7 @@ pdfpages-saved = { $name } saved.
 pdfpages-saved-undo = { $name } saved. In the grid, Ctrl + Z undoes it.
 # Why Save and Save as are off.
 pdfpages-nothing = Nothing has been changed.
+pdfpages-too-large = This PDF is too large for this computer's memory: changes to its pages cannot be saved here, and pages cannot be extracted.
 pdfpages-too-many = Too many changes at once for the PDF engine. Undo the last ones until Save works, save, then make the others.
 # In place of kept-title, kept-failed-phone and kept-failed-server, for a PDF.
 pdfpages-kept-title = PDF not saved
@@ -2313,16 +2342,12 @@ pdfpages-kept-phone = **{ $name }** was not saved on the phone.
 
     { $error }
 
-    The original on the phone is unchanged.
-
     The new PDF is kept on this computer, in this folder, until it is saved on the phone:
 
     { $folder }
 pdfpages-kept-server = **{ $name }** was not saved on the server.
 
     { $error }
-
-    The original on the server is unchanged.
 
     The new PDF is kept on this computer, in this folder, until it is saved on the server:
 
@@ -2420,11 +2445,10 @@ edit-overwrite-title = Overwrite the original
 dup-ask-title = Find duplicates
 vault-plain-title = Servers saved in plain text
 vault-rewritten-title = Servers file written again
+# $error: why, then kept-original-phone or kept-original-server, but when a file or a folder was not found there.
 kept-failed-phone = **{ $name }** was not saved on the phone.
 
     { $error }
-
-    The original on the phone is unchanged.
 
     The edited image is kept on this computer, in this folder, until it is saved on the phone:
 
@@ -2433,16 +2457,77 @@ kept-failed-server = **{ $name }** was not saved on the server.
 
     { $error }
 
-    The original on the server is unchanged.
-
     The edited image is kept on this computer, in this folder, until it is saved on the server:
 
     { $folder }
+kept-original-phone = The original on the phone is unchanged.
+kept-original-server = The original on the server is unchanged.
 kept-retry = Try again
 kept-open-folder = Open the folder
 kept-saved = Saved as **{ $path }**.
+# The changed versions an earlier start left on this computer (src/kept/start_ui.rs).
+kept-start-phone = **{ $name }** is not yet saved on the phone.
 
-    The copy kept on this computer stays where it was, until the image is saved on the phone or the server.
+    The edited version is on this computer, the original on the phone is unchanged.
+
+    With **Later** it stays here: EyeCanSee asks again at the next start.
+kept-start-server = **{ $name }** is not yet saved on the server.
+
+    The edited version is on this computer, the original on the server is unchanged.
+
+    With **Later** it stays here: EyeCanSee asks again at the next start.
+# Where the file is, under its name.
+kept-start-place-phone = Phone, { $folder }
+kept-start-save-phone = Save to the phone
+kept-start-save-server = Save to the server
+kept-start-later = Later
+kept-start-delete = The edited version of **{ $name }** is deleted **for good**.
+
+    The original is not touched.
+kept-start-delete-many = The edited versions of **{ $n } files** are deleted **for good**.
+
+    The originals are not touched.
+kept-start-changed-title = Original changed
+kept-start-changed = **The original of { $name } has changed** since your edit.
+
+    { "**" }Replace** puts your version in its place: the changes made to the original are lost.
+
+    { "**" }Save next to it** creates **{ $copy }** and leaves the original as it is.
+kept-start-unknown = **EyeCanSee cannot tell whether the original of { $name } has changed** since your edit.
+
+    { "**" }Replace** puts your version in its place: the changes made to the original are lost.
+
+    { "**" }Save next to it** creates **{ $copy }** and leaves the original as it is.
+# After one of the two above: where the original replaced goes.
+kept-start-goes-folder = The original goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
+kept-start-goes-permanent = The original is deleted **for good**.
+kept-start-beside = Save next to it
+kept-start-gone = **{ $name }** is not in the folder.
+
+    { "**" }Save** creates it with your version.
+kept-start-many = **{ $n } files** are not yet saved on the phone or the server.
+
+    The edited versions are on this computer, the originals are unchanged.
+kept-start-later-text = With **Later** they stay here: EyeCanSee asks again at the next start.
+kept-start-folder = Save to a folder…
+kept-start-done-title = Saved
+kept-start-done-phone = **{ $name }** was saved on the phone.
+kept-start-done-server = **{ $name }** was saved on the server.
+kept-start-done-many = **{ $n } files saved** where they belong.
+# $list: a line for each file, with its name and the error.
+kept-start-failed = { $k ->
+    [one] **1 of { $n } files not saved.**
+
+    { $list }
+
+    It stays on this computer: EyeCanSee asks again at the next start.
+   *[other] **{ $k } of { $n } files not saved.**
+
+    { $list }
+
+    They stay on this computer: EyeCanSee asks again at the next start.
+}
+kept-start-folder-done = **{ $n } files** saved in **{ $folder }**.
 status-modified = Changed, not saved
 status-saving = Saving…
 status-preparing = Preparing to save…
@@ -3449,6 +3534,8 @@ tip-print-text =
     - You choose the printer, the paper and the copies next, in the system's print window.
 tip-rows-title = Your files in rows
 tip-rows-text = **View > Details** (**Ctrl + 2**) shows one row per file with name, type, size, resolution and date. Click a column to sort, click again to reverse.
+tip-encrypt-title = Encrypt with a password
+tip-encrypt-text = Right-click files or folders, then **Encrypt with a password…**: they become a file that opens only with the password.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working.
 pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
@@ -3583,3 +3670,141 @@ print-win-long = { $n } sheets: getting them ready can be slow and use a lot of 
 print-win-paper =
     The preview is on { $paper } paper.
     You choose the printer and the paper next, in the system's window: on other paper the size can change.
+
+# Encrypting and decrypting with a password (#19).
+menu-encrypt = Encrypt with a password…
+menu-decrypt = Decrypt…
+crypt-off-place = This works only on the disks of this computer: copy the files here first.
+crypt-off-choice = Select one encrypted file (.age) first.
+crypt-title = Encrypt with a password
+crypt-one = **"{ $name }"** becomes an encrypted file.
+crypt-items = { $n ->
+    [one] **1 item** becomes a single encrypted file: names, number and folders cannot be seen from outside.
+   *[other] **{ $n } items** become a single encrypted file: names, number and folders cannot be seen from outside.
+}
+crypt-sidecar-stays = { $n ->
+    [one] **{ $names }** stays as it is, not encrypted: it also belongs to a photo you did not choose.
+   *[other] **{ $names }** stay as they are, not encrypted: they also belong to photos you did not choose.
+}
+crypt-name = Name of the encrypted file
+crypt-name-seen = Anyone can see this name: change it if it says too much.
+crypt-password = Password
+crypt-show = Show the password
+crypt-weak = This password can be guessed: several unrelated words are better.
+crypt-lost = **If you lose the password, these files are lost.** Nobody can get them back, not even EyeCanSee.
+crypt-destroy = Destroy the originals
+crypt-keep = Keep the originals
+crypt-skip-check = Skip the check (files may be damaged)
+crypt-skip-check-off = The encrypted file is always checked before the originals are destroyed.
+crypt-go = Encrypt
+crypt-go-destroy = Encrypt and destroy the originals
+crypt-will-platters = They are overwritten and deleted, without going to the trash. Ordinary recovery programs should not find them.
+crypt-will-flash = They are overwritten and deleted, without going to the trash. Ordinary recovery programs should not find them, but the disk may keep copies inside that only a laboratory can read.
+crypt-will-snapshots = They are deleted, without going to the trash, but it **cannot be guaranteed** that they are gone for good: this disk may keep old copies.
+crypt-will-unknown = They are overwritten and deleted, without going to the trash, but it **cannot be guaranteed** that they are gone for good: EyeCanSee does not know this kind of disk.
+crypt-no-undo = This cannot be undone.
+decrypt-title = Decrypt
+decrypt-text = Type the password of **"{ $name }"**.
+decrypt-note = The files come back into this folder. The encrypted file stays where it is.
+decrypt-go = Decrypt
+crypt-at-encrypting = Encrypting **{ $name }**
+crypt-at-checking = Checking the encrypted file: **{ $name }**
+crypt-at-destroying = Destroying the originals: **{ $name }**
+crypt-at-decrypting = Decrypting **{ $name }**
+crypt-cancel-destroying = It stops after the current file: those already destroyed do not come back.
+crypt-err-title = Files not encrypted
+decrypt-err-title = File not decrypted
+crypt-untouched = The originals are untouched.
+crypt-err-password = Wrong password, or the beginning of the file is damaged.
+crypt-err-damaged = The file is damaged or incomplete, about { $where } from its start: nothing was decrypted.
+crypt-err-not-age = This is not a file encrypted with age.
+crypt-err-newer = This file was encrypted with a newer version of the age format: a newer EyeCanSee is needed.
+crypt-err-key = This file opens with a key, not with a password: EyeCanSee cannot decrypt it.
+crypt-err-work = Trying the password on this file would take too much memory: it is damaged, or made on purpose to block the computer.
+crypt-err-name = It holds a name that leads out of the folder, **"{ $name }"**: nothing was written.
+crypt-err-space = There is not enough space: { $needed } needed, { $free } free.
+crypt-err-fat = This disk (FAT32) cannot hold files over 4 GB. Copy the files to another disk first, or encrypt fewer files at a time.
+crypt-err-disk = **"{ $name }"** is another disk or a network folder: the originals there cannot be destroyed together with the others. Keep the originals, or open that disk and encrypt its files from there.
+crypt-err-changed = **"{ $name }"** changed while it was being encrypted: close the program that uses it and try again.
+crypt-err-check = Read again from the disk, the encrypted file does not match **"{ $name }"**: it was deleted. The disk may have a problem.
+crypt-err-nothing = There is nothing to encrypt here: only links, or files that cannot be read.
+crypt-err-read = **"{ $name }"** cannot be read: { $reason }
+crypt-err-write = The new file cannot be written: { $reason }
+crypt-done-title = Files encrypted
+crypt-part-title = Partly encrypted
+crypt-done = { $n ->
+    [one] 1 file encrypted into **"{ $name }"**.
+   *[other] { $n } files encrypted into **"{ $name }"**.
+}
+crypt-taken = **"{ $name }"** was already there and was left as it was: the encrypted file is **"{ $new }"**.
+crypt-checked = The encrypted file was read again and compared with the originals: it matches.
+crypt-not-checked = The encrypted file **was not checked**.
+decrypt-done-title = Files decrypted
+decrypt-done = Decrypted into **"{ $name }"**.
+decrypt-taken = **"{ $name }"** was already there and was left as it was: the decrypted files are in **"{ $new }"**.
+crypt-skipped = { $n ->
+    [one] 1 item not encrypted, still readable by anyone:
+   *[other] { $n } items not encrypted, still readable by anyone:
+}
+crypt-skip-link = it is a link
+crypt-skip-not-file = it is not a normal file
+crypt-skip-name = its name cannot go in an archive
+crypt-skip-unreadable = it cannot be read: { $reason }
+crypt-gone-platters = { $n ->
+    [one] 1 original overwritten and deleted. Ordinary recovery programs should not find it.
+   *[other] { $n } originals overwritten and deleted. Ordinary recovery programs should not find them.
+}
+crypt-gone-flash = { $n ->
+    [one] 1 original overwritten and deleted. Ordinary recovery programs should not find it, but the disk may keep copies inside that only a laboratory can read.
+   *[other] { $n } originals overwritten and deleted. Ordinary recovery programs should not find them, but the disk may keep copies inside that only a laboratory can read.
+}
+crypt-gone-windows = An earlier copy may still be in backups, snapshots and Windows restore points: EyeCanSee cannot remove it.
+crypt-gone-snapshots = { $n ->
+    [one] 1 original deleted, but it **cannot be guaranteed** that it is gone for good: this disk may keep old copies.
+   *[other] { $n } originals deleted, but it **cannot be guaranteed** that they are gone for good: this disk may keep old copies.
+}
+crypt-gone-unknown = { $n ->
+    [one] 1 original overwritten and deleted, but it **cannot be guaranteed** that it is gone for good: EyeCanSee does not know this kind of disk.
+   *[other] { $n } originals overwritten and deleted, but it **cannot be guaranteed** that they are gone for good: EyeCanSee does not know this kind of disk.
+}
+crypt-gone-elsewhere = { $n ->
+    [one] 1 original deleted, but it **cannot be guaranteed** that it is gone for good: the disk kept it compressed, encrypted by Windows or with empty parts, where overwriting does not help.
+   *[other] { $n } originals deleted, but it **cannot be guaranteed** that they are gone for good: the disk kept them compressed, encrypted by Windows or with empty parts, where overwriting does not help.
+}
+crypt-gone-other-name = { $n ->
+    [one] 1 original removed only from here: the same file has another name in another folder, where **anyone can still read it**.
+   *[other] { $n } originals removed only from here: the same file has another name in another folder, where **anyone can still read it**.
+}
+crypt-left = { $n ->
+    [one] 1 original not destroyed:
+   *[other] { $n } originals not destroyed:
+}
+crypt-left-changed = it changed after the encryption: it is as you left it, and the encrypted file holds the version before
+crypt-left-no-copy = the encrypted file is gone, or it changed: the original is untouched
+crypt-left-stopped = you cancelled: it is untouched
+crypt-left-not-empty = it still holds something
+crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
+crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted. { $reason }
+crypt-traces = Thumbnails and data of these files may still be in the cache: empty it in Options.
+quit-encrypt-ask = **An encryption is still in progress.**
+
+    If you close now, the encryption **is cancelled**:
+    - the originals **stay as they are**
+    - no encrypted file **is left half written**
+quit-encrypt-no = Keep encrypting
+quit-destroy-ask = **The originals are still being destroyed.**
+
+    If you close now, EyeCanSee **finishes the current file** and then closes:
+    - those already destroyed **do not come back**: they are in the encrypted file
+    - the others **stay as they are**
+quit-destroy-no = Keep destroying
+quit-decrypt-ask = **A decryption is still in progress.**
+
+    If you close now, the decryption **is cancelled**:
+    - no decrypted file **is left half written**
+    - the encrypted file **stays where it is**
+quit-decrypt-no = Keep decrypting
+crypt-tip = Encrypted file: double-click to decrypt it
+status-encrypted = Encrypted files: { $n }
+letter-menu-encrypt = E
+letter-menu-decrypt = P

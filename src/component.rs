@@ -94,16 +94,17 @@ pub const FFMPEG: Option<Component> = Some(Component {
 /// The CAD engine (`occt_engine.rs`): Open CASCADE Technology 8.0.2 with our program around it
 /// (`tools/occt/`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh` (Ubuntu 22.04,
 /// libstdc++ inside: 28 MB, 11 MB compressed). A program of its own since 8.0.2-2 (#175), shown as
-/// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release.
+/// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release. Today it
+/// is 8.0.2-3, built on 24/12 from 49d57395, still shown as 2.0: no published version had 8.0.2-2.
 #[cfg(not(windows))]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-2",
+    version: "8.0.2-3",
     file: crate::occt_engine::PROGRAM,
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-3.tar.gz",
     archive: true,
-    sha256: "196784f68d1d7a5bab71b496b813bacfd7588f6a48aa59636568f9aaa3fe9e7b",
-    size: 11_204_581,
+    sha256: "47d904a9221eaa09fde2a38d19efb1c1a431979ccb4f461eda82769c41bdc12c",
+    size: 11_221_369,
     shown: "2.0",
 });
 
@@ -129,30 +130,31 @@ pub const OCCT: Option<Component> = Some(Component {
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is 8206-3: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
-/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.5 with protocol 2: it takes the PDFs as
+/// is 8206-4: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
+/// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.6 with protocol 3: it takes the PDFs as
 /// bytes, shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`) and writes a PDF anew
-/// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453). Built on 23/12 from
-/// 3a3cb086, which its LICENSES-PDF.txt names. 8206-1 stays in the release for 0.79.0, which showed
-/// it as 1.0; an update is told by the folder's name, not by this number.
+/// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453), saying what of the
+/// others may stay in it. Built on 24/12 from 80e781f2, which its LICENSES-PDF.txt names. 8206-1
+/// stays in the release for 0.79.0, which showed it as 1.0; an update is told by the folder's name,
+/// not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-3",
+    version: "8206-4",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-3.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-4.tar.gz",
     archive: true,
-    sha256: "b307da9bbc524f04ada20e662fa7d7a25fb46f9757c932c662aff47c53927418",
-    size: 7_280_575,
+    sha256: "f5dd37df65209d716b51b731c00304c3642334296ce9eef21085dcc8bf9547de",
+    size: 7_283_090,
     shown: "1.1",
 });
 
-/// The engine on Windows, with pdfium.dll next to it, built in winvm by
+/// The engine on Windows, with pdfium.dll next to it, built on Windows 11 by
 /// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-3, PDFium chromium/8206 as 8206-1 (the fix
 /// of CVE-2026-153142), engine 1.5 with protocol 2: it takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built in winvm from 3a3cb086, which its
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on Windows 11 from 3a3cb086, which its
 /// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
@@ -178,22 +180,22 @@ pub const MAGICK: Option<Component> = None;
 #[cfg(all(windows, feature = "magick"))]
 pub const MAGICK: Option<Component> = Some(MAGICK_WINDOWS);
 
-/// ImageMagick 7.1.2-37 for Windows, the official build (`IM_VERSION` of
+/// ImageMagick 7.1.2-38 for Windows, the official build (`IM_VERSION` of
 /// `.github/actions/windows-deps`), with the Microsoft runtime it needs, all in one folder
 /// (`tools/magick-component.ps1`): MagickWand is the file looked for. Published in the release
-/// "components" on 12/12/2026, after 7.1.2-36-1 of 6/12 (left there for the trial copies made
-/// with it); still "1.0", as no released EyeCanSee had an older one. Also in the tests
-/// elsewhere: its download is checked on Linux too (`magick_component_unpacked_live`).
+/// "components" on 24/12/2026; 7.1.2-37-1, shown as "1.0", stays there for EyeCanSee 0.79.0.
+/// Also in the tests elsewhere: its download is checked on Linux too
+/// (`magick_component_unpacked_live`).
 #[cfg(any(test, all(windows, feature = "magick")))]
 pub(crate) const MAGICK_WINDOWS: Component = Component {
     kind: "magick",
-    version: "7.1.2-37-1",
+    version: "7.1.2-38-1",
     file: "CORE_RL_MagickWand_.dll",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-37-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-38-1.tar.gz",
     archive: true,
-    sha256: "3098447d2299b27a3b724ca188440a8cc1f93a8cf9a283e83ea6936c788d876c",
-    size: 17_794_645,
-    shown: "1.0",
+    sha256: "5883d3ed791b04c2ac519ee7257a9a18b905a32ab31fcfb56c42ebbb18ce4964",
+    size: 15_822_518,
+    shown: "1.1",
 };
 
 /// Where components go: the app's data folder (`%LOCALAPPDATA%\eyecansee\components` on Windows,

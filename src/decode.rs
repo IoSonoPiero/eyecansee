@@ -6,7 +6,6 @@ use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui::ColorImage;
-use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::RawDevelop;
@@ -21,6 +20,11 @@ use magick::*;
 // The door to ImageMagick tried with it missing (#389).
 #[cfg(test)]
 mod magick_missing;
+// The Canon CR3 files kept from ImageMagick.
+#[cfg(test)]
+mod magick_cr3;
+#[cfg(test)]
+pub(crate) use magick_cr3::cr3_start;
 
 // The layers of an XCF, from its header (audit 27/11, R11, Q11): in `decode/xcf.rs`.
 #[cfg(feature = "magick")]
@@ -33,6 +37,10 @@ pub(crate) mod desktop_types;
 // JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
 mod jp2;
 
+// The size of a picture as it is shown (D238): in `decode/shown_size.rs`.
+mod shown_size;
+pub use shown_size::{header_shown, quarter};
+
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_limit;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
@@ -44,6 +52,7 @@ use svg_limit::svg_tree;
 pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta, present as magick_present};
 #[cfg(feature = "magick")]
 pub(crate) use magick::magick_init;
+pub(crate) use magick::{is_cr3, is_cr3_name};
 #[cfg(test)]
 pub(crate) use magick::pretend_missing as pretend_magick_missing;
 
@@ -68,7 +77,7 @@ const JPEG2000: &[&str] = &["jp2", "j2k", "j2c", "jpf", "jpx"];
 /// Extensions of formats that `image` reads under another name: cursors are icons, MPO
 /// (multi-picture) and JPS (stereo) start with an ordinary JPEG, which is the one shown, and
 /// `.jpe` is a JPEG (`.jfif` `image` knows already).
-fn image_alias(ext: &str) -> &str {
+pub(crate) fn image_alias(ext: &str) -> &str {
     match ext {
         "cur" => "ico",
         "mpo" | "jps" | "jpe" => "jpg",
@@ -158,10 +167,15 @@ pub fn is_played(name: &str) -> bool {
     is_video(name) || is_audio(name)
 }
 
-/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, and PDFs in a build
-/// with the `pdf` feature.
+/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, encrypted files, and
+/// PDFs in a build with the `pdf` feature.
 pub fn is_media(name: &str) -> bool {
-    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name)
+    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name) || is_encrypted(name)
+}
+
+/// A file encrypted with a password (`crypt`, #19): a lock in the grid, and never read there.
+pub fn is_encrypted(name: &str) -> bool {
+    ext(name).is_some_and(|e| e == "age")
 }
 
 /// A PDF, in a build with the `pdf` feature (#396): in the grid with or without the PDF engine
@@ -223,6 +237,8 @@ fn sniff(bytes: &[u8]) -> Option<Kind> {
     const HEIF_BRANDS: &[&[u8]] = &[b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis"];
     if bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|b| HEIF_BRANDS.contains(&b)) {
         Some(Kind::Heif)
+    } else if is_cr3(bytes) {
+        Some(Kind::Raw)
     } else if bytes.starts_with(&[0xFF, 0x0A]) || bytes.starts_with(b"\0\0\0\x0CJXL ") {
         Some(Kind::Jxl)
     } else if svg_content(bytes) {
@@ -251,7 +267,12 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
-        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref(), true)),
+        // Not a Canon CR3 (`magick_door`), for which it is not said to be missing either.
+        Kind::Raw => raw(bytes).or_else(|e| {
+            let crop = e.to_string() == crate::raw_meta::RAF_CROP;
+            let magick = magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name));
+            magick.or_else(|e| crop.then(|| crate::raw_meta::preview(bytes)).flatten().ok_or(e))
+        }),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
     }
@@ -436,8 +457,7 @@ fn jpeg_scaled_sized(bytes: &[u8], side: u32) -> Result<(DynamicImage, [u32; 2])
     let mut own = [header.width as u32, header.height as u32];
     if let Ok(o) = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).and_then(|mut d| d.orientation()) {
         img.apply_orientation(o);
-        use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-        if matches!(o, Rotate90 | Rotate90FlipH | Rotate270 | Rotate270FlipH) {
+        if quarter(o) {
             own.reverse();
         }
     }
@@ -666,12 +686,12 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
     let decoder = crate::raw_meta::raw_decoder(&src)?;
-    crate::raw_meta::tiff_size(decoder.as_ref(), bytes)?;
+    crate::raw_meta::tiff_size(decoder.as_ref(), &src, bytes)?;
     let params = RawDecodeParams::default();
     let mut img = match decoder.full_image(&src, &params) {
         Ok(Some(img)) => img,
         _ => {
-            dng_size(decoder.as_ref())?;
+            crate::raw_size::dng(decoder.as_ref(), &src, bytes)?;
             let raw = decoder.raw_image(&src, &params, false)?;
             let img = RawDevelop::default().develop_intermediate(&raw)?.to_dynamic_image().ok_or("RAW: development failed")?;
             // rawler 0.8.0 develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and
@@ -685,20 +705,10 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
             }
         }
     };
-    let exif = crate::raw_meta::metadata(decoder.as_ref(), &src).and_then(|m| m.exif.orientation).or_else(|| crate::raw_meta::orientation(bytes));
-    if let Some(o) = exif.and_then(|o| Orientation::from_exif(o as u8)) {
+    if let Some(o) = crate::raw_meta::orientation_of(decoder.as_ref(), &src, bytes) {
         img.apply_orientation(o);
     }
     Ok(img)
-}
-
-/// The sensor's size as a DNG's tags declare it, checked before rawler asks for its memory. The
-/// other RAW formats have no such tags that rawler shows (`ifd` is DNG's only).
-fn dng_size(decoder: &dyn rawler::decoders::Decoder) -> Result<()> {
-    use rawler::tags::TiffCommonTag;
-    let Ok(Some(ifd)) = decoder.ifd(rawler::decoders::WellKnownIFD::Raw) else { return Ok(()) };
-    let get = |tag| ifd.get_entry(tag).map_or(0, |e| e.force_usize(0) as u64);
-    Ok(crate::pixel_limit::check(get(TiffCommonTag::ImageWidth), get(TiffCommonTag::ImageLength))?)
 }
 
 fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
@@ -1281,7 +1291,7 @@ pub(crate) mod tests {
         let picture = |f: &str| kind(&format!("x.{}", f.to_lowercase())).is_some_and(|k| k != Kind::Svg);
         let others: Vec<&String> = formats.iter().filter(|f| may(PolicyDomain::Coder, PolicyRights::Read, f) && !picture(f)).collect();
         assert!(others.is_empty(), "read by ImageMagick, not pictures EyeCanSee opens: {others:?}");
-        for f in ["MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
+        for f in ["CR3", "CRM", "MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
             assert!(!may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} read");
         }
         for f in ["XCF", "PICT", "MIFF", "MNG", "JNG", "WPG", "PSB", "PSD", "PNG", "JPEG", "TIFF", "WEBP", "DNG", "CR2"] {

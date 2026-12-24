@@ -1,15 +1,15 @@
 # Keyboard shortcuts
 
-All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor, in Find duplicates and in Edit pages of a PDF the **Keys** button at the bottom right lists the keys of what you are doing. At the top, under **Now**, come the keys of what is open at that moment, while it is open: a window over the page or the box of a job under way, the address bar while you type in it, the search box of a PDF or its text selected, a print being prepared, Measure with Measure on and, in the editor, the tool in use; the others come under their own titles, such as **Other files** or **Tools**. This page has them all.
+All the keys of EyeCanSee, grouped by where they work. The menus show the key next to each item, and pointing at a toolbar button shows its name and key. In the grid, in the viewer, in the editor, in Find duplicates and in Edit pages of a PDF the **Keys** button at the bottom right lists the keys of what you are doing. At the top, under **Now**, come the keys of what is open at that moment, while it is open: a window over the page or the box of a job in progress, the address bar while you type in it, the search box of a PDF or its text selected, a print being prepared, Measure with Measure on and, in the editor, the tool in use; the others come under their own titles, such as **Other files** or **Tools**. This page has them all.
 
 ## Everywhere
 
 | Key | Action |
 |---|---|
 | F1 | Open this guide on the page about what you are doing; again to close it |
-| Esc twice, quickly | Close this guide, with the pointer on it or while typing in its search field (a single Esc only leaves the field). When the guide is open over a window, a message for instance, it closes wherever the pointer is, and the window stays open |
+| Esc twice, quickly | Close this guide, with the pointer or the keyboard in it (while you type in its search field, a single Esc only leaves the field). When the guide is open over a window, a message for instance, it closes wherever the pointer is, and the window stays open |
 | Tab, **Shift + Tab** (this guide open) | Go through the search field, the contents and the page of this guide; they do not reach the grid or the viewer under it |
-| F6 | Move the keyboard to **Cancel** of a job under way: a copy, a conversion or an export of 3D models (with more than one, F6 again goes to the next); **Enter** or **Space** stops it. It also goes to **Close** of the box of a cancelled copy removed from the phone |
+| F6 | Move the keyboard to **Cancel** of a job in progress: a copy or its undo, a conversion, an export of 3D models, an encryption or a decryption (with more than one, F6 again goes to the next); **Enter** or **Space** stops it. It also goes to **Close** of the box of a cancelled copy removed from the phone |
 
 ## The menu bar
 
@@ -67,7 +67,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Ctrl + 1**, **Ctrl + 2** | Grid, details (see [The thumbnail grid](grid.md), "The details view") |
 | **Ctrl + A** | Select everything in the folder |
 | Tab | Next item; from the last one to the bookmarks on the left, if there are any, otherwise to the devices |
-| **Shift + Tab** | Previous item; from the first one to the box of a copy, of Convert or of an export of 3D models under way, if there is one, otherwise to the folder open on the left |
+| **Shift + Tab** | Previous item; from the first one to the box of a job in progress (the jobs of **F6**), if there is one, otherwise to the folder open on the left |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
 | **Ctrl + Shift + C** | Stop copying or cutting the selected files (see [Copying and moving](copy-move.md), "Correcting the copy") |
 | Esc | Closes the box of the letters, then the filter, then stops copying everything (see [Copying and moving](copy-move.md), "Correcting the copy") |
@@ -78,6 +78,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Shift + Del** | Delete for good |
 | **Ctrl + N** | New image (see [New image](new-image.md)) |
 | **Ctrl + E** | Edit image (see [Editing an image](editor.md)); on a PDF, edit its pages (see [PDF documents](pdf.md)) |
+| **Ctrl + Shift + S** | Save as: one image, 3D model or CAD drawing at a time (see [Save as](save-as.md)) |
 | **Ctrl + B** | Convert… (see [Converting and resizing images](convert.md)) |
 | **Ctrl + D** | Find duplicates (see [Finding duplicates](duplicates.md)) |
 | **Ctrl + P** | Print the selected images and PDF documents (see [Printing](print.md)) |
@@ -95,7 +96,7 @@ With the mouse: **Ctrl + click** adds or removes an item, **Shift + click** sele
 | Backspace | Parent folder |
 | **Ctrl + Z** | Undo the last move or copy of files, or the last **Save** of the pages of a PDF, as in the grid (see [Copying and moving](copy-move.md)) |
 | Esc | Closes the filter, then stops copying everything, as in the grid (see [Copying and moving](copy-move.md), "Correcting the copy") |
-| Tab | Leave the tree, whatever folder is selected: to the box of a copy, of Convert or of an export of 3D models under way, if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the tree), otherwise to the grid |
+| Tab | Leave the tree, whatever folder is selected: to the box of a job in progress (the jobs of **F6**), if there is one (its **Cancel**: **Enter** or **Space** presses it, **Tab** goes on to the grid, **Shift + Tab** back to the tree), otherwise to the grid |
 | **Shift + Tab** | Leave the tree, whatever folder is selected: to the last network folder, or without network folders to the last device, or without devices to the last bookmark (without any of them, to the last item of the grid) |
 
 In the **Bookmarks** block: ↓ and ↑ change bookmark, **Enter** opens it, **Tab** goes to the next one and from the last one to the devices (without devices, to the network folders; without either, to the computer's folders), **Shift + Tab** to the previous one and from the first one to the last item of the grid.
@@ -270,6 +271,7 @@ See [Editing an image](editor.md).
 
 ## In other pages
 
-- **Save as**: **Tab** and **Shift + Tab** go through its controls, the arrows move between them, **Enter** or **Space** presses the highlighted one; **Esc** closes the page without saving.
+- **Save as**: **Tab** and **Shift + Tab** go through its controls, the arrows move between them, **Enter** or **Space** presses the highlighted one; on the comparison line **←** and **→** move it (with **Shift** further), **Home** and **End** take it to the edges. **Esc** closes the page without saving.
 - **Find duplicates**: **↑** and **↓** move between the copies, **Space** ticks or unticks, **Esc** closes. Enter does not delete. **Tab** goes to the controls of the page; there the arrows move between them.
+- **Encrypt with a password** (see [Encrypting files and folders](encrypt.md)): **Tab** and **Shift + Tab** move through its controls. **Enter** in a field encrypts only when the originals are kept; to destroy them press **Encrypt and destroy the originals**. **Esc** closes the window.
 - **Edit pages** of a PDF: the arrows move between the pages, **Space** ticks, **Ctrl + ←** and **Ctrl + →** move the ticked pages, **Del** removes them, **Esc** closes. All its keys are in [PDF documents](pdf.md).

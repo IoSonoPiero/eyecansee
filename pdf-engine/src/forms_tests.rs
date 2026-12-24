@@ -157,7 +157,7 @@ fn pairs(fields: &[(&str, &str)]) -> Vec<Field> {
 }
 
 fn fields_of(pdf: &[u8]) -> Vec<Field> {
-    fields(&Bytes::new(pdf.to_vec())).unwrap()
+    fields(&Bytes::new(pdf.to_vec()), None).unwrap()
 }
 
 /// The fields PDFium finds in `pdf`, by their whole names, with their values, sorted.
@@ -413,7 +413,7 @@ fn what_cannot_be_taken_out_is_said() {
     let round = m.pdf();
     for (what, pdf) in [("locked", locked), ("round", round)] {
         give(&mut pages, "a.pdf", &pdf);
-        let Answer::Pdf { pages: 2, bytes, stuck: true } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("{what}") };
+        let Answer::Pdf { pages: 2, bytes, stuck: true, .. } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("{what}") };
         if what == "round" {
             assert!(Everything::of(&bytes).has("GoneValue"));
         }
@@ -451,17 +451,17 @@ fn a_form_only_pdfium_reads_is_said() {
         assert!(open(&Bytes::new(pdf.clone()), None).is_none(), "hayro opens it");
         assert!(!pdf.windows(8).any(|w| w == b"AcroForm"), "seen in its bytes");
         give(&mut pages, "a.pdf", &pdf);
-        let Answer::Pdf { pages: 2, bytes, stuck } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
+        let Answer::Pdf { pages: 2, bytes, stuck, words: false } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
         // Nor does hayro open the new one: PDFium writes its texts as they are.
         assert_eq!((stuck, bytes.windows(9).any(|w| w == b"GoneValue")), (field, field));
     }
 }
 
 /// A file whose end is broken, and hayro finds in it an old object where PDFium finds the field: it
-/// sees nothing go, and the field stays in the new file. Whether there is a form is asked of PDFium.
+/// sees nothing go. PDFium writes the file whole first, and there the field is found, and goes.
 #[test]
 #[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
-fn a_form_in_a_broken_file_is_said() {
+fn the_fields_of_a_broken_file_go() {
     let mut pages = engine();
     for field in [true, false] {
         let (pdf, at) = packed_form(field, str::to_string);
@@ -472,8 +472,8 @@ fn a_form_in_a_broken_file_is_said() {
         let taken = without(&Bytes::new(pdf.clone()), None, &[true, false, true], || field);
         assert!(!taken.went, "hayro finds the field");
         give(&mut pages, "a.pdf", &pdf);
-        let Answer::Pdf { pages: 2, bytes, stuck } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
-        assert_eq!((stuck, Everything::of(&bytes).has("GoneValue")), (field, field));
+        let Answer::Pdf { pages: 2, bytes, stuck, words: false } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
+        assert!(!stuck && !Everything::of(&bytes).has("Gone"));
     }
 }
 
@@ -502,7 +502,7 @@ fn a_doubtful_file_is_made_again() {
     let mut objects = m.all();
     objects[1] = objects[1].replace("/Count 3", "/Count 3 /Subtype /Odd /Rect [0 0 1 1]");
     give(&mut pages, "a.pdf", &pdf_of(&objects));
-    let Answer::Pdf { pages: 2, bytes, stuck: true } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
+    let Answer::Pdf { pages: 2, bytes, stuck: true, .. } = rebuild(&mut pages, "a.pdf", 3, "0 2") else { panic!("not made") };
     assert!(Everything::of(&bytes).has("GoneValue"));
     give(&mut pages, "new.pdf", &bytes);
     assert_eq!(texts(&mut pages, "new.pdf"), ["ALPHA", "CHARLIE"]);
@@ -531,7 +531,7 @@ fn only_what_was_there_alone_goes() {
     let taken = cleaned(&pdf, 0);
     assert!(taken.went && taken.fields.is_empty(), "{:?}", taken.fields);
     let miscounted = changed("/Count 3", "/Count 4");
-    assert_eq!(cleaned(&miscounted, 0), Taken { stuck: true, ..Taken::default() });
+    assert_eq!(cleaned(&miscounted, 0), Taken { stuck: true, words: true, ..Taken::default() });
     // What the page calls a note and is not one stays: here its own font.
     let mut m = Maker::new();
     m.notes[1].push(9);
@@ -566,8 +566,8 @@ fn the_collection_without_a_page() {
         for (what, plan, first) in [("first", format!("1-{}", n - 1), 1), ("last", format!("0-{}", n - 2), 0)] {
             let plan = if n == 2 { first.to_string() } else { plan };
             let t = std::time::Instant::now();
-            let (bytes, stuck) = match rebuild(&mut pages, "a.pdf", n, &plan) {
-                Answer::Pdf { bytes, stuck, .. } => (bytes, stuck),
+            let (bytes, stuck, words) = match rebuild(&mut pages, "a.pdf", n, &plan) {
+                Answer::Pdf { bytes, stuck, words, .. } => (bytes, stuck, words),
                 e => {
                     eprintln!("{name}: {e:?}");
                     continue;
@@ -578,10 +578,10 @@ fn the_collection_without_a_page() {
             let same = (0..3.min(n - 1)).all(|p| pages.render(a, p + first, 300, None) == pages.render(b, p, 300, None));
             let kept: Vec<bool> = (0..n).map(|p| p >= first && p < n - 1 + first).collect();
             let taken = without(&Bytes::new(data.clone()), None, &kept, || true);
-            let before = fields(&Bytes::new(data.clone())).unwrap_or_default();
-            let after = fields(&Bytes::new(bytes.clone())).unwrap_or_default();
+            let before = fields(&Bytes::new(data.clone()), None).unwrap_or_default();
+            let after = fields(&Bytes::new(bytes.clone()), None).unwrap_or_default();
             let went: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
-            eprintln!("{name} without its {what}: stuck {stuck}, changed {}, fields {} then {}, drawn the same {same}, {took:?}, {} bytes", taken.bytes.is_some(), before.len(), after.len(), bytes.len());
+            eprintln!("{name} without its {what}: stuck {stuck}, words {words}, changed {}, fields {} then {}, drawn the same {same}, {took:?}, {} bytes", taken.bytes.is_some(), before.len(), after.len(), bytes.len());
             if taken.went && !stuck {
                 keep_for_poppler(&format!("{name}-{what}"), &bytes);
                 let all = Everything::of(&bytes);

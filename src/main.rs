@@ -1,5 +1,7 @@
 // In release on Windows, no console window next to the program's window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The tests put their files with opendal itself (`source/dal.rs`).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 // First: the modules after it use its `log!`.
 #[macro_use]
@@ -59,6 +61,13 @@ mod convert;
 mod copy_count;
 mod copy_image;
 mod copy_image_app;
+mod crypt;
+mod crypt_app;
+mod crypt_job;
+mod crypt_page;
+mod crypt_said;
+mod crypt_wait;
+mod decrypt_page;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
@@ -154,7 +163,9 @@ mod pixel_order;
 mod portal_request;
 mod reduce;
 mod view_memory;
+mod raw_counts;
 mod raw_meta;
+mod raw_size;
 mod model;
 mod model_3mf;
 mod model_3ds;
@@ -548,7 +559,7 @@ struct App {
     held: Option<held::Held>,
     /// Leaving an image with changes not saved: what was asked, while the question is open.
     after_turn: Option<save_dialogs::After>,
-    /// The same, after Save was chosen: done once the file is written.
+    /// The Save under way, also of Ctrl+S; what was asked is done once the file is written.
     after_save: Option<save_dialogs::Leaving>,
     /// The saves whose picture was left while they were prepared (`save_dialogs::left`).
     left_saves: Vec<save_dialogs::left::Left>,
@@ -614,8 +625,9 @@ struct App {
     lasting_closed: Option<String>,
     /// The ✕ closed what the bar said of the settings not read (`settings_unread`).
     settings_unread_closed: bool,
-    /// Images changed on a phone or server whose saving failed, kept on the computer (`kept.rs`).
+    /// Images changed on a phone or server whose saving failed, and those an earlier start left (`kept.rs`).
     kept: Vec<kept::Kept>,
+    kept_start: kept::start::State,
     /// New version downloaded at startup, waiting for "Install and restart".
     update: Option<update::Ready>,
     /// Help > Check for updates: what to show (`None` = window closed).
@@ -652,6 +664,8 @@ struct App {
     duplicates: Option<dup_page::Window>,
     /// Convert and resize several images: the choices, then the work.
     batch: Option<batch_page::Window>,
+    /// Encrypting and decrypting with a password: the windows and the job (#19).
+    crypt: crypt_app::State,
     /// The choices of the last one, kept while the program is open.
     batch_form: Option<batch_page::Form>,
     /// The slideshow under way, at full screen.
@@ -717,8 +731,7 @@ struct App {
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)
     /// once its folder is read again.
     select_after: Option<String>,
-    /// Enter (true) or Esc (false) pressed while a confirmation is open (deletion, name taken):
-    /// taken through `answer`, by the window on top only.
+    /// Enter (true) or Esc (false) pressed while a confirmation is open: taken by the window on top (`answer`).
     key_answer: Option<bool>,
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
@@ -786,6 +799,7 @@ impl eframe::App for App {
         system_theme::sync_window(&ctx);
         self.panels(ui, &ctx);
         self.windows(&ctx);
+        self.start_as_it_closes(&ctx);
 
         #[cfg(debug_assertions)]
         self.debug_screenshot(&ctx);

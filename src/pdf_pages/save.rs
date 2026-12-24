@@ -107,6 +107,8 @@ pub(super) struct Made {
     bytes: Bytes,
     /// What is written in the form fields of the pages left out stays in the file (`NewPdf::stuck`).
     pub(super) stuck: bool,
+    /// So may the words for their pictures, and their comments (`NewPdf::words`).
+    pub(super) words: bool,
 }
 
 /// One save, whole: it does not need the page any more.
@@ -163,11 +165,18 @@ fn make(job: &Job) -> Result<Made, String> {
     let made = crate::pdf_engine::for_viewer(|| file.rebuild(job.doc.pages, &job.plan));
     // First: a file changed while it was read is why the engine did not find its pages.
     same()?;
-    let NewPdf { bytes, stuck } = made?.ok_or("pdf-error-write\u{1}")?;
+    let NewPdf { bytes, stuck, words } = made?.ok_or("pdf-error-write\u{1}")?;
     if !bytes.starts_with(b"%PDF-") {
         return Err("pdf-error-write\u{1}".into());
     }
-    Ok(Made { stuck, bytes: bytes.into() })
+    Ok(Made { stuck, words, bytes: bytes.into() })
+}
+
+/// Why a PDF of `len` bytes cannot be saved with `ram` bytes of memory (a Fluent id). In the memory
+/// at once: the new file, the same read again, and the original of a phone or a server read before
+/// it is replaced.
+fn memory_off(len: u64, ram: u64) -> Option<&'static str> {
+    crate::thumb_memory::over_half(len.saturating_mul(3), ram).then_some("pdfpages-too-large")
 }
 
 impl App {
@@ -211,10 +220,7 @@ impl App {
             What::Save if page.signed() => t("pdfpages-signed"),
             What::Save if kept_out.is_some() => t(kept_out.unwrap_or_default()).map(|s| crate::save_dialogs::plain(&s)),
             _ if plan.len() > PLAN_MAX => t("pdfpages-too-many"),
-            // In the memory at once: the new file, the same read again, and the original of a phone
-            // or a server read before it is replaced.
-            _ if crate::thumb_memory::over_half(page.seen.len().saturating_mul(3), crate::thumb_memory::ram()) => t("pages-too-large"),
-            _ => None,
+            _ => memory_off(page.seen.len(), crate::thumb_memory::ram()).and_then(t),
         }
     }
 
@@ -384,7 +390,7 @@ impl App {
         };
         let job = making.job;
         match made {
-            Ok(made) if job.what == What::Save || made.stuck => self.pdf_pages.save.step = Step::Asking(job, made),
+            Ok(made) if job.what == What::Save || made.stuck || made.words => self.pdf_pages.save.step = Step::Asking(job, made),
             Ok(made) => self.pdf_pages_write(ctx, job, made),
             Err(e) => {
                 log!("pdf pages: {:?} not made: ERROR {e}", job.to.path);
@@ -421,6 +427,7 @@ impl App {
             let (how, slot) = (job.how(&self.settings), undo.clone());
             log!("pdf pages: save {path:?}, {how:?}");
             self.saving.insert(path.clone());
+            self.note_original(&base, &path);
             self.rt.spawn(async move {
                 let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now).then_some(()).ok_or(work.changed()));
                 let r = crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await;
