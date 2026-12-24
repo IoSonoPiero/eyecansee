@@ -282,9 +282,14 @@ fn there(taken: &HashSet<String>, own: &str, side_names: &[String]) -> String {
 async fn replaced(op: &Store, path: &str, (dest, own): (&str, &str), (sides, side_names): (&[String], &[String]), taken: &HashSet<String>, run: &mut Folders) -> Result<String, Error> {
     let target = taken_as(taken, own).unwrap_or(own);
     let asked = std::iter::once(own.to_string()).chain(side_names.iter().flat_map(|s| [renamed(own, s, own), renamed(own, s, target)]));
-    let in_way = asked.filter_map(|n| taken_as(taken, &n).map(|t| format!("{dest}{t}"))).collect();
+    let mut in_way: Vec<String> = Vec::new();
+    for there in asked.filter_map(|n| taken_as(taken, &n).map(|t| format!("{dest}{t}"))) {
+        if !in_way.contains(&there) {
+            in_way.push(there);
+        }
+    }
     let moves: Vec<(&str, String)> = std::iter::once((path, target.to_string())).chain(sides.iter().zip(side_names).map(|(s, n)| (s.as_str(), renamed(own, n, target)))).collect();
-    let to = crate::restore_over::put(op, dest, &in_way, &moves).await?;
+    let to = crate::restore_over::put(op, dest, in_way, &moves).await?;
     let done: Vec<(String, String)> = moves.iter().zip(to).map(|((from, _), to)| (from.to_string(), to)).collect();
     moved(run, &done);
     Ok(done[0].1.clone())

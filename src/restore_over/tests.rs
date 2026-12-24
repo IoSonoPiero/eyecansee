@@ -4,16 +4,23 @@
 //! trash emptied by another program while the window asked) stops the move on every system. All the
 //! files are made up, in temporary folders.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::ftp::tests::fake;
 use crate::sidecar_follow::{Folders, restore};
 use crate::source::{Conflict, Store, TRASH_DIR};
 
+/// What a test does before the `n`-th move out of the trash, from 0.
+type Halfway = Box<dyn FnMut(usize)>;
+
 thread_local! {
-    /// Run once the files in the way are aside, before anything takes their place.
-    pub(super) static HALFWAY: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    /// Run before each move out of the trash, the files in the way aside.
+    static HALFWAY: RefCell<Option<Halfway>> = const { RefCell::new(None) };
+}
+
+pub(super) fn before_a_move(n: usize) {
+    HALFWAY.with(|h| h.borrow_mut().iter_mut().for_each(|look| look(n)));
 }
 
 /// A temporary folder of this computer.
@@ -89,6 +96,27 @@ fn a_photo_whose_sidecar_does_not_come_goes_back_to_the_trash() {
     assert!(run.is_empty(), "the folders read are read again");
 }
 
+/// The same when the photo cannot return to the trash either (another one took its name there
+/// meanwhile): it stays, and what it replaced, which stayed hidden, is seen under a free name, the
+/// photo and its sidecar together.
+#[test]
+fn a_double_fault_hides_nothing() {
+    let trash = format!("double/{TRASH_DIR}/");
+    let f = Folder::with("double", &[("double/r.CR2", "raw there"), ("double/r.CR2.xmp", "xmp there"), (&format!("{trash}r.CR2"), "raw")]);
+    let mut run: Folders = [(trash.clone(), ["r.CR2", "r.CR2.xmp"].map(String::from).into())].into();
+    let meanwhile = f.root.join(&trash).join("r.CR2");
+    HALFWAY.set(Some(Box::new(move |n| {
+        if n == 1 {
+            std::fs::write(&meanwhile, "another").unwrap();
+        }
+    })));
+    let r = f.replace(&f.op(), &format!("{trash}r.CR2"), &mut run);
+    HALFWAY.set(None);
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(f.files("double"), ["r (2).CR2 = raw there", "r (2).CR2.xmp = xmp there", "r.CR2 = raw"]);
+    assert_eq!(f.files(&trash), ["r.CR2 = another"]);
+}
+
 /// A folder with something in it in the way of the sidecar is not replaced: nor is the photo then.
 #[test]
 fn a_folder_in_the_way_stops_everything() {
@@ -107,12 +135,13 @@ fn closed_halfway_the_next_listing_gives_the_names_back() {
     let f = Folder::with("halfway", &[("halfway/a.CR2", "raw there"), ("halfway/a.CR2.xmp", "xmp there"), (&format!("{trash}/a.CR2"), "raw"), (&format!("{trash}/a.CR2.xmp"), "xmp")]);
     let closed = Folder::with("halfway-closed", &[("halfway/z.jpg", "z")]);
     let (from, to) = (f.root.join("halfway"), closed.root.join("halfway"));
-    HALFWAY.set(Some(Box::new(move || {
-        for e in std::fs::read_dir(from).unwrap().flatten().filter(|e| e.path().is_file()) {
+    HALFWAY.set(Some(Box::new(move |n| {
+        for e in std::fs::read_dir(&from).unwrap().flatten().filter(|e| n == 0 && e.path().is_file()) {
             std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
         }
     })));
     let r = f.replace(&f.op(), &format!("{trash}/a.CR2"), &mut Folders::new());
+    HALFWAY.set(None);
     assert_eq!(r, Ok("halfway/a.CR2".to_string()));
     assert_eq!((f.files("halfway"), f.files(&trash)), (vec!["a.CR2 = raw".to_string(), "a.CR2.xmp = xmp".to_string()], Vec::new()));
     assert_eq!(closed.files("halfway"), [".a.CR2.eyecansee-aside = raw there", ".a.CR2.xmp.eyecansee-aside = xmp there", "z.jpg = z"]);
@@ -143,12 +172,12 @@ fn on_a_phone() {
     assert_eq!(f.files("d"), ["a.jpg = a there", "b.jpg = b"]);
 }
 
-/// Restore of `x.jpg` from the trash of `dir` of the FTP server, with Replace.
-fn on_ftp(dir: &str) -> (tokio::runtime::Runtime, Store, Arc<fake::Seen>, Result<String, crate::source::Error>) {
+/// Restore of `own` from the trash of `dir` of the FTP server, with Replace.
+fn on_ftp(dir: &str, own: &str) -> (tokio::runtime::Runtime, Store, Arc<fake::Seen>, Result<String, crate::source::Error>) {
     let (target, seen) = fake::start();
     let op = Store::Ftp(crate::ftp::Server::shared(target));
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let r = rt.block_on(restore(&op, &format!("{dir}/{TRASH_DIR}/x.jpg"), Conflict::Replace, &mut Folders::new()));
+    let r = rt.block_on(restore(&op, &format!("{dir}/{TRASH_DIR}/{own}"), Conflict::Replace, &mut Folders::new()));
     (rt, op, seen, r)
 }
 
@@ -162,7 +191,7 @@ fn names(seen: &fake::Seen, dir: &str) -> Vec<String> {
 /// On an FTP server that refuses to move the item out of the trash.
 #[test]
 fn on_a_server_that_refuses() {
-    let (rt, op, seen, r) = on_ftp("bin-no");
+    let (rt, op, seen, r) = on_ftp("bin-no", "x.jpg");
     assert!(r.is_err(), "{r:?}");
     assert!(!seen.deleted("bin-no", "x.jpg"), "the file there was deleted: {r:?}");
     assert_eq!(names(&seen, "bin-no"), [TRASH_DIR, "x.jpg"]);
@@ -173,7 +202,7 @@ fn on_a_server_that_refuses() {
 /// The answer to the move lost with the connection: the item is back, and nothing stays hidden.
 #[test]
 fn on_a_server_whose_answer_is_lost() {
-    let (rt, op, seen, r) = on_ftp("bin-lost");
+    let (rt, op, seen, r) = on_ftp("bin-lost", "x.jpg");
     assert_eq!(r, Ok("bin-lost/x.jpg".to_string()));
     assert_eq!(names(&seen, "bin-lost"), [TRASH_DIR, "x.jpg"]);
     assert_eq!(rt.block_on(op.read("bin-lost/x.jpg")).unwrap(), b"not a jpeg");
@@ -182,7 +211,7 @@ fn on_a_server_whose_answer_is_lost() {
 /// The server gone halfway: once it is back, the next listing gives the file there its name back.
 #[test]
 fn on_a_server_gone_halfway() {
-    let (rt, op, seen, r) = on_ftp("bin-gone");
+    let (rt, op, seen, r) = on_ftp("bin-gone", "x.jpg");
     assert!(r.is_err(), "{r:?}");
     assert_eq!(names(&seen, "bin-gone"), [TRASH_DIR, ".x.jpg.eyecansee-aside"], "the file there was deleted: {r:?}");
     seen.gone.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -190,6 +219,20 @@ fn on_a_server_gone_halfway() {
     assert_eq!(names(&seen, "bin-gone"), [TRASH_DIR, "x.jpg"]);
     assert_eq!(rt.block_on(op.read("bin-gone/x.jpg")).unwrap(), fake::ELSE);
     assert_eq!(names(&seen, &format!("bin-gone/{TRASH_DIR}")), ["x.jpg"]);
+}
+
+/// The server gone with the photo back and its sidecar not: the photo cannot return to the trash,
+/// nor can anything be renamed. Once it is back, the next listing shows what was replaced under a
+/// free name, the photo and its sidecar together.
+#[test]
+fn on_a_server_gone_between_a_photo_and_its_sidecar() {
+    let (rt, op, seen, r) = on_ftp("bin-pair", "r.CR2");
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(names(&seen, "bin-pair"), [TRASH_DIR, ".r.CR2.eyecansee-aside", ".r.CR2.xmp.eyecansee-aside", "r.CR2"]);
+    seen.gone.store(false, std::sync::atomic::Ordering::SeqCst);
+    rt.block_on(op.list("bin-pair/")).unwrap();
+    assert_eq!(names(&seen, "bin-pair"), [TRASH_DIR, "r (2).CR2", "r (2).CR2.xmp", "r.CR2"]);
+    assert_eq!(rt.block_on(op.read("bin-pair/r (2).CR2")).unwrap(), fake::ELSE);
 }
 
 /// On an SFTP server, the item of the trash gone.

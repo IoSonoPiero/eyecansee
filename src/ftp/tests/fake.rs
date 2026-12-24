@@ -118,7 +118,7 @@
 //! - for a Restore with Replace (D320), each with `x.jpg` (`ELSE`) and another in its trash: the
 //!   rename of an item out of the trash is always refused in `/bin-no/`; the first one is made and
 //!   the connection closed without an answer in `/bin-lost/`; it is not made, the server gone as in
-//!   `/down/`, in `/bin-gone/`;
+//!   `/down/`, in `/bin-gone/`, nor is that of a sidecar in `/bin-pair/` (`r.CR2`, `r.CR2.xmp`);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -518,6 +518,12 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("bin-gone", "x.jpg", Kind::File(ELSE)),
     ("bin-gone", ".EyeCanSee-trash", Kind::Dir),
     ("bin-gone/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-pair", Kind::Dir),
+    ("bin-pair", "r.CR2", Kind::File(ELSE)),
+    ("bin-pair", "r.CR2.xmp", Kind::File(ELSE)),
+    ("bin-pair", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-pair/.EyeCanSee-trash", "r.CR2", Kind::File(PHOTO)),
+    ("bin-pair/.EyeCanSee-trash", "r.CR2.xmp", Kind::File(PHOTO)),
     ("", "hname-aside", Kind::Dir),
     ("hname-aside", "x.jpg", Kind::File(ELSE)),
     ("", "sp", Kind::Dir),
@@ -924,9 +930,10 @@ impl Seen {
             "bin-no" if from_bin => (true, Fault::Refused),
             "bin-lost" if from_bin => (false, Fault::HungUp),
             "bin-gone" if from_bin => (false, Fault::Gone),
+            "bin-pair" if from_bin && to.ends_with(".xmp") => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside", "bin-no", "bin-lost", "bin-gone"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside", "bin-no", "bin-lost", "bin-gone", "bin-pair"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 

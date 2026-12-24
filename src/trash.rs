@@ -368,10 +368,15 @@ impl Store {
     /// computer's save on its way (`SAVING` holds only this process's): it is touched only once
     /// it has stayed as it is for a while (`settled`), audit 2.29 (h).
     pub(crate) async fn recover_at(&self, dir: &str, leftovers: &[File], now: Instant) -> bool {
-        let Ok(names) = self.names(dir).await else { return false };
-        let mut touched = false;
+        // What a Restore with Replace of this process left aside (D320).
+        let settled = crate::restore_over::settle(self, dir).await;
+        let Ok(names) = self.names(dir).await else { return settled };
+        let mut touched = settled;
         for file in leftovers {
             let (path, own) = (&file.path, name(&file.path));
+            if settled && !names.contains(own) {
+                continue;
+            }
             // An original a move put aside on a server may be another computer's move on its way.
             if (own.ends_with(NEW) || own.ends_with(MOVING)) && !self.quiet(file, now) {
                 log!("recover {path:?}: a server's new file or original put aside, still changing or seen for the first time: left");
@@ -650,8 +655,8 @@ impl Store {
             }
             Conflict::Replace => {
                 // Deleted only once the item is back (D320).
-                let in_way = [format!("{dest}{there}")].into();
-                crate::restore_over::put(self, &dest, &in_way, &[(path, there)]).await.map(|to| to.concat())
+                let in_way = vec![format!("{dest}{there}")];
+                crate::restore_over::put(self, &dest, in_way, &[(path, there)]).await.map(|to| to.concat())
             }
             Conflict::Merge => {
                 let target = format!("{dest}{there}/");
