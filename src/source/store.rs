@@ -703,6 +703,12 @@ impl Store {
         if path.ends_with('/') { self.is_dir(path).await } else { self.size(path).await.is_ok() }
     }
 
+    /// Whether `path`, which the listing of its folder does not show, is there all the same: asked
+    /// (`there`) on FTP only, the one whose listings may leave names out (#459).
+    pub(crate) async fn unlisted(&self, path: &str) -> bool {
+        matches!(self, Store::Ftp(_)) && self.there(path).await
+    }
+
     /// Is there an item named `path`? An answer that does not come counts as no.
     pub async fn exists(&self, path: &str) -> bool {
         crate::place_watch::watched(self.place(path), async {

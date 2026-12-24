@@ -204,6 +204,10 @@ pub(crate) fn image_of(dir: &str, file: &File) -> Option<String> {
     owner(dir, name(&file.path), &HashSet::new()).map(|image| format!("{dir}{image}"))
 }
 
+/// How many names Keep both asks a server for, each taken by an item its listing leaves out: one
+/// that says yes to any name does not keep it for ever.
+const UNLISTED_TRIES: usize = 100;
+
 /// What to do when an item put back from the trash finds its name taken (`Store::restore`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Conflict {
@@ -582,13 +586,18 @@ impl Store {
         self.restore_among(path, conflict, taken).await
     }
 
-    /// `restore`, with `taken` the names in the folder it goes back to, read by the caller.
-    pub async fn restore_among(&self, path: &str, conflict: Conflict, taken: HashSet<String>) -> Result<String, Error> {
+    /// `restore`, with `taken` the names in the folder it goes back to, read by the caller. A name
+    /// that listing leaves out is taken too (`Store::unlisted`, #459).
+    pub async fn restore_among(&self, path: &str, conflict: Conflict, mut taken: HashSet<String>) -> Result<String, Error> {
         let trash = parent(path);
         let (dest, own) = restore_place(path);
+        let slash = if path.ends_with('/') { "/" } else { "" };
         // "a.jpg" next to "A.JPG" is asked about too: where they are one file the move replaced it.
         if !is_taken(&taken, own) {
-            return self.put_back(path, &dest, own).await;
+            if !self.unlisted(&format!("{dest}{own}{slash}")).await {
+                return self.put_back(path, &dest, own).await;
+            }
+            taken.insert(own.to_string());
         }
         // The item the question names, as it is there: Replace and Merge go onto it, under its
         // name, as a paste does (#434, #433); "a.jpg" was deleted where "A.JPG" is.
@@ -598,7 +607,15 @@ impl Store {
             Conflict::KeepBoth => {
                 let mut all = taken;
                 all.extend(self.names(&trash).await?.into_iter().filter(|n| n != own));
-                self.put_back(path, &dest, &free_name(&all, own)).await
+                let mut free = free_name(&all, own);
+                for _ in 0..UNLISTED_TRIES {
+                    if !self.unlisted(&format!("{dest}{free}{slash}")).await {
+                        break;
+                    }
+                    all.insert(free);
+                    free = free_name(&all, own);
+                }
+                self.put_back(path, &dest, &free).await
             }
             Conflict::Replace => {
                 self.delete(&format!("{dest}{there}"), Deletion::Permanent).await?;

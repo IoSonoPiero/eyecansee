@@ -3,9 +3,9 @@
 //! that a hidden file has replaced that file without a word. Here every way the app has to write
 //! under a name, each in a folder of its own where a hidden item has that name already: the
 //! hidden item must be as it was at the end, whatever the answer. The same on an SFTP server, whose
-//! lists hold those names, to compare. On 24/12 the FTP one falls on vsftpd 3.0.3 by four ways (a
+//! lists hold those names, to compare. Up to 0.79.0 the FTP one fell on vsftpd 3.0.3 by four ways (a
 //! rename, a restore from the trash, a cut pasted within the server, a save over a file whose
-//! earlier original was left aside), as it does with 0.79.0; it has to pass once that is corrected.
+//! earlier original was left aside): #459.
 //!
 //! In a new folder of the server, made and removed by the test (on vsftpd what is hidden stays:
 //! the folder is not seen empty). Made-up data.

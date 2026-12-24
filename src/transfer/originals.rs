@@ -203,7 +203,8 @@ async fn renamed(from: &Store, path: &str, new_name: &str) -> Result<String, Not
             log!("move: {path:?} renamed {new_name:?}, its answer lost: {error:?}");
             Ok(to)
         }
-        Ok(names) if !names.contains(new_name) && !names.contains(name(path)) && from.there(&to).await => {
+        // "Already exists" is said before any rename: the item there is another one (#459).
+        Ok(names) if error.0 != "error-exists" && !names.contains(new_name) && !names.contains(name(path)) && from.there(&to).await => {
             log!("move: {path:?} renamed {new_name:?}, its answer lost and the new name not listed: {error:?}");
             Ok(to)
         }

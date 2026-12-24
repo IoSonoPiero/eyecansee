@@ -105,6 +105,11 @@
 //! - for a name that ends with a space (23/12, `transfer::end_space`): `/end-space/`, listed with
 //!   MLSD as pyftpdlib (`DIALECTS`), and `/end-space-list/`, with LIST only, each with `foto.jpg `;
 //!   `/end-space-two/`, with MLSD too, with `foto.jpg` and `foto.jpg `, another photo;
+//! - for a name a hidden item has already, which no listing shows (#459; `DOTLESS`):
+//!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
+//!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
+//!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
+//!   original an earlier save left aside, with an empty trash);
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -196,7 +201,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -466,6 +471,25 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "vs-hidden", Kind::Dir),
     ("vs-hidden", ".album", Kind::Dir),
     ("vs-hidden/.album", "c.jpg", Kind::File(PHOTO)),
+    ("", "hname", Kind::Dir),
+    ("hname", "x.jpg", Kind::File(PHOTO)),
+    ("hname", ".x.jpg", Kind::File(ELSE)),
+    ("", "hname-from", Kind::Dir),
+    ("hname-from", ".x.jpg", Kind::File(PHOTO)),
+    ("", "hname-bin", Kind::Dir),
+    ("hname-bin", ".x.jpg", Kind::File(ELSE)),
+    ("hname-bin", ".x (2).jpg", Kind::File(ELSE)),
+    ("hname-bin", ".EyeCanSee-trash", Kind::Dir),
+    ("hname-bin/.EyeCanSee-trash", ".x.jpg", Kind::File(PHOTO)),
+    ("", "hname-dir", Kind::Dir),
+    ("hname-dir", "d", Kind::Dir),
+    ("hname-dir/d", "a.jpg", Kind::File(PHOTO)),
+    ("hname-dir", ".album", Kind::Dir),
+    ("hname-dir/.album", "in.jpg", Kind::File(ELSE)),
+    ("", "hname-save", Kind::Dir),
+    ("hname-save", "a.jpg", Kind::File(PHOTO)),
+    ("hname-save", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
+    ("hname-save", ".EyeCanSee-trash", Kind::Dir),
     ("", "sp", Kind::Dir),
     ("sp", " x", Kind::Dir),
     ("sp/ x", "in.jpg", Kind::File(PHOTO)),
