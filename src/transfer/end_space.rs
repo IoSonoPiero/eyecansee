@@ -319,6 +319,51 @@ fn virtual_phone(dir: &Folder, what: &str, capacity: u64) -> (u64, Store, String
     (device.location_id, Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial))), format!("mtp://{serial}/"))
 }
 
+/// A folder the phone does not make and does not say why, its name one it would take (24/12):
+/// left out as one with a name refused, the rest goes on, the bar to its end. The same answer from
+/// a phone with no room left stops the paste, with nothing said left out, and so does a phone
+/// unplugged. The virtual phone says it (GeneralError) of a folder too far down for this
+/// computer's disk, whose paths end at 4096 bytes; a shorter name is taken there.
+#[test]
+fn a_folder_the_phone_does_not_make_is_left_out_unless_it_is_full_or_gone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for what in ["refused", "full", "gone"] {
+        let album = format!("album{}", "-".repeat(200));
+        let photo = format!("pc/{album}/deep/a.jpg");
+        let dir = Folder::new(&format!("unnamed-{what}"), &[(&photo, PLAIN), ("pc/z.jpg", SPACED)]);
+        // Room for the hidden name of a file being written, not for the folder.
+        let mut far = String::from("DCIM/");
+        while let left @ 1.. = (4096 - 120_usize).saturating_sub(dir.0.join("phone").join(&far).as_os_str().len()) {
+            far += &format!("{}/", "d".repeat((left - 1).clamp(1, 200)));
+        }
+        dir.put(&[(&format!("phone/{far}"), "")]);
+        let far = format!("Internal storage/{far}");
+        let (location, phone, base) = virtual_phone(&dir, what, if what == "full" { 1 << 10 } else { 1 << 30 });
+        let (runtime, p) = (rt(), Progress::default());
+        if what == "gone" {
+            let e = runtime.block_on(phone.create_dir(&format!("{far}{album}/"))).unwrap_err();
+            mtp_rs::virtual_device::unregister_virtual_device(location);
+            // The session of a virtual phone outlives it: asked in a new one.
+            let serial = base.strip_prefix("mtp://").unwrap().trim_end_matches('/');
+            let r = runtime.block_on(crate::mtp::Phone::new(serial).refuses_folder(&format!("{far}{album}/"), &e));
+            assert!(r.is_err(), "a phone gone taken for a folder refused ({e:?}): {r:?}");
+            continue;
+        }
+        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&format!("{album}/"), "z.jpg"]), cut: true, text: String::new() };
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &base, &far, &HashMap::new(), &p));
+        drop((phone, runtime));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        let refused = p.refused.lock().unwrap().clone();
+        if what == "full" {
+            assert_eq!((r, refused, gone), (Err(("error-phone-space", album.clone())), Vec::new(), Vec::new()));
+        } else {
+            assert_eq!((r, refused, gone), (Ok(()), names(&[&format!("{album}/")]), names(&["z.jpg"])));
+            at_its_end(&p, 1, what);
+        }
+        assert_eq!(std::fs::read_to_string(dir.0.join(&photo)).unwrap(), PLAIN, "{what}: the original");
+    }
+}
+
 /// The bar comes to its end with files left out (24/12), new there or in a folder that merges: a
 /// photo whose name the phone does not take, with its sidecar, one alike in a folder, and one that
 /// cannot be read. They stayed in the total, and the bar stopped short of it.

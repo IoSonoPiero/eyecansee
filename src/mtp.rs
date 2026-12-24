@@ -30,6 +30,7 @@ mod busy;
 mod cache;
 mod download;
 mod events;
+mod folder_refused;
 mod gone;
 mod left;
 mod paced;

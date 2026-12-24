@@ -21,8 +21,8 @@ pub(super) fn not_to_come(p: &Progress, file: bool, size: u64, was: u64) {
 }
 
 /// The folder `dest` made for `from`, if it is not there; `false` when the phone does not take its
-/// name (`name_left_out`). `merge`: in a merge, the names there, and whether it is below the
-/// folder merged: Undo is then told of one that was not there.
+/// name, or refuses it for no reason it names (`name_left_out`). `merge`: in a merge, the names
+/// there, and whether it is below the folder merged: Undo is then told of one that was not there.
 pub(super) async fn make_folder(to: &Store, (from, dest): (&str, &str), merge: Option<(&mut Present, bool)>, p: &Progress) -> Result<bool, Error> {
     let mut new = false;
     if let Some((there, below)) = merge {
@@ -30,7 +30,9 @@ pub(super) async fn make_folder(to: &Store, (from, dest): (&str, &str), merge: O
         there.made(to, dest).await;
     }
     let made = to.create_dir(dest).await;
-    if let Some(e) = made.as_ref().err().filter(|e| name_refused(e)) {
+    if let Err(e) = &made
+        && (name_refused(e) || matches!(to, Store::Mtp(phone) if phone.refuses_folder(dest, e).await?))
+    {
         name_left_out(from, e, p);
         return Ok(false);
     }
