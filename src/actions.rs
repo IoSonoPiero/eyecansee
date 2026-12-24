@@ -504,19 +504,19 @@ impl App {
             return;
         }
         #[cfg(windows)]
-        let r = if ready.in_store() { update::open_store().map(|()| false) } else { update::apply(ready).map(|()| true) };
+        let r = if ready.in_store() { update::open_store().map(|()| false) } else { update::check_file(ready).map(|()| true) };
         #[cfg(not(windows))]
-        let r = update::apply(ready).map(|()| true);
+        let r = update::check_file(ready).map(|()| true);
         self.update_started(ctx, r);
     }
 
-    /// After the red button: `Ok(true)`, the helper waits for EyeCanSee to exit to install the
-    /// new version (`update::apply`), so EyeCanSee closes from any page (`quit`: over the viewer
-    /// the close went back to the grid, and the update waited, CQ2); `Ok(false)`, the Store's page
-    /// opened.
+    /// After the red button: `Ok(true)`, the file is good, and EyeCanSee closes from any page
+    /// (`quit`: over the viewer the close went back to the grid, and the update waited, CQ2); the
+    /// helper that installs the new version starts with that close (`update::at_close`), whose error
+    /// comes here too. `Ok(false)`, the Store's page opened.
     pub(crate) fn update_started(&mut self, ctx: &egui::Context, r: Result<bool, String>) {
         match r {
-            Ok(true) => self.quit(ctx),
+            Ok(true) => self.update_and_quit(ctx),
             Ok(false) => {}
             Err(e) => {
                 log!("update: ERROR {e}");

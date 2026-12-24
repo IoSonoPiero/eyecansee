@@ -123,6 +123,11 @@ impl Quit {
         self.saves.iter().position(|s| s.path == path).is_some_and(|at| self.saves.remove(at).stop.raised())
     }
 
+    /// The question is open, or EyeCanSee closes once the jobs it waits for have ended.
+    pub(crate) fn waits(&self) -> bool {
+        self.asking || self.answered.is_some()
+    }
+
     /// A Save as… to a phone under way.
     fn to_a_phone(&self) -> bool {
         self.saves.iter().any(|s| s.phone)

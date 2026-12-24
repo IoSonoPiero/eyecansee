@@ -88,6 +88,11 @@ impl App {
         self.files_undo.asking
     }
 
+    /// That question is open, or EyeCanSee closes once the undo has stopped.
+    pub(crate) fn undo_quit_waits(&self) -> bool {
+        self.files_undo.asking || self.files_undo.quit.is_some() && self.undoing_files()
+    }
+
     pub(crate) fn undo_files_off(&self) -> Option<String> {
         let busy = self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.files_undo.sealing.is_some();
         undo_id(self.viewing.is_some(), busy, &self.files_undo.last).map(|id| self.i18n.t(id))

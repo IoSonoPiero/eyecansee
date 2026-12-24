@@ -15,7 +15,7 @@ EyeCanSee can keep itself up to date. How it does so depends on how you installe
 1. At startup EyeCanSee asks GitHub, in the background, for the latest published version.
 2. If it is newer, EyeCanSee downloads it and checks it twice: against the SHA-256 fingerprint GitHub publishes for it (to catch a broken download), and against the developer's signature, made with a key that never leaves the developer's computer (to catch a file that does not come from the developer). A file without a valid signature is never installed.
 3. When it is ready, a red **Install … and restart** button appears at the top right of the menu bar, with the new version number.
-4. Click it: EyeCanSee closes, installs the new version and opens again. Nothing is installed until you click it.
+4. Click it: EyeCanSee closes, installs the new version and opens again. Nothing is installed until you click it. If you stop EyeCanSee from closing (for example with **Cancel** when it asks about unsaved changes), it stays open and nothing is installed: click the button again whenever you want.
 
 If you close EyeCanSee (the window's ✕) while it downloads an update by itself at startup, **it closes at once without asking**: EyeCanSee is not updated, and the update is downloaded again at the next start.
 

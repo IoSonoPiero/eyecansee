@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::download_fault as dl;
 use crate::fault::said;
 
+pub(crate) mod at_close;
 #[cfg(windows)]
 pub(crate) mod running;
 
@@ -626,8 +627,14 @@ fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
     checked
 }
 
+/// `before_install` at the click on the red button: a file refused is said at once, before any
+/// question of the close.
+pub fn check_file(ready: &Ready) -> Result<(), String> {
+    before_install(ready, PUBLIC_KEYS)
+}
+
 /// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
-/// The caller then closes the window.
+/// Called with the window closing (`at_close`): the helper waits for as long as EyeCanSee is open.
 pub fn apply(ready: &Ready) -> Result<(), String> {
     before_install(ready, PUBLIC_KEYS)?;
     let exe = std::env::current_exe().map_err(|e| dl::local("update", &e))?;

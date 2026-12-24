@@ -805,6 +805,7 @@ impl eframe::App for App {
         system_theme::sync_window(&ctx);
         self.panels(ui, &ctx);
         self.windows(&ctx);
+        self.update_as_it_closes(&ctx);
 
         #[cfg(debug_assertions)]
         self.debug_screenshot(&ctx);
