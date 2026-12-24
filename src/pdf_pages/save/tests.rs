@@ -13,6 +13,8 @@ use crate::loader::Msg;
 use crate::pdf::fake;
 use crate::pdf_pages::order::Order;
 
+mod live;
+
 fn own(name: &str) -> bool {
     own_folder_with(&format!("pdf_pages::save::tests::{name}"), &[(fake::VAR, OsStr::new("1"))])
 }
@@ -242,15 +244,16 @@ fn a_file_changed_meanwhile_is_not_written_over() {
     }
 }
 
-/// The engine stops, makes no PDF, or the folder takes no new file: the original as it was, the
-/// error said, and the page still there with its changes.
+/// The engine stops, refuses the new file it made, makes no PDF, or the folder takes no new file: the
+/// original as it was and not in the trash, nothing beside it, the error said, and the page still
+/// there with its changes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_save_that_fails_keeps_the_page() {
     if own("a_save_that_fails_keeps_the_page") {
         return;
     }
-    for mark in ["+dies", "+garbage"] {
+    for mark in ["+dies", "+refused", "+garbage"] {
         let before = fake::with_mark(fake::file(4, None), mark);
         let (mut h, file) = opened(&format!("pages-fail-{}", &mark[1..]), &before);
         without_2(&mut h);
@@ -266,7 +269,7 @@ fn a_save_that_fails_keeps_the_page() {
             let said = h.app.error.take().unwrap();
             assert!(said.starts_with("Cannot save.") && !said.contains("pdf-e"), "{mark}: {said}");
             assert!(h.app.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()), "{mark}: the changes lost");
-            assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before.clone(), 2), "{mark}");
+            assert_eq!((std::fs::read(&file).unwrap(), trashed().len(), names(file.parent().unwrap()).len()), (before.clone(), 0, 2), "{mark}");
         }
     }
     #[cfg(unix)]

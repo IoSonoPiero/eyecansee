@@ -217,6 +217,7 @@ impl App {
             // The first-start window (#212) and the tip are never shown one after the other.
             app.tip_at_start(arg.is_some());
         }
+        app.crypt_left_at_start(ctx);
         match (arg, last) {
             (Some(arg), _) => {
                 app.open_outside(ctx, &arg);

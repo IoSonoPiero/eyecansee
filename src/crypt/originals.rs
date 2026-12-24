@@ -113,22 +113,21 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
     let mut did = Destroyed::default();
     let size = checked.items.iter().filter(|i| !i.dir).map(|i| i.stamp.len).sum();
     p.start(Phase::Destroying, size);
-    let mut ways = HashMap::new();
+    let mut ways: HashMap<PathBuf, (bool, Promise)> = HashMap::new();
     // Files with two names, both here: deleting the first changes when the other changed last.
     let mut seen: HashMap<Stamp, Stamp> = HashMap::new();
     // The names they are to have before they go, written down before the first has its own.
-    let files: Vec<_> = checked.items.iter().filter(|i| !i.dir).map(|i| (i, hidden(&i.path))).collect();
-    let note = unfinished::write(&checked, files.iter().filter_map(|(one, hidden)| Some((*one, hidden.as_deref().ok()?))));
-    for (one, hidden) in &files {
+    let mut way_for = |path: &Path| *ways.entry(path.parent().unwrap_or(Path::new("")).to_path_buf()).or_insert_with_key(|dir| way(dir));
+    let files: Vec<_> = checked.items.iter().filter(|i| !i.dir).map(|i| (i, hidden(&i.path), way_for(&i.path))).collect();
+    let note = unfinished::write(&checked, files.iter().filter_map(|(one, hidden, way)| Some((*one, hidden.as_deref().ok()?, way.0))));
+    for (one, hidden, way) in &files {
         let left = if p.stopped().is_err() {
             Left::Stopped
         } else if !checked.still_there() {
             Left::NoCopy
         } else {
-            let dir = one.path.parent().unwrap_or(Path::new("")).to_path_buf();
-            let way = *ways.entry(dir).or_insert_with_key(|dir| way(dir));
             p.at(&one.path);
-            match hidden.as_deref().map_err(Left::clone).and_then(|hidden| file(one, hidden, way, &mut seen, p)) {
+            match hidden.as_deref().map_err(Left::clone).and_then(|hidden| file(one, hidden, *way, &mut seen, p)) {
                 Ok(promise) => {
                     did.gone.push((one.path.clone(), promise));
                     continue;

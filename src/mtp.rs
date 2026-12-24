@@ -582,6 +582,12 @@ impl Phone {
         Ok(found)
     }
 
+    /// Whether `path` was there when its folder was last read, and is not gone since: the phone is
+    /// not asked. Any call about a path not known lists its whole folder (`locate`).
+    pub fn known(&self, path: &str) -> bool {
+        self.handles.lock().unwrap().contains_key(path)
+    }
+
     /// Is there an item named `path`? An answer that does not come counts as no.
     pub async fn exists(&self, path: &str) -> bool {
         self.taken(path).await.unwrap_or(false)

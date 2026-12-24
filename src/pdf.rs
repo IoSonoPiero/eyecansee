@@ -458,9 +458,9 @@ pub(crate) mod fake {
 
     /// `bytes` of `file` with one more mark for `writable`: `+signed` (a digital signature),
     /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
-    /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+garbage` (what comes is no
-    /// PDF), `+slow` (it waits for `SLOW`), `+stuck` (it has a form, whose fields the engine cannot
-    /// take out), `+words` (nor the words of its tags).
+    /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+refused` (it made a file that
+    /// cannot be read), `+garbage` (what comes is no PDF), `+slow` (it waits for `SLOW`), `+stuck` (it
+    /// has a form, whose fields the engine cannot take out), `+words` (nor the words of its tags).
     pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
         bytes.extend_from_slice(format!(" {mark}").as_bytes());
         bytes
@@ -489,6 +489,9 @@ pub(crate) mod fake {
         }
         if marked(path, "+dies") {
             return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
+        }
+        if marked(path, "+refused") {
+            return Err(("pdf-error-write".to_string(), "the new file cannot be read".to_string()));
         }
         if marked(path, "+garbage") {
             return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false, words: false }));
