@@ -3,7 +3,7 @@
 //! Tried on the app without a screen, each test in a folder of its own (`own_folder`).
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
 
@@ -35,28 +35,6 @@ fn app_on(dir: &str, name: &str, seconds: u32) -> Harness {
     h.app.i18n = crate::i18n::I18n::new("en");
     h.keep_painted = true;
     h
-}
-
-/// The window drawn only when egui asks, as eframe does, for `time`:
-/// the times of the file its bar was drawn at.
-fn drawn_when_asked(h: &mut Harness, time: Duration) -> Vec<f64> {
-    let due = std::sync::Arc::new(std::sync::Mutex::new(Some(Instant::now())));
-    let asked = due.clone();
-    h.ctx.set_request_repaint_callback(move |info| {
-        let at = Instant::now() + info.delay.min(Duration::from_secs(3600));
-        let mut due = asked.lock().unwrap();
-        *due = Some(due.map_or(at, |d| d.min(at)));
-    });
-    let (start, mut seen) = (Instant::now(), Vec::new());
-    while start.elapsed() < time {
-        if due.lock().unwrap().is_some_and(|d| d <= Instant::now()) {
-            *due.lock().unwrap() = None;
-            h.frame(Vec::new());
-            seen.extend(h.app.playing().map(|(_, p)| p.position()));
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    seen
 }
 
 /// How long to the next frame, by the length of the file and the room of the bar.
@@ -127,6 +105,29 @@ fn time_moves_without_jumps() {
     assert!(seen.iter().all(|(longest, _)| *longest < Duration::from_millis(150)), "the time jumps: {seen:?}");
 }
 
+/// Two hundred frames in a row, none of which asks for another before the minute changes: what is
+/// asked for is looked at, not how many frames a busy computer draws meanwhile. One asked for now
+/// and then (a last word of the player's) only starts the count again.
+fn assert_left_alone(h: &mut Harness, name: &str) {
+    let due = std::sync::Arc::new(std::sync::Mutex::new(None::<SystemTime>));
+    let asked = due.clone();
+    h.ctx.set_request_repaint_callback(move |info| {
+        let at = SystemTime::now() + info.delay.min(Duration::from_secs(3600));
+        let mut due = asked.lock().unwrap();
+        *due = Some(due.map_or(at, |d| d.min(at)));
+    });
+    let (wait, mut alone) = (crate::test_wait::Wait::within(PLAYER_SECS), 0);
+    while alone < 200 {
+        wait.check(|| format!("{name}: nothing drawn, paused; frames in a row without another asked: {alone}, the last asked for {:?}", due.lock().unwrap()));
+        let minutes = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() / 60;
+        let minute = SystemTime::UNIX_EPOCH + Duration::from_secs((minutes + 1) * 60);
+        *due.lock().unwrap() = None;
+        h.frame(Vec::new());
+        // egui asks a frame earlier than it was told, so as not to be late.
+        alone = if due.lock().unwrap().is_some_and(|d| d + Duration::from_millis(100) < minute) { 0 } else { alone + 1 };
+    }
+}
+
 /// Paused, the window is left alone: what draws it is only the end time, once a minute.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -144,9 +145,7 @@ fn nothing_drawn_when_paused() {
         for _ in 0..60 {
             h.frame(Vec::new());
         }
-        let frames = drawn_when_asked(&mut h, Duration::from_secs(1)).len();
-        // A minute that ends meanwhile, and the frame asked by hand at the start.
-        assert!(frames <= 5, "{name}: {frames} frames in a second, paused");
+        assert_left_alone(&mut h, name);
         h.app.video = None;
         assert!(crate::mpv::wait_closed(Duration::from_secs(PLAYER_SECS)), "a player still closing");
     }
