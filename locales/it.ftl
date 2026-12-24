@@ -3796,6 +3796,27 @@ crypt-left-stopped = hai annullato: è intatto
 crypt-left-not-empty = contiene ancora qualcosa
 crypt-left-refused = è intatto, il sistema non l'ha lasciato distruggere: { $reason }
 crypt-left-ruined = è già stato sovrascritto, ma non cancellato: **usa solo quello nel file cifrato**, questo si può eliminare. { $reason }
+# At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
+# their paths come under it.
+crypt-start-title = Originale non distrutto
+crypt-start-left = { $n ->
+    [one] La distruzione degli originali si era interrotta, ed EyeCanSee non ha potuto finirla per questo file.
+
+    È ancora sul disco, non cifrato, con un nome nascosto:
+   *[other] La distruzione degli originali si era interrotta, ed EyeCanSee non ha potuto finirla per questi file.
+
+    Sono ancora sul disco, non cifrati, con un nome nascosto:
+}
+# When the encrypted file is not there or not whole: before the reason, and alone in the question
+# before deleting for good.
+crypt-start-only = { $n ->
+    [one] Potrebbe essere l'unica copia rimasta
+   *[other] Potrebbero essere le uniche copie rimaste
+}
+crypt-start-alone = { $n ->
+    [one] { "**" }{ crypt-start-only }**: EyeCanSee non trova più il suo file cifrato, oppure non è integro. Prima di eliminarla, controlla di avere il file cifrato e che si apra.
+   *[other] { "**" }{ crypt-start-only }**: EyeCanSee non trova più il loro file cifrato, oppure non è integro. Prima di eliminarle, controlla di avere il file cifrato e che si apra.
+}
 crypt-traces = Miniature e dati di questi file possono essere rimasti nella cache: svuotala in Opzioni.
 quit-encrypt-ask = **Una cifratura è ancora in corso.**
 

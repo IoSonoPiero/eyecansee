@@ -7,7 +7,9 @@
 //! The next start asks nobody, so it deletes only when nothing is in doubt: the note is one of ours,
 //! and whole; the file is the one written down, by its size and by what tells it from any other on
 //! its disk; and the encrypted file is there, and whole. If one of these is missing the file stays as
-//! it is, the log says why, and the note waits for another start.
+//! it is, the log says why, and the note waits for another start. Of one that can still be read the
+//! user is told, and asked (`Remaining`, `crypt_left`): not of one already written over, which holds
+//! nothing any more.
 //!
 //! Whole, without the password: as long as it was, and with the SHA-256 of the bytes written when it
 //! was made. Those are the bytes that `verify` then read again from the disk, decrypted, and found as
@@ -23,10 +25,14 @@ use ring::digest::{Context, SHA256};
 
 use super::list::{self, Original, Stamp};
 use super::verify::Checked;
-use super::{disk, originals, part};
+use super::{Left, disk, originals, part};
 
 /// How a note begins and ends: one cut short while it was written has no end.
-const START: &str = "EyeCanSee originals 1";
+const START: &str = "EyeCanSee originals 2";
+/// How one began that did not say which files are written over (`One::over`).
+const START_1: &str = "EyeCanSee originals 1";
+/// What a note says of a file written over.
+const OVER: &str = "over";
 const END: &str = "end";
 /// The ending of the name of a note, among those of `part`.
 const NOTE: &str = "originals";
@@ -72,6 +78,25 @@ struct One {
     len: u64,
     /// `disk::lasting`; `None`: its disk has nothing that tells it, and it is never deleted here.
     id: Option<(u64, u64)>,
+    /// Written over before it has the hidden name: with that name, nothing of it can be read.
+    over: bool,
+}
+
+/// Whether writing over the file open as `file` leaves nothing of it, on a disk where that helps.
+fn in_place(file: &File) -> bool {
+    disk::names(file).is_ok_and(|n| n == 1) && !disk::elsewhere(file)
+}
+
+/// An original that a start did not delete, still there and still readable: for the user to decide.
+#[derive(Clone, Debug)]
+pub(crate) struct Remaining {
+    pub(crate) path: PathBuf,
+    pub(crate) len: u64,
+    note: PathBuf,
+    /// As it was found; `None`: it could not be opened then.
+    stamp: Option<Stamp>,
+    /// The encrypted file, as it was found whole. `None`: it was not, and this may be the only copy.
+    sealed: Option<(PathBuf, Stamp)>,
 }
 
 struct Note {
@@ -82,15 +107,16 @@ struct Note {
     files: Vec<One>,
 }
 
-/// Writes down that `files`, each with the hidden name it is to have, are about to be deleted, being
-/// in the encrypted file of `checked`: the note, on the disk when this returns. Without it the job
+/// Writes down that `files`, each with the hidden name it is to have and whether its disk is one
+/// where writing over it helps, are about to be deleted, being in the encrypted file of `checked`: the note, on the disk when this returns. Without it the job
 /// goes on, as without those of `part`.
-pub(super) fn write<'a>(checked: &Checked, files: impl Iterator<Item = (&'a Original, &'a Path)>) -> Option<PathBuf> {
+pub(super) fn write<'a>(checked: &Checked, files: impl Iterator<Item = (&'a Original, &'a Path, bool)>) -> Option<PathBuf> {
     let (sealed, len, print) = checked.whole()?;
     let files = files
-        .filter_map(|(one, hidden)| {
-            let id = list::open(&one.path).ok().and_then(|(file, _)| disk::lasting(&file));
-            Some(One { path: std::path::absolute(hidden).ok()?, len: one.stamp.len, id })
+        .filter_map(|(one, hidden, over)| {
+            let file = list::open(&one.path).ok().map(|(file, _)| file);
+            let over = over && file.as_ref().is_some_and(in_place);
+            Some(One { path: std::path::absolute(hidden).ok()?, len: one.stamp.len, id: file.as_ref().and_then(disk::lasting), over })
         })
         .collect::<Vec<_>>();
     if files.is_empty() {
@@ -117,7 +143,7 @@ impl Note {
             .iter()
             .filter_map(|one| {
                 let id = one.id.map(|(disk, number)| format!("{disk}-{number}")).unwrap_or_default();
-                Some(format!("{}\0{}\0{id}\0", one.path.to_str()?, one.len))
+                Some(format!("{}\0{}\0{id}\0{}\0", one.path.to_str()?, one.len, if one.over { OVER } else { "" }))
             })
             .collect();
         Some(format!("{START}\0{}\0{}\0{}\0{}\0{}{END}", self.sealed.to_str()?, self.len, self.print, files.len(), files.concat()))
@@ -127,9 +153,11 @@ impl Note {
     fn read(text: &str) -> Option<Self> {
         let mut parts = text.split('\0');
         let mut next = || parts.next();
-        if next()? != START {
-            return None;
-        }
+        let says_over = match next()? {
+            START => true,
+            START_1 => false,
+            _ => return None,
+        };
         let (sealed, len, print) = (PathBuf::from(next()?), next()?.parse().ok()?, next()?.to_string());
         let count: usize = next()?.parse().ok()?;
         let mut files = Vec::new();
@@ -139,11 +167,12 @@ impl Note {
                 "" => None,
                 id => id.split_once('-').and_then(|(disk, number)| Some((disk.parse().ok()?, number.parse().ok()?))),
             };
+            let over = says_over && next()? == OVER;
             // Only a name that `originals` gives.
             if !path.is_absolute() || !originals::is_hidden(path.file_name()?.to_str()?) {
                 return None;
             }
-            files.push(One { path, len, id });
+            files.push(One { path, len, id, over });
         }
         (next()? == END && next().is_none() && sealed.is_absolute()).then_some(Self { sealed, len, print, files })
     }
@@ -169,28 +198,31 @@ impl Note {
     }
 }
 
-/// At a start, away from the window: the originals of `note` still under their hidden names deleted.
-/// Whether the note can go: nothing of it is left, or it is not one of ours.
-pub(super) fn finish(note: &Path) -> bool {
+/// At a start, away from the window: the originals of `note` still under their hidden names deleted,
+/// and those to ask about added to `left`. Whether the note can go: nothing of it is left, or it is
+/// not one of ours.
+pub(super) fn finish(note: &Path, left: &mut Vec<Remaining>) -> bool {
     let Ok(text) = std::fs::read_to_string(note) else { return false };
     let Some(said) = Note::read(&text) else {
         // Cut short while it was written: no original had another name yet.
         log!("crypt: {note:?} is not a whole note of originals: nothing deleted");
         return true;
     };
-    // Read whole only when there is something to delete, and once.
-    let mut sealed = None;
+    // Read whole only when there is something to delete or to ask, and once.
+    let mut read = None;
+    let mut sealed = || read.get_or_insert_with(|| said.sealed_now()).clone().map(|stamp| (said.sealed.clone(), stamp));
     let mut done = true;
     for one in &said.files {
         // Its disk not connected now: at another start.
         if !part::folder_there(&one.path) {
             done = false;
         } else if !part::gone(&one.path) {
-            match one.delete(|| sealed.get_or_insert_with(|| said.sealed_now()).clone().map(|stamp| (said.sealed.clone(), stamp))) {
+            match one.delete(&mut sealed) {
                 Ok(()) => log!("crypt: {:?}, an original whose deletion was cut short, deleted", one.path),
                 Err(why) => {
                     log!("crypt: {:?}, an original whose deletion was cut short, left as it is: {why}", one.path);
                     done = false;
+                    left.extend(one.remaining(note, &mut sealed));
                 }
             }
         }
@@ -214,5 +246,65 @@ impl One {
             return Err(format!("the encrypted file {path:?} is not as it was"));
         }
         originals::remove(&self.path, &file).map_err(|left| format!("{left:?}"))
+    }
+
+    /// What to ask about it, not deleted; `None`, and the log says why: it holds nothing any more, or
+    /// it is not the file written down.
+    fn remaining(&self, note: &Path, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> Option<Remaining> {
+        let no = |why: &str| {
+            log!("crypt: {:?} not asked about: {why}", self.path);
+            None
+        };
+        // Itself, not what a link leads to.
+        if !self.path.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.len() == self.len) {
+            return no("another item, or another size");
+        }
+        // It may be open in another program now.
+        let file = list::open(&self.path).ok();
+        // The number of a disk can change (`disk::lasting`), not that of a file on it.
+        if let (Some((disk, number)), Some((now, n))) = (self.id, file.as_ref().and_then(|(file, _)| disk::lasting(file)))
+            && disk == now
+            && number != n
+        {
+            return no("another file");
+        }
+        // A file with another name since is still read under that one.
+        if self.over && file.as_ref().is_none_or(|(file, _)| in_place(file)) {
+            return no("written over already");
+        }
+        let sealed = sealed().map_err(|why| log!("crypt: {:?} may be the only copy: {why}", self.path)).ok();
+        Some(Remaining { path: self.path.clone(), len: self.len, note: note.into(), stamp: file.map(|(_, stamp)| stamp), sealed })
+    }
+}
+
+impl Remaining {
+    /// Its encrypted file was not found, or not whole: this may be the only copy.
+    pub(crate) fn alone(&self) -> bool {
+        self.sealed.is_none()
+    }
+
+    /// Deleted for good, as the user asked, if it is still the file asked about, and its encrypted
+    /// file, when there was one, is as it was; then its note, if nothing else of it is left.
+    pub(crate) fn delete(&self) -> Result<(), Left> {
+        if !part::gone(&self.path) {
+            let (file, stamp) = list::open_as(&self.path, &mut originals::to_destroy(false)).map_err(|e| Left::Refused(e.to_string()))?;
+            if stamp.len != self.len || self.stamp.as_ref().is_some_and(|found| *found != stamp) {
+                return Err(Left::Changed);
+            }
+            if let Some((path, whole)) = &self.sealed
+                && !list::open(path).is_ok_and(|(_, now)| now == *whole)
+            {
+                return Err(Left::NoCopy);
+            }
+            originals::remove(&self.path, &file)?;
+            drop(file);
+            log!("crypt: {:?}, an original whose deletion was cut short, deleted as asked", self.path);
+            let _ = part::folder_on_disk(self.path.parent().unwrap_or(Path::new("")));
+        }
+        let said = std::fs::read_to_string(&self.note).ok().and_then(|text| Note::read(&text));
+        if said.is_some_and(|said| said.files.iter().all(|one| part::gone(&one.path))) {
+            part::forget(Some(&self.note));
+        }
+        Ok(())
     }
 }

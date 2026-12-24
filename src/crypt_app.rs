@@ -21,6 +21,8 @@ pub(crate) struct State {
     pub(crate) encrypt: Option<crate::crypt_page::Window>,
     pub(crate) decrypt: Option<crate::decrypt_page::Window>,
     pub(crate) job: Option<Job>,
+    /// The originals of a destruction cut short, asked about after the start.
+    pub(crate) left: crate::crypt_left::State,
 }
 
 impl State {

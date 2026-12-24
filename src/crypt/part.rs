@@ -9,8 +9,10 @@
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use super::{Error, unfinished};
+use super::unfinished::{self, Remaining};
+use super::Error;
 
 pub(crate) struct Part {
     pub(super) path: PathBuf,
@@ -247,11 +249,21 @@ fn read(note: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
 /// A note as the start found it, and what it says.
 type Found = (PathBuf, Option<(PathBuf, Option<PathBuf>)>);
 
+/// The work of `tidy`, until the window waits for its end (`tidying`).
+static TIDYING: Mutex<Option<Tidying>> = Mutex::new(None);
+/// At its end, the originals to ask about.
+type Tidying = std::thread::JoinHandle<Vec<Remaining>>;
+
 /// At the start of a window alone (`temp_file::remove_old_copies`): what a job cut short left goes.
 pub(crate) fn tidy() {
     if let Some(dir) = notes() {
-        tidy_away(&dir);
+        *TIDYING.lock().unwrap() = tidy_away(&dir);
     }
+}
+
+/// The work of `tidy` under way, once; `None`: there was nothing to do.
+pub(crate) fn tidying() -> Option<Tidying> {
+    TIDYING.lock().unwrap().take()
 }
 
 /// The notes there are now in the folder `notes`, listed before this returns and followed on a
@@ -259,14 +271,16 @@ pub(crate) fn tidy() {
 /// begun meanwhile are not in the list.
 // ponytail: one thread for all of them: a share that never answers keeps the notes after it for
 // another start. One thread for each folder, if that is ever seen.
-pub(super) fn tidy_away(notes: &Path) -> Option<std::thread::JoinHandle<()>> {
+pub(super) fn tidy_away(notes: &Path) -> Option<Tidying> {
     let (originals, parts): (Vec<PathBuf>, Vec<PathBuf>) = std::fs::read_dir(notes).ok()?.flatten().map(|e| e.path()).partition(|n| unfinished::is_note(n));
     let found: Vec<Found> = parts.into_iter().map(|note| { let said = read(&note); (note, said) }).collect();
     (!originals.is_empty() || !found.is_empty()).then(|| {
         crate::logging::spawn_named("crypt-tidy", move || {
             // First, an encrypted file that has to have its name back: the originals ask for it.
             follow(found);
-            originals.iter().filter(|note| unfinished::finish(note)).for_each(|note| forget(Some(note)));
+            let mut left = Vec::new();
+            originals.iter().filter(|note| unfinished::finish(note, &mut left)).for_each(|note| forget(Some(note)));
+            left
         })
     })
 }
