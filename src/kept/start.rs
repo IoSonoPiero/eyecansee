@@ -120,6 +120,10 @@ async fn sent(root: &Path, store: &Store, left: &Left, way: Option<Way>, rules: 
                 None if there => found(&Note { original: Original::Unknown, ..left.note.clone() }, Some((0, ""))),
                 now => found(&left.note, now.map(|f| (f.size, f.modified.as_str()))),
             };
+            let found = match found {
+                Found::Changed | Found::Unknown if now.is_some() && as_asked(store, left).await => Found::Same,
+                found => found,
+            };
             log!("kept copy {:?}: the original {found:?}", left.file);
             if found != Found::Same {
                 let beside = format!("{dir}{}", beside(store, &dir, left.name(), &rules.word, names.into_iter().collect()).await);
@@ -135,6 +139,17 @@ async fn sent(root: &Path, store: &Store, left: &Left, way: Option<Way>, rules: 
     };
     forget_in(root, &left.file);
     Ok(Ok(path))
+}
+
+/// Whether the original of `left`, asked of the file itself, is as its note says. The date of the note
+/// may come from there (`Original::read`), and an FTP server writes it there in another way than in
+/// a listing, or a listing tells it to the minute.
+async fn as_asked(store: &Store, left: &Left) -> bool {
+    if !matches!(left.note.original, Original::Seen { .. }) {
+        return false;
+    }
+    let now = store.stamp(&left.note.path).await.ok();
+    now.and_then(|s| Some((s.size?, s.modified))).is_some_and(|(size, modified)| found(&left.note, Some((size, &modified))) == Found::Same)
 }
 
 /// The name of a copy of `name` free in `dir`, whose names are `taken`: free also of the items its

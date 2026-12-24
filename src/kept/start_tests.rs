@@ -109,6 +109,57 @@ fn as_it_was_it_is_sent() {
     }
 }
 
+/// The original read by the save, then changed by another program without changing its size, the
+/// folder listed again, and the connection gone before the save could see it: the note says what
+/// was read, not what was listed, so the next start asks (audit 24/12, F.1). Nothing listed, as
+/// listed where the place gives no date, and one already known to be another file, too.
+#[test]
+fn the_note_says_what_the_save_read() {
+    use crate::source::stamp::Stamp;
+    let place = Place::new("as-read");
+    let (root, base, path) = (place.dir.join("edits"), "sftp://as-read@server.invalid/", "p/a.jpg");
+    place.put("a.jpg", "old");
+    let read = place.rt.block_on(crate::replace::seen::Seen::of(&place.store, path));
+    place.put("a.jpg", "new");
+    let there = std::fs::File::options().write(true).open(place.dir.join("server/p/a.jpg")).unwrap();
+    there.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(100)).unwrap();
+    let listing = place.rt.block_on(place.store.list("p/")).unwrap();
+    let listed = listing.files.iter().find(|f| f.path == path).unwrap();
+    let kept = |seen: Option<Stamp>| {
+        let file = place.rt.block_on(super::super::keep(Some(root.clone()), base, path, "edited", (Send::Replace, Deletion::TrashFolder), seen)).unwrap();
+        Left::of(file.parent().unwrap()).unwrap()
+    };
+    super::super::note::saw(base, path, Some(listed));
+    let left = kept(read.stamp.clone());
+    let q = place.send(&left, None).unwrap().expect_err("sent over the file changed meanwhile");
+    assert_eq!((q.found, place.get("a.jpg").as_deref()), (Found::Changed, Some("new")));
+    // "Try again" of one refused: still another file, whatever is seen now.
+    super::super::note::original_changed(&left.file);
+    assert_eq!(kept(read.stamp.clone()).note.original, Original::Changed);
+    let undated = Some(Stamp { modified: String::new(), ..read.stamp.clone().unwrap() });
+    for (seen, original) in [(None, seen(3, &listed.modified)), (undated, seen(3, &listed.modified)), (Some(Stamp { size: Some(4), modified: String::new() }), seen(4, ""))] {
+        super::super::note::saw(base, path, Some(listed));
+        assert_eq!(kept(seen.clone()).note.original, original, "{seen:?}");
+    }
+}
+
+/// An FTP server gives the date of one file ("20231114221320.000") in another way than its listing
+/// is read: the original as the save read it is the same file, and nothing is asked. Server:
+/// `ftp::tests::fake`, `/dup-big/`.
+#[test]
+fn a_date_written_in_another_way_is_not_a_change() {
+    let place = Place::new("ftp-date");
+    let (target, _) = crate::ftp::tests::fake::start();
+    let (server, path) = (Store::Ftp(crate::ftp::Server::shared(target)), "dup-big/photo.jpg");
+    let now = place.rt.block_on(server.stamp(path)).unwrap();
+    let listing = place.rt.block_on(server.list("dup-big/")).unwrap();
+    assert!(!now.modified.is_empty() && listing.files.iter().all(|f| f.modified != now.modified), "written alike: {now:?}");
+    let left = place.left(Note { path: path.into(), how: Some(Deletion::Permanent), ..note(seen(now.size.unwrap(), &now.modified), Send::Replace) });
+    let sent = place.rt.block_on(sent(&place.dir.join("edits"), &server, &left, None, &rules()));
+    assert!(matches!(&sent, Ok(Ok(at)) if at == path), "{:?}", sent.map(|r| r.map_err(|q| q.found)));
+    assert_eq!(place.rt.block_on(server.read(path)).unwrap(), b"edited");
+}
+
 /// The original changed, or not known (0.79.0 and before): asked, and nothing touched; then
 /// Replace, or Save next to it under the editor's name for a copy, a taken one numbered.
 #[test]

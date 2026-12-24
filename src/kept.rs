@@ -13,6 +13,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::replace::seen::Seen;
+use crate::source::stamp::Stamp;
 use crate::source::{self, Store};
 
 pub(crate) mod note;
@@ -120,13 +121,21 @@ const KEPT_NAME: usize = 200;
 /// Writes `data` as the image `path` of `base` in its folder in `root`, with a note saying where
 /// it was going and how (`note::Note`); gives the file. Another version of it still kept there (not
 /// sent, nothing chosen for it yet) is never written over: this one gets a folder of its own.
-fn keep_in(root: &Path, base: &str, path: &str, data: &[u8], (send, how): (Send, source::Deletion)) -> std::io::Result<PathBuf> {
+/// `seen`: the original as it was when the save read it.
+fn keep_in(root: &Path, base: &str, path: &str, data: &[u8], (send, how): (Send, source::Deletion), seen: Option<&Stamp>) -> std::io::Result<PathBuf> {
     let name = local_name(path);
     let free = |f: &PathBuf| !f.join(&name).exists() || holds(&f.join(&name), data);
     let folder = (1..).map(|n| folder(root, base, path, n)).find(free).expect("a folder not taken");
     let file = folder.join(name);
     std::fs::create_dir_all(&folder)?;
-    let original = note::take_seen(base, path).or_else(|| note::Note::read(&folder).map(|n| n.original)).unwrap_or_default();
+    let original = match note::take_seen(base, path) {
+        Some(listed) => note::Original::read(seen, listed),
+        // "Try again", or nothing listed: one already known to be another file stays so.
+        None => match note::Note::read(&folder).map(|n| n.original).unwrap_or_default() {
+            note::Original::Changed => note::Original::Changed,
+            before => note::Original::read(seen, before),
+        },
+    };
     note::Note { base: crate::address::without_password(base), path: path.to_string(), original, send: Some(send), how: Some(how) }.write(&folder)?;
     if !file.exists() {
         note::put(&file, data)?;
@@ -178,21 +187,21 @@ pub(crate) async fn replace_pdf(store: &Store, base: &str, path: &str, data: byt
 }
 
 async fn replace_pdf_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: bytes::Bytes, how: source::Deletion, still: crate::replace::Still) -> Result<Option<crate::replaced::Away>, (source::Error, Option<Box<Kept>>)> {
-    let file = keep(root.clone(), base, path, data.clone(), (Send::Keeping, how)).await;
+    let file = keep(root.clone(), base, path, data.clone(), (Send::Keeping, how), None).await;
     let sent = crate::replace::replace_pdf(store, path, data, how, still.clone()).await;
     settle(root, store, base, path, file, how, Send::Keeping, sent).map_err(|(e, kept)| (e, kept.map(|k| Box::new(Kept { still: Some(still), ..*k }))))
 }
 
 /// `data` kept in `root` when there is one; `None` too when it cannot be written there.
-async fn keep(root: Option<PathBuf>, base: &str, path: &str, data: impl AsRef<[u8]> + std::marker::Send + 'static, sent: (Send, source::Deletion)) -> Option<PathBuf> {
+async fn keep(root: Option<PathBuf>, base: &str, path: &str, data: impl AsRef<[u8]> + std::marker::Send + 'static, sent: (Send, source::Deletion), seen: Option<Stamp>) -> Option<PathBuf> {
     let (root, at, to) = (root?, base.to_string(), path.to_string());
-    tokio::task::spawn_blocking(move || keep_in(&root, &at, &to, data.as_ref(), sent)).await.ok().and_then(|r| r.inspect_err(|e| log!("keep {path:?}: {e}")).ok())
+    tokio::task::spawn_blocking(move || keep_in(&root, &at, &to, data.as_ref(), sent, seen.as_ref())).await.ok().and_then(|r| r.inspect_err(|e| log!("keep {path:?}: {e}")).ok())
 }
 
 /// `send`, keeping the image in `root` when there is one.
 #[allow(clippy::too_many_arguments)]
 async fn send_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: Vec<u8>, how: source::Deletion, send: Send, seen: Option<&Seen>) -> Result<(), (source::Error, Option<Box<Kept>>)> {
-    let file = if root.is_some() { keep(root.clone(), base, path, data.clone(), (send, how)).await } else { None };
+    let file = if root.is_some() { keep(root.clone(), base, path, data.clone(), (send, how), seen.and_then(|s| s.stamp.clone())).await } else { None };
     let sent = match send {
         Send::Replace => crate::replace::replace_seen(store, path, data, how, false, seen).await,
         Send::Keeping => crate::replace::replace_seen(store, path, data, how, true, seen).await,
@@ -312,7 +321,7 @@ enum Choice {
 
 impl App {
     /// Before a save over `path` of the place `base`: its original as its folder was listed, for
-    /// the note of the version kept (`note::Original`).
+    /// the note of the version kept, where what the save read does not tell (`Original::read`).
     pub(crate) fn note_original(&self, base: &str, path: &str) {
         // On this computer's own disks nothing is kept (`remote`).
         if !base.contains("://") {
@@ -621,7 +630,7 @@ pub(crate) mod tests {
             let local = local_name(&format!("DCIM/{name}"));
             assert!(source::windows_name(&local) && source::safe_name(&local), "{name:?} kept as {local:?}");
         }
-        let kept = keep_in(&root, "mtp://phone/", &format!("DCIM/{long}"), b"long", SENT);
+        let kept = keep_in(&root, "mtp://phone/", &format!("DCIM/{long}"), b"long", SENT, None);
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
         let file = kept.unwrap();
         assert!(file.file_name().unwrap().to_string_lossy().ends_with(".jpg"), "{file:?}");
@@ -633,17 +642,17 @@ pub(crate) mod tests {
     fn kept_and_forgotten() {
         let data = std::env::temp_dir().join(format!("eyecansee-kept-{}", std::process::id()));
         let root = data.join("edits");
-        let file = keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"new", SENT).unwrap();
+        let file = keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"new", SENT, None).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(file.file_name().unwrap(), "a_b.jpg");
         let folder = file.parent().unwrap();
         assert_eq!(folder.parent(), Some(root.as_path()));
         assert!(folder.file_name().unwrap().to_string_lossy().starts_with("a_b.jpg-"));
         assert_eq!(std::fs::read_to_string(folder.join("from.txt")).unwrap(), "mtp://phone/\nDCIM/a:b.jpg\n\nsend replace\noriginal-to trash-folder\n");
-        assert_eq!(keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"new", SENT).unwrap(), file, "sent again");
-        assert_ne!(keep_in(&root, "mtp://other/", "DCIM/a:b.jpg", b"x", SENT).unwrap(), file);
+        assert_eq!(keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"new", SENT, None).unwrap(), file, "sent again");
+        assert_ne!(keep_in(&root, "mtp://other/", "DCIM/a:b.jpg", b"x", SENT, None).unwrap(), file);
         // Another version while this one is still here, nothing chosen for it: both stay (2.29f).
-        let newer = keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"newer", SENT).unwrap();
+        let newer = keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"newer", SENT, None).unwrap();
         assert_eq!((std::fs::read(&file).unwrap(), std::fs::read(&newer).unwrap()), (b"new".to_vec(), b"newer".to_vec()));
         forget_in(&root, &newer);
         forget_in(&root, &file);

@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::Send;
+use crate::source::stamp::Stamp;
 use crate::source::{Deletion, File};
 
 const NOTE: &str = "from.txt";
 /// A file being written in a kept folder: only a whole one has its name.
 const PART: &str = ".part";
 
-/// The original, as the folder listed it when the changed version was made.
+/// The original the changed version was made from.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) enum Original {
     /// Not known: a file kept by a version before 0.80.0, a folder not listed, a new file.
@@ -27,6 +28,20 @@ pub(crate) enum Original {
     },
     /// Seen to be another file already when the save was refused.
     Changed,
+}
+
+impl Original {
+    /// The file the save read (`seen`), not the one its folder's listing gave (`listed`): read again
+    /// meanwhile, the listing may tell of a newer file, and the version kept would go over that one
+    /// without a word. `listed` only where the place told no size or no date for `seen`, and not of
+    /// another size than it.
+    pub(super) fn read(seen: Option<&Stamp>, listed: Original) -> Original {
+        let Some(Stamp { size: Some(size), modified }) = seen else { return listed };
+        match &listed {
+            Original::Seen { size: other, .. } if modified.is_empty() && other == size => listed,
+            _ => Original::Seen { size: *size, modified: modified.clone() },
+        }
+    }
 }
 
 /// What `from.txt` says.
