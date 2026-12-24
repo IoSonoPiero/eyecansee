@@ -217,38 +217,85 @@ fn read(note: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
     Some((path.into(), keep))
 }
 
+/// A note as the start found it, and what it says.
+type Found = (PathBuf, Option<(PathBuf, Option<PathBuf>)>);
+
 /// At the start of a window alone (`temp_file::remove_old_copies`): what a job cut short left goes.
 pub(crate) fn tidy() {
     if let Some(dir) = notes() {
-        tidy_in(&dir);
+        tidy_away(&dir);
     }
 }
 
-pub(super) fn tidy_in(notes: &Path) {
-    let Ok(entries) = std::fs::read_dir(notes) else { return };
-    for note in entries.flatten().map(|e| e.path()) {
+/// The notes there are now in the folder `notes`, listed before this returns and followed on a
+/// thread of their own: the window does not wait for a share that does not answer. Those of the jobs
+/// begun meanwhile are not in the list.
+// ponytail: one thread for all of them: a share that never answers keeps the notes after it for
+// another start. One thread for each folder, if that is ever seen.
+pub(super) fn tidy_away(notes: &Path) -> Option<std::thread::JoinHandle<()>> {
+    let found: Vec<Found> = std::fs::read_dir(notes).ok()?.flatten().map(|e| (e.path(), read(&e.path()))).collect();
+    (!found.is_empty()).then(|| crate::logging::spawn_named("crypt-tidy", move || follow(found)))
+}
+
+fn follow(mut found: Vec<Found>) {
+    while let Some((note, said)) = found.pop() {
         // Only a name this file gives: whatever else a note says is not touched.
-        if let Some((path, keep)) = read(&note)
+        if let Some((path, keep)) = said
             && path.is_absolute()
             && path.file_name().is_some_and(|n| crate::trash::is_part(&n.to_string_lossy()))
+            && !followed(&note, &path, keep.as_deref(), &found)
         {
-            // Its disk not connected now: at another start.
-            if !path.parent().is_some_and(Path::is_dir) {
-                continue;
-            }
-            if let Some(keep) = keep {
-                // Whole, its originals perhaps destroyed: never removed. No longer there: it has its name.
-                if !gone(&path) && !named_at_last(&path, &keep) {
-                    continue;
-                }
-            } else if remove(&path) {
-                log!("crypt: {path:?}, left by a job cut short, removed");
-            } else {
-                continue;
-            }
+            continue;
         }
         forget(Some(&note));
     }
+}
+
+/// What `note` says of `path` done; `false`: at another start. `old`: the other notes found.
+fn followed(note: &Path, path: &Path, keep: Option<&Path>, old: &[Found]) -> bool {
+    // Its disk not connected now.
+    if !folder_there(path) {
+        return false;
+    }
+    // Removed already, or, for one to keep, it has its name.
+    if gone(path) {
+        return true;
+    }
+    // Looked at after the file, in this order: a job begun since, in this window or in another, writes
+    // its note before it makes the file (`Part::make`), and cannot make it while an old one is there.
+    if made_since(note, path, old) {
+        return false;
+    }
+    match keep {
+        // Whole, its originals perhaps destroyed: never removed.
+        Some(keep) => named_at_last(path, keep),
+        None => {
+            let removed = remove(path);
+            if removed {
+                log!("crypt: {path:?}, left by a job cut short, removed");
+            }
+            removed
+        }
+    }
+}
+
+/// Whether the folder of `path` answers, and is one.
+fn folder_there(path: &Path) -> bool {
+    #[cfg(test)]
+    while path.parent().is_some_and(|dir| SILENT.lock().unwrap().iter().any(|s| s == dir)) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    path.parent().is_some_and(Path::is_dir)
+}
+
+/// The folders that do not answer, made up by a test, until they are taken out.
+#[cfg(test)]
+pub(super) static SILENT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether a job begun after `note` and `old` were listed has a note of the hidden name `path`.
+fn made_since(note: &Path, path: &Path, old: &[Found]) -> bool {
+    let Some(entries) = note.parent().and_then(|dir| std::fs::read_dir(dir).ok()) else { return false };
+    entries.flatten().map(|e| e.path()).filter(|n| n != note && !old.iter().any(|(o, _)| o == n)).any(|n| read(&n).is_some_and(|(p, _)| p == path))
 }
 
 /// The encrypted file still at the hidden name `path` given its own; `false`: at another start.

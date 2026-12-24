@@ -528,6 +528,13 @@ fn memory_does_not_grow_with_the_file() {
     assert!(large < small + (1 << 20), "{small} bytes for 1 MB, {large} for 64 MB");
 }
 
+/// What the next start does with the notes of the folder `notes`, to its end.
+fn tidy_in(notes: &Path) {
+    if let Some(thread) = part::tidy_away(notes) {
+        thread.join().unwrap();
+    }
+}
+
 /// What a job cut by force left is removed at the next start; nothing else that a note may say.
 #[test]
 fn leftovers_removed_at_the_next_start() {
@@ -542,7 +549,7 @@ fn leftovers_removed_at_the_next_start() {
         d.put(&format!("notes/{n}"), path.to_str().unwrap().as_bytes());
     }
     d.put("notes/9", b".relative.eyecansee-part");
-    part::tidy_in(&d.at("notes"));
+    tidy_in(&d.at("notes"));
     assert!(!file.exists() && !dir.exists());
     assert!(mine.exists() && away.join("z").exists());
     assert_eq!(tree_names(&d.at("notes")), ["3"], "its disk may come back");
@@ -584,7 +591,7 @@ fn an_encrypted_file_under_its_hidden_name_is_kept() {
             d.put("a.jpg.age", b"another");
         }
         assert_eq!(notes_of(&d, &hidden).len(), 1, "no note left on a disk that is not sure");
-        part::tidy_in(&d.at("notes"));
+        tidy_in(&d.at("notes"));
         assert!(!hidden.exists() && tree_names(&d.at("notes")).is_empty());
         assert_eq!(std::fs::read(unlock(&d.at(back), &d.0).unwrap()).unwrap(), b"a made-up photo");
         if taken {
@@ -597,7 +604,7 @@ fn an_encrypted_file_under_its_hidden_name_is_kept() {
     // The name was on the disk after all: nothing to do, the note goes.
     let made = d.put("a.jpg.age", b"made up");
     d.put("notes/1", format!("{}\0{}", hidden.display(), made.display()).as_bytes());
-    part::tidy_in(&d.at("notes"));
+    tidy_in(&d.at("notes"));
     assert_eq!((tree_names(&d.0), std::fs::read(&made).unwrap()), (vec!["a.jpg.age".to_string(), "notes".into()], b"made up".to_vec()));
     assert!(tree_names(&d.at("notes")).is_empty());
 }
@@ -615,11 +622,67 @@ fn no_note_out_of_its_time() {
     // Closed by force here.
     std::mem::forget(half);
     assert_eq!(notes_of(&d, &hidden), [hidden.to_str().unwrap()]);
-    part::tidy_in(&d.at("notes"));
+    tidy_in(&d.at("notes"));
     assert!(!hidden.exists() && !wanted.exists(), "a half file kept");
     lock(&[d.put("a", b"a")], &wanted).unwrap();
     // Windows does not say when the name is written.
     assert_eq!(notes_of(&d, &hidden).len(), usize::from(cfg!(windows)));
+}
+
+/// `dir` does not answer, as a share of a computer turned off, until dropped.
+struct Silent(PathBuf);
+
+impl Silent {
+    fn new(dir: PathBuf) -> Self {
+        part::SILENT.lock().unwrap().push(dir.clone());
+        Silent(dir)
+    }
+}
+
+impl Drop for Silent {
+    fn drop(&mut self) {
+        part::SILENT.lock().unwrap().retain(|s| *s != self.0);
+    }
+}
+
+/// A job cut short in a folder that does not answer now: the start does not wait for it (audit
+/// 24/12, A.1). A job begun meanwhile, under the same hidden name, keeps its file as it is, whatever
+/// the old note says; without one, the old file goes, or takes its name, once the folder answers.
+#[test]
+fn the_start_does_not_wait_for_a_folder_that_does_not_answer() {
+    for (keep, begun) in [(false, false), (true, false), (false, true), (true, true)] {
+        let d = Dir::new("silent");
+        std::fs::create_dir(d.at("share")).unwrap();
+        let (wanted, notes) = (d.at("share/a.age"), d.at("notes"));
+        let hidden = crate::trash::part_name(&wanted, 0);
+        let said = if keep { format!("{}\0{}", hidden.display(), wanted.display()) } else { hidden.display().to_string() };
+        d.put("notes/old", said.as_bytes());
+        if !begun {
+            std::fs::write(&hidden, b"old").unwrap();
+        }
+        let silent = Silent::new(d.at("share"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let there = notes.clone();
+        std::thread::spawn(move || tx.send(part::tidy_away(&there)));
+        let thread = rx.recv_timeout(Duration::from_secs(20)).expect("the start waited for the folder").unwrap();
+        let new = begun.then(|| {
+            let (new, mut file) = part::Part::file(&wanted).unwrap();
+            file.write_all(b"new").unwrap();
+            assert_eq!(notes_of(&d, &hidden).len(), 1);
+            new
+        });
+        drop(silent);
+        thread.join().unwrap();
+        let what = format!("keep {keep}, begun {begun}");
+        if let Some(new) = new {
+            assert_eq!(tree(&d.at("share")), BTreeMap::from([(hidden.file_name().unwrap().to_str().unwrap().to_string(), Some(b"new".to_vec()))]), "{what}: the file of the new job touched");
+            assert_eq!(new.publish(&wanted).unwrap(), wanted);
+        } else {
+            let left = if keep { BTreeMap::from([("a.age".to_string(), Some(b"old".to_vec()))]) } else { BTreeMap::new() };
+            assert_eq!(tree(&d.at("share")), left, "{what}");
+            assert!(tree_names(&notes).is_empty(), "{what}: the note followed stays");
+        }
+    }
 }
 
 /// A decryption closed by force, stuck while the disk writes (`quit_jobs::CLOSE_AT_MOST`): the file in
@@ -643,7 +706,7 @@ fn a_decryption_cut_short_is_written_down() {
     });
     assert_eq!(said, [hidden.to_str().unwrap()]);
     std::fs::write(&hidden, b"half of it, in clear").unwrap();
-    part::tidy_in(&d.at("notes"));
+    tidy_in(&d.at("notes"));
     assert!(tree(&d.at("out")).is_empty());
 }
 
@@ -702,10 +765,10 @@ fn a_part_that_stays_is_removed_at_another_start() {
     while_kept(&hidden, || drop(half));
     assert!(hidden.exists());
     assert_eq!(notes_of(&d, &hidden), [hidden.to_str().unwrap()], "left, and forgotten when dropped");
-    while_kept(&hidden, || part::tidy_in(&notes));
+    while_kept(&hidden, || tidy_in(&notes));
     assert!(hidden.exists());
     assert_eq!(tree_names(&notes).len(), 1, "left, and forgotten at the next start");
-    part::tidy_in(&notes);
+    tidy_in(&notes);
     assert!(!hidden.exists() && tree_names(&notes).is_empty());
 
     let (half, _) = part::Part::file(&out.join("a.jpg")).unwrap();
@@ -713,7 +776,7 @@ fn a_part_that_stays_is_removed_at_another_start() {
     drop(half);
     std::fs::rename(d.at("unplugged"), &out).unwrap();
     assert_eq!(notes_of(&d, &hidden).len(), 1, "forgotten with its disk away");
-    part::tidy_in(&notes);
+    tidy_in(&notes);
     assert!(!hidden.exists() && tree_names(&notes).is_empty());
 }
 
