@@ -638,7 +638,7 @@ mod tests {
             let b = b.clone();
             async move { b.reserve(70 * MIB).await.places() }
         });
-        std::thread::sleep(Duration::from_millis(50));
+        crate::test_wait::Wait::new().until("the other thread waiting for memory", || b.waiting() == 1);
         drop(first);
         assert_eq!(rt.block_on(waiting).unwrap(), 70);
         assert_eq!(b.free(), 100);

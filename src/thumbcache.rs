@@ -484,10 +484,18 @@ fn send_of(source: &str, path: &str, w: Write) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The calls of `written` on this thread.
+    pub(crate) static WAITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Waits, `within` at most, until the writer has committed everything sent to it before: what was
 /// saved just before (a thumbnail just made and its details) can be read then. False if it was
 /// still busy (a slow disk, a VACUUM). It blocks: never on the window's thread.
 pub fn written(within: Duration) -> bool {
+    #[cfg(test)]
+    WAITS.set(WAITS.get() + 1);
     let (tx, rx) = channel();
     // A forget of nothing: its `done` is called after the commit of what came before it.
     forget("", Vec::new(), move || {
@@ -782,6 +790,11 @@ impl Drop for Busy {
 mod tests {
     use super::*;
 
+    /// The writer, a thread of its own, has committed all that was sent to it before.
+    fn all_written() {
+        assert!(written(crate::test_wait::limit(60)), "the cache's writer still busy");
+    }
+
     /// MIN (16/12): the cache file, not there yet, opened by many threads at the same moment, as
     /// the loader's threads do at the first folder of a session (`READ` of each thread, the
     /// writer). The step to WAL answered "database is locked" to some, in less than 1 ms, and
@@ -868,19 +881,13 @@ mod tests {
         let file = File { path: "b.jpg".into(), size: 20, modified: "yesterday".into() };
         let info = Info { pixels: Some([3000, 4000]), taken: Some("2026-11-14 21:00:00".into()), ..Default::default() };
         save_info(&source, &file, &info);
-        let mut back = None;
-        for _ in 0..100 {
-            back = load_info(&source, &file);
-            if back.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        let back = load_info(&source, &file);
         assert_eq!(back, Some(info));
         assert!(load_info(&source, &File { size: 21, ..file.clone() }).is_none(), "changed file: read again");
         let (tx, rx) = channel();
         forget(&source, vec!["b.jpg".into()], move || tx.send(()).unwrap());
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load_info(&source, &file).is_none(), "forgotten with its thumbnail");
     }
 
@@ -889,15 +896,8 @@ mod tests {
         let source = format!("test-{}://", std::process::id());
         let file = File { path: "a.jpg".into(), size: 10, modified: "yesterday".into() };
         save(&source, &file, &DynamicImage::new_rgb8(4, 3));
-        // The write is asynchronous: wait for the writer thread to do it.
-        let mut back = None;
-        for _ in 0..100 {
-            back = load(&source, &file);
-            if back.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        let back = load(&source, &file);
         let back = back.expect("thumbnail saved");
         assert_eq!((back.width(), back.height()), (4, 3));
         // File changed: the old thumbnail is no longer valid.
@@ -912,24 +912,15 @@ mod tests {
         assert!(stored(&source, "none.jpg").is_none());
         assert_eq!(entries(&source).iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.jpg"]);
         delete(&source, "a.jpg");
-        for _ in 0..100 {
-            if entries(&source).is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
         assert!(entries(&source).is_empty(), "thumbnail not deleted");
         // Forgotten: gone as soon as `done` is called.
         save(&source, &file, &DynamicImage::new_rgb8(4, 3));
-        for _ in 0..100 {
-            if load(&source, &file).is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        assert!(load(&source, &file).is_some(), "saved again");
         let (tx, rx) = std::sync::mpsc::channel();
         forget(&source, vec!["a.jpg".into()], move || tx.send(()).unwrap());
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load(&source, &file).is_none());
     }
 
@@ -946,24 +937,14 @@ mod tests {
         save(&source, &before, &DynamicImage::new_rgb8(4, 3));
         save_info(&source, &before, &crate::thumb_details::Info { pixels: Some([4, 3]), ..Default::default() });
         save_meta(&source, &before, "{}".into());
-        for _ in 0..100 {
-            if load(&source, &before).is_some() && load_info(&source, &before).is_some() && load_meta(&source, &before).is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
         assert!(load(&source, &before).is_some(), "saved under the old key");
         let now = File { modified: clock.into(), ..before.clone() };
         assert!(load(&source, &now).is_some(), "the thumbnail is made again from the phone");
         assert!(load_info(&source, &now).is_some(), "the details are read again from the phone");
         assert!(load_meta(&source, &now).is_some(), "the metadata are read again from the phone");
         // Kept under the new key from now on.
-        for _ in 0..100 {
-            if entries(&source).iter().all(|f| f.modified == clock) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
         assert_eq!(entries(&source).iter().map(|f| f.modified.as_str()).collect::<Vec<_>>(), [clock]);
     }
 
@@ -987,14 +968,8 @@ mod tests {
         let source = format!("test-exr-{}://", std::process::id());
         let file = File { path: "x.exr".into(), size: 10, modified: "yesterday".into() };
         save(&source, &file, &DynamicImage::new_rgba32f(4, 3));
-        let mut back = None;
-        for _ in 0..100 {
-            back = load(&source, &file);
-            if back.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        let back = load(&source, &file);
         let back = back.expect("float thumbnail saved");
         assert_eq!((back.width(), back.height()), (4, 3));
         delete(&source, "x.exr");

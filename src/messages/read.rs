@@ -217,6 +217,7 @@ mod tests {
 #[cfg(test)]
 mod info_tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::loader::INFOS_ASKED;
     use crate::thumb_details::version;
 
     /// Some frames, for the answers on their way.
@@ -291,11 +292,16 @@ mod info_tests {
             h.app.thumb_state.thumb_infos.clear();
             h.app.thumb_state.info_asked.insert(v.clone());
             h.app.tx.send(crate::loader::Msg::Info { generation: h.app.generation, file: file.clone(), info: None }).unwrap();
-            frames(h);
+            // In the window at the first of them; the grid asks what it asks at the next one.
+            let asked = INFOS_ASKED.get();
+            for _ in 0..5 {
+                h.frame(Vec::new());
+            }
+            INFOS_ASKED.get() - asked
         };
-        none(&mut h);
+        assert_eq!(none(&mut h), 1, "not asked again");
         h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png asked again");
-        none(&mut h);
+        assert_eq!(none(&mut h), 0, "asked again a second time");
         assert!(h.app.thumb_state.info_asked.contains(&v) && !h.app.thumb_state.thumb_infos.contains_key(&v), "asked again a second time");
     }
 }

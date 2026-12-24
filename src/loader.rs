@@ -63,6 +63,8 @@ thread_local! {
     /// The folders whose reading started from this thread (`Loader::list`), answered or not: the
     /// answer of a quick disk may be taken in within the frame that asked for it.
     pub(crate) static LISTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The calls of `Loader::load_infos` on this thread.
+    pub(crate) static INFOS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub struct Loader {
@@ -117,6 +119,10 @@ impl Loader {
             Store::Ftp(_) => crate::ftp::POOL,
             Store::Dal(_) => cores,
         };
+        #[cfg(test)]
+        {
+            loader.queue.lock().unwrap().workers = workers;
+        }
         for _ in 0..workers {
             loader.rt.spawn(thumb_worker(
                 loader.op.clone(),
@@ -249,7 +255,7 @@ impl Loader {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         // Now, not when the task starts: the window of the paste is right from its first frame.
         transfer::announce(&clip, &to.op, &to.dir, &progress);
-        self.rt.spawn(async move {
+        let work = async move {
             let (gone, r) = transfer::run(&clip, &to.op, &to.base, &to.dir, &choices, &progress).await;
             for path in &gone {
                 thumbcache::delete(&clip.base, path);
@@ -261,7 +267,10 @@ impl Loader {
             // Undo waits for it (`App::undo_after_paste`).
             crate::file_undo::seal(&clip, &to.op, &to.base, &progress).await;
             ctx.request_repaint();
-        });
+        };
+        #[cfg(test)]
+        let work = source::held_half_way(work);
+        self.rt.spawn(work);
     }
 
     pub fn deletion(&self, path: &str, local_permanent: bool, remote: crate::settings::RemoteDelete, check: crate::recycle_bin::Check) -> source::Deletion {
@@ -1346,14 +1355,13 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), op, "memory-slow-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, vec![0], || vec![File { path: "a.mp4".into(), size: 4096, modified: String::new() }]);
-        let wait = crate::test_wait::Wait::within(30);
-        while loader.queue.lock().unwrap().slow.is_empty() {
-            wait.check(|| "the video waiting for its turn".into());
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Every worker with nothing to do but wait: the video does not come by itself.
+        crate::test_wait::Wait::new().until("the video waiting for its turn", || {
+            let q = loader.queue.lock().unwrap();
+            q.slow.len() == 1 && q.at_rest()
+        });
         drop(held);
-        let (given, wait) = (std::time::Instant::now(), crate::test_wait::Wait::within(40));
+        let (given, wait) = (std::time::Instant::now(), crate::test_wait::Wait::new());
         let mut loaded = None;
         while loaded.is_none() && !wait.over() {
             if let Ok(Msg::Loaded { index: 0, thumb: true, image, .. }) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
@@ -1381,12 +1389,11 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), Store::Dal(dal), "memory-viewer-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, (0..8).collect(), || videos.clone());
-        let wait = crate::test_wait::Wait::within(30);
-        while loader.queue.lock().unwrap().slow.len() < 8 {
-            wait.check(|| "the videos waiting for their turn".into());
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Every worker with nothing to do but wait, those for a SLOW place already in its line.
+        crate::test_wait::Wait::new().until("the videos waiting for their turn", || {
+            let q = loader.queue.lock().unwrap();
+            q.slow.len() == 8 && q.at_rest()
+        });
         // The viewer's request polled here, not by a task of the runtime: in SLOW's line before the
         // held places come back, and given one, or not, at that moment. With a task, the count was
         // read after it woke up, and in the whole suite on Windows (no video engine in the tests:
@@ -1403,9 +1410,10 @@ mod tests {
     }
 
     /// MIN (16/12): the details are read once the cache's writer has written what it was sent
-    /// before; held, as on a slow disk, the window does not wait for it (`load_infos` returns at
-    /// once) and the details are answered after `WRITTEN_WITHIN` at most. In its own process: the
-    /// writer is held for that long, and it is the writer of every test of the process.
+    /// before; held, as on a slow disk, the window's thread does not wait for it (`load_infos`
+    /// waits on another one) and the details are answered after `WRITTEN_WITHIN` at most. In its
+    /// own process: the writer is held for that long, and it is the writer of every test of the
+    /// process.
     #[test]
     fn details_asked_while_the_cache_is_held_do_not_wait_for_it() {
         if crate::audit_family_1::own_folder("loader::tests::details_asked_while_the_cache_is_held_do_not_wait_for_it") {
@@ -1415,15 +1423,15 @@ mod tests {
         let (loader, rx, dir) = loader_on(&rt, "held-cache");
         let held = crate::thumbcache::Held::new();
         let size = std::fs::metadata(dir.join("a.png")).unwrap().len();
-        let start = std::time::Instant::now();
+        let waits = crate::thumbcache::WAITS.get();
         loader.load_infos(loader.next_generation(), vec![File { path: "a.png".into(), size, modified: String::new() }], crate::thumb_details::Read::Whole);
-        let asked = start.elapsed();
-        let limit = WRITTEN_WITHIN + std::time::Duration::from_secs(10);
-        let answered = std::iter::from_fn(|| rx.recv_timeout(limit.saturating_sub(start.elapsed())).ok()).find(|m| matches!(m, Msg::Info { .. })).map(|_| start.elapsed());
+        let waited = crate::thumbcache::WAITS.get() - waits;
+        // The answer comes while the cache is still held: not at the end of a wait for it.
+        let limit = WRITTEN_WITHIN + crate::test_wait::limit(60);
+        let answered = std::iter::from_fn(|| rx.recv_timeout(limit).ok()).any(|m| matches!(m, Msg::Info { .. }));
         drop(held);
         std::fs::remove_dir_all(dir).unwrap();
-        assert!(asked < std::time::Duration::from_millis(500), "the window waited {asked:?} for the cache");
-        let answered = answered.expect("no answer");
-        assert!(answered < WRITTEN_WITHIN + std::time::Duration::from_secs(5), "answered after {answered:?}");
+        assert_eq!(waited, 0, "the window waited for the cache");
+        assert!(answered, "no answer while the cache was held");
     }
 }

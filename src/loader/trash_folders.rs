@@ -724,7 +724,7 @@ mod tests {
         fn told(&mut self, n: usize) -> Vec<Msg> {
             let (mut all, mut done) = (Vec::new(), 0);
             while done < n {
-                let m = self.next(10_000).expect("the deletion never ended");
+                let m = self.next(60_000).expect("the deletion never ended");
                 let deleted = matches!(&m, Msg::At(_, m) if matches!(**m, Msg::Deleted(..)));
                 let failed = matches!(&m, Msg::At(_, m) if matches!(**m, Msg::Deleted(_, _, Err(_))));
                 done += usize::from(deleted);
@@ -747,11 +747,25 @@ mod tests {
                     seen(h, n - 1 - i);
                 }
             }
-            while let Some(m) = self.next(400) {
-                self.give(m);
+            self.rest(h);
+            assert!(h.app.listing_pending.is_empty(), "a listing still on its way: {:?}", h.app.listing_pending);
+        }
+
+        /// What comes after, until nothing does: the listings asked, and the thumbnails.
+        fn rest(&mut self, h: &mut Harness) {
+            let (wait, mut quiet) = (crate::test_wait::Wait::new(), 0);
+            // Some frames more: what a message asked for is asked by the frame after it.
+            while quiet < 5 && !wait.over() {
+                let done = h.app.listing_pending.is_empty() && h.app.loader.as_ref().is_some_and(|l| l.queue.lock().unwrap().at_rest());
+                match self.next(20) {
+                    Some(m) => {
+                        self.give(m);
+                        quiet = 0;
+                    }
+                    None => quiet = if done { quiet + 1 } else { 0 },
+                }
                 h.frame(Vec::new());
             }
-            assert!(h.app.listing_pending.is_empty(), "a listing still on its way: {:?}", h.app.listing_pending);
         }
 
         fn give(&mut self, mut m: Msg) {
@@ -814,7 +828,7 @@ mod tests {
             // It comes after the deletions, wherever the loader put it.
             let late = match msgs.iter().position(|m| matches!(m, Msg::Listed(..))) {
                 Some(i) => msgs.remove(i),
-                None => e.next(10_000).expect("the folder read"),
+                None => e.next(60_000).expect("the folder read"),
             };
             msgs.push(late);
             e.pump(&mut h, msgs, together, |_, _| ());
@@ -1002,11 +1016,11 @@ mod tests {
         // The phone answers at last, with nothing left there: back to the folder.
         e.refused = Some((source::NOT_FOUND, "made up for the tests".into()));
         h.app.relist(trash.clone());
-        while let Some(m) = e.next(400) {
-            e.give(m);
-            e.refused = None;
-            h.frame(Vec::new());
-        }
+        let m = e.next(60_000).expect("the trash read again");
+        e.give(m);
+        e.refused = None;
+        h.frame(Vec::new());
+        e.rest(&mut h);
         assert_eq!((h.app.dir.clone(), h.app.error.clone()), (source::parent(&trash), None));
     }
 
@@ -1028,6 +1042,7 @@ mod tests {
         for _ in 0..3 {
             h.frame(Vec::new());
         }
+        // Asked, they would be made and come here before the workers are at rest.
         e.pump(&mut h, Vec::new(), false, |_, _| ());
         assert!(h.app.deleting.left > 0 && h.app.thumbs.is_empty(), "{} thumbnails made during the deletion", h.app.thumbs.len());
         let held = step_until(&run, held, || android_left(&dir).len() < 3);
