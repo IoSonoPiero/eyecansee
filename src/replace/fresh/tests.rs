@@ -75,7 +75,8 @@ fn d16d_a_paste_killed_halfway_leaves_no_file_with_its_name() {
         for piece in WHOLE[..2 * PIECE].chunks(PIECE) {
             tx.send(Ok(Bytes::from_static(piece))).await.unwrap();
         }
-        let sizes = || std::fs::read_dir(&dir).unwrap().flatten().map(|f| (f.file_name(), f.metadata().map_or(0, |m| m.len()))).collect::<Vec<_>>();
+        // Asked of the file itself: a folder of Windows tells the size of a file still open late.
+        let sizes = || std::fs::read_dir(&dir).unwrap().flatten().map(|f| (f.file_name(), std::fs::metadata(f.path()).map_or(0, |m| m.len()))).collect::<Vec<_>>();
         for _ in 0..1000 {
             if sizes().iter().any(|(_, n)| *n > 0) {
                 break;

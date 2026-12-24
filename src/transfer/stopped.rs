@@ -81,7 +81,9 @@ struct Place<'a> {
 /// goes first.
 async fn half_there(place: &Place<'_>) {
     let hidden = format!(".{}", place.big.trim_end_matches(".jpg"));
-    let half = |(n, size): &(String, u64)| crate::source::name(n).starts_with(&hidden) && n.contains(".eyecansee-") && *size > 0;
+    // Asked of the file itself: a folder of Windows tells the size of a file still open late.
+    let size = |n: &str, listed: u64| place.op.local_file(n).map_or(listed, |f| std::fs::metadata(f).map_or(0, |m| m.len()));
+    let half = |(n, listed): &(String, u64)| crate::source::name(n).starts_with(&hidden) && n.contains(".eyecansee-") && size(n, *listed) > 0;
     while !place.op.walk(place.top, &Progress::default()).await.is_ok_and(|all| all.iter().any(half)) {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
