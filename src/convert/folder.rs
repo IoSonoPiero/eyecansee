@@ -9,7 +9,6 @@ use eframe::egui;
 use super::Window;
 use crate::App;
 use crate::folder_pick::{Picker, pick_ui};
-use crate::i18n::I18n;
 use crate::source::{self, Store};
 
 /// A folder other than the original's.
@@ -163,7 +162,7 @@ pub(crate) fn address_line(ui: &mut egui::Ui, address: &str) {
 /// it is pressed (the chooser opens after drawing). In the Save as… of the pages of a PDF; the page
 /// of Save as… has its own (`panel`).
 #[cfg(any(test, feature = "pdf"))]
-pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &I18n, shown: &str, on: bool) -> bool {
+pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &crate::i18n::I18n, shown: &str, on: bool) -> bool {
     let address = |ui: &mut egui::Ui, room: f32| {
         ui.scope(|ui| {
             ui.set_max_width(room);
@@ -210,7 +209,7 @@ mod tests {
     #[test]
     fn a_long_folder_shows_its_end_and_one_tooltip() {
         let shown = format!("/{}pdf/copie/", "made-up folder/".repeat(12));
-        let i18n = I18n::new("en");
+        let i18n = crate::i18n::I18n::new("en");
         for (width, at) in [(420.0, egui::pos2(150.0, 10.0)), (180.0, egui::pos2(40.0, 36.0))] {
             let seen = crate::theme::tests::texts_pointed(at, |ui| {
                 ui.set_max_width(width);
