@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use super::{Clip, List, Planned, Progress};
-use crate::source::{Deletion, Error, NOT_FOUND, Store, name, parent};
+use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, name, parent};
 
 /// Before a move writes over an item there or into a folder there (`super::checked`, before
 /// anything is renamed, deleted or made: MNT, #424), for each such item of `plan`: whether it
@@ -251,8 +251,8 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
 
 /// Deletes the original file `path` of a move, copied whole: whether it went. One that cannot go
 /// (open in another program, its folder protected) stays, and the move goes on (D246: the first
-/// one stopped it, and the files after it stayed too), unless its folder cannot be reached either
-/// (a disk or a server gone, as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
+/// one stopped it, and the files after it stayed too), unless the source answers nothing any more
+/// (`source_gone`) or its folder cannot be reached either (as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
 /// an FTP server may answer so for a file it does not let go (vsftpd), which is still there then.
 async fn remove_file(from: &Store, path: &str) -> Result<bool, Error> {
     let e = match from.delete(path, Deletion::Permanent).await {
@@ -261,12 +261,23 @@ async fn remove_file(from: &Store, path: &str) -> Result<bool, Error> {
         Err((NOT_FOUND, _)) if !from.there(path).await => return Ok(true),
         Err(e) => e,
     };
+    if source_gone(&e) {
+        log!("move: {path:?} not removed ({e:?}), the source gone or silent: stopping");
+        return Err(e);
+    }
     if let Err(gone) = from.check_dir(&parent(path)).await {
         log!("move: {path:?} not removed ({e:?}), and its folder cannot be reached ({gone:?}): stopping");
         return Err(e);
     }
     log!("move: {path:?} copied, but it stays: {e:?}");
     Ok(false)
+}
+
+/// Whether `e` says the source is gone or answers nothing: nothing more is asked of it, each call
+/// would wait again (a phone, 30 s). Told by the error, not by `check_dir`: a phone's answers from
+/// what is remembered of it (`mtp::Phone::check_dir`), as if it were still there.
+fn source_gone(e: &Error) -> bool {
+    crate::mtp::unanswering(e) || e.0 == SILENT || crate::place_watch::NO_PHONE.contains(&e.0) || crate::place_watch::out_of_reach(e)
 }
 
 /// The sidecars a move copied with their photos, each to go after its photo, and only if that went:
@@ -815,5 +826,74 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(kept(&p), 3);
         assert_eq!(told(&r, &p), ("Move cancelled".into(), "0 of 3 files moved to /to/ before you cancelled.".into()));
+    }
+
+    /// A phone (mtp-rs's virtual one) that answers nothing any more, or is gone, when the originals
+    /// go: the move stops at the first one, asked once (each would wait 30 s), as before D246. Its
+    /// `check_dir` answers from memory and does not tell. One that refuses to delete is asked for all.
+    /// Files chosen one by one, a folder, a photo with its sidecar. Made-up files.
+    #[test]
+    fn d246_a_silent_phone_is_asked_once() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-originals-phone-{}", std::process::id()));
+        let cases: [(&[&str], usize); 3] = [(&["DCIM/a.jpg", "DCIM/b.jpg"], 2), (&["DCIM/"], 4), (&["DCIM/p.CR2"], 1)];
+        for (id, stops) in [("error-phone-timeout", true), (crate::mtp::DISCONNECTED, true), ("error-detail", false)] {
+            for (i, (paths, all)) in cases.into_iter().enumerate() {
+                let _ = std::fs::remove_dir_all(&root);
+                std::fs::create_dir_all(root.join("phone/DCIM")).unwrap();
+                std::fs::create_dir_all(root.join("pc")).unwrap();
+                for f in ["a.jpg", "b.jpg", "p.CR2", "p.CR2.xmp"] {
+                    std::fs::write(root.join("phone/DCIM").join(f), b"made up").unwrap();
+                }
+                // A made-up serial, for the tests.
+                let serial = format!("eyecansee-test-d246-{}-{id}-{i}", std::process::id());
+                let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+                let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+                let device = register_virtual_device(&config);
+                let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+                let to = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(root.join("pc").to_str().unwrap())).unwrap());
+                let clip = Clip { op: phone, base: format!("mtp://{serial}/"), paths: paths.iter().map(|p| format!("Internal storage/{p}")).collect(), cut: true, text: String::new() };
+                let p = Progress::default();
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                crate::mtp::REFUSED.with(|r| *r.borrow_mut() = Some((id, Vec::new())));
+                let (gone, r) = rt.block_on(super::super::run(&clip, &to, "test-to://", "", &HashMap::new(), &p));
+                let asked = crate::mtp::REFUSED.with(|r| r.borrow_mut().take()).unwrap().1;
+                drop((clip, rt));
+                unregister_virtual_device(device.location_id);
+                assert!(gone.is_empty(), "{gone:?}");
+                let copied = p.files.load(Ordering::Relaxed);
+                assert_eq!(kept(&p), copied, "{id} {paths:?}: none said moved");
+                if stops {
+                    assert_eq!((r.map_err(|e| e.0), asked.len()), (Err(id), 1), "{paths:?}: {asked:?}");
+                } else {
+                    // The sidecar of a photo that stays is not asked for.
+                    assert_eq!((r, asked.len(), copied), (Ok(()), if all == 4 { 3 } else { all }, all), "{paths:?}: {asked:?}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Which errors say the source is gone or silent; and a sidecar that a phone not there does not
+    /// take away stops the move, as a photo.
+    #[test]
+    fn d246_errors_of_a_source_gone() {
+        let e = |id: &'static str, detail: &str| (id, detail.to_string());
+        for id in ["error-phone-timeout", crate::mtp::DISCONNECTED, "error-no-device", SILENT, crate::source::NETWORK_UNREACHED] {
+            assert!(source_gone(&e(id, "made up")), "{id}");
+        }
+        assert!(source_gone(&e("error-detail", if cfg!(windows) { "made up (os error 64)" } else { "made up (os error 113)" })));
+        // A file open elsewhere (32) or protected (5 on Windows, 13), a phone busy or refusing.
+        for (id, detail) in [("error-permission", "made up"), ("error-phone-busy", "made up"), ("error-detail", "made up (os error 32)"), ("error-detail", "made up (os error 13)"), (NOT_FOUND, "made up")] {
+            assert!(!source_gone(&e(id, detail)), "{id} {detail}");
+        }
+        let photo = "a/p.CR2".to_string();
+        let of = HashMap::from([(photo.clone(), vec!["a/p.CR2.xmp".to_string()])]);
+        let mut sides = Sides::new(&of, &[(photo.clone(), "p.CR2".into(), false, Vec::new())]);
+        sides.copied("a/p.CR2.xmp");
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-d246-none")));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(sides.photo_went(&phone, &photo, &Progress::default()));
+        assert!(r.is_err(), "a phone not there: {r:?}");
     }
 }

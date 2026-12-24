@@ -16,6 +16,21 @@ thread_local! {
     pub(super) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Folders of a phone asked for their objects on this thread, in order (`read`).
     pub(super) static READ: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The error of every deletion on a phone of this thread, in place of asking it (as a phone
+    /// that answers nothing, without its 30 s), and the paths it was asked to delete.
+    pub(crate) static REFUSED: std::cell::RefCell<Option<(&'static str, Vec<String>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The error of `REFUSED`, if set, for the deletion of `path`.
+#[cfg(test)]
+pub(super) fn delete_refused(path: &str) -> Result<(), source::Error> {
+    REFUSED.with(|r| match &mut *r.borrow_mut() {
+        Some((id, asked)) => {
+            asked.push(path.to_string());
+            Err((*id, "made up".to_string()))
+        }
+        None => Ok(()),
+    })
 }
 
 /// `dir` about to be asked for its objects (`Phone::kinds`, `list`, `walk`): kept in `READ` by the
