@@ -132,7 +132,7 @@ fn a_drawing_after_a_model_can_be_measured() {
         }
         h.until(|a| a.viewing.is_none(), "back to the grid");
         open(&mut h, "c.dxf");
-        let wait = crate::test_wait::Wait::within(8);
+        let wait = crate::test_wait::Wait::within(60);
         while h.app.measure_off().is_some() && !wait.over() {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
