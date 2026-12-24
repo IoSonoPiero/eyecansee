@@ -71,6 +71,9 @@ pub struct Progress {
     /// left out for its name (`left_below`), or the original could not go, or the move stopped
     /// before it went (`originals::delete`); said as copied at the end (audit F.8 of 27/11).
     pub kept: AtomicUsize,
+    /// The files of this computer's disks a move copied, with the bytes that arrived: one no
+    /// longer of that size when its original would go stays (`originals::remove_file`, SPG).
+    pub sent: Mutex<std::collections::HashMap<String, u64>>,
     /// Why, on FTP: the first folder of the move that could not be told from a link
     /// (`originals::Links::on_ftp`, `ftp::stopped`); said under their count (NOMSP).
     pub kept_why: OnceLock<Error>,

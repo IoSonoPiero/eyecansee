@@ -304,7 +304,7 @@ impl App {
         };
         let id = match why {
             Why::Cancelled => return,
-            Why::Changed => "undo-save-changed",
+            Why::Changed | Why::Arrived => "undo-save-changed",
             Why::Gone | Why::InTrash => "undo-save-gone",
             Why::Taken | Why::Failed(_) => "undo-save-failed",
         };
@@ -385,6 +385,7 @@ fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &[String; 2], repor
         Part::of(i18n, "undo-taken-heading", "undo-taken-why", entries(|w| *w == Why::Taken)),
         Part::of(i18n, "undo-in-trash-heading", "undo-in-trash-why", entries(|w| *w == Why::InTrash)),
         Part::of(i18n, "undo-gone-heading", "undo-gone-why", entries(|w| *w == Why::Gone)),
+        Part::of(i18n, "move-left-heading", "move-left-why", entries(|w| *w == Why::Arrived)),
         Part::of(i18n, "undo-failed-heading", "", entries(|w| matches!(w, Why::Failed(_)))),
     ];
     let stopped = !report.rest.is_empty();

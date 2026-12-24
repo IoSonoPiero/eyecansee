@@ -716,6 +716,19 @@ impl Seen {
         self.found(dir, name).map(|(kind, _)| kind)
     }
 
+    /// The files of `/disk/`, with their sizes now, and of `/long/`, with the size it declares
+    /// (SPG, 24/12); `None` of any other folder.
+    fn live(&self, dir: &str) -> Option<Vec<(String, u64)>> {
+        match dir {
+            "disk" => {
+                let files = std::fs::read_dir(self.disk.lock().unwrap().as_ref()?).ok()?.flatten();
+                Some(files.filter_map(|f| Some((f.file_name().into_string().ok()?, f.metadata().ok().filter(|m| m.is_file())?.len()))).collect())
+            }
+            "long" => Some(vec![(session::LONG.rsplit('/').next()?.to_string(), session::DECLARED as u64)]),
+            _ => None,
+        }
+    }
+
     /// The names and kinds of what the real folder `dir` holds, renamed items too.
     fn children(&self, dir: &str) -> Vec<(String, &'static Kind)> {
         let moved: Vec<String> = self.moved.lock().unwrap().keys().filter(|k| k.0 == dir).map(|k| k.1.clone()).collect();
@@ -734,6 +747,9 @@ impl Seen {
     /// The real path of the folder `path`, links followed; `None`: not a folder, or through too
     /// many links.
     fn folder(&self, path: &str) -> Option<String> {
+        if self.live(path.trim_matches('/')).is_some() {
+            return Some(path.trim_matches('/').to_string());
+        }
         let (mut real, mut links) = (String::new(), 0);
         for part in path.split('/').filter(|p| !p.is_empty() && *p != ".") {
             real = match self.found(&real, part)? {
@@ -759,6 +775,9 @@ impl Seen {
     /// date in another form; in `OFF` a link to a folder as a folder.
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
+        if let Some(files) = self.live(&dir) {
+            return Some(files.iter().map(|(name, size)| format!("-rw-r--r--    1 me       users    {size:>10} Oct 30 09:10 {name}\r\n")).collect());
+        }
         let dotless = DOTLESS.contains(&dir.as_str());
         let lines = self.children(&dir).into_iter().filter(|(name, kind)| !(dotless && name.starts_with('.') || broken::off(&dir) && self.dangling(kind))).map(|(name, kind)| line(&dir, &name, kind));
         Some(lines.collect())
