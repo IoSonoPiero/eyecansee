@@ -68,14 +68,15 @@ pub(crate) fn typed(text: &str, pages: usize) -> Option<usize> {
 }
 
 impl App {
-    /// In the viewer's status bar, the page of the PDF at `path` when it is the one open and has
-    /// more than one page, else their place alone (false: not a PDF, nothing drawn).
+    /// In the viewer's status bar, the page of the PDF at `path` when it is the one open, else
+    /// their place alone (false: not a PDF, nothing drawn). Of one page too, "Page 1 / 1", with
+    /// the arrows and the button of the strip, which it has not, off (D325).
     pub(crate) fn pdf_page_status(&self, ui: &mut egui::Ui, path: &str) -> bool {
         if !crate::decode::is_pdf(path) {
             return false;
         }
-        // One page, or not read yet: their place alone, blank, so that the bar has as many rows
-        // before the pages are known as after (D316).
+        // Not read yet: their place alone, blank, so that the bar has as many rows before the pages
+        // are known as after (D316).
         let there = self.pdf_status(path).zip(self.pdf.docs.get(path));
         let ((id, place), open) = there.map_or((("frames-page", (1, 1)), None), |(status, open)| (status, Some(open)));
         ui.add_visible(open.is_some(), egui::Separator::default());
@@ -83,7 +84,8 @@ impl App {
         let tip = if self.settings.pdf_strip { "pdf-strip-hide" } else { "pdf-strip-show" };
         // White with the icon in the bar's blue, as Keys, Layers and the ✕ of the copy (XB2).
         let icon = crate::icons::bar_icon(ui, Line::Pages, SIDE);
-        let strip = ui.add_visible(open.is_some(), icon).on_hover_text(self.i18n.t(tip));
+        let strip = if open.is_some() { ui.add_enabled(place.1 > 1, icon) } else { ui.add_visible(false, icon) };
+        let strip = strip.on_hover_text(self.i18n.t(tip));
         if strip.clicked() {
             ui.data_mut(|d| d.insert_temp(asked_id(), Asked::Strip));
         }
