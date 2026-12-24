@@ -147,7 +147,10 @@ impl App {
     pub(crate) fn toolbar_ops(&mut self, ui: &mut egui::Ui, fit: Fit) {
         let mut chosen = None;
         // Weighed together: the files chosen are worked out once for all the entries (audit 1.1).
-        let (file, image, tools) = self.weighing(|app| (app.file_ops(), app.image_ops(), app.tool_ops()));
+        let (mut file, mut image, mut tools) = self.weighing(|app| (app.file_ops(), app.image_ops(), app.tool_ops()));
+        for op in [&mut file, &mut image, &mut tools].into_iter().flatten().filter(|op| op.off.is_none()) {
+            op.off = self.waits(&op.act);
+        }
         let (kept, gone) = file.split_at(fit.file_kept());
         if !kept.is_empty() {
             group(ui, kept, &self.i18n, &mut chosen);

@@ -283,7 +283,7 @@ impl App {
         let said = match (&plan, over) {
             _ if away => {
                 ctx.set_cursor_icon(CursorIcon::NoDrop);
-                Some(self.i18n.t("drag-out-local"))
+                Some(self.i18n.t(self.out_refused_id()))
             }
             (Some(Plan::Drop(drop)), Some((rect, t))) => {
                 let rect = &rect;
@@ -328,6 +328,9 @@ impl App {
 
     /// What dropping `d` on `t` would do: where, copied or moved; or why not.
     fn plan(&mut self, ctx: &egui::Context, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
+        if self.originals_in_use() {
+            return Plan::Busy("tb-off-busy");
+        }
         if let Some(id) = busy_id(self.undoing_files(), self.transfer.is_some() || self.paste_ask.is_some() || self.asking()) {
             return Plan::Busy(id);
         }

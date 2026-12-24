@@ -7,7 +7,8 @@
 //! (the model under way removed) and EyeCanSee closes once it has stopped; a Save as… is
 //! stopped too, its file cut short removed (Piero, 22/12: a slow server kept EyeCanSee open to the
 //! end of the file; `save_stop`), but to a phone, which is given the whole file: EyeCanSee closes
-//! once it is written, however long it takes. One that fails by itself calls the close off, its
+//! once it is written, however long it takes. An encryption or a decryption is cancelled as by its
+//! Cancel, waited for as an export; originals being destroyed, to the end of the file under way (#19). One that fails by itself calls the close off, its
 //! error on the page. The others stop with EyeCanSee, not waited for (a print given up first, so that
 //! nothing comes out). "Keep …" changes nothing. A copy, an undo or a
 //! conversion under way ask their own question first; this one comes when theirs closes.
@@ -18,16 +19,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use eframe::egui;
 
 use crate::App;
+use crate::crypt::Phase;
 
 /// Seconds after "Close EyeCanSee" before EyeCanSee closes anyway, an export or a Save as… not
 /// stopped (a server that no longer answers): as after an undo (`file_undo_app::CLOSE_AT_MOST`).
-/// Never while a Save as… goes to a phone: it is waited for to its end.
+/// Never while a Save as… goes to a phone: it is waited for to its end; nor while an original is
+/// being destroyed (#19): it ends with the file under way, which must not stay half written over.
 const CLOSE_AT_MOST: f64 = 40.0;
 
 /// A job whose ✕ asks here, in the order the question names them when more than one runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Job {
     Export,
+    /// An encryption, or the originals being destroyed after it, or a decryption (#19).
+    Encrypt,
+    Destroy,
+    Decrypt,
     SaveAs,
     /// A picture turned, Save chosen on leaving it or with Ctrl+S, its file still being prepared or
     /// asked about: nothing of it written yet, so it stops with EyeCanSee.
@@ -51,13 +58,16 @@ pub(crate) enum Job {
 impl Job {
     /// EyeCanSee waits for its end after "Close EyeCanSee": it would leave a file half written.
     fn waited(self) -> bool {
-        matches!(self, Job::Export | Job::SaveAs)
+        matches!(self, Job::Export | Job::Encrypt | Job::Destroy | Job::Decrypt | Job::SaveAs)
     }
 
     /// The text of the question, its button "Keep …", and the page of the guide (F1).
     fn texts(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Job::Export => ("quit-export-ask", "quit-export-no", "help:model-export"),
+            Job::Encrypt => ("quit-encrypt-ask", "quit-encrypt-no", crate::crypt_said::HELP),
+            Job::Destroy => ("quit-destroy-ask", "quit-destroy-no", crate::crypt_said::HELP),
+            Job::Decrypt => ("quit-decrypt-ask", "quit-decrypt-no", crate::crypt_said::HELP),
             Job::SaveAs => ("quit-save-as-ask", "quit-save-as-no", "help:save-as"),
             Job::Save => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::Delete => ("quit-delete-ask", "quit-delete-no", "help:delete"),
@@ -122,11 +132,15 @@ impl Quit {
 impl App {
     /// The jobs of this question under way, in the order of `Job`.
     pub(crate) fn quit_jobs(&self) -> Vec<Job> {
+        let crypt = self.crypt.job.as_ref().map(crate::crypt_app::Job::phase);
         let emptying = self.deleting.emptying.trash.is_some();
         let downloads = &self.downloads;
         let downloading = [&downloads.video, &downloads.cad, &downloads.ffmpeg, &downloads.magick, &downloads.pdf].into_iter().any(crate::downloads::running);
         [
             (Job::Export, self.export_said.running()),
+            (Job::Encrypt, matches!(crypt, Some(Phase::Encrypting | Phase::Checking))),
+            (Job::Destroy, crypt == Some(Phase::Destroying)),
+            (Job::Decrypt, crypt == Some(Phase::Decrypting)),
             (Job::SaveAs, !self.ending.quit_jobs.saves.is_empty()),
             (Job::Save, self.save_being_prepared()),
             (Job::Empty, self.deleting.left > 0 && emptying),
@@ -171,7 +185,7 @@ impl App {
         // with EyeCanSee. A Save as… to a phone to its end, the rest `CLOSE_AT_MOST` at most.
         if let Some(at) = q.answered {
             let waited: Vec<Job> = jobs.iter().copied().filter(|j| j.waited()).collect();
-            let late = ctx.input(|i| i.time) - at >= CLOSE_AT_MOST && !q.to_a_phone();
+            let late = ctx.input(|i| i.time) - at >= CLOSE_AT_MOST && !q.to_a_phone() && !jobs.contains(&Job::Destroy);
             if waited.is_empty() || late {
                 if waited.is_empty() {
                     log!("close during a job: those that write have ended, closing now");
@@ -270,6 +284,9 @@ impl App {
     fn stop_jobs_for_close(&mut self) {
         if let Some(p) = self.export_said.progress() {
             p.cancel.store(true, Ordering::Relaxed);
+        }
+        if let Some(job) = &self.crypt.job {
+            job.cancel();
         }
         for save in self.ending.quit_jobs.saves.iter().filter(|s| !s.phone) {
             save.stop.raise();

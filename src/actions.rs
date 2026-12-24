@@ -78,6 +78,9 @@ pub(crate) enum Act {
     CopyMeta(Option<String>),
     /// The window of Convert… on the audio only: taken out of the videos, or extracted (same `None`).
     Audio(crate::audio_job::AudioJob, Option<String>),
+    /// Encrypt with a password… and Decrypt… (#19), their windows (same `None`).
+    Encrypt(Option<String>),
+    Decrypt(Option<String>),
     /// Slideshow of the marked images, or of the folder from this one (`None` = the selected one
     /// or the one in the viewer).
     Slideshow(Option<String>),
@@ -267,6 +270,7 @@ impl App {
         // not. `chosen_now`: in the grid of a trash its PDFs too, which `files_chosen_now` leaves out.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::E)) && !ctx.egui_wants_keyboard_input() {
             match self.edit_entry(None) {
+                (_, act, _) if self.told_waits(ctx, &act) => {}
                 #[cfg(feature = "pdf")]
                 (_, act @ Act::PdfPages(_), None) => self.run(ctx, act),
                 #[cfg(feature = "pdf")]
@@ -278,7 +282,7 @@ impl App {
         // Ctrl+P: File > Print… (#385).
         #[cfg(feature = "print")]
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::P)) && !ctx.egui_wants_keyboard_input() && !hidden {
-            self.ask_print(ctx);
+            self.run(ctx, Act::Print);
         }
         self.bookmark_keys(ctx);
         self.turn_keys(ctx);
@@ -300,10 +304,10 @@ impl App {
         }
         if !ctx.egui_wants_keyboard_input() && self.rename.is_none() && self.new_folder.is_none() {
             if delete {
-                self.ask_delete(None, shift);
+                self.run(ctx, Act::Delete(None, shift));
             }
             if rename {
-                self.ask_rename(None);
+                self.run(ctx, Act::Rename(None));
             }
         }
         // Full screen in and out. Also smoother on a monitor of the other graphics card of a hybrid
@@ -383,6 +387,12 @@ impl App {
     /// Runs an item chosen from the menu bar or from a right-click menu.
     pub(crate) fn run(&mut self, ctx: &egui::Context, act: Act) {
         log!("menu {act:?}");
+        if !self.told_waits(ctx, &act) {
+            self.run_now(ctx, act);
+        }
+    }
+
+    fn run_now(&mut self, ctx: &egui::Context, act: Act) {
         match act {
             Act::Address => self.open_address = Some(AddressForm::new()),
             Act::Servers => _ = self.open_server_manager(None, |_| {}),
@@ -407,6 +417,8 @@ impl App {
             Act::ExportDrawings(path) => self.open_drawings(path),
             Act::CopyMeta(path) => self.open_copy_meta(path),
             Act::Audio(job, path) => self.open_audio(job, path),
+            Act::Encrypt(path) => self.open_encrypt(path),
+            Act::Decrypt(path) => self.open_decrypt(path),
             Act::Slideshow(path) => self.start_show(ctx, path),
             Act::RedoThumbs(path) => self.redo_thumbs(ctx, self.chosen(path)),
             Act::RedoAllThumbs => self.redo_all_thumbs(ctx),

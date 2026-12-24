@@ -62,6 +62,7 @@ impl App {
             && self.transfer.is_none()
             && self.paste_ask.is_none()
             && !self.undoing_files()
+            && !self.originals_in_use()
             && !(self.base.starts_with("mtp://") && dir.is_empty())
             && !source::is_trash(dir)
     }
@@ -96,7 +97,7 @@ impl App {
     /// The items dragged onto a folder (#362), `clip` (not the clipboard's: that one stays), into
     /// `to`, which may be another place than the one open: the same questions and copy box as Ctrl+V.
     pub(crate) fn paste_dropped(&mut self, clip: transfer::Clip, to: transfer::Dest) {
-        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() {
+        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.originals_in_use() {
             return;
         }
         log!("drop: {} items {} into {:?} of {:?}", clip.paths.len(), if clip.cut { "moved" } else { "copied" }, to.dir, crate::address::without_password(&to.base));
