@@ -145,7 +145,11 @@ fn gone(i18n: &I18n, promises: impl Iterator<Item = Promise> + Clone) -> Vec<Str
 fn entries<'a>(items: impl Iterator<Item = (&'a Path, String)>) -> Vec<Entry> {
     let items: Vec<(String, String)> = items.map(|(p, why)| (p.to_string_lossy().into_owned(), why)).collect();
     let top = common_folder(items.iter().map(|(p, _)| p.as_str())).to_string();
-    items.iter().map(|(p, why)| Entry { why: why.clone(), whole: Some(format!("{p}: {why}")), ..Entry::below(&top, p) }).collect()
+    items.iter().map(|(p, why)| entry(&top, p, why)).collect()
+}
+
+fn entry(top: &str, path: &str, why: &str) -> Entry {
+    Entry { why: why.into(), whole: Some(format!("{path}: {why}")), ..Entry::below(top, path) }
 }
 
 fn skip(i18n: &I18n, why: &Skip) -> String {
@@ -157,9 +161,10 @@ fn skip(i18n: &I18n, why: &Skip) -> String {
     }
 }
 
-/// The originals of a destruction cut short that the user chose to delete, and are still there.
+/// The originals of a destruction cut short that the user chose to delete, and are still there: with
+/// their whole paths, as in the window that asked. A hidden name alone tells nobody which file it is.
 pub(crate) fn still_there(i18n: &I18n, kept: &[(std::path::PathBuf, Left)]) -> Notice {
-    let part = Part::of(i18n, "crypt-left", "", entries(kept.iter().map(|(p, why)| (p.as_path(), left_why(i18n, why)))));
+    let part = Part::of(i18n, "crypt-left", "", kept.iter().map(|(p, why)| entry("", &p.to_string_lossy(), &left_why(i18n, why))).collect());
     with_guide(i18n, told(i18n, crate::crypt_left::title(i18n, kept.len()), ["", ""], vec![part]), HELP)
 }
 

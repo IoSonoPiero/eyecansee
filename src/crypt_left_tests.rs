@@ -165,7 +165,7 @@ fn the_only_copy_is_told_apart() {
     assert_eq!(h.app.notice.as_ref().unwrap().title, title(&h.app.i18n, 2));
     let told = h.app.notice.as_ref().map(|n| (n.warning, crate::save_dialogs::plain(&n.text))).unwrap();
     assert!(told.0 && told.1.contains("2 originals not destroyed") && told.1.contains(&h.app.i18n.t("crypt-left-no-copy")), "{}", told.1);
-    assert!(HIDDEN.iter().all(|n| dir.join(n).exists()));
+    assert!(HIDDEN.iter().all(|n| dir.join(n).exists() && told.1.contains(&dir.join(n).display().to_string())), "{}", told.1);
     h.key(egui::Key::Escape);
     h.until(|a| a.crypt_left_asking(), "the window of the only copy");
     assert_eq!(paths(&h), [other.join(HIDDEN[1])]);
