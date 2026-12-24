@@ -39,7 +39,7 @@ It depends on the disk, and the window says so beforehand:
 - **btrfs and ZFS**: the disk may keep old copies, above all with snapshots. EyeCanSee deletes the files, but cannot guarantee more.
 - **A disk of a kind EyeCanSee does not know**: EyeCanSee overwrites and deletes the files, but cannot guarantee that they are gone for good.
 - **Files the disk keeps compressed, encrypted by Windows or with empty parts**: overwriting does not help there. EyeCanSee deletes them, but cannot guarantee that they are gone for good.
-- **Files with another name in another folder** (hard links): EyeCanSee removes only the one chosen, and in the other place **anyone can still read the file**. The summary at the end says so.
+- **Files with another name in another folder** (hard links): EyeCanSee removes only the one chosen, and in the other place the file is **still not encrypted**. The summary at the end says so.
 
 EyeCanSee also removes its own thumbnails and data of the files destroyed. **It cannot remove** copies made by others: backups, snapshots and restore points, copies in the cloud, versions that went to the trash in the past, temporary files and copies made by other programs that opened them, the system's own thumbnails and lists of recent files.
 
