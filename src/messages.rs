@@ -779,7 +779,7 @@ mod tests {
         ] {
             h.app.tx.send(msg).unwrap();
         }
-        // A model is kept while the viewer is open (`on_mesh`).
+        // What the viewer alone shows is kept while it is open (`beside_pictures_go`).
         h.app.viewing = Some(0);
         h.app.receive(&h.ctx.clone());
         assert!(!h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "details of another generation kept");

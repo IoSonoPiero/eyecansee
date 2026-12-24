@@ -51,11 +51,6 @@ impl App {
             if self.page_in_place(index, &name) {
                 return;
             }
-            // A 3D model's picture come after the viewer was closed, as the model (`on_mesh`).
-            if self.viewing.is_none() && crate::model::is_model(&name) {
-                log!("image {index} {name:?}: a model's picture come after the viewer was closed, let go");
-                return;
-            }
             // A PDF's picture without the PDF (let go by `on_pdf_read`, or as the viewer moved far
             // from it): not kept, so that it is asked again, with the PDF, when it is shown.
             #[cfg(feature = "pdf")]
@@ -67,6 +62,12 @@ impl App {
                 Some(size) => self.own_sizes.insert(name.clone(), size),
                 None => self.own_sizes.remove(&name),
             };
+            // Come after the viewer was closed (24/12): kept, it stayed in memory until the viewer
+            // opened again, which reads it again (`prefetch_full`). A slideshow shows it, but models.
+            if self.viewing.is_none() && (self.show.is_none() || crate::model::is_model(&name)) {
+                log!("image {index} {name:?}: come after the viewer was closed, let go");
+                return;
+            }
             let tex = image.map(|img| Picture::new(ctx, &name, img, halves));
             self.full.insert(index, tex);
             self.frames.first_drawn(&name);
@@ -146,14 +147,33 @@ impl App {
         self.thumb_state.thumb_infos.insert(v, info);
     }
 
-    /// A 3D model read for the viewer; let go when it comes after the viewer was closed (24/12):
-    /// kept, it stayed in memory, with its picture, until the viewer opened again, which reads it
-    /// again (`prefetch_full`). A slideshow shows no models (`slideshow::in_show`).
-    pub(super) fn on_mesh(&mut self, index: usize, mesh: Arc<crate::model::Mesh>) {
-        if self.viewing.is_none() {
-            log!("model {index}: read after the viewer was closed, let go");
+    /// What the viewer is to hold: the pictures around the one shown, or nothing once it is closed.
+    pub(crate) fn hold_for_viewer(&mut self) {
+        match self.viewing {
+            Some(current) => self.prefetch_full(current),
+            None => self.beside_pictures_go(),
+        }
+    }
+
+    /// With the viewer closed, what comes with a file's picture for the viewer alone (its model or
+    /// drawing, its frames or pages, the video of a motion photo, its panorama) goes once that
+    /// picture came (24/12): kept, it stayed in memory until the viewer opened again. Not before:
+    /// opened again meanwhile, the file is not read again, and would be without it. A slideshow
+    /// shows none of it.
+    pub(crate) fn beside_pictures_go(&mut self) {
+        let empty = self.model.meshes.is_empty() && self.model.cad.drawings.is_empty() && self.frames.read.is_empty() && self.motion.read.is_empty() && self.pano.read.is_empty();
+        if self.viewing.is_some() || empty {
             return;
         }
+        let coming: std::collections::HashSet<String> = self.pending.iter().filter_map(|&i| Some(self.files().get(i)?.path.clone())).collect();
+        self.model.meshes.retain(|p, _| coming.contains(p));
+        self.model.cad.drawings.retain(|p, _| coming.contains(p));
+        self.frames.read.retain(|p, _| coming.contains(p));
+        self.motion.read.retain(|p, _| coming.contains(p));
+        self.pano.read.retain(|p, _| coming.contains(p));
+    }
+
+    pub(super) fn on_mesh(&mut self, index: usize, mesh: Arc<crate::model::Mesh>) {
         if let Some(f) = self.files().get(index) {
             self.model.meshes.insert(f.path.clone(), mesh);
         }
