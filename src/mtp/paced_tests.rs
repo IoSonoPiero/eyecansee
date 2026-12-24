@@ -94,25 +94,47 @@ fn sevens(size: u64, asked: Arc<AtomicUsize>) -> impl Stream<Item = std::io::Res
 /// `phone.upload` of `size` bytes as `name`, stopped dead half way, as when the cable is
 /// unplugged or EyeCanSee closed by force: nothing more is said to the phone.
 fn cut_short(rt: &tokio::runtime::Runtime, phone: &Phone, name: &str, size: u64, date: Option<SystemTime>) {
-    let half = sevens(size, Arc::default()).take((size / MIB / 2) as usize).chain(stream::pending());
-    let r = rt.block_on(async { tokio::time::timeout(Duration::from_millis(1500), phone.upload(&format!("{DCIM}{name}"), size, date, Box::pin(half))).await });
-    assert!(r.is_err(), "{name}: not cut short: {r:?}");
+    // Asked for more than the half, it has given all of that to the phone.
+    let taken = tokio::sync::Notify::new();
+    let no_more = stream::poll_fn(|_| {
+        taken.notify_one();
+        std::task::Poll::Pending
+    });
+    let half = sevens(size, Arc::default()).take((size / MIB / 2) as usize).chain(no_more);
+    let path = format!("{DCIM}{name}");
+    let r = rt.block_on(async {
+        tokio::select! {
+            r = phone.upload(&path, size, date, Box::pin(half)) => Some(r),
+            () = taken.notified() => None,
+            () = tokio::time::sleep(crate::test_wait::limit(60)) => panic!("{name}: half of it never taken"),
+        }
+    });
+    assert!(r.is_none(), "{name}: not cut short: {r:?}");
+}
+
+/// Waits until a file of `v` under a hidden name has `least` bytes.
+async fn hidden_with(v: &Virtual, least: u64) {
+    let wait = crate::test_wait::Wait::within(60);
+    while !v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-") && std::fs::metadata(v.on_phone(n)).is_ok_and(|m| m.len() >= least)) {
+        wait.check(|| format!("a file under its hidden name: {:?}", v.names()));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
 }
 
 /// One step of `f`: what it came to, if it is over.
-async fn step<F: Future + Unpin>(f: &mut F) -> std::task::Poll<F::Output> {
+pub(super) async fn step<F: Future + Unpin>(f: &mut F) -> std::task::Poll<F::Output> {
     std::future::poll_fn(|cx| std::task::Poll::Ready(std::pin::Pin::new(&mut *f).poll(cx))).await
 }
 
 /// While it lives, a listing of `DCIM` answered on this thread is looked at only once `go` says
-/// so, as when its task runs late (`part::answered`); 20 s after the first one anyway, so that no
-/// test hangs.
+/// so, as when its task runs late (`part::answered`); a minute after the first one anyway, so that
+/// no test hangs.
 struct Late;
 
 impl Late {
     fn until(go: impl Fn() -> bool + 'static) -> Self {
         let began = std::cell::OnceCell::new();
-        let held = move |dir: &str| dir == DCIM && !go() && began.get_or_init(std::time::Instant::now).elapsed() < Duration::from_secs(20);
+        let held = move |dir: &str| dir == DCIM && !go() && began.get_or_init(std::time::Instant::now).elapsed() < crate::test_wait::limit(60);
         part::HELD.with(|h| *h.borrow_mut() = Some(Box::new(held)));
         Late
     }
@@ -276,9 +298,7 @@ fn mt62_a_listing_looked_at_late_never_takes_a_whole_file_for_a_rest() {
     let (moved, unseen) = rt.block_on(async {
         let listing = async {
             // Asked once the phone has taken some of the file, under its hidden name.
-            while !v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-") && std::fs::metadata(v.on_phone(n)).is_ok_and(|m| m.len() > 0)) {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
+            hidden_with(&v, 1).await;
             phone.list(DCIM).await.unwrap().unseen
         };
         let moving = async {
@@ -411,26 +431,24 @@ fn mt62_a_move_not_renamed_keeps_the_original() {
     let (pc, from) = on_pc(&v, &["a.mp4", "b.mp4"]);
     let (phone, rt) = (v.open(), rt());
     let to = Store::Mtp(phone.clone());
-    let moved = |name: &str| {
+    let moved = async |name: &str| {
         let clip = Clip { op: from.clone(), base: "/".into(), paths: vec![name.to_string()], cut: true, text: String::new() };
-        rt.block_on(run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &Progress::default())).1
+        run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &Progress::default()).await.1
     };
-    let over = std::sync::atomic::AtomicBool::new(false);
-    let a = std::thread::scope(|s| {
-        s.spawn(|| {
-            while !over.load(Ordering::Relaxed) && !v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-")) {
-                std::thread::yield_now();
-            }
+    // The folder takes the name while the file waits half way under its hidden name.
+    let a = rt.block_on(async {
+        let go = Arc::new(tokio::sync::Semaphore::new(0));
+        let taking = async {
+            hidden_with(&v, 0).await;
             std::fs::create_dir(v.on_phone("a.mp4")).unwrap();
             std::fs::write(v.on_phone("a.mp4/in-it"), b"").unwrap();
-        });
-        let a = moved("a.mp4");
-        over.store(true, Ordering::Relaxed);
-        a
+            go.close();
+        };
+        tokio::join!(crate::source::HALF_WAY.scope(go.clone(), moved("a.mp4")), taking).0
     });
     assert!(a.as_ref().is_err_and(|e| e.1.contains("a.mp4")), "the error names the file: {a:?}");
     assert_eq!((pc.join("a.mp4").exists(), v.names()), (true, vec!["a.mp4".to_string()]), "the original stays, nothing hidden");
-    assert_eq!(moved("b.mp4"), Ok(()));
+    assert_eq!(rt.block_on(moved("b.mp4")), Ok(()));
     assert_eq!(std::fs::metadata(v.on_phone("b.mp4")).unwrap().len(), BIG);
     assert_eq!((pc.join("b.mp4").exists(), v.names()), (false, vec!["a.mp4".to_string(), "b.mp4".to_string()]));
     let (hidden, _, sent) = hidden_while_sent(&v, &rt, &phone, "c.mp4");
@@ -491,14 +509,19 @@ fn mt62_replace_and_save_never_lose_the_original() {
     let v = Virtual::new("replace", redmi());
     let path = format!("{DCIM}a.mp4");
     std::fs::write(v.on_phone("a.mp4"), b"original").unwrap();
+    let taken = Arc::new(tokio::sync::Notify::new());
     let receive = |size: u64, stops: bool| {
         let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let taken = taken.clone();
         tokio::spawn(async move {
             let mut data = sevens(size, Arc::default()).take(if stops { (size / MIB / 2) as usize } else { usize::MAX });
             while let Some(c) = data.next().await {
                 let _ = tx.send(c).await;
             }
             if stops {
+                // The half given all taken by the write: it waits for more.
+                let _all = tx.reserve_many(tx.max_capacity()).await;
+                taken.notify_one();
                 std::future::pending::<()>().await;
             }
         });
@@ -507,7 +530,14 @@ fn mt62_replace_and_save_never_lose_the_original() {
     let (op, rt) = (Store::Mtp(v.open()), rt());
     let cut = rt.block_on(async {
         let write = crate::replace::write_replacing(&op, &path, BIG, receive(BIG, true), Some(true), None, Some(then()));
-        tokio::time::timeout(Duration::from_millis(1500), write).await.is_err()
+        let half = async {
+            taken.notified().await;
+            hidden_with(&v, 1).await;
+        };
+        tokio::select! {
+            _ = write => false,
+            () = half => true,
+        }
     });
     drop((op, rt));
     assert!(cut, "the write not cut short");

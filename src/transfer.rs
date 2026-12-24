@@ -777,7 +777,7 @@ fn outcome(read: Result<(), Error>, write: Result<(), Error>, cancel: &AtomicBoo
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::source::TRASH_DIR;
 
@@ -909,15 +909,10 @@ mod tests {
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let base = format!("test-transfer-{}://", std::process::id());
         let clip = |paths: &[&str], cut| Clip { op: op.clone(), base: base.clone(), paths: paths.iter().map(|s| s.to_string()).collect(), cut, text: String::new() };
-        // The thumbnail of x.jpg, saved (asynchronously) before the copies.
+        // The thumbnail of x.jpg, saved before the copies by the cache's writer, waited for.
         let x = crate::source::File { path: "a/x.jpg".into(), size: 3 << 20, modified: "then".into() };
         thumbcache::save(&base, &x, &image::DynamicImage::new_rgb8(4, 3));
-        for _ in 0..100 {
-            if thumbcache::stored(&base, "a/x.jpg").is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        assert!(thumbcache::written(crate::test_wait::limit(60)), "the cache's writer still busy");
         let thumb = thumbcache::stored(&base, "a/x.jpg").expect("thumbnail saved").1;
         rt.block_on(async {
             // Copy into another folder: x.jpg is a conflict, kept both.
@@ -1410,6 +1405,18 @@ mod tests {
         found
     }
 
+    /// Beside a move whose first file waits half way for `go` (`source::HALF_WAY`): the photo `late`
+    /// taken in its folder, once that was looked through (`started`, set before the first file).
+    pub(crate) async fn arrived_meanwhile(p: &Progress, late: &std::path::Path, go: &tokio::sync::Semaphore) {
+        let wait = crate::test_wait::Wait::within(60);
+        while p.started.get().is_none() {
+            wait.check(|| "the folder looked through".into());
+            tokio::task::yield_now().await;
+        }
+        std::fs::write(late, b"taken while moving").expect("the folder there, its first file half way");
+        go.close();
+    }
+
     /// Audit 2.1 (#194): a folder moved to another device (here: another `base`, as from a phone
     /// to the computer). A file that arrives in the folder after it was looked through (a photo
     /// taken while `DCIM/Camera/` moves) is not in the list, so it is not copied; it is not deleted
@@ -1422,25 +1429,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("phone/DCIM/Camera")).unwrap();
         std::fs::create_dir_all(dir.join("pc")).unwrap();
-        // Large enough that the copy is still running when the late photo arrives.
-        std::fs::write(dir.join("phone/DCIM/Camera/a.jpg"), vec![1u8; 32 << 20]).unwrap();
+        // Three chunks: its copy waits after the second until the late photo is there (`HALF_WAY`).
+        std::fs::write(dir.join("phone/DCIM/Camera/a.jpg"), vec![1u8; 3 << 20]).unwrap();
         std::fs::write(dir.join("phone/DCIM/Camera/b.jpg"), b"b").unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let clip = Clip { op: op.clone(), base: "test-phone://".into(), paths: vec!["phone/DCIM/Camera/".into()], cut: true, text: String::new() };
         let p = Progress::default();
         let late = dir.join("phone/DCIM/Camera/late.jpg");
-        let (written, r) = std::thread::scope(|s| {
-            // `started` is set once the folder has been looked through, before the first file.
-            let writer = s.spawn(|| {
-                while p.started.get().is_none() {
-                    std::thread::yield_now();
-                }
-                std::fs::write(&late, b"taken while moving").is_ok()
-            });
-            let (_, r) = rt.block_on(run(&clip, &op, "test-pc://", "pc/", &HashMap::new(), &p));
-            (writer.join().unwrap(), r)
+        let r = rt.block_on(async {
+            let go = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+            let arriving = arrived_meanwhile(&p, &late, &go);
+            let choices = HashMap::new();
+            let ((_, r), ()) = tokio::join!(crate::source::HALF_WAY.scope(go.clone(), run(&clip, &op, "test-pc://", "pc/", &choices, &p)), arriving);
+            r
         });
-        assert!(written, "the late photo was written before the folder went (race lost: run again)");
         r.unwrap();
         assert!(dir.join("pc/Camera/a.jpg").exists() && dir.join("pc/Camera/b.jpg").exists(), "the files listed were copied");
         let left = audit_find(&dir, "late.jpg");
@@ -1664,8 +1666,11 @@ mod tests {
             let id = 0;
             (id, m.modified().unwrap())
         };
+        // Written an hour ago: written again, their time is another one.
+        for f in ["Photos/a.jpg", "Photos/sub/b.jpg"] {
+            crate::test_wait::an_hour_old(&dir.join(f));
+        }
         let before = [stamp("Photos/a.jpg"), stamp("Photos/sub/b.jpg")];
-        std::thread::sleep(std::time::Duration::from_millis(20));
         COMPARE_PLACES.with(|c| c.set(false));
         rt.block_on(async {
             for item in ["Photos/a.jpg", "Photos/sub/"] {

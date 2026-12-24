@@ -86,6 +86,10 @@ thread_local! {
     pub static LARGEST_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Moves into a trash of a phone that found its lock taken (`Phone::trash_turn`), and wait for it.
+#[cfg(test)]
+pub(crate) static TRASH_WAITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// What a test set in `REMOVING`, run now.
 #[cfg(test)]
 pub fn removing() {
@@ -96,17 +100,29 @@ pub fn removing() {
 
 #[cfg(test)]
 tokio::task_local! {
-    /// The copies of this task wait after the second chunk of a file of this computer, with others to
-    /// come, until the test closes it: what it does meanwhile comes half way, on any disk. Not after
-    /// the first: OpenDAL's writer keeps it until another comes.
+    /// The copies of this task wait after the second chunk of a file of this computer or of a
+    /// phone, with others to come, until the test closes it: what it does meanwhile comes half way,
+    /// on any disk. Not after the first: OpenDAL's writer keeps it until another comes.
     pub(crate) static HALF_WAY: Arc<tokio::sync::Semaphore>;
 }
 
-/// Between two chunks of a file read here, for `HALF_WAY`.
+/// Between two chunks of a file read, for `HALF_WAY`.
 #[cfg(test)]
-async fn half_way() {
+pub(crate) async fn half_way() {
     if let Ok(go) = HALF_WAY.try_with(Arc::clone) {
         let _ = go.acquire().await;
+    }
+}
+
+/// `work`, about to go to a task of its own, held half way as what starts it is (`HALF_WAY`).
+#[cfg(test)]
+pub(crate) fn held_half_way(work: impl Future<Output = ()>) -> impl Future<Output = ()> {
+    let (go, work) = (HALF_WAY.try_with(Arc::clone).ok(), Box::pin(work));
+    async move {
+        match go {
+            Some(go) => HALF_WAY.scope(go, work).await,
+            None => work.await,
+        }
     }
 }
 
