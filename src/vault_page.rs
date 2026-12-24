@@ -19,6 +19,8 @@ pub(crate) enum Then {
     Manager(Option<servers::Saved>),
     /// The left panel's list of servers.
     Panel,
+    /// Changed versions left by an earlier start, to be sent (`kept::start`).
+    Kept,
 }
 
 /// The window asking for the master password.
@@ -126,6 +128,7 @@ impl App {
             },
             Then::Manager(on) => self.server_manager = Some(AddressForm::manager_on(on.as_ref())),
             Then::Panel => {}
+            Then::Kept => self.kept_start_unlocked(ctx),
         }
     }
 

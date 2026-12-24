@@ -208,8 +208,9 @@ impl App {
         #[cfg(feature = "shots")]
         let opened_with_address = opened_with_address && !crate::shots::active();
         let day = today();
-        // At the start the update is not there yet (`may_open`): it comes once downloaded.
-        let i = at_start(&self.settings, day, opened_with_address).filter(|_| may_open(self.update.is_some()));
+        // At the start the update is not there yet (`may_open`): it comes once downloaded. With
+        // changed versions left on this computer their window comes, and the tip another time.
+        let i = at_start(&self.settings, day, opened_with_address).filter(|_| may_open(self.update.is_some()) && !self.kept_start.to_come());
         self.tip = i.map(Open::new);
         if let Some(i) = i {
             log!("tips: showing {}", TIPS[i].key);

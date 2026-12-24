@@ -61,7 +61,6 @@ impl App {
 
     fn image_ops(&self) -> Vec<Op> {
         let t = |id| self.i18n.t(id);
-        let viewing = self.viewing.is_some();
         // As the Image menu: in the viewer the picture shown, in the grid the pictures chosen.
         let rotate = |op, icon, label, keys| Op { icon, label, keys: t(keys), act: Act::Transform(op, None), off: self.turn_op_off(op) };
         let (edit_label, edit, edit_off) = self.edit_entry(None);
@@ -70,8 +69,7 @@ impl App {
             rotate(transform::Op::Cw, Line::RotateCw, "tf-rotate-cw", "key-rotate-cw"),
             Op { icon: Line::Edit, label: edit_label, keys: t("key-edit"), act: edit, off: edit_off },
             Op { icon: Line::Save, label: "menu-save", keys: t("key-save"), act: Act::Save, off: self.save_off() },
-            // Ctrl+Shift+S works in the viewer only.
-            Op { icon: Line::SaveAs, label: self.save_as_label(), keys: if viewing { t("key-save-copy") } else { String::new() }, act: Act::Convert(None), off: self.save_as_off() },
+            Op { icon: Line::SaveAs, label: self.save_as_label(), keys: t("key-save-copy"), act: Act::Convert(None), off: self.save_as_off() },
         ]
     }
 

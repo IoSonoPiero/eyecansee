@@ -49,11 +49,11 @@ pub enum DataTracks {
 }
 
 /// A box: its type, all of it, the size of its header.
-type Kid<'a> = ([u8; 4], &'a [u8], usize);
+pub(crate) type Kid<'a> = ([u8; 4], &'a [u8], usize);
 
 /// The boxes inside `b`, the content of a box. A few bytes left at the end, too short for a
 /// box, are left out. `None` for a box cut off.
-fn kids(mut b: &[u8]) -> Option<Vec<Kid<'_>>> {
+pub(crate) fn kids(mut b: &[u8]) -> Option<Vec<Kid<'_>>> {
     let mut v = Vec::new();
     while b.len() >= 8 {
         let (kind, size) = box_header(b)?;
@@ -69,18 +69,18 @@ fn kids(mut b: &[u8]) -> Option<Vec<Kid<'_>>> {
 }
 
 /// The content of the first box along `path` inside `b`.
-fn content<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
+pub(crate) fn content<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
     path.iter().try_fold(b, |b, kind| kids(b)?.into_iter().find(|k| &k.0 == *kind).map(|(_, whole, header)| &whole[header..]))
 }
 
 /// A box of 32-bit size.
-fn make(kind: &[u8; 4], content: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn make(kind: &[u8; 4], content: &[u8]) -> Option<Vec<u8>> {
     let size = u32::try_from(content.len() + 8).ok()?;
     Some([&size.to_be_bytes()[..], kind, content].concat())
 }
 
 /// `b` (a box's content) with each box `kind` made again by `f` from its content.
-fn replaced(b: &[u8], kind: &[u8; 4], mut f: impl FnMut(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+pub(crate) fn replaced(b: &[u8], kind: &[u8; 4], mut f: impl FnMut(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(b.len());
     for (k, whole, header) in kids(b)? {
         if &k == kind {
@@ -92,11 +92,11 @@ fn replaced(b: &[u8], kind: &[u8; 4], mut f: impl FnMut(&[u8]) -> Option<Vec<u8>
     Some(out)
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn u64_at(b: &[u8], at: usize) -> Option<u64> {
+pub(crate) fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
 
@@ -130,7 +130,7 @@ fn timescale(moov: &[u8]) -> Option<u32> {
 }
 
 /// A table of a sample table box: its entries of `width` bytes after the version and the count.
-fn table(b: &[u8], width: usize) -> Option<impl Iterator<Item = &[u8]>> {
+pub(crate) fn table(b: &[u8], width: usize) -> Option<impl Iterator<Item = &[u8]>> {
     let count = usize::try_from(u32_at(b, 4)?).ok()?;
     let entries = b.get(8..8usize.checked_add(count.checked_mul(width)?)?)?;
     Some(entries.chunks_exact(width))
@@ -318,7 +318,7 @@ fn with_tracks(copy: &[u8], original: &[u8], tracks: &[Data], base: u64) -> Opti
 
 /// The `moov` of the MP4 or MOV `f`, whole, with where it starts. `None` without one, or one
 /// too large to read.
-fn moov_of(f: &mut (impl Read + Seek)) -> std::io::Result<Option<(u64, Vec<u8>)>> {
+pub(crate) fn moov_of(f: &mut (impl Read + Seek)) -> std::io::Result<Option<(u64, Vec<u8>)>> {
     let len = f.seek(SeekFrom::End(0))?;
     let Some((at, size)) = find_in_file(f, len, b"moov")? else { return Ok(None) };
     Ok(read_at(f, at, size)?.map(|m| (at, m)))

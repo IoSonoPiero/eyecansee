@@ -36,8 +36,8 @@ pub(crate) enum Job {
     Destroy,
     Decrypt,
     SaveAs,
-    /// A picture turned, Save chosen on leaving it, its file still being prepared: nothing of it
-    /// written yet, so it stops with EyeCanSee.
+    /// A picture turned, Save chosen on leaving it or with Ctrl+S, its file still being prepared or
+    /// asked about: nothing of it written yet, so it stops with EyeCanSee.
     Save,
     Delete,
     /// Emptying a trash: a deletion said as such.

@@ -285,9 +285,15 @@ impl App {
         }
         self.bookmark_keys(ctx);
         self.turn_keys(ctx);
+        // Ctrl+Shift+S in the grid (Piero, 24/12): File > Save as…, where it is on (`save_as_off`). The
+        // viewer, the pages and the editor take it themselves. Ctrl+S alone is left as it is.
+        let save_as = self.viewing.is_none() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S));
         // Ctrl+B and Ctrl+D: Convert…, Find duplicates (as their toolbar buttons).
         let (batch, duplicates) = ctx.input_mut(|i| (i.consume_key(egui::Modifiers::COMMAND, Key::B), i.consume_key(egui::Modifiers::COMMAND, Key::D)));
         if !ctx.egui_wants_keyboard_input() {
+            if save_as && self.save_as_off().is_none() {
+                self.act = Some(Act::Convert(None));
+            }
             if batch && self.batch_off().is_none() {
                 self.act = Some(Act::Batch(None));
             }
@@ -355,7 +361,7 @@ impl App {
             // Also from the keys: only pictures turn, not in a trash (`turns_fit`).
             if self.turn_fits(op).is_some() {
                 self.turn_keeps_to_its_file();
-                // Left while it is saved, and gone back to: the turn would go with the file written.
+                // Being written, also gone back to: the turn would go with the file written.
                 if self.target().is_some_and(|p| self.told_being_saved(&p)) {
                     return;
                 }
@@ -593,6 +599,78 @@ mod tests {
             }
             assert!(h.app.viewing.is_some() == (place == "viewer"), "still in the {place}");
         }
+    }
+
+    /// Ctrl+Shift+S, and the file Save as… opened on, if it did (closed again).
+    fn save_as_by_key(h: &mut Harness) -> Option<String> {
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        h.frame(Vec::new());
+        h.app.convert.take().map(|w| w.path.rsplit('/').next().unwrap().to_string())
+    }
+
+    /// CSG (Piero, 24/12): Ctrl+Shift+S works in the grid too, as File > Save as… there: on the one
+    /// picture, 3D model or drawing among the files chosen, on nothing where the entry is off (two of
+    /// them, none, in a trash), nor while typing in a field. Ctrl+S alone does nothing in the grid.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn save_as_by_its_key_in_the_grid() {
+        if own_folder("actions::tests::save_as_by_its_key_in_the_grid") {
+            return;
+        }
+        let dir = folder("save-as-key", &["a.png", "b.png"]);
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("m.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        // Never played: only its name says it is a video.
+        std::fs::write(dir.join("v.avi"), b"made up for the test").unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 4 && a.listing_dirs() == 1, "the folder listed");
+        let root = h.app.dir.clone();
+        let cases: [(&[&str], Option<&str>); 8] = [
+            (&["a.png"], Some("a.png")),
+            (&["m.obj"], Some("m.obj")),
+            (&["a.png", "v.avi", "sub/"], Some("a.png")),
+            (&["a.png", "b.png"], None),
+            (&["a.png", "m.obj"], None),
+            (&["v.avi"], None),
+            (&["sub/"], None),
+            (&[], None),
+        ];
+        for (chosen, opened) in cases {
+            h.app.marked.clear();
+            (h.app.cursor, h.app.focus) = (false, crate::Focus::Grid);
+            for name in chosen {
+                h.app.marked.insert(format!("{root}{name}"));
+            }
+            h.frame(Vec::new());
+            assert_eq!(h.app.save_as_off().is_none(), opened.is_some(), "the menu's entry on {chosen:?}");
+            assert_eq!(save_as_by_key(&mut h).as_deref(), opened, "the key on {chosen:?}");
+            h.app.act = opened.map(|_| Act::Convert(None));
+            h.frame(Vec::new());
+            assert_eq!(h.app.convert.take().map(|w| w.path), opened.map(|o| format!("{root}{o}")), "the menu on {chosen:?}");
+        }
+        h.app.marked.clear();
+        h.app.marked.insert(format!("{root}a.png"));
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        h.frame(Vec::new());
+        assert!(h.app.convert.is_none() && !h.app.asking(), "Ctrl+S alone in the grid");
+        // Typing an address: nothing opens. Out of the field it does again.
+        h.ctx.memory_mut(|m| m.request_focus(crate::menu::address_id()));
+        h.frame(Vec::new());
+        assert_eq!(save_as_by_key(&mut h), None, "typing in the address bar");
+        h.blur();
+        h.frame(Vec::new());
+        assert_eq!(save_as_by_key(&mut h).as_deref(), Some("a.png"));
+
+        // In the viewer as before: the picture shown.
+        h.app.activate(h.app.listing_dirs() + 1);
+        h.until(|a| a.viewing == Some(1) && a.zoom_of == Some(1), "b.png shown");
+        assert_eq!(save_as_by_key(&mut h).as_deref(), Some("b.png"), "in the viewer");
+
+        let mut h = Harness::new(&folder(&format!("save-as-key-trash/{}", crate::trash::TRASH_DIR), &["a.png"]));
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+        h.frame(Vec::new());
+        assert!(h.app.chosen_in_trash() && h.app.save_as_off().is_some(), "a.png of the trash not chosen");
+        assert_eq!(save_as_by_key(&mut h), None, "in a trash");
     }
 
     /// S8 of 28/11 (Windows, an update changed after it arrived): the file was refused and

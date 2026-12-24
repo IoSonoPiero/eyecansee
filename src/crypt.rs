@@ -28,7 +28,7 @@ mod part;
 mod tests;
 mod verify;
 
-pub(crate) use part::tidy;
+pub(crate) use part::{Part, tidy};
 pub(crate) use verify::Checked;
 
 /// The ending of an encrypted file.

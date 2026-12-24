@@ -122,6 +122,7 @@ impl App {
             lasting_closed: None,
             settings_unread_closed: false,
             kept: Vec::new(),
+            kept_start: crate::kept::start::State::at_start(),
             title: String::new(),
             help: help::Guide::default(),
             tip: None,

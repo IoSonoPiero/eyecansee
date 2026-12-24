@@ -83,7 +83,8 @@ fn keeps_camera_preview(v: &crate::ffmpeg::Video, turn: Turn) -> bool {
 /// sound does (#216); if that fails, the new file is made again without them. Every other
 /// video is converted as before. The data tracks left out by a container that cannot hold them
 /// are `NotHeld`; with Keep the metadata off they go unsaid. The subtitles off in the original
-/// are turned off in a new MP4 or MOV last of all (`ffmpeg_tracks::keep_off`).
+/// are turned off in a new MP4 or MOV after that (`ffmpeg_tracks::keep_off`); last of all, with Keep
+/// the metadata on, its tags are put where File Explorer looks too (`audio_job::tags`, #457).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::Video, job: &Job, input: &crate::ffmpeg_files::Input, output: &crate::ffmpeg_files::Output, tags: (&[(String, String)], &crate::ffmpeg_tracks::Tracks), put: crate::audio_job::Put) -> Result<(CameraPreview, DataTracks), String> {
     let has = |f: fn(&std::path::Path) -> bool| {
@@ -134,6 +135,9 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
     }
     if holds {
         crate::audio_job::subtitles_off(crate::ffmpeg::CONTAINERS[v.container].muxer, tags.1, output).await;
+    }
+    if holds && v.meta {
+        crate::audio_job::tags(&probe.program, input, output, tags.0).await?;
     }
     Ok(kept)
 }

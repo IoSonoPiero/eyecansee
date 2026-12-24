@@ -142,6 +142,7 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
     // aside, and gets its name back at the next listing of its folder (`Store::recover`).
     if let Err(e) = to.rename(&old, name(dest)).await {
         log!("move {src:?}: {dest:?} left as {old:?}, its name not given back: {e:?}");
+        to.left_aside(&old);
         return Err(e);
     }
     r.map(|r| (r, true))

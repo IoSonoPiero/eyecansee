@@ -202,6 +202,7 @@ error-use-mount = Direct access to the device failed.
 settings-unread = Your settings could not be read: EyeCanSee started with the default settings.
     The file was left as it was. The changes you make now last until you close EyeCanSee, then they are lost.
 error-no-storage = The device shows no storage: unlock it and choose "File transfer" on it.
+    If it is already chosen, unplug the cable and plug it in again.
     EyeCanSee retries by itself every 2 seconds.
 
 menu-file = File
@@ -1566,9 +1567,9 @@ hint-grid-tab = Tab, Shift + Tab: next, previous item, then the bookmarks, the d
 hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then stop copying everything
 hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: stop copying the selected | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
-hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
+hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
-hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
+hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
 hint-grid-other = Ctrl + Shift + D: bookmarks | Ctrl + 1, Ctrl + 2: grid, details | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Backspace: parent folder
@@ -1695,10 +1696,16 @@ default-app-title = Default app
 default-app-text =
     Windows lets only you choose the app that opens each type of file.
     The button opens EyeCanSee in Default apps in Windows Settings: there you choose the file types EyeCanSee should open.
+# …-w10: on Windows 10, where the button opens the general Default apps page.
+default-app-text-w10 =
+    Windows lets only you choose the app that opens each type of file.
+    The button opens Default apps in Windows Settings. There choose **Set defaults by app**, then **EyeCanSee**, then **Manage**, and finally the file types it should open.
 default-app-button = Make EyeCanSee the default…
 default-app-hint = Opens EyeCanSee in Default apps in Windows Settings, where you choose the file types it opens. Windows leaves this choice to you.
+default-app-hint-w10 = Opens Default apps in Windows Settings. There choose **Set defaults by app**, then **EyeCanSee**, then **Manage**. Windows leaves this choice to you.
 default-app-later = You can do it at any time from Tools > Options… > General.
 default-app-opened = Windows Settings is open at EyeCanSee: choose the types there, then come back here.
+default-app-opened-w10 = Windows Settings is open at Default apps. Choose **Set defaults by app**, then **EyeCanSee**, then **Manage**, and finally the types. Then come back here.
 default-app-failed = Windows Settings could not be opened.
 default-app-pdf = Open PDF documents with EyeCanSee
 default-app-pdf-text = If you want, PDFs open with EyeCanSee when you double-click them.
@@ -2451,8 +2458,69 @@ kept-failed-server = **{ $name }** was not saved on the server.
 kept-retry = Try again
 kept-open-folder = Open the folder
 kept-saved = Saved as **{ $path }**.
+# The changed versions an earlier start left on this computer (src/kept/start_ui.rs).
+kept-start-phone = **{ $name }** is not yet saved on the phone.
 
-    The copy kept on this computer stays where it was, until the image is saved on the phone or the server.
+    The edited version is on this computer, the original on the phone is unchanged.
+
+    With **Later** it stays here: EyeCanSee asks again at the next start.
+kept-start-server = **{ $name }** is not yet saved on the server.
+
+    The edited version is on this computer, the original on the server is unchanged.
+
+    With **Later** it stays here: EyeCanSee asks again at the next start.
+# Where the file is, under its name.
+kept-start-place-phone = Phone, { $folder }
+kept-start-save-phone = Save to the phone
+kept-start-save-server = Save to the server
+kept-start-later = Later
+kept-start-delete = The edited version of **{ $name }** is deleted **for good**.
+
+    The original is not touched.
+kept-start-delete-many = The edited versions of **{ $n } files** are deleted **for good**.
+
+    The originals are not touched.
+kept-start-changed-title = Original changed
+kept-start-changed = **The original of { $name } has changed** since your edit.
+
+    { "**" }Replace** puts your version in its place: the changes made to the original are lost.
+
+    { "**" }Save next to it** creates **{ $copy }** and leaves the original as it is.
+kept-start-unknown = **EyeCanSee cannot tell whether the original of { $name } has changed** since your edit.
+
+    { "**" }Replace** puts your version in its place: the changes made to the original are lost.
+
+    { "**" }Save next to it** creates **{ $copy }** and leaves the original as it is.
+# After one of the two above: where the original replaced goes.
+kept-start-goes-folder = The original goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
+kept-start-goes-permanent = The original is deleted **for good**.
+kept-start-beside = Save next to it
+kept-start-gone = **{ $name }** is not in the folder.
+
+    { "**" }Save** creates it with your version.
+kept-start-many = **{ $n } files** are not yet saved on the phone or the server.
+
+    The edited versions are on this computer, the originals are unchanged.
+kept-start-later-text = With **Later** they stay here: EyeCanSee asks again at the next start.
+kept-start-folder = Save to a folder…
+kept-start-done-title = Saved
+kept-start-done-phone = **{ $name }** was saved on the phone.
+kept-start-done-server = **{ $name }** was saved on the server.
+kept-start-done-many = **{ $n } files saved** where they belong.
+# $list: a line for each file, with its name and the error.
+kept-start-failed = { $k ->
+    [one] **1 of { $n } files not saved.**
+
+    { $list }
+
+    It stays on this computer: EyeCanSee asks again at the next start.
+   *[other] **{ $k } of { $n } files not saved.**
+
+    { $list }
+
+    They stay on this computer: EyeCanSee asks again at the next start.
+}
+kept-start-folder-done = **{ $n } files** saved in **{ $folder }**.
 status-modified = Changed, not saved
 status-saving = Saving…
 status-preparing = Preparing to save…

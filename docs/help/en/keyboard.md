@@ -78,6 +78,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Shift + Del** | Delete for good |
 | **Ctrl + N** | New image (see [New image](new-image.md)) |
 | **Ctrl + E** | Edit image (see [Editing an image](editor.md)); on a PDF, edit its pages (see [PDF documents](pdf.md)) |
+| **Ctrl + Shift + S** | Save as: one image, 3D model or CAD drawing at a time (see [Save as](save-as.md)) |
 | **Ctrl + B** | Convert… (see [Converting and resizing images](convert.md)) |
 | **Ctrl + D** | Find duplicates (see [Finding duplicates](duplicates.md)) |
 | **Ctrl + P** | Print the selected images and PDF documents (see [Printing](print.md)) |
