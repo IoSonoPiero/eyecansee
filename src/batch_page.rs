@@ -58,6 +58,8 @@ pub struct Form {
     flip_v: bool,
     /// Clockwise quarter turns, 0 to 3.
     quarter: u8,
+    /// The turn and the flips are shown, not only told: closed whenever the window opens.
+    turn_open: bool,
     place: Place,
     sub_name: String,
     /// Address of the other folder, as the address bar takes it.
@@ -130,6 +132,7 @@ impl Form {
             flip_h: false,
             flip_v: false,
             quarter: 0,
+            turn_open: false,
             place: Place::Sub,
             sub_name,
             other: String::new(),
@@ -165,7 +168,7 @@ impl Form {
             Part::Resize => self.resize = (self.size, self.sizes, (self.quarter, self.flip_h, self.flip_v)),
             Part::CopyMeta | Part::Audio => {}
         }
-        (self.part, self.scroll) = (to, true);
+        (self.part, self.scroll, self.turn_open) = (to, true, false);
         (self.format, self.place) = self.convert;
         if to == Part::Resize {
             (self.size, self.sizes, (self.quarter, self.flip_h, self.flip_v)) = self.resize;

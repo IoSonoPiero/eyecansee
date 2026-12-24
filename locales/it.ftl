@@ -1740,6 +1740,7 @@ default-app-explain-gone =
     Altro nella guida (F1).
 convert-file-size = { $size } su disco
 convert-ratio = { $percent }% dell'originale
+convert-named = { $name }:
 convert-format = Formato
 convert-quality = Qualità
 convert-speed = Velocità
@@ -1775,6 +1776,7 @@ convert-name = Nome del file
 convert-save = Salva
 convert-cancel = Annulla
 convert-exists = Esiste già un elemento con questo nome: il file nuovo verrà salvato come { $name }.
+convert-other-ext = Il nome finisce in .{ $ext }, ma il file sarà in formato { $format }.
 convert-saved-elsewhere-title = Immagine salvata
 convert-saved-elsewhere = Salvata come **{ $path }**.
 
@@ -3540,6 +3542,8 @@ tip-print-text =
     - Stampante, carta e copie le scegli dopo, nella finestra di stampa del sistema.
 tip-rows-title = I file in righe
 tip-rows-text = **Visualizza > Dettagli** (**Ctrl + 2**) mostra una riga per file con nome, tipo, dimensione, risoluzione e data. Un clic su una colonna ordina, un altro inverte.
+tip-encrypt-title = Cifra con una password
+tip-encrypt-text = Tasto destro su file o cartelle, poi **Cifra con una password…**: diventano un file che si apre solo con la password.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = Il motore PDF ha smesso di funzionare.
 pdf-engine-unsafe = Su questo computer EyeCanSee non può aprire i PDF in modo sicuro, quindi non li apre. Al sistema manca una protezione che serve al motore PDF.
@@ -3674,3 +3678,141 @@ print-win-long = { $n } fogli: la preparazione può essere lenta e usare molta m
 print-win-paper =
     L'anteprima è su carta { $paper }.
     Stampante e carta si scelgono dopo, nella finestra del sistema: con un'altra carta la misura può cambiare.
+
+# Cifrare e decifrare con una password (#19).
+menu-encrypt = Cifra con una password…
+menu-decrypt = Decifra…
+crypt-off-place = Si può fare solo sui dischi di questo computer: copia prima i file qui.
+crypt-off-choice = Seleziona prima un solo file cifrato (.age).
+crypt-title = Cifra con una password
+crypt-one = **"{ $name }"** diventa un file cifrato.
+crypt-items = { $n ->
+    [one] **1 elemento** diventa un solo file cifrato: da fuori non si vedono nomi, numero e cartelle.
+   *[other] **{ $n } elementi** diventano un solo file cifrato: da fuori non si vedono nomi, numero e cartelle.
+}
+crypt-sidecar-stays = { $n ->
+    [one] **{ $names }** resta in chiaro: vale anche per una foto che non hai scelto.
+   *[other] **{ $names }** restano in chiaro: valgono anche per foto che non hai scelto.
+}
+crypt-name = Nome del file cifrato
+crypt-name-seen = Il nome resta visibile a tutti: se dice troppo, cambialo.
+crypt-password = Password
+crypt-show = Mostra la password
+crypt-weak = Questa password si può indovinare: meglio più parole senza legame tra loro.
+crypt-lost = **Se perdi la password, questi file sono persi.** Nessuno può recuperarli, nemmeno EyeCanSee.
+crypt-destroy = Distruggi gli originali
+crypt-keep = Tieni gli originali
+crypt-skip-check = Salta la verifica (rischio di file rovinati)
+crypt-skip-check-off = Prima di distruggere gli originali il file cifrato si verifica sempre.
+crypt-go = Cifra
+crypt-go-destroy = Cifra e distruggi gli originali
+crypt-will-platters = Vengono sovrascritti e cancellati, senza passare dal cestino. I normali programmi di recupero non dovrebbero ritrovarli.
+crypt-will-flash = Vengono sovrascritti e cancellati, senza passare dal cestino. I normali programmi di recupero non dovrebbero ritrovarli, ma dentro il disco possono restare copie che solo un laboratorio può leggere.
+crypt-will-snapshots = Vengono cancellati, senza passare dal cestino, ma **non si può garantire** che siano irrecuperabili: questo disco può tenerne copie vecchie.
+crypt-will-unknown = Vengono sovrascritti e cancellati, senza passare dal cestino, ma **non si può garantire** che siano irrecuperabili: EyeCanSee non conosce questo tipo di disco.
+crypt-no-undo = Non si può annullare.
+decrypt-title = Decifra
+decrypt-text = Scrivi la password di **"{ $name }"**.
+decrypt-note = I file tornano in questa cartella. Il file cifrato resta dov'è.
+decrypt-go = Decifra
+crypt-at-encrypting = Cifratura di **{ $name }**
+crypt-at-checking = Verifica del file cifrato: **{ $name }**
+crypt-at-destroying = Distruzione degli originali: **{ $name }**
+crypt-at-decrypting = Decifratura di **{ $name }**
+crypt-cancel-destroying = Si ferma dopo il file in corso: quelli già distrutti non tornano.
+crypt-err-title = File non cifrati
+decrypt-err-title = File non decifrato
+crypt-untouched = Gli originali sono intatti.
+crypt-err-password = Password sbagliata, oppure l'inizio del file è rovinato.
+crypt-err-damaged = Il file è rovinato o incompleto, a circa { $where } dall'inizio: non è stato decifrato niente.
+crypt-err-not-age = Questo non è un file cifrato con age.
+crypt-err-newer = Questo file è stato cifrato con una versione più nuova del formato age: serve un EyeCanSee più recente.
+crypt-err-key = Questo file si apre con una chiave, non con una password: EyeCanSee non può decifrarlo.
+crypt-err-work = Per provare la password questo file chiede troppa memoria: è rovinato, o fatto apposta per bloccare il computer.
+crypt-err-name = Dentro c'è un nome che porta fuori dalla cartella, **"{ $name }"**: non è stato scritto niente.
+crypt-err-space = Non c'è abbastanza spazio: servono { $needed }, liberi { $free }.
+crypt-err-fat = Questo disco (FAT32) non tiene file oltre 4 GB. Copia prima i file su un altro disco, o cifra meno file alla volta.
+crypt-err-disk = **"{ $name }"** è un altro disco o una cartella di rete: lì gli originali non si possono distruggere insieme agli altri. Tieni gli originali, oppure apri quel disco e cifra i suoi file da lì.
+crypt-err-changed = **"{ $name }"** è cambiato durante la cifratura: chiudi il programma che lo usa e riprova.
+crypt-err-check = Riletto dal disco, il file cifrato non è uguale a **"{ $name }"**: è stato cancellato. Il disco può avere un problema.
+crypt-err-nothing = Qui non c'è niente che si possa cifrare: solo collegamenti, o file che non si possono leggere.
+crypt-err-read = **"{ $name }"** non si può leggere: { $reason }
+crypt-err-write = Il file nuovo non si può scrivere: { $reason }
+crypt-done-title = File cifrati
+crypt-part-title = Cifratura fatta in parte
+crypt-done = { $n ->
+    [one] 1 file cifrato in **"{ $name }"**.
+   *[other] { $n } file cifrati in **"{ $name }"**.
+}
+crypt-taken = **"{ $name }"** c'era già ed è rimasto com'era: il file cifrato è **"{ $new }"**.
+crypt-checked = Il file cifrato è stato riletto e confrontato con gli originali: è uguale.
+crypt-not-checked = Il file cifrato **non è stato verificato**.
+decrypt-done-title = File decifrati
+decrypt-done = Decifrato in **"{ $name }"**.
+decrypt-taken = **"{ $name }"** c'era già ed è rimasto com'era: i file decifrati sono in **"{ $new }"**.
+crypt-skipped = { $n ->
+    [one] 1 elemento non cifrato, rimasto in chiaro:
+   *[other] { $n } elementi non cifrati, rimasti in chiaro:
+}
+crypt-skip-link = è un collegamento
+crypt-skip-not-file = non è un file normale
+crypt-skip-name = il nome non si può mettere in un archivio
+crypt-skip-unreadable = non si può leggere: { $reason }
+crypt-gone-platters = { $n ->
+    [one] 1 originale sovrascritto e cancellato. I normali programmi di recupero non dovrebbero ritrovarlo.
+   *[other] { $n } originali sovrascritti e cancellati. I normali programmi di recupero non dovrebbero ritrovarli.
+}
+crypt-gone-flash = { $n ->
+    [one] 1 originale sovrascritto e cancellato. I normali programmi di recupero non dovrebbero ritrovarlo, ma dentro il disco possono restare copie che solo un laboratorio può leggere.
+   *[other] { $n } originali sovrascritti e cancellati. I normali programmi di recupero non dovrebbero ritrovarli, ma dentro il disco possono restare copie che solo un laboratorio può leggere.
+}
+crypt-gone-windows = Una copia di prima può essere ancora nei backup, negli snapshot e nei punti di ripristino di Windows: EyeCanSee non può toglierla.
+crypt-gone-snapshots = { $n ->
+    [one] 1 originale cancellato, ma **non si può garantire** che sia irrecuperabile: questo disco può tenerne copie vecchie.
+   *[other] { $n } originali cancellati, ma **non si può garantire** che siano irrecuperabili: questo disco può tenerne copie vecchie.
+}
+crypt-gone-unknown = { $n ->
+    [one] 1 originale sovrascritto e cancellato, ma **non si può garantire** che sia irrecuperabile: EyeCanSee non conosce questo tipo di disco.
+   *[other] { $n } originali sovrascritti e cancellati, ma **non si può garantire** che siano irrecuperabili: EyeCanSee non conosce questo tipo di disco.
+}
+crypt-gone-elsewhere = { $n ->
+    [one] 1 originale cancellato, ma **non si può garantire** che sia irrecuperabile: il disco lo teneva compresso, cifrato da Windows o con parti vuote, e lì sovrascrivere non serve.
+   *[other] { $n } originali cancellati, ma **non si può garantire** che siano irrecuperabili: il disco li teneva compressi, cifrati da Windows o con parti vuote, e lì sovrascrivere non serve.
+}
+crypt-gone-other-name = { $n ->
+    [one] 1 originale tolto solo da qui: lo stesso file ha un altro nome in un'altra cartella, dove **è ancora in chiaro**.
+   *[other] { $n } originali tolti solo da qui: lo stesso file ha un altro nome in un'altra cartella, dove **è ancora in chiaro**.
+}
+crypt-left = { $n ->
+    [one] 1 originale non distrutto:
+   *[other] { $n } originali non distrutti:
+}
+crypt-left-changed = è cambiato dopo la cifratura: è come l'hai lasciato, e nel file cifrato c'è la versione di prima
+crypt-left-no-copy = il file cifrato non c'è più, o è cambiato: l'originale è intatto
+crypt-left-stopped = hai annullato: è intatto
+crypt-left-not-empty = contiene ancora qualcosa
+crypt-left-refused = è intatto, il sistema non l'ha lasciato distruggere: { $reason }
+crypt-left-ruined = è già stato sovrascritto, ma non cancellato: **usa solo quello nel file cifrato**, questo si può eliminare. { $reason }
+crypt-traces = Miniature e dati di questi file possono essere rimasti nella cache: svuotala in Opzioni.
+quit-encrypt-ask = **Una cifratura è ancora in corso.**
+
+    Se chiudi adesso, la cifratura **viene annullata**:
+    - gli originali **restano come sono**
+    - nessun file cifrato **resta a metà**
+quit-encrypt-no = Continua la cifratura
+quit-destroy-ask = **La distruzione degli originali è ancora in corso.**
+
+    Se chiudi adesso, EyeCanSee **finisce il file in corso** e poi si chiude:
+    - quelli già distrutti **non tornano**: sono nel file cifrato
+    - gli altri **restano come sono**
+quit-destroy-no = Continua la distruzione
+quit-decrypt-ask = **Una decifratura è ancora in corso.**
+
+    Se chiudi adesso, la decifratura **viene annullata**:
+    - nessun file decifrato **resta a metà**
+    - il file cifrato **resta dov'è**
+quit-decrypt-no = Continua la decifratura
+crypt-tip = File cifrato: doppio clic per decifrarlo
+status-encrypted = File cifrati: { $n }
+letter-menu-encrypt = F
+letter-menu-decrypt = E

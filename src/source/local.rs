@@ -308,20 +308,23 @@ fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// The names in the folder `dir` written to the disk. Windows writes them with the rename; a disk
-/// that cannot (some FUSE and network ones) is no error.
-pub(crate) fn folder_on_disk(dir: &Path) -> std::io::Result<()> {
+/// The names in the folder `dir` written to the disk: whether they surely are. Windows is asked with
+/// each rename (`rename_free`), here nothing is known; a disk that cannot (some FUSE and network
+/// ones) is no error.
+pub(crate) fn folder_on_disk(dir: &Path) -> std::io::Result<bool> {
     #[cfg(unix)]
     {
         let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
         match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
-            Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => return Err(e),
-            _ => {}
+            Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => Err(e),
+            done => Ok(done.is_ok()),
         }
     }
     #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
+    {
+        let _ = dir;
+        Ok(false)
+    }
 }
 
 /// Is `to`, which exists, `from` itself under a name that differs only in case? Not when the

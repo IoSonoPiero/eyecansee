@@ -119,9 +119,7 @@ impl App {
                 #[cfg(feature = "print")]
                 Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
-                Msg::Motion(path, video) => {
-                    self.motion.read.insert(path, video);
-                }
+                Msg::Motion(path, video) => _ = self.motion.read.insert(path, video),
                 Msg::Pano(path, pano) => self.on_pano(path, pano),
                 Msg::EditPrepared(path, r) => self.on_edit_prepared(path, r),
                 Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),
@@ -130,6 +128,7 @@ impl App {
                 Msg::Saved(asked, r) if self.on_extracted(ctx, &asked, &r) => {}
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
+                Msg::Crypt(ended) => self.on_crypt(*ended),
                 Msg::Compared(r) => self.on_compared(r),
                 Msg::Prepared(base, path, of, r) => self.on_prepared(&base, path, of, r),
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
@@ -325,6 +324,12 @@ impl App {
             self.selected = ndirs + i;
             self.cursor = true;
             self.scroll_to_selected = true;
+        }
+        // An encrypted file asks its password, over the grid (#19), also when Show leaves it out.
+        let there = || matches!(self.listings.get(&self.dir), Some(Ok(l)) if l.unseen.iter().any(|n| n == source::name(&start)));
+        if crate::decode::is_encrypted(&start) && (found.is_some() || there()) {
+            self.viewing = None;
+            self.open_decrypt(Some(start));
         }
     }
 

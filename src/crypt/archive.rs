@@ -14,7 +14,7 @@ use zip9::{CompressionMethod, ZipArchive, ZipWriter};
 use super::aged::{Plain, read_error};
 use super::list::{self, List};
 use super::part::Part;
-use super::{Error, Progress, Skip};
+use super::{Decrypted, Error, Progress, Skip};
 
 /// The comment at the end of an archive made here: only one with it is unpacked. A zip a person
 /// encrypts by itself comes back as that zip, byte for byte.
@@ -176,7 +176,7 @@ fn for_windows(part: &str) -> String {
 
 /// The archive in `plain`, the contents of `file`, unpacked into `dir`: the one item it holds, or a
 /// folder `own` with all of them. In a hidden folder until every file is whole.
-pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progress) -> Result<PathBuf, Error> {
+pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progress) -> Result<Decrypted, Error> {
     let (mut zip, all) = entries(plain, file)?;
     let size = all.iter().fold(0u64, |sum, e| sum.saturating_add(e.size));
     p.start(super::Phase::Decrypting, size);
@@ -196,11 +196,12 @@ pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progr
     let mut tops = all.iter().filter_map(|e| e.place.components().next());
     let first = tops.next().ok_or(Error::Damaged(0))?;
     if tops.any(|t| t != first) {
-        return part.publish(&wanted);
+        return Ok(Decrypted { path: part.publish(&wanted)?, wanted });
     }
-    let to = super::part::rename(&part.path.join(first), &dir.join(first))?;
-    crate::source::folder_on_disk(dir).map_err(Error::Write)?;
-    Ok(to)
+    let wanted = dir.join(first);
+    let path = super::part::rename(&part.path.join(first), &wanted)?;
+    super::part::folder_on_disk(dir)?;
+    Ok(Decrypted { path, wanted })
 }
 
 /// The item `i` of the archive, `one`, put in the new folder `into`.

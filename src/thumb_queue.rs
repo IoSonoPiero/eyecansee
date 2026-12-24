@@ -345,7 +345,7 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
-    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) {
+    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) || decode::is_encrypted(path) {
         return Some(Default::default());
     }
     if decode::is_played(path) {

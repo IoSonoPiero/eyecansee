@@ -1,0 +1,12 @@
+# Encrypt with a password… (#19), on two photos of Holiday: the name, the password twice, the
+# originals destroyed. The password typed is made up, and only its dots are seen. Crop: the window.
+open /home/demo/Pictures/Holiday
+3 mark Quebec City.jpg
+3.2 mark Iceberg.jpg
+4 act encrypt
+5 type made-up words, one after another
+7 click 600 406
+7.4 type made-up words, one after another
+9.5 move 600 700 0.2
+10.5 shot encrypt 350 129 500 543
+11 end

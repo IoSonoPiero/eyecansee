@@ -1,7 +1,9 @@
 //! A file or a folder being made: under a hidden name next to its place (`trash::part_name`), gone
 //! when dropped (a failure, Cancel), and with its own name, never over another item, only when whole
 //! (`publish`). Each is also written down in the cache folder, so that what a close by force or a
-//! power cut leaves, which can be a file in clear, goes at the next start (`tidy`).
+//! power cut leaves, which can be a file in clear, goes at the next start (`tidy`). An encrypted file
+//! that is whole is written down with the name it is to have (`keep_as`): its originals may be gone,
+//! and the next start gives it that name instead.
 
 use std::fs::File;
 use std::io::ErrorKind;
@@ -12,6 +14,8 @@ use super::Error;
 pub(crate) struct Part {
     pub(super) path: PathBuf,
     note: Option<PathBuf>,
+    /// The note says that it is whole (`keep_as`).
+    kept: bool,
     published: bool,
 }
 
@@ -32,7 +36,10 @@ impl Part {
             // Written down first: made and not written down, a crash would leave it for good.
             let note = note(&path);
             match new(&path) {
-                Ok(made) => return Ok((Self { path, note, published: false }, made)),
+                Ok(made) => {
+                    forget_older(&path, note.as_deref());
+                    return Ok((Self { path, note, kept: false, published: false }, made));
+                }
                 Err(e) => {
                     forget(note.as_deref());
                     if e.kind() != ErrorKind::AlreadyExists {
@@ -44,13 +51,37 @@ impl Part {
         unreachable!()
     }
 
+    /// Written down as whole, before the only copy can depend on it: from here on it is never
+    /// removed by `tidy`, but given the name `wanted`, or the first free one after it. Without a
+    /// note, or when its disk refuses, there is none, and `tidy` knows nothing of it.
+    pub(super) fn keep_as(&mut self, wanted: &Path) -> Result<(), Error> {
+        let Some(note) = &self.note else { return Ok(()) };
+        let whole = std::path::absolute(wanted).ok().and_then(|w| w.to_str().map(|w| format!("\0{w}")));
+        let written = |text: String| {
+            use std::io::Write;
+            let mut f = File::options().append(true).open(note)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        };
+        if whole.is_none_or(|text| written(text).is_err()) {
+            std::fs::remove_file(note).map_err(Error::Write)?;
+            self.note = None;
+        }
+        // Its own folder too: a note that comes back as it was would have the file removed.
+        folder_on_disk(&notes().unwrap_or_default()).map(|_| self.kept = true)
+    }
+
     /// `wanted`, or the first free name after it, given to the file or folder, whole now; on the
     /// disk when this returns (Linux: the folder too, or a power cut could take the name away).
     pub(super) fn publish(mut self, wanted: &Path) -> Result<PathBuf, Error> {
         let to = rename(&self.path, wanted)?;
         // The hidden name is free again: another window may have taken it already.
         self.published = true;
-        crate::source::folder_on_disk(to.parent().unwrap_or(Path::new(""))).map_err(Error::Write)?;
+        // Not known to be on the disk: the note of a file to keep stays until the next start, when
+        // the hidden name may be back.
+        if !folder_on_disk(to.parent().unwrap_or(Path::new("")))? && self.kept {
+            self.note = None;
+        }
         Ok(to)
     }
 
@@ -98,6 +129,21 @@ fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
+/// `source::folder_on_disk`, for the names given here.
+pub(super) fn folder_on_disk(dir: &Path) -> Result<bool, Error> {
+    #[cfg(test)]
+    if NOT_SURE.get() {
+        return Ok(false);
+    }
+    crate::source::folder_on_disk(dir).map_err(Error::Write)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The disk is one that cannot write the names of a folder when asked (`folder_on_disk`).
+    pub(super) static NOT_SURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Removes what is at `path`, a hidden name of ours: a folder with all it holds, no link followed.
 fn remove(path: &Path) {
     let gone = match path.symlink_metadata() {
@@ -110,7 +156,7 @@ fn remove(path: &Path) {
     }
 }
 
-fn notes() -> Option<PathBuf> {
+pub(super) fn notes() -> Option<PathBuf> {
     Some(crate::thumbcache::cache_dir()?.join("crypt"))
 }
 
@@ -137,6 +183,28 @@ fn forget(note: Option<&Path>) {
     }
 }
 
+/// The other notes of `path`, just made anew: what they say of it is of a file that had that name
+/// before, and one to keep (`keep_as`) would make of this one, cut short, a good one.
+fn forget_older(path: &Path, own: Option<&Path>) {
+    let Some(entries) = notes().and_then(|dir| std::fs::read_dir(dir).ok()) else { return };
+    let Ok(path) = std::path::absolute(path) else { return };
+    for note in entries.flatten().map(|e| e.path()).filter(|n| Some(n.as_path()) != own) {
+        if read(&note).is_some_and(|(p, _)| p == path) {
+            forget(Some(&note));
+        }
+    }
+}
+
+/// What a note says: the hidden name, and that of a file to keep (`keep_as`).
+fn read(note: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    let text = std::fs::read_to_string(note).ok()?;
+    let (path, keep) = match text.split_once('\0') {
+        Some((path, keep)) => (path, Some(PathBuf::from(keep))),
+        None => (text.as_str(), None),
+    };
+    Some((path.into(), keep))
+}
+
 /// At the start of a window alone (`temp_file::remove_old_copies`): what a job cut short left goes.
 pub(crate) fn tidy() {
     if let Some(dir) = notes() {
@@ -148,7 +216,7 @@ pub(super) fn tidy_in(notes: &Path) {
     let Ok(entries) = std::fs::read_dir(notes) else { return };
     for note in entries.flatten().map(|e| e.path()) {
         // Only a name this file gives: whatever else a note says is not touched.
-        if let Ok(path) = std::fs::read_to_string(&note).map(PathBuf::from)
+        if let Some((path, keep)) = read(&note)
             && path.is_absolute()
             && path.file_name().is_some_and(|n| crate::trash::is_part(&n.to_string_lossy()))
         {
@@ -156,9 +224,32 @@ pub(super) fn tidy_in(notes: &Path) {
             if !path.parent().is_some_and(Path::is_dir) {
                 continue;
             }
-            log!("crypt: {path:?}, left by a job cut short, removed");
-            remove(&path);
+            if let Some(keep) = keep {
+                // Whole, its originals perhaps destroyed: never removed. No longer there: it has its name.
+                if path.symlink_metadata().is_ok() && !named_at_last(&path, &keep) {
+                    continue;
+                }
+            } else {
+                log!("crypt: {path:?}, left by a job cut short, removed");
+                remove(&path);
+            }
         }
         forget(Some(&note));
+    }
+}
+
+/// The encrypted file still at the hidden name `path` given its own; `false`: at another start.
+fn named_at_last(path: &Path, own: &Path) -> bool {
+    // Never out of the folder it is in, whatever the note says.
+    let wanted = path.with_file_name(own.file_name().unwrap_or(path.as_os_str()));
+    match rename(path, &wanted).and_then(|to| folder_on_disk(to.parent().unwrap_or(Path::new(""))).map(|_| to)) {
+        Ok(to) => {
+            log!("crypt: {path:?}, encrypted whole by a job cut short, is now {to:?}");
+            true
+        }
+        Err(e) => {
+            log!("crypt: {path:?}, encrypted whole by a job cut short, not given its name: {e:?}");
+            false
+        }
     }
 }

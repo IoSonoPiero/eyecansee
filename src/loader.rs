@@ -212,6 +212,13 @@ impl Loader {
         self.op.clone()
     }
 
+    /// Reads the sidecars that go with the `photos` of this computer, each time it is called: not
+    /// from the window's thread, which thousands of them would stop.
+    pub fn sidecars(&self, photos: Vec<String>) -> crate::crypt_job::ReadSides {
+        let (rt, op) = (self.rt.clone(), self.op.clone());
+        std::sync::Arc::new(move || crate::crypt_job::Sides::of(rt.block_on(crate::sidecar_follow::along(&op, &photos)), &photos, |p| op.local_file(p)))
+    }
+
     /// The same place through `op`: a phone opened anew (#40, `phone_session`).
     pub fn with_store(&self, op: Store) -> Self {
         Self::new(self.rt.clone(), op, self.base.clone(), self.tx.clone(), self.ctx.clone())

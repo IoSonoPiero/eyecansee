@@ -71,7 +71,7 @@ const JPEG2000: &[&str] = &["jp2", "j2k", "j2c", "jpf", "jpx"];
 /// Extensions of formats that `image` reads under another name: cursors are icons, MPO
 /// (multi-picture) and JPS (stereo) start with an ordinary JPEG, which is the one shown, and
 /// `.jpe` is a JPEG (`.jfif` `image` knows already).
-fn image_alias(ext: &str) -> &str {
+pub(crate) fn image_alias(ext: &str) -> &str {
     match ext {
         "cur" => "ico",
         "mpo" | "jps" | "jpe" => "jpg",
@@ -161,10 +161,15 @@ pub fn is_played(name: &str) -> bool {
     is_video(name) || is_audio(name)
 }
 
-/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, and PDFs in a build
-/// with the `pdf` feature.
+/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, encrypted files, and
+/// PDFs in a build with the `pdf` feature.
 pub fn is_media(name: &str) -> bool {
-    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name)
+    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name) || is_encrypted(name)
+}
+
+/// A file encrypted with a password (`crypt`, #19): a lock in the grid, and never read there.
+pub fn is_encrypted(name: &str) -> bool {
+    ext(name).is_some_and(|e| e == "age")
 }
 
 /// A PDF, in a build with the `pdf` feature (#396): in the grid with or without the PDF engine

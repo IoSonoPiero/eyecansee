@@ -4,8 +4,8 @@
 open /home/demo/Pictures/Holiday
 2 open Sunset.jpg
 3.5 act convert
-5 click 657 538   # Format
-6 click 640 611   # WebP, in its list
-6.5 move 300 700
+5 click 230 622   # Format
+6 click 182 462   # WebP, in its list
+6.5 move 700 700
 10 shot
 10.5 end

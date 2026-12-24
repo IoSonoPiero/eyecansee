@@ -322,7 +322,7 @@ pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
 /// system of this computer, by the mount table `mounts`; from the first item on a share of the
 /// network (gvfs too), or an automount, the rest as written, without touching it: a share that does not answer
 /// would wait, and through gvfs every step on a phone can take seconds (FATTI).
-fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
+pub(crate) fn lead(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Option<std::path::PathBuf>) -> std::path::PathBuf {
     use std::path::{Component, PathBuf};
     let mut todo: Vec<PathBuf> = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().rev().map(|c| PathBuf::from(c.as_os_str())).collect();
     let mut real = PathBuf::from("/");

@@ -124,18 +124,71 @@ pub fn card(v: &Visuals) -> egui::Frame {
     egui::Frame::new().fill(v.panel_fill).stroke(v.widgets.noninteractive.bg_stroke).corner_radius(v.window_corner_radius).inner_margin(12)
 }
 
-/// A `card` as wide as `width`, edges included, with its name in bold and what `body` shows under it.
-pub fn titled_card<R>(ui: &mut egui::Ui, width: f32, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// A `card` as wide as `width`, edges included, with what `body` shows in it.
+pub fn plain_card<R>(ui: &mut egui::Ui, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let frame = card(ui.visuals());
     let shown = frame.show(ui, |ui| {
         ui.set_width(width - frame.total_margin().sum().x);
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
-            ui.add_space(8.0 - ui.spacing().item_spacing.y);
-            body(ui)
-        })
+        ui.vertical(body).inner
     });
-    shown.inner.inner
+    shown.inner
+}
+
+/// A `plain_card` with its name in bold over what `body` shows.
+pub fn titled_card<R>(ui: &mut egui::Ui, width: f32, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    plain_card(ui, width, |ui| {
+        ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
+        ui.add_space(8.0 - ui.spacing().item_spacing.y);
+        body(ui)
+    })
+}
+
+/// The space between two cards, one under the other.
+pub fn card_gap(ui: &mut egui::Ui) {
+    ui.add_space(8.0 - ui.spacing().item_spacing.y);
+}
+
+/// A `titled_card` of choices seldom made: closed (`open`) it is its title alone, with what is
+/// chosen in it beside (`said`, faint when that is nothing: `false`); a click on the row, Space or
+/// Enter opens and closes it.
+pub fn fold_card(ui: &mut egui::Ui, width: f32, name: &str, said: (&str, bool), open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
+    plain_card(ui, width, |ui| {
+        fold_row(ui, name, said, open);
+        if *open {
+            body(ui);
+        }
+    });
+}
+
+/// The row of a `fold_card`, all of it to click, with the triangle of egui's `CollapsingHeader`.
+fn fold_row(ui: &mut egui::Ui, name: &str, (said, chosen): (&str, bool), open: &mut bool) {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y), egui::Sense::click());
+    if r.clicked() {
+        *open = !*open;
+    }
+    let told = if *open { name.to_string() } else { format!("{name}: {said}") };
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), &told));
+    ui.ctx().accesskit_node_builder(r.id, |node| node.set_expanded(*open));
+    let look = *ui.style().interact(&r);
+    if r.has_focus() {
+        ui.painter().rect_stroke(rect.expand2(egui::vec2(4.0, 2.0)), look.corner_radius, look.bg_stroke, egui::StrokeKind::Inside);
+    }
+    let indent = ui.spacing().indent;
+    let (mut icon, _) = ui.spacing().icon_rectangles(rect);
+    icon.set_center(egui::pos2(rect.left() + indent / 2.0, rect.center().y));
+    egui::collapsing_header::paint_default_icon(ui, if *open { 1.0 } else { 0.0 }, &r.clone().with_new_rect(icon));
+    let mut left = rect.left() + indent;
+    let mut write = |text: egui::RichText, colour: Color32| {
+        let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), rect.right() - left, egui::TextStyle::Body);
+        let (at, wide) = (egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley.size().x);
+        ui.painter().galley(at, galley, colour);
+        left += wide + 14.0;
+    };
+    write(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())), look.text_color());
+    if !*open {
+        let v = ui.visuals();
+        write(egui::RichText::new(said), if chosen { v.strong_text_color() } else { v.weak_text_color() });
+    }
 }
 
 /// A card that is chosen (an add-on ticked): the fill of the selected tile, the accent at its edge.
