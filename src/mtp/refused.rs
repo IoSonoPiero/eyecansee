@@ -4,12 +4,12 @@
 //! 7/12]): a name taken on the phone after the paste read the folder, which the phone told
 //! nothing of. Said "already exists", as when the paste finds it (`Phone::still_free`), not the
 //! phone's "device error: GeneralError" (212C). And a name the phone does not take, asked before
-//! the file is sent (`Phone::takes_name`).
+//! the file is sent (`Phone::takes_name`), or takes as the name of another item (`Phone::plain_free`).
 
 use mtp_rs::mtp::{NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
 use super::{Phone, cache, error};
-use crate::source::{self, Error};
+use crate::source::{self, Error, NOT_FOUND};
 
 /// The phone does not take the name of a file (`Phone::takes_name`): said with the name; a paste
 /// leaves that file out and goes on with the others (`transfer::name_refused`).
@@ -23,7 +23,42 @@ fn refused_unnamed(e: &mtp_rs::Error, partial: Option<ObjectHandle>) -> bool {
     partial.is_none() && matches!(e, mtp_rs::Error::Other { .. })
 }
 
+/// `name` as a memory card writes it, without the dots and blanks at its end: when it has some,
+/// and something before them.
+fn on_a_card(name: &str) -> Option<&str> {
+    let plain = name.trim_end_matches(['.', ' ']);
+    (plain != name && !plain.is_empty()).then_some(plain)
+}
+
 impl Phone {
+    /// Nothing in the folder of `to`, a name an item is about to get, is named as `to` without the
+    /// dots and blanks at its end (`on_a_card`), capitals and small letters alike: "already
+    /// exists", naming that item. Android looks for the new name in its own list of the folder,
+    /// finds none, and its memory card writes the item over the one named without them: a file
+    /// renamed "photo.jpg." took the place of "photo.jpg", and so one moved or copied inside the
+    /// phone, from its own storage too; a folder renamed so took the place of an empty one; a new
+    /// folder was refused and listed all the same, and a file then copied into it was written
+    /// over the one in the folder there (Redmi Note 9 Pro, Android 12, FAT32 card, 24/12; with a
+    /// blank it refused each of them; its own storage keeps both names). On every storage, as
+    /// `takes_name`: a phone does not tell which of them drops the dots.
+    /// `from`, the item given the name by a rename or a move. It is itself the one named without
+    /// them ("a.jpg" to "a.jpg."): no other item. Or it has a hidden name, one of ours taking back
+    /// the name its item had (a save, a rename of the capitals alone, `Store::recover`), on a
+    /// storage that keeps both names: refused, the item would stay hidden.
+    pub(super) async fn plain_free(&self, to: &str, from: Option<&str>) -> Result<(), Error> {
+        let dir = source::parent(to);
+        let Some(plain) = on_a_card(source::name(to)) else { return Ok(()) };
+        let own = |from: &str| source::name(from).starts_with('.') || (source::parent(from) == dir && source::same_name(source::name(from), plain));
+        if from.is_some_and(own) {
+            return Ok(());
+        }
+        match self.still_free(&format!("{dir}{plain}")).await {
+            // The folder a move is about to make.
+            Err((NOT_FOUND, _)) => Ok(()),
+            free => free,
+        }
+    }
+
     /// The error of the upload of `path` that failed with `cause`: a half-written object it
     /// left on the phone (`partial`) goes first. Refused at once (`refused_unnamed`): its folder
     /// read again, and a name there like it, capitals and small letters alike, is "already exists".
@@ -52,13 +87,10 @@ impl Phone {
     /// more than 255 bytes, or with one of `"*:<>?\|`; a file of a few bytes is refused cleanly,
     /// and so is an empty one, which has no bytes to misread: `NAME_REFUSED`, nothing left there.
     /// A dot or a blank at the end, which a card drops, writing the file over the one named
-    /// without them (seen there): "already exists" when there is one.
+    /// without them (seen there): "already exists" when there is one (`plain_free`).
     pub(super) async fn takes_name(&self, (storage, parent): (&Storage, Option<ObjectHandle>), path: &str) -> Result<(), Error> {
         let own = source::name(path);
-        let plain = own.trim_end_matches(['.', ' ']);
-        if plain != own && !plain.is_empty() {
-            self.still_free(&format!("{}{plain}", source::parent(path))).await?;
-        }
+        self.plain_free(path, None).await?;
         let asked = match self.start_paced(storage, parent, NewObjectInfo::file(own, 0), path, UploadPacing::HeldOpen).await {
             Ok(empty) => self.feed(empty, path, futures_util::stream::empty()).await,
             Err(e) => Err(e),

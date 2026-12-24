@@ -1,6 +1,6 @@
 //! The hidden names of a phone (`part`, MT62) on a real one: a file copied in windows, a name the
-//! phone refuses, two saves one after the other, a rest found again. Every name and byte is made
-//! up. Not run by `cargo test` (`#[ignore]`), each by its name, the phone not mounted by the
+//! phone refuses, two saves one after the other, a rest found again; and a name with a dot at its
+//! end next to the one without it (D319). Every name and byte is made up. Not run by `cargo test` (`#[ignore]`), each by its name, the phone not mounted by the
 //! desktop:
 //!
 //! `EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>] cargo test mt62_part_left_live -- --ignored --nocapture`
@@ -219,6 +219,59 @@ fn left(at: &At) {
     });
 }
 
+/// A name with dots or blanks at its end, next to an item named without them: never given to
+/// another item, by a rename, a move or a copy inside the phone, or to a new folder ("already
+/// exists"), and everything stays as it was. A memory card drops them, and the item was written
+/// over the one there: a file renamed "photo.jpg." replaced "photo.jpg" (Redmi Note 9 Pro, FAT32
+/// card, 24/12). Alone, such a name is the phone's to take, as it is or without them, or to
+/// refuse: the file is still there, whole.
+fn dotted(at: &At) {
+    let serial = at.serial.as_str();
+    let files = [("photo.jpg", "first"), ("Capitals.jpg", "second"), ("x.jpg", "third"), ("album/in.jpg", "fourth"), ("other/in.jpg", "fifth"), ("sub/photo.jpg", "sixth")];
+    in_a_folder(at, "dotted", |dir| {
+        let p = |name: &str| format!("{dir}{name}");
+        let read = async |phone: &Phone, name: &str| phone.read(&p(name)).await.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let op = Store::Mtp(Arc::new(Phone::new(serial)));
+        let Store::Mtp(phone) = &op else { unreachable!() };
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for folder in ["album/", "other/", "sub/"] {
+                op.create_dir(&p(folder)).await.unwrap();
+            }
+            for (name, data) in files {
+                crate::replace::write_whole(&op, &p(name), data.into()).await.unwrap();
+            }
+            fn there<T>(name: &str) -> Result<T, Error> {
+                Err(("error-exists", name.to_string()))
+            }
+            for new in ["photo.jpg.", "photo.jpg ", "photo.jpg..", "photo.jpg. .", "capitals.jpg."] {
+                assert_eq!(op.rename(&p("x.jpg"), new).await, there(new.trim_end_matches(['.', ' '])), "x.jpg renamed {new:?}");
+            }
+            assert_eq!(op.rename(&p("other/"), "album.").await, there("album"), "a folder renamed");
+            assert_eq!(op.create_dir(&p("album./")).await, there("album"), "a new folder");
+            assert_eq!(op.move_into(&p("x.jpg"), &p("sub/"), "photo.jpg.").await, there("photo.jpg"), "moved next to it");
+            // Renamed in its own folder first, moved then: the name is taken there.
+            assert_eq!(op.move_into(&p("x.jpg"), &p("album/"), "photo.jpg.").await, there("photo.jpg"), "moved away from it");
+            assert_eq!(phone.copy_inside(&p("x.jpg"), &p("sub/photo.jpg."), &AtomicBool::new(false)).await, there("photo.jpg"), "copied");
+        });
+        drop(op);
+        // As the phone tells it anew: what this app remembers of the folder is not asked.
+        session(serial, async |phone| {
+            assert_eq!(names(phone, dir).await, ["Capitals.jpg", "album", "other", "photo.jpg", "sub", "x.jpg"]);
+            for (name, data) in files {
+                assert_eq!(read(phone, name).await.as_deref(), Ok(data), "{name}");
+            }
+            let alone = phone.rename(&p("x.jpg"), "alone.jpg.").await;
+            println!("x.jpg renamed \"alone.jpg.\", nothing named alone.jpg: {alone:?}");
+        });
+        session(serial, async |phone| {
+            let found: Vec<String> = names(phone, dir).await.into_iter().filter(|n| ["x.jpg", "alone.jpg", "alone.jpg."].contains(&n.as_str())).collect();
+            println!("it is {found:?}");
+            assert_eq!(found.len(), 1, "one file, under one name");
+            assert_eq!(read(phone, &found[0]).await.as_deref(), Ok("third"));
+        });
+    });
+}
+
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
 fn mt62_part_left_live() {
@@ -243,11 +296,17 @@ fn mt62_copied_live() {
     copied(&At::real());
 }
 
+#[test]
+#[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
+fn d319_name_with_a_dot_live() {
+    dotted(&At::real());
+}
+
 /// The checks above hold on mtp-rs's virtual phone, so what fails on a real one is the phone's.
 #[test]
 fn mt62_live_checks_on_the_virtual_phone() {
     let v = Virtual::new("live", redmi());
-    for check in [left, saved_twice, refused, copied] {
+    for check in [left, saved_twice, refused, copied, dotted] {
         check(&At { serial: v.serial.clone(), storage: 0, under: "DCIM/".into(), real: false });
     }
     assert!(v.names().is_empty(), "left on the phone: {:?}", v.names());

@@ -525,7 +525,7 @@ impl Phone {
 
     /// Never onto a name already in the folder (MTP has no replace: Android refuses it, other
     /// devices [Unverified]): `error-exists`. The folder is listed for it only the first time
-    /// (`taken`).
+    /// (`taken`). Nor onto one a memory card takes for a name there (`plain_free`).
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
@@ -533,6 +533,7 @@ impl Phone {
         if self.taken(&to).await? || self.taken(&format!("{to}/")).await? {
             return Err(("error-exists", to));
         }
+        self.plain_free(&to, Some(path)).await?;
         // Only once the name is free: a rename refused keeps the record of a copy left there
         // (audit 6/12 T.5).
         left::taken(&self.serial, &to);
@@ -626,11 +627,13 @@ impl Phone {
         events::settle(&self.own, &self.complete, &self.added);
     }
 
-    /// Creates a folder whose parent exists; nothing if it is already there.
+    /// Creates a folder whose parent exists; nothing if it is already there. Not one a memory card
+    /// would take for a folder there (`plain_free`): "already exists".
     pub async fn create_dir(&self, dir: &str) -> Result<(), Error> {
         if self.taken(dir).await? {
             return Ok(());
         }
+        self.plain_free(dir, None).await?;
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
         let h = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await.map_err(error)?;
         self.handles.lock().unwrap().insert(dir.to_string(), h);
@@ -660,6 +663,7 @@ impl Phone {
             let _saving = crate::save_lock::saving_on_phone(self, dest);
             return self.copy_over(path, dest, cancel).await;
         }
+        self.plain_free(dest, None).await?;
         let dir = source::parent(dest);
         if !self.clash(path, &dir).await? {
             let h = self.copy_object(path, &dir, cancel).await?;
