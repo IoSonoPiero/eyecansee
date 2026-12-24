@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 
 use super::archive::{self, zip_error};
 use super::list::{self, List, Original, Stamp};
+use super::unfinished::Print;
 use super::{Error, PIECE, Phase, Progress, SecretString, aged};
 
 /// The originals found, as they are now, in an encrypted file. Made only by `check`.
@@ -16,18 +17,26 @@ pub(crate) struct Checked {
     pub(super) items: Vec<Original>,
     /// The encrypted file, and how it was when it was read.
     sealed: (PathBuf, Stamp),
+    /// The SHA-256 of what was written in it, once it has its own name.
+    print: Option<Print>,
 }
 
 impl Checked {
-    /// The encrypted file is `path` now: its own name, given once it was checked. Refused when what
+    /// The encrypted file is `path` now: its own name, given once it was checked; `print`: the
+    /// SHA-256 of what was written in it. Refused when what
     /// is there is not the file that was read: nobody deletes it, so said as changed, not as
     /// `Error::Different`.
-    pub(super) fn named(self, path: &Path) -> Result<Self, Error> {
+    pub(super) fn named(self, path: &Path, print: Print) -> Result<Self, Error> {
         let (_, now) = list::open(path).map_err(|e| Error::Read(path.into(), e))?;
         if !self.sealed.1.renamed(&now) {
             return Err(Error::Changed(path.into()));
         }
-        Ok(Self { sealed: (path.into(), now), ..self })
+        Ok(Self { sealed: (path.into(), now), print: Some(print), ..self })
+    }
+
+    /// What tells later that the encrypted file is whole: its path, its size, its SHA-256.
+    pub(super) fn whole(&self) -> Option<(&Path, u64, &str)> {
+        Some((&self.sealed.0, self.sealed.1.len, self.print.as_deref()?))
     }
 
     /// Whether the encrypted file is still there, as it was read: without it the originals are the
@@ -63,7 +72,7 @@ pub(super) fn check(sealed: &Path, password: &SecretString, list: List, archive:
     } else {
         compare(&mut plain, &list.items[0], sealed, p)?;
     }
-    Ok(Checked { items: list.items, sealed: (sealed.into(), stamp) })
+    Ok(Checked { items: list.items, sealed: (sealed.into(), stamp), print: None })
 }
 
 /// `copy`, what `sealed` holds of the original `one`, to its end, as that file is now.

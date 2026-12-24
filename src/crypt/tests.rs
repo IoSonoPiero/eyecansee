@@ -630,7 +630,7 @@ fn an_encrypted_file_changed_once_named() {
     let d = Dir::new("once-named");
     let made = lock(&[d.put("a.jpg", b"a made-up photo")], &d.at("a.jpg.age")).unwrap();
     std::fs::write(&made.path, b"another program was here").unwrap();
-    let e = made.checked.unwrap().named(&made.path).unwrap_err();
+    let e = made.checked.unwrap().named(&made.path, String::new()).unwrap_err();
     assert!(matches!(&e, Error::Changed(path) if *path == made.path), "{e:?}");
     assert!(made.path.exists());
 }
@@ -829,6 +829,7 @@ fn the_password_is_not_in_an_error() {
 }
 
 mod destroy;
+mod unfinished;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]

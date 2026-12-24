@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::Error;
+use super::{Error, unfinished};
 
 pub(crate) struct Part {
     pub(super) path: PathBuf,
@@ -173,7 +173,7 @@ fn remove(path: &Path) -> bool {
 }
 
 /// Whether nothing is at `path` for sure: not so when its disk is not connected now, or does not say.
-fn gone(path: &Path) -> bool {
+pub(super) fn gone(path: &Path) -> bool {
     std::path::absolute(path).is_ok_and(|p| p.parent().is_some_and(Path::is_dir)) && path.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound)
 }
 
@@ -183,24 +183,37 @@ pub(super) fn notes() -> Option<PathBuf> {
 
 /// Writes down that `path` is about to be made: the file that says it. Without it the job goes on.
 fn note(path: &Path) -> Option<PathBuf> {
+    new_note("", std::path::absolute(path).ok()?.to_str()?, false)
+}
+
+/// A new file in `notes` that says `text`, its name with the ending `end`; `on_disk`: there, and with
+/// its name, when this returns.
+pub(super) fn new_note(end: &str, text: &str, on_disk: bool) -> Option<PathBuf> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     // Never a name given before: `forget` of a `Part` whose note is gone would remove another's.
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let whole = std::path::absolute(path).ok()?;
     let dir = notes()?;
     std::fs::create_dir_all(&dir).ok()?;
     loop {
-        let note = dir.join(format!("{}-{}", crate::other_windows::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let note = dir.join(format!("{}-{}", crate::other_windows::id(), NEXT.fetch_add(1, Ordering::Relaxed))).with_extension(end);
         match crate::temp_file::new_private(&note) {
-            Ok(mut f) => return f.write_all(whole.to_str()?.as_bytes()).is_ok().then_some(note),
+            Ok(mut f) => {
+                let written = f.write_all(text.as_bytes()).and_then(|()| if on_disk { f.sync_all() } else { Ok(()) });
+                drop(f);
+                if written.is_ok() && (!on_disk || folder_on_disk(&dir).is_ok()) {
+                    return Some(note);
+                }
+                forget(Some(&note));
+                return None;
+            }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(_) => return None,
         }
     }
 }
 
-fn forget(note: Option<&Path>) {
+pub(super) fn forget(note: Option<&Path>) {
     if let Some(note) = note {
         let _ = std::fs::remove_file(note);
     }
@@ -218,8 +231,11 @@ fn forget_older(path: &Path, own: Option<&Path>) {
     }
 }
 
-/// What a note says: the hidden name, and that of a file to keep (`keep_as`).
+/// What a note says: the hidden name, and that of a file to keep (`keep_as`). Not one of originals.
 fn read(note: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    if unfinished::is_note(note) {
+        return None;
+    }
     let text = std::fs::read_to_string(note).ok()?;
     let (path, keep) = match text.split_once('\0') {
         Some((path, keep)) => (path, Some(PathBuf::from(keep))),
@@ -244,8 +260,15 @@ pub(crate) fn tidy() {
 // ponytail: one thread for all of them: a share that never answers keeps the notes after it for
 // another start. One thread for each folder, if that is ever seen.
 pub(super) fn tidy_away(notes: &Path) -> Option<std::thread::JoinHandle<()>> {
-    let found: Vec<Found> = std::fs::read_dir(notes).ok()?.flatten().map(|e| (e.path(), read(&e.path()))).collect();
-    (!found.is_empty()).then(|| crate::logging::spawn_named("crypt-tidy", move || follow(found)))
+    let (originals, parts): (Vec<PathBuf>, Vec<PathBuf>) = std::fs::read_dir(notes).ok()?.flatten().map(|e| e.path()).partition(|n| unfinished::is_note(n));
+    let found: Vec<Found> = parts.into_iter().map(|note| { let said = read(&note); (note, said) }).collect();
+    (!originals.is_empty() || !found.is_empty()).then(|| {
+        crate::logging::spawn_named("crypt-tidy", move || {
+            // First, an encrypted file that has to have its name back: the originals ask for it.
+            follow(found);
+            originals.iter().filter(|note| unfinished::finish(note)).for_each(|note| forget(Some(note)));
+        })
+    })
 }
 
 fn follow(mut found: Vec<Found>) {
@@ -291,7 +314,7 @@ fn followed(note: &Path, path: &Path, keep: Option<&Path>, old: &[Found]) -> boo
 }
 
 /// Whether the folder of `path` answers, and is one.
-fn folder_there(path: &Path) -> bool {
+pub(super) fn folder_there(path: &Path) -> bool {
     #[cfg(test)]
     while path.parent().is_some_and(|dir| SILENT.lock().unwrap().iter().any(|s| s == dir)) {
         std::thread::sleep(std::time::Duration::from_millis(5));

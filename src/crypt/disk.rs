@@ -113,6 +113,24 @@ pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
     Ok(Some((disk, number, 0, 0)))
 }
 
+/// What tells the file open as `file` from any other after a restart too: its number, and that of its
+/// disk as the disk itself has it, where `node` has one that depends on what was connected first.
+/// `None` when either is not there: FAT and exFAT, some disks of other programs (FUSE).
+pub(super) fn lasting(file: &File) -> Option<(u64, u64)> {
+    let (disk, number, ..) = node(file).ok()??;
+    #[cfg(unix)]
+    let disk = {
+        let _ = disk;
+        // SAFETY: a plain structure filled by the call, on a file that stays open meanwhile.
+        let (ok, fs) = unsafe {
+            let mut fs: libc::statvfs = std::mem::zeroed();
+            (libc::fstatvfs(std::os::fd::AsRawFd::as_raw_fd(file), &mut fs) == 0, fs)
+        };
+        if ok { fs.f_fsid } else { 0 }
+    };
+    (disk != 0).then_some((disk, number))
+}
+
 /// Disk and number of the file open as `file`: they tell it from the others as long as it is open,
 /// on FAT too.
 #[cfg(unix)]

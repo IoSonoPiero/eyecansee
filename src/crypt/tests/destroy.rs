@@ -188,7 +188,7 @@ fn another_file_under_the_name_is_not_deleted() {
         return; // Windows does not let a file open so be moved
     }
     std::fs::write(&src, b"never encrypted").unwrap();
-    let r = originals::delete(&src, &open);
+    let r = originals::delete(&src, &d.at("in/.0123456789abcdef"), &open);
     assert!(cfg!(windows) || r == Err(Left::Changed), "{r:?}");
     assert_eq!(std::fs::read(&src).unwrap(), b"never encrypted");
     assert_eq!(tree_names(&d.at("in")), ["a"]);

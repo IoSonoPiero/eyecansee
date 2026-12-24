@@ -29,6 +29,7 @@ mod originals;
 mod part;
 #[cfg(test)]
 mod tests;
+mod unfinished;
 mod verify;
 
 pub(crate) use part::{Part, tidy};
@@ -174,9 +175,9 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     disk::room(dir, needed)?;
     disk::file_fits(dir, needed)?;
     let (mut part, file) = part::Part::file(wanted)?;
-    let out = aged::seal(std::io::BufWriter::new(file), password, work)?;
+    let out = aged::seal(std::io::BufWriter::new(unfinished::Printed::new(file)), password, work)?;
     let out = if is_archive(items) { archive::write(&mut list, out, p)? } else { list.write_one(out, p)? };
-    let file = out.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map_err(Error::Write)?;
+    let (file, print) = out.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map_err(Error::Write)?.end();
     if !is_archive(items) {
         // The date of the original, which decrypting gives back; an archive has its own of each file.
         list.items[0].date(&file);
@@ -190,7 +191,7 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     // From here on it can be the only copy left.
     part.keep_as(wanted)?;
     let path = part.publish(wanted)?;
-    let checked = checked.map(|c| c.named(&path)).transpose()?;
+    let checked = checked.map(|c| c.named(&path, print)).transpose()?;
     Ok(Encrypted { path, files, skipped, checked })
 }
 
