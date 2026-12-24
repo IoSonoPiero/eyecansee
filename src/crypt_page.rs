@@ -46,12 +46,19 @@ pub(crate) fn wipe(typed: &mut String) -> SecretString {
 }
 
 impl Window {
-    pub(crate) fn new(base: String, items: Vec<(String, PathBuf)>) -> Option<Self> {
+    /// `chosen`: how many of the `items` were chosen, the first ones; after them the sidecars of the
+    /// photos among those.
+    pub(crate) fn new(base: String, items: Vec<(String, PathBuf)>, chosen: usize) -> Option<Self> {
         let (listed, path) = items.first()?;
         let dir = path.parent()?.to_path_buf();
         let end = if items.len() > 1 || listed.ends_with('/') { ZIP_AGE } else { AGE };
-        // Several items take the name of their folder; in the root of a disk, that of the first.
-        let after = if items.len() > 1 { dir.file_name().or(path.file_name())? } else { path.file_name()? };
+        // Several items take the name of their folder; in the root of a disk, that of the first. A
+        // photo with its sidecar the photo's, without its ending: decrypted, it is a folder.
+        let after = match items.len() {
+            1 => path.file_name()?,
+            _ if chosen == 1 => path.file_stem()?,
+            _ => dir.file_name().or(path.file_name())?,
+        };
         let promise = Arc::new(OnceLock::new());
         let (asked, all) = (promise.clone(), items.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
         std::thread::spawn(move || asked.set(crypt::promise_of(&all)));
@@ -91,7 +98,10 @@ impl App {
     /// Encrypt with a password…, on the item clicked or on those chosen.
     pub(crate) fn open_encrypt(&mut self, path: Option<String>) {
         match self.encrypted_items(path) {
-            Ok(items) => self.crypt.encrypt = Window::new(self.base.clone(), items),
+            Ok(items) => {
+                let chosen = items.len();
+                self.crypt.encrypt = Window::new(self.base.clone(), self.with_sidecars(items), chosen);
+            }
             Err(why) => log!("encrypt: not opened, {why}"),
         }
     }

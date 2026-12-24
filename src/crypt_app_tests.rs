@@ -174,6 +174,43 @@ fn ctrl_z_does_not_give_the_password_back() {
     }
 }
 
+/// D263: the sidecar of a photo goes with it, seen before (two items, one archive, the photo's name)
+/// and destroyed with it; decrypted, both are back. One shared with a photo not chosen stays.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_photo_takes_its_sidecar() {
+    if own_folder("crypt_app::tests::a_photo_takes_its_sidecar") {
+        return;
+    }
+    for side in ["a.xmp", "a.CR2.xmp"] {
+        let dir = folder(&format!("crypt-{side}"), &[]);
+        for name in ["a.CR2", "b.CR2", "c.CR2", "c.NEF", "c.xmp", side] {
+            std::fs::write(dir.join(name), format!("made up, {name}")).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 4, "the folder");
+        // No sidecar, and one that is also of c.NEF, not chosen.
+        for (name, wanted) in [("b.CR2", "b.CR2.age"), ("c.CR2", "c.CR2.age")] {
+            let path = format!("{}{name}", h.app.dir);
+            h.app.open_encrypt(Some(path));
+            assert_eq!(h.app.crypt.encrypt.take().unwrap().name, wanted);
+        }
+        asked(&mut h, "a.CR2");
+        assert_eq!(h.app.crypt.encrypt.as_ref().unwrap().name, "a.zip.age");
+        h.keep_painted = true;
+        (0..2).for_each(|_| h.frame(Vec::new()));
+        let said = crate::save_dialogs::plain(&h.app.i18n.t_args("crypt-items", &[("n", "2")]));
+        assert!(h.painted.iter().any(|(t, _)| said.contains(t.trim()) && t.contains('2')), "{:?}", h.painted);
+        press(&mut h, "crypt-go-destroy");
+        h.until(|a| a.crypt.job.is_none() && a.notice.is_some(), "encrypted");
+        assert_eq!(names(&h), ["a.zip.age", "b.CR2", "c.CR2", "c.NEF", "c.xmp"], "{side} left in clear");
+        crate::crypt::decrypt(&dir.join("a.zip.age"), &dir, &PASSWORD.to_string().into(), &Default::default()).unwrap();
+        for name in ["a.CR2", side] {
+            assert_eq!(std::fs::read_to_string(dir.join("a").join(name)).unwrap(), format!("made up, {name}"));
+        }
+    }
+}
+
 /// A job that never ends, no thread behind it.
 fn made_up(h: &Harness, phase: Phase) -> Job {
     let job = Job { progress: Arc::default(), base: h.app.base.clone(), dir: h.app.dir.clone(), items: Vec::new() };

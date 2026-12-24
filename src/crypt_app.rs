@@ -70,6 +70,19 @@ impl App {
         self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.batch.is_some() || self.quit_jobs().iter().any(|j| !matches!(j, Download | Duplicates | Update))
     }
 
+    /// `items` and, after them, the sidecars of the photos among them (D263): those a deletion of
+    /// the photos takes too (`sidecar_follow::along`).
+    pub(crate) fn with_sidecars(&self, mut items: Vec<(String, PathBuf)>) -> Vec<(String, PathBuf)> {
+        let Some(loader) = &self.loader else { return items };
+        let photos: Vec<String> = items.iter().map(|(p, _)| p.clone()).collect();
+        for side in loader.sidecars_along(&photos) {
+            if !photos.contains(&side) && let Some(file) = loader.store().local_file(&side) {
+                items.push((side, file));
+            }
+        }
+        items
+    }
+
     /// The items clicked or chosen for Encrypt and Decrypt, as listed and on the disk; or why not.
     /// Only on the disks of this computer (S6), all of them, and never in a trash.
     pub(crate) fn crypt_chosen(&self, path: Option<String>) -> Result<Vec<(String, PathBuf)>, String> {

@@ -212,6 +212,11 @@ impl Loader {
         self.op.clone()
     }
 
+    /// The sidecars that go with the `photos` of this computer (`sidecar_follow::along`), read now.
+    pub fn sidecars_along(&self, photos: &[String]) -> Vec<String> {
+        self.rt.block_on(crate::sidecar_follow::along(&self.op, photos))
+    }
+
     /// The same place through `op`: a phone opened anew (#40, `phone_session`).
     pub fn with_store(&self, op: Store) -> Self {
         Self::new(self.rt.clone(), op, self.base.clone(), self.tx.clone(), self.ctx.clone())

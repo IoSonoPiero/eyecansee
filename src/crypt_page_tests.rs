@@ -2,7 +2,7 @@ use super::*;
 
 /// A window on made-up items, not on the disk.
 fn window(names: &[&str]) -> Window {
-    Window::new("/".into(), names.iter().map(|n| (n.to_string(), Path::new("/").join(n))).collect()).unwrap()
+    Window::new("/".into(), names.iter().map(|n| (n.to_string(), Path::new("/").join(n))).collect(), names.len()).unwrap()
 }
 
 /// S2, S9: one file keeps its name, a folder or several items become an archive.
@@ -11,6 +11,9 @@ fn the_name_it_opens_with() {
     assert_eq!(window(&["made/up/a.jpg"]).name, "a.jpg.age");
     assert_eq!(window(&["made/up/Trip/"]).name, "Trip.zip.age");
     assert_eq!(window(&["made/up/a.jpg", "made/up/b.jpg"]).name, "up.zip.age");
+    // A photo alone, its sidecar with it (D263).
+    let both = ["made/up/a.CR2", "made/up/a.xmp"].map(|n| (n.to_string(), Path::new("/").join(n)));
+    assert_eq!(Window::new("/".into(), both.to_vec(), 1).unwrap().name, "a.zip.age");
 }
 
 /// The ending taken away comes back; what is not a name is refused.
