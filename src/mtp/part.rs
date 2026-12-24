@@ -47,6 +47,8 @@ pub(super) type Held = Box<dyn Fn(&str) -> bool>;
 
 #[cfg(test)]
 thread_local! {
+    /// How much later than now the listings of this thread look at the hidden files (`now`).
+    pub(super) static LATER: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
     /// While it says so of a folder, a listing of it answered on this thread is not looked at yet (`answered`).
     pub(super) static HELD: std::cell::RefCell<Option<Held>> = const { std::cell::RefCell::new(None) };
 }
@@ -129,25 +131,42 @@ fn alive(pid: u32) -> bool {
     !cfg!(target_os = "linux") || std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
+/// Whether a hidden file named `name` (`is_part`), of `size` bytes on the phone, is smaller than
+/// the whole file its name tells: surely cut short. One as big may be whole, and is never deleted
+/// by itself, whoever wrote it and however long ago (D312): a rest is better than a file lost.
+pub(super) fn cut(name: &str, size: u64) -> bool {
+    told(name).is_some_and(|(_, whole)| size < whole)
+}
+
+/// Now, as `left_behind` is told it; the tests move it on (`LATER`).
+pub(super) fn now() -> Instant {
+    #[cfg(test)]
+    return Instant::now() + LATER.get();
+    #[cfg(not(test))]
+    Instant::now()
+}
+
 /// Whether the hidden file `file` (`is_part`) of the phone `serial`, seen `now` by a listing, is
-/// surely the rest of a write cut short.
+/// surely the rest of a write cut short: never one that may be whole (`cut`).
 /// - One of this process: only if its write had ended before the listing was asked (`ended`, the
 ///   count taken then). Judged by how things are when the answer is looked at, a file that got its
 ///   name in between, whole, was taken for a rest and deleted, and in a move its original was
 ///   gone too.
-/// - One of another EyeCanSee (closed by force, say) that is smaller than the whole file its name
-///   tells: at once, when nobody can be writing it. `alone`: this phone is held as phones written
-///   in windows are, which one program at a time can do; and no process of this computer has the
-///   number in its name.
-/// - Any other, which may be whole or still being written: only once it has stayed as it is for
-///   five minutes under our eyes (`trash::settled`); a window lasts about 2 s.
+/// - One of another EyeCanSee (closed by force, say): at once, when nobody can be writing it.
+///   `alone`: this phone is held as phones written in windows are, which one program at a time
+///   can do; and no process of this computer has the number in its name.
+/// - Any other, which may still be written: only once it has stayed as it is for five minutes
+///   under our eyes (`trash::settled`); a window lasts about 2 s.
 pub(super) fn left_behind(serial: &str, file: &File, (ended, alone): (u64, bool), now: Instant) -> bool {
     let name = crate::source::name(&file.path);
+    if !cut(name, file.size) {
+        return false;
+    }
     if let Some(over) = OURS.lock().unwrap().names.get(name) {
         return over.is_some_and(|at| at <= ended);
     }
-    let cut = told(name).is_some_and(|(pid, size)| file.size < size && !alive(pid));
-    (alone && cut) || settled(&mut SEEN.lock().unwrap(), &format!("{serial} {}", file.path), file, now)
+    let nobody = told(name).is_some_and(|(pid, _)| !alive(pid));
+    (alone && nobody) || settled(&mut SEEN.lock().unwrap(), &format!("{serial} {}", file.path), file, now)
 }
 
 #[cfg(test)]
@@ -172,6 +191,7 @@ mod tests {
         drop(part);
         assert!(!left_behind("made-up", &file(&name, 5), (asked, true), at(9999)), "of this process, over only since the listing was asked");
         assert!(left_behind("made-up", &file(&name, 5), (ended(), true), at(0)), "of this process, over before the listing was asked");
+        assert!(!left_behind("made-up", &file(&name, 9), (ended(), true), at(9999)), "of this process, over, as big as the whole file");
         // Of an EyeCanSee that is no more: no process has this number, above any Linux gives.
         let gone = u32::MAX;
         let other = |pid: u32, size| file(&format!(".EyeCanSee-part-1-{pid}-3-9"), size);
@@ -180,9 +200,10 @@ mod tests {
         }
         assert!(!left_behind("made-up-b", &other(gone, 5), (0, false), at(0)), "a phone that others may be writing to");
         assert!(!left_behind("made-up-c", &other(std::process::id(), 5), (0, true), at(0)), "a process has its number");
-        // As big as its name tells, whole maybe: only once still for five minutes.
-        for (s, goes) in [(0, false), (299, false), (300, true)] {
-            assert_eq!(left_behind("made-up-d", &other(gone, 9), (0, true), at(s)), goes, "whole maybe, at {s} s");
+        // As big as its name tells, or bigger, whole maybe: never, however long it stays as it is (D312).
+        for (size, s) in [(9, 0), (9, 300), (9, 99_999), (12, 0), (12, 99_999)] {
+            assert!(!left_behind("made-up-d", &other(gone, size), (0, true), at(s)), "whole maybe, {size} bytes at {s} s");
+            assert!(!cut(crate::source::name(&other(gone, size).path), size));
         }
         // Of a process that may be writing it: growing, then still, then still for five minutes.
         for (size, s, goes) in [(5, 0, false), (7, 400, false), (7, 600, false), (7, 701, true)] {

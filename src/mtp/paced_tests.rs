@@ -218,13 +218,16 @@ fn mt62_a_write_cut_short_never_looks_whole() {
 }
 
 /// A hidden file that another EyeCanSee may be writing (a process of this computer has the number
-/// in its name), one as big as its name tells, whole maybe, and one only named alike are left
-/// alone by a listing (the time they may go: `part`).
+/// in its name), one as big as its name tells, whole maybe, one whose name tells no size and one
+/// only named alike are left alone by a listing. Five minutes later the first, still as it was,
+/// goes as the rest of a write cut short; the one that may be whole never goes by itself (D312),
+/// nor does one that tells no size.
 #[test]
 fn mt62_what_may_be_someone_elses_stays() {
     let v = Virtual::new("others", redmi());
     // 7 bytes each: the first of 99, the second of 7; no process has the number of the second.
-    let mut others = [format!(".EyeCanSee-part-1-{}-3-99", std::process::id()), format!(".EyeCanSee-part-1-{}-3-7", u32::MAX), ".EyeCanSee-part-notes.txt".to_string()];
+    let cut = format!(".EyeCanSee-part-1-{}-3-99", std::process::id());
+    let mut others = [cut.clone(), format!(".EyeCanSee-part-1-{}-3-7", u32::MAX), ".EyeCanSee-part-1-2-3".to_string(), ".EyeCanSee-part-notes.txt".to_string()];
     others.sort();
     others.iter().for_each(|n| std::fs::write(v.on_phone(n), b"made up").unwrap());
     let (phone, rt) = (v.open(), rt());
@@ -232,12 +235,16 @@ fn mt62_what_may_be_someone_elses_stays() {
         assert!(rt.block_on(phone.list(DCIM)).unwrap().files.is_empty());
     }
     assert_eq!(v.names(), others);
+    part::LATER.set(Duration::from_secs(5 * 60 + 1));
+    rt.block_on(phone.list(DCIM)).unwrap();
+    part::LATER.set(Duration::ZERO);
+    assert_eq!(v.names(), others.into_iter().filter(|n| *n != cut).collect::<Vec<_>>(), "five minutes later");
 }
 
 /// Defect 4: what an EyeCanSee closed by force left of a file, smaller than the whole file its
 /// hidden name tells, goes at the first listing of its folder in the next session, when nobody
 /// can be writing it: no process has the number in its name (where that can be asked: Linux).
-/// It waited for two listings five minutes apart, as one that may be whole still does.
+/// It waited for two listings five minutes apart. One as big as its name tells, whole maybe, stays.
 #[test]
 fn mt62_what_a_session_closed_by_force_left_goes_at_the_first_listing() {
     let v = Virtual::new("forced", redmi());
