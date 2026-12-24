@@ -203,20 +203,23 @@ fn from_phone(cut: bool) -> Pasted<Held> {
 
 /// Two files of this computer pasted into `DCIM/` of the virtual phone, the first with a name of
 /// 255 characters, one more than a phone holds: how it ended, what the phone holds, what is left
-/// on this computer, and the names left out.
-fn to_phone(cut: bool) -> Pasted<Held> {
+/// on this computer, and the names left out. With `side` the long name is the sidecar of the other
+/// file, which is asked alone and brings it along.
+fn to_phone(cut: bool, side: bool) -> Pasted<Held> {
     use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let long = format!("{}.jpg", "a".repeat(251));
-    let dir = Folder::new(&format!("to-phone-{cut}"), &[(&format!("pc/{long}"), SPACED), ("pc/b.jpg", PLAIN), ("phone/DCIM/", "")]);
+    let long = if side { format!("{}.jpg.xmp", "a".repeat(247)) } else { format!("{}.jpg", "a".repeat(251)) };
+    let photo = if side { long.trim_end_matches(".xmp") } else { "b.jpg" };
+    let chosen = if side { vec![photo] } else { vec![long.as_str(), photo] };
+    let dir = Folder::new(&format!("to-phone-{cut}-{side}"), &[(&format!("pc/{long}"), SPACED), (&format!("pc/{photo}"), PLAIN), ("phone/DCIM/", "")]);
     // A made-up serial.
-    let serial = format!("eyecansee-test-phone-names-{}-{cut}", std::process::id());
+    let serial = format!("eyecansee-test-phone-names-{}-{cut}-{side}", std::process::id());
     let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: dir.0.join("phone"), read_only: false };
     let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
     let device = register_virtual_device(&config);
     let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let (asked, r, refused) = rt.block_on(paste((&store_of(&dir.0.join("pc")), PC), &[&long, "b.jpg"], cut, (&phone, &format!("mtp://{serial}/")), "Internal storage/DCIM/"));
+    let (asked, r, refused) = rt.block_on(paste((&store_of(&dir.0.join("pc")), PC), &chosen, cut, (&phone, &format!("mtp://{serial}/")), "Internal storage/DCIM/"));
     let (on_phone, on_pc) = (dir.holds("phone/DCIM"), dir.holds("pc"));
     drop((phone, rt));
     unregister_virtual_device(device.location_id);
@@ -231,13 +234,28 @@ fn to_phone(cut: bool) -> Pasted<Held> {
 fn a_name_the_phone_refuses_is_left_out_and_the_paste_goes_on() {
     let long = format!("{}.jpg", "a".repeat(251));
     for cut in [false, true] {
-        let (asked, r, on_phone, on_pc, refused) = to_phone(cut);
+        let (asked, r, on_phone, on_pc, refused) = to_phone(cut, false);
         assert_eq!((asked, r, refused), (0, Ok(()), names(&[&long])), "cut {cut}");
         assert_eq!(on_phone, files(&[("b.jpg", PLAIN)]), "cut {cut}: on the phone");
         let left: &[(&str, &str)] = if cut { &[(&long, SPACED)] } else { &[(&long, SPACED), ("b.jpg", PLAIN)] };
         assert_eq!(on_pc, files(left), "cut {cut}: on this computer");
     }
     assert!(name_refused(&(crate::mtp::NAME_REFUSED, String::new())) && !name_refused(&("error-exists", String::new())));
+}
+
+/// The same for a sidecar whose name the phone refuses, its photo's taken (review of 24/12): in a
+/// move the photo went and the sidecar was deleted with it, on no side any more. It stays.
+#[test]
+fn a_sidecar_the_phone_refuses_stays_when_its_photo_moves() {
+    let photo = format!("{}.jpg", "a".repeat(247));
+    let side = format!("{photo}.xmp");
+    for cut in [false, true] {
+        let (asked, r, on_phone, on_pc, refused) = to_phone(cut, true);
+        assert_eq!((asked, r, refused), (0, Ok(()), names(&[&side])), "cut {cut}");
+        assert_eq!(on_phone, files(&[(&photo, PLAIN)]), "cut {cut}: on the phone");
+        let left: &[(&str, &str)] = if cut { &[(&side, SPACED)] } else { &[(&photo, PLAIN), (&side, SPACED)] };
+        assert_eq!(on_pc, files(left), "cut {cut}: on this computer");
+    }
 }
 
 /// The folder `album/` of a disk of this computer, with `foto.jpg ` (`spaced`) and, with `plain`,

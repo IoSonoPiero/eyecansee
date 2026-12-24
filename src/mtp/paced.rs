@@ -54,8 +54,9 @@ impl Phone {
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
-        // Refused with the bytes of the file on their way, Android answers nothing more.
-        if info.size > 0 && part::may_be_refused(&info.filename) {
+        // Refused with the bytes of the file on their way, Android answers nothing more; an empty
+        // file is asked too, for the refusal to tell the name.
+        if part::may_be_refused(&info.filename) {
             self.takes_name((storage, parent), path).await?;
         }
         let sent = match self.begin((storage, parent), info, path).await {
