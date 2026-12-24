@@ -123,6 +123,10 @@ pub enum Store {
 /// viewer showed them (`mark_gone`). The app reads the folder again (`App::notice_gone`).
 static GONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// The tests that take what `GONE` holds, one at a time: one would take what another waits for.
+#[cfg(test)]
+pub(crate) static GONE_TESTS: Mutex<()> = Mutex::new(());
+
 pub fn mark_gone(path: String) {
     GONE.lock().unwrap().push(path);
 }
@@ -313,9 +317,6 @@ mod tests {
         assert!(dir.join("album/folder").is_dir());
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-    /// The tests that take what `GONE` holds, one at a time.
-    static GONE_TESTS: Mutex<()> = Mutex::new(());
 
     /// A read of a file that is not there any more is noticed, so the folder gets read again.
     #[test]
