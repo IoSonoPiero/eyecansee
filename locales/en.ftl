@@ -499,13 +499,18 @@ move-left-why = { $n ->
    *[other] They arrived during the move, or they are not shown here: they stayed where they were, with their folders.
 }
 copy-failed-heading = { $n ->
-    [one] 1 file not copied
-   *[other] { $n } files not copied
+    [one] 1 item not copied
+   *[other] { $n } items not copied
 }
 # The same in a move.
 move-failed-heading = { $n ->
     [one] 1 file not moved
    *[other] { $n } files not moved
+}
+# The same with a folder among them; "one" is a folder alone.
+move-failed-heading-folders = { $n ->
+    [one] 1 folder not moved
+   *[other] { $n } files and folders not moved
 }
 copy-failed-why = { $n ->
     [one] The original stayed where it was.
@@ -531,6 +536,8 @@ error-pc-space = Not enough free space on this computer for **{ $detail }**: a b
     Free some space and try again.
 error-phone-full = The phone did not take the file: its storage is full, or the file is too big for it (on a FAT32 memory card a file must stay under 4 GB).
 error-phone-space = Not enough free space on the phone for **{ $detail }**.
+error-phone-not-made = The phone did not create **"{ $detail }"** and gives no reason. Try another name or another folder.
+error-phone-not-made-brief = the phone did not create it and gives no reason
 error-cancelled = Cancelled.
 error-too-deep = Copy stopped: too many folders one inside another in **{ $detail }**
 menu-about = About EyeCanSee

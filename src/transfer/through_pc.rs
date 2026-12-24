@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use bytes::Bytes;
 use tokio::sync::mpsc::{Receiver, Sender};
 
-use super::{Fail, Progress};
+use super::Progress;
+use super::item::outcome;
+use super::left_out::Fail;
 use crate::source::{Error, Store, name};
 
 /// From this size a file goes through the computer: smaller ones the phone copies in a few seconds,
@@ -216,7 +218,7 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
     let (read, first, write) = tokio::join!(from.send_chunks(src, size, tx, &unused, &p.cancel), counted(rx, relay, &p.done, false), staged.store.write_chunks(&staged.name, size, chunks));
     let undo = |n: u64| p.done.fetch_sub(n, Ordering::Relaxed);
-    if let Err(e) = super::outcome(read, write, &p.cancel) {
+    if let Err(e) = outcome(read, write, &p.cancel) {
         undo(first);
         return Err(e);
     }
@@ -227,7 +229,7 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
     let (read, second, write) = tokio::join!(staged.store.send_chunks(&staged.name, size, tx, &unused, &never), counted(rx, relay, &p.done, true), crate::replace::write_file(to, dest, size, chunks, existed));
     drop(staged);
-    let whole = match super::outcome(read, write, &never) {
+    let whole = match outcome(read, write, &never) {
         Ok(()) => to.size(dest).await.map_err(Fail::Stop).and_then(|s| if s == size { Ok(()) } else { Err(Fail::Stop(("error-copy-not-whole", shown.to_string()))) }),
         Err(e) => Err(e),
     };

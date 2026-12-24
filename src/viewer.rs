@@ -299,16 +299,12 @@ impl App {
     /// was opened again (audit 16/12, D6).
     pub(crate) fn let_viewed_go(&mut self) {
         self.full.clear();
-        self.frames.read.clear();
         #[cfg(feature = "pdf")]
         self.pdf.clear();
-        self.motion.read.clear();
-        self.pano.read.clear();
-        self.model.meshes.clear();
         // Opened again, a model starts from the default view, without the section left on.
         self.model.of = None;
         self.end_compare();
-        self.model.cad.drawings.clear();
+        self.beside_pictures_go();
         self.model.cad.keep_only(&[]);
         // Measure stays on; the index of the triangles is made again for the next model (audit M.2).
         self.model.measure.finder.forget();
@@ -1277,8 +1273,9 @@ mod tests {
     /// D317, as #348 for a drawing: the loader sends a 3D model first and its picture later, and
     /// leaving the viewer in between dropped the model and kept the picture that came after: opened
     /// again, the model was that picture, flat, never read again. It is read again, once, and that
-    /// picture is not shown meanwhile; a drawing is read again too. The answers of the loader are
-    /// given one at a time (`Slow`), no waiting on times.
+    /// picture is not shown meanwhile; a drawing is read again too, and a panorama is a sphere
+    /// again. What comes with the viewer closed is not kept, picture and all (24/12). The answers
+    /// of the loader are given one at a time (`Slow`), no waiting on times.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn closed_before_its_picture_a_model_is_read_again() {
@@ -1288,18 +1285,19 @@ mod tests {
         }
         let cases = [Left::BeforeItsPicture, Left::OpenedAgainBeforeIt, Left::AsANeighbour, Left::BeforeBoth];
         let mut flat = Vec::new();
-        for (k, (name, left)) in ["a.obj", "c.dxf"].into_iter().flat_map(|n| cases.map(|c| (n, c))).enumerate() {
+        for (k, (name, left)) in ["a.obj", "c.dxf", "p.jpg"].into_iter().flat_map(|n| cases.map(|c| (n, c))).enumerate() {
             // Made up: one triangle, one line.
             let dir = folder(&format!("viewer-d317-{k}"), &["b.png"]);
             std::fs::write(dir.join("a.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
             std::fs::write(dir.join("c.dxf"), "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n").unwrap();
+            std::fs::write(dir.join("p.jpg"), panorama_jpeg()).unwrap();
             let mut h = Harness::new(&dir);
-            h.until(|a| a.files().len() == 3, "the files listed");
+            h.until(|a| a.files().len() == 4, "the files listed");
             h.app.watcher = None;
             let slow = Slow::new(&mut h.app);
             let i = h.app.files().iter().position(|f| f.path.ends_with(name)).unwrap();
             let path = h.app.files()[i].path.clone();
-            let whole = |a: &App| a.model.meshes.contains_key(&path) || a.model.cad.drawings.contains_key(&path);
+            let whole = |a: &App| a.model.meshes.contains_key(&path) || a.model.cad.drawings.contains_key(&path) || a.pano.read.contains_key(&path);
             let open = |h: &mut Harness, i: usize| {
                 h.app.activate(i);
                 h.frame(Vec::new());
@@ -1313,12 +1311,12 @@ mod tests {
                 slow.give(m);
                 h.frame(Vec::new());
             };
-            open(&mut h, if left == Left::AsANeighbour { 1 } else { i });
+            open(&mut h, if left == Left::AsANeighbour { i.abs_diff(1) } else { i });
             assert!(h.app.pending.contains(&i), "{name}, {left:?}: not asked for: {:?}", h.app.pending);
             if left == Left::BeforeBoth {
                 close(&mut h);
             }
-            give(&mut h, slow.its(i));
+            give(&mut h, if name == "p.jpg" { slow.next(|m| matches!(m, crate::loader::Msg::Pano(p, _) if *p == path)) } else { slow.its(i) });
             if left != Left::BeforeBoth {
                 assert!(whole(&h.app), "{name}, {left:?}: what came before its picture not kept");
                 close(&mut h);
@@ -1330,6 +1328,9 @@ mod tests {
             // a frame is drawn. (A drawing's is how the drawing looks: it stays while it is read.)
             let alone = |a: &App| name == "a.obj" && a.viewing == Some(i) && !whole(a) && matches!(a.full.get(&i), Some(Ok(_)));
             give(&mut h, slow.picture(i));
+            if h.app.viewing.is_none() {
+                assert!(!whole(&h.app) && h.app.full.is_empty(), "{name}, {left:?}: kept with the viewer closed");
+            }
             let mut seen_alone = alone(&h.app);
             open(&mut h, i);
             seen_alone |= alone(&h.app);

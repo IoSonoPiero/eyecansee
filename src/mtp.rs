@@ -49,14 +49,15 @@ pub(crate) mod turn;
 #[cfg(test)]
 mod two_phones;
 mod undo;
+mod unexplained;
 mod unseen;
 mod wait;
 mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
 #[cfg(test)]
-pub(crate) use cache::{READ, REFUSED};
-pub(crate) use {across::unanswering, refused::NAME_REFUSED};
+pub(crate) use {cache::{READ, REFUSED}, unexplained::LISTED_ONLY};
+pub(crate) use {across::unanswering, refused::NAME_REFUSED, unexplained::UNEXPLAINED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
@@ -110,6 +111,8 @@ pub struct Phone {
     tidy_at: Mutex<Option<std::time::Instant>>,
     /// How the files written to it go, in windows or in one piece (`paced`).
     ways: paced::Ways,
+    /// Folders it did not make in this session, which it may list all the same (`unexplained`).
+    not_made: Mutex<HashSet<String>>,
 }
 
 /// A read from this far into a file that takes longer than `RANGE_SLOW` means no partial reads.
@@ -237,6 +240,7 @@ impl Phone {
             ranges_slow: Default::default(),
             tidy_at: Mutex::new(Some(std::time::Instant::now())),
             ways: Default::default(),
+            not_made: Default::default(),
         }
     }
 
@@ -574,7 +578,7 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
         let t = std::time::Instant::now();
-        let objects = self.queued("walk", dir, storage.list_objects(handle)).await.map_err(error)?;
+        let objects = self.queued("walk", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         p.found.fetch_add(objects.len(), Ordering::Relaxed);
         self.read_whole(dir, t.elapsed());
         let mut found = Vec::new();
@@ -634,7 +638,19 @@ impl Phone {
             return Ok(());
         }
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
-        let h = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await.map_err(error)?;
+        // Refused, a folder stays in the phone's listings until its next session (24/12), so its name
+        // is asked first, as a file's. Not for a dot or a blank at its end alone: never refused.
+        if part::may_be_refused(source::name(dir).trim_end_matches(['.', ' '])) {
+            self.takes_name((&storage, parent), dir).await?;
+        }
+        let made = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await;
+        #[cfg(test)]
+        let made = unexplained::answer(dir, made);
+        let h = match made {
+            Ok(h) => h,
+            Err(e) => return self.folder_not_made(dir, error(e)).await,
+        };
+        self.not_made.lock().unwrap().remove(dir);
         self.handles.lock().unwrap().insert(dir.to_string(), h);
         self.read_whole(dir, std::time::Duration::ZERO);
         Ok(())

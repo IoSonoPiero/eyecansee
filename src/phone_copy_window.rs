@@ -57,13 +57,14 @@ impl App {
 
     /// What the window knows now.
     fn phone_copy_seen(p: &transfer::Progress) -> transfer::Seen {
+        let (files, done, total) = p.counted();
         transfer::Seen {
             file: p.by_phone.file(),
             current: p.current.lock().unwrap().clone(),
-            files: p.files.load(Ordering::Relaxed),
+            files,
             files_total: p.files_total.load(Ordering::Relaxed),
-            done: p.done.load(Ordering::Relaxed),
-            total: p.total.load(Ordering::Relaxed),
+            done,
+            total,
             big: p.by_phone.big(),
             cancelling: p.cancel.load(Ordering::Relaxed),
             through_pc: p.staging.lock().unwrap().is_some(),

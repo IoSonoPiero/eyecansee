@@ -27,7 +27,8 @@ impl Phone {
     /// renamed was back under its old name too, and the next write that found that name taken
     /// deleted the file (a save, its hidden new file of before: the image just saved).
     pub(super) async fn children(&self, dir: &str, storage: &Storage, handle: Option<ObjectHandle>) -> Result<Vec<ObjectInfo>, mtp_rs::Error> {
-        let objects = storage.list_objects(handle).await?;
+        let mut objects = storage.list_objects(handle).await?;
+        self.without_not_made(dir, storage, &mut objects).await;
         let found = objects.iter().map(|o| (cache::child(dir, &o.filename, o.is_folder()), o.handle)).collect();
         cache::listed(&mut self.handles.lock().unwrap(), dir, found);
         Ok(objects)

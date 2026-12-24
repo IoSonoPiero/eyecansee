@@ -1,0 +1,94 @@
+//! What a paste leaves out and goes on (`not_copied`): a file not read, one whose name a phone does
+//! not take (`name_refused`), a folder with all it holds; and the folders it makes (`make_folder`).
+
+use std::sync::atomic::Ordering;
+
+use super::item::Present;
+use super::{Error, Progress, Store, name, name_refused, parent};
+
+/// Whether the item `from`, not made as `dest` for `e`, is left out of the paste, said at the end: a
+/// phone that does not take its name (`name_refused`), or named no reason (`mtp::UNEXPLAINED`),
+/// which goes with the files not copied, each with why.
+fn left_to_say((from, dest): (&str, &str), e: &Error, p: &Progress) -> bool {
+    let unexplained = e.0 == crate::mtp::UNEXPLAINED;
+    if unexplained {
+        p.failed.lock().unwrap().push((from.to_string(), (e.0, name(dest).to_string())));
+    } else if name_refused(e) {
+        p.refused.lock().unwrap().push(from.to_string());
+    } else {
+        return false;
+    }
+    log!("paste: {from:?} left out, not made by the phone: {e:?}");
+    true
+}
+
+/// An item left out of the copy, `file` one the box counts, of `size` bytes with what stays with
+/// it: gone by for the box (`Progress::counted`), whose bar did not come to its end (24/12). `was`:
+/// the bytes copied before it; those of a file read in part are not counted.
+pub(super) fn not_to_come(p: &Progress, file: bool, size: u64, was: u64) {
+    p.done.store(was, Ordering::Relaxed);
+    p.left_files.fetch_add(usize::from(file), Ordering::Relaxed);
+    p.left_bytes.fetch_add(size, Ordering::Relaxed);
+}
+
+/// The folder `dest` made for `from`, if it is not there; `false` when the phone does not take its
+/// name, or refuses it for no reason it names (`left_to_say`). `merge`: in a merge, the names
+/// there, and whether it is below the folder merged: Undo is then told of one that was not there.
+pub(super) async fn make_folder(to: &Store, (from, dest): (&str, &str), merge: Option<(&mut Present, bool)>, p: &Progress) -> Result<bool, Error> {
+    let mut new = false;
+    if let Some((there, below)) = merge {
+        new = below && there.has(to, dest).await == Some(false);
+        there.made(to, dest).await;
+    }
+    let made = to.create_dir(dest).await;
+    if let Err(e) = &made
+        && left_to_say((from, dest), e, p)
+    {
+        return Ok(false);
+    }
+    if new {
+        p.made_dir(from, dest);
+    }
+    made.map(|()| true)
+}
+
+/// Why a file was not copied (`copy_file`).
+pub(super) enum Fail {
+    /// Its source could not be read: the copy goes on without it (`left_out`).
+    Source(Error),
+    /// Anything else (the destination, Cancel): the copy stops.
+    Stop(Error),
+}
+
+/// Whether the file `path` of the source was left out of the copy: not read (`Progress::failed`),
+/// the file it would replace kept by a trash that refused it (`Progress::not_replaced`), or its
+/// name refused by the phone (`Progress::refused`): a sidecar moved with its photo stays then.
+pub(super) fn failed(path: &str, p: &Progress) -> bool {
+    p.refused.lock().unwrap().iter().any(|f| f == path) || p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
+}
+
+/// The file `src` that could not be read, `e`: left out, and the copy goes on, unless its folder
+/// cannot be reached either (a server gone, a phone unplugged): then the copy stops with `e`, as
+/// waiting for every file left would take long and copy nothing.
+async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(), Error> {
+    if let Err(gone) = from.check_dir(&parent(src)).await {
+        log!("paste: {src:?} not read ({e:?}), and its folder cannot be reached ({gone:?}): stopping");
+        return Err(e);
+    }
+    log!("paste: {src:?} left out, not read: {e:?}");
+    p.failed.lock().unwrap().push((src.to_string(), e));
+    Ok(())
+}
+
+/// The file `from`, not copied to `dest` for `fail`: left out, said at the end, and the copy goes
+/// on; an error when it stops there.
+pub(super) async fn not_copied(op: &Store, (from, dest): (&str, &str), fail: Fail, p: &Progress) -> Result<(), Error> {
+    match fail {
+        // The trash refused the file it would replace (#377).
+        Fail::Stop(e) if e.0 == crate::fault::REPLACED_TRASH => p.not_replaced.lock().unwrap().push((from.to_string(), dest.to_string(), e)),
+        Fail::Stop(e) if left_to_say((from, dest), &e, p) => {}
+        Fail::Stop(e) => return Err(e),
+        Fail::Source(e) => left_out(op, from, e, p).await?,
+    }
+    Ok(())
+}

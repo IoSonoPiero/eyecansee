@@ -103,9 +103,7 @@ impl App {
             self.ask_print(ctx);
         }
         self.turn_keeps_to_its_file();
-        if let Some(current) = self.viewing {
-            self.prefetch_full(current);
-        }
+        self.hold_for_viewer();
         if self.card_lets_go()
             && let Some(gpu) = &mut self.model.gpu
         {

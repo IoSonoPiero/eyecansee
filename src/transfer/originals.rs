@@ -478,7 +478,7 @@ async fn remove_if_empty(from: &Store, dir: &str, (walked, stay): (&HashSet<&str
     let said = |path: &str| {
         let folder = format!("{path}/");
         let named = |list: &[String]| list.iter().any(|l| *l == path || *l == folder);
-        walked.contains(folder.as_str()) || stay.contains(path) || named(&p.refused.lock().unwrap()) || named(&p.links_skipped.lock().unwrap()) || super::failed(path, p)
+        walked.contains(folder.as_str()) || stay.contains(path) || named(&p.refused.lock().unwrap()) || named(&p.links_skipped.lock().unwrap()) || super::failed(path, p) || super::failed(&folder, p)
     };
     let mut left: Vec<String> = names.iter().map(|n| format!("{dir}{n}")).filter(|path| !said(path)).collect();
     left.sort();

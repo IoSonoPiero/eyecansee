@@ -406,6 +406,8 @@ mod tests {
         let mut h = Harness::new(&dir);
         let path = h.app.files()[0].path.clone();
         h.app.model.cad.drawings.insert(path.clone(), Arc::new(drawing));
+        // Its picture still to come: without the viewer the drawing goes with it (`beside_pictures_go`).
+        h.app.pending.insert(0);
         h.app.model.cad.sheet = (path.clone(), sheet);
         (h, path)
     }

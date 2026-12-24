@@ -913,6 +913,8 @@ mod tests {
         ];
         REBUILT.with(|n| n.set(0));
         h.app.deleting.left = 40;
+        // A picture for the viewer is kept only while it is open (`on_loaded`).
+        h.app.viewing = Some(50);
         let mut between = between.into_iter();
         for i in 0..40 {
             h.app.tx.send(Msg::Deleted(path(i), crate::source::Deletion::SystemTrash, Ok(()))).unwrap();

@@ -1,0 +1,201 @@
+//! One item of a paste copied (`copy_item`), file by file (`copy_file`), and the names already where
+//! a merge puts them (`Present`).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::left_out::{Fail, make_folder, not_copied, not_to_come};
+use super::{Clip, Error, Names, Planned, Progress, Store, keep_thumbnail, name, parent, through_pc};
+use crate::thumbcache;
+
+/// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
+/// Returns what of it was copied, its sidecars apart: the item, and below a folder each folder and
+/// file found, as `originals::delete` wants them.
+pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, list: Vec<(String, String, u64)>, there: &mut Present, p: &Progress) -> Result<Vec<String>, Error> {
+    let merging = src.ends_with('/') && *exists;
+    let photos = list.len() - sides.len();
+    let mut copied = Vec::new();
+    // The folders whose name the phone does not take: nothing below them is copied.
+    let mut without: Vec<String> = Vec::new();
+    let of_sides: u64 = list[photos..].iter().map(|(_, _, size)| size).sum();
+    // The item `i` left out, a photo with its sidecars.
+    let left = |i: usize, from: &str, size, was| not_to_come(p, i < photos && !from.ends_with('/'), if i < photos { size + of_sides } else { size }, was);
+    for (i, (from, dest, size)) in list.into_iter().enumerate() {
+        let was = p.done.load(Ordering::Relaxed);
+        if without.iter().any(|dir| from.starts_with(dir)) {
+            left(i, &from, size, was);
+            continue;
+        }
+        if from.ends_with('/') {
+            if !make_folder(to, (&from, &dest), merging.then_some((&mut *there, i > 0)), p).await? {
+                without.push(from);
+                continue;
+            }
+        } else {
+            if p.cancel.load(Ordering::Relaxed) {
+                return Err(("error-cancelled", String::new()));
+            }
+            *p.current.lock().unwrap() = name(&from).to_string();
+            // Whether a file is already where it goes: a file pasted over one, or one of a
+            // folder that merges into another; in a new folder nothing is there.
+            let existed = match i.checked_sub(photos) {
+                Some(side) => Some(sides[side].2),
+                None if merging => there.has(to, &dest).await,
+                None => Some(*exists),
+            };
+            if let Err(fail) = copy_file(&clip.op, &from, (to, &dest, existed), size, p).await {
+                not_copied(&clip.op, (&from, &dest), fail, p).await?;
+                left(i, &from, size, was);
+                // A photo not copied: its sidecars stay with it, not copied either.
+                if i < photos && !sides.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            if clip.cut && clip.op.local_file(&from).is_some() {
+                p.sent.lock().unwrap().insert(from.clone(), size);
+            }
+            keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
+            // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
+            if merging || i >= photos {
+                p.arrived(&from, &dest);
+            }
+            if i < photos {
+                p.files.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        p.touched.lock().unwrap().push(parent(&dest));
+        p.came_into(parent(&dest));
+        if i < photos {
+            copied.push(from);
+        }
+    }
+    Ok(copied)
+}
+
+/// The names already in the destination folders of a merge, each folder read once, when its first
+/// file is copied: asking for every file whether it is there cost a request each (#90 follow-up).
+/// A folder the merge makes is empty.
+pub(super) struct Present(HashMap<String, Names>);
+
+impl Present {
+    /// Starting with the names of `dir`, read already.
+    pub(super) fn new(dir: &str, names: Names) -> Self {
+        Present(HashMap::from([(dir.to_string(), names)]))
+    }
+
+    /// Is there an item at `path`, as the destination tells names (`Names`)? `None` if its folder
+    /// cannot be read (`write_file` asks then).
+    pub(super) async fn has(&mut self, to: &Store, path: &str) -> Option<bool> {
+        let dir = parent(path);
+        if !self.0.contains_key(&dir) {
+            self.0.insert(dir.clone(), Names::read(to, &dir).await.ok()?);
+        }
+        Some(self.0[&dir].contains(name(path)))
+    }
+
+    /// The folder `dir` is about to be made, if it is not there: it starts empty.
+    pub(super) async fn made(&mut self, to: &Store, dir: &str) {
+        if self.has(to, dir).await == Some(false) {
+            let empty = self.0[&parent(dir)].empty();
+            self.0.insert(dir.to_string(), empty);
+        }
+    }
+}
+
+/// A file of this computer being written: kept out of the listing and of the folder watcher
+/// until it is whole, as for conversions (`batch::Writing`); half written, its thumbnail was tried
+/// every 0.3 s and showed the error mark (Windows, phone to computer, 2026-10-31). The folder is
+/// read again once a second during the copy (`Progress::touched`), so it shows up then.
+pub(super) fn writing_guard(to: &Store, dest: &str) -> Option<crate::batch::Writing> {
+    to.local_file(dest).map(crate::batch::Writing::start)
+}
+
+/// A file of `size` bytes from `src` of `from` to `dest` of `to`; `existed`: whether something is
+/// already there (`replace::write_file`): a copy that fails leaves nothing, and a file it was
+/// replacing as it was (#90).
+pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
+    // Inside the same phone: copied by the phone itself. Through the computer the upload would
+    // hold the phone while waiting for the download of the same file from it.
+    if let (Store::Mtp(a), Store::Mtp(b)) = (from, to)
+        && std::sync::Arc::ptr_eq(a, b)
+    {
+        // A big one through the computer, with a bar and Cancel (`through_pc`).
+        if through_pc::by_computer(size, src, dest, a.alone_limit(dest)) {
+            return through_pc::copy(from, src, (to, dest, existed), size, p).await;
+        }
+        p.by_phone.begin(name(src), size);
+        // Cancel while the phone copies inside one storage: the phone ends the file, then the copy
+        // it made goes and the paste stops there (`by_phone::undone`, #354).
+        let never = AtomicBool::new(false);
+        let cancel = if p.by_phone.undone(src, dest) { &p.cancel } else { &never };
+        if existed == Some(false) {
+            a.still_free(dest).await.map_err(Fail::Stop)?;
+        }
+        let r = a.copy_inside(src, dest, cancel).await;
+        // The file there may be another one now: the copy kept of a picture opened is no longer
+        // it (#357; audit 6/12 T.4, as `replace::write_replacing`). Also after an error: the copy
+        // over may have stopped once the file had taken the place.
+        crate::open_copy::forget(to, dest);
+        r.map_err(Fail::Stop)?;
+        p.by_phone.end(size);
+        p.done.fetch_add(size, Ordering::Relaxed);
+        return Ok(());
+    }
+    // A phone must receive a file whole: an upload broken off halfway left it answering nothing
+    // ("operation timed out" for every listing, POCO X7 Pro, 2026-10-22). There Cancel waits for
+    // the end of the file being copied, which stays.
+    let to_phone = matches!(to, Store::Mtp(_));
+    let never = AtomicBool::new(false);
+    let cancel = if to_phone { &never } else { &p.cancel };
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let writing = writing_guard(to, dest);
+    // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
+    let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
+    // A phone takes the date only with the file, never after it (`keep_date`).
+    let dated = if to_phone { local_date(from, src).await } else { None };
+    let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)).await;
+    let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
+    if read.is_ok() && write.is_ok() {
+        keep_date(from, src, to, dest).await;
+    }
+    drop(writing);
+    if to_phone && read.is_ok() && write.is_ok() && p.cancel.load(Ordering::Relaxed) {
+        p.files.fetch_add(1, Ordering::Relaxed);
+        return Err(Fail::Stop(("error-cancelled", String::new())));
+    }
+    outcome(read, write, &p.cancel)
+}
+
+/// The copy `dest` of `to` gets the modification date of `src` of `from`, both on this computer's
+/// disks, as File Explorer and GNOME Files do; set while the copy is still hidden from the listing
+/// (`writing_guard`), which so reads its own date (notes/bozze/issue-data-di-modifica.md). A copy
+/// whose date cannot be set stays whole: the log says it.
+async fn keep_date(from: &Store, src: &str, to: &Store, dest: &str) {
+    let local = |op: &Store, path: &str| op.local_file(path).filter(|_| !op.gvfs(path));
+    let (Some(a), Some(b)) = (local(from, src), local(to, dest)) else { return };
+    let set = tokio::task::spawn_blocking(move || a.metadata().and_then(|m| m.modified()).and_then(|t| crate::source::set_modified(&b, t))).await;
+    if let Ok(Err(e)) = set {
+        log!("paste: {dest:?} keeps the date of its copy: {e}");
+    }
+}
+
+/// The modification date of `src` of `from` when it is on this computer's disks (`keep_date`),
+/// for its copy on a phone (DT).
+async fn local_date(from: &Store, src: &str) -> Option<std::time::SystemTime> {
+    let a = from.local_file(src).filter(|_| !from.gvfs(src))?;
+    tokio::task::spawn_blocking(move || a.metadata().and_then(|m| m.modified())).await.ok()?.ok()
+}
+
+/// What a copy of chunks came to, from its reading end and its writing end.
+pub(super) fn outcome(read: Result<(), Error>, write: Result<(), Error>, cancel: &AtomicBool) -> Result<(), Fail> {
+    match (read, write) {
+        (Err(e), _) if cancel.load(Ordering::Relaxed) => Err(Fail::Stop(e)),
+        // When the writer stops, the reader sees a closed channel ("error-cancelled"): the
+        // writer's error is the real one. Otherwise the reader stopped first, and the writer
+        // only says so: the source could not be read.
+        (Err(e), _) if e.0 != "error-cancelled" => Err(Fail::Source(e)),
+        (_, Err(e)) | (Err(e), Ok(())) => Err(Fail::Stop(e)),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}

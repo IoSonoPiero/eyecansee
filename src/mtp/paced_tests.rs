@@ -420,7 +420,7 @@ fn hidden_while_sent(v: &Virtual, rt: &tokio::runtime::Runtime, phone: &Phone, n
 }
 
 /// Moved to a phone that refuses the last rename (here a folder takes the name on the phone's
-/// disk): the error names the file, the original stays, nothing hidden is left. Defect 3: the
+/// disk) and does not say why: the file is left out, named, the original stays, nothing hidden is left. Defect 3: the
 /// phone still renames, which is asked at once with another hidden name, so the next files go in
 /// windows as before, and only then their originals go; one name refused left every file after it
 /// in one piece.
@@ -433,7 +433,9 @@ fn mt62_a_move_not_renamed_keeps_the_original() {
     let to = Store::Mtp(phone.clone());
     let moved = async |name: &str| {
         let clip = Clip { op: from.clone(), base: "/".into(), paths: vec![name.to_string()], cut: true, text: String::new() };
-        run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &Progress::default()).await.1
+        let p = Progress::default();
+        let r = run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &p).await.1;
+        r.map(|()| p.failed.into_inner().unwrap())
     };
     // The folder takes the name while the file waits half way under its hidden name.
     let a = rt.block_on(async {
@@ -446,9 +448,10 @@ fn mt62_a_move_not_renamed_keeps_the_original() {
         };
         tokio::join!(crate::source::HALF_WAY.scope(go.clone(), moved("a.mp4")), taking).0
     });
-    assert!(a.as_ref().is_err_and(|e| e.1.contains("a.mp4")), "the error names the file: {a:?}");
+    let name = || "a.mp4".to_string();
+    assert_eq!(a, Ok(vec![(name(), (super::UNEXPLAINED, name()))]), "left out, named");
     assert_eq!((pc.join("a.mp4").exists(), v.names()), (true, vec!["a.mp4".to_string()]), "the original stays, nothing hidden");
-    assert_eq!(rt.block_on(moved("b.mp4")), Ok(()));
+    assert_eq!(rt.block_on(moved("b.mp4")), Ok(Vec::new()));
     assert_eq!(std::fs::metadata(v.on_phone("b.mp4")).unwrap().len(), BIG);
     assert_eq!((pc.join("b.mp4").exists(), v.names()), (false, vec!["a.mp4".to_string(), "b.mp4".to_string()]));
     let (hidden, _, sent) = hidden_while_sent(&v, &rt, &phone, "c.mp4");
@@ -480,6 +483,28 @@ fn mt62_a_name_the_phone_may_refuse_is_not_sent_first() {
     }
     let (hidden, _, sent) = hidden_while_sent(&v, &rt, &phone, "a.mp4");
     assert_eq!((hidden, sent), (true, Ok(())), "(in windows under a hidden name, sent) an ordinary name after them");
+}
+
+/// A folder's name the phone may refuse is asked before the folder is (24/12): refused, it is said
+/// as a file's name, and nothing is there; taken, the folder is made, nothing left of the asking.
+/// The names of `mt62_a_name_the_phone_may_refuse_is_not_sent_first`, each refused by one system.
+/// One that only ends with a dot is a folder of its own beside the one without it.
+#[test]
+fn a_folder_name_the_phone_may_refuse_is_asked_first() {
+    let v = Virtual::new("folder-names", redmi());
+    let (phone, rt) = (v.open(), rt());
+    let (long, what) = ("\u{e8}".repeat(200), "what?".to_string());
+    let (refused, taken) = if cfg!(windows) { (what, long) } else { (long, what) };
+    let made = |name: &str| rt.block_on(phone.create_dir(&format!("{DCIM}{name}/")));
+    assert_eq!(made(&refused), Err((super::NAME_REFUSED, refused.clone())));
+    assert_eq!(v.names(), [""; 0], "left by a name refused");
+    assert_eq!(made(&taken), Ok(()));
+    assert!(v.on_phone(&taken).is_dir());
+    assert_eq!(v.names(), std::slice::from_ref(&taken));
+    if cfg!(not(windows)) {
+        assert_eq!((made("album"), made("album.")), (Ok(()), Ok(())));
+        assert_eq!(v.names(), ["album".to_string(), "album.".into(), taken]);
+    }
 }
 
 /// A name taken on the phone while the file is written: "already exists", the file there as it

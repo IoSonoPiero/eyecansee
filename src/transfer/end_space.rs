@@ -25,7 +25,7 @@ const FTP_PLAIN: &str = "not a jpeg";
 const FTP_SPACED: &str = "the first photo, longer than the path of a link";
 
 /// A folder of this computer for one test, gone at its end.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -34,7 +34,7 @@ impl Drop for Folder {
 }
 
 impl Folder {
-    fn new(what: &str, files: &[(&str, &str)]) -> Folder {
+    pub(super) fn new(what: &str, files: &[(&str, &str)]) -> Folder {
         let dir = Folder(std::env::temp_dir().join(format!("eyecansee-end-space-{}-{what}", std::process::id())));
         let _ = std::fs::remove_dir_all(&dir.0);
         std::fs::create_dir_all(&dir.0).unwrap();
@@ -83,7 +83,7 @@ impl Folder {
     }
 }
 
-fn store_of(dir: &Path) -> Store {
+pub(super) fn store_of(dir: &Path) -> Store {
     Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap())
 }
 
@@ -99,7 +99,7 @@ fn files(files: &[(&str, &str)]) -> Held {
 }
 
 /// The names left out of a paste, or left on a server.
-fn names(names: &[&str]) -> Vec<String> {
+pub(super) fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|n| n.to_string()).collect()
 }
 
@@ -108,7 +108,7 @@ fn bad<T>() -> Result<T, Error> {
     Err((crate::source::BAD_NAME, "foto.jpg ".to_string()))
 }
 
-fn rt() -> tokio::runtime::Runtime {
+pub(super) fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().unwrap()
 }
 
@@ -129,7 +129,7 @@ async fn paste(from: (&Store, &str), paths: &[&str], cut: bool, to: (&Store, &st
     (asked.len(), r, refused)
 }
 
-const PC: &str = "test-end-space-pc://";
+pub(super) const PC: &str = "test-end-space-pc://";
 
 /// The folder `src` of the fake FTP server pasted into `to/` of a folder of this computer that
 /// holds `there`: the questions asked, how it ended, what `to/` holds after, and the names the
@@ -255,6 +255,217 @@ fn a_sidecar_the_phone_refuses_stays_when_its_photo_moves() {
         assert_eq!(on_phone, files(&[(&photo, PLAIN)]), "cut {cut}: on the phone");
         let left: &[(&str, &str)] = if cut { &[(&side, SPACED)] } else { &[(&photo, PLAIN), (&side, SPACED)] };
         assert_eq!(on_pc, files(left), "cut {cut}: on this computer");
+    }
+}
+
+/// A folder whose name the phone does not take (24/12), alone or inside another, new there or
+/// merged: left out with all it holds and said once, the items after it copied, and in a move it
+/// stays whole. The paste stopped at it. Undo is told of no folder that was not made.
+#[test]
+fn a_folder_the_phone_refuses_is_left_out_with_what_it_holds() {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let long = "a".repeat(255);
+    let (alone, inside) = (format!("{long}/"), format!("trip/{long}/"));
+    for (cut, merge) in [(false, false), (false, true), (true, false), (true, true)] {
+        let what = format!("folder-{cut}-{merge}");
+        let put = [(format!("pc/{alone}deep/p.jpg"), PLAIN), (format!("pc/{inside}deep/q.jpg"), PLAIN), (format!("pc/{inside}r.jpg"), PLAIN), ("pc/trip/z.jpg".into(), SPACED), ("pc/z.jpg".into(), PLAIN), ("phone/DCIM/".into(), "")];
+        let dir = Folder::new(&what, &put.each_ref().map(|(path, content)| (path.as_str(), *content)));
+        if merge {
+            dir.put(&[("phone/DCIM/trip/there.jpg", THEIRS)]);
+        }
+        let before = dir.holds("pc");
+        // A made-up serial.
+        let serial = format!("eyecansee-test-phone-{what}-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: dir.0.join("phone"), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&alone, "trip/", "z.jpg"]), cut, text: String::new() };
+        let p = Progress::default();
+        let runtime = rt();
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &format!("mtp://{serial}/"), "Internal storage/DCIM/", &HashMap::new(), &p));
+        drop((phone, runtime));
+        unregister_virtual_device(device.location_id);
+        at_its_end(&p, 2, &what);
+        assert_eq!((r, p.refused.into_inner().unwrap()), (Ok(()), names(&[&alone, &inside])), "{what}");
+        let mut there = files(&[("trip/z.jpg", SPACED), ("z.jpg", PLAIN)]);
+        if merge {
+            there.insert(0, ("trip/there.jpg".into(), THEIRS.into()));
+        }
+        assert_eq!(dir.holds("phone/DCIM"), there, "{what}: on the phone");
+        let left: Held = before.into_iter().filter(|(path, _)| !cut || path != "z.jpg").collect();
+        assert_eq!(dir.holds("pc"), left, "{what}: on this computer");
+        assert_eq!(gone, if cut { names(&["z.jpg"]) } else { Vec::new() }, "{what}");
+        let did = p.did.into_inner().unwrap();
+        assert!(!did.iter().any(|d| matches!(d, crate::file_undo::Did::Dir { .. })), "{what}: a folder not made told to Undo");
+    }
+}
+
+/// The copy box once the paste ended: its bar full, every file gone by, and `came` files said
+/// copied at the end.
+fn at_its_end(p: &Progress, came: usize, what: &str) {
+    let phase = p.phase();
+    let Phase::Copying { files, files_total, done, total } = phase else { panic!("{what}: {phase:?}") };
+    assert_eq!((phase.fraction(), files, done), (1.0, files_total, total), "{what}: the box at the end: {phase:?}");
+    assert_eq!(p.files.load(Ordering::Relaxed), came, "{what}: files said copied");
+}
+
+/// A phone of this computer's folder `phone/` with `capacity` bytes, for `paste`; made-up serial.
+pub(super) fn virtual_phone(dir: &Folder, what: &str, capacity: u64) -> (u64, Store, String) {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+    let serial = format!("eyecansee-test-phone-{what}-{}", std::process::id());
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity, backing_dir: dir.0.join("phone"), read_only: false };
+    let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+    (device.location_id, Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial))), format!("mtp://{serial}/"))
+}
+
+/// A folder the phone does not make and does not say why, its name one it would take (24/12):
+/// left out, said among what was not copied with that reason, the rest goes on, the bar to its end. The same answer from
+/// a phone with no room left stops the paste, with nothing said left out, and so does a phone
+/// unplugged. The virtual phone says it (GeneralError) of a folder too far down for this
+/// computer's disk, whose paths end at 4096 bytes; a shorter name is taken there.
+#[test]
+fn a_folder_the_phone_does_not_make_is_left_out_unless_it_is_full_or_gone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for what in ["refused", "full", "gone"] {
+        let album = format!("album{}", "-".repeat(200));
+        let (photo, inside) = (format!("pc/{album}/deep/a.jpg"), format!("pc/trip/{album}/b.jpg"));
+        let dir = Folder::new(&format!("unnamed-{what}"), &[(&photo, PLAIN), (&inside, PLAIN), ("pc/trip/y.jpg", SPACED), ("pc/z.jpg", SPACED)]);
+        // Room for the hidden name of a file being written, not for the folder.
+        let mut far = String::from("DCIM/");
+        while let left @ 1.. = (4096 - 120_usize).saturating_sub(dir.0.join("phone").join(&far).as_os_str().len()) {
+            far += &format!("{}/", "d".repeat((left - 1).clamp(1, 200)));
+        }
+        dir.put(&[(&format!("phone/{far}"), "")]);
+        let far = format!("Internal storage/{far}");
+        let (location, phone, base) = virtual_phone(&dir, what, if what == "full" { 1 << 10 } else { 1 << 30 });
+        let (runtime, p) = (rt(), Progress::default());
+        if what == "gone" {
+            let e = runtime.block_on(phone.create_dir(&format!("{far}{album}/"))).unwrap_err();
+            mtp_rs::virtual_device::unregister_virtual_device(location);
+            // The session of a virtual phone outlives it: asked in a new one.
+            let serial = base.strip_prefix("mtp://").unwrap().trim_end_matches('/');
+            assert_eq!(e, (crate::mtp::UNEXPLAINED, album.clone()));
+            let answer = ("error-detail", mtp_rs::Error::Other { detail: "GeneralError".into() }.to_string());
+            let r = runtime.block_on(crate::mtp::Phone::new(serial).unexplained(&format!("{far}{album}/"), answer));
+            assert!(!["error-detail", crate::mtp::UNEXPLAINED].contains(&r.0), "a phone gone taken for a folder refused: {r:?}");
+            continue;
+        }
+        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&format!("{album}/"), "trip/", "z.jpg"]), cut: true, text: String::new() };
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &base, &far, &HashMap::new(), &p));
+        drop((phone, runtime));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        assert!(p.refused.lock().unwrap().is_empty(), "{what}: not for its name");
+        let failed = p.failed.lock().unwrap().clone();
+        if what == "full" {
+            assert_eq!((r, failed, gone), (Err(("error-phone-space", album.clone())), Vec::new(), Vec::new()));
+        } else {
+            assert_eq!((r, failed, gone), (Ok(()), [format!("{album}/"), format!("trip/{album}/")].map(|f| (f, (crate::mtp::UNEXPLAINED, album.clone()))).to_vec(), names(&["z.jpg"])));
+            at_its_end(&p, 2, what);
+        }
+        let left = [&photo, &inside, "pc/trip/y.jpg"].map(|f| std::fs::read_to_string(dir.0.join(f)).ok());
+        assert_eq!(left, [PLAIN, PLAIN, SPACED].map(|c| Some(c.to_string())), "{what}: the originals");
+    }
+}
+
+/// A folder the phone did not make and lists all the same until its next session, as Android does
+/// (24/12): a second paste in the same session does not take it for one that is there. No question
+/// about it, its files are left out again and stay on this computer in a move, and the grid does
+/// not show it; once something is in it, it is there. The virtual phone lists no such folder:
+/// here it makes it, and its answer is turned into the refusal (`mtp::LISTED_ONLY`).
+#[test]
+fn a_folder_not_made_and_still_listed_is_not_there() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = Folder::new("ghost", &[("pc/album/a.jpg", PLAIN), ("phone/DCIM/", "")]);
+    let (location, phone, base) = virtual_phone(&dir, "ghost", 1 << 30);
+    let (runtime, to) = (rt(), "Internal storage/DCIM/");
+    let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&["album/"]), cut: true, text: String::new() };
+    let asked = || runtime.block_on(conflicts(&clip, &phone, &base, to)).unwrap().len();
+    crate::mtp::LISTED_ONLY.with(|l| *l.borrow_mut() = Some(format!("{to}album/")));
+    for paste in ["first", "second"] {
+        assert_eq!(asked(), 0, "{paste}: asked about");
+        let p = Progress::default();
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &base, to, &HashMap::new(), &p));
+        let failed = vec![("album/".to_string(), (crate::mtp::UNEXPLAINED, "album".to_string()))];
+        assert_eq!((r, gone, p.failed.into_inner().unwrap()), (Ok(()), Vec::new(), failed), "{paste}");
+        assert_eq!((dir.holds("phone/DCIM"), dir.holds("pc")), (files(&[("album/", "")]), files(&[("album/a.jpg", PLAIN)])), "{paste}: (listed by the phone, on this computer)");
+        assert_eq!(runtime.block_on(phone.list(to)).unwrap().dirs, [""; 0], "{paste}: in the grid");
+    }
+    crate::mtp::LISTED_ONLY.with(|l| *l.borrow_mut() = None);
+    dir.put(&[("phone/DCIM/album/there.jpg", THEIRS)]);
+    assert_eq!(runtime.block_on(phone.list(to)).unwrap().dirs, [format!("{to}album/")], "with a file in it");
+    assert_eq!(asked(), 1, "and asked about");
+    drop((phone, runtime));
+    mtp_rs::virtual_device::unregister_virtual_device(location);
+}
+
+/// A file the phone does not make and does not say why (24/12): it stopped the paste. Left out with
+/// that reason, its original there in a move, nothing of it on the phone, and the others go on; a
+/// small one, one of more than a window, one replacing the file there, and one the phone copies by
+/// itself. The virtual phone says it (GeneralError) of a folder of this computer nothing can be
+/// written in.
+#[test]
+fn a_file_the_phone_does_not_make_is_left_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let big = "made up ".repeat(3 << 17);
+    for (what, content, there, inside) in [("small", PLAIN, false, false), ("big", big.as_str(), false, false), ("over", PLAIN, true, false), ("inside", PLAIN, false, true)] {
+        let from = if inside { "phone/Pictures" } else { "pc" };
+        let dir = Folder::new(&format!("no-file-{what}"), &[(&format!("{from}/trip/a.jpg"), content), (&format!("{from}/trip/a.jpg.xmp"), SPACED), (&format!("{from}/z.jpg"), SPACED), ("phone/DCIM/trip/", "")]);
+        if there {
+            dir.put(&[("phone/DCIM/trip/a.jpg", THEIRS)]);
+        }
+        let shut = |mode| std::fs::set_permissions(dir.0.join("phone/DCIM/trip"), std::fs::Permissions::from_mode(mode)).unwrap();
+        shut(0o555);
+        let (location, phone, base) = virtual_phone(&dir, &format!("file-{what}"), 1 << 30);
+        let (op, own) = if inside { (phone.clone(), "Internal storage/Pictures/") } else { (store_of(&dir.0.join("pc")), "") };
+        let clip = Clip { op, base: if inside { base.clone() } else { PC.into() }, paths: ["trip/", "z.jpg"].map(|n| format!("{own}{n}")).to_vec(), cut: !inside, text: String::new() };
+        let (runtime, p) = (rt(), Progress::default());
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &base, "Internal storage/DCIM/", &HashMap::new(), &p));
+        // A save over it says its name, not the hidden one it is written under.
+        if there {
+            let saved = runtime.block_on(crate::replace::replace(&phone, "Internal storage/DCIM/trip/a.jpg", SPACED.into(), Deletion::Permanent));
+            assert_eq!(saved, Err((crate::mtp::UNEXPLAINED, "a.jpg".to_string())));
+        }
+        drop((clip, phone, runtime));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        shut(0o755);
+        let failed: Vec<_> = p.failed.lock().unwrap().iter().map(|(path, e)| (path.clone(), e.0)).collect();
+        let out = [("a.jpg", crate::mtp::UNEXPLAINED), ("a.jpg.xmp", crate::mtp::UNEXPLAINED)].map(|(n, id)| (format!("{own}trip/{n}"), id));
+        assert_eq!((r, failed), (Ok(()), out.to_vec()), "{what}");
+        assert_eq!(gone, if inside { Vec::new() } else { names(&["z.jpg"]) }, "{what}");
+        assert_eq!(std::fs::read_to_string(dir.0.join(from).join("trip/a.jpg")).unwrap(), content, "{what}: the original");
+        let on_phone: &[(&str, &str)] = if there { &[("trip/a.jpg", THEIRS), ("z.jpg", SPACED)] } else { &[("trip/", ""), ("z.jpg", SPACED)] };
+        assert_eq!(dir.holds("phone/DCIM"), files(on_phone), "{what}: on the phone");
+        at_its_end(&p, 1, what);
+    }
+}
+
+/// The bar comes to its end with files left out (24/12), new there or in a folder that merges: a
+/// photo whose name the phone does not take, with its sidecar, one alike in a folder, and one that
+/// cannot be read. They stayed in the total, and the bar stopped short of it.
+#[test]
+fn the_bar_comes_to_its_end_past_the_files_left_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let long = "b".repeat(251);
+    let (photo, side, inside) = (format!("{long}.jpg"), format!("{long}.xmp"), format!("trip/{long}.jpg"));
+    for merge in [false, true] {
+        let what = format!("bar-{merge}");
+        let put = [&photo, &side, &inside, "trip/shut.jpg", "trip/y.jpg", "z.jpg"].map(|n| (format!("pc/{n}"), PLAIN));
+        let dir = Folder::new(&what, &put.each_ref().map(|(path, content)| (path.as_str(), *content)));
+        dir.put(&[(if merge { "phone/DCIM/trip/" } else { "phone/DCIM/" }, "")]);
+        std::fs::set_permissions(dir.0.join("pc/trip/shut.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let (location, phone, base) = virtual_phone(&dir, &what, 1 << 30);
+        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&photo, "trip/", "z.jpg"]), cut: false, text: String::new() };
+        let (runtime, p) = (rt(), Progress::default());
+        let (_, r) = runtime.block_on(run(&clip, &phone, &base, "Internal storage/DCIM/", &HashMap::new(), &p));
+        drop((phone, runtime));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        assert_eq!((r, p.refused.lock().unwrap().clone()), (Ok(()), names(&[&photo, &inside])), "{what}");
+        assert_eq!(p.failed.lock().unwrap().iter().map(|f| f.0.clone()).collect::<Vec<_>>(), ["trip/shut.jpg"], "{what}");
+        assert_eq!(p.done.load(Ordering::Relaxed), 2 * PLAIN.len() as u64, "{what}: bytes said copied");
+        at_its_end(&p, 2, &what);
     }
 }
 
