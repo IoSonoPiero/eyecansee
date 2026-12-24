@@ -1211,6 +1211,203 @@ mod tests {
         assert_eq!(seen, expected);
     }
 
+    /// The loader's answers in the hands of the test, as from a slow disk: the app gets them when
+    /// the test gives them, in the order they came.
+    struct Slow {
+        from: std::sync::mpsc::Receiver<crate::loader::Msg>,
+        to: std::sync::mpsc::Sender<crate::loader::Msg>,
+    }
+
+    impl Slow {
+        fn new(app: &mut App) -> Self {
+            let (to, rx) = std::sync::mpsc::channel();
+            Slow { from: std::mem::replace(&mut app.rx, rx), to }
+        }
+
+        /// The answers before the first that `is` go to the app; that one is held back, and given
+        /// here.
+        fn next(&self, is: impl Fn(&crate::loader::Msg) -> bool) -> crate::loader::Msg {
+            loop {
+                let m = self.from.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)).expect("the loader's answer waited for");
+                if is(&m) {
+                    return m;
+                }
+                self.to.send(m).unwrap();
+            }
+        }
+
+        /// The model or the drawing of the file `i`, which comes before its picture.
+        fn its(&self, i: usize) -> crate::loader::Msg {
+            use crate::loader::Msg;
+            self.next(|m| matches!(m, Msg::Mesh { index, .. } | Msg::Drawing { index, .. } if *index == i))
+        }
+
+        /// The picture of the file `i` for the viewer.
+        fn picture(&self, i: usize) -> crate::loader::Msg {
+            self.next(|m| matches!(m, crate::loader::Msg::Loaded { index, thumb: false, .. } if *index == i))
+        }
+
+        fn give(&self, m: crate::loader::Msg) {
+            self.to.send(m).unwrap();
+        }
+
+        /// Every answer come so far goes to the app.
+        fn rest(&self) {
+            self.from.try_iter().for_each(|m| self.give(m));
+        }
+    }
+
+    /// When the viewer is left, for `closed_before_its_picture`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Left {
+        /// Between the model and its picture, which comes with the grid shown.
+        BeforeItsPicture,
+        /// The same, and the file is opened again before its picture comes.
+        OpenedAgainBeforeIt,
+        /// The same, the file read as a neighbour of the picture shown.
+        AsANeighbour,
+        /// Before both come.
+        BeforeBoth,
+    }
+
+    /// D317, as #348 for a drawing: the loader sends a 3D model first and its picture later, and
+    /// leaving the viewer in between dropped the model and kept the picture that came after: opened
+    /// again, the model was that picture, flat, never read again. It is read again, once, and that
+    /// picture is not shown meanwhile; a drawing is read again too. The answers of the loader are
+    /// given one at a time (`Slow`), no waiting on times.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn closed_before_its_picture_a_model_is_read_again() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::closed_before_its_picture_a_model_is_read_again") {
+            return;
+        }
+        let cases = [Left::BeforeItsPicture, Left::OpenedAgainBeforeIt, Left::AsANeighbour, Left::BeforeBoth];
+        let mut flat = Vec::new();
+        for (k, (name, left)) in ["a.obj", "c.dxf"].into_iter().flat_map(|n| cases.map(|c| (n, c))).enumerate() {
+            // Made up: one triangle, one line.
+            let dir = folder(&format!("viewer-d317-{k}"), &["b.png"]);
+            std::fs::write(dir.join("a.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+            std::fs::write(dir.join("c.dxf"), "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n").unwrap();
+            let mut h = Harness::new(&dir);
+            h.until(|a| a.files().len() == 3, "the files listed");
+            h.app.watcher = None;
+            let slow = Slow::new(&mut h.app);
+            let i = h.app.files().iter().position(|f| f.path.ends_with(name)).unwrap();
+            let path = h.app.files()[i].path.clone();
+            let whole = |a: &App| a.model.meshes.contains_key(&path) || a.model.cad.drawings.contains_key(&path);
+            let open = |h: &mut Harness, i: usize| {
+                h.app.activate(i);
+                h.frame(Vec::new());
+            };
+            let close = |h: &mut Harness| {
+                h.key(Key::Escape);
+                h.frame(Vec::new());
+                assert!(h.app.viewing.is_none(), "{name}, {left:?}: Esc did not go back to the grid");
+            };
+            let give = |h: &mut Harness, m: crate::loader::Msg| {
+                slow.give(m);
+                h.frame(Vec::new());
+            };
+            open(&mut h, if left == Left::AsANeighbour { 1 } else { i });
+            assert!(h.app.pending.contains(&i), "{name}, {left:?}: not asked for: {:?}", h.app.pending);
+            if left == Left::BeforeBoth {
+                close(&mut h);
+            }
+            give(&mut h, slow.its(i));
+            if left != Left::BeforeBoth {
+                assert!(whole(&h.app), "{name}, {left:?}: what came before its picture not kept");
+                close(&mut h);
+            }
+            if left == Left::OpenedAgainBeforeIt {
+                open(&mut h, i);
+            }
+            // A model's picture alone, which the viewer would show as a picture: never there once
+            // a frame is drawn. (A drawing's is how the drawing looks: it stays while it is read.)
+            let alone = |a: &App| name == "a.obj" && a.viewing == Some(i) && !whole(a) && matches!(a.full.get(&i), Some(Ok(_)));
+            give(&mut h, slow.picture(i));
+            let mut seen_alone = alone(&h.app);
+            open(&mut h, i);
+            seen_alone |= alone(&h.app);
+            // Here whole, or asked for again.
+            if seen_alone || (!whole(&h.app) && !h.app.pending.contains(&i)) {
+                flat.push(format!("{name}, {left:?}"));
+                continue;
+            }
+            // Read again once, not at every picture of it that comes.
+            let wait = crate::test_wait::Wait::new();
+            let read = |a: &App| whole(a) && a.pending.is_empty() && matches!(a.full.get(&i), Some(Ok(_)));
+            while !read(&h.app) {
+                wait.check(|| format!("{name}, {left:?}: read again, asked for {:?}", h.app.pending));
+                slow.rest();
+                h.frame(Vec::new());
+                assert!(!alone(&h.app), "{name}, {left:?}: its picture alone while it is read again");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            for _ in 0..5 {
+                slow.rest();
+                h.frame(Vec::new());
+            }
+            assert!(read(&h.app), "{name}, {left:?}: asked for again once read: {:?}", h.app.pending);
+            assert_eq!(h.app.viewed_mesh().is_some(), name == "a.obj", "{name}, {left:?}: the model not shown as a model");
+        }
+        assert!(flat.is_empty(), "left with its picture alone, never read again: {flat:?}");
+    }
+
+    /// D317 for a STEP model, read by the CAD engine (here a pretend one): left between the model
+    /// and its picture, it is not read again from the picture next to it (audit 24/12 C.4: the
+    /// engine may work for two minutes), and is read again once it is the file shown.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn closed_before_its_picture_a_cad_model_is_read_again_when_shown() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let scratch = crate::test_folders::Scratch::new("eyecansee-viewer-cad-left");
+        let engine = crate::occt::tests::fake(&scratch);
+        if own_folder_with("viewer::tests::closed_before_its_picture_a_cad_model_is_read_again_when_shown", &[("EYECANSEE_OCCT", engine.as_os_str())]) {
+            return;
+        }
+        let folder = folder("viewer-d317-cad", &["a.png"]);
+        let mut h = Harness::new(&folder);
+        // The model is what the engine does: it notes its start, then gives a triangle. No frame of
+        // the window from here on: the grid's thumbnails start it too.
+        let model = "echo started >> \"$2.seen\"\necho 'eyecansee-occt-engine 1'\n\
+            printf 'ok 3 1 0\\n'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 4 /dev/zero\n\
+            head -c 4 /dev/zero\nprintf '\\001\\000\\000\\000\\002\\000\\000\\000'\n";
+        std::fs::write(folder.join("b.step"), model).unwrap();
+        let dir = h.app.dir.clone();
+        let files = ["a.png", "b.step"].map(|n| crate::source::File { path: format!("{dir}{n}"), size: std::fs::metadata(folder.join(n)).unwrap().len(), modified: String::new() }).to_vec();
+        h.app.listings.insert(dir, Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.full.clear();
+        h.app.pending.clear();
+        let slow = Slow::new(&mut h.app);
+        let show = |h: &mut Harness, i: usize| {
+            h.app.viewing = Some(i);
+            h.app.prefetch_full(i);
+        };
+        let give = |h: &mut Harness, m: crate::loader::Msg| {
+            slow.give(m);
+            h.app.receive(&h.ctx.clone());
+        };
+        let started = || std::fs::read_to_string(folder.join("b.step.seen")).map_or(0, |s| s.lines().count());
+        show(&mut h, 1);
+        give(&mut h, slow.its(1));
+        assert!(h.app.viewed_mesh().is_some(), "the model not shown once read");
+        h.app.close_viewer();
+        give(&mut h, slow.picture(1));
+        assert_eq!(started(), 1);
+        // From the picture next to it: not read again, the engine not started.
+        show(&mut h, 0);
+        assert!(!h.app.pending.contains(&1), "the model asked for from the picture next to it: {:?}", h.app.pending);
+        // Shown: read again, once.
+        show(&mut h, 1);
+        assert!(h.app.pending.contains(&1), "the model left with its picture alone not read again when shown");
+        give(&mut h, slow.its(1));
+        give(&mut h, slow.picture(1));
+        show(&mut h, 1);
+        assert!(h.app.viewed_mesh().is_some() && h.app.pending.is_empty(), "the model not shown, or asked for again: {:?}", h.app.pending);
+        assert_eq!(started(), 2);
+    }
+
     /// A JPEG of 64 × 32 whose XMP says it is a whole equirectangular panorama.
     fn panorama_jpeg() -> Vec<u8> {
         let mut plain = Vec::new();
