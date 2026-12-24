@@ -327,9 +327,20 @@ pub(crate) type Still = std::sync::Arc<dyn Fn(Option<&[u8]>) -> Result<(), &'sta
 /// was deleted for good, or it is on a phone or a server.
 #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 pub(crate) async fn replace_pdf(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion, still: Still) -> Result<Option<crate::replaced::Away>, source::Error> {
+    replace_read_again(op, path, data, how, Some(still)).await
+}
+
+/// As `replace_keeping`, the new file read again before the original is touched, whatever it is:
+/// for a version kept since an earlier start, which goes away once this one is there
+/// (`kept/start.rs`).
+pub(crate) async fn replace_checked(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion) -> Result<(), source::Error> {
+    replace_read_again(op, path, data, how, None).await.map(drop)
+}
+
+async fn replace_read_again(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion, still: Option<Still>) -> Result<Option<crate::replaced::Away>, source::Error> {
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
-    let (size, reread) = (data.len() as u64, Reread::pdf(data.clone(), still));
+    let (size, reread) = (data.len() as u64, Reread::bytes(data.clone(), still));
     swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true).await
 }
 
@@ -363,9 +374,9 @@ impl Reread {
         Reread { made, pages, count, error: |expected, found| tiff_file::Error::Check { expected, found }.source(), still: None }
     }
 
-    /// A PDF: its pages were counted by the engine that made it, here its bytes tell.
-    fn pdf(made: bytes::Bytes, still: Still) -> Self {
-        Reread { made, pages: 0, count: |_| 0, error: |_, _| ("tiff-error-check", String::new()), still: Some(still) }
+    /// By its bytes alone: a PDF, whose pages were counted by the engine that made it, or any file.
+    fn bytes(made: bytes::Bytes, still: Option<Still>) -> Self {
+        Reread { made, pages: 0, count: |_| 0, error: |_, _| ("tiff-error-check", String::new()), still }
     }
 }
 

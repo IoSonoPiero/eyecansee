@@ -523,7 +523,7 @@ pub(crate) mod tests {
         }
         let mut h = Harness::new(&folder("jobs-tell", &["a.png"]));
         h.app.notice = Some(message("First message"));
-        h.app.tx.send(Msg::KeptSaved(Ok("/kept/a.jpg".into()))).unwrap();
+        h.app.tx.send(Msg::KeptSaved("/kept/a.jpg".into(), Ok("/copies/a.jpg".into()))).unwrap();
         h.app.tx.send(Msg::Prepared(h.app.base.clone(), "a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());

@@ -235,6 +235,7 @@ impl App {
             Some(true) => {
                 log!("transform {op:?} on {} images, {how:?}", ok.len());
                 self.saving.extend(ok.iter().cloned());
+                ok.iter().for_each(|p| self.note_original(&self.base, p));
                 loader.replace(ok, transform::Turn::default().then(op), how);
                 self.grid_save.batch_saved.get_or_insert((op, 0, 0));
                 self.batch_turn = None;
@@ -381,6 +382,7 @@ impl App {
             Some(true) => {
                 log!("save {path:?} {turn:?} {how:?}");
                 let video = made.data.is_empty();
+                self.note_original(&self.base, &path);
                 loader.write_prepared(path.clone(), turn, made, how);
                 if !video {
                     // Drawn as it is now until the file written is read (RF).

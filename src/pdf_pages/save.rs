@@ -421,6 +421,7 @@ impl App {
             let (how, slot) = (job.how(&self.settings), undo.clone());
             log!("pdf pages: save {path:?}, {how:?}");
             self.saving.insert(path.clone());
+            self.note_original(&base, &path);
             self.rt.spawn(async move {
                 let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now).then_some(()).ok_or(work.changed()));
                 let r = crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await;

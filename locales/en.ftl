@@ -2451,8 +2451,69 @@ kept-failed-server = **{ $name }** was not saved on the server.
 kept-retry = Try again
 kept-open-folder = Open the folder
 kept-saved = Saved as **{ $path }**.
+# The changed versions an earlier start left on this computer (src/kept/start_ui.rs).
+kept-start-phone = **{ $name }** is not yet saved on the phone.
 
-    The copy kept on this computer stays where it was, until the image is saved on the phone or the server.
+    The edited version is on this computer, the original on the phone is unchanged.
+
+    With **Later** it stays here: EyeCanSee asks again at the next start.
+kept-start-server = **{ $name }** is not yet saved on the server.
+
+    The edited version is on this computer, the original on the server is unchanged.
+
+    With **Later** it stays here: EyeCanSee asks again at the next start.
+# Where the file is, under its name.
+kept-start-place-phone = Phone, { $folder }
+kept-start-save-phone = Save to the phone
+kept-start-save-server = Save to the server
+kept-start-later = Later
+kept-start-delete = The edited version of **{ $name }** is deleted **for good**.
+
+    The original is not touched.
+kept-start-delete-many = The edited versions of **{ $n } files** are deleted **for good**.
+
+    The originals are not touched.
+kept-start-changed-title = Original changed
+kept-start-changed = **The original of { $name } has changed** since your edit.
+
+    { "**" }Replace** puts your version in its place: the changes made to the original are lost.
+
+    { "**" }Save next to it** creates **{ $copy }** and leaves the original as it is.
+kept-start-unknown = **EyeCanSee cannot tell whether the original of { $name } has changed** since your edit.
+
+    { "**" }Replace** puts your version in its place: the changes made to the original are lost.
+
+    { "**" }Save next to it** creates **{ $copy }** and leaves the original as it is.
+# After one of the two above: where the original replaced goes.
+kept-start-goes-folder = The original goes to **this folder's Trash** (the hidden folder .EyeCanSee-trash), where **Open the trash** restores it.
+kept-start-goes-permanent = The original is deleted **for good**.
+kept-start-beside = Save next to it
+kept-start-gone = **{ $name }** is not in the folder.
+
+    { "**" }Save** creates it with your version.
+kept-start-many = **{ $n } files** are not yet saved on the phone or the server.
+
+    The edited versions are on this computer, the originals are unchanged.
+kept-start-later-text = With **Later** they stay here: EyeCanSee asks again at the next start.
+kept-start-folder = Save to a folder…
+kept-start-done-title = Saved
+kept-start-done-phone = **{ $name }** was saved on the phone.
+kept-start-done-server = **{ $name }** was saved on the server.
+kept-start-done-many = **{ $n } files saved** where they belong.
+# $list: a line for each file, with its name and the error.
+kept-start-failed = { $k ->
+    [one] **1 of { $n } files not saved.**
+
+    { $list }
+
+    It stays on this computer: EyeCanSee asks again at the next start.
+   *[other] **{ $k } of { $n } files not saved.**
+
+    { $list }
+
+    They stay on this computer: EyeCanSee asks again at the next start.
+}
+kept-start-folder-done = **{ $n } files** saved in **{ $folder }**.
 status-modified = Changed, not saved
 status-saving = Saving…
 status-preparing = Preparing to save…

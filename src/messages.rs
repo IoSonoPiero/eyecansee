@@ -135,7 +135,7 @@ impl App {
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
                 Msg::Renewed(base, store) => self.on_renewed(base, store),
-                Msg::KeptSaved(r) => self.on_kept_saved(r),
+                Msg::KeptSaved(file, r) => self.on_kept_saved(&file, r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
                 Msg::Purged(purged) => {

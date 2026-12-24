@@ -277,7 +277,7 @@ impl App {
         let Some(open) = self.first_start.take() else { return };
         self.first_start_after.downloads = open.under_way(&self.downloads);
         let count = self.settings.count_answered(&open.plan, open.count_chosen());
-        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some());
+        let tip = crate::first_start::closed_with_tip(&mut self.settings, &open.plan, how, crate::tips::today(), self.update.is_some() || self.kept_start.to_come());
         log!("first start: closed ({how:?}), tip {tip:?}");
         self.settings.save();
         if count {

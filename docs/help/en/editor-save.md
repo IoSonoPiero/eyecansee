@@ -85,4 +85,6 @@ Other programs do not get a copy larger than about 16 MB on X11, nor on GNOME, w
 
 An image on a phone or a server is edited in a copy on this computer, and the status bar says so. The new file is kept on the computer first, then sent. If sending fails, it stays on the computer, and a window offers **Try again**, **Save as…** and **Open the folder**. While a file is still being sent, the next save waits for it: Save is greyed out, also in the question on closing, and pointing at it says why. See [Android phones](phone.md) and [Servers (FTP and SFTP)](servers.md).
 
+If you close EyeCanSee before the file has arrived, at the next start a window lists the changes still on this computer: **Save** sends them where they belong, **Save as…** saves them wherever you like, **Delete…** deletes them for good, **Later** keeps them for next time. If the original has changed meanwhile, you choose **Replace** or **Save next to it**.
+
 A phone photo opened from File Explorer on Windows is a temporary copy made by Windows: Save copy goes straight to Save as… there.

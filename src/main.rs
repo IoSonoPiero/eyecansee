@@ -627,8 +627,9 @@ struct App {
     lasting_closed: Option<String>,
     /// The ✕ closed what the bar said of the settings not read (`settings_unread`).
     settings_unread_closed: bool,
-    /// Images changed on a phone or server whose saving failed, kept on the computer (`kept.rs`).
+    /// Images changed on a phone or server whose saving failed, and those an earlier start left (`kept.rs`).
     kept: Vec<kept::Kept>,
+    kept_start: kept::start::State,
     /// New version downloaded at startup, waiting for "Install and restart".
     update: Option<update::Ready>,
     /// Help > Check for updates: what to show (`None` = window closed).
@@ -730,8 +731,7 @@ struct App {
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)
     /// once its folder is read again.
     select_after: Option<String>,
-    /// Enter (true) or Esc (false) pressed while a confirmation is open (deletion, name taken):
-    /// taken through `answer`, by the window on top only.
+    /// Enter (true) or Esc (false) pressed while a confirmation is open: taken by the window on top (`answer`).
     key_answer: Option<bool>,
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
