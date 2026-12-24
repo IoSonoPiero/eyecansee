@@ -76,6 +76,9 @@ fn the_viewer_says_a_save_of_the_grid() {
     h.app.base = here;
     assert!(said(&mut h), "back in its place");
     save_ends(&mut h, &a);
+    // The bar is as tall as with the picture only once it is read again: without its pixels and
+    // its zoom it is lower, as while any picture opens (seen under load, 24/12).
+    h.until(|a| matches!(a.full.get(&0), Some(Ok(_))), "a.png read again");
     assert!(!said(&mut h), "still said once saved");
     assert_eq!(place_of(&h, "1 / 2"), with, "the bar moved");
     assert!(h.app.grid_save.elsewhere.is_empty());
