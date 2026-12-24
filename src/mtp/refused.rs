@@ -4,7 +4,7 @@
 //! 7/12]): a name taken on the phone after the paste read the folder, which the phone told
 //! nothing of. Said "already exists", as when the paste finds it (`Phone::still_free`), not the
 //! phone's "device error: GeneralError" (212C). And a name the phone does not take, asked before
-//! the file is sent (`Phone::takes_name`), or takes as the name of another item (`Phone::plain_free`).
+//! the file is sent (`Phone::takes_name`), or is never given (`ends_badly`, `Phone::named`).
 
 use mtp_rs::mtp::{NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
@@ -23,36 +23,55 @@ fn refused_unnamed(e: &mtp_rs::Error, partial: Option<ObjectHandle>) -> bool {
     partial.is_none() && matches!(e, mtp_rs::Error::Other { .. })
 }
 
-/// `name` as a memory card writes it, without the dots and blanks at its end: when it has some,
-/// and something before them.
-fn on_a_card(name: &str) -> Option<&str> {
-    let plain = name.trim_end_matches(['.', ' ']);
-    (plain != name && !plain.is_empty()).then_some(plain)
+/// Whether `name` ends with a dot or a blank: a name no item of a phone is given (D322, 24/12).
+/// A memory card drops them and writes the item as the name without them, over the item of that
+/// name if there is one (`Phone::named`); alone, the phone then lists the file under either name,
+/// by turns, and takes no new file of that name until its file transfer is started again.
+pub(crate) fn ends_badly(name: &str) -> bool {
+    name.ends_with(['.', ' '])
+}
+
+/// Whether `name`, typed for an item of `store` (Rename, New folder), is one a phone is never
+/// given (`ends_badly`): "not a valid name" there, on each of its storages.
+pub(crate) fn typed_badly(store: &crate::source::Store, name: &str) -> bool {
+    matches!(store, crate::source::Store::Mtp(_)) && ends_badly(name)
+}
+
+/// Whether `name` is a hidden name this program gives an item for a moment (a save's new file and
+/// its original, a step of a rename): never one typed, nor a hidden file of someone else.
+fn ours(name: &str) -> bool {
+    name.starts_with('.') && name.to_ascii_lowercase().contains(".eyecansee-")
 }
 
 impl Phone {
-    /// Nothing in the folder of `to`, a name an item is about to get, is named as `to` without the
-    /// dots and blanks at its end (`on_a_card`), capitals and small letters alike: "already
-    /// exists", naming that item. Android looks for the new name in its own list of the folder,
-    /// finds none, and its memory card writes the item over the one named without them: a file
-    /// renamed "photo.jpg." took the place of "photo.jpg", and so one moved or copied inside the
-    /// phone, from its own storage too; a folder renamed so took the place of an empty one; a new
-    /// folder was refused and listed all the same, and a file then copied into it was written
-    /// over the one in the folder there (Redmi Note 9 Pro, Android 12, FAT32 card, 24/12; with a
-    /// blank it refused each of them; its own storage keeps both names). On every storage, as
-    /// `takes_name`: a phone does not tell which of them drops the dots.
-    /// `from`, the item given the name by a rename or a move. It is itself the one named without
-    /// them ("a.jpg" to "a.jpg."): no other item. Or it has a hidden name, one of ours taking back
-    /// the name its item had (a save, a rename of the capitals alone, `Store::recover`), on a
-    /// storage that keeps both names: refused, the item would stay hidden.
-    pub(super) async fn plain_free(&self, to: &str, from: Option<&str>) -> Result<(), Error> {
-        let dir = source::parent(to);
-        let Some(plain) = on_a_card(source::name(to)) else { return Ok(()) };
-        let own = |from: &str| source::name(from).starts_with('.') || (source::parent(from) == dir && source::same_name(source::name(from), plain));
-        if from.is_some_and(own) {
+    /// Whether an item may be named `to`. A name that ends with a dot or a blank (`ends_badly`)
+    /// is refused (`NAME_REFUSED`), nothing asked of the phone: for a new file or folder, and for
+    /// an item renamed, moved or copied inside the phone (`from`) whose own name does not end so.
+    /// Android looks for the new name in its own list of the folder, finds none, and its memory
+    /// card writes the item over the one named without them: a file renamed "photo.jpg." took the
+    /// place of "photo.jpg", and so one moved or copied inside the phone, from its own storage
+    /// too; a folder renamed so took the place of an empty one; a new folder was refused and
+    /// listed all the same, and a file then copied into it was written over the one in the folder
+    /// there (Redmi Note 9 Pro, Android 12, FAT32 card, 24/12; with a blank the card refused each;
+    /// its own storage keeps both names). On every storage: a phone does not tell which of them
+    /// drops the dots.
+    /// An item under a hidden name of ours (`ours`) takes back the name its item had (a save,
+    /// `Store::recover`), next to the one without the dot too: refused, the item would stay
+    /// hidden. An item that has such a name already (a phone's own storage holds them) keeps it
+    /// where a name is derived from its own (to the trash and back, a folder put aside to be
+    /// deleted), but never onto the name without the dots and blanks, capitals aside: "already
+    /// exists", naming the item there.
+    pub(super) async fn named(&self, to: &str, from: Option<&str>) -> Result<(), Error> {
+        let own = source::name(to);
+        let from = from.map(source::name);
+        if !ends_badly(own) || from.is_some_and(ours) {
             return Ok(());
         }
-        match self.still_free(&format!("{dir}{plain}")).await {
+        let plain = own.trim_end_matches(['.', ' ']);
+        if !from.is_some_and(ends_badly) || plain.is_empty() {
+            return Err((NAME_REFUSED, own.to_string()));
+        }
+        match self.still_free(&format!("{}{plain}", source::parent(to))).await {
             // The folder a move is about to make.
             Err((NOT_FOUND, _)) => Ok(()),
             free => free,
@@ -87,10 +106,10 @@ impl Phone {
     /// more than 255 bytes, or with one of `"*:<>?\|`; a file of a few bytes is refused cleanly,
     /// and so is an empty one, which has no bytes to misread: `NAME_REFUSED`, nothing left there.
     /// A dot or a blank at the end, which a card drops, writing the file over the one named
-    /// without them (seen there): "already exists" when there is one (`plain_free`).
+    /// without them (seen there), is not asked: refused (`named`).
     pub(super) async fn takes_name(&self, (storage, parent): (&Storage, Option<ObjectHandle>), path: &str) -> Result<(), Error> {
         let own = source::name(path);
-        self.plain_free(path, None).await?;
+        self.named(path, None).await?;
         let asked = match self.start_paced(storage, parent, NewObjectInfo::file(own, 0), path, UploadPacing::HeldOpen).await {
             Ok(empty) => self.feed(empty, path, futures_util::stream::empty()).await,
             Err(e) => Err(e),
@@ -111,6 +130,21 @@ impl Phone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D322: the names no item of a phone is given, on every storage; the others are the phone's
+    /// to take or refuse.
+    #[test]
+    fn d322_names_that_end_with_a_dot_or_a_blank() {
+        for bad in ["photo.jpg.", "photo.jpg..", "photo.jpg ", "photo.jpg. .", "album.", "album ", "...", " "] {
+            assert!(ends_badly(bad), "{bad:?}");
+        }
+        for good in ["photo.jpg", "a.b.jpg", ".hidden", "album", "a b", " in front", "what?"] {
+            assert!(!ends_badly(good), "{good:?}");
+        }
+        // Made-up names: those of a save and of a rename in two steps, and three of someone else.
+        assert!(ours(".photo.jpg..eyecansee-new") && ours(".eyecansee-rename-1-2") && ours(".EyeCanSee-part-1-2-3-4"));
+        assert!(!ours(".hidden") && !ours("photo.eyecansee-new") && !ours(".nomedia"));
+    }
 
     /// 212C: only a refusal before any byte, for no named reason, reads the folder again.
     #[test]

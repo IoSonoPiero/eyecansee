@@ -46,11 +46,13 @@ pub(super) async fn moved_or_named_back(moved: Result<(), Error>, renamed: bool,
 impl Phone {
     /// Moves into `to_dir` (created if missing) with the name `new_name`: renamed in place first,
     /// MTP moves keep the name; a move that fails gives the old name back (`moved_or_named_back`).
-    /// The name must be free in both folders (`Store::delete`, `restore`), also as a memory card
-    /// writes it (`plain_free`): "already exists", nothing renamed.
+    /// The name must be free in both folders (`Store::delete`, `restore`), and one an item may be
+    /// given in each (`named`): refused, nothing is renamed.
     pub async fn move_into(&self, path: &str, to_dir: &str, new_name: &str) -> Result<(), Error> {
-        self.plain_free(&format!("{to_dir}{new_name}"), Some(path)).await?;
-        self.plain_free(&format!("{}{new_name}", crate::source::parent(path)), Some(path)).await?;
+        self.named(&format!("{to_dir}{new_name}"), Some(path)).await?;
+        if new_name != crate::source::name(path) {
+            self.named(&format!("{}{new_name}", crate::source::parent(path)), Some(path)).await?;
+        }
         super::left::taken(&self.serial, &format!("{to_dir}{new_name}"));
         self.back(&format!("{to_dir}{new_name}"));
         let renamed = Mutex::new(None::<(Arc<Storage>, mtp_rs::ObjectHandle)>);

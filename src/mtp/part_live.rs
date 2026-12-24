@@ -131,8 +131,8 @@ fn copied(at: &At) {
 /// for, and nothing is left; taken (the virtual phone, a folder of Linux, takes the "?"), the file
 /// is there whole. After each a file with an ordinary name goes: refused with the bytes of the
 /// file on their way, a Redmi Note 9 Pro answered nothing more (24/12). Then a name with a dot at
-/// its end, which a memory card writes over the file named without it: "already exists", and
-/// the file there stays as it was.
+/// its end, which a memory card writes over the file named without it: refused too (`dotted`),
+/// and the file there stays as it was.
 fn refused(at: &At) {
     let serial = at.serial.as_str();
     in_a_folder(at, "refused", |dir| {
@@ -158,7 +158,7 @@ fn refused(at: &At) {
             assert_eq!(there.iter().filter(|n| n.starts_with("ordinary")).count(), 2, "an ordinary name after them refused");
             let dotted = phone.upload(&format!("{dir}ordinary.mp4."), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
             println!("ordinary.mp4.: {dotted:?}");
-            assert_eq!(dotted, Err(("error-exists", "ordinary.mp4".to_string())), "a dot at the end, next to the name without it");
+            assert_eq!(dotted, Err((NAME_REFUSED, "ordinary.mp4.".to_string())), "a dot at the end, next to the name without it");
             assert_eq!(phone.size(&format!("{dir}ordinary.mp4")).await, Ok(BIG), "written over by the name with a dot");
             assert_eq!(names(phone, dir).await, there, "after the name with a dot");
         });
@@ -219,19 +219,35 @@ fn left(at: &At) {
     });
 }
 
-/// A name with dots or blanks at its end, next to an item named without them: never given to
-/// another item, by a rename, a move or a copy inside the phone, or to a new folder ("already
-/// exists"), and everything stays as it was. A memory card drops them, and the item was written
-/// over the one there: a file renamed "photo.jpg." replaced "photo.jpg" (Redmi Note 9 Pro, FAT32
-/// card, 24/12). Alone, such a name is the phone's to take, as it is or without them, or to
-/// refuse: the file is still there, whole.
+/// `path`, an item of the phone, renamed `name` by the phone itself, not asked whether it may.
+async fn renamed_raw(phone: &Phone, path: &str, name: &str) {
+    let (storage, handle) = phone.locate(path).await.unwrap();
+    phone.queued("rename", path, storage.rename(handle.unwrap(), name)).await.unwrap();
+}
+
+/// D322: no item of a phone is given a name that ends with a dot or a blank, by a rename, a move
+/// or a copy inside the phone, a new folder or a new file, empty too (`NAME_REFUSED`), next to
+/// an item named without them or not: the phone is not asked, and everything stays as it was. A
+/// memory card drops them, and the item was written over the one there: a file renamed
+/// "photo.jpg." replaced "photo.jpg" (Redmi Note 9 Pro, FAT32 card, 24/12).
+/// Items that have such a name already, which a phone's own storage holds (made here by the
+/// phone itself, `renamed_raw`), are still read, saved over next to the one named without the
+/// dot (on a real phone: the virtual one takes no ".." inside a name, and a save's hidden name
+/// has it), renamed to a good name, sent to the trash and deleted; and an item under a hidden
+/// name of ours takes such a name, as a save's does, a hidden file of someone else does not. Not on a memory card, nor on the virtual phone of
+/// Windows, a folder of NTFS: they hold no such name.
 fn dotted(at: &At) {
     let serial = at.serial.as_str();
     let files = [("photo.jpg", "first"), ("Capitals.jpg", "second"), ("x.jpg", "third"), ("album/in.jpg", "fourth"), ("other/in.jpg", "fifth"), ("sub/photo.jpg", "sixth")];
+    let keeps = (at.real && at.storage == 0) || (!at.real && cfg!(unix));
     in_a_folder(at, "dotted", |dir| {
         let p = |name: &str| format!("{dir}{name}");
         let read = async |phone: &Phone, name: &str| phone.read(&p(name)).await.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-        let op = Store::Mtp(Arc::new(Phone::new(serial)));
+        let open = || Store::Mtp(Arc::new(Phone::new(serial)));
+        fn refused<T>(name: &str) -> Result<T, Error> {
+            Err((NAME_REFUSED, name.to_string()))
+        }
+        let op = open();
         let Store::Mtp(phone) = &op else { unreachable!() };
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             for folder in ["album/", "other/", "sub/"] {
@@ -240,18 +256,19 @@ fn dotted(at: &At) {
             for (name, data) in files {
                 crate::replace::write_whole(&op, &p(name), data.into()).await.unwrap();
             }
-            fn there<T>(name: &str) -> Result<T, Error> {
-                Err(("error-exists", name.to_string()))
+            for new in ["photo.jpg.", "photo.jpg ", "photo.jpg..", "photo.jpg. .", "capitals.jpg.", "alone.jpg.", "alone.jpg "] {
+                assert_eq!(op.rename(&p("x.jpg"), new).await, refused(new), "x.jpg renamed {new:?}");
+                assert_eq!(crate::replace::write_whole(&op, &p(new), b"new".to_vec()).await, refused(new), "a new file {new:?}");
+                assert_eq!(crate::replace::write_whole(&op, &p(new), Vec::new()).await, refused(new), "a new empty file {new:?}");
             }
-            for new in ["photo.jpg.", "photo.jpg ", "photo.jpg..", "photo.jpg. .", "capitals.jpg."] {
-                assert_eq!(op.rename(&p("x.jpg"), new).await, there(new.trim_end_matches(['.', ' '])), "x.jpg renamed {new:?}");
+            for new in ["album.", "alone.", "alone "] {
+                assert_eq!(op.rename(&p("other/"), new).await, refused(new), "a folder renamed {new:?}");
+                assert_eq!(op.create_dir(&format!("{}/", p(new))).await, refused(new), "a new folder {new:?}");
             }
-            assert_eq!(op.rename(&p("other/"), "album.").await, there("album"), "a folder renamed");
-            assert_eq!(op.create_dir(&p("album./")).await, there("album"), "a new folder");
-            assert_eq!(op.move_into(&p("x.jpg"), &p("sub/"), "photo.jpg.").await, there("photo.jpg"), "moved next to it");
-            // Renamed in its own folder first, moved then: the name is taken there.
-            assert_eq!(op.move_into(&p("x.jpg"), &p("album/"), "photo.jpg.").await, there("photo.jpg"), "moved away from it");
-            assert_eq!(phone.copy_inside(&p("x.jpg"), &p("sub/photo.jpg."), &AtomicBool::new(false)).await, there("photo.jpg"), "copied");
+            assert_eq!(op.move_into(&p("x.jpg"), &p("sub/"), "photo.jpg.").await, refused("photo.jpg."), "moved next to it");
+            // Renamed in its own folder first, moved then: refused before that.
+            assert_eq!(op.move_into(&p("x.jpg"), &p("album/"), "photo.jpg.").await, refused("photo.jpg."), "moved away from it");
+            assert_eq!(phone.copy_inside(&p("x.jpg"), &p("sub/photo.jpg."), &AtomicBool::new(false)).await, refused("photo.jpg."), "copied");
         });
         drop(op);
         // As the phone tells it anew: what this app remembers of the folder is not asked.
@@ -260,14 +277,44 @@ fn dotted(at: &At) {
             for (name, data) in files {
                 assert_eq!(read(phone, name).await.as_deref(), Ok(data), "{name}");
             }
-            let alone = phone.rename(&p("x.jpg"), "alone.jpg.").await;
-            println!("x.jpg renamed \"alone.jpg.\", nothing named alone.jpg: {alone:?}");
+            if keeps {
+                for (from, to) in [("x.jpg", "x.jpg."), ("Capitals.jpg", "Capitals.jpg."), ("other/", "other."), ("album/in.jpg", "in.jpg.")] {
+                    renamed_raw(phone, &p(from), to).await;
+                }
+            }
         });
-        session(serial, async |phone| {
-            let found: Vec<String> = names(phone, dir).await.into_iter().filter(|n| ["x.jpg", "alone.jpg", "alone.jpg."].contains(&n.as_str())).collect();
-            println!("it is {found:?}");
-            assert_eq!(found.len(), 1, "one file, under one name");
-            assert_eq!(read(phone, &found[0]).await.as_deref(), Ok("third"));
+        if !keeps {
+            return;
+        }
+        let op = open();
+        let Store::Mtp(phone) = &op else { unreachable!() };
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            assert_eq!(names(phone, dir).await, ["Capitals.jpg.", "album", "other.", "photo.jpg", "sub", "x.jpg."], "renamed by the phone");
+            assert_eq!(read(phone, "other./in.jpg").await.as_deref(), Ok("fifth"), "read in a folder named so");
+            // The one named without the dot, next to it.
+            crate::replace::write_whole(&op, &p("x.jpg"), b"seventh".to_vec()).await.unwrap();
+            assert_eq!(read(phone, "x.jpg.").await.as_deref(), Ok("third"), "read");
+            let saved = if at.real { "saved" } else { "third" };
+            if at.real {
+                assert_eq!(crate::replace::replace(&op, &p("x.jpg."), saved.into(), Deletion::Permanent).await, Ok(()), "saved over");
+            }
+            assert_eq!((read(phone, "x.jpg.").await.as_deref(), read(phone, "x.jpg").await.as_deref()), (Ok(saved), Ok("seventh")), "(saved, the one without the dot)");
+            // A hidden file of someone else is no exception; a hidden name of ours (a made-up
+            // step of a rename) is.
+            crate::replace::write_whole(&op, &p(".hidden"), b"ninth".to_vec()).await.unwrap();
+            assert_eq!(op.rename(&p(".hidden"), "photo.jpg.").await, Err((NAME_REFUSED, "photo.jpg.".to_string())), "from a hidden file");
+            assert_eq!(op.rename(&p(".hidden"), ".eyecansee-rename-1-2").await, Ok(p(".eyecansee-rename-1-2")));
+            assert_eq!(op.rename(&p(".eyecansee-rename-1-2"), "photo.jpg.").await, Ok(p("photo.jpg.")), "from a hidden name of ours, next to the one without the dot");
+            assert_eq!((read(phone, "photo.jpg.").await.as_deref(), read(phone, "photo.jpg").await.as_deref()), (Ok("ninth"), Ok("first")));
+            assert_eq!(op.rename(&p("x.jpg."), "y.jpg").await, Ok(p("y.jpg")), "renamed to a good name");
+            assert_eq!(op.rename(&p("other./"), "others").await, Ok(p("others/")), "a folder renamed to a good name");
+            crate::replace::write_whole(&op, &p("Capitals.jpg"), b"eighth".to_vec()).await.unwrap();
+            assert_eq!(op.delete(&p("Capitals.jpg."), Deletion::TrashFolder).await, Ok(()), "to the trash, from next to the one without the dot");
+            assert_eq!(names(phone, &p(&format!("{TRASH_DIR}/"))).await, ["Capitals.jpg."], "the trash");
+            assert_eq!(op.delete(&p("album/in.jpg."), Deletion::Permanent).await, Ok(()), "deleted");
+            assert_eq!(names(phone, &p("album/")).await, [""; 0]);
+            assert_eq!(names(phone, dir).await, [TRASH_DIR, "Capitals.jpg", "album", "others", "photo.jpg", "photo.jpg.", "sub", "x.jpg", "y.jpg"]);
+            assert_eq!((read(phone, "y.jpg").await.as_deref(), read(phone, "others/in.jpg").await.as_deref(), read(phone, "Capitals.jpg").await.as_deref()), (Ok(saved), Ok("fifth"), Ok("eighth")));
         });
     });
 }

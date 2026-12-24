@@ -648,6 +648,16 @@ pub(crate) fn name_problem_id(windows: bool, folds: bool, name: &str, taken: boo
     }
 }
 
+/// `name_problem_id` for an item of the place `store` (Rename, New folder): a folder of Windows
+/// has its own names (`source::windows_folder`), and on a phone a name that ends with a dot or a
+/// blank is not a valid one (`mtp::typed_badly`, D322), on each of its storages.
+pub(crate) fn name_problem_in(store: Option<&source::Store>, folds: bool, name: &str, taken: bool) -> Option<&'static str> {
+    if store.is_some_and(|s| crate::mtp::typed_badly(s, name)) {
+        return Some("rename-bad");
+    }
+    name_problem_id(store.is_some_and(|s| source::windows_folder(cfg!(windows), s)), folds, name, taken)
+}
+
 /// The line under the name field: what is wrong with the name (OK greyed out), or what the name
 /// will do (OK stays on).
 pub(crate) enum NameLine {
@@ -741,6 +751,27 @@ mod tests {
             assert_eq!((super::name_problem_id(true, true, good, false), super::name_problem_id(false, true, good, false)), (None, None), "{good:?}");
         }
         assert_eq!(super::name_problem_id(true, true, "a", true), Some("rename-taken"));
+    }
+
+    /// D322 (24/12): on a phone, Rename and New folder take no name that ends with a dot or a
+    /// blank, taken or not: a memory card drops them, and the item was written over the one named
+    /// without them. In a folder of this computer such a name is its system's to judge.
+    #[test]
+    fn typed_names_on_a_phone() {
+        // A made-up serial: the phone is never asked.
+        let phone = crate::source::Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-no-phone")));
+        let here = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        for bad in ["photo.jpg.", "photo.jpg..", "photo.jpg ", "photo.jpg. .", "album.", "album "] {
+            for taken in [false, true] {
+                assert_eq!(super::name_problem_in(Some(&phone), true, bad, taken), Some("rename-bad"), "{bad:?}, taken {taken}");
+            }
+            assert_eq!(super::name_problem_in(Some(&here), true, bad, false), cfg!(windows).then_some("rename-bad"), "{bad:?} on this computer");
+        }
+        for good in ["photo.jpg", "a.b.jpg", ".hidden", "album", "a (2)", "what?"] {
+            assert_eq!(super::name_problem_in(Some(&phone), true, good, false), None, "{good:?}");
+        }
+        assert_eq!(super::name_problem_in(Some(&phone), true, "photo.jpg", true), Some("rename-taken"));
+        assert_eq!(super::name_problem_in(None, true, "album.", false), None, "no place open");
     }
 
     /// #435: the name of EyeCanSee's trash folder is not valid on every place, before a name

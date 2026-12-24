@@ -258,6 +258,71 @@ fn a_sidecar_the_phone_refuses_stays_when_its_photo_moves() {
     }
 }
 
+/// D322 (24/12): items of this computer whose name ends with a dot, pasted to the virtual phone,
+/// alone, as a folder, and inside a folder next to others: left out, a folder with all it holds,
+/// nothing of them asked of the phone; the others arrive, and the end of the paste names them.
+/// In a move they stay where they were, and so does the whole folder that holds one (as with
+/// every name left out, `left_below`); the others go. A memory card drops the dot and wrote them
+/// over the items named without it (Redmi Note 9 Pro).
+#[test]
+fn names_that_end_with_a_dot_are_not_pasted_to_a_phone() {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ours = [("g.jpg.", "one"), ("album./e.jpg", "two"), ("trip/a.jpg.", "three"), ("trip/b.jpg", "four"), ("trip/sub./c.jpg", "five"), ("trip/ok/d.jpg", "six"), ("h.jpg", "seven")];
+    for cut in [false, true] {
+        let all: Vec<(String, &str)> = ours.iter().map(|(path, content)| (format!("pc/{path}"), *content)).collect();
+        let all: Vec<(&str, &str)> = all.iter().map(|(path, content)| (path.as_str(), *content)).collect();
+        let dir = Folder::new(&format!("dots-to-phone-{cut}"), &all);
+        dir.put(&[("phone/DCIM/", "")]);
+        // A made-up serial.
+        let serial = format!("eyecansee-test-phone-dots-{}-{cut}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: dir.0.join("phone"), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (asked, r, mut refused) = rt.block_on(paste((&store_of(&dir.0.join("pc")), PC), &["g.jpg.", "album./", "trip/", "h.jpg"], cut, (&phone, &format!("mtp://{serial}/")), "Internal storage/DCIM/"));
+        let (on_phone, on_pc) = (dir.holds("phone/DCIM"), dir.holds("pc"));
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        refused.sort();
+        assert_eq!((asked, r, refused), (0, Ok(()), names(&["album./", "g.jpg.", "trip/a.jpg.", "trip/sub./", "trip/sub./c.jpg"])), "cut {cut}");
+        assert_eq!(on_phone, files(&[("h.jpg", "seven"), ("trip/b.jpg", "four"), ("trip/ok/d.jpg", "six")]), "cut {cut}: on the phone");
+        let mut left = files(&ours);
+        left.retain(|(path, _)| !(cut && path == "h.jpg"));
+        left.sort();
+        assert_eq!(on_pc, left, "cut {cut}: on this computer");
+    }
+}
+
+/// D322: a file the phone already has under a name that ends with a dot (its own storage holds
+/// them) is not pasted into another folder of the phone, copied or moved: left out and named at
+/// the end, it stays where it was, whole; the file chosen with it goes.
+#[test]
+fn a_name_that_ends_with_a_dot_is_not_pasted_inside_the_phone() {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for cut in [false, true] {
+        let dir = Folder::new(&format!("dots-in-phone-{cut}"), &[("phone/DCIM/a/old.jpg.", "one"), ("phone/DCIM/a/ok.jpg", "two"), ("phone/DCIM/b/", "")]);
+        // A made-up serial.
+        let serial = format!("eyecansee-test-phone-dots-in-{}-{cut}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: dir.0.join("phone"), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let device = register_virtual_device(&config);
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let base = format!("mtp://{serial}/");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let chosen = ["Internal storage/DCIM/a/old.jpg.", "Internal storage/DCIM/a/ok.jpg"];
+        let (asked, r, refused) = rt.block_on(paste((&phone, &base), &chosen, cut, (&phone, &base), "Internal storage/DCIM/b/"));
+        let on_phone = dir.holds("phone/DCIM");
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        assert_eq!((asked, r, refused), (0, Ok(()), names(&chosen[..1])), "cut {cut}");
+        let held: &[(&str, &str)] = if cut { &[("a/old.jpg.", "one"), ("b/ok.jpg", "two")] } else { &[("a/ok.jpg", "two"), ("a/old.jpg.", "one"), ("b/ok.jpg", "two")] };
+        assert_eq!(on_phone, files(held), "cut {cut}: on the phone");
+    }
+}
+
 /// The folder `album/` of a disk of this computer, with `foto.jpg ` (`spaced`) and, with `plain`,
 /// `foto.jpg`, pasted into another disk of it (two places: a copy, never a rename), or with
 /// `same` into `to/` of its own disk: how it ended, what arrived, and what the folder holds after.
