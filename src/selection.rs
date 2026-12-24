@@ -50,14 +50,15 @@ impl Marked {
         self.set.retain(keep);
     }
 
-    /// The positions in `files` (a listing of `generation`) of the marked ones, in order.
+    /// The positions in `files` (a listing of `generation`) of the marked ones, in order, but
+    /// those of the encrypted ones (#19), which the viewer goes past.
     pub(crate) fn positions(&self, files: &[File], generation: u64) -> Arc<[usize]> {
         let key = (generation, files.len());
         let mut found = self.found.borrow_mut();
         match &*found {
             Some((k, p)) if *k == key => p.clone(),
             _ => {
-                let p: Arc<[usize]> = files.iter().enumerate().filter(|(_, f)| self.set.contains(&f.path)).map(|(i, _)| i).collect();
+                let p: Arc<[usize]> = files.iter().enumerate().filter(|(_, f)| self.set.contains(&f.path) && !crate::decode::is_encrypted(&f.path)).map(|(i, _)| i).collect();
                 *found = Some((key, p.clone()));
                 p
             }

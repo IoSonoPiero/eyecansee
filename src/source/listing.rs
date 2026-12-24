@@ -6,6 +6,7 @@ use crate::decode::is_media;
 use crate::settings::SortBy;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The order of names wherever they are listed (the grid, the tree, the lists of the messages;
 /// Piero, 21/11: "img10" came before "img2"): capitals and small letters together, numbers by
@@ -86,7 +87,7 @@ pub struct Listing {
     /// `kinds`, worked out once: the status bar asked it of every file at every pass (audit 1.9),
     /// the menu bar's buttons of the add-ons at every frame (audit 6/12 P.1). A listing made anew
     /// starts without it; one whose `files` change in place is given `OnceLock::new()`
-    /// (`App::renamed`).
+    /// (`App::renamed`), as one sorted again (`sort_items`).
     pub kinds: std::sync::OnceLock<Kinds>,
     /// The folder was not found, or is not a folder (`local::list`): read as empty. A share of the
     /// network that cannot be reached gives it too (on Windows ERROR_BAD_NETPATH is io's
@@ -98,7 +99,7 @@ pub struct Listing {
 }
 
 /// What the files of a listing are, as their names say (`Listing::kinds`).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Kinds {
     pub videos: usize,
     pub audio: usize,
@@ -110,6 +111,9 @@ pub struct Kinds {
     pub pdfs: usize,
     /// Files encrypted with a password (`decode::is_encrypted`): the viewer goes past them.
     pub encrypted: usize,
+    /// With some encrypted, the positions in `files` of the others: those the viewer moves among,
+    /// asked for at every frame (`App::viewer_set`, audit V.2 of the 0.80.0).
+    pub clear: Option<Arc<[usize]>>,
 }
 
 #[derive(Clone)]
@@ -157,20 +161,22 @@ impl Listing {
 
     /// What the files are, looked at once (`kinds`).
     pub fn kinds(&self) -> Kinds {
-        *self.kinds.get_or_init(|| {
+        self.kinds.get_or_init(|| {
             #[cfg(test)]
             KINDS_LOOKED.with(|n| n.set(n.get() + self.files.len()));
             let count = |kind: fn(&str) -> bool| self.files.iter().filter(|f| kind(&f.path)).count();
             let any = |kind: fn(&str) -> bool| self.files.iter().any(|f| kind(&f.path));
+            let encrypted = count(crate::decode::is_encrypted);
             Kinds {
                 videos: count(crate::decode::is_video),
                 audio: count(crate::decode::is_audio),
                 magick: any(crate::decode::is_magick),
                 occt: any(crate::occt::occt_name),
                 pdfs: count(crate::decode::is_pdf),
-                encrypted: count(crate::decode::is_encrypted),
+                encrypted,
+                clear: (encrypted > 0).then(|| (0..self.files.len()).filter(|&i| !crate::decode::is_encrypted(&self.files[i].path)).collect()),
             }
-        })
+        }).clone()
     }
 
     /// How many of the files are videos, and how many audio files (the status bar), counted once.
@@ -215,6 +221,8 @@ impl Listing {
             primary.then_with(|| natural(&a.path, &b.path))
         });
         self.files = keyed.into_iter().map(|(_, f)| f).collect();
+        // `Kinds::clear` is by position.
+        self.kinds = Default::default();
     }
 
     /// The folders by date with `SortBy::Date`, those without one after the others, in

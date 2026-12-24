@@ -338,29 +338,20 @@ impl App {
     /// The images the viewer moves among, as positions in `files()`: the marked ones when it
     /// shows one of them and they are more than one (as the slideshow), otherwise the folder.
     /// Asked at every frame: the marked ones are found again only when the marks or the listing
-    /// change (`selection::Marked`, audit 4.11).
+    /// change (`selection::Marked`, audit 4.11), those of a folder with encrypted files, which the
+    /// viewer goes past (#19), only when its listing does (`Kinds::clear`).
     pub(crate) fn viewer_set(&self) -> Among {
         let files = self.files();
         if self.marked.len() > 1
             && self.viewing.and_then(|v| files.get(v)).is_some_and(|f| self.marked.contains(&f.path))
         {
             let marked = self.marked.positions(files, self.generation);
-            let marked = self.without_encrypted(marked);
             if marked.len() > 1 {
                 return Among::Marked(marked);
             }
         }
-        // Only in a folder that has some: the positions of the others are gathered at each call.
-        match self.listings.get(&self.dir) {
-            Some(Ok(l)) if l.kinds().encrypted > 0 => Among::Marked(self.without_encrypted((0..files.len()).collect())),
-            _ => Among::Folder(files.len()),
-        }
-    }
-
-    /// The positions `of` files but those of the encrypted ones (#19), which the viewer goes past.
-    fn without_encrypted(&self, of: Arc<[usize]>) -> Arc<[usize]> {
-        let sealed = |i: &usize| crate::decode::is_encrypted(&self.files()[*i].path);
-        if of.iter().any(sealed) { of.iter().copied().filter(|i| !sealed(i)).collect() } else { of }
+        let clear = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).and_then(|l| l.kinds().clear);
+        clear.map_or(Among::Folder(files.len()), Among::Marked)
     }
 
     /// Requests the open image and its neighbours (among those it moves through), frees the
@@ -921,6 +912,39 @@ mod tests {
         same(&h, "a file renamed");
         h.app.marked.clear();
         same(&h, "no marks");
+    }
+
+    /// Audit V.2 of the 0.80.0: in a folder with encrypted files, the files the viewer moves among
+    /// are found once, not at every frame, marked or not; after every change of the listing they
+    /// are those of now: a file renamed into an encrypted one, the order changed, a file deleted.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_encrypted_files_are_left_out_once() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::the_encrypted_files_are_left_out_once") {
+            return;
+        }
+        let mut h = Harness::new(&folder("among-encrypted", &["a.png", "b.png.age", "c.png", "d.png", "e.png", "f.png.age"]));
+        h.until(|app| app.files().len() == 6 && app.listing_pending.is_empty(), "six files");
+        // The files moved among, by name, and whether two calls give the very same list.
+        let seen = |h: &Harness| {
+            let (Among::Marked(a), Among::Marked(b)) = (h.app.viewer_set(), h.app.viewer_set()) else { panic!("the whole folder") };
+            (a.iter().map(|&i| crate::source::name(&h.app.files()[i].path).to_string()).collect::<Vec<_>>().join(" "), Arc::ptr_eq(&a, &b))
+        };
+        let path = |h: &Harness, name: &str| format!("{}{name}", h.app.dir);
+        h.app.viewing = Some(0);
+        assert_eq!(seen(&h), ("a.png c.png d.png e.png".into(), true));
+        h.app.renamed(&path(&h, "d.png"), &path(&h, "d.png.age"));
+        assert_eq!(seen(&h), ("a.png c.png e.png".into(), true), "renamed into an encrypted one");
+        h.app.set_sort(crate::settings::SortBy::Name, true);
+        assert_eq!(seen(&h), ("e.png c.png a.png".into(), true), "the order the other way");
+        h.app.remove_item(&path(&h, "c.png"), false);
+        assert_eq!(seen(&h), ("e.png a.png".into(), true), "a file deleted");
+        for name in ["a.png", "b.png.age", "e.png"] {
+            h.app.marked.insert(path(&h, name));
+        }
+        h.app.viewing = h.app.files().iter().position(|f| f.path.ends_with("a.png"));
+        assert_eq!(seen(&h), ("e.png a.png".into(), true), "three marked, one encrypted");
     }
 
     fn key(key: Key, pressed: bool, modifiers: Modifiers) -> Event {
