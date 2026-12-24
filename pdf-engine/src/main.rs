@@ -190,3 +190,6 @@ mod fence_windows_tests;
 
 #[cfg(test)]
 mod locked_tests;
+
+#[cfg(test)]
+mod words_tests;
