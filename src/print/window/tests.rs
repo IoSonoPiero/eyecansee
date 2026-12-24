@@ -13,8 +13,8 @@ struct Bench {
     /// The texts of the last pass: where they are, where they are clipped, whether they were cut.
     texts: Vec<(String, Rect, Rect, bool)>,
     pictures: Vec<(Rect, Rect)>,
-    /// The bottom of each frame drawn.
-    frames: Vec<f32>,
+    /// The frames drawn: where they are, where they are clipped.
+    frames: Vec<(Rect, Rect)>,
     out: Option<egui::FullOutput>,
 }
 
@@ -59,7 +59,7 @@ impl Bench {
         match shape {
             egui::Shape::Vec(v) => v.iter().for_each(|s| self.keep(s, clip)),
             egui::Shape::Text(t) if !t.galley.text().is_empty() => self.texts.push((t.galley.text().into(), t.visual_bounding_rect(), clip, t.galley.elided)),
-            egui::Shape::Rect(r) => self.frames.push(r.rect.bottom()),
+            egui::Shape::Rect(r) => self.frames.push((r.rect, clip)),
             egui::Shape::Mesh(m) if m.vertices.len() == 4 => {
                 let around = |at: fn(&egui::epaint::Vertex) -> Pos2| Rect::from_points(&m.vertices.iter().map(at).collect::<Vec<_>>());
                 self.pictures.push((around(|v| v.pos), around(|v| v.uv)));
@@ -96,6 +96,13 @@ impl Bench {
         self.pass(vec![Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
         self.pass(vec![if text.is_empty() { Event::Key { key: Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE } } else { Event::Text(text.into()) }]);
         self.pass(Vec::new());
+    }
+
+    /// The cards of the choices, from the top, each whole in sight.
+    fn cards(&self) -> Vec<Rect> {
+        let cards: Vec<_> = self.frames.iter().filter(|r| (r.0.width() - CHOICES).abs() < 1.5).collect();
+        assert!(cards.iter().all(|(card, clip)| clip.contains_rect(*card)), "a card cut: {cards:?}");
+        cards.iter().map(|r| r.0).collect()
     }
 
     fn window(&self) -> Rect {
@@ -138,15 +145,69 @@ fn everything_fits() {
                     }
                     let about = b.at(&b.i18n.t_args("print-win-paper", &[("paper", "A4")]));
                     let cancel = b.at(&b.i18n.t("delete-no"));
-                    let over = b.texts.iter().map(|t| t.1.bottom()).chain(b.frames.iter().copied()).filter(|y| *y <= about.top()).fold(0.0, f32::max);
+                    let over = b.texts.iter().map(|t| t.1.bottom()).chain(b.frames.iter().map(|r| r.0.bottom())).filter(|y| *y <= about.top()).fold(0.0, f32::max);
                     assert!(cancel.top() - about.bottom() < 40.0 && window.bottom() - cancel.bottom() < 40.0, "{place}: empty room at the buttons");
                     assert!(about.top() - over < 40.0, "{place}: {} empty points under the choices", about.top() - over);
+                    assert_eq!(b.cards().len(), if sheets > 1 { 2 } else { 1 }, "{place}: the cards");
                     heights.push(window.height());
                 }
                 assert!(heights.iter().all(|h| *h == heights[0]), "{lang} {size:?} {sheets}: the window jumps {heights:?}");
             }
         }
     }
+}
+
+/// The choices of how it goes on the sheet are in a card without a title; with more than one sheet
+/// a second card, "Sheets to print", has those of the sheets. The window is as large as before the
+/// cards (Piero, 24/12), measured then: the choices are lower than the preview.
+#[test]
+fn a_card_for_the_sheet_and_one_for_the_sheets() {
+    for lang in ["en", "it"] {
+        // A photo, a PDF of four pages from the viewer, three photos and the PDF from the grid.
+        for (sheets, current, has, height) in [(1, None, (true, false), 580.0), (4, Some(1), (false, true), 611.0), (7, None, (true, true), 611.0)] {
+            let b = Bench::new(lang, [1200.0, 800.0], sheets, current, has);
+            let place = format!("{lang}, {sheets} sheets");
+            assert_eq!(b.window().size().round(), egui::vec2(782.0, height), "{place}: the window");
+            let cards = b.cards();
+            assert_eq!(cards.len(), if sheets > 1 { 2 } else { 1 }, "{place}: {cards:?}");
+            let at = |id: &str| b.at(&b.i18n.t(id));
+            let within = |card: Rect, ids: &[&str]| ids.iter().all(|id| card.shrink(11.0).contains_rect(at(id)));
+            assert!(within(cards[0], &["print-win-position", "print-win-centre", "edit-margin"]), "{place}: {cards:?}");
+            let title = b.i18n.t("print-win-which");
+            if sheets > 1 {
+                assert!(within(cards[1], &["print-win-which", "print-win-ranges"]) && at("print-win-which").top() < at("print-win-ranges").top(), "{place}: {cards:?}");
+                assert_eq!((cards[1].top() - cards[0].bottom()).round(), 8.0, "{place}: {cards:?}");
+            } else {
+                assert!(!b.texts.iter().any(|t| t.0 == title), "{place}: a title with nothing under it");
+            }
+        }
+    }
+}
+
+/// Tab goes on in the order the choices are read, as before the cards: the arrows of the preview,
+/// how it goes on the sheet, which sheets, the buttons (from the right).
+#[test]
+fn tab_in_order() {
+    let mut b = Bench::new("en", [1200.0, 800.0], 12, Some(2), (true, true));
+    b.ctx.enable_accesskit();
+    let mut names = Vec::new();
+    for _ in 0..20 {
+        b.key(Key::Tab);
+        b.pass(Vec::new());
+        let tree = b.out.as_mut().unwrap().platform_output.accesskit_update.take().expect("no tree");
+        let label = |id| tree.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
+        let on = label(tree.focus).expect("the keyboard is nowhere");
+        let own = |n: &egui::accesskit::Node| n.label().or(n.value()).unwrap_or_default().to_string();
+        names.push(on.labelled_by().first().and_then(|id| label(*id)).map_or_else(|| own(on), own));
+    }
+    // Tab starts from any control: the list from ◀.
+    let first = names.iter().position(|n| n == "Previous sheet").expect("no arrow");
+    names.rotate_left(first);
+    let positions = Position::ALL.map(|p| b.i18n.t(position_name(p)));
+    let mut expected = vec!["Previous sheet".to_string(), "Next sheet".into(), "Image scaling".into(), "PDF scaling".into()];
+    expected.extend(positions);
+    expected.extend(["Margin", "All (12)", "Only the page open in the viewer (3)", "These:", "These:", "Cancel", "Print…"].map(String::from));
+    assert_eq!(names, expected);
 }
 
 /// In a window as low as EyeCanSee's can be the choices scroll; the buttons stay in sight.
