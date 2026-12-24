@@ -700,7 +700,7 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     let writing = writing_guard(to, dest);
     // Under gvfs, where nothing takes a name for us, the name is only asked first (question 24).
     if existed == Some(false) {
-        crate::replace::take_name(to, dest).await.map_err(Fail::Stop)?;
+        crate::replace::take_to_paste(to, dest).await.map_err(Fail::Stop)?;
     }
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
@@ -1235,8 +1235,8 @@ mod tests {
 
     /// A paste that does not fit (`/dev/full` behind the name written, as a full disk answers)
     /// leaves nothing (#90): a new file is gone; a file it was replacing stays as it was, also in
-    /// a move, whose original stays too. (The new file written by `write_file` itself: a paste
-    /// first claims its name, `claim`, and a link there is a name taken.)
+    /// a move, whose original stays too. (The new file written by `write_file` itself, as a save: a
+    /// paste gives the name at the end, `replace::fresh`, and a link there is a name taken.)
     #[cfg(target_os = "linux")]
     #[test]
     fn failed_paste_leaves_nothing() {

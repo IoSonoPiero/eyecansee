@@ -8,7 +8,8 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::OpenFlags;
 
 use super::{IN_FLIGHT, Opened, Server, error};
-use crate::source::Error;
+use crate::replace::{Made, taken};
+use crate::source::{ChunksIn, Error, NOT_FOUND};
 
 impl Server {
     /// Writes a file from the chunks of a copy, replacing one with the same name; removed if the
@@ -17,17 +18,53 @@ impl Server {
     /// `new`: a name the caller saw free, created only if still free (`EXCLUDE`); an item there
     /// stays and the answer is "already exists" (Q42). Servers say only "failure" (SFTP v3):
     /// asked then whether the name is there.
-    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
+    pub async fn write_chunks(&self, path: &str, mut chunks: ChunksIn, new: bool) -> Result<(), Error> {
         let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
-        let mut f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
+        let f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
             Ok(f) => f,
             Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
             Err(e) => return Err(e),
         };
         crate::save_stop::opened();
+        self.fill(f, path, &mut chunks, None).await.map(drop)
+    }
+
+    /// A new file pasted as `path`, a name seen free, written as `hidden` and renamed once whole
+    /// (D16D, `replace::fresh`); an item that took the name stays, "already exists". The name is
+    /// asked with the opening and with the closing, so that it costs no time: SFTP v3 says that a
+    /// rename does not replace, and OpenSSH does not, but some servers do.
+    pub(crate) async fn write_hidden(&self, path: &str, hidden: &str, mut chunks: ChunksIn) -> Result<Made, Error> {
+        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
+        let f = match tokio::join!(self.lstat(path), self.open_file(hidden, flags)) {
+            (Err((NOT_FOUND, _)), Ok(f)) => f,
+            (there, opened) => {
+                log!("paste {path:?}: name {there:?}, hidden file {:?}", opened.as_ref().err());
+                // Also when not opened: made, and the answer lost with the connection.
+                drop(opened);
+                let _ = self.delete(hidden).await;
+                return if there.is_ok() { Err(taken(path)) } else { Ok(Made::Not(chunks)) };
+            }
+        };
+        let free = self.fill(f, hidden, &mut chunks, Some(path)).await?;
+        let Err(e) = (if free { self.rename(hidden, path).await } else { Err(taken(path)) }) else { return Ok(Made::Named) };
+        match self.lstat(path).await {
+            // The rename was done, its answer lost with the connection.
+            Ok(_) if self.absent(hidden).await => Ok(Made::Named),
+            Err((NOT_FOUND, _)) => Ok(Made::Hidden(e)),
+            there => {
+                let gone = self.delete(hidden).await;
+                log!("paste {path:?}: not renamed ({e:?}), the hidden file deleted: {gone:?}");
+                Err(if there.is_ok() { taken(path) } else { e })
+            }
+        }
+    }
+
+    /// The chunks written in `f`, just opened as `path`, and `f` closed; deleted at any failure.
+    /// Whether nothing is at `asked`, as the server says, asked with the closing.
+    async fn fill(&self, mut f: Opened, path: &str, chunks: &mut ChunksIn, asked: Option<&str>) -> Result<bool, Error> {
         let mut w = Pending::default();
         let failed = loop {
-            match write_all(&f, &mut chunks, &mut w).await {
+            match write_all(&f, chunks, &mut w).await {
                 Ok(()) => break None,
                 // Opened again without truncating it: what got through stays.
                 Err(Ok(e)) if self.dropped(&f.conn, &e).await && w.again() => match self.open_file(path, OpenFlags::WRITE).await {
@@ -43,8 +80,15 @@ impl Server {
             // the answer would only add the silence again.
             Some(e) => Err(e),
             None => {
-                let closed = f.conn.ask(f.conn.raw.close(std::mem::take(&mut f.handle))).await;
-                self.checked(&f.conn, closed, path).await.map(|_| ())
+                let handle = std::mem::take(&mut f.handle);
+                let look = async {
+                    match asked {
+                        Some(p) => self.absent(p).await,
+                        None => true,
+                    }
+                };
+                let (closed, free) = tokio::join!(f.conn.ask(f.conn.raw.close(handle)), look);
+                self.checked(&f.conn, closed, path).await.map(|_| free)
             }
         };
         if r.is_err() {

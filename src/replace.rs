@@ -6,6 +6,7 @@ use crate::loader::SKIPPED;
 use crate::source::{self, Store};
 use crate::tiff_file;
 
+mod fresh;
 #[cfg(windows)]
 mod like;
 mod local;
@@ -24,6 +25,7 @@ mod like {
 
 #[cfg(windows)]
 pub(crate) use local::by_handle;
+pub(crate) use fresh::{Made, taken};
 pub(crate) use local::{closed_folder, copy_in_place};
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program
@@ -95,13 +97,33 @@ type Chunks = tokio::sync::mpsc::Receiver<std::io::Result<bytes::Bytes>>;
 /// folder is listed (`Store::recover`). Reading it for every file made a paste of 300 files over
 /// SFTP take 241 s instead of 44 (2026-11-10).
 pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>) -> Result<(), source::Error> {
-    write_replacing(op, path, size, chunks, existed, None, None).await.map(drop)
+    write_here(op, path, size, chunks, existed, None, None).await.map(drop)
 }
 
 /// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
 /// and where it went is returned; `None` deletes it for good, as `write_file`. `modified`: the
 /// original's date, which a phone takes only with the file (DT; `Store::write_chunks_as`).
+/// A new file never has its name before it is whole, where that can be done (`fresh`, D16D): its
+/// name is not to be taken first (`take_to_paste`).
 pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    let existed = match existed {
+        None if fresh::hides(op, path) => Some(op.exists(path).await),
+        e => e,
+    };
+    if existed == Some(false) && fresh::hides(op, path) {
+        return fresh::write(op, path, size, chunks).await.map(|()| None);
+    }
+    write_here(op, path, size, chunks, existed, away, modified).await
+}
+
+/// `take_name` for a paste, before `write_replacing`: nothing where the file takes its name at its
+/// end.
+pub(crate) async fn take_to_paste(op: &Store, path: &str) -> Result<(), source::Error> {
+    if fresh::hides(op, path) { Ok(()) } else { take_name(op, path).await }
+}
+
+/// `write_replacing`, a new file written under its own name.
+async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
     // A name the caller saw free: an item that took it meanwhile stays (Q42).
     let new = existed == Some(false);
     let existed = match existed {

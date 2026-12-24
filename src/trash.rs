@@ -33,6 +33,8 @@ const ENDS: [&str; 5] = [NEW, OLD, INPLACE, ASIDE, MOVING];
 const BACK: &str = ".eyecansee-back";
 /// The ending of a file or folder being encrypted or decrypted (`part_name`).
 const PART: &str = ".eyecansee-part";
+/// The ending of a file being pasted (`paste_name`), before its 8 hexadecimal digits.
+const PASTE: &str = ".eyecansee-paste-";
 
 /// Images being saved over themselves: `Store::recover` leaves their hidden files alone.
 pub static SAVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -136,6 +138,29 @@ pub fn is_part(name: &str) -> bool {
     name.starts_with('.') && name.rsplit_once(PART).is_some_and(|(_, n)| n.is_empty() || n.strip_prefix('-').is_some_and(|n| n.parse::<usize>().is_ok()))
 }
 
+/// The hidden path a new file pasted as `path` is written under until it is whole (D16D,
+/// `replace::fresh`): ".name.eyecansee-paste-" and 8 digits, others for each file and each run, so
+/// that one left by a crash, or being written by another window or computer, is not in the way. Not one of `ENDS`:
+/// `Store::recover` would give a half file its name.
+pub fn paste_name(path: &str) -> String {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: std::sync::LazyLock<AtomicU32> = std::sync::LazyLock::new(|| AtomicU32::new(RandomState::new().hash_one(std::process::id()) as u32));
+    format!("{}{}", parent(path), hidden(name(path), &format!("{PASTE}{:08x}", NEXT.fetch_add(1, Ordering::Relaxed))))
+}
+
+/// The name pasted under the hidden name `name` (its beginning and a hash, when it was cut);
+/// `None` when it is not one of `paste_name`.
+fn pasted(name: &str) -> Option<&str> {
+    let (own, digits) = name.strip_prefix('.')?.rsplit_once(PASTE)?;
+    (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then_some(own)
+}
+
+/// Whether `name` is one of `paste_name`.
+pub fn is_paste(name: &str) -> bool {
+    pasted(name).is_some()
+}
+
 /// ".name" + `end`; for a name too long for that (a paste over a file of 241-255 characters
 /// failed with "name not accepted"), the name cut, with "~" and a hash of the whole name, to fit.
 fn hidden(own: &str, end: &str) -> String {
@@ -166,14 +191,19 @@ pub fn leftover(name: &str) -> bool {
 fn inner(name: &str) -> Option<(&str, bool)> {
     let n = name.strip_prefix('.')?;
     let n = ENDS.iter().find_map(|end| n.strip_suffix(end))?;
-    let tagged = n.rsplit_once('~').is_some_and(|(_, h)| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-    Some((n, tagged && name.len() + 3 >= NAME_MAX))
+    Some((n, cut(name, n)))
 }
 
-/// The image a name of `save_names` belongs to: an error about the hidden file names the image
-/// (#90), the beginning of it for a cut name. Any other name as it is.
+/// Whether `n`, what a hidden `name` holds of the item's own, is only its beginning (`hidden`).
+fn cut(name: &str, n: &str) -> bool {
+    let tagged = n.rsplit_once('~').is_some_and(|(_, h)| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    tagged && name.len() + 3 >= NAME_MAX
+}
+
+/// The image a name of `save_names`, or of `paste_name`, belongs to: an error about the hidden file
+/// names the image (#90), the beginning of it for a cut name. Any other name as it is.
 pub fn saved_image(name: &str) -> &str {
-    match inner(name) {
+    match inner(name).or_else(|| pasted(name).map(|n| (n, cut(name, n)))) {
         Some((n, true)) => n.rsplit_once('~').map_or(n, |(start, _)| start),
         Some((n, false)) => n,
         None => name,

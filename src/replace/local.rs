@@ -72,7 +72,7 @@ fn store_path(op: &Store, real: &Path) -> Option<String> {
 
 /// An error of the disk about `file`, as OpenDAL words it: the error bar says it plainly with
 /// the image's name (`fault::recognise`).
-fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> Error {
+pub(super) fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> Error {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     move |e| ("error-detail", format!("{what}, context: {{ path: {name} }} => {e}"))
 }
