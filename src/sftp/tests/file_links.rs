@@ -75,7 +75,8 @@ fn spl_the_listing_has_the_size_of_the_file() {
 }
 
 /// The same on a real server, with a real link, in a new folder that is deleted: `lf/` copied, then
-/// moved. `EYECANSEE_SFTP=sftp://user:password@host:port/folder/ cargo test spl_links_live -- --ignored --nocapture`
+/// moved. Of 200000 bytes: a file larger than one read is `g24-sftp`'s test, not this one's.
+/// `EYECANSEE_SFTP=sftp://user:password@host:port/folder/ cargo test spl_links_live -- --ignored --nocapture`
 #[test]
 #[ignore = "needs a real SFTP server where links can be made: EYECANSEE_SFTP"]
 fn spl_links_live() {
@@ -84,7 +85,7 @@ fn spl_links_live() {
         let (op, home, _) = crate::kept::tests::server("EYECANSEE_SFTP").await;
         let Store::Sftp(server) = &op else { panic!("not SFTP") };
         let top = format!("{home}eyecansee-spl-{}/", std::process::id());
-        let data: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+        let data: Vec<u8> = (0..200_000).map(|i| (i % 251) as u8).collect();
         for d in ["", "lf/", "lf-real/"] {
             op.create_dir(&format!("{top}{d}")).await.unwrap();
         }
@@ -104,7 +105,8 @@ fn spl_links_live() {
             let p = Progress::default();
             let (_, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
             let whole = std::fs::read(dir.join("lf/long.jpg")).unwrap_or_default();
-            println!("cut {cut}: {r:?}, {} bytes arrived of {}, not read {:?}, the link still there: {}", whole.len(), data.len(), not_read(&p), op.exists(&format!("{top}lf/long.jpg")).await);
+            let failed = p.failed.lock().unwrap().clone();
+            println!("cut {cut}: {r:?}, {} bytes arrived of {}, not read {failed:?}, the link still there: {}", whole.len(), data.len(), op.exists(&format!("{top}lf/long.jpg")).await);
             seen.push((r, whole == data));
         }
         let real = op.size(&format!("{top}lf-real/long.jpg")).await;
