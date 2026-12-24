@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::batch::{Progress, SKIP_VIDEO, keep_thumbnail};
 use crate::ffmpeg_files::{Input, Output, failed, send};
@@ -155,8 +156,9 @@ pub async fn run(op: &Store, (base, path): (&str, &str), out: &Store, dest: &str
 /// What writes the camera's preview of a video into its copy (`mp4::copy_preview`).
 pub(crate) type PutPreview = fn(&Path, &Path) -> std::io::Result<bool>;
 
-/// What writes the camera's data tracks of a video into its copy (`mp4_data::copy_data_tracks`).
-pub(crate) type PutData = fn(&Path, &Path) -> std::io::Result<DataTracks>;
+/// What writes the camera's data tracks of a video into its copy (`mp4_data::copy_data_tracks`),
+/// stopped by Cancel.
+pub(crate) type PutData = fn(&Path, &Path, &AtomicBool) -> std::io::Result<DataTracks>;
 
 /// What writes into a copy what the camera stored beside the picture and the sound, which
 /// FFmpeg leaves out; in the tests also on a disk that fills up.
@@ -236,8 +238,9 @@ async fn with_camera(program: &Path, input: &Input, output: &Output, (source, da
     };
     let mut r = if without.0 { again().await } else { Ok(()) };
     if r.is_ok() && camera {
-        match data_tracks(&input.file, output, put.data).await {
+        match data_tracks(input, output, put.data).await {
             Ok(c) => without.1 = c == DataTracks::NotWritten,
+            Err(e) if input.cancelled() => r = Err(e),
             Err(e) => {
                 log!("ffmpeg: the camera's data tracks not copied ({e}): the copy made again without them");
                 (without, copied) = ((without.0 || copied, true), false);
@@ -256,10 +259,10 @@ async fn with_camera(program: &Path, input: &Input, output: &Output, (source, da
 }
 
 /// The camera's data tracks copied by `put` from the original into the new video (VTR). `Err`:
-/// the copy may be cut off, to be made again.
-pub(crate) async fn data_tracks(original: &Path, output: &Output, put: PutData) -> Result<DataTracks, String> {
-    let (original, to) = (original.to_path_buf(), output.file.clone());
-    let copied = tokio::task::spawn_blocking(move || put(&original, &to)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+/// the copy may be cut off, to be made again, or Cancel (`Input::cancelled`).
+pub(crate) async fn data_tracks(input: &Input, output: &Output, put: PutData) -> Result<DataTracks, String> {
+    let (original, to, p) = (input.file.clone(), output.file.clone(), input.phases.p.clone());
+    let copied = tokio::task::spawn_blocking(move || put(&original, &to, &p.cancel)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     log!("ffmpeg: the camera's data tracks of {}: {copied:?}", output.to);
     Ok(copied)
 }
@@ -528,7 +531,7 @@ mod tests {
         let samples: [&[u8]; 2] = [b"made-up GPS 1", b"made-up GPS 2"];
         crate::mp4_data::tests::put_data_track(&dir.join("gps.mp4"), &samples);
         /// Writes a few bytes over the copy, then stops: a made-up full disk.
-        fn cut_off(_: &Path, copy: &Path) -> std::io::Result<DataTracks> {
+        fn cut_off(_: &Path, copy: &Path, _: &AtomicBool) -> std::io::Result<DataTracks> {
             std::fs::write(copy, b"cut off")?;
             Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
         }
@@ -559,6 +562,37 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit V.1 of the 0.80.0: Cancel while the data tracks are copied: no new file is left, the
+    /// original is as it was, and the summary does not name the video as saved without them.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_while_the_data_tracks_are_copied() {
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "aac"]) {
+            return crate::test_skip::skip(&why);
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x32:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac", "gps.mp4"]).status();
+        assert!(made.unwrap().success());
+        crate::mp4_data::tests::put_data_track(&dir.join("gps.mp4"), &[b"made-up GPS"]);
+        let before = std::fs::read(dir.join("gps.mp4")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let p = Arc::new(Progress::default());
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &p).await.unwrap();
+            let put = Put { data: crate::mp4_data::tests::cancelled, ..PUT };
+            write(Path::new("ffmpeg"), &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, put).await
+        });
+        let left: Vec<_> = std::fs::read_dir(dir.join("out")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let after = std::fs::read(dir.join("gps.mp4")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(r, Err(Err(_))), "{r:?}");
+        assert!(left.is_empty(), "{left:?} left in the folder");
+        assert!(after == before, "the original touched");
+        assert!(p.data_not_written.lock().unwrap().is_empty());
     }
 
     /// SUBDEF (#442): Copy without audio of a video with its subtitles off turned the first one on,

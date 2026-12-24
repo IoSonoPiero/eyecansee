@@ -343,7 +343,7 @@ fn exchange(mut f: File, file: &Path, (at, end, len): (u64, u64, u64), moov: &[u
 }
 
 /// `len` bytes of `from` into `to`; `Interrupted` at Cancel.
-fn copy(from: &mut File, to: &mut File, mut len: u64, cancel: &AtomicBool) -> std::io::Result<()> {
+pub(crate) fn copy(from: &mut File, to: &mut impl Write, mut len: u64, cancel: &AtomicBool) -> std::io::Result<()> {
     while len > 0 {
         if cancel.load(Ordering::Relaxed) {
             return Err(ErrorKind::Interrupted.into());

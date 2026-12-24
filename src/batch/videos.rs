@@ -120,8 +120,9 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
         };
     }
     if copy_data {
-        kept.1 = match crate::audio_job::data_tracks(&input.file, output, put.data).await {
+        kept.1 = match crate::audio_job::data_tracks(input, output, put.data).await {
             Ok(copied) => copied,
+            Err(e) if input.cancelled() => return Err(e),
             // The new file may be cut off: made again as before, without the preview either.
             Err(e) => {
                 log!("ffmpeg: the camera's data tracks not copied ({e}): the video made again without them");

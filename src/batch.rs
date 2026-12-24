@@ -1124,7 +1124,7 @@ mod tests {
         let Some((dir, op, probe)) = ffmpeg_folder("data-full") else { return };
         gps_clip(&dir);
         /// Writes a few bytes over the new file, then stops: a made-up full disk.
-        fn cut_off(_: &std::path::Path, copy: &std::path::Path) -> std::io::Result<DataTracks> {
+        fn cut_off(_: &std::path::Path, copy: &std::path::Path, _: &AtomicBool) -> std::io::Result<DataTracks> {
             std::fs::write(copy, b"cut off")?;
             Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
         }
@@ -1137,6 +1137,30 @@ mod tests {
             assert!(whole && about.contains("Video: ") && !about.contains("Data: "), "{new}: {about}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit V.1 of the 0.80.0: Cancel while the data tracks are copied into the new file ends the
+    /// work there: FFmpeg does not make the file again without them, and no file is left.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_while_the_data_tracks_are_copied() {
+        use crate::ffmpeg_files::{Input, Output, send};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-cancel") else { return };
+        gps_clip(&dir);
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let job = Job { video: Some(v.clone()), ..Default::default() };
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4").await.unwrap();
+            let put = crate::audio_job::Put { data: crate::mp4_data::tests::cancelled, ..crate::audio_job::PUT };
+            let r = run_ffmpeg(&probe, &v, &job, &input, &output, (&[], &Default::default()), put).await;
+            send(&op, std::slice::from_mut(&mut output), &input.phases, r.map(|_| ()), |e| e).await
+        });
+        let left = dir.join("out/a.mp4").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The copy's own error: that of an FFmpeg run again and stopped would be "cancelled".
+        assert_eq!(r, Err(std::io::Error::from(std::io::ErrorKind::Interrupted).to_string()));
+        assert!(!left, "the new file left");
     }
 
     /// The reviewer, 19/12 (VTR): the `meta` tracks of a phone (the timed metadata of an iPhone
