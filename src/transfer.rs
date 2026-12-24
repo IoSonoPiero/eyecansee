@@ -780,6 +780,18 @@ mod tests {
         assert_eq!(links_to_say(&Err(("error-too-deep", "a/".into())), &p), None);
     }
 
+    /// A whole paste stays small on the stack of its thread (15 KB in a debug build, 24/12), where
+    /// each future that holds it has room for it again: a large one overflowed the 2 MB of a test.
+    #[test]
+    fn a_paste_is_small_on_the_stack() {
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        let clip = Clip { op: op.clone(), base: "a".into(), paths: Vec::new(), cut: false, text: String::new() };
+        let (choices, p, mut gone) = (HashMap::new(), Progress::default(), Vec::new());
+        let whole = size_of_val(&run(&clip, &op, "b", "", &choices, &p));
+        let inner = size_of_val(&paste(&clip, &op, "b", "", &choices, &p, &mut gone));
+        assert!(whole.max(inner) < 32 << 10, "{whole} bytes, {inner} of `paste`");
+    }
+
     /// The paste of the files only with the text of their copy still on the clipboard.
     #[test]
     fn paste_only_with_own_text() {
