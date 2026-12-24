@@ -184,7 +184,8 @@ const AROUND: f32 = 36.0 + ABOVE_ROW + ROW + 22.0 + 24.0;
 /// sign, the title, and under it what `body` draws, which scrolls when the window would not fit
 /// the screen, or when it takes more than `most` of its height; the title and the buttons stay
 /// (FINOP: a message with two full lists left its buttons out of a small window). `text`: what it
-/// says; another text, or the same in a window opened again, starts from its top.
+/// says; another text, or the same in a window opened again, starts from its top. Page Down and
+/// Page Up turn it (`confirm::turn_page`).
 pub(crate) fn told(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &str, most: f32, body: &mut dyn FnMut(&mut egui::Ui)) {
     top(ui, sign, title, "", false, &mut |ui| {
         use crate::confirm::FollowArea;
@@ -196,7 +197,10 @@ pub(crate) fn told(ui: &mut egui::Ui, sign: Option<Sign>, title: &str, text: &st
         if before + 1 < now {
             area = area.vertical_scroll_offset(0.0);
         }
-        area.show_follow(ui, |ui| body(ui));
+        area.show_follow(ui, |ui| {
+            body(ui);
+            crate::confirm::turn_page(ui, max);
+        });
     });
 }
 
