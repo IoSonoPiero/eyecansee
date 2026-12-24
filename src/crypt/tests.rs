@@ -647,6 +647,76 @@ fn a_decryption_cut_short_is_written_down() {
     assert!(tree(&d.at("out")).is_empty());
 }
 
+/// A `Part` whose note is gone already removes, when dropped, no note of another one.
+#[test]
+fn a_part_dropped_removes_no_other_note() {
+    let d = Dir::new("other-note");
+    let hidden = |name: &str| crate::trash::part_name(&d.at(name), 0);
+    let (first, _) = part::Part::file(&d.at("a")).unwrap();
+    assert_eq!(notes_of(&d, &hidden("a")).len(), 1);
+    let (second, _) = part::Part::file(&d.at("b")).unwrap();
+    drop(first);
+    // Closed by force here.
+    std::mem::forget(second);
+    assert_eq!(notes_of(&d, &hidden("b")).len(), 1, "the note of another file removed");
+}
+
+/// `f` done while the system does not let `path` be deleted: on Windows another program has it open,
+/// on Linux its folder cannot be written.
+fn while_kept(path: &Path, f: impl FnOnce()) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let open = std::fs::File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(path).unwrap();
+        f();
+        drop(open);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| std::fs::set_permissions(path.parent().unwrap(), std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o500);
+        f();
+        mode(0o700);
+    }
+}
+
+/// A hidden file, in clear when it is of a decryption, that could not be removed stays written down
+/// until a start that removes it; so does one on a disk gone meanwhile.
+#[test]
+fn a_part_that_stays_is_removed_at_another_start() {
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid has no failure and no side effects.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root deletes everywhere
+        }
+    }
+    let d = Dir::new("stays");
+    let (out, notes) = (d.at("out"), d.at("notes"));
+    std::fs::create_dir(&out).unwrap();
+    let hidden = crate::trash::part_name(&out.join("a.jpg"), 0);
+
+    let (half, _) = part::Part::file(&out.join("a.jpg")).unwrap();
+    while_kept(&hidden, || drop(half));
+    assert!(hidden.exists());
+    assert_eq!(notes_of(&d, &hidden), [hidden.to_str().unwrap()], "left, and forgotten when dropped");
+    while_kept(&hidden, || part::tidy_in(&notes));
+    assert!(hidden.exists());
+    assert_eq!(tree_names(&notes).len(), 1, "left, and forgotten at the next start");
+    part::tidy_in(&notes);
+    assert!(!hidden.exists() && tree_names(&notes).is_empty());
+
+    let (half, _) = part::Part::file(&out.join("a.jpg")).unwrap();
+    std::fs::rename(&out, d.at("unplugged")).unwrap();
+    drop(half);
+    std::fs::rename(d.at("unplugged"), &out).unwrap();
+    assert_eq!(notes_of(&d, &hidden).len(), 1, "forgotten with its disk away");
+    part::tidy_in(&notes);
+    assert!(!hidden.exists() && tree_names(&notes).is_empty());
+}
+
 #[test]
 fn the_hidden_name_is_not_a_save_to_recover() {
     let part = crate::trash::part_name(Path::new("d/a.jpg.age"), 0);
