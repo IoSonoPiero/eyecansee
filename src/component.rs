@@ -134,7 +134,7 @@ pub const OCCT: Option<Component> = Some(Component {
 /// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.6 with protocol 3: it takes the PDFs as
 /// bytes, shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`) and writes a PDF anew
 /// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453), saying what of the
-/// others may stay in it. Built on 24/12 from 80e781f2, which its LICENSES-PDF.txt names. 8206-1
+/// others may stay in it. Built on 24/12 from de205d9d, which its LICENSES-PDF.txt names. 8206-1
 /// stays in the release for 0.79.0, which showed it as 1.0; an update is told by the folder's name,
 /// not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
@@ -144,8 +144,8 @@ pub const PDF: Option<Component> = Some(Component {
     file: "eyecansee-pdf-engine",
     url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-4.tar.gz",
     archive: true,
-    sha256: "f5dd37df65209d716b51b731c00304c3642334296ce9eef21085dcc8bf9547de",
-    size: 7_283_090,
+    sha256: "a7947e5345917b8cf94ac8e5cb9778341ef1b8667ad0e4fb0eb96b5f2c488a0d",
+    size: 7_283_305,
     shown: "1.1",
 });
 
