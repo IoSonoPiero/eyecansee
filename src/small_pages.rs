@@ -27,7 +27,7 @@ pub(crate) struct Small {
 
 impl Small {
     /// Nothing wanted, being made or waiting for a frame.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "pdf"))]
     pub(crate) fn at_rest(&self) -> bool {
         self.wanted.lock().unwrap().is_empty() && !self.busy.load(Ordering::Acquire) && self.made.lock().unwrap().is_empty()
     }
