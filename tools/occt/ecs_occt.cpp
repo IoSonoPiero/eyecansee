@@ -46,6 +46,8 @@
 #include <dirent.h>
 #endif
 
+#include "ecs_step_pieces.hpp"
+
 // What ecs_occt_read gives: 3 floats per vertex, 3 indices per triangle into them, 3 sRGB
 // bytes per triangle (meant only when `coloured`).
 struct EcsMesh {
@@ -65,6 +67,10 @@ static Handle(TDocStd_Document) load(const char* path, int kind, std::string& er
     Handle(TDocStd_Document) doc;
     XCAFApp_Application::GetApplication()->NewDocument("BinXCAF", doc);
     if (kind == STEP) {
+        if (!EcsStepController::use(path)) {
+            error = "CAD engine: the STEP reader did not start";
+            return nullptr;
+        }
         STEPCAFControl_Reader reader;
         reader.SetColorMode(true);
         reader.SetNameMode(false);
