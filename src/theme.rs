@@ -124,18 +124,23 @@ pub fn card(v: &Visuals) -> egui::Frame {
     egui::Frame::new().fill(v.panel_fill).stroke(v.widgets.noninteractive.bg_stroke).corner_radius(v.window_corner_radius).inner_margin(12)
 }
 
-/// A `card` as wide as `width`, edges included, with its name in bold and what `body` shows under it.
-pub fn titled_card<R>(ui: &mut egui::Ui, width: f32, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// A `card` as wide as `width`, edges included, with what `body` shows in it.
+pub fn plain_card<R>(ui: &mut egui::Ui, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let frame = card(ui.visuals());
     let shown = frame.show(ui, |ui| {
         ui.set_width(width - frame.total_margin().sum().x);
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
-            ui.add_space(8.0 - ui.spacing().item_spacing.y);
-            body(ui)
-        })
+        ui.vertical(body).inner
     });
-    shown.inner.inner
+    shown.inner
+}
+
+/// A `plain_card` with its name in bold over what `body` shows.
+pub fn titled_card<R>(ui: &mut egui::Ui, width: f32, name: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    plain_card(ui, width, |ui| {
+        ui.label(egui::RichText::new(name).family(egui::FontFamily::Name(crate::BOLD.into())));
+        ui.add_space(8.0 - ui.spacing().item_spacing.y);
+        body(ui)
+    })
 }
 
 /// The space between two cards, one under the other.
@@ -147,15 +152,11 @@ pub fn card_gap(ui: &mut egui::Ui) {
 /// chosen in it beside (`said`, faint when that is nothing: `false`); a click on the row, Space or
 /// Enter opens and closes it.
 pub fn fold_card(ui: &mut egui::Ui, width: f32, name: &str, said: (&str, bool), open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
-    let frame = card(ui.visuals());
-    frame.show(ui, |ui| {
-        ui.set_width(width - frame.total_margin().sum().x);
-        ui.vertical(|ui| {
-            fold_row(ui, name, said, open);
-            if *open {
-                body(ui);
-            }
-        });
+    plain_card(ui, width, |ui| {
+        fold_row(ui, name, said, open);
+        if *open {
+            body(ui);
+        }
     });
 }
 
