@@ -20,11 +20,12 @@ pub(crate) struct Checked {
 
 impl Checked {
     /// The encrypted file is `path` now: its own name, given once it was checked. Refused when what
-    /// is there is not the file that was read.
+    /// is there is not the file that was read: nobody deletes it, so said as changed, not as
+    /// `Error::Different`.
     pub(super) fn named(self, path: &Path) -> Result<Self, Error> {
         let (_, now) = list::open(path).map_err(|e| Error::Read(path.into(), e))?;
         if !self.sealed.1.renamed(&now) {
-            return Err(Error::Different(path.into()));
+            return Err(Error::Changed(path.into()));
         }
         Ok(Self { sealed: (path.into(), now), ..self })
     }

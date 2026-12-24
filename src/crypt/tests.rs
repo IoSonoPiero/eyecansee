@@ -609,6 +609,32 @@ fn an_encrypted_file_under_its_hidden_name_is_kept() {
     assert!(tree_names(&d.at("notes")).is_empty());
 }
 
+/// The encrypted file has its name, and its folder cannot be asked whether that is on the disk (a
+/// stick taken out then): encrypted all the same, its note kept for the next start (audit 24/12, F.3).
+#[test]
+fn a_folder_that_fails_after_the_name_was_given() {
+    let d = Dir::new("asked");
+    let src = d.put("in/a.jpg", b"a made-up photo");
+    std::fs::create_dir(d.at("out")).unwrap();
+    part::FAILS.set(Some(d.at("out")));
+    let made = lock(std::slice::from_ref(&src), &d.at("out/a.jpg.age"));
+    part::FAILS.set(None);
+    assert_eq!(made.expect("said as not encrypted").path, d.at("out/a.jpg.age"));
+    assert_eq!(notes_of(&d, &crate::trash::part_name(&d.at("out/a.jpg.age"), 0)).len(), 1, "no note left on a disk that is not sure");
+}
+
+/// The encrypted file touched by another program just after it had its name: it stays there, so
+/// what is said is that it changed, not that it was deleted (audit 24/12, F.3).
+#[test]
+fn an_encrypted_file_changed_once_named() {
+    let d = Dir::new("once-named");
+    let made = lock(&[d.put("a.jpg", b"a made-up photo")], &d.at("a.jpg.age")).unwrap();
+    std::fs::write(&made.path, b"another program was here").unwrap();
+    let e = made.checked.unwrap().named(&made.path).unwrap_err();
+    assert!(matches!(&e, Error::Changed(path) if *path == made.path), "{e:?}");
+    assert!(made.path.exists());
+}
+
 /// On a disk that wrote the name no note stays; and one of a file that had the hidden name before
 /// does not make a good file of the half one that has it now.
 #[test]

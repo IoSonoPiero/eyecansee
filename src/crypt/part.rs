@@ -78,9 +78,14 @@ impl Part {
         let to = rename(&self.path, wanted)?;
         // The hidden name is free again: another window may have taken it already.
         self.published = true;
-        // Not known to be on the disk: the note of a file to keep stays until the next start, when
-        // the hidden name may be back.
-        if !folder_on_disk(to.parent().unwrap_or(Path::new("")))? && self.kept {
+        // Not known to be on the disk, or its folder failed when asked, which takes nothing from a file
+        // that has its name: the note of a file to keep stays until the next start, when the hidden
+        // name may be back.
+        let on_disk = folder_on_disk(to.parent().unwrap_or(Path::new(""))).unwrap_or_else(|e| {
+            log!("crypt: {to:?} has its name, not known to be on the disk: {e:?}");
+            false
+        });
+        if !on_disk && self.kept {
             self.note = None;
         }
         Ok(to)
@@ -136,6 +141,10 @@ pub(super) fn folder_on_disk(dir: &Path) -> Result<bool, Error> {
     if NOT_SURE.get() {
         return Ok(false);
     }
+    #[cfg(test)]
+    if FAILS.with_borrow(|f| f.as_deref() == Some(dir)) {
+        return Err(Error::Write(std::io::Error::other("made up")));
+    }
     crate::source::folder_on_disk(dir).map_err(Error::Write)
 }
 
@@ -143,6 +152,8 @@ pub(super) fn folder_on_disk(dir: &Path) -> Result<bool, Error> {
 thread_local! {
     /// The disk is one that cannot write the names of a folder when asked (`folder_on_disk`).
     pub(super) static NOT_SURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The folder that fails when asked.
+    pub(super) static FAILS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Removes what is at `path`, a hidden name of ours: a folder with all it holds, no link followed.
