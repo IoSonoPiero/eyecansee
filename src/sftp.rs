@@ -20,6 +20,7 @@ use crate::source::grown::{Span, grew};
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod connect;
+mod lost;
 mod stamp;
 mod watch;
 mod write;
@@ -83,6 +84,10 @@ fn error(e: SftpError, path: &str) -> Error {
         SftpError::Status(s) if s.status_code == StatusCode::PermissionDenied => ("error-permission", path.to_string()),
         _ => ("error-detail", format!("{path}: {e}")),
     }
+}
+
+fn is_gone(e: &SftpError) -> bool {
+    matches!(e, SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile)
 }
 
 fn is_eof(e: &SftpError) -> bool {
@@ -328,7 +333,7 @@ impl Server {
 
     /// Renames or moves a file or folder on the server itself; `to` must be free.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Error> {
-        retry!(self, from, |c| c.ask(c.raw.rename(abs(from), abs(to))).await).map(|_| ())
+        self.renamed(from, to, false).await
     }
 
     /// Renames the file `from` over the file `to` in one request, as `rename(2)` does, where the
@@ -342,7 +347,7 @@ impl Server {
     }
 
     async fn posix_rename(&self, from: &str, to: &str) -> Result<(), Error> {
-        retry!(self, from, |c| posix_rename(c, from, to).await)
+        self.renamed(from, to, true).await
     }
 
     pub async fn exists(&self, path: &str) -> bool {
@@ -369,7 +374,7 @@ impl Server {
         // A link to a folder, shown as a folder: the link goes, never what is in the folder it
         // leads to (16/12, FTL).
         if !path.ends_with('/') || self.is_link(path).await? {
-            return retry!(self, path, |c| c.ask(c.raw.remove(abs(path))).await).map(|_| ());
+            return self.remove(path, false).await;
         }
         self.delete_but(path, &[]).await.map(|_| ())
     }
@@ -387,7 +392,7 @@ impl Server {
                 // A symlink is removed, never followed.
                 emptied &= Box::pin(self.delete_but(&format!("{child}/"), kept)).await?;
             } else {
-                retry!(self, &child, |c| c.ask(c.raw.remove(abs(&child))).await)?;
+                self.remove(&child, false).await?;
             }
         }
         if emptied {
@@ -398,7 +403,7 @@ impl Server {
 
     /// Removes an empty folder; the server refuses one that is not.
     pub async fn remove_dir(&self, path: &str) -> Result<(), Error> {
-        retry!(self, path, |c| c.ask(c.raw.rmdir(abs(path))).await).map(|_| ())
+        self.remove(path, true).await
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too
@@ -742,6 +747,7 @@ pub(crate) mod tests {
     mod key_live;
     mod limits;
     mod limits_live;
+    mod lost_answers;
     mod reads;
     mod writes;
 

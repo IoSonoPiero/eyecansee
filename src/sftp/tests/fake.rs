@@ -35,6 +35,8 @@
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
 //!   file whose name holds `full-` past its first `FULL` bytes is refused with a plain failure,
 //!   as OpenSSH answers a full disk in SFTP v3 [Inference: ENOSPC is not one of v3's codes];
+//! - `/unsaid/`, with `a.jpg` and `sub/b.jpg`, and any file of `start` named `unsaid…`: a
+//!   deletion there is done, and the connection ended instead of the answer (24/12);
 //! - `limits@openssh.com`, only when `World::limits` is set (before the first request, which
 //!   connects): the server then says those limits and answers a read with at most that many
 //!   bytes, as OpenSSH does with its own. It takes packets up to `LARGE`'s from the client.
@@ -126,6 +128,10 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
     ("", "endless", Item::Dir),
     ("", "slow", Item::Dir),
+    ("", "unsaid", Item::Dir),
+    ("unsaid", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("unsaid", "sub", Item::Dir),
+    ("unsaid/sub", "b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("", "up", Item::Dir),
     ("up", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("up", "full-b.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
@@ -180,6 +186,9 @@ pub enum Renames {
     Unanswered,
     /// Done also over a file there, as some servers do.
     Over,
+    /// The first one not done: the file goes, the new name is left as it was, and the connection
+    /// is ended instead of the answer (what no server does: a rename that is not sure).
+    Vanished,
 }
 
 impl Drop for World {
@@ -292,14 +301,22 @@ impl World {
         let how = *self.renames.lock().unwrap();
         self.renamed.lock().unwrap().push(format!("{from} > {to}"));
         let (Some(old), (dir, new)) = (from.strip_prefix("/up/"), self.split(to)?) else { return Err(StatusCode::NoSuchFile) };
+        // As OpenSSH, the item to rename is looked for first: without it, "no such file" whatever
+        // is at the new name.
+        if !self.made.lock().unwrap().contains(old) {
+            return Err(StatusCode::NoSuchFile);
+        }
+        if how == Renames::Vanished {
+            self.written.lock().unwrap().remove(from);
+            self.made.lock().unwrap().remove(old);
+            return Ok(());
+        }
         let there = dir != "up" || self.item("up", new).is_some();
         if how == Renames::Refused || (there && how != Renames::Over) {
             return Err(StatusCode::Failure);
         }
         let mut made = self.made.lock().unwrap();
-        if !made.remove(old) {
-            return Err(StatusCode::NoSuchFile);
-        }
+        made.remove(old);
         made.insert(Box::leak(new.to_string().into_boxed_str()));
         let mut written = self.written.lock().unwrap();
         let content = written.remove(from).unwrap_or_default();
@@ -367,6 +384,16 @@ impl Sftp {
     async fn hang_up(&self) {
         let _ = self.ssh.disconnect(russh::Disconnect::ByApplication, String::new(), String::new()).await;
         std::future::pending::<()>().await;
+    }
+}
+
+impl Sftp {
+    /// After a deletion of `path` that was done: in `/unsaid/`, or of a file `unsaid…`, the
+    /// connection ends and the answer never goes.
+    async fn unsaid(&self, path: &str) {
+        if path.starts_with("/unsaid") {
+            self.hang_up().await;
+        }
     }
 }
 
@@ -516,13 +543,15 @@ impl russh_sftp::server::Handler for Sftp {
         if self.world.drop_now(&filename) {
             self.hang_up().await;
         }
-        self.world.delete(&filename, false).map(|()| ok(id))
+        self.world.delete(&filename, false)?;
+        self.unsaid(&filename).await;
+        Ok(ok(id))
     }
 
     async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, StatusCode> {
         self.world.rename(&oldpath, &newpath)?;
         let unanswered = std::mem::take(&mut *self.world.renames.lock().unwrap());
-        if unanswered == Renames::Unanswered {
+        if matches!(unanswered, Renames::Unanswered | Renames::Vanished) {
             self.hang_up().await;
         }
         *self.world.renames.lock().unwrap() = unanswered;
@@ -530,7 +559,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
-        self.world.delete(&path, true).map(|()| ok(id))
+        self.world.delete(&path, true)?;
+        self.unsaid(&path).await;
+        Ok(ok(id))
     }
 
     async fn extended(&mut self, id: u32, request: String, _data: Vec<u8>) -> Result<Packet, StatusCode> {
