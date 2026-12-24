@@ -4,12 +4,13 @@
 //! Two formats need nothing here: rawler does not develop a Sigma X3F at all (no memory asked for),
 //! and it looks whether the data of an ARRIRAW (ARI) is enough before it sets aside its memory.
 
-use rawler::decoders::{Decoder, FormatHint};
+use rawler::decoders::{Decoder, FormatHint, WellKnownIFD};
 use rawler::formats::bmff::{FileBox, ext_cr3::iad1::Iad1Type};
 use rawler::formats::ciff::{CiffIFD, CiffTag};
 use rawler::formats::tiff::{Entry, GenericTiffReader, IFD, reader::TiffReader};
 use rawler::rawsource::RawSource;
 use rawler::tags::TiffCommonTag;
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::binary::{u16_at, u32_at};
 
@@ -36,6 +37,47 @@ fn sizes(decoder: &dyn Decoder, src: &RawSource, bytes: &[u8]) -> Vec<Size> {
         FormatHint::QTK => qtk(bytes).into_iter().collect(),
         _ => Vec::new(),
     }
+}
+
+/// A DNG's two pictures that `decode::raw` asks rawler for, the sensor's and the preview, checked
+/// before it sets aside their memory: the size in their tags, and that of each of their parts.
+pub(crate) fn dng(decoder: &dyn Decoder, src: &RawSource, bytes: &[u8]) -> Result<(), String> {
+    // Only a DNG's decoder has it.
+    let Ok(Some(sensor)) = decoder.ifd(WellKnownIFD::Raw) else { return Ok(()) };
+    dng_picture(&sensor, src)?;
+    // The preview as rawler finds it: the first directory below the main one that says it is one.
+    let Ok(tiff) = GenericTiffReader::new_with_buffer(bytes, 0, 0, None) else { return Ok(()) };
+    let below = tiff.root_ifd().get_sub_ifd_all(TiffCommonTag::SubIFDs).into_iter().flatten();
+    let preview = below.into_iter().find(|ifd| ifd.get_entry(TiffCommonTag::NewSubFileType).is_some_and(|e| e.force_u32(0) == 1));
+    preview.map_or(Ok(()), |ifd| dng_picture(ifd, src))
+}
+
+/// The picture of a DNG's directory: its size; the size of its tiles, which rawler decodes whole;
+/// and, if it is compressed as lossless JPEGs, the size each of them says in its header, as rawler
+/// sets aside that much for each, many at a time, whatever the tags say. That one is compared by
+/// its samples: a tile of 256 × 256 can be a JPEG of 128 × 256 with two components.
+fn dng_picture(ifd: &IFD, src: &RawSource) -> Result<(), String> {
+    let get = |tag| ifd.get_entry(tag).map(|e| e.force_usize(0) as u64);
+    let (w, h) = (get(TiffCommonTag::ImageWidth).unwrap_or(0), get(TiffCommonTag::ImageLength).unwrap_or(0));
+    crate::pixel_limit::check(w, h)?;
+    let strips = ifd.has_entry(TiffCommonTag::StripOffsets);
+    let (part_w, part_h) = if strips {
+        (w, get(TiffCommonTag::RowsPerStrip).unwrap_or(h).min(h))
+    } else {
+        let tile = (get(TiffCommonTag::TileWidth).unwrap_or(0).max(1), get(TiffCommonTag::TileLength).unwrap_or(0).max(1));
+        crate::pixel_limit::check(w.next_multiple_of(tile.0), h.next_multiple_of(tile.1))?;
+        tile
+    };
+    // The JPEGs of the DNGs seen have the samples of their tile exactly: twice as many are let
+    // through, and a million whatever the tile.
+    let most = part_w.saturating_mul(part_h).saturating_mul(get(TiffCommonTag::SamplesPerPixel).unwrap_or(1)).saturating_mul(2).max(1 << 20);
+    if get(TiffCommonTag::Compression) != Some(7) {
+        return Ok(());
+    }
+    let parts = if strips { ifd.strip_data(src).map(|(parts, _)| parts) } else { ifd.tile_data(src) };
+    // In parallel: about 0.1 ms each, and there can be thousands (384 took 35 ms one by one).
+    let larger = parts.unwrap_or_default().into_par_iter().filter_map(ljpeg).find_first(|(w, h)| w * h > most);
+    larger.map_or(Ok(()), |(w, h)| Err(crate::pixel_limit::refused(w, h)))
 }
 
 /// The side of a crop from its first to its last pixel.
@@ -162,7 +204,7 @@ fn qtk(bytes: &[u8]) -> Option<Size> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use rawler::formats::bmff::ext_cr3::{ccdt::CcdtBox, cdi1::Cdi1Box, cmp1::Cmp1Box, cr3desc::Cr3DescBox, craw::CrawBox, iad1::*};
     use rawler::formats::bmff::{BoxHeader, trak::TrakBox};
 
@@ -192,11 +234,71 @@ mod tests {
     }
 
     /// A little-endian directory: tag, type, count, value; then where the next one is.
-    fn directory(entries: &[(u16, u16, u32, u32)], next: u32) -> Vec<u8> {
+    pub(crate) fn directory(entries: &[(u16, u16, u32, u32)], next: u32) -> Vec<u8> {
         let mut out = (entries.len() as u16).to_le_bytes().to_vec();
         out.extend(entries.iter().flat_map(|&(tag, kind, count, value)| entry(tag, kind, count, value.to_le_bytes(), true)));
         out.extend(next.to_le_bytes());
         out
+    }
+
+    /// A DNG of one directory with `tags` (type 4, one value) and Compression 7, and after it a
+    /// lossless JPEG's header, `jpeg`, as its only part (`at`: StripOffsets or TileOffsets).
+    fn dng_file(tags: &[(u16, u32)], at: u16, jpeg: &[u8]) -> Vec<u8> {
+        let start = 8 + 2 + 12 * (tags.len() as u32 + 4) + 4;
+        let count = if at == 0x111 { 0x117 } else { 0x145 };
+        let mut all: Vec<(u16, u16, u32, u32)> = tags.iter().map(|&(tag, value)| (tag, 4, 1, value)).collect();
+        // Compression, where the part is and its length, DNGVersion.
+        all.extend([(0x103, 3, 1, 7), (at, 4, 1, start), (count, 4, 1, jpeg.len() as u32), (0xC612, 1, 4, 1)]);
+        all.sort_unstable();
+        [&b"II*\0\x08\0\0\0"[..], &directory(&all, 0), jpeg].concat()
+    }
+
+    fn dng_check(bytes: &[u8]) -> Result<(), String> {
+        let src = RawSource::new_from_slice(bytes);
+        let decoder = crate::raw_meta::raw_decoder(&src).unwrap();
+        assert_eq!(decoder.format_hint(), FormatHint::DNG);
+        dng(decoder.as_ref(), &src, bytes)
+    }
+
+    /// A DNG whose tags say a small picture: a lossless JPEG in it that says much more than its
+    /// tile or strip holds is refused, with the JPEG's size; one with the same samples otherwise
+    /// arranged, or a bit more of them, is not. Tiles larger than any picture are refused too.
+    #[test]
+    fn dng_parts() {
+        const TILES: [(u16, u32); 5] = [(0x100, 4000), (0x101, 3000), (0x115, 1), (0x142, 1024), (0x143, 1024)];
+        for (jpeg, ok) in [((512, 1024, 2), true), ((1024, 1024, 1), true), ((1024, 512, 2), true), ((1024, 1024, 2), true), ((1024, 1025, 2), false)] {
+            let r = dng_check(&dng_file(&TILES, 0x144, &ljpeg_head(jpeg.0, jpeg.1, jpeg.2)));
+            if ok { r.unwrap() } else { refused(r, "2048 × 1025") }
+        }
+        refused(dng_check(&dng_file(&TILES, 0x144, &ljpeg_head(65535, 65535, 4))), "262140 × 65535");
+        // A strip: its rows, or the whole picture if it does not say them.
+        let strip = [(0x100, 4000), (0x101, 3000), (0x115, 3)];
+        dng_check(&dng_file(&strip, 0x111, &ljpeg_head(4000, 3000, 3))).unwrap();
+        refused(dng_check(&dng_file(&strip, 0x111, &ljpeg_head(65535, 3000, 3))), "196605 × 3000");
+        let rows = [&strip[..], &[(0x116, 100)][..]].concat();
+        refused(dng_check(&dng_file(&rows, 0x111, &ljpeg_head(4000, 3000, 3))), "12000 × 3000");
+        // A tiny tile whose JPEG is not: too little memory to refuse it.
+        let tiny = [(0x100, 16), (0x101, 16), (0x115, 1), (0x142, 16), (0x143, 16)];
+        dng_check(&dng_file(&tiny, 0x144, &ljpeg_head(1000, 1000, 1))).unwrap();
+        // Tiles far larger than the picture: rawler makes room for whole ones.
+        let wide = [(0x100, 16), (0x101, 16), (0x115, 1), (0x142, 40000), (0x143, 40000)];
+        refused(dng_check(&dng_file(&wide, 0x144, &[])), "40000 × 40000");
+    }
+
+    /// The preview of a DNG (the first directory below the main one that says it is one) is
+    /// checked as the sensor's picture is.
+    #[test]
+    fn dng_preview() {
+        let file = |w| {
+            let tags = [(0x100, 4, 1, 16), (0x101, 4, 1, 16), (0x103, 3, 1, 1), (0x111, 4, 1, 0), (0x14A, 4, 1, 100), (0xC612, 1, 4, 1)];
+            let below = [(0xFE, 4, 1, 1), (0x100, 4, 1, w), (0x101, 4, 1, 40000), (0x103, 3, 1, 1), (0x111, 4, 1, 0)];
+            let mut out = [&b"II*\0\x08\0\0\0"[..], &directory(&tags, 0)].concat();
+            out.resize(100, 0);
+            out.extend(directory(&below, 0));
+            out
+        };
+        dng_check(&file(4000)).unwrap();
+        refused(dng_check(&file(40000)), "40000 × 40000");
     }
 
     /// A CR2 of two directories, a maker note, its SensorInfo with the crop (left, top, right,
@@ -394,6 +496,7 @@ mod tests {
         for p in raw_samples() {
             let name = p.file_name().unwrap().to_string_lossy();
             let bytes = std::fs::read(&p).unwrap();
+            assert!(crate::raw_counts::sane(&bytes), "{name}");
             let header = crate::decode::header(&bytes, &name).map(|h| (h.format, h.size));
             let picture = crate::decode::decode_full(&bytes, &name).map(|i| {
                 let mut sum = DefaultHasher::new();

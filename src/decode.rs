@@ -691,7 +691,7 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let mut img = match decoder.full_image(&src, &params) {
         Ok(Some(img)) => img,
         _ => {
-            dng_size(decoder.as_ref())?;
+            crate::raw_size::dng(decoder.as_ref(), &src, bytes)?;
             let raw = decoder.raw_image(&src, &params, false)?;
             let img = RawDevelop::default().develop_intermediate(&raw)?.to_dynamic_image().ok_or("RAW: development failed")?;
             // rawler 0.8.0 develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and
@@ -709,15 +709,6 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
         img.apply_orientation(o);
     }
     Ok(img)
-}
-
-/// The sensor's size as a DNG's tags declare it, checked before rawler asks for its memory. The
-/// other RAW formats have no such tags that rawler shows (`ifd` is DNG's only).
-fn dng_size(decoder: &dyn rawler::decoders::Decoder) -> Result<()> {
-    use rawler::tags::TiffCommonTag;
-    let Ok(Some(ifd)) = decoder.ifd(rawler::decoders::WellKnownIFD::Raw) else { return Ok(()) };
-    let get = |tag| ifd.get_entry(tag).map_or(0, |e| e.force_usize(0) as u64);
-    Ok(crate::pixel_limit::check(get(TiffCommonTag::ImageWidth), get(TiffCommonTag::ImageLength))?)
 }
 
 fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {

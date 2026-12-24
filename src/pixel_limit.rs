@@ -19,7 +19,12 @@ pub fn check(w: u64, h: u64) -> Result<(), String> {
 /// Pictures of `pixels` in all, read to make one of `w` × `h` (the layers of an XCF, flattened),
 /// refused beyond `MAX_PIXELS`; the error says `w` × `h`.
 pub fn check_all(pixels: u64, w: u64, h: u64) -> Result<(), String> {
-    if pixels > MAX_PIXELS { Err(format!("{TOO_LARGE}\u{1}{w} × {h}")) } else { Ok(()) }
+    if pixels > MAX_PIXELS { Err(refused(w, h)) } else { Ok(()) }
+}
+
+/// The error of a picture too large, which says `w` × `h`.
+pub fn refused(w: u64, h: u64) -> String {
+    format!("{TOO_LARGE}\u{1}{w} × {h}")
 }
 
 /// Is `error` the one of a picture too large?

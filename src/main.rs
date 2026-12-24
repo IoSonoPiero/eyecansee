@@ -162,6 +162,7 @@ mod pixel_limit;
 mod portal_request;
 mod reduce;
 mod view_memory;
+mod raw_counts;
 mod raw_meta;
 mod raw_size;
 mod model;

@@ -107,9 +107,11 @@ pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
 /// its JPEG reader (`Jfif::parse`) goes round for ever on an APP1 segment it cannot read (a JPEG
 /// cut in its EXIF, renamed as a RAW, or a RAW damaged at its start: audits 3.18 and RW; fixed in
 /// dnglab's main by its PR #839, not yet in a release). Such a file gets the error rawler gives a
-/// file it does not know. Every call that asks rawler for a decoder goes through here.
+/// file it does not know, and so does one whose directories ask for more memory than its length can
+/// need (`raw_counts`). Every call that asks rawler for a decoder goes through here.
 pub(crate) fn raw_decoder(src: &RawSource) -> rawler::Result<Box<dyn rawler::decoders::Decoder>> {
-    if src.subview(0, 4).is_ok_and(|b| b == [0xFF, 0xD8, 0xFF, 0xE1]) {
+    let bytes = src.buf();
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || !crate::raw_counts::sane(bytes) {
         return Err(rawler::RawlerError::Unsupported { what: "No decoder found".into(), model: String::new(), make: String::new(), mode: String::new() });
     }
     rawler::get_decoder(src)
@@ -226,7 +228,7 @@ pub fn header(bytes: &[u8]) -> Option<crate::decode::Header> {
 /// ImageWidth and ImageLength) and ask for width × height first, with no ceiling of their own
 /// (commented out in rawler 0.8.0), even for the size alone (`dummy`). Audit DS4. A RAF has its
 /// own check (`raf_size`), and so have the formats whose size is in their own headers
-/// (`raw_size`). DNG's sensor is checked from its own tags (`decode::dng_size`). `src` is `bytes`
+/// (`raw_size`). DNG's sensor is checked from its own tags (`raw_size::dng`). `src` is `bytes`
 /// as rawler reads them.
 pub(crate) fn tiff_size(decoder: &dyn rawler::decoders::Decoder, src: &RawSource, bytes: &[u8]) -> Result<(), String> {
     use rawler::decoders::FormatHint::*;
