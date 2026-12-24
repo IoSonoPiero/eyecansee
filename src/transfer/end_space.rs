@@ -286,6 +286,7 @@ fn a_folder_the_phone_refuses_is_left_out_with_what_it_holds() {
         let (gone, r) = runtime.block_on(run(&clip, &phone, &format!("mtp://{serial}/"), "Internal storage/DCIM/", &HashMap::new(), &p));
         drop((phone, runtime));
         unregister_virtual_device(device.location_id);
+        at_its_end(&p, 2, &what);
         assert_eq!((r, p.refused.into_inner().unwrap()), (Ok(()), names(&[&alone, &inside])), "{what}");
         let mut there = files(&[("trip/z.jpg", SPACED), ("z.jpg", PLAIN)]);
         if merge {
@@ -297,6 +298,52 @@ fn a_folder_the_phone_refuses_is_left_out_with_what_it_holds() {
         assert_eq!(gone, if cut { names(&["z.jpg"]) } else { Vec::new() }, "{what}");
         let did = p.did.into_inner().unwrap();
         assert!(!did.iter().any(|d| matches!(d, crate::file_undo::Did::Dir { .. })), "{what}: a folder not made told to Undo");
+    }
+}
+
+/// The copy box once the paste ended: its bar full, every file gone by, and `came` files said
+/// copied at the end.
+fn at_its_end(p: &Progress, came: usize, what: &str) {
+    let phase = p.phase();
+    let Phase::Copying { files, files_total, done, total } = phase else { panic!("{what}: {phase:?}") };
+    assert_eq!((phase.fraction(), files, done), (1.0, files_total, total), "{what}: the box at the end: {phase:?}");
+    assert_eq!(p.files.load(Ordering::Relaxed), came, "{what}: files said copied");
+}
+
+/// A phone of this computer's folder `phone/` with `capacity` bytes, for `paste`; made-up serial.
+fn virtual_phone(dir: &Folder, what: &str, capacity: u64) -> (u64, Store, String) {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+    let serial = format!("eyecansee-test-phone-{what}-{}", std::process::id());
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity, backing_dir: dir.0.join("phone"), read_only: false };
+    let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+    (device.location_id, Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial))), format!("mtp://{serial}/"))
+}
+
+/// The bar comes to its end with files left out (24/12), new there or in a folder that merges: a
+/// photo whose name the phone does not take, with its sidecar, one alike in a folder, and one that
+/// cannot be read. They stayed in the total, and the bar stopped short of it.
+#[test]
+fn the_bar_comes_to_its_end_past_the_files_left_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let long = "b".repeat(251);
+    let (photo, side, inside) = (format!("{long}.jpg"), format!("{long}.xmp"), format!("trip/{long}.jpg"));
+    for merge in [false, true] {
+        let what = format!("bar-{merge}");
+        let put = [&photo, &side, &inside, "trip/shut.jpg", "trip/y.jpg", "z.jpg"].map(|n| (format!("pc/{n}"), PLAIN));
+        let dir = Folder::new(&what, &put.each_ref().map(|(path, content)| (path.as_str(), *content)));
+        dir.put(&[(if merge { "phone/DCIM/trip/" } else { "phone/DCIM/" }, "")]);
+        std::fs::set_permissions(dir.0.join("pc/trip/shut.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let (location, phone, base) = virtual_phone(&dir, &what, 1 << 30);
+        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&photo, "trip/", "z.jpg"]), cut: false, text: String::new() };
+        let (runtime, p) = (rt(), Progress::default());
+        let (_, r) = runtime.block_on(run(&clip, &phone, &base, "Internal storage/DCIM/", &HashMap::new(), &p));
+        drop((phone, runtime));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        assert_eq!((r, p.refused.lock().unwrap().clone()), (Ok(()), names(&[&photo, &inside])), "{what}");
+        assert_eq!(p.failed.lock().unwrap().iter().map(|f| f.0.clone()).collect::<Vec<_>>(), ["trip/shut.jpg"], "{what}");
+        assert_eq!(p.done.load(Ordering::Relaxed), 2 * PLAIN.len() as u64, "{what}: bytes said copied");
+        at_its_end(&p, 2, &what);
     }
 }
 

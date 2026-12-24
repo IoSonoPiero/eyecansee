@@ -48,7 +48,7 @@ pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
 pub(crate) use through_pc::{free_space, remove_left};
 
-use left_out::{make_folder, name_left_out};
+use left_out::{make_folder, name_left_out, not_to_come};
 use names::Names;
 use renames::renames;
 use trashes::{place, trash_left};
@@ -466,8 +466,13 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
     let mut copied = Vec::new();
     // The folders whose name the phone does not take: nothing below them is copied.
     let mut without: Vec<String> = Vec::new();
+    let of_sides: u64 = list[photos..].iter().map(|(_, _, size)| size).sum();
+    // The item `i` left out, a photo with its sidecars.
+    let left = |i: usize, from: &str, size, was| not_to_come(p, i < photos && !from.ends_with('/'), if i < photos { size + of_sides } else { size }, was);
     for (i, (from, dest, size)) in list.into_iter().enumerate() {
+        let was = p.done.load(Ordering::Relaxed);
         if without.iter().any(|dir| from.starts_with(dir)) {
+            left(i, &from, size, was);
             continue;
         }
         if from.ends_with('/') {
@@ -492,6 +497,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 // The trash refused the file it would replace (#377): left out, said at the end.
                 Err(Fail::Stop(e)) if e.0 == crate::fault::REPLACED_TRASH => {
                     p.not_replaced.lock().unwrap().push((from.clone(), dest.clone(), e));
+                    left(i, &from, size, was);
                     if i < photos && !sides.is_empty() {
                         break;
                     }
@@ -500,6 +506,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 // The phone does not take its name (`name_refused`): left out, said at the end.
                 Err(Fail::Stop(e)) if name_refused(&e) => {
                     name_left_out(&from, &e, p);
+                    left(i, &from, size, was);
                     if i < photos && !sides.is_empty() {
                         break;
                     }
@@ -508,6 +515,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 Err(Fail::Stop(e)) => return Err(e),
                 Err(Fail::Source(e)) => {
                     left_out(&clip.op, &from, e, p).await?;
+                    left(i, &from, size, was);
                     // A photo not copied: its sidecars stay with it, not copied either.
                     if i < photos && !sides.is_empty() {
                         break;

@@ -16,6 +16,10 @@ pub struct Progress {
     pub total: AtomicU64,
     pub files: AtomicUsize,
     pub files_total: AtomicUsize,
+    /// The files left out of the copy (`left_out::not_to_come`), and their bytes: counted in the
+    /// totals, they will not come. Only what shows the copy under way looks at them (`counted`).
+    pub left_files: AtomicUsize,
+    pub left_bytes: AtomicU64,
     /// Items found while looking inside the folders, before the copy starts.
     pub found: AtomicUsize,
     /// Links to folders the walk of a server left out (`ftp::Server::walk`, `sftp::Server::walk`),
@@ -156,12 +160,16 @@ impl Progress {
         if self.started.get().is_none() {
             return Phase::Looking(self.found.load(Ordering::Relaxed));
         }
-        Phase::Copying {
-            files: self.files.load(Ordering::Relaxed),
-            files_total: self.files_total.load(Ordering::Relaxed),
-            done: self.done.load(Ordering::Relaxed),
-            total: self.total.load(Ordering::Relaxed),
-        }
+        let (files, done, total) = self.counted();
+        Phase::Copying { files, files_total: self.files_total.load(Ordering::Relaxed), done, total }
+    }
+
+    /// The files gone by, the bytes copied and those to copy in all, as the box and the window of
+    /// a phone show them: the files left out have gone by; their bytes are off the total, not
+    /// among those copied, which tell the speed.
+    pub fn counted(&self) -> (usize, u64, u64) {
+        let total = self.total.load(Ordering::Relaxed).saturating_sub(self.left_bytes.load(Ordering::Relaxed));
+        (self.files.load(Ordering::Relaxed) + self.left_files.load(Ordering::Relaxed), self.done.load(Ordering::Relaxed), total)
     }
 }
 
