@@ -316,7 +316,7 @@ mod tests {
                 std::fs::rename(dir.join("a").join(f), dir.join("a").join(path)).unwrap();
             }
             let (place, away) = (dir.join(folder), dir.join("away"));
-            let (gone, r, p) = paste_until(&from, &to, &paths.iter().map(String::as_str).collect::<Vec<_>>(), true, 7, |_| std::fs::rename(&place, &away).unwrap());
+            let (gone, r, p) = paste_until(&from, &to, &paths.iter().map(String::as_str).collect::<Vec<_>>(), true, 7, |_| taken_away(&place, &away));
             assert!(r.is_err() && gone.len() < 40, "{folder}: {r:?}, {} gone", gone.len());
             let mut both = 0;
             for (f, path) in names.iter().zip(&paths) {
