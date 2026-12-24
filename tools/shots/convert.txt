@@ -1,6 +1,5 @@
-# Converting and resizing images: four photos chosen, Size "Inside 1920 x 1080".
+# Crop: the Convert window, for four photos chosen, Size "Inside 1920 x 1080".
 open /home/demo/Pictures/Holiday
-width 1000
 3 mark Moth.jpg
 3 mark Iceberg.jpg
 3 mark Sunset.jpg
@@ -9,5 +8,5 @@ width 1000
 5 click 347 424   # Size
 6 click 307 502   # Inside, in its list
 6.5 move 300 760
-9 shot
+9 shot convert 254 139 692 522
 9.5 end
