@@ -75,7 +75,7 @@ update
 ostree init --repo=check --mode=bare-user-only
 ostree --repo=check remote add --set=gpg-verify-summary=true --gpg-import="$PUB" here "file://$W/repo" >/dev/null
 ostree --repo=check pull --commit-metadata-only here "$APP" >/dev/null || die "signatures not valid for $PUB"
-ostree --repo=repo summary --view | grep -qF "xa.redirect-url: '$URL'" || die "the summary does not name $URL"
+[[ "$(ostree --repo=repo summary --view)" == *"xa.redirect-url: '$URL'"* ]] || die "the summary does not name $URL"
 # The icons and screenshots of this version (AppStream points to them by address).
 ostree --repo=ci checkout -U screenshots/x86_64 media
 MB=$(( $(du -sb --apparent-size repo media | awk '{s+=$1} END {print s}') / 1000000 ))
