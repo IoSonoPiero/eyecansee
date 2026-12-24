@@ -84,14 +84,16 @@ impl App {
         let tip = if self.settings.pdf_strip { "pdf-strip-hide" } else { "pdf-strip-show" };
         // White with the icon in the bar's blue, as Keys, Layers and the ✕ of the copy (XB2).
         let icon = crate::icons::bar_icon(ui, Line::Pages, SIDE);
-        let strip = if open.is_some() { ui.add_enabled(place.1 > 1, icon) } else { ui.add_visible(false, icon) };
-        let strip = strip.on_hover_text(self.i18n.t(tip));
+        let (strip, asked) = crate::bar_rows::whole(ui, "pdf-page", |ui| {
+            let strip = if open.is_some() { ui.add_enabled(place.1 > 1, icon) } else { ui.add_visible(false, icon) };
+            (strip.on_hover_text(self.i18n.t(tip)), page_group(ui, &self.i18n, id, place, open.map(|o| o.drawing)))
+        });
         if strip.clicked() {
             ui.data_mut(|d| d.insert_temp(asked_id(), Asked::Strip));
         }
         #[cfg(test)]
         STRIP_BUTTON.with(|b| b.set(Some(strip.rect)));
-        if let Some(asked) = page_group(ui, &self.i18n, id, place, open.map(|o| o.drawing)) {
+        if let Some(asked) = asked {
             ui.data_mut(|d| d.insert_temp(asked_id(), asked));
             ui.ctx().request_repaint();
         }

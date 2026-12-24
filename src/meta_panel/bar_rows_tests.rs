@@ -21,7 +21,22 @@ fn heights(h: &Harness) -> [f32; 2] {
     [of(bar), of(Color32::from_gray(18))]
 }
 
-/// `heights` at each of `widths`, once two frames in a row are the same.
+/// Every text of the status bar inside a window `w` points wide: none cut at its right edge. Not
+/// under 400 points, where Layers, the zoom and Keys alone are wider (the window is never made
+/// narrower than `frame::LEAST_WINDOW`, 675).
+fn inside(h: &Harness, w: usize) {
+    if w < 400 {
+        return;
+    }
+    let bar = h.shapes.iter().filter_map(|s| if let Shape::Rect(r) = s { (r.fill == crate::theme::solid(&h.ctx.global_style().visuals)).then_some(r.rect) } else { None });
+    let bar = bar.max_by(|a, b| a.width().total_cmp(&b.width())).expect("the status bar");
+    let past: Vec<_> = h.painted.iter().filter(|(_, r)| bar.y_range().contains(r.center().y) && r.right() > w as f32).collect();
+    assert!(past.is_empty() && bar.width() <= w as f32 + 0.5, "past the edge of a window {w} points wide: {past:?}, the bar {bar:?}");
+    let keys = h.app.i18n.t("keys-button");
+    assert!(h.painted.iter().any(|(t, _)| *t == keys), "{w} points: no {keys}");
+}
+
+/// `heights` at each of `widths`, once two frames in a row are the same, nothing past the edge.
 fn at_each_width(h: &mut Harness) -> Vec<[f32; 2]> {
     let all = widths().map(|w| {
         h.size.x = w as f32;
@@ -31,6 +46,7 @@ fn at_each_width(h: &mut Harness) -> Vec<[f32; 2]> {
             h.frame(Vec::new());
             let now = heights(h);
             if now == last && now[0] > 0.0 {
+                inside(h, w);
                 return now;
             }
             last = now;
@@ -125,9 +141,11 @@ fn nor_fewer_before_the_page_of_a_pdf() {
     std::fs::write(dir.join("a.pdf"), fake::file(1, None)).unwrap();
     std::fs::write(dir.join("b.pdf"), fake::file(120, None)).unwrap();
     std::fs::write(dir.join("c.pdf"), fake::with_layers(fake::file(2, None), false)).unwrap();
-    let mut h = app_on(&dir, 3);
+    // Its page's controls come to the edge in a wider window too.
+    std::fs::write(dir.join("d, a made-up name longer than the others of this folder.pdf"), fake::file(12, None)).unwrap();
+    let mut h = app_on(&dir, 4);
     let mut bad = Vec::new();
-    for i in 0..3 {
+    for i in 0..4 {
         let path = h.app.files()[i].path.clone();
         bad.extend(opened(&mut h, i, false, move |a| a.pdf_page_mm(&path).is_some() && matches!(a.full.get(&i), Some(Ok(_)))));
     }
