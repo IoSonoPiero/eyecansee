@@ -107,13 +107,18 @@ const DONE: [(&str, Option<&str>); 9] = [
 async fn half_way(op: &Store, top: &str, dir: &Path, (what, original): (&str, Option<&str>), early: bool, how: Deletion) {
     let path = format!("{top}album/a.jpg");
     let seen = Seen::of(op, &path).await.with(sha256(BEFORE));
+    // A task of its own: under the save it would need nearly the whole stack of a test.
+    let aside = || {
+        let (op, top, what) = (op.clone(), top.to_string(), what.to_string());
+        async move { tokio::spawn(async move { done(&op, &top, &what).await }).await.unwrap() }
+    };
     let write = |new: String| async move {
         if early {
-            Box::pin(done(op, top, what)).await;
+            aside().await;
         }
         let r = op.write_chunks(&new, MADE.len() as u64, whole(MADE)).await;
         if !early {
-            Box::pin(done(op, top, what)).await;
+            aside().await;
         }
         r
     };
