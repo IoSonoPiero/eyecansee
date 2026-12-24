@@ -1,7 +1,8 @@
 //! A file or a folder being made: under a hidden name next to its place (`trash::part_name`), gone
 //! when dropped (a failure, Cancel), and with its own name, never over another item, only when whole
 //! (`publish`). Each is also written down in the cache folder, so that what a close by force or a
-//! power cut leaves, which can be a file in clear, goes at the next start (`tidy`). An encrypted file
+//! power cut leaves, which can be a file in clear, goes at the next start (`tidy`); so does one that
+//! could not be removed when dropped, open in another program on Windows. An encrypted file
 //! that is whole is written down with the name it is to have (`keep_as`): its originals may be gone,
 //! and the next start gives it that name instead.
 
@@ -96,10 +97,10 @@ impl Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        if !self.published {
-            remove(&self.path);
+        // Still there: its note too, for the next start.
+        if self.published || remove(&self.path) {
+            forget(self.note.as_deref());
         }
-        forget(self.note.as_deref());
     }
 }
 
@@ -145,15 +146,24 @@ thread_local! {
 }
 
 /// Removes what is at `path`, a hidden name of ours: a folder with all it holds, no link followed.
-fn remove(path: &Path) {
-    let gone = match path.symlink_metadata() {
+/// Whether it is gone (`gone`).
+fn remove(path: &Path) -> bool {
+    let removed = match path.symlink_metadata() {
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
         Ok(_) => std::fs::remove_file(path),
-        Err(_) => return,
+        Err(e) => Err(e),
     };
-    if let Err(e) = gone {
-        log!("crypt: {path:?} left: {e}");
+    // Looked at again, whatever was answered: Windows can say yes and wait for who has it open.
+    let gone = gone(path);
+    if !gone {
+        log!("crypt: {path:?} left: {removed:?}");
     }
+    gone
+}
+
+/// Whether nothing is at `path` for sure: not so when its disk is not connected now, or does not say.
+fn gone(path: &Path) -> bool {
+    std::path::absolute(path).is_ok_and(|p| p.parent().is_some_and(Path::is_dir)) && path.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound)
 }
 
 pub(super) fn notes() -> Option<PathBuf> {
@@ -163,18 +173,20 @@ pub(super) fn notes() -> Option<PathBuf> {
 /// Writes down that `path` is about to be made: the file that says it. Without it the job goes on.
 fn note(path: &Path) -> Option<PathBuf> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // Never a name given before: `forget` of a `Part` whose note is gone would remove another's.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let whole = std::path::absolute(path).ok()?;
     let dir = notes()?;
     std::fs::create_dir_all(&dir).ok()?;
-    for n in 0..1000 {
-        let note = dir.join(format!("{}-{n}", crate::other_windows::id()));
+    loop {
+        let note = dir.join(format!("{}-{}", crate::other_windows::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         match crate::temp_file::new_private(&note) {
             Ok(mut f) => return f.write_all(whole.to_str()?.as_bytes()).is_ok().then_some(note),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(_) => return None,
         }
     }
-    None
 }
 
 fn forget(note: Option<&Path>) {
@@ -226,12 +238,13 @@ pub(super) fn tidy_in(notes: &Path) {
             }
             if let Some(keep) = keep {
                 // Whole, its originals perhaps destroyed: never removed. No longer there: it has its name.
-                if path.symlink_metadata().is_ok() && !named_at_last(&path, &keep) {
+                if !gone(&path) && !named_at_last(&path, &keep) {
                     continue;
                 }
-            } else {
+            } else if remove(&path) {
                 log!("crypt: {path:?}, left by a job cut short, removed");
-                remove(&path);
+            } else {
+                continue;
             }
         }
         forget(Some(&note));
