@@ -478,12 +478,12 @@ error-move-not-told = Move stopped before copying **{ $detail }**: it stayed whe
     EyeCanSee could not tell whether the item to replace and the original were the same.
 error-paste-inside = A folder cannot go inside itself: **{ $detail }**
 error-name-too-long = The name is too long for the phone: { $detail } characters, while a phone takes at most 254 (an emoji counts as two).
-    Shorten it and try again; nothing was copied.
-error-phone-name-refused = The phone does not accept the name **"{ $detail }"**: it is too long, or it has a character a phone cannot write, such as ? or :.
-    Change the name and try again; nothing was copied.
+    Shorten it and try again; nothing was written to the phone.
+error-phone-name-refused = The phone does not accept the name **"{ $detail }"**: it is too long, it ends with a dot or a space, or it has a character a phone cannot write, such as ? or :.
+    Change the name and try again; nothing was written to the phone.
 name-refused-heading = { $n ->
-    [one] 1 file not copied because of its name
-   *[other] { $n } files not copied because of their names
+    [one] 1 item not copied because of its name
+   *[other] { $n } items not copied because of their names
 }
 name-refused-why = { $n ->
     [one] Its name cannot be used: it stayed where it was.

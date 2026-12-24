@@ -146,6 +146,30 @@ mod tests {
         assert!(!ours(".hidden") && !ours("photo.eyecansee-new") && !ours(".nomedia"));
     }
 
+    /// D323 (24/12): the words of a name a phone does not take, in both languages: why, what to
+    /// do, and that nothing was written on the phone (it said "nothing was copied", also of a new
+    /// folder and of a save).
+    #[test]
+    fn d323_the_words_of_a_name_refused() {
+        let (en, it) = (crate::i18n::I18n::new("en"), crate::i18n::I18n::new("it"));
+        assert_eq!(
+            en.error(NAME_REFUSED, "photo.jpg."),
+            "The phone does not accept the name \"photo.jpg.\": it is too long, it ends with a dot or a space, or it has a character a phone cannot write, such as ? or :.\nChange the name and try again; nothing was written to the phone."
+        );
+        assert_eq!(
+            it.error(NAME_REFUSED, "foto.jpg."),
+            "Il telefono non accetta il nome \"foto.jpg.\": è troppo lungo, finisce con un punto o uno spazio, oppure ha un carattere che un telefono non può scrivere, come ? o :.\nCambia il nome e riprova; sul telefono non è stato scritto niente."
+        );
+        assert_eq!(
+            en.error("error-name-too-long", "255"),
+            "The name is too long for the phone: 255 characters, while a phone takes at most 254 (an emoji counts as two).\nShorten it and try again; nothing was written to the phone."
+        );
+        assert_eq!(
+            it.error("error-name-too-long", "255"),
+            "Il nome è troppo lungo per il telefono: 255 caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).\nAccorcialo e riprova; sul telefono non è stato scritto niente."
+        );
+    }
+
     /// 212C: only a refusal before any byte, for no named reason, reads the folder again.
     #[test]
     fn i212c_which_refusals_read_the_folder_again() {
