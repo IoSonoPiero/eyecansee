@@ -530,11 +530,9 @@ fn memory_does_not_grow_with_the_file() {
     assert!(large < small + (1 << 20), "{small} bytes for 1 MB, {large} for 64 MB");
 }
 
-/// What the next start does with the notes of the folder `notes`, to its end.
-fn tidy_in(notes: &Path) {
-    if let Some(thread) = part::tidy_away(notes) {
-        thread.join().unwrap();
-    }
+/// What the next start does with the notes of the folder `notes`, to its end: the originals to ask about.
+fn tidy_in(notes: &Path) -> Vec<Remaining> {
+    part::tidy_away(notes).map(|thread| thread.join().unwrap()).unwrap_or_default()
 }
 
 /// What a job cut by force left is removed at the next start; nothing else that a note may say.
@@ -788,7 +786,7 @@ fn a_part_that_stays_is_removed_at_another_start() {
     while_kept(&hidden, || drop(half));
     assert!(hidden.exists());
     assert_eq!(notes_of(&d, &hidden), [hidden.to_str().unwrap()], "left, and forgotten when dropped");
-    while_kept(&hidden, || tidy_in(&notes));
+    while_kept(&hidden, || _ = tidy_in(&notes));
     assert!(hidden.exists());
     assert_eq!(tree_names(&notes).len(), 1, "left, and forgotten at the next start");
     tidy_in(&notes);

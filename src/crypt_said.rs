@@ -157,6 +157,12 @@ fn skip(i18n: &I18n, why: &Skip) -> String {
     }
 }
 
+/// The originals of a destruction cut short that the user chose to delete, and are still there.
+pub(crate) fn still_there(i18n: &I18n, kept: &[(std::path::PathBuf, Left)]) -> Notice {
+    let part = Part::of(i18n, "crypt-left", "", entries(kept.iter().map(|(p, why)| (p.as_path(), left_why(i18n, why)))));
+    with_guide(i18n, told(i18n, i18n.t("crypt-start-title"), ["", ""], vec![part]), HELP)
+}
+
 /// Plain text, as the reasons of every list.
 fn left_why(i18n: &I18n, why: &Left) -> String {
     match why {

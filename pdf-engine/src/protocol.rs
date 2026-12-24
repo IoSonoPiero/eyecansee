@@ -108,7 +108,8 @@
 //!   from 0, as the file has them, each at most once, at least one (`error request bad plan …`);
 //!   one it has not got is `error page …`. `len` counts plan and path together, as `find`.
 //!   Answered by `pdf <pages> <bytes> <stuck>\n` and that many bytes, at most `MAX_FILE`
-//!   (`error size …` past them): the new PDF, `pages` counted by opening it again. The fields of a
+//!   (`error size …` past them): the new PDF, `pages` counted by opening it again, and each page of an
+//!   encrypted one looked at beside its original (`error write …` when one is not the same). The fields of a
 //!   form that were only on pages left out are not in it (`forms`); `stuck` 1 when they are still
 //!   there, with what is written in them: an encrypted file, an XFA form that is the whole document,
 //!   a structure not followed, or a file that did not come out right without them. In protocol 3

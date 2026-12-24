@@ -8,9 +8,12 @@ use eframe::egui::{self, Key};
 use crate::navigation::Go;
 use crate::actions::Act;
 use crate::transform::Turn;
-use crate::{AROUND, App, browser, paint, zoom};
+use crate::{App, browser, paint, zoom};
 // Full screen moved to its module (R18), still reached as `crate::viewer::…`.
 pub(crate) use crate::full_screen::{ahead, bare, enter_full, full_label, full_screen, full_step, toggle_full};
+
+/// Images kept in memory around the one open in the viewer, on each side.
+pub(crate) const AROUND: usize = 2;
 
 /// The images the viewer moves among (`App::viewer_set`): the whole folder, or the marked ones
 /// (positions in `files()`, in order).

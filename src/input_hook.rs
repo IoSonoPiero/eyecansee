@@ -11,6 +11,8 @@ use crate::{App, box_keys, browser, input_log, transfer};
 
 impl App {
     pub(crate) fn raw_input(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // A close held back while the window was not shown, given again (`window_close::hidden`).
+        self.hidden_close_input(raw_input);
         // Before the keys are read: the keyboard an arrow took under a window, back to it.
         crate::app_dialogs::ring_back(ctx);
         crate::grid_keys::note_field(ctx);

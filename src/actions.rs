@@ -157,6 +157,8 @@ pub(crate) enum Act {
     SortDesc,
     /// The title of a column in the details view: that order, or its other direction (#449).
     SortColumn(settings::SortBy),
+    /// The title Resolution of the details view (`pixel_order`).
+    SortPixels,
     /// View > Grid and Details, their button, Ctrl + 1 and Ctrl + 2 (#449).
     View(crate::grid_list::View),
     Show(settings::Show),
@@ -466,7 +468,7 @@ impl App {
             Act::CheckUpdates => self.check_updates_now(ctx),
             Act::Meta(g) => self.show_meta(g, !self.meta_shown(g)),
             Act::MetaAll => self.toggle_all_meta(),
-            Act::Sort(_) | Act::SortDesc | Act::SortColumn(_) | Act::Show(_) | Act::View(_) => self.arrange(act),
+            Act::Sort(_) | Act::SortDesc | Act::SortColumn(_) | Act::SortPixels | Act::Show(_) | Act::View(_) => self.arrange(act),
             Act::Filter => self.open_filter(),
             Act::Layers => self.layers_clicked(),
             Act::Measure => self.toggle_measure(),
@@ -481,6 +483,7 @@ impl App {
             Act::Sort(by) => self.set_sort(by, self.settings.sort_desc),
             Act::SortDesc => self.set_sort(self.settings.sort_by, !self.settings.sort_desc),
             Act::SortColumn(by) => self.sort_column(by),
+            Act::SortPixels => self.sort_by_pixels(),
             Act::Show(show) => self.set_show(show),
             Act::View(view) => self.set_view(view),
             _ => {}

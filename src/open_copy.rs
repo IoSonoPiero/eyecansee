@@ -24,7 +24,7 @@ use crate::source::{Error, File, Store};
 
 /// The copies most recently opened that stay over the space chosen while EyeCanSee is open: the
 /// picture shown and its neighbours (`AROUND` on each side), and one more, which the saves read.
-const OPEN: usize = 2 * crate::AROUND + 2;
+const OPEN: usize = 2 * crate::viewer::AROUND + 2;
 
 /// The list of the copies in their folder, from the least recently opened.
 const INDEX: &str = "copies.json";

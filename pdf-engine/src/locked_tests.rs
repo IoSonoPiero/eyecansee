@@ -147,7 +147,7 @@ pub(crate) fn locked(objects: &[String], packed: bool, at: Encrypt) -> Vec<u8> {
 }
 
 /// Three pages, and an object nothing leads to, the last of the file.
-fn three_and_one_more() -> Vec<String> {
+pub(crate) fn three_and_one_more() -> Vec<String> {
     let page = |i: usize| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << /Font << /F 9 0 R >> >> /Contents {} 0 R >>", 6 + i);
     let mut all = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>".into()];
     all.extend((0..3).map(page));
@@ -197,4 +197,37 @@ fn a_new_file_that_cannot_be_read_is_refused() {
     let a = rebuild(&mut pages, "a.pdf", 3, "0 2");
     assert!(matches!(&a, Answer::Error(Code::Write, why) if why == "the new file cannot be read"), "given for good");
     assert_eq!(pages.count(Path::new("a.pdf")), Answer::Pages(3));
+}
+
+/// Encrypted files whose pages are as odd as files have them are written anew, none taken for one
+/// that cannot be read: blank, with no contents at all or with contents that are not there, turned,
+/// with a comment and a field, taking its fonts from its group, and one the file lists twice.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn odd_pages_of_an_encrypted_file_are_not_refused() {
+    let mut pages = engine();
+    let page = |more: &str| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] {more} >>");
+    let note = "<< /Type /Annot /Subtype /Text /Rect [0 0 20 20] /Contents (Made up) >>";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R] >> >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 7 0 R] /Count 7 /Resources << /Font << /F 9 0 R >> >> >>".into(),
+        page(""),
+        page("/Contents 11 0 R"),
+        page("/Contents 99 0 R"),
+        page(&format!("/Contents 12 0 R /Annots [{note} 10 0 R]")),
+        page("/Contents 13 0 R /Rotate 90"),
+        page("/Contents [12 0 R 13 0 R]"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Made) /V (Up) /Rect [0 0 50 20] /P 6 0 R >>".into(),
+        "<< /Length 0 >>\nstream\n\nendstream".into(),
+        shown("ALPHA"),
+        shown("BRAVO"),
+    ];
+    for (packed, at) in [(false, Encrypt::Inside), (true, Encrypt::Apart)] {
+        give(&mut pages, "a.pdf", &locked(&objects, packed, at));
+        for (plan, n) in [("0-6", 7), ("0-6r1", 7), ("1-6", 6), ("0-2", 3), ("6 0-5", 7), ("3-5", 3), ("4 6", 2), ("5r2 3 0", 3), ("2", 1)] {
+            let a = rebuild(&mut pages, "a.pdf", 7, plan);
+            assert!(matches!(a, Answer::Pdf { pages, .. } if pages == n), "{packed}, {plan}: {}", if let Answer::Error(_, why) = a { why } else { "other pages".into() });
+        }
+    }
 }

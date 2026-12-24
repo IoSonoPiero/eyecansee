@@ -41,6 +41,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `a_start_in_another_pid_namespace_hands_over` (src/single.rs): needs unshare and user namespaces open to users: cargo test a_start_in_another_pid_namespace -- --ignored
 - `a_disk_unmounted_goes_home_live` (src/folder_gone.rs): needs unshare and user namespaces open to users: cargo test --no-run, then unshare --user --map-root-user --mount <the test program> --ignored --exact folder_gone::tests::a_disk_unmounted_goes_home_live
 - `p1_the_helper_starts_only_as_it_closes_live` (src/update/at_close/live.rs): opens a window for a few seconds, on a Wayland screen of its own: `dbus-run-session -- mutter --headless --no-x11 --virtual-monitor 1920x1080 --wayland-display ecs-test -- env -u DISPLAY WAYLAND_DISPLAY=ecs-test cargo test p1_the_helper_starts -- --ignored --nocapture` (the update of an AppImage, with made-up files: nothing downloaded)
+- `a_window_not_shown_asks_before_it_closes_live` (src/window_close/hidden/live.rs): opens windows for a few seconds, on a Wayland screen of its own: `dbus-run-session -- mutter --headless --no-x11 --virtual-monitor 1920x1080 --wayland-display ecs-test -- env -u DISPLAY WAYLAND_DISPLAY=ecs-test cargo test a_window_not_shown -- --ignored --nocapture` (a window minimized, then one covered whole by another, each closed with a picture turned and not saved)
 - `a_million_pages_in_less_than_a_frame` (src/pdf_column/tests.rs): a time, with the feature pdf: cargo test --release --features heif,magick,pdf a_million_pages -- --ignored --nocapture
 
 ## Every release, with the test phone or the test server
@@ -310,10 +311,12 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `what_is_left_of_a_page_taken_out` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `pages_moved_keep_what_their_group_gave` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_locked_file_stays_locked` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_new_file_with_one_page_wrong_is_refused` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `signatures_and_what_the_owner_allows` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_file_open_stays_as_it_was` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `an_encrypted_file_can_be_read_written_anew` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_new_file_that_cannot_be_read_is_refused` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `odd_pages_of_an_encrypted_file_are_not_refused` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_words_go_from_harder_files` (pdf-engine/src/words_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_words_that_stay_are_said` (pdf-engine/src/words_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_largest_file_is_written_in_time` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium and the private collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES

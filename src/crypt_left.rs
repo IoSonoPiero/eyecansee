@@ -1,0 +1,155 @@
+//! The originals of a destruction cut short that the start could not delete (`crypt::Remaining`,
+//! #19): told in a window at the grid, one time for each start while they are there. Later, the
+//! highlighted button, leaves them and their note for the next start; Delete for good… asks again,
+//! in red, and deletes them. Those that may be the only copy left, their encrypted file gone or not
+//! whole, have a window of their own that says so. The files are looked at and deleted away from the
+//! window: their disk may not answer.
+
+use eframe::egui;
+
+use crate::App;
+use crate::ask_look::{Ask, Sign};
+use crate::crypt::{Left, Remaining};
+use crate::i18n::I18n;
+use crate::loader::Msg;
+use crate::notice_list::item;
+use crate::save_dialogs::md;
+
+const ID: &str = "crypt-start";
+const DELETE_ID: &str = "crypt-start-delete";
+
+#[derive(Default)]
+pub(crate) struct State {
+    /// Found at the start, until the grid is in front with nothing over it.
+    waiting: Vec<Remaining>,
+    /// One window for each, the first one open: never empty lists.
+    windows: Vec<Vec<Remaining>>,
+    /// Delete for good… of the first window asks.
+    deleting: bool,
+}
+
+impl State {
+    pub(crate) fn found(&mut self, left: Vec<Remaining>) {
+        log!("crypt: {} originals of a destruction cut short to ask about", left.len());
+        self.waiting.extend(left);
+    }
+
+    /// The windows, those that may be the only copy left apart, after the others.
+    fn open(&mut self) {
+        let (alone, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(Remaining::alone);
+        self.windows.extend([others, alone].into_iter().filter(|w| !w.is_empty()));
+    }
+}
+
+/// The text of the window of `files` (Markdown).
+fn said(i18n: &I18n, files: &[Remaining]) -> String {
+    let n = files.len().to_string();
+    let t = |id| i18n.t_args(id, &[("n", &n)]);
+    let paths: Vec<String> = files.iter().map(|f| item(&f.path.to_string_lossy())).collect();
+    let paths = if let [one] = paths.as_slice() { one.clone() } else { paths.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n") };
+    let text = format!("{}\n\n{paths}", t("crypt-start-left"));
+    if files.iter().any(Remaining::alone) { format!("{text}\n\n{}", t("crypt-start-alone")) } else { text }
+}
+
+/// The question before `files` are deleted, the one of every deletion for good; it says again that
+/// they may be the only copies.
+fn asked(i18n: &I18n, files: &[Remaining]) -> String {
+    let size = crate::human::size(i18n, files.iter().map(|f| f.len).sum());
+    let n = files.len().to_string();
+    let text = match files {
+        [one] => i18n.t_args("delete-confirm-permanent", &[("name", &md(&one.path.file_name().unwrap_or_default().to_string_lossy())), ("size", &size)]),
+        _ => i18n.t_args("delete-confirm-many-permanent", &[("n", &n), ("size", &size), ("folders", "")]),
+    };
+    if files.iter().any(Remaining::alone) { format!("{text}\n\n**{}.**", i18n.t_args("crypt-start-only", &[("n", &n)])) } else { text }
+}
+
+impl App {
+    /// The end of the tidying of the start (`crypt::tidy`), if there is one, waited for on a thread.
+    pub(crate) fn crypt_left_at_start(&self, ctx: &egui::Context) {
+        let Some(tidying) = crate::crypt::tidying() else { return };
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        crate::logging::spawn_named("crypt-left", move || {
+            if let Ok(left) = tidying.join()
+                && !left.is_empty()
+            {
+                let _ = tx.send(Msg::OriginalsLeft(left));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// At the end of every frame: the first window opens once the grid is in front with nothing over
+    /// it, after the other windows of the start, the versions kept (`kept_start_later`) too, with
+    /// those being sent.
+    pub(crate) fn crypt_left_later(&mut self, ctx: &egui::Context) {
+        if self.crypt.left.waiting.is_empty() || self.first_start.is_some() || self.kept_start.to_come() || !self.saving.is_empty() || !self.grid_in_front() || self.over_the_grid(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some() {
+            return;
+        }
+        self.crypt.left.open();
+        ctx.request_repaint();
+    }
+
+    /// One of the windows is open (`confirm::answering`): hidden while something else is in front (a
+    /// file opened by another start of EyeCanSee).
+    pub(crate) fn crypt_left_asking(&self) -> bool {
+        !self.crypt.left.windows.is_empty() && self.notice.is_none() && self.grid_in_front()
+    }
+
+    pub(crate) fn crypt_left_windows(&mut self, ctx: &egui::Context) {
+        if !self.crypt_left_asking() {
+            return;
+        }
+        if self.crypt.left.deleting { self.crypt_left_delete(ctx) } else { self.crypt_left_window(ctx) }
+    }
+
+    fn crypt_left_window(&mut self, ctx: &egui::Context) {
+        let i18n = &self.i18n;
+        let text = said(i18n, &self.crypt.left.windows[0]);
+        // Esc is Later; Enter presses the highlighted button (`confirm::buttons`).
+        let esc = (crate::confirm::answer(ctx, &mut self.key_answer, ID) == Some(false)).then_some(1);
+        let labels = [(i18n.t("menu-delete-permanent"), true), (i18n.t("kept-start-later"), true)];
+        let pressed = crate::ask_look::modal(ctx, ID, |ui| {
+            crate::ask_look::told(ui, Some(Sign::Warning), &i18n.t("crypt-start-title"), &text, 1.0, &mut |ui| crate::ask_look::words(ui, &text, true, true));
+            crate::ask_look::buttons(ui, ID, &labels, 1, &[])
+        });
+        match pressed.or(esc) {
+            Some(0) => self.crypt.left.deleting = true,
+            Some(_) => {
+                let later = self.crypt.left.windows.remove(0);
+                log!("crypt: {} originals left for the next start", later.len());
+            }
+            None => {}
+        }
+    }
+
+    /// Delete for good…: asked again, on Cancel, which goes back to the window.
+    fn crypt_left_delete(&mut self, ctx: &egui::Context) {
+        let i18n = &self.i18n;
+        let esc = crate::confirm::answer(ctx, &mut self.key_answer, DELETE_ID).and_then(|yes| (!yes).then_some(false));
+        let ask = Ask::warning(i18n.t("delete-title-permanent"), asked(i18n, &self.crypt.left.windows[0])).red();
+        let Some(yes) = crate::confirm::yes_no(ctx, DELETE_ID, ask, i18n.t("delete-yes"), true, i18n.t("delete-no"), esc, true) else { return };
+        self.crypt.left.deleting = false;
+        if !yes {
+            return;
+        }
+        let files = self.crypt.left.windows.remove(0);
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        crate::logging::spawn_named("crypt-left", move || {
+            let kept: Vec<_> = files.iter().filter_map(|f| f.delete().err().map(|why| (f.path.clone(), why))).collect();
+            if !kept.is_empty() {
+                let _ = tx.send(Msg::OriginalsKept(kept));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Some of those to delete are still there: told, with their note for the next start.
+    pub(crate) fn on_originals_kept(&mut self, kept: &[(std::path::PathBuf, Left)]) {
+        log!("crypt: originals not deleted: {kept:?}");
+        self.tell_notice(crate::crypt_said::still_there(&self.i18n, kept));
+    }
+}
+
+#[cfg(test)]
+#[path = "crypt_left_tests.rs"]
+mod tests;
