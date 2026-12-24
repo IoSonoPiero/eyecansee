@@ -214,6 +214,12 @@ mod tests {
             ];
             assert!(told.iter().all(|t| t.contains(&words) && !t.contains("os error")), "{told:?}");
             assert!(left_why(&i18n, &Left::Refused("made-up reason".into())).ends_with("made-up reason"));
+            // Of the ruined one, beside what failed: after "can be deleted" it would read as why it can.
+            for (why, said) in [(denied().to_string(), words.as_str()), ("made-up reason".into(), "made-up reason")] {
+                let told = left_why(&i18n, &Left::Ruined(why));
+                let (before, after) = told.split_once(&format!(" ({said}): ")).expect("the reason in brackets");
+                assert!(!before.is_empty() && after.ends_with('.') && !after.contains('('), "{told}");
+            }
         }
     }
 
