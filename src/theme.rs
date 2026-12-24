@@ -500,9 +500,49 @@ pub(crate) fn solid_bars_shown<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add
     shown
 }
 
+/// `text` on one line, cut where the room ends, with `whole` under the pointer: once, as egui adds
+/// a tooltip of its own to a label it cut (two boxes, one on the other).
+pub(crate) fn one_line(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, whole: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Label::new(text).truncate().show_tooltip_when_elided(false)).on_hover_text(whole)
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The texts `draw` paints with the pointer resting at `at`, tooltips included, without a screen.
+    pub(crate) fn texts_pointed(at: egui::Pos2, mut draw: impl FnMut(&mut egui::Ui)) -> Vec<String> {
+        fn texts(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let (ctx, area) = crate::addons_ui::tests::headless();
+        ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+        let mut seen = Vec::new();
+        for i in 0..6 {
+            let events = if i == 0 { vec![egui::Event::PointerMoved(area.min + at.to_vec2())] } else { Vec::new() };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), time: Some(f64::from(i)), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| draw(ui));
+            out.textures_delta.clear();
+            seen.clear();
+            out.shapes.iter().for_each(|s| texts(&s.shape, &mut seen));
+        }
+        seen
+    }
+
+    /// A line cut has one tooltip, the whole text (D236 of 24/12: egui's own came over ours).
+    #[test]
+    fn a_line_cut_has_one_tooltip() {
+        let whole = "/made-up/folder".repeat(12);
+        let seen = texts_pointed(egui::pos2(30.0, 8.0), |ui| {
+            ui.set_max_width(200.0);
+            one_line(ui, &whole, &whole);
+        });
+        assert_eq!(seen, [whole.as_str(), whole.as_str()], "the line and one tooltip");
+    }
 
     /// egui 0.38 put 4 points between rows, 3 before: every list, menu and window grew taller.
     #[test]

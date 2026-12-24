@@ -401,7 +401,8 @@ fn save_as_into_another_folder() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(drawn(&h).contains(&there) && drawn(&h).contains("saved as doc (edited) (2).pdf"), "{}", drawn(&h));
+    // A long path is cut at its start: the folder chosen is seen.
+    assert!(drawn(&h).contains("pages-folder-other/") && drawn(&h).contains("saved as doc (edited) (2).pdf"), "{}", drawn(&h));
     h.blur();
     h.key(Key::Enter);
     h.until(|a| !a.pdf_pages_shown(), "the page closed");
@@ -453,7 +454,7 @@ fn a_key_in_the_second_frame_of_the_chooser_is_its_own() {
     h.key(Key::Enter);
     assert!(matches!(step(&h.app), Step::Naming(_)) && !picking(&h.app), "Enter not taken by the chooser");
     naming(&mut h);
-    assert!(drawn(&h).contains(&there), "{}", drawn(&h));
+    assert!(drawn(&h).contains("pages-chooser-key-other/"), "{}", drawn(&h));
     assert_eq!((names(file.parent().unwrap()), names(&other).len()), (vec!["a.png".to_string(), "doc.pdf".into()], 0));
 }
 

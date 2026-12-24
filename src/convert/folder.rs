@@ -135,14 +135,37 @@ fn other_folder(address: &str, base: &str, dir: &str) -> Result<Option<source::S
     Ok((s.base != base || s.dir != dir).then_some(s))
 }
 
+/// `address` as it fits (`fits`), with "…" in place of its start: its last folders say where the
+/// file goes. Cut before a folder's name; inside the last one when not even that fits.
+fn cut_start(address: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(address) {
+        return address.to_string();
+    }
+    let from = |at: usize| format!("…{}", &address[at..]);
+    let mut folders = address.char_indices().filter(|&(at, c)| at > 0 && at + 1 < address.len() && matches!(c, '/' | '\\'));
+    if let Some(short) = folders.by_ref().map(|(at, _)| from(at)).find(|s| fits(s)) {
+        return short;
+    }
+    let letters: Vec<usize> = address.char_indices().map(|(at, _)| at).collect();
+    from(letters.get(letters.partition_point(|&at| !fits(&from(at)))).copied().unwrap_or(address.len()))
+}
+
+/// The address of a folder in the room left, a long one cut at its start (`cut_start`): whole when
+/// pointed at and for a screen reader.
+pub(crate) fn address_line(ui: &mut egui::Ui, address: &str) {
+    let room = ui.available_width();
+    let fits = |s: &str| egui::WidgetText::from(s).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x <= room;
+    let line = cut_start(address, fits);
+    crate::theme::one_line(ui, egui::RichText::new(line).strong(), address).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, address));
+}
+
 /// The folder the file goes into, and Browse… (off while saving, `on`) to choose another: `true` when
 /// it is pressed (the chooser opens after drawing).
 pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &I18n, shown: &str, on: bool) -> bool {
-    // A long address is cut, whole when pointed at.
     let address = |ui: &mut egui::Ui, room: f32| {
         ui.scope(|ui| {
             ui.set_max_width(room);
-            ui.add(egui::Label::new(egui::RichText::new(shown).strong()).truncate()).on_hover_text(shown);
+            address_line(ui, shown);
         });
     };
     let (mut under, mut browse) = (false, false);
@@ -166,6 +189,35 @@ pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &I18n, shown: &str, on: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long address keeps its last folders (D236 of 24/12), on Windows too; a last folder too
+    /// long keeps its end; a short address stays. Made-up folders.
+    #[test]
+    fn a_long_address_is_cut_at_its_start() {
+        let most = |n: usize| move |s: &str| s.chars().count() <= n;
+        assert_eq!(cut_start("/home/pdf/", most(12)), "/home/pdf/");
+        assert_eq!(cut_start("/made-up/long/pdf/copie/", most(12)), "…/pdf/copie/");
+        assert_eq!(cut_start("/made-up/long/pdf/copie/", most(11)), "…/copie/");
+        assert_eq!(cut_start("C:\\made-up\\long\\pdf\\copie\\", most(12)), "…\\pdf\\copie\\");
+        assert_eq!(cut_start("/made-up/àèìòùàèìòù/", most(5)), "…ìòù/");
+        assert_eq!(cut_start("/made-up/", |_| false), "…");
+    }
+
+    /// The row of a long folder: its end is seen, with the whole address in one tooltip (two came
+    /// up, ours and egui's), wherever the row puts the address.
+    #[test]
+    fn a_long_folder_shows_its_end_and_one_tooltip() {
+        let shown = format!("/{}pdf/copie/", "made-up folder/".repeat(12));
+        let i18n = I18n::new("en");
+        for (width, at) in [(420.0, egui::pos2(150.0, 10.0)), (180.0, egui::pos2(40.0, 36.0))] {
+            let seen = crate::theme::tests::texts_pointed(at, |ui| {
+                ui.set_max_width(width);
+                folder_row(ui, &i18n, &shown, true);
+            });
+            assert!(seen.iter().any(|s| s.starts_with('…') && s.ends_with("/pdf/copie/")), "{width}: {seen:?}");
+            assert_eq!(seen.iter().filter(|s| **s == shown).count(), 1, "{width}: {seen:?}");
+        }
+    }
 
     /// Issue #127: the folder chosen is used unless it is the original's; a file is not a folder.
     #[test]

@@ -250,7 +250,7 @@ fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
     // red (Piero, 20/11).
     ui.horizontal(|ui| {
         crate::theme::warning_icon(ui, 14.0);
-        ui.add(egui::Label::new(&text).truncate()).on_hover_text(&text);
+        crate::theme::one_line(ui, &text, &text);
     });
 }
 
