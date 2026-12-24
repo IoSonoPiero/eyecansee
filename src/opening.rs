@@ -457,13 +457,13 @@ mod tests {
         let (mut h, _a, b) = two_folders("share-dropped");
         let held = super::hold_openings();
         open(&mut h, &b);
-        assert!(h.app.opening());
+        let job = h.app.opening.as_ref().expect("the share opening").job.clone();
         h.app.refresh();
         assert!(!h.app.opening(), "F5 dropped it");
         drop(held);
-        for _ in 0..20 {
+        crate::test_wait::Wait::new().until("the share answered", || job.ready().is_some());
+        for _ in 0..3 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(h.app.files().first().is_some_and(|f| f.path.ends_with("a.png")), "still the folder before");
     }
@@ -522,15 +522,14 @@ mod tests {
         let held = super::hold_openings();
         assert!(h.app.dest(&ctx, &mut d, &to).is_none(), "refused while the share does not answer");
         drop(held);
-        let mut dest = None;
-        for _ in 0..500 {
-            dest = h.app.dest(&ctx, &mut d, &to);
-            if dest.is_some() {
-                break;
+        let wait = crate::test_wait::Wait::new();
+        let dest = loop {
+            if let Some(dest) = h.app.dest(&ctx, &mut d, &to) {
+                break dest;
             }
+            wait.check(|| "the share opened".into());
             std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let dest = dest.expect("the share opened");
+        };
         assert_eq!(format!("{}{}", dest.base, dest.dir).trim_end_matches('/'), b.display().to_string());
     }
 

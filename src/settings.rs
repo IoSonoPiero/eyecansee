@@ -1040,7 +1040,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let p = path.clone();
         std::thread::spawn(move || tx.send(s.save_soon_to(&p)));
-        let saving = rx.recv_timeout(std::time::Duration::from_secs(2));
+        // Let go of only after: the save came back while the other one was going.
+        let saving = rx.recv_timeout(crate::test_wait::limit(60));
         drop(busy);
         let saving = saving.expect("the save waited for the one going");
         saving.join().unwrap();

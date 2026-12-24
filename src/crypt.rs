@@ -116,9 +116,34 @@ pub(crate) struct Progress {
     pub(crate) done: AtomicU64,
     pub(crate) total: AtomicU64,
     pub(crate) cancel: AtomicBool,
+    /// Asked by `moved`, on the thread of the job, until it says so once.
+    #[cfg(test)]
+    pub(crate) at_a_piece: Mutex<Option<AtAPiece>>,
 }
 
+/// What a test does at a piece of a job: whether it was the one it waited for.
+#[cfg(test)]
+type AtAPiece = Box<dyn FnMut(&Progress) -> bool + Send>;
+
 impl Progress {
+    /// The job of this progress stops after its first piece of `phase` and says so on the first
+    /// channel, until something comes on the second or it is dropped: what a test does meanwhile
+    /// comes half way, however fast the computer.
+    #[cfg(test)]
+    pub(crate) fn part_way(&self, phase: Phase) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (here, reached) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        *self.at_a_piece.lock().unwrap() = Some(Box::new(move |p| {
+            let there = *p.phase.lock().unwrap() == phase;
+            if there {
+                let _ = here.send(());
+                let _ = wait.recv();
+            }
+            there
+        }));
+        (reached, go)
+    }
+
     fn start(&self, phase: Phase, total: u64) {
         *self.phase.lock().unwrap() = phase;
         self.done.store(0, Ordering::Relaxed);
@@ -135,6 +160,13 @@ impl Progress {
 
     fn moved(&self, bytes: usize) {
         self.done.fetch_add(bytes as u64, Ordering::Relaxed);
+        #[cfg(test)]
+        {
+            let mut at = self.at_a_piece.lock().unwrap();
+            if at.as_mut().is_some_and(|at| at(self)) {
+                *at = None;
+            }
+        }
     }
 }
 

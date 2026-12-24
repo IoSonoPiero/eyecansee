@@ -7,7 +7,8 @@ use super::*;
 use crate::crypt::Phase;
 
 const PASSWORD: &str = "made-up test password";
-const LARGE: u64 = 64 << 20;
+/// Many pieces: a job stopped after the first has more to do.
+const LARGE: u64 = 4 << 20;
 
 /// An empty folder, removed when dropped.
 struct Dir(PathBuf);
@@ -25,7 +26,7 @@ impl Dir {
         self.0.join(name)
     }
 
-    /// Large enough for the job to be seen at work, and without room on the disk.
+    /// A file of `LARGE` zeros, without room on the disk.
     fn large(&self) -> PathBuf {
         let path = self.0.join("big.bin");
         std::fs::File::create(&path).unwrap().set_len(LARGE).unwrap();
@@ -54,18 +55,18 @@ impl Drop for Dir {
     }
 }
 
-/// `job` with `then` called once, when it is some way into `phase`.
+/// `job` with `then` called once, while the job waits after its first piece of `phase`.
 fn during(job: Encrypt, phase: Phase, then: impl FnOnce(&Progress) + Send) -> Result<Done, Error> {
     let p = Progress::default();
     std::thread::scope(|s| {
+        let (reached, go) = p.part_way(phase);
         let running = s.spawn(|| encrypt(job, &p));
-        while !running.is_finished() {
-            if *p.phase.lock().unwrap() == phase && p.done.load(Ordering::Relaxed) > 0 {
-                then(&p);
-                break;
-            }
-            std::thread::yield_now();
+        if reached.recv_timeout(crate::test_wait::limit(60)).is_err() {
+            drop(go);
+            panic!("no piece of {phase:?}: {:?}", running.join().unwrap());
         }
+        then(&p);
+        drop(go);
         running.join().unwrap()
     })
 }

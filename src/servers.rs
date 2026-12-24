@@ -832,11 +832,21 @@ mod tests {
                     let r = if set { files.set_password("Made-up-master-password-for-the-tests") } else { files.remove_password() };
                     tx.send(r.is_ok()).unwrap();
                 });
-                let early = rx.recv_timeout(std::time::Duration::from_millis(500)).is_ok();
+                let wait = crate::test_wait::Wait::new();
+                let early = loop {
+                    if rx.try_recv().is_ok() {
+                        break true;
+                    }
+                    if crate::proc_lock::waited_for(&dir.join("servers.lock")) {
+                        break false;
+                    }
+                    wait.check(|| "the change at the lock of the servers".into());
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                };
                 let files_then = (plain.exists(), vault.exists());
                 drop(held);
                 // The tests' own limit, longer on the CI (it was 60 s fixed): a key is derived meanwhile.
-                seen.push((set, early, files_then, rx.recv_timeout(crate::test_wait::limit(30)).ok()));
+                seen.push((set, early, files_then, rx.recv_timeout(crate::test_wait::limit(60)).ok()));
             });
         }
         let after = files.load_now().ok();

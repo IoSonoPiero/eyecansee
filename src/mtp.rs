@@ -1285,8 +1285,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (phone_dir, pc_dir) = (root.join("phone"), root.join("pc"));
         std::fs::create_dir_all(&pc_dir).unwrap();
-        // Large enough that the copy is still running when the late photo arrives.
-        for (file, len) in [("X/a.jpg", 8 << 20), ("X/b.jpg", 1), ("Y/c.jpg", 1), ("Y/hidden.jpg", 1)] {
+        // The first of three chunks: its copy waits half way until the late photo is there (`HALF_WAY`).
+        for (file, len) in [("X/a.jpg", 3 << 20), ("X/b.jpg", 1), ("Y/c.jpg", 1), ("Y/hidden.jpg", 1)] {
             std::fs::create_dir_all(phone_dir.join(file).parent().unwrap()).unwrap();
             std::fs::write(phone_dir.join(file), vec![7u8; len]).unwrap();
         }
@@ -1304,24 +1304,18 @@ mod tests {
         let phone = Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial)));
         let pc = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(pc_dir.to_str().unwrap())).unwrap());
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let moved = |folder: &str, p: &Progress| {
+        let moved = async |folder: &str, p: &Progress| {
             let clip = Clip { op: phone.clone(), base: format!("mtp://{serial}/"), paths: vec![format!("Internal storage/{folder}/")], cut: true, text: String::new() };
-            rt.block_on(run(&clip, &pc, "/", "", &std::collections::HashMap::new(), p)).1
+            run(&clip, &pc, "/", "", &std::collections::HashMap::new(), p).await.1
         };
         let late = phone_dir.join("X/late.jpg");
         let p = Progress::default();
-        let (written, x) = std::thread::scope(|s| {
-            // `started` is set once the folder has been looked through, before the first file.
-            let writer = s.spawn(|| {
-                while p.started.get().is_none() {
-                    std::thread::yield_now();
-                }
-                std::fs::write(&late, b"taken while moving").is_ok()
-            });
-            let x = moved("X", &p);
-            (writer.join().unwrap(), x)
+        let x = rt.block_on(async {
+            let go = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+            let arriving = crate::transfer::tests::arrived_meanwhile(&p, &late, &go);
+            tokio::join!(crate::source::HALF_WAY.scope(go.clone(), moved("X", &p)), arriving).0
         });
-        let y = moved("Y", &Progress::default());
+        let y = rt.block_on(moved("Y", &Progress::default()));
         drop(phone);
         drop(rt);
         unregister_virtual_device(device.location_id);
@@ -1330,7 +1324,6 @@ mod tests {
         let left = p.left.lock().unwrap().clone();
         std::fs::remove_dir_all(&root).unwrap();
         println!("X: {x:?}, left {left:?}; Y: {y:?}");
-        assert!(written, "the late photo was written before the folder went (race lost: run again)");
         assert_eq!(found, [true, false, false, true, true, true], "late.jpg and hidden.jpg on the phone, a.jpg and b.jpg moved, a.jpg and c.jpg copied");
         assert_eq!(left, ["Internal storage/X/late.jpg"], "named at the end");
     }
@@ -1405,21 +1398,23 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let trash = format!("Internal storage/X/{TRASH_DIR}/");
         assert!(rt.block_on(op.names(&trash)).unwrap().is_empty(), "the phone open, its trash empty");
-        // Between the check and the deletion, b.jpg deleted from another thread, given the time
-        // to end: without the lock it ends in the trash about to go.
+        // Between the check and the deletion, b.jpg deleted from another thread, until it waits for
+        // the lock or, without it, ends in the trash about to go.
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let other = op.clone();
         crate::source::REMOVING.with(|h| {
             *h.borrow_mut() = Some(Box::new(move || {
-                std::thread::spawn(move || {
+                let waiting = || crate::source::TRASH_WAITS.load(std::sync::atomic::Ordering::SeqCst);
+                let before = waiting();
+                let deleting = std::thread::spawn(move || {
                     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
                     let _ = done_tx.send(rt.block_on(other.delete("Internal storage/X/b.jpg", Deletion::TrashFolder)));
                 });
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                crate::test_wait::Wait::within(60).until("b.jpg waiting for the lock", || waiting() > before || deleting.is_finished());
             }))
         });
         let removed = rt.block_on(op.remove_empty_dir(&trash));
-        let deleted = done_rx.recv_timeout(std::time::Duration::from_secs(30));
+        let deleted = done_rx.recv_timeout(crate::test_wait::limit(60));
         drop(op);
         drop(rt);
         unregister_virtual_device(device.location_id);

@@ -1030,10 +1030,8 @@ mod tests {
         let into = format!("{}b/", h.app.dir);
         h.app.tx.send(crate::loader::Msg::PasteCheck(0, Ok((String::new(), Vec::new())))).unwrap();
         h.app.paste(Some(into.clone()));
-        for _ in 0..30 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        // The question, or the paste that started without it.
+        h.until(|a| a.paste_ask.as_ref().is_some_and(|p| p.conflicts.is_some()) || !matches!(a.files_undo.last, crate::file_undo::Last::Nothing), "the check of the paste answered");
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without a question");
         let asked = h.app.paste_ask.as_ref().and_then(|p| p.conflicts.clone());
         assert_eq!(asked, Some(vec![(format!("{}a.png", h.app.dir), "a.png".to_string())]), "the name taken in b/ not asked about");

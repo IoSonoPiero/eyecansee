@@ -152,10 +152,17 @@ fn question_after_the_limit() {
     // A read that does not end, beside one that does (until 16/12 a FIFO, now not read: D1).
     let slow = format!("{}-never.heic", paths[0].trim_end_matches(".heic"));
     crate::source::store_tests::NEVER_READ.lock().unwrap().push(slow.clone());
-    let (store, start) = (h.app.loader.as_ref().unwrap().store(), std::time::Instant::now());
-    let known = h.app.rt.block_on(real_names(&store, vec![slow, paths[1].clone()], std::time::Duration::from_millis(300)));
+    let store = h.app.loader.as_ref().unwrap().store();
+    // Its clock stands still while a file is read: the limit comes once the other one is known,
+    // however slow the disk, and nothing but the read that does not end is left.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
+    let known = rt.block_on(async {
+        let start = tokio::time::Instant::now();
+        let known = real_names(&store, vec![slow, paths[1].clone()], LIMIT).await;
+        assert!(start.elapsed() >= LIMIT && start.elapsed() < LIMIT * 2, "waited {:?}", start.elapsed());
+        known
+    });
     assert!(known.len() == 1 && known[0].0 == paths[1], "{known:?}");
-    assert!(start.elapsed() < crate::test_wait::limit(5), "waited {:?}", start.elapsed());
     h.app.ask_batch_turn(&h.ctx.clone(), paths, Op::Cw);
     let number = h.app.turn_look.as_ref().unwrap().number;
     h.app.on_turn_looked(number, Vec::new());

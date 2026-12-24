@@ -81,6 +81,7 @@ impl Phone {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mtp::paced_tests::step;
     use std::sync::Mutex as StdMutex;
 
     /// Fable's point 4 (#354): a copy given up while the phone still works (by Windows near 30 s)
@@ -93,19 +94,24 @@ mod tests {
             let phone = Arc::new(Phone::new("no-phone"));
             let order = Arc::new(StdMutex::new(Vec::new()));
             let (p, o) = (phone.clone(), order.clone());
-            let copy = tokio::spawn(async move {
-                let (_, turn) = p.queued_kept("copy", "a", tokio::time::sleep(std::time::Duration::from_millis(100))).await;
+            let (give_up, given_up) = tokio::sync::oneshot::channel::<()>();
+            let mut copy = Box::pin(async move {
+                let (_, turn) = p.queued_kept("copy", "a", given_up).await;
                 o.lock().unwrap().push("copy given up");
-                // What `finished_by_phone` does with the turn: waits, nothing else in between.
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                // What `finished_by_phone` does with the turn: waits, nothing else in between. The
+                // listing is polled each time.
+                for _ in 0..100 {
+                    tokio::task::yield_now().await;
+                }
                 o.lock().unwrap().push("copy done by the phone");
                 drop(turn);
             });
-            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
             let (p, o) = (phone.clone(), order.clone());
-            let listing = tokio::spawn(async move { p.queued("names", "b", async { o.lock().unwrap().push("listing") }).await });
-            copy.await.unwrap();
-            listing.await.unwrap();
+            let mut listing = Box::pin(async move { p.queued("names", "b", async { o.lock().unwrap().push("listing") }).await });
+            // The copy has the turn, the listing is in line behind it: then the copy is given up.
+            assert!(step(&mut copy).await.is_pending() && step(&mut listing).await.is_pending());
+            give_up.send(()).unwrap();
+            tokio::join!(copy, listing);
             assert_eq!(*order.lock().unwrap(), ["copy given up", "copy done by the phone", "listing"]);
         });
     }

@@ -144,9 +144,8 @@ fn flat<'a>(shapes: impl Iterator<Item = &'a egui::Shape>, out: &mut Vec<egui::S
     }
 }
 
-/// The longest wait for the video player (`Harness::until_within`): under load it took more than
-/// the 10 s of `until` to open a video or to find it broken (three suites at once, 4/12).
-pub(crate) const PLAYER_SECS: u64 = 30;
+/// The longest wait for the video player (`Harness::until_within`), as any other.
+pub(crate) const PLAYER_SECS: u64 = crate::test_wait::SECS;
 
 /// The app without a screen, started on `dir` as from the command line.
 pub(crate) struct Harness {
@@ -333,7 +332,7 @@ impl Harness {
         !self.commands.contains(&egui::ViewportCommand::CancelClose)
     }
 
-    /// Frames until `done`, 10 s at most (30 on the CI, `test_wait`).
+    /// Frames until `done`, `test_wait::SECS` at most.
     #[track_caller]
     pub fn until(&mut self, done: impl Fn(&App) -> bool, what: &str) {
         self.until_within(crate::test_wait::SECS, done, what);

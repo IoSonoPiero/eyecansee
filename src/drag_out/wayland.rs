@@ -386,7 +386,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let start = Instant::now();
         std::thread::spawn(move || tx.send(super::write_within(ours, &list, Duration::from_millis(200))));
-        let written = rx.recv_timeout(Duration::from_secs(5));
+        let written = rx.recv_timeout(crate::test_wait::limit(60));
         assert!(written.as_ref().is_ok_and(Result::is_err), "{written:?} after {:?}", start.elapsed());
     }
 

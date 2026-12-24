@@ -1,12 +1,13 @@
 //! Tests only: waiting for something to happen (a frame painted, a result arrived), with one time
-//! limit for all of them (audit P.7: the same loop with its own 10 s was written in many tests).
+//! limit for all of them (audit P.7: the same loop with its own limit was written in many tests).
 //! On the CI (`CI` set, as GitHub sets it and `tools/build-appimage.sh` passes into its container)
 //! the tests run beside each other on a few cores: the limit is three times as long there.
 
 use std::time::{Duration, Instant};
 
-/// The usual limit, in seconds.
-pub(crate) const SECS: u64 = 10;
+/// The usual limit, in seconds: a safety net for what never comes, not a time the tests are held to.
+/// With 10 s tests failed on a computer busy with other work (Piero, 24/12).
+pub(crate) const SECS: u64 = 60;
 
 /// `secs`, three times as long on the CI.
 pub(crate) fn limit(secs: u64) -> Duration {
@@ -51,6 +52,13 @@ impl Wait {
         let took = self.start.elapsed();
         assert!(took < self.limit, "not reached in {took:.1?}: {}", what());
     }
+}
+
+/// The file at `path` as if last written an hour ago: written again, its time is another one at
+/// once, whatever the steps of the disk's clock.
+pub(crate) fn an_hour_old(path: &std::path::Path) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
 }
 
 #[test]

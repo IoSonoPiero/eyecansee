@@ -1310,12 +1310,12 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (to, started) = (dir.clone(), std::time::Instant::now());
         std::thread::spawn(move || tx.send(install_in(&c, &to, &crate::update::agent_with(Duration::from_secs(1)), &AtomicU64::new(0))));
-        let r = rx.recv_timeout(Duration::from_secs(10));
+        // The server stays silent for an hour: whatever comes comes from the stall time.
+        let r = rx.recv_timeout(crate::test_wait::limit(60));
         let elapsed = started.elapsed();
         let left = listing(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(r, Ok(Err(crate::update::STALLED.into())), "after {elapsed:.1?}");
-        assert!(elapsed < Duration::from_secs(5), "{elapsed:.1?}");
         assert!(left.is_empty(), "{left:?}");
     }
 

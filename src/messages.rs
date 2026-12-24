@@ -252,6 +252,8 @@ impl App {
             Err(e) => log!("listing {dir:?} of {base:?}: ERROR {e:?}"),
         }
         self.listing_pending.remove(&dir);
+        #[cfg(test)]
+        crate::folder_gone::tests::LISTED.set(crate::folder_gone::tests::LISTED.get() + 1);
         let r = self.without_deleted(&dir, r);
         // The mark of this reading goes before another starts, which keeps its own: it went
         // after, and the next listing came in without the files followed (audit 1.3).
@@ -645,6 +647,8 @@ impl App {
     }
 
     fn on_devices(&mut self, ctx: &egui::Context, d: Vec<devices::Device>) {
+        #[cfg(test)]
+        crate::folder_gone::tests::DEVICES.set(crate::folder_gone::tests::DEVICES.get() + 1);
         log!("devices: {:?}", d.iter().map(|d| &d.path).collect::<Vec<_>>());
         // Open phone unplugged: it disappears altogether, back to home as at startup
         // (otherwise it stayed in the tree with the folders read before).
@@ -991,14 +995,10 @@ mod tests {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        for _ in 0..20 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        // Its end dropped, the deletion does not stay under way: Delete would wait for it.
+        h.until(|app| app.deleting.left == 0, "the deletion of the source left no longer counted as under way");
         assert!(local.join("a.png").is_file(), "the computer's a.png deleted");
         assert!(h.app.files().iter().any(|f| f.path == a), "the computer's a.png taken out of its grid by the server's deletion");
-        // Its end dropped, the deletion does not stay under way: Delete would wait for it.
-        assert_eq!(h.app.deleting.left, 0, "a deletion of the source left still counted as under way");
     }
 
     /// Audit 27/11 T.3 (#40): photos of a phone copied (Ctrl+C: the clip holds its session), the

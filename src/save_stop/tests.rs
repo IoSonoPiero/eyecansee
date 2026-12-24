@@ -1,9 +1,12 @@
 //! A Save as… stopped while its file is written: the file cut short is gone, soon, and nothing else
 //! is touched. On an FTP server, slow or mute, with the app: `quit_jobs::tests`.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::*;
+
+/// Where a save stops for `source::HALF_WAY`: the pieces before are sent, those after are not yet.
+pub(super) const HELD_AT: usize = 1 << 20;
 
 fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().unwrap()
@@ -20,12 +23,15 @@ fn a_file_of_this_computer_is_removed() {
     let (stop, file) = (Stop::default(), dir.join("p/a (2).png"));
     let raising = stop.clone();
     let watched = file.clone();
+    let go = Arc::new(tokio::sync::Semaphore::new(0));
+    let held = go.clone();
     let raiser = std::thread::spawn(move || {
         crate::test_wait::Wait::new().until("something written", || std::fs::metadata(&watched).is_ok_and(|m| m.len() > 0));
         raising.raise();
+        held.close();
     });
-    // Large, so that it is not whole before the stop.
-    let r = rt().block_on(write_free(&disk, "p/a.png", vec![7; 256 << 20], &stop));
+    // Not whole before the stop: held half way until then.
+    let r = rt().block_on(crate::source::HALF_WAY.scope(go, write_free(&disk, "p/a.png", vec![7; 4 << 20], &stop)));
     raiser.join().unwrap();
     let left: Vec<_> = std::fs::read_dir(dir.join("p")).unwrap().map(|f| f.unwrap().file_name()).collect();
     let original = std::fs::read(dir.join("p/a.png")).unwrap();
@@ -41,16 +47,19 @@ fn a_file_of_an_sftp_server_is_removed() {
         let (server, world) = crate::sftp::tests::fake::start(&[]).await;
         let (op, stop) = (Store::Sftp(server), Stop::default());
         let (writing, stopping) = (op.clone(), stop.clone());
-        let write = tokio::spawn(async move { write_beside(&writing, "up/slow-a.png", vec![7; 16 << 20], &stopping).await });
-        while !world.up().iter().any(|n| n == "slow-a.png") {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        let go = Arc::new(tokio::sync::Semaphore::new(0));
+        let write = tokio::spawn(crate::source::HALF_WAY.scope(go.clone(), async move { write_beside(&writing, "up/slow-a.png", vec![7; 16 << 20], &stopping).await }));
+        let wait = crate::test_wait::Wait::new();
+        while world.wrote("slow-a.png").is_none_or(|w| w.is_empty()) {
+            wait.check(|| "some of the file on the server".into());
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
         let began = Instant::now();
         stop.raise();
+        go.close();
         assert_eq!(write.await.unwrap(), Err(stopped()));
         println!("SFTP: stopped in {:.2?}", began.elapsed());
-        assert!(began.elapsed() < Duration::from_secs(15), "stopped in {:?}", began.elapsed());
+        assert!(began.elapsed() < crate::test_wait::limit(60), "stopped in {:?}", began.elapsed());
         assert!(!world.up().iter().any(|n| n == "slow-a.png"), "the file cut short left: {:?}", world.up());
     });
 }

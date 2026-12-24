@@ -645,10 +645,21 @@ impl Store {
             Store::Ftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
             Store::Mtp(phone) => {
                 let mut download = phone.download(path).await?;
+                #[cfg(test)]
+                let mut at = 0;
                 while let Some(chunk) = phone.next_chunk(&mut download).await {
-                    if let Err(e) = push(chunk?).await {
+                    let chunk = chunk?;
+                    #[cfg(test)]
+                    {
+                        at += chunk.len() as u64;
+                    }
+                    if let Err(e) = push(chunk).await {
                         phone.stop_download(&mut download).await;
                         return Err(e);
+                    }
+                    #[cfg(test)]
+                    if at >= 2 * CHUNK && at < size {
+                        half_way().await;
                     }
                 }
             }
@@ -824,42 +835,60 @@ pub(crate) mod tests {
         rt.shutdown_background();
     }
 
+    /// What `f`, expected to end at once, gave; `None` when it goes on: past a wide limit, or once
+    /// this process holds 4 GiB more, as with `/dev/zero`, which would fill the memory long before.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn ended<F: Future>(f: F) -> Option<F::Output> {
+        let held = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap_or(0) >> 20
+        };
+        let (before, wait) = (held(), crate::test_wait::Wait::new());
+        tokio::pin!(f);
+        loop {
+            tokio::select! {
+                biased;
+                r = &mut f => return Some(r),
+                () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+            }
+            if wait.over() || held() >= before + 4 {
+                return None;
+            }
+        }
+    }
+
     /// Audit 16/12, D1: on this computer a link to `/dev/zero` or a FIFO named as a picture is
     /// not read as a file, by a read whole, a range, its size or a copy: each ends at once with
     /// "Cannot open". Read, `/dev/zero` never ended and filled the memory; the FIFO waited for
-    /// ever. A time limit on each, and the test run inside a memory limit when it fails.
+    /// ever. Each is left when it goes on (`ended`).
     #[cfg(target_os = "linux")]
     #[test]
     fn a_device_or_a_fifo_is_not_read_as_a_file() {
-        use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("eyecansee-not-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         not_files(&dir);
         let op = super::Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        fn limit<F: std::future::Future>(f: F) -> tokio::time::Timeout<F> {
-            tokio::time::timeout(Duration::from_secs(1), f)
-        }
         // What went wrong, said after the runtime is let go: a panic inside it would wait for
         // the read held by the FIFO.
-        let wrong = |what: String, r: Result<Result<(), super::Error>, tokio::time::error::Elapsed>| match r {
-            Ok(Err(("error-path", _))) => None,
-            Ok(Err((id, detail))) => Some(format!("{what}: {id} {detail}")),
-            Ok(Ok(())) => Some(format!("{what}: read as a file")),
-            Err(_) => Some(format!("{what}: still reading after 1 s")),
+        let wrong = |what: String, r: Option<Result<(), super::Error>>| match r {
+            Some(Err(("error-path", _))) => None,
+            Some(Err((id, detail))) => Some(format!("{what}: {id} {detail}")),
+            Some(Ok(())) => Some(format!("{what}: read as a file")),
+            None => Some(format!("{what}: did not end")),
         };
         let wrongs = rt.block_on(async {
             let mut wrongs = Vec::new();
             for name in ["zero.jpg", "fifo.jpg"] {
-                wrongs.push(wrong(format!("{name}, whole"), limit(async { op.read(name).await.map(drop) }).await));
-                wrongs.push(wrong(format!("{name}, range"), limit(async { op.read_range(name, 0, 64 << 20).await.map(drop) }).await));
-                wrongs.push(wrong(format!("{name}, size"), limit(async { op.size(name).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, whole"), ended(async { op.read(name).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, range"), ended(async { op.read_range(name, 0, 64 << 20).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, size"), ended(async { op.size(name).await.map(drop) }).await));
                 // As a copy reads it: the size of its listing, 0.
                 let (tx, mut rx) = tokio::sync::mpsc::channel(4);
                 let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
                 let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
-                wrongs.push(wrong(format!("{name}, copy"), limit(op.send_chunks(name, 0, tx, &done, &cancel)).await));
+                wrongs.push(wrong(format!("{name}, copy"), ended(op.send_chunks(name, 0, tx, &done, &cancel)).await));
                 drain.abort();
             }
             wrongs.into_iter().flatten().collect::<Vec<_>>()

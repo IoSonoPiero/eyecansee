@@ -20,7 +20,11 @@ pub(super) const SILENCE: Duration = Duration::from_secs(20);
 /// Microseconds since the first call: one clock for every connection.
 fn now() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_micros() as u64
+    #[cfg(not(test))]
+    return START.get_or_init(Instant::now).elapsed().as_micros() as u64;
+    // The clock of the runtime, which a test can stop.
+    #[cfg(test)]
+    return tokio::time::Instant::now().into_std().duration_since(*START.get_or_init(Instant::now)).as_micros() as u64;
 }
 
 fn at(us: u64) -> tokio::time::Instant {
@@ -77,10 +81,15 @@ mod tests {
     use super::{SftpError, Watch, lost};
     use russh_sftp::protocol::{Status, StatusCode};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
+    use tokio::time::Instant;
+
+    /// Its clock stands still while anything runs, and goes to the next wait once nothing does:
+    /// the times below are exact, however busy the computer is.
     fn rt() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap()
+        super::now();
+        tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap()
     }
 
     fn status(code: StatusCode) -> SftpError {
@@ -112,7 +121,8 @@ mod tests {
             let t = Instant::now();
             let r = w.ask(silence, std::future::pending::<Result<(), SftpError>>()).await;
             assert!(matches!(r, Err(SftpError::Timeout)), "{r:?}");
-            assert!(t.elapsed() >= silence && t.elapsed() < silence * 3, "{:?}", t.elapsed());
+            // Tokio's waits end on a millisecond of its own.
+            assert!(t.elapsed() >= silence && t.elapsed() <= silence + Duration::from_millis(2), "{:?}", t.elapsed());
             // A refusal of the server is an answer, returned as it is.
             let r = w.ask(silence, async { Err::<(), _>(status(StatusCode::NoSuchFile)) }).await;
             assert!(matches!(r, Err(SftpError::Status(_))));

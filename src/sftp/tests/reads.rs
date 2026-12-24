@@ -134,7 +134,7 @@ fn a_file_said_larger_than_the_memory_is_not_read() {
 /// Audit 15/12 T.1: a server that goes on sending is answering (Piero, 15/12). `slow-a.bin` comes
 /// a piece every `fake::SLOW`, 32 s in all, and `/slow/` is listed an answer every `fake::SLOW`
 /// (on another server):
-/// 5 s after the start of each, its place is not lost at `GIVE_UP` and a second from the start
+/// with some of each come, its place is not lost at `GIVE_UP` and a second from the start
 /// (the pieces since are answers), and would be with nothing more for `GIVE_UP` and a second.
 #[test]
 fn a_read_or_a_listing_that_goes_on_arriving_keeps_its_place() {

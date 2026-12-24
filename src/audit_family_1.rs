@@ -103,12 +103,13 @@ fn deletion_under_a_message(name: &str) -> (PathBuf, Harness) {
     (dir, h)
 }
 
-/// Some frames for what a key started (a deletion in the background).
+/// Some frames for what a key asked, then the end of a deletion if it started one.
 fn settle(h: &mut Harness) {
-    for _ in 0..10 {
+    for _ in 0..5 {
         h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(30));
     }
+    h.until(|a| a.deleting.left == 0, "the deletion over");
+    h.frame(Vec::new());
 }
 
 /// The viewer on a.png of the folder `name` (with b.png), turned and not saved.
@@ -320,10 +321,7 @@ fn audit_1_4_deletion_goes_to_the_source_opened_meanwhile() {
     eprintln!("deletion of {a:?} still asked on {:?}: {}", h.app.base, h.app.delete_restore.delete_confirm.is_some());
     assert!(h.app.delete_restore.delete_confirm.is_none(), "the deletion asked on the server is still open over the computer's folder");
     h.key(enter());
-    for _ in 0..20 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    }
+    settle(&mut h);
     let gone = !local.join("a.png").exists();
     let server_deleted = tree.lock().unwrap().log.iter().any(|l| l.starts_with("DELE") || l.starts_with("RNFR"));
     eprintln!("after Enter: the computer's a.png gone {gone}; the server asked to delete or move {server_deleted}; {:?}", std::fs::read_dir(&local).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());

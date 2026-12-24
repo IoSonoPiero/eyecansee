@@ -67,9 +67,21 @@ pub(crate) struct ThumbQueue {
     /// for by the viewer meanwhile is not put behind every worker of the folder. Kept by the
     /// queues after it: it belongs to the worker, not to a queue.
     slow_waiter: bool,
+    /// Tests: the workers of this queue, and those with nothing to do (`idle`).
+    #[cfg(test)]
+    pub(crate) workers: usize,
+    #[cfg(test)]
+    idle: usize,
 }
 
 impl ThumbQueue {
+    /// Tests: nothing in the queue and every worker waiting: what was asked was made and sent, or
+    /// waits for a SLOW place (`slow`), the worker that asks for one in its line.
+    #[cfg(test)]
+    pub(crate) fn at_rest(&self) -> bool {
+        self.items.is_empty() && self.workers > 0 && self.idle == self.workers
+    }
+
     /// `Loader::set_thumb_queue`: `order` in place of the queue, with the files of this
     /// generation kept, or copied by `files` for a new one.
     pub(crate) fn replace(&mut self, generation: u64, order: Vec<usize>, files: impl FnOnce() -> Vec<File>) {
@@ -85,7 +97,13 @@ impl ThumbQueue {
         let making = if same { std::mem::take(&mut self.making) } else { HashSet::new() };
         let slow_waiter = self.slow_waiter;
         let taken = if same { self.taken } else { 0 };
-        *self = ThumbQueue { generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, making, slow_waiter };
+        *self = ThumbQueue {
+            generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, making, slow_waiter,
+            #[cfg(test)]
+            workers: self.workers,
+            #[cfg(test)]
+            idle: self.idle,
+        };
     }
 
     /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
@@ -236,6 +254,8 @@ async fn idle(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(
         q.slow_waiter |= waiter;
         waiter
     };
+    #[cfg(test)]
+    let _idle = tests::Idle::new(queue);
     if !waiter {
         notified.await;
         return true;
@@ -813,11 +833,33 @@ pub(super) mod tests {
         }
     }
 
-    /// Polls `fut` for about half a second: it must still be waiting.
-    async fn still_waiting<F: std::future::Future + Unpin>(fut: &mut F) {
-        for _ in 0..50 {
+    /// A worker counted among those with nothing to do (`ThumbQueue::at_rest`), until dropped.
+    pub(super) struct Idle<'a>(&'a Mutex<ThumbQueue>);
+
+    impl<'a> Idle<'a> {
+        pub(super) fn new(queue: &'a Mutex<ThumbQueue>) -> Self {
+            queue.lock().unwrap().idle += 1;
+            Idle(queue)
+        }
+    }
+
+    impl Drop for Idle<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).idle -= 1;
+        }
+    }
+
+    /// Polls `fut` until it is in the line for the memory of `budget`: it must go on waiting there.
+    async fn still_waiting<F: std::future::Future + Unpin>(fut: &mut F, budget: &Budget) {
+        let wait = crate::test_wait::Wait::new();
+        while budget.waiting() == 0 {
             assert!(futures_util::poll!(&mut *fut).is_pending());
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            wait.check(|| "the thumbnail waiting for memory".into());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..10 {
+            assert!(futures_util::poll!(&mut *fut).is_pending());
             tokio::task::yield_now().await;
         }
     }
@@ -842,7 +884,7 @@ pub(super) mod tests {
 
             let all = budget.try_reserve(u64::MAX).unwrap();
             let mut waiting = Box::pin(reserved(&op, "a.png", b"first".to_vec(), &budget, || true));
-            still_waiting(&mut waiting).await;
+            still_waiting(&mut waiting, &budget).await;
             std::fs::write(dir.join("a.png"), b"second").unwrap();
             drop(all);
             let (bytes, memory) = waiting.await.unwrap();
@@ -851,7 +893,7 @@ pub(super) mod tests {
 
             let all = budget.try_reserve(u64::MAX).unwrap();
             let mut stale = Box::pin(reserved(&op, "a.png", b"first".to_vec(), &budget, || false));
-            still_waiting(&mut stale).await;
+            still_waiting(&mut stale, &budget).await;
             drop(all);
             assert_eq!(stale.await.unwrap_err(), NOT_WANTED);
             assert!(budget.try_reserve(u64::MAX).is_some(), "given back");
@@ -888,8 +930,8 @@ pub(super) mod tests {
 
     /// Audit 16/12, D1: a link to `/dev/zero` or a FIFO named as a picture, listed with size 0,
     /// gives its thumbnail and the viewer an error at once. Before, both read it whole:
-    /// `/dev/zero` until the memory ran out, the FIFO waiting for ever (its worker held). A time
-    /// limit on each, and the test run inside a memory limit when it fails.
+    /// `/dev/zero` until the memory ran out, the FIFO waiting for ever (its worker held): each is
+    /// left when it goes on (`store_tests::ended`).
     #[cfg(target_os = "linux")]
     #[test]
     fn a_device_or_a_fifo_named_as_a_picture_gives_no_thumbnail() {
@@ -899,24 +941,22 @@ pub(super) mod tests {
         crate::source::store_tests::not_files(&dir);
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        fn limit<F: std::future::Future>(f: F) -> tokio::time::Timeout<F> {
-            tokio::time::timeout(std::time::Duration::from_secs(1), f)
-        }
+        use crate::source::store_tests::ended;
         // What went wrong, said after the runtime is let go: a panic inside it would wait for
         // the read held by the FIFO.
         let wrong = |what: String, ended: Option<bool>| match ended {
             Some(true) => None,
             Some(false) => Some(format!("{what}: read")),
-            None => Some(format!("{what}: still reading after 1 s")),
+            None => Some(format!("{what}: did not end")),
         };
         let wrongs = rt.block_on(async {
             let mut wrongs = Vec::new();
             for name in ["zero.jpg", "fifo.jpg"] {
                 let file = File { path: name.into(), size: 0, modified: String::new() };
-                let thumbnail = limit(read_picture(&op, &file, &Budget::new(2 << 30))).await;
-                wrongs.push(wrong(format!("{name}, thumbnail"), thumbnail.ok().map(|r| r.is_err())));
-                let viewer = limit(crate::view_memory::read(&op, name, Some(&file), crate::view_memory::Use::View, false)).await;
-                wrongs.push(wrong(format!("{name}, viewer"), viewer.ok().map(|r| r.is_err())));
+                let thumbnail = ended(read_picture(&op, &file, &Budget::new(2 << 30))).await;
+                wrongs.push(wrong(format!("{name}, thumbnail"), thumbnail.map(|r| r.is_err())));
+                let viewer = ended(crate::view_memory::read(&op, name, Some(&file), crate::view_memory::Use::View, false)).await;
+                wrongs.push(wrong(format!("{name}, viewer"), viewer.map(|r| r.is_err())));
             }
             wrongs.into_iter().flatten().collect::<Vec<_>>()
         });
@@ -993,7 +1033,7 @@ pub(super) mod tests {
     /// file here is listed as 2 GiB and held, its reading reserved, before anything of it is read.
     #[test]
     fn a_big_file_of_one_source_holds_no_other_back() {
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
         let dir = std::env::temp_dir().join(format!("thumb-v7-sources-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1009,15 +1049,16 @@ pub(super) mod tests {
             let wait = Mutex::new(wait);
             let wanted = move || {
                 let _ = inside.send(());
-                let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                let _ = wait.lock().unwrap().recv();
                 true
             };
             generate(&server, "test-v7-server://", big, wanted).await
         });
-        reserved.recv_timeout(Duration::from_secs(10)).expect("the big file's reading reserved");
+        reserved.recv_timeout(crate::test_wait::limit(60)).expect("the big file's reading reserved");
         let t = Instant::now();
+        // The big one is held until `go` is dropped, however long the small one takes.
         let small = File { path: "a.png".into(), size, modified: "v7-small".into() };
-        let other = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), generate(&op, "test-v7-disk://", small, || true)).await });
+        let other = rt.block_on(async { tokio::time::timeout(crate::test_wait::limit(60), generate(&op, "test-v7-disk://", small, || true)).await });
         let took = t.elapsed();
         drop(go);
         let _ = rt.block_on(held);
