@@ -43,12 +43,14 @@ pub(crate) enum After {
     Pages(crate::pages_jobs::Op),
 }
 
-/// Save chosen on leaving the image `path` (`App::turn_leave_window`): `after` is done once the
-/// file is written. If it is not, the image stays, with its changes.
+/// The Save of the image `path` under way, from its file being prepared to written: chosen on
+/// leaving it (`App::turn_leave_window`), `after` is done once the file is written; of Ctrl+S,
+/// `None`. If it is not written, the image stays, with its changes.
 pub(crate) struct Leaving {
-    pub(crate) after: After,
+    pub(crate) after: Option<After>,
     path: String,
     /// Where the question said that the original goes: there without asking again (SAL2).
+    /// `Permanent`, never without asking: of Ctrl+S, which has asked nothing yet.
     told: source::Deletion,
     /// What of it is saved.
     of: left::Of,
@@ -77,9 +79,16 @@ impl App {
         self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
     }
 
-    /// Save was chosen on leaving the image, and its file is still being prepared.
+    /// The image in the viewer is being saved, on leaving it or with Ctrl+S, and nothing is written
+    /// yet: its file is still being prepared, or asked about.
     pub(crate) fn turn_leaving(&self) -> bool {
-        self.after_save.as_ref().is_some_and(|l| !l.writing && self.saving.contains(&l.path) && self.viewed(&l.path))
+        self.after_save.as_ref().is_some_and(|l| !l.writing && (self.saving.contains(&l.path) || self.save_asked(&l.path)) && self.viewed(&l.path))
+    }
+
+    /// A question about the file prepared of `path` is open: "Save over the original", or the
+    /// memory it needs.
+    fn save_asked(&self, path: &str) -> bool {
+        self.save_ready.as_ref().is_some_and(|r| r.0 == path) || self.save_big.as_ref().is_some_and(|b| b.0 == path)
     }
 
     /// Leaving the image would lose its changes: `after` waits and the question opens (`true`).
@@ -92,14 +101,14 @@ impl App {
         // The pages of the file are for once it is saved: the picture is not left.
         if self.turn_leaving() && matches!(after, After::Pages(_)) {
             log!("changes being saved: then {after:?}");
-            self.after_save.iter_mut().for_each(|l| l.after = after.clone());
+            self.after_save.iter_mut().for_each(|l| l.after = Some(after.clone()));
             return true;
         }
-        // Being prepared or written: left at once, the save goes on by itself.
+        // Being prepared, asked about or written: left at once, the save goes on by itself.
         if self.turn_leaving() || self.after_save.as_ref().is_some_and(|l| l.writing) {
             self.leave_the_save();
         }
-        let hold = self.turn_unsaved() && self.save_ready.is_none();
+        let hold = self.turn_unsaved();
         if hold {
             log!("changes not saved: asking before {after:?}");
             self.after_turn = Some(after);
@@ -352,6 +361,10 @@ impl App {
         if crate::decode::is_video(&path) && self.ffmpeg_missing(crate::ffmpeg_ask::Then::Save) {
             return;
         }
+        // Ctrl+S: left before its question, the save goes on as the one chosen on leaving.
+        if self.after_save.is_none() {
+            self.after_save = Some(self.leaving(None, path.clone(), source::Deletion::Permanent));
+        }
         let Some(loader) = &self.loader else { return };
         log!("prepare {path:?} {:?}", self.turn);
         loader.prepare(path.clone(), self.turn, self.page_on_screen(&path), self.pages_seen(&path), false);
@@ -412,8 +425,11 @@ impl App {
     /// (`ok`), the image stays.
     pub(crate) fn leave_saved(&mut self, ctx: &egui::Context, path: &str, ok: bool) {
         let Some(l) = self.after_save.take_if(|l| l.writing && l.path == path) else { return };
-        if ok && self.viewed(path) {
-            self.run_after(ctx, l.after);
+        if ok
+            && self.viewed(path)
+            && let Some(after) = l.after
+        {
+            self.run_after(ctx, after);
         }
     }
 
@@ -743,6 +759,8 @@ pub(crate) fn md(s: &str) -> String {
     s.chars().flat_map(|c| c.is_ascii_punctuation().then_some('\\').into_iter().chain([c])).collect()
 }
 
+#[cfg(test)]
+mod ctrl_s_tests;
 #[cfg(test)]
 mod leave_tests;
 #[cfg(test)]

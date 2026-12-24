@@ -15,7 +15,7 @@ use crate::navigation::Go;
 use crate::source::Deletion;
 use crate::transform::Op;
 
-type Answers = std::sync::mpsc::Receiver<Msg>;
+pub(super) type Answers = std::sync::mpsc::Receiver<Msg>;
 
 /// a.png of a new folder `name` turned, left with Save, its file not read yet: the loader's
 /// answers are held (`held_answers`).
@@ -29,7 +29,7 @@ fn left_reading(name: &str) -> (PathBuf, Harness, Answers) {
 }
 
 /// The answers held given to the app until nothing is being saved, no question in any frame.
-fn saved_at_last(h: &mut Harness, answers: &Answers) {
+pub(super) fn saved_at_last(h: &mut Harness, answers: &Answers) {
     let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
     while !h.app.saving.is_empty() {
         wait.check(|| format!("saving {:?}, error {:?}", h.app.saving, h.app.error));
@@ -210,7 +210,7 @@ fn turned_again_then_left_asks_again() {
 
 /// Frames, the answers held given to the app, until `done`.
 #[track_caller]
-fn answered_until(h: &mut Harness, answers: &Answers, what: &str, done: impl Fn(&crate::App) -> bool) {
+pub(super) fn answered_until(h: &mut Harness, answers: &Answers, what: &str, done: impl Fn(&crate::App) -> bool) {
     let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
     while !done(&h.app) {
         wait.check(|| format!("{what}: saving {:?}, error {:?}, asked {}", h.app.saving, h.app.error, h.app.left_asking()));
@@ -222,7 +222,7 @@ fn answered_until(h: &mut Harness, answers: &Answers, what: &str, done: impl Fn(
 
 /// The picture made, its answer still held: from now on the file may change.
 #[track_caller]
-fn made(answers: &Answers) -> Msg {
+pub(super) fn made(answers: &Answers) -> Msg {
     let wait = std::time::Duration::from_secs(crate::test_wait::SECS);
     loop {
         let m = answers.recv_timeout(wait).expect("not prepared");
@@ -232,12 +232,12 @@ fn made(answers: &Answers) -> Msg {
     }
 }
 
-fn bytes(file: &Path) -> Vec<u8> {
+pub(super) fn bytes(file: &Path) -> Vec<u8> {
     std::fs::read(file).unwrap()
 }
 
 /// The files of `dir`, its trash and what a save cut short leaves included.
-fn names(dir: &Path) -> Vec<String> {
+pub(super) fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
     names
