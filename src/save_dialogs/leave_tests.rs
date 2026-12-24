@@ -228,16 +228,11 @@ fn press_save_then(h: &mut Harness, change: impl FnOnce(&mut Harness)) {
 #[cfg(unix)]
 fn an_error_leaves_on_the_image() {
     use std::os::unix::fs::PermissionsExt;
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
-    let root = unsafe { libc::geteuid() } == 0;
+    crate::test_skip::as_a_user();
     if own_folder("save_dialogs::leave_tests::an_error_leaves_on_the_image") {
         return;
     }
     for gone in [true, false] {
-        if root && !gone {
-            continue;
-        }
         let (dir, mut h) = turned(if gone { "leave-gone" } else { "leave-closed" });
         h.app.watcher = None;
         next(&mut h);

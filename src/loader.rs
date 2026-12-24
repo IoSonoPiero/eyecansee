@@ -603,6 +603,8 @@ mod tests {
     /// the original back; a source that cannot rename gets nothing written.
     #[test]
     fn replace_steps() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-replace-{}", std::process::id()));
         let (p, trash) = (dir.join("p"), dir.join("p").join(TRASH_DIR));
         std::fs::create_dir_all(&trash).unwrap();
@@ -643,12 +645,9 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o555)).unwrap();
-            // Not as root, who writes anyway.
-            if std::fs::write(p.join("probe"), b"").is_err() {
-                assert!(rt.block_on(replace(&op, "p/a.png", b"x".to_vec(), Deletion::Permanent)).is_err());
-                assert_eq!(std::fs::read(p.join("a.png")).unwrap(), b"newer");
-                assert!(hidden().is_empty());
-            }
+            assert!(rt.block_on(replace(&op, "p/a.png", b"x".to_vec(), Deletion::Permanent)).is_err());
+            assert_eq!(std::fs::read(p.join("a.png")).unwrap(), b"newer");
+            assert!(hidden().is_empty());
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 

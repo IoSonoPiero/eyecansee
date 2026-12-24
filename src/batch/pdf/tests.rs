@@ -255,11 +255,7 @@ fn the_limit_is_what_the_engine_opens() {
 #[cfg(unix)]
 fn a_folder_read_only() {
     use std::os::unix::fs::PermissionsExt;
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
+    crate::test_skip::as_a_user();
     let (dir, op) = place("closed", &[("a.png", picture(40, 40)), ("b.png", picture(60, 60))]);
     let allow = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
     allow(0o555);

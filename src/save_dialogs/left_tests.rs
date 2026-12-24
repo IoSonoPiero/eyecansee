@@ -309,8 +309,8 @@ fn never_over_a_file_changed_under_the_question() {
 #[cfg(unix)]
 fn not_written_after_it_was_left_is_said() {
     use std::os::unix::fs::PermissionsExt;
-    // SAFETY: geteuid has no failure and no side effects. Root writes anyway (the CI's container).
-    if unsafe { libc::geteuid() } == 0 || own_folder("save_dialogs::left_tests::not_written_after_it_was_left_is_said") {
+    crate::test_skip::as_a_user();
+    if own_folder("save_dialogs::left_tests::not_written_after_it_was_left_is_said") {
         return;
     }
     let (dir, mut h, answers) = left_reading("left-not-written");

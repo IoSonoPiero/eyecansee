@@ -679,12 +679,11 @@ mod tests {
         p.kept.load(Ordering::Relaxed)
     }
 
-    /// The folder `dir` with no permission to delete in it; false where that stops nobody (root).
+    /// The folder `dir` with no permission to delete in it.
     #[cfg(unix)]
-    fn protected(dir: &std::path::Path, on: bool) -> bool {
+    fn protected(dir: &std::path::Path, on: bool) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(if on { 0o555 } else { 0o755 })).unwrap();
-        on && std::fs::write(dir.join("try"), b"").is_err()
     }
 
     /// D246: an original that cannot go (here its folder is protected) stays, and the others go:
@@ -692,11 +691,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn d246_an_original_that_stays_does_not_stop_the_move() {
+        crate::test_skip::as_a_user();
         let (dir, op) = folder("d246");
-        if !protected(&dir.join("m/sub"), true) {
-            println!("skipped: this user deletes in a protected folder too");
-            return;
-        }
+        protected(&dir.join("m/sub"), true);
         let (gone, r, there, p) = moved("d246", &op, &["m/"]);
         let left = ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"].map(|f| dir.join(f).exists());
         protected(&dir.join("m/sub"), false);
@@ -714,11 +711,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn d246_the_files_after_one_that_stays_move() {
+        crate::test_skip::as_a_user();
         let (dir, op) = folder("d246-files");
-        if !protected(&dir.join("m/sub"), true) {
-            println!("skipped: this user deletes in a protected folder too");
-            return;
-        }
+        protected(&dir.join("m/sub"), true);
         let (gone, r, there, p) = moved("d246-files", &op, &["m/sub/c.jpg", "m/a.jpg", "m/b.jpg"]);
         let left = ["m/a.jpg", "m/b.jpg", "m/sub/c.jpg"].map(|f| dir.join(f).exists());
         protected(&dir.join("m/sub"), false);

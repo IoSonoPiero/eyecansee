@@ -672,6 +672,7 @@ pub(crate) mod tests {
     #[test]
     fn failed_save_kept_then_retried() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-kept-save-{}", std::process::id()));
         let (p, root) = (dir.join("p"), dir.join("edits"));
         std::fs::create_dir_all(&p).unwrap();
@@ -679,13 +680,6 @@ pub(crate) mod tests {
         let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o555)).unwrap();
-        // As root (the CI container) a read-only folder can still be written: nothing to try.
-        if std::fs::write(p.join("probe"), b"").is_ok() {
-            eprintln!("failed_save_kept_then_retried: skipped, the folder stays writable (root)");
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            std::fs::remove_dir_all(&dir).unwrap();
-            return;
-        }
         let save = || rt.block_on(send_in(Some(root.clone()), &store, "file:///x/", "p/a.jpg", b"new".to_vec(), source::Deletion::Permanent, Send::Replace, None));
         let Err((_, Some(k))) = save() else { panic!("not kept") };
         assert_eq!(std::fs::read(p.join("a.jpg")).unwrap(), b"old");
@@ -918,24 +912,22 @@ pub(crate) mod tests {
         copy_whole(&dir.join("kept.jpg"), &dir.join("a.jpg")).unwrap();
         assert_eq!((std::fs::read(dir.join("a.jpg")).unwrap(), names()), (b"new".to_vec(), 2));
         // A folder where no file can be made: a file that can be written is written in place, a
-        // read-only one is refused (not as root, who writes anyway).
+        // read-only one is refused.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            crate::test_skip::as_a_user();
             let closed = dir.join("closed");
             std::fs::create_dir_all(&closed).unwrap();
             std::fs::write(closed.join("a.jpg"), b"old").unwrap();
             std::fs::write(closed.join("b.jpg"), b"old").unwrap();
             std::fs::set_permissions(closed.join("b.jpg"), std::fs::Permissions::from_mode(0o444)).unwrap();
             std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
-            // SAFETY: a plain call without arguments.
-            if unsafe { libc::geteuid() } != 0 {
-                copy_whole(&dir.join("kept.jpg"), &closed.join("a.jpg")).unwrap();
-                assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
-                assert!(copy_whole(&dir.join("kept.jpg"), &closed.join("b.jpg")).is_err());
-                assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");
-                assert_eq!(std::fs::read_dir(&closed).unwrap().count(), 2);
-            }
+            copy_whole(&dir.join("kept.jpg"), &closed.join("a.jpg")).unwrap();
+            assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
+            assert!(copy_whole(&dir.join("kept.jpg"), &closed.join("b.jpg")).is_err());
+            assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");
+            assert_eq!(std::fs::read_dir(&closed).unwrap().count(), 2);
             std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         std::fs::remove_dir_all(&dir).unwrap();

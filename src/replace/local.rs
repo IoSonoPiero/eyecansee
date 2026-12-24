@@ -535,6 +535,7 @@ mod tests {
     #[test]
     fn closed_folder_written_in_place() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        crate::test_skip::as_a_user();
         let (dir, op, rt) = setup("closed");
         let closed = dir.join("closed");
         std::fs::create_dir_all(&closed).unwrap();
@@ -543,18 +544,14 @@ mod tests {
         std::fs::set_permissions(closed.join("b.jpg"), std::fs::Permissions::from_mode(0o444)).unwrap();
         let mode = |p: &Path| std::fs::metadata(p).unwrap().mode() & 0o7777;
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
-        // Not as root, who writes anyway.
-        // SAFETY: a plain call without arguments.
-        if unsafe { libc::geteuid() } != 0 {
-            let ino = std::fs::metadata(closed.join("a.jpg")).unwrap().ino();
-            rt.block_on(write_whole(&op, "closed/a.jpg", b"new".to_vec())).unwrap();
-            assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
-            assert_eq!(std::fs::metadata(closed.join("a.jpg")).unwrap().ino(), ino, "written in place");
-            let e = rt.block_on(write_whole(&op, "closed/b.jpg", b"new".to_vec())).unwrap_err();
-            assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("b.jpg".into()))), "{e:?}");
-            assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");
-            assert_eq!((names(&closed), mode(&closed)), (vec!["a.jpg".to_string(), "b.jpg".to_string()], 0o555));
-        }
+        let ino = std::fs::metadata(closed.join("a.jpg")).unwrap().ino();
+        rt.block_on(write_whole(&op, "closed/a.jpg", b"new".to_vec())).unwrap();
+        assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(closed.join("a.jpg")).unwrap().ino(), ino, "written in place");
+        let e = rt.block_on(write_whole(&op, "closed/b.jpg", b"new".to_vec())).unwrap_err();
+        assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("b.jpg".into()))), "{e:?}");
+        assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");
+        assert_eq!((names(&closed), mode(&closed)), (vec!["a.jpg".to_string(), "b.jpg".to_string()], 0o555));
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }

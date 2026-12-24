@@ -776,12 +776,7 @@ fn while_kept(path: &Path, f: impl FnOnce()) {
 #[test]
 fn a_part_that_stays_is_removed_at_another_start() {
     #[cfg(unix)]
-    {
-        // SAFETY: geteuid has no failure and no side effects.
-        if unsafe { libc::geteuid() } == 0 {
-            return; // root deletes everywhere
-        }
-    }
+    crate::test_skip::as_a_user();
     let d = Dir::new("stays");
     let (out, notes) = (d.at("out"), d.at("notes"));
     std::fs::create_dir(&out).unwrap();

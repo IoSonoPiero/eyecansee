@@ -199,13 +199,11 @@ fn another_file_under_the_name_is_not_deleted() {
 #[test]
 fn a_refused_file_stays() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let d = Dir::new("refused");
     let src = d.put("in/a", b"read only");
     let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     mode(&src, 0o400);
-    if std::fs::File::options().write(true).open(&src).is_ok() {
-        return; // root writes everything
-    }
     let refused = |name: &str, over| {
         let done = destroy_with(checked(std::slice::from_ref(&src), &d.at(name)), &Progress::default(), |_| (over, Promise::Gone));
         assert!(matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "{name}: {done:?}");

@@ -217,11 +217,7 @@ fn cut_files_left_as_they_are() {
 #[test]
 fn not_written_leaves_the_original() {
     use std::os::unix::fs::PermissionsExt;
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
+    crate::test_skip::as_a_user();
     let before = document(true);
     for (only, name) in [(Some(2), "scan.tif"), (None, "scan.jpg")] {
         let (dir, op) = on_disk("closed", name, &before);

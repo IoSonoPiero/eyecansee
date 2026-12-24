@@ -161,15 +161,11 @@ fn one_page_with_its_thumbnail() {
 #[test]
 fn a_save_that_fails_leaves_the_original() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let before = document(true);
     let read = crate::tiff_file::pages(&mut std::io::Cursor::new(&before)).unwrap();
     let cut = before[..read.list[3].at as usize].to_vec();
     for (bytes, mode) in [(&before, 0o555), (&cut, 0o755)] {
-        // Not as root, who writes anyway (the CI's container).
-        // SAFETY: geteuid has no failure and no side effects.
-        if mode == 0o555 && unsafe { libc::geteuid() } == 0 {
-            continue;
-        }
         for over in [false, true] {
             let (dir, store) = place("closed", "scan.tif", bytes);
             let allow = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();

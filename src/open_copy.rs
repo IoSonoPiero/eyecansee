@@ -828,11 +828,7 @@ mod tests {
     #[test]
     fn the_index_is_written_in_a_folder_that_takes_no_new_file() {
         use std::os::unix::fs::PermissionsExt;
-        // Not as root, who writes anyway (the CI's container).
-        // SAFETY: geteuid has no failure and no side effects.
-        if unsafe { libc::geteuid() } == 0 {
-            return;
-        }
+        crate::test_skip::as_a_user();
         let mut c = copies("index-in-place", 1 << 20);
         let (key, f) = file(1);
         c.keep(key.clone(), &[1; 10], Some(&f), None);
