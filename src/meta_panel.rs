@@ -373,7 +373,13 @@ impl App {
                 ui.separator();
                 ui.label(date);
             }
-            self.status_buttons(ui, current, zoom_on)
+            let buttons = self.status_buttons(ui, current, zoom_on);
+            // A picture still read, or not read: the bar as tall as with its zoom. It grew when
+            // the picture came, at every picture opened and after every save (24/12).
+            if !(zoom_on || crate::decode::is_played(&f.path) || crate::model::is_model(&f.path) || crate::cad::is_cad(&f.path)) {
+                ui.set_min_height(crate::zoom_bar::height(ui));
+            }
+            buttons
         });
         if top_copy.is_some() {
             buttons[2] = top_copy;
@@ -604,6 +610,9 @@ fn grouped(n: u64, sep: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod bar_tests;
 
 #[cfg(test)]
 mod tests {

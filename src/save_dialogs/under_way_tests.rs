@@ -3,6 +3,7 @@
 //! It is in `App::saving` from the start; the file is written only when the test says (`save_ends`).
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{Event, Key, Modifiers, Rect};
 
@@ -10,6 +11,7 @@ use super::leave_tests::size;
 use super::left_tests::names;
 use crate::Focus;
 use crate::audit_family_1::{Harness, folder, own_folder};
+use crate::loader::Msg;
 use crate::source::Deletion;
 use crate::transfer::{Choice, Clip, Dest};
 use crate::transform::{Op, Turn};
@@ -30,6 +32,26 @@ fn save_ends(h: &mut Harness, path: &str) {
     h.app.loader.as_ref().unwrap().replace(vec![path.to_string()], Turn::default().then(Op::Cw), Deletion::TrashFolder);
     h.until(|a| a.saving.is_empty(), "saved");
     assert!(h.app.error.is_none(), "{:?}", h.app.error);
+}
+
+/// `save_ends`, and nothing the loader says after it is heard until the receiver given back is
+/// the app's again: the picture saved is not read again meanwhile, as from a slow place. (The
+/// loader held back only once the save had ended, the picture was there already in 2 runs of 96.)
+fn save_ends_unheard(h: &mut Harness, path: &str) -> Receiver<Msg> {
+    let (tx, heard) = channel();
+    let held = std::mem::replace(&mut h.app.rx, heard);
+    h.app.loader.as_ref().unwrap().replace(vec![path.to_string()], Turn::default().then(Op::Cw), Deletion::TrashFolder);
+    loop {
+        let msg = held.recv_timeout(std::time::Duration::from_secs(crate::test_wait::SECS)).expect("not saved");
+        let saved = matches!(msg, Msg::Replaced(..));
+        tx.send(msg).unwrap();
+        if saved {
+            break;
+        }
+    }
+    h.until(|a| a.saving.is_empty(), "saved");
+    assert!(h.app.error.is_none(), "{:?}", h.app.error);
+    held
 }
 
 fn frames(h: &mut Harness) {
@@ -75,11 +97,15 @@ fn the_viewer_says_a_save_of_the_grid() {
     assert!(!h.app.being_saved_in(&h.app.base, &a) && h.app.being_saved_in(&here, &a));
     h.app.base = here;
     assert!(said(&mut h), "back in its place");
-    save_ends(&mut h, &a);
-    // The bar is as tall as with the picture only once it is read again: without its pixels and
-    // its zoom it is lower, as while any picture opens (seen under load, 24/12).
-    h.until(|a| matches!(a.full.get(&0), Some(Ok(_))), "a.png read again");
+    // The picture is read again: the bar stays where it is meanwhile, the loader's answer held
+    // back, and once the picture is there (it was lower without the zoom, seen under load, 24/12).
+    let held = save_ends_unheard(&mut h, &a);
     assert!(!said(&mut h), "still said once saved");
+    assert!(!h.app.full.contains_key(&0), "a.png read again with the loader held back");
+    assert_eq!(place_of(&h, "1 / 2"), with, "the bar moved while the picture is read again");
+    h.app.rx = held;
+    h.until(|a| matches!(a.full.get(&0), Some(Ok(_))), "a.png read again");
+    frames(&mut h);
     assert_eq!(place_of(&h, "1 / 2"), with, "the bar moved");
     assert!(h.app.grid_save.elsewhere.is_empty());
 }
