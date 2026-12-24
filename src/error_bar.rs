@@ -270,25 +270,33 @@ pub(crate) fn short_on_dark(ui: &mut egui::Ui, text: &str) {
     });
 }
 
-/// The text of the bar (`bar_parts`): the first line with its start in bold, the next lines one a
-/// line, the detail fainter and smaller.
-fn bar_text(ui: &mut egui::Ui, text: &str, c: &theme::BarColours, look: Look) {
+/// The texts of the bar (`bar_parts`), one under the other: the first line with its start in bold,
+/// the next lines one a line, and the detail, fainter and smaller, with a little room above it.
+fn bar_jobs(text: &str, c: &theme::BarColours, look: Look) -> (Vec<LayoutJob>, Option<LayoutJob>) {
     let parts = bar_parts(text);
     let format = |(size, height): (f32, f32), family: FontFamily, color| egui::TextFormat { font_id: FontId::new(size, family), color, line_height: Some(height), ..Default::default() };
-    let line = |ui: &mut egui::Ui, job: LayoutJob| ui.add(egui::Label::new(job).wrap());
     let single = |text: &str, size, color| LayoutJob::single_section(text.to_string(), format(size, FontFamily::Proportional, color));
-    ui.spacing_mut().item_spacing.y = 3.0;
-    ui.add_space(look.top);
     let mut first = LayoutJob::default();
     first.append(parts.lead, 0.0, format(look.text, FontFamily::Name(BOLD.into()), c.lead));
     first.append(parts.rest, 0.0, format(look.text, FontFamily::Proportional, c.text));
-    line(ui, first);
-    for l in parts.lines {
-        line(ui, single(l, look.text, c.text));
+    let lines = std::iter::once(first).chain(parts.lines.iter().map(|l| single(l, look.text, c.text))).collect();
+    (lines, (!parts.detail.is_empty()).then(|| single(&parts.detail.join("\n"), look.detail, c.detail)))
+}
+
+/// Between two lines of the text, and above the detail once more.
+const LINES: f32 = 3.0;
+
+/// The text of the bar (`bar_jobs`).
+fn bar_text(ui: &mut egui::Ui, text: &str, c: &theme::BarColours, look: Look) {
+    let (lines, detail) = bar_jobs(text, c, look);
+    ui.spacing_mut().item_spacing.y = LINES;
+    ui.add_space(look.top);
+    for l in lines {
+        ui.add(egui::Label::new(l).wrap());
     }
-    if !parts.detail.is_empty() {
-        ui.add_space(3.0);
-        line(ui, single(&parts.detail.join("\n"), look.detail, c.detail));
+    if let Some(d) = detail {
+        ui.add_space(LINES);
+        ui.add(egui::Label::new(d).wrap());
     }
 }
 
