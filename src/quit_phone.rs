@@ -304,8 +304,8 @@ mod tests {
         for cut in [false, true] {
             let from = folder(&format!("quit-paste-from-{cut}"), &[]);
             let to = folder(&format!("quit-paste-to-{cut}"), &["there.png"]);
-            const SIZE: u64 = 4 << 30;
-            // Zeros, not on the disk: the copy is stopped long before its end.
+            // The copy waits half way (`HALF_WAY`) until it is told to stop.
+            const SIZE: u64 = 8 << 20;
             std::fs::File::create(from.join("big.mp4")).unwrap().set_len(SIZE).unwrap();
             let mut h = Harness::new(&to);
             let path = |f: &std::path::Path| format!("{}big.mp4", crate::source::open(&f.to_string_lossy()).unwrap().dir);
@@ -313,7 +313,8 @@ mod tests {
             let p = Arc::new(transfer::Progress::default());
             let dest = transfer::Dest { op: h.app.loader.as_ref().unwrap().store(), base: "another-place://".into(), dir: h.app.dir.clone(), home: false };
             h.app.transfer = Some((p.clone(), cut, h.app.base.clone(), h.app.dir.clone()));
-            h.app.loader.as_ref().unwrap().paste(clip, dest, Default::default(), p.clone());
+            let go = Arc::new(tokio::sync::Semaphore::new(0));
+            crate::source::HALF_WAY.sync_scope(go.clone(), || h.app.loader.as_ref().unwrap().paste(clip, dest, Default::default(), p.clone()));
             let names = || std::fs::read_dir(&to).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
             h.until(|_| names().iter().any(|n| crate::trash::is_paste(n)) && p.done.load(Ordering::Relaxed) > 0, "the hidden file");
             assert!(!h.close() && h.app.ending.quit_phone.asking.is_some(), "no question");
@@ -321,10 +322,15 @@ mod tests {
             h.key(Key::ArrowLeft);
             h.key(Key::Enter);
             let mut closed = h.commands.contains(&ViewportCommand::Close);
-            let start = Instant::now();
-            while !closed && start.elapsed() < Duration::from_secs(30) {
+            let wait = crate::test_wait::Wait::new();
+            while !closed && !wait.over() {
                 h.frame(Vec::new());
                 closed = h.commands.contains(&ViewportCommand::Close);
+                // Told to stop: the copy goes on, and finds it out.
+                if p.cancel.load(Ordering::Relaxed) {
+                    go.close();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
             assert!(closed && p.cancel.load(Ordering::Relaxed), "not closed");
             assert_eq!(names(), ["there.png"], "cut {cut}: left in the destination");

@@ -442,10 +442,9 @@ mod tests {
         assert_eq!(h.app.address, format!("{base}alpha2/sub/x"), "a letter after Tab goes at the end");
         // Nothing to propose in an empty folder: Tab leaves the field as before (#311).
         h.key(Key::Backspace);
-        for _ in 0..5 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        let ctx = h.ctx.clone();
+        h.until(|_| state(&ctx).lock().unwrap().dir.as_ref().is_some_and(|(d, names)| d.ends_with("alpha2/sub") && names.is_some()), "the empty folder read");
+        h.frame(Vec::new());
         h.key(Key::Tab);
         assert_eq!(h.app.address, format!("{base}alpha2/sub/"));
         assert!(!focused(&h), "without a proposal Tab moves on");

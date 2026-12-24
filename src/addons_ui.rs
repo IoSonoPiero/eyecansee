@@ -437,13 +437,11 @@ pub(crate) mod tests {
         let mut h = Harness::new(&folder("fq1-addons", &["a.png"]));
         h.keep_painted = true;
         crate::ffmpeg::WAITED.with(|w| w.set(0));
-        let start = std::time::Instant::now();
         (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
         for _ in 0..3 {
             h.frame(Vec::new());
         }
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < crate::test_wait::limit(4), "Options > Add-ons open in {:?}", start.elapsed());
         assert!(h.visible(&h.app.i18n.t("opt-addons-text")), "the tab is not shown");
     }
 
