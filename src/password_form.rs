@@ -108,7 +108,7 @@ pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bo
             *shown = !*shown;
         }
         let edit = egui::TextEdit::singleline(typed).password(!*shown).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0));
-        let field = ui.add_enabled(!busy, edit);
+        let field = secret_field(ui, !busy, edit);
         // Asked again until the field has it: not in the pass that only measures a new window,
         // where the field is disabled, nor taken by the ← or → that showed a PDF (egui moves the
         // keyboard that way at the end of the frame, to a button of the toolbar under the window).
@@ -120,6 +120,19 @@ pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bo
             }
         }
     });
+}
+
+/// The field `edit` of a password, without the undo egui keeps by the field's id until the program
+/// closes (as `edit_page::typing::fresh_fields`): with it Ctrl+Z gave the password back in the same
+/// window opened later, and the eye showed it. Emptied in every frame: however the window closes,
+/// nothing of it is left there.
+pub(crate) fn secret_field(ui: &mut egui::Ui, enabled: bool, edit: egui::TextEdit) -> egui::Response {
+    let r = ui.add_enabled(enabled, edit);
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), r.id) {
+        state.clear_undoer();
+        state.store(ui.ctx(), r.id);
+    }
+    r
 }
 
 /// `name` as it fits (`fits`), cut in the middle with "…": the start and the end of a file's name
@@ -145,6 +158,35 @@ fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The windows of a PDF, of the master password and of Decrypt: a password typed and left there
+    /// for a while is not given back by Ctrl+Z in the same window opened later, empty.
+    #[test]
+    fn ctrl_z_does_not_give_a_password_back() {
+        const TYPED: &str = "made-up test password";
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::fonts());
+        let texts = Texts { title: "T".into(), name: None, text: "t".into(), note: "n".into(), wrong: None, open: "O".into(), cancel: "C".into() };
+        let mut time = 0.0;
+        for id in ["pdf-password", "unlock", "decrypt"] {
+            let (mut typed, mut shown, mut focus) = (String::new(), false, true);
+            let mut frame = |typed: &mut String, focus: &mut bool, events: Vec<egui::Event>| {
+                time += 1.0;
+                let input = egui::RawInput { time: Some(time), events, focused: true, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| _ = draw(ui.ctx(), id, &texts, Field { typed, shown: &mut shown, focus, busy: false }, None));
+                out.textures_delta.clear();
+            };
+            (0..3).for_each(|_| frame(&mut typed, &mut focus, Vec::new()));
+            frame(&mut typed, &mut focus, vec![egui::Event::Text(TYPED.into())]);
+            (0..3).for_each(|_| frame(&mut typed, &mut focus, Vec::new()));
+            assert_eq!(typed, TYPED, "{id}: not typed");
+            (typed, focus) = (String::new(), true);
+            (0..3).for_each(|_| frame(&mut typed, &mut focus, Vec::new()));
+            let z = egui::Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+            frame(&mut typed, &mut focus, vec![z]);
+            assert_eq!(typed, "", "{id}: the password is back");
+        }
+    }
 
     /// A long name keeps its start and its end (the extension), cut in the middle; a short one stays.
     #[test]

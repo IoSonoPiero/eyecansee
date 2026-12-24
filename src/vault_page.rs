@@ -185,10 +185,10 @@ impl App {
         let Change::New { mut first, mut again } = f.master.clone() else { return };
         egui::Grid::new("vault-new").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label(t("vault-new"));
-            ui.add(egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0));
+            crate::password_form::secret_field(ui, true, egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0));
             ui.end_row();
             ui.label(t("vault-again"));
-            ui.add(egui::TextEdit::singleline(&mut again).password(true).desired_width(260.0));
+            crate::password_form::secret_field(ui, true, egui::TextEdit::singleline(&mut again).password(true).desired_width(260.0));
             ui.end_row();
         });
         let score = if first.is_empty() { 0 } else { servers::vault::strength(&first) };

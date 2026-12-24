@@ -170,7 +170,8 @@ impl App {
             }
         }
         let label = ui.label(t("vault-again"));
-        ui.add(egui::TextEdit::singleline(&mut w.again).password(!w.shown).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
+        let edit = egui::TextEdit::singleline(&mut w.again).password(!w.shown).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0));
+        crate::password_form::secret_field(ui, true, edit).labelled_by(label.id);
         if !w.again.is_empty() && w.first != w.again {
             crate::error_bar::hint(ui, &t("vault-different"));
         }
