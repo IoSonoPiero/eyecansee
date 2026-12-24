@@ -17,6 +17,7 @@ use crate::i18n::I18n;
 use crate::icons::{self, Line};
 use crate::print_layout::{POINTS_PER_INCH, Placed, Position, Sheet, natural_dpi, page_at};
 use crate::settings::PrintScaling;
+use crate::theme::{card_gap, plain_card, titled_card};
 
 /// The window's name for the keys (`confirm::answer`).
 pub(super) const ID: &str = "print";
@@ -161,8 +162,9 @@ fn buttons(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> Option<Answer> {
     ask_look::buttons(ui, ID, &labels, 0, &[why]).map(|i| if i == 0 { Answer::Print } else { Answer::Cancel })
 }
 
-/// The preview at the left, the choices at its right. The sheet asked for, and the field that Enter
-/// left.
+/// The preview at the left, the choices at its right: a card for how the pictures go on the sheets,
+/// and with more than one sheet a card for which of them print. The sheet asked for, and the field
+/// that Enter left.
 fn body(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, paper: &Paper, room: f32) -> (Answer, Option<egui::Id>) {
     let wide = ui.available_width() - CHOICES - GAP;
     let mut asked = Answer::None;
@@ -178,10 +180,10 @@ fn body(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, paper: &Paper, room: f32
         ui.vertical(|ui| {
             ui.set_width(CHOICES);
             ui.spacing_mut().item_spacing.x = 8.0;
-            left = layout_choices(ui, w, i18n);
+            left = plain_card(ui, CHOICES, |ui| layout_choices(ui, w, i18n));
             if w.sheets > 1 {
-                ui.add_space(10.0);
-                left = sheet_choices(ui, w, i18n).or(left);
+                card_gap(ui);
+                left = titled_card(ui, CHOICES, &i18n.t("print-win-which"), |ui| sheet_choices(ui, w, i18n)).or(left);
             }
         });
     });
@@ -350,7 +352,6 @@ fn position_name(p: Position) -> &'static str {
 /// All the sheets, the one the viewer shows, or those written; under them how many print, or how
 /// the ranges are written. The field that Enter left.
 fn sheet_choices(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> Option<egui::Id> {
-    ui.label(i18n.t("print-win-which"));
     ui.radio_value(&mut w.which, Which::All, i18n.t_args("print-win-all", &[("total", &w.sheets.to_string())]));
     if let Some(n) = w.current {
         ui.radio_value(&mut w.which, Which::Current, i18n.t_args("print-win-current", &[("n", &(n + 1).to_string())]));
@@ -378,7 +379,8 @@ fn sheet_choices(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> Option<egui:
     let line = ui.text_style_height(&egui::TextStyle::Body);
     let lines = if w.sheets > LONG { 2.0 } else { 1.0 };
     ui.vertical(|ui| {
-        ui.set_min_height(line * lines);
+        // Two lines written are a hair taller than twice one: rounded up, both are the same.
+        ui.set_min_height((line * lines).ceil());
         let (text, colour) = match w.chosen() {
             Some(n) if n > LONG => (i18n.t_args("print-win-long", &[("n", &n.to_string())]), ui.visuals().warn_fg_color),
             Some(n) => (i18n.t_args("print-win-count", &[("n", &n.to_string())]), crate::theme::faint(ui.visuals())),
