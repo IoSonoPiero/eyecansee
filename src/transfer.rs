@@ -20,6 +20,7 @@ mod exact;
 mod free_taken;
 #[cfg(test)]
 mod kept_inside;
+mod left_out;
 #[cfg(test)]
 mod move_told;
 #[cfg(test)]
@@ -47,6 +48,7 @@ pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
 pub(crate) use through_pc::{free_space, remove_left};
 
+use left_out::{make_folder, name_left_out};
 use names::Names;
 use renames::renames;
 use trashes::{place, trash_left};
@@ -290,9 +292,10 @@ fn to_windows(to: &Store) -> bool {
     crate::source::windows_folder(cfg!(windows), to)
 }
 
-/// Whether `e` is a phone refusing the name of a file, before any of it is sent (asked first,
-/// `mtp::NAME_REFUSED`, or longer than MTP holds): the file is left out as the names of `allowed`
-/// are, in `Progress::refused`, its original stays, and the paste goes on with the others.
+/// Whether `e` is a phone refusing the name of a file or a folder, before any of it is sent (asked
+/// first, `mtp::NAME_REFUSED`, or longer than MTP holds): it is left out as the names of `allowed`
+/// are (`name_left_out`), a folder with all it holds, its original stays, and the paste goes on
+/// with the others.
 fn name_refused(e: &Error) -> bool {
     matches!(e.0, crate::mtp::NAME_REFUSED | "error-name-too-long")
 }
@@ -461,15 +464,17 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
     let merging = src.ends_with('/') && *exists;
     let photos = list.len() - sides.len();
     let mut copied = Vec::new();
+    // The folders whose name the phone does not take: nothing below them is copied.
+    let mut without: Vec<String> = Vec::new();
     for (i, (from, dest, size)) in list.into_iter().enumerate() {
+        if without.iter().any(|dir| from.starts_with(dir)) {
+            continue;
+        }
         if from.ends_with('/') {
-            if merging {
-                if i > 0 && there.has(to, &dest).await == Some(false) {
-                    p.made_dir(&from, &dest);
-                }
-                there.made(to, &dest).await;
+            if !make_folder(to, (&from, &dest), merging.then_some((&mut *there, i > 0)), p).await? {
+                without.push(from);
+                continue;
             }
-            to.create_dir(&dest).await?;
         } else {
             if p.cancel.load(Ordering::Relaxed) {
                 return Err(("error-cancelled", String::new()));
@@ -494,8 +499,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 }
                 // The phone does not take its name (`name_refused`): left out, said at the end.
                 Err(Fail::Stop(e)) if name_refused(&e) => {
-                    log!("paste: {from:?} left out, the phone does not take its name: {e:?}");
-                    p.refused.lock().unwrap().push(from.clone());
+                    name_left_out(&from, &e, p);
                     if i < photos && !sides.is_empty() {
                         break;
                     }
@@ -612,10 +616,13 @@ impl Present {
 
 /// A folder and everything to copy from below it: (source, destination, size). `make`: the folder
 /// made at once, unless a check can still stop the move (`checked`); `copy_item` makes it anyway.
+/// Nothing of a folder whose name the phone does not take (`name_left_out`).
 async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, bool), p: &Progress) -> Result<List, Error> {
     // Made before looking inside, which can take seconds on a phone: the folder shows up at once.
     if make {
-        to.create_dir(dest).await?;
+        if !make_folder(to, (src, dest), None, p).await? {
+            return Ok(Vec::new());
+        }
         p.touched.lock().unwrap().push(parent(dest));
     }
     let below = clip.op.walk(src, p).await?;

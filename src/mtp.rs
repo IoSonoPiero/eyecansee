@@ -632,6 +632,11 @@ impl Phone {
             return Ok(());
         }
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
+        // Refused, a folder stays in the phone's listings until its next session (24/12), so its name
+        // is asked first, as a file's. Not for a dot or a blank at its end alone: never refused.
+        if part::may_be_refused(source::name(dir).trim_end_matches(['.', ' '])) {
+            self.takes_name((&storage, parent), dir).await?;
+        }
         let h = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await.map_err(error)?;
         self.handles.lock().unwrap().insert(dir.to_string(), h);
         self.read_whole(dir, std::time::Duration::ZERO);

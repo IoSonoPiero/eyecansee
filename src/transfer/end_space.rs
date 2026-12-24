@@ -258,6 +258,48 @@ fn a_sidecar_the_phone_refuses_stays_when_its_photo_moves() {
     }
 }
 
+/// A folder whose name the phone does not take (24/12), alone or inside another, new there or
+/// merged: left out with all it holds and said once, the items after it copied, and in a move it
+/// stays whole. The paste stopped at it. Undo is told of no folder that was not made.
+#[test]
+fn a_folder_the_phone_refuses_is_left_out_with_what_it_holds() {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let long = "a".repeat(255);
+    let (alone, inside) = (format!("{long}/"), format!("trip/{long}/"));
+    for (cut, merge) in [(false, false), (false, true), (true, false), (true, true)] {
+        let what = format!("folder-{cut}-{merge}");
+        let put = [(format!("pc/{alone}deep/p.jpg"), PLAIN), (format!("pc/{inside}deep/q.jpg"), PLAIN), (format!("pc/{inside}r.jpg"), PLAIN), ("pc/trip/z.jpg".into(), SPACED), ("pc/z.jpg".into(), PLAIN), ("phone/DCIM/".into(), "")];
+        let dir = Folder::new(&what, &put.each_ref().map(|(path, content)| (path.as_str(), *content)));
+        if merge {
+            dir.put(&[("phone/DCIM/trip/there.jpg", THEIRS)]);
+        }
+        let before = dir.holds("pc");
+        // A made-up serial.
+        let serial = format!("eyecansee-test-phone-{what}-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: dir.0.join("phone"), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&alone, "trip/", "z.jpg"]), cut, text: String::new() };
+        let p = Progress::default();
+        let runtime = rt();
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &format!("mtp://{serial}/"), "Internal storage/DCIM/", &HashMap::new(), &p));
+        drop((phone, runtime));
+        unregister_virtual_device(device.location_id);
+        assert_eq!((r, p.refused.into_inner().unwrap()), (Ok(()), names(&[&alone, &inside])), "{what}");
+        let mut there = files(&[("trip/z.jpg", SPACED), ("z.jpg", PLAIN)]);
+        if merge {
+            there.insert(0, ("trip/there.jpg".into(), THEIRS.into()));
+        }
+        assert_eq!(dir.holds("phone/DCIM"), there, "{what}: on the phone");
+        let left: Held = before.into_iter().filter(|(path, _)| !cut || path != "z.jpg").collect();
+        assert_eq!(dir.holds("pc"), left, "{what}: on this computer");
+        assert_eq!(gone, if cut { names(&["z.jpg"]) } else { Vec::new() }, "{what}");
+        let did = p.did.into_inner().unwrap();
+        assert!(!did.iter().any(|d| matches!(d, crate::file_undo::Did::Dir { .. })), "{what}: a folder not made told to Undo");
+    }
+}
+
 /// The folder `album/` of a disk of this computer, with `foto.jpg ` (`spaced`) and, with `plain`,
 /// `foto.jpg`, pasted into another disk of it (two places: a copy, never a rename), or with
 /// `same` into `to/` of its own disk: how it ended, what arrived, and what the folder holds after.

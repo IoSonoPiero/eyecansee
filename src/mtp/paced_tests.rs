@@ -464,6 +464,28 @@ fn mt62_a_name_the_phone_may_refuse_is_not_sent_first() {
     assert_eq!((hidden, sent), (true, Ok(())), "(in windows under a hidden name, sent) an ordinary name after them");
 }
 
+/// A folder's name the phone may refuse is asked before the folder is (24/12): refused, it is said
+/// as a file's name, and nothing is there; taken, the folder is made, nothing left of the asking.
+/// The names of `mt62_a_name_the_phone_may_refuse_is_not_sent_first`, each refused by one system.
+/// One that only ends with a dot is a folder of its own beside the one without it.
+#[test]
+fn a_folder_name_the_phone_may_refuse_is_asked_first() {
+    let v = Virtual::new("folder-names", redmi());
+    let (phone, rt) = (v.open(), rt());
+    let (long, what) = ("\u{e8}".repeat(200), "what?".to_string());
+    let (refused, taken) = if cfg!(windows) { (what, long) } else { (long, what) };
+    let made = |name: &str| rt.block_on(phone.create_dir(&format!("{DCIM}{name}/")));
+    assert_eq!(made(&refused), Err((super::NAME_REFUSED, refused.clone())));
+    assert_eq!(v.names(), [""; 0], "left by a name refused");
+    assert_eq!(made(&taken), Ok(()));
+    assert!(v.on_phone(&taken).is_dir());
+    assert_eq!(v.names(), std::slice::from_ref(&taken));
+    if cfg!(not(windows)) {
+        assert_eq!((made("album"), made("album.")), (Ok(()), Ok(())));
+        assert_eq!(v.names(), ["album".to_string(), "album.".into(), taken]);
+    }
+}
+
 /// A name taken on the phone while the file is written: "already exists", the file there as it
 /// was, nothing hidden left.
 #[test]
