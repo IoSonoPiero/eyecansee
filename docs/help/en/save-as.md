@@ -24,14 +24,14 @@ The image on the right is the real file: every time you change an option, EyeCan
 
 An image flipped or rotated in the viewer is shown that way on both sides, so that the two match; under the original its size on disk stays, with what the viewer did, for example "rotated 90° clockwise in the viewer". After a quarter turn the size written on the left is that of the turned image too, the same as on the right: "4000 × 3000 pixels · rotated 90° clockwise in the viewer".
 
-Under the images there are two boxes: **Format**, with the format, the metadata and the options, and **Where**, with the folder and the name of the new file. In a wide window **Format** is under both images and **Where** at its right, with **Save** and **Cancel**; in a narrower one **Format** is under the converted image and the rest under the original. When you change the format, the options or the name, the images, the fields and the buttons stay where they are; if a box has more than fits, it scrolls.
+Under the converted image are the format with its options, then the folder and the name of the new file. When you change the format, the options or the name, the images, the fields and the buttons stay where they are; in a low window the options scroll.
 
 Tick **100%** to see the real pixels. Then drag either image to move both, so you compare the same spot.
 
 ## Saving
 
 1. Choose the **Format**: the most used are at the top of the list, the others under the line, in alphabetical order. The page opens with the format of the last image saved from it while EyeCanSee is open; the first time, with JPEG. PDF is not remembered: after a PDF, the page opens with the format you used before it. A new image from the editor always opens with PNG. An image too large for that format (WebP holds at most 16383 pixels on a side, JPEG 65500, GIF and TGA 65535) opens with JPEG or PNG, as the first time. The options of the format start as described below.
-2. Change its options if you want (see below). Those seldom used are in **JPEG options** or **AVIF options**, closed at first: a click opens and closes it.
+2. Change its options if you want (see below).
 3. Check the folder in **Folder**: at first it is the original's. When the path is long you see its last folders; hover over it to see the whole path. To save somewhere else click **Browse…** and choose another folder, also on another device: a phone, a disk or a saved server, as in [Converting and resizing images](convert.md). **Enter** or **Use this folder** chooses it, **Esc** or **Cancel** keeps the folder you had.
 4. Check the name in **File name**, then click **Save**.
 
@@ -62,7 +62,7 @@ If you close EyeCanSee (the window's ✕) while the file is being written, it as
 
 - For a JPEG original, its own quality and colour detail are proposed, read from the file; otherwise quality 90 and colour detail Quarter (4:2:0).
 - A **PDF** has the image on a page turned like the image, centred within margins of 1 cm and never enlarged; the page **As large as the image** has no margins. See [Supported formats](formats.md) for how large the image is on the page.
-- At the bottom of the **Format** box a line says when the new file keeps exactly the same pixels ("Lossless").
+- Under the options a line says when the new file keeps exactly the same pixels ("Lossless").
 - Arithmetic coding and Lossless JPEG make smaller or exact files, but many programs cannot open them.
 - HEIC is written by FFmpeg, with its HEVC encoder (x265, or kvazaar, which writes only 8 bits): EyeCanSee has none of its own, because of the HEVC patents. When no FFmpeg on this computer can write it, the list shows **HEIC (needs FFmpeg)**, greyed: choosing it opens **FFmpeg needed**, where **Download FFmpeg** downloads it once (see [Add-ons](components.md)); once it is there, HEIC is chosen. With **Always the system's, whatever its version** in **Tools > Options… > Video**, and a system FFmpeg that cannot write HEVC, it cannot be chosen; pointing at it says why. **10 bits per colour** is greyed when that FFmpeg writes only 8.
 
@@ -89,7 +89,7 @@ The choice starts again on **All** each time the page opens.
 - The **resolution** (for example the 600 dpi of a scan) is part of the metadata: with **None** the file is saved without it, also when the original has nothing else.
 - The orientation is set to upright, since the saved pixels are already turned, and the sizes written inside are those of the new image.
 - Left out: the small previews that cameras store inside the file and the video of a motion photo, which the new file does not have; the Lightroom and Camera Raw settings of a RAW file, which EyeCanSee does not use when it develops it. Those of other photos stay, marked as already applied, also with **All but the place**; with **None** they go, as the maker note does.
-- A JPEG holds at most 64 KB of EXIF and 64 KB of IPTC, and an XMP larger than that only when it can be split: an EXIF too large loses first the thumbnail of the original and then, if needed, the maker note, so that the camera, the date and the place stay. What does not fit even so is left out, and a yellow line at the bottom of the **Format** box says which part.
+- A JPEG holds at most 64 KB of EXIF and 64 KB of IPTC, and an XMP larger than that only when it can be split: an EXIF too large loses first the thumbnail of the original and then, if needed, the maker note, so that the camera, the date and the place stay. What does not fit even so is left out, and a line under **Metadata** says which part.
 - An **Ultra HDR** phone photo stays HDR when you save it as JPEG with the metadata, also from the editor: its HDR part is turned, cropped and covered together with the photo. Without the place it stays HDR too. In another format, or with **None**, it loses its HDR, and the page tells you before you save.
 
 ## Things to know
