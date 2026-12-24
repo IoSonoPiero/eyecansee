@@ -150,17 +150,22 @@ fn cut_start(address: &str, fits: impl Fn(&str) -> bool) -> String {
     from(letters.get(letters.partition_point(|&at| !fits(&from(at)))).copied().unwrap_or(address.len()))
 }
 
+/// The address of a folder in the room left, a long one cut at its start (`cut_start`): whole when
+/// pointed at and for a screen reader.
+pub(crate) fn address_line(ui: &mut egui::Ui, address: &str) {
+    let room = ui.available_width();
+    let fits = |s: &str| egui::WidgetText::from(s).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x <= room;
+    let line = cut_start(address, fits);
+    crate::theme::one_line(ui, egui::RichText::new(line).strong(), address).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, address));
+}
+
 /// The folder the file goes into, and Browse… (off while saving, `on`) to choose another: `true` when
 /// it is pressed (the chooser opens after drawing).
 pub(crate) fn folder_row(ui: &mut egui::Ui, i18n: &I18n, shown: &str, on: bool) -> bool {
-    // A long address is cut at its start, whole when pointed at and for a screen reader.
     let address = |ui: &mut egui::Ui, room: f32| {
         ui.scope(|ui| {
             ui.set_max_width(room);
-            let room = ui.available_width();
-            let fits = |s: &str| egui::WidgetText::from(s).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x <= room;
-            let line = cut_start(shown, fits);
-            crate::theme::one_line(ui, egui::RichText::new(line).strong(), shown).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, shown));
+            address_line(ui, shown);
         });
     };
     let (mut under, mut browse) = (false, false);
