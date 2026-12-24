@@ -7,7 +7,7 @@ use eframe::egui;
 
 use crate::App;
 
-mod hidden;
+pub(crate) mod hidden;
 
 /// The ✕ and the closes held back by a copy, a phone, a conversion or the editor: part of `App`
 /// (moved out of `main.rs` on 2026-12-15, audit A.3).

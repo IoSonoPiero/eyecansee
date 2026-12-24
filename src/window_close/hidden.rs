@@ -82,7 +82,7 @@ impl App {
 mod live;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use eframe::egui::{self, ViewportCommand};
 
     use crate::App;
@@ -91,7 +91,7 @@ mod tests {
     /// What eframe does with a pass of a window not shown (`EpiIntegration::update_logic_only`):
     /// the hook, then `logic` alone. The commands sent, and whether the window closes: it does when
     /// a close is in the input and nothing answers `CancelClose`.
-    fn pass_not_drawn(h: &mut Harness, frame: &mut eframe::Frame, time: f64, close: bool) -> (Vec<ViewportCommand>, bool) {
+    pub(crate) fn pass_not_drawn(h: &mut Harness, frame: &mut eframe::Frame, time: f64, close: bool) -> (Vec<ViewportCommand>, bool) {
         let mut raw = egui::RawInput { time: Some(time), focused: false, ..Default::default() };
         let info = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
         info.minimized = Some(true);
@@ -109,7 +109,7 @@ mod tests {
 
     /// A frame as eframe draws it (`EpiIntegration::update`): the hook, then `logic` and `ui` in
     /// the same pass; `close`: the ✕ in it. The same two answers.
-    fn pass_drawn(h: &mut Harness, frame: &mut eframe::Frame, time: f64, close: bool) -> (Vec<ViewportCommand>, bool) {
+    pub(crate) fn pass_drawn(h: &mut Harness, frame: &mut eframe::Frame, time: f64, close: bool) -> (Vec<ViewportCommand>, bool) {
         let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, h.size)), max_texture_side: Some(16384), time: Some(time), ..Default::default() };
         if close {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);

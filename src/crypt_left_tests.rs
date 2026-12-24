@@ -205,3 +205,27 @@ fn nothing_asked_of_one_written_over() {
         std::fs::remove_file(&note).unwrap();
     }
 }
+
+/// EyeCanSee closed over the window: with the ✕, and with its window not shown (minimized, then the
+/// task bar's "Close window"), it closes at once, the file and its note left for the next start, as
+/// by Later.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_over_the_window_shown_or_not() {
+    use crate::window_close::hidden::tests::{pass_drawn, pass_not_drawn};
+    if own_folder("crypt_left::tests::closed_over_the_window_shown_or_not") {
+        return;
+    }
+    let dir = folder("crypt-left-closed", &["a.png"]);
+    let note = cut_short(&dir, &HIDDEN[..1], true);
+    let file = dir.join(HIDDEN[0]);
+    for shown in [true, false] {
+        let mut h = start(&dir);
+        h.until(|a| a.crypt_left_asking() && a.asking(), "the window");
+        let mut frame = eframe::Frame::_new_kittest();
+        // A made-up time, later than any frame of the harness.
+        let (commands, closes) = if shown { pass_drawn(&mut h, &mut frame, 1000.0, true) } else { pass_not_drawn(&mut h, &mut frame, 1000.0, true) };
+        assert!(closes, "shown {shown}: EyeCanSee stayed open: {commands:?}");
+        assert!(file.exists() && note.exists(), "shown {shown}: the file or its note gone");
+    }
+}
