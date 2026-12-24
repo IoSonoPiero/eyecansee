@@ -649,8 +649,9 @@ impl Store {
                 self.put_back(path, &dest, &free).await
             }
             Conflict::Replace => {
-                self.delete(&format!("{dest}{there}"), Deletion::Permanent).await?;
-                self.put_back(path, &dest, &there).await
+                // Deleted only once the item is back (D320).
+                let in_way = [format!("{dest}{there}")].into();
+                crate::restore_over::put(self, &dest, &in_way, &[(path, there)]).await.map(|to| to.concat())
             }
             Conflict::Merge => {
                 let target = format!("{dest}{there}/");
@@ -663,7 +664,7 @@ impl Store {
     /// An item back from the trash as `dest/name`: a plain rename when it already lies in `dest`
     /// (Android's trashed files stay in their folder). Moving an object into the folder it is in
     /// made the POCO X7 Pro answer `GeneralError` after the rename had already happened (2026-10-28).
-    async fn put_back(&self, path: &str, dest: &str, name: &str) -> Result<String, Error> {
+    pub(crate) async fn put_back(&self, path: &str, dest: &str, name: &str) -> Result<String, Error> {
         if parent(path) == dest { self.rename(path, name).await } else { self.move_into(path, dest, name).await }
     }
 

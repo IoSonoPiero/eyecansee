@@ -259,16 +259,7 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
     let target = match free_pair(|n| is_taken(&taken, n), own, &side_names) {
         free if free == own => own.to_string(),
         _ if conflict == Conflict::Ask => return Err(("error-exists", there(&taken, own, &side_names))),
-        // Each item in the way goes by its name as it is there, and the photo takes its name
-        // ("R.CR2" for "r.CR2"), as a paste does (#434).
-        _ if conflict == Conflict::Replace => {
-            for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {
-                if let Some(t) = taken_as(&taken, &n) {
-                    op.delete(&format!("{dest}{t}"), Deletion::Permanent).await?;
-                }
-            }
-            taken_as(&taken, own).unwrap_or(own).to_string()
-        }
+        _ if conflict == Conflict::Replace => return replaced(op, path, (&dest, own), (&sides, &side_names), &taken, run).await,
         _ => {
             let mut all = taken;
             all.extend(in_trash.into_iter().filter(|n| n != own && !side_names.contains(n)));
@@ -283,6 +274,20 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
 fn there(taken: &HashSet<String>, own: &str, side_names: &[String]) -> String {
     let mut names = std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own)));
     names.find_map(|n| taken_as(taken, &n).map(str::to_string)).unwrap_or_else(|| own.to_string())
+}
+
+/// The photo and its sidecars put back in place of what is in the way among `taken`, the names of
+/// `dest` (`restore_over`). Each item in the way goes by its name as it is there, and the photo
+/// takes its name ("R.CR2" for "r.CR2"), as a paste does (#434).
+async fn replaced(op: &Store, path: &str, (dest, own): (&str, &str), (sides, side_names): (&[String], &[String]), taken: &HashSet<String>, run: &mut Folders) -> Result<String, Error> {
+    let target = taken_as(taken, own).unwrap_or(own);
+    let asked = std::iter::once(own.to_string()).chain(side_names.iter().flat_map(|s| [renamed(own, s, own), renamed(own, s, target)]));
+    let in_way = asked.filter_map(|n| taken_as(taken, &n).map(|t| format!("{dest}{t}"))).collect();
+    let moves: Vec<(&str, String)> = std::iter::once((path, target.to_string())).chain(sides.iter().zip(side_names).map(|(s, n)| (s.as_str(), renamed(own, n, target)))).collect();
+    let to = crate::restore_over::put(op, dest, &in_way, &moves).await?;
+    let done: Vec<(String, String)> = moves.iter().zip(to).map(|((from, _), to)| (from.to_string(), to)).collect();
+    moved(run, &done);
+    Ok(done[0].1.clone())
 }
 
 /// The photo and its sidecars moved back into `dest` under `target`'s name pattern.

@@ -560,25 +560,32 @@ async fn back(op: &Store, path: &str, new: &str, old: &str) {
     }
 }
 
-/// After a failed step of `swap`: the original back under its name if that is free (never over
-/// another file), the new file gone. The hidden files are asked themselves where the listing leaves
-/// them out (`Store::unlisted`, #459). An original that may stay hidden, the server gone, is
-/// remembered for the next listing of its folder (`Store::left_aside`).
+/// After a failed step of `swap`: the original back under its name (`name_back`), the new file gone.
+/// The new file is asked itself where the listing leaves it out (`Store::unlisted`, #459).
 pub(crate) async fn undo(op: &Store, path: &str, new: &str, old: &str) {
+    let names = name_back(op, path, old).await;
+    if names.is_ok_and(|n| n.contains(source::name(new))) || op.unlisted(new).await {
+        let _ = op.delete(new, source::Deletion::Permanent).await;
+    }
+}
+
+/// The original put aside as `old` (`aside`) back under its name `path` if that is free (never over
+/// another file); it is asked itself where the listing leaves it out (`Store::unlisted`, #459). An
+/// original that may stay hidden, the server gone, is remembered for the next listing of its folder
+/// (`Store::left_aside`). The names of the folder, as read before.
+pub(crate) async fn name_back(op: &Store, path: &str, old: &str) -> Result<std::collections::HashSet<String>, source::Error> {
     let names = op.names(&source::parent(path)).await;
     let listed = |p: &str| names.as_ref().is_ok_and(|n| n.contains(source::name(p)));
     let mut left = names.is_err();
     if names.is_ok() && !listed(path) && (listed(old) || op.unlisted(old).await) {
         let r = op.rename(old, source::name(path)).await;
-        log!("save {path:?}: original back: {r:?}");
+        log!("{path:?}: original back: {r:?}");
         left = r.is_err();
     }
     if left {
         op.left_aside(old);
     }
-    if listed(new) || op.unlisted(new).await {
-        let _ = op.delete(new, source::Deletion::Permanent).await;
-    }
+    names
 }
 
 /// An original left by an earlier save cut short: where a deletion would send it. To the system

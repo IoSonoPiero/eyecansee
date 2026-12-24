@@ -115,6 +115,10 @@
 //!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
 //!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
 //!   folder, are not made, the server gone as in `/down/`;
+//! - for a Restore with Replace (D320), each with `x.jpg` (`ELSE`) and another in its trash: the
+//!   rename of an item out of the trash is always refused in `/bin-no/`; the first one is made and
+//!   the connection closed without an answer in `/bin-lost/`; it is not made, the server gone as in
+//!   `/down/`, in `/bin-gone/`;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -502,6 +506,18 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("hname-lost", "a.jpg", Kind::File(PHOTO)),
     ("", "hname-gone", Kind::Dir),
     ("hname-gone", "a.jpg", Kind::File(PHOTO)),
+    ("", "bin-no", Kind::Dir),
+    ("bin-no", "x.jpg", Kind::File(ELSE)),
+    ("bin-no", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-no/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-lost", Kind::Dir),
+    ("bin-lost", "x.jpg", Kind::File(ELSE)),
+    ("bin-lost", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-lost/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-gone", Kind::Dir),
+    ("bin-gone", "x.jpg", Kind::File(ELSE)),
+    ("bin-gone", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-gone/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
     ("", "hname-aside", Kind::Dir),
     ("hname-aside", "x.jpg", Kind::File(ELSE)),
     ("", "sp", Kind::Dir),
@@ -893,6 +909,7 @@ impl Seen {
         if matches!(folder(to).as_str(), "caps-stuck-back" | "caps-stuck-dir") && from.contains(".eyecansee-rename-") {
             return Some(Fault::Refused);
         }
+        let from_bin = from.contains("/.EyeCanSee-trash/");
         let (always, once) = match folder(to).as_str() {
             "refuse" if aside(to) => (true, Fault::Refused),
             "hush" if aside(to) => (false, Fault::HungUp),
@@ -904,9 +921,12 @@ impl Seen {
             "hname-lost" if to.ends_with(".eyecansee-old") => (false, Fault::HungUp),
             "hname-gone" if from.ends_with(".eyecansee-new") => (false, Fault::Gone),
             "hname-aside" if folder(from) != "hname-aside" => (false, Fault::Gone),
+            "bin-no" if from_bin => (true, Fault::Refused),
+            "bin-lost" if from_bin => (false, Fault::HungUp),
+            "bin-gone" if from_bin => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside", "bin-no", "bin-lost", "bin-gone"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 
