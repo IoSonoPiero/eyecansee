@@ -72,6 +72,37 @@ fn bar_drawn_a_pixel_at_a_time() {
     assert_eq!(ms(bar_tick(10.0, 0.0, 1.0)), 250, "no room for the bar");
 }
 
+/// The frames of the window while a sound plays, `n` of them: for each, how long until the next one
+/// egui was asked for. The first comes only when the window is called at once, never by a wait
+/// that ends (the spinner's); the others when asked. Waits are counted as asked, not as they
+/// pass: a busy computer draws late, and asks for the same.
+fn waits_asked(h: &mut Harness, n: usize) -> Vec<Duration> {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new((Duration::MAX, Instant::now())));
+    let a = asked.clone();
+    h.ctx.set_request_repaint_callback(move |info| {
+        let mut asked = a.lock().unwrap();
+        if info.delay < asked.0 {
+            *asked = (info.delay, Instant::now());
+        }
+    });
+    h.frame(Vec::new());
+    let (start, mut waits) = (Instant::now(), Vec::new());
+    while waits.len() < n {
+        assert!(start.elapsed() < Duration::from_secs(PLAYER_SECS), "{} frames of the sound playing, then none: {waits:.3?}", waits.len());
+        let (wait, since) = *asked.lock().unwrap();
+        if wait.is_zero() || (!waits.is_empty() && since.elapsed() >= wait) {
+            let playing = h.app.playing().is_some_and(|(_, p)| p.tracks_ready() && p.duration() > 0.0 && !p.paused());
+            asked.lock().unwrap().0 = Duration::MAX;
+            h.frame(Vec::new());
+            if playing {
+                waits.push(asked.lock().unwrap().0);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    waits
+}
+
 /// The time on the bar moves without jumps from the start: before, a video with sound only was
 /// drawn once at its opening and again half a second later, with the spinner; a sound file four
 /// times a second, 2.5% of a ten-second bar at a time. And paused, nothing asks for a frame.
@@ -81,19 +112,19 @@ fn time_moves_without_jumps() {
     if !can_play() || own_folder("video::sound_tests::time_moves_without_jumps") {
         return;
     }
-    let mut steps = Vec::new();
+    let mut seen = Vec::new();
     for name in ["a.mp4", "a.m4a"] {
-        let mut h = app_on(&format!("sound-time-{}", &name[2..]), name, 10);
+        let mut h = app_on(&format!("sound-time-{}", &name[2..]), name, 60);
         h.app.activate(0);
-        let seen = drawn_when_asked(&mut h, Duration::from_millis(2500));
-        let largest = seen.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
-        let told = format!("{name}: {} frames in 2.5 s up to {:.2} s, the largest step {largest:.3} s, first {:.3?}", seen.len(), seen.last().unwrap(), &seen[..seen.len().min(30)]);
-        println!("{told}");
-        steps.push((largest, told));
+        let waits = waits_asked(&mut h, 30);
+        println!("{name}: {waits:.3?}");
+        seen.push((waits.into_iter().max().unwrap(), name));
+        // The time drawn is the player's, and it goes on.
+        h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| p.position() > 0.1), "the time going on");
         h.app.video = None;
         assert!(crate::mpv::wait_closed(Duration::from_secs(PLAYER_SECS)), "a player still closing");
     }
-    assert!(steps.iter().all(|(largest, _)| *largest < 0.15), "the time jumps: {steps:#?}");
+    assert!(seen.iter().all(|(longest, _)| *longest < Duration::from_millis(150)), "the time jumps: {seen:?}");
 }
 
 /// Paused, the window is left alone: what draws it is only the end time, once a minute.
