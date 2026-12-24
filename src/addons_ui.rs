@@ -314,7 +314,7 @@ pub(crate) mod tests {
         // The additional formats are an add-on on Windows only (#389).
         let mut want = vec!["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 2.0"];
         if cfg!(all(windows, feature = "magick")) {
-            want.push("Formati aggiuntivi 1.0");
+            want.push("Formati aggiuntivi 1.1");
         }
         // The PDF engine (#396): "1.0" in 0.79.0, the first version with the PDFs.
         if cfg!(feature = "pdf") {
