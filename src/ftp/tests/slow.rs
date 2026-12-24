@@ -15,35 +15,35 @@ fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
 }
 
-/// `/slow/a.png` comes 64 KiB every 2 s, 32 s in all: read whole, with some of it come, its place
-/// is not lost at `GIVE_UP` and a second from the start (the pieces since are answers), and would
-/// be with nothing more for `GIVE_UP` and a second.
+/// `/slow/a.png` comes 64 KiB at a time: read whole, `GIVE_UP` and a second from the start, its place
+/// is not lost once a piece came (the pieces since are answers), and would be with nothing more for
+/// `GIVE_UP` and a second.
 #[test]
 fn a_whole_read_that_goes_on_arriving_keeps_its_place() {
-    let (target, _) = fake::start();
+    let (target, seen) = fake::start();
     let op = Store::Ftp(crate::ftp::Server::shared(target));
     let place = op.place("slow/a.png").unwrap();
-    let (then, later) = rt().block_on(seen_under_way(&place, async move { op.read("slow/a.png").await }));
+    let (then, later) = rt().block_on(seen_under_way(&place, &seen.steps, async move { op.read("slow/a.png").await }));
     assert!(matches!(then, State::Fine(_)), "a read that goes on arriving lost its place: {then:?}");
     assert_eq!(later, State::Lost, "nothing for GIVE_UP and the place kept");
 }
 
-/// `/slow-list/` is listed a line every 2 s, 32 s in all: as a whole read.
+/// `/slow-list/` is listed a line at a time: as a whole read.
 #[test]
 fn a_listing_that_goes_on_arriving_keeps_its_place() {
-    let (target, _) = fake::start();
+    let (target, seen) = fake::start();
     let op = Store::Ftp(crate::ftp::Server::shared(target));
     let place = op.place("slow-list/").unwrap();
-    let (then, later) = rt().block_on(seen_under_way(&place, async move { op.list("slow-list/").await }));
+    let (then, later) = rt().block_on(seen_under_way(&place, &seen.steps, async move { op.list("slow-list/").await }));
     assert!(matches!(then, State::Fine(_)), "a listing that goes on arriving lost its place: {then:?}");
     assert_eq!(later, State::Lost, "nothing for GIVE_UP and the place kept");
 }
 
-/// The folder `dir` of a server entered from another of its folders (`/loop/`), as if entered, and last
-/// answered, `GIVE_UP` before, seen once something more of it came (`comes`), or was looked for twice
-/// and did not: whether it is still waited for on the server.
+/// The folder `dir` of a server entered from another of its folders (`/loop/`), its listing under way,
+/// as if entered, and last answered, `GIVE_UP` before, seen once a line of it came (`comes`), or was
+/// looked for twice and did not: whether it is still waited for on the server.
 fn entered(dir: &str, comes: bool) -> (bool, Harness) {
-    let (target, _) = fake::start();
+    let (target, seen) = fake::start();
     let mut h = Harness::open(&format!("ftp://tester:x@127.0.0.1:{}/loop/", target.port));
     assert!(h.app.base.starts_with("ftp://") && h.app.dir == "loop/", "on the server: {}{}", h.app.base, h.app.dir);
     // Its thumbnail made: no answer of the server after the ageing but the listing's.
@@ -51,10 +51,15 @@ fn entered(dir: &str, comes: bool) -> (bool, Harness) {
     h.app.set_dir(dir.into());
     h.frame(Vec::new());
     let place = h.app.place_of(dir).expect("a place");
+    let wait = crate::test_wait::Wait::new();
+    wait.until("the listing asked", || seen.steps.held());
     h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
     age(&place, GIVE_UP);
     let (aged, looks) = (std::time::Instant::now(), LOOKS.load(Ordering::Relaxed));
-    crate::test_wait::Wait::new().until("the listing under way", || match comes {
+    if comes {
+        seen.steps.give();
+    }
+    wait.until("the listing looked at", || match comes {
         true => last_answer(&place).is_some_and(|at| at > aged),
         false => LOOKS.load(Ordering::Relaxed) >= looks + 2,
     });
@@ -64,7 +69,7 @@ fn entered(dir: &str, comes: bool) -> (bool, Harness) {
     (waited, h)
 }
 
-/// A folder of a server whose listing goes on arriving, a line every 2 s, is waited for past
+/// A folder of a server whose listing goes on arriving, a line at a time, is waited for past
 /// `GIVE_UP` from its entering: not given up for the home folder (`share_wait`, `place_watch`).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]

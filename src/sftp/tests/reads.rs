@@ -132,9 +132,8 @@ fn a_file_said_larger_than_the_memory_is_not_read() {
 }
 
 /// Audit 15/12 T.1: a server that goes on sending is answering (Piero, 15/12). `slow-a.bin` comes
-/// a piece every `fake::SLOW`, 32 s in all, and `/slow/` is listed an answer every `fake::SLOW`
-/// (on another server):
-/// with some of each come, its place is not lost at `GIVE_UP` and a second from the start
+/// a piece at a time (`World::steps`), and so the listing of `/slow/` (on another server):
+/// `GIVE_UP` and a second from the start, its place is not lost once a piece came
 /// (the pieces since are answers), and would be with nothing more for `GIVE_UP` and a second.
 #[test]
 fn a_read_or_a_listing_that_goes_on_arriving_keeps_its_place() {
@@ -142,18 +141,18 @@ fn a_read_or_a_listing_that_goes_on_arriving_keeps_its_place() {
     use crate::source::Store;
     let data = pattern(64 * PIECE);
     rt().block_on(async {
-        let (server, _world) = fake::start(&[("slow-a.bin", data.len() as u64, &data)]).await;
+        let (server, world) = fake::start(&[("slow-a.bin", data.len() as u64, &data)]).await;
         let op = Store::Sftp(server);
         let place = op.place("slow-a.bin").unwrap();
         let reading = op.clone();
-        let (then, later) = crate::place_watch::tests::seen_under_way(&place, async move { reading.read("slow-a.bin").await }).await;
+        let (then, later) = crate::place_watch::tests::seen_under_way(&place, &world.steps, async move { reading.read("slow-a.bin").await }).await;
         assert!(matches!(then, State::Fine(_)), "a read that goes on arriving lost its place: {then:?}");
         assert_eq!(later, State::Lost, "nothing for GIVE_UP and the place kept");
         // Another server: this one still answers the reads asked before.
-        let (server, _world) = fake::start(&[]).await;
+        let (server, world) = fake::start(&[]).await;
         let op = Store::Sftp(server);
         let place = op.place("slow/").unwrap();
-        let (then, later) = crate::place_watch::tests::seen_under_way(&place, async move { op.list("slow/").await }).await;
+        let (then, later) = crate::place_watch::tests::seen_under_way(&place, &world.steps, async move { op.list("slow/").await }).await;
         assert!(matches!(then, State::Fine(_)), "a listing that goes on arriving lost its place: {then:?}");
         assert_eq!(later, State::Lost, "nothing for GIVE_UP and the place kept");
     });

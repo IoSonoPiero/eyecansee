@@ -12,9 +12,10 @@
 //! - `/cut/`: `a.jpg`, `b.jpg`, which the server stops sending before its end, and `c.jpg`.
 //! - `/shared/`: `a.jpg` and `.a.jpg.eyecansee-new`, the new version of it another computer is
 //!   sending (audit 2.29 (h)), dated as LIST dates it: the server's clock, in its own time zone.
-//! - `/slow/a.png`, a file of 1 MiB that the server sends in 32 s (audit 27/11 V.7), read by RETR only;
-//! - `/slow-list/`, a folder whose LIST sends a line every 2 s, 16 in all, and `/mute-list/`,
-//!   whose LIST sends nothing for 20 s (audit 15/12 T.1);
+//! - `/slow/a.png`, a file of 1 MiB sent a piece each time the test says so (`Seen::steps`, audit
+//!   27/11 V.7), read by RETR only;
+//! - `/slow-list/`, a folder whose LIST sends its 16 lines so, one at a time, and `/mute-list/`,
+//!   whose LIST sends nothing until then (audit 15/12 T.1);
 //! - `/endless/`, as a hostile server could list it (audit 27/11 S.10): its LIST goes on, a line
 //!   that is no item after another, for `ENDLESS` bytes or until the client stops reading;
 //! - `/long/`, as a hostile server could send a file (audit 27/11 S.10): `declared.png`, whose
@@ -633,6 +634,8 @@ pub struct Seen {
     /// What the server says after "220" on a new connection, its name ("test server" if none):
     /// one that names a server whose LIST writes every link as one (`tree::lists_links`).
     pub greeting: Mutex<Option<&'static str>>,
+    /// The pieces of `/slow/a.png`, `/slow-list/` and `/mute-list/`, given by the test.
+    pub steps: crate::test_wait::Steps,
 }
 
 impl Seen {

@@ -609,6 +609,15 @@ pub(crate) mod tests {
         format!("test place {name} {:?}", std::thread::current().id())
     }
 
+    /// Since when `place` is silent, as `state` counts it: what a test asks of `state` is told from
+    /// here, not from the clock, which goes on while the test does.
+    fn silent_from(place: &str) -> Instant {
+        with(|m| {
+            let p = m.get(place).expect("never asked");
+            p.waiting.values().min().map_or(p.answered, |oldest| p.answered.max(*oldest))
+        })
+    }
+
     /// `place` as if its requests waiting and its last answer were `by` earlier.
     pub(crate) fn age(place: &str, by: Duration) {
         with(|m| {
@@ -630,21 +639,31 @@ pub(crate) mod tests {
         });
     }
 
-    /// Audit 15/12 T.1: `place` seen while `request` to it goes on, once something of it came more
-    /// than a second after its start: at the time when the silence from its start would lose it (`GIVE_UP` and a second from the start),
-    /// and at `GIVE_UP` and a second from now, as if nothing came any more. The request is left
-    /// after, and the place forgotten.
-    pub(crate) async fn seen_under_way<T: Send + 'static>(place: &str, request: impl Future<Output = T> + Send + 'static) -> (State, State) {
-        let start = Instant::now();
+    /// Audit 15/12 T.1: `place` seen while `request` to it goes on, its pieces given by `steps`: the
+    /// request as if asked `GIVE_UP` and a second before, then one piece of it come. How the place
+    /// is when that piece came, and `GIVE_UP` and a second from now, as if nothing came any more.
+    /// The request is left after, and the place forgotten.
+    pub(crate) async fn seen_under_way<T: Send + 'static>(place: &str, steps: &crate::test_wait::Steps, request: impl Future<Output = T> + Send + 'static) -> (State, State) {
         let task = tokio::spawn(request);
-        let wait = crate::test_wait::Wait::new();
-        while last_answer(place).is_none_or(|at| at <= start + Duration::from_secs(1)) {
-            wait.check(|| format!("something of {place:?} a second after its start"));
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        let (wait, late) = (crate::test_wait::Wait::new(), GIVE_UP + Duration::from_secs(1));
+        while !steps.held() {
+            wait.check(|| format!("the first piece of {place:?} asked"));
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        let late = Duration::from_secs(1) + GIVE_UP;
-        let seen = (state(place, start + late), state(place, Instant::now() + late));
+        age(place, late);
+        let aged = Instant::now();
+        assert_eq!(state(place, aged), State::Lost, "silent for {late:?} and not lost: the case is not shown");
+        steps.give();
+        let came = loop {
+            if let Some(at) = last_answer(place).filter(|at| *at > aged) {
+                break at;
+            }
+            wait.check(|| format!("a piece of {place:?} told"));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        let seen = (state(place, came), state(place, Instant::now() + late));
         task.abort();
+        steps.open();
         forget(place);
         seen
     }
@@ -713,10 +732,10 @@ pub(crate) mod tests {
     fn a_place_that_answers_is_fine_and_checked_when_left_alone() {
         let p = place("fine");
         let t = start(Some(p.clone())).unwrap();
-        assert!(matches!(state(&p, Instant::now()), State::Fine(_)));
+        assert!(matches!(state(&p, silent_from(&p)), State::Fine(_)));
         t.end(None);
-        assert!(matches!(state(&p, Instant::now()), State::Fine(_)));
-        assert_eq!(state(&p, Instant::now() + CHECK_EVERY), State::Check);
+        assert!(matches!(state(&p, silent_from(&p)), State::Fine(_)));
+        assert_eq!(state(&p, silent_from(&p) + CHECK_EVERY), State::Check);
         forget(&p);
     }
 
@@ -724,9 +743,9 @@ pub(crate) mod tests {
     fn a_request_with_no_answer_for_ten_seconds_loses_the_place() {
         let p = place("silent");
         let _t = start(Some(p.clone())).unwrap();
-        let now = Instant::now();
-        assert!(matches!(state(&p, now + GIVE_UP - Duration::from_millis(100)), State::Fine(_)));
-        assert_eq!(state(&p, now + GIVE_UP + Duration::from_millis(10)), State::Lost);
+        let asked = silent_from(&p);
+        assert!(matches!(state(&p, asked + GIVE_UP - Duration::from_millis(1)), State::Fine(_)));
+        assert_eq!(state(&p, asked + GIVE_UP), State::Lost);
         forget(&p);
     }
 
@@ -736,7 +755,8 @@ pub(crate) mod tests {
         start(Some(p.clone())).unwrap().end(None);
         with(|m| m.get_mut(&p).unwrap().answered -= Duration::from_secs(60));
         let _t = start(Some(p.clone())).unwrap();
-        assert!(matches!(state(&p, Instant::now()), State::Fine(_)));
+        let asked = with(|m| *m[&p].waiting.values().min().unwrap());
+        assert!(matches!(state(&p, asked), State::Fine(_)));
         forget(&p);
     }
 
@@ -753,7 +773,7 @@ pub(crate) mod tests {
         });
         assert_eq!(state(&p, Instant::now()), State::Lost);
         t.alive();
-        assert!(matches!(state(&p, Instant::now()), State::Fine(_)));
+        assert!(matches!(state(&p, last_answer(&p).unwrap()), State::Fine(_)));
         forget(&p);
     }
 
@@ -780,7 +800,7 @@ pub(crate) mod tests {
         for id in ["error-no-device", "error-not-ready"] {
             let none: Error = (id, "no device found".into());
             start(Some(plain.clone())).unwrap().end(Some(&none));
-            assert!(matches!(state(&plain, Instant::now()), State::Fine(_)), "{id}: a phone reconnecting doubted");
+            assert!(matches!(state(&plain, silent_from(&plain)), State::Fine(_)), "{id}: a phone reconnecting doubted");
             start(Some(anew.clone())).unwrap().end(Some(&none));
             assert_eq!(state(&anew, Instant::now()), State::Check, "{id}: the phone opened anew not doubted");
             start(Some(anew.clone())).unwrap().end_check(true, Some(&none));
@@ -797,11 +817,11 @@ pub(crate) mod tests {
         let p = place("answers");
         let gone: Error = (crate::source::NOT_FOUND, "not found".into());
         start(Some(p.clone())).unwrap().end(Some(&gone));
-        assert!(matches!(state(&p, Instant::now()), State::Fine(_)));
+        assert!(matches!(state(&p, silent_from(&p)), State::Fine(_)));
         let eio: Error = ("error-detail", "Input/output error (os error 5)".into());
         start(Some(p.clone())).unwrap().end(Some(&eio));
         start(Some(p.clone())).unwrap().end_check(true, None);
-        assert!(matches!(state(&p, Instant::now()), State::Fine(_)), "a check answered keeps the place");
+        assert!(matches!(state(&p, silent_from(&p)), State::Fine(_)), "a check answered keeps the place");
         forget(&p);
     }
 
@@ -847,10 +867,16 @@ pub(crate) mod tests {
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "listed");
         h.app.watcher = None;
         h.app.share_watch.only(None);
-        let end = Instant::now() + GIVE_UP + Duration::from_secs(2);
-        while Instant::now() < end {
+        // Three checks of it answered, each after `GIVE_UP` with nothing from it.
+        let place = h.app.place_of(&h.app.dir).expect("not a place");
+        for _ in 0..3 {
+            if let Some(w) = h.app.network_folders.waiting.as_mut() {
+                w.since -= GIVE_UP;
+            }
+            silent_since(&place, Instant::now() - GIVE_UP - Duration::from_secs(1));
+            let aged = Instant::now();
+            h.until(|a| at_home(a) || last_answer(&place).is_some_and(|at| at > aged), "a check of the folder answered");
             h.frame(Vec::new());
-            std::thread::sleep(Duration::from_millis(50));
         }
         assert!(!at_home(&h.app) && h.app.error.is_none(), "left, or something said: {:?}", h.app.error);
         assert_eq!(crate::watch::watch_path(&h.app.base, &h.app.dir), dir, "not in the folder");
@@ -1024,7 +1050,7 @@ pub(crate) mod tests {
         start(Some(p.clone())).unwrap().end(None);
         old.end(Some(&eio));
         old_check.end_check(true, Some(&eio));
-        assert!(matches!(state(&p, Instant::now()), State::Fine(_)), "lost by an answer of before");
+        assert!(matches!(state(&p, silent_from(&p)), State::Fine(_)), "lost by an answer of before");
         forget(&p);
     }
 

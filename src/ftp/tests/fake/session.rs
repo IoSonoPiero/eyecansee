@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use super::{Fault, PHOTO, REFUSED, Seen};
 
 /// A sender of the data of a transfer, between "150" and "226".
-type Sender = fn(&mut dyn FnMut(&str) -> std::io::Result<()>, TcpListener) -> std::io::Result<()>;
+type Sender = fn(&mut dyn FnMut(&str) -> std::io::Result<()>, TcpListener, &Seen) -> std::io::Result<()>;
 
 /// The transfers sent by a function of their own: the RETR of `/slow/a.png` and of the files of
 /// `/long/`, the LIST of `/endless/` and of `REFUSED`.
@@ -25,7 +25,7 @@ fn special(command: &str, path: &str) -> Option<Sender> {
 }
 
 /// The LIST of `REFUSED`: no data connection (audit 6/12 T.2).
-fn refused(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+fn refused(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener, _: &Seen) -> std::io::Result<()> {
     drop(listener);
     say("425 no data connection")
 }
@@ -37,7 +37,7 @@ const DECLARED: usize = 1 << 20;
 const FLOOD: usize = 64 << 20;
 
 /// The RETR of a file of `/long/`: `FLOOD` bytes, a MiB at a time, or until the client goes.
-fn flood(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+fn flood(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener, _: &Seen) -> std::io::Result<()> {
     say("150 here it comes")?;
     let (mut to, _) = listener.accept()?;
     let mib = vec![7u8; 1 << 20];
@@ -52,7 +52,7 @@ fn flood(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener
 const ENDLESS: usize = 80 << 20;
 
 /// The LIST of `/endless/`: lines of nothing, a MiB at a time, until `ENDLESS` or the client goes.
-fn endless(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+fn endless(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener, _: &Seen) -> std::io::Result<()> {
     say("150 here it comes")?;
     let (mut to, _) = listener.accept()?;
     let line = format!("{}\r\n", "x".repeat(1022));
@@ -64,35 +64,35 @@ fn endless(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListen
     say("226 sent")
 }
 
-/// The LIST of `/slow-list/`: a file a line, one every 2 s, 16 in all, or until the client goes.
-fn listed_slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+/// The LIST of `/slow-list/`: a file a line, 16 in all, each when the test gives it (`Seen::steps`).
+fn listed_slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener, seen: &Seen) -> std::io::Result<()> {
     say("150 here it comes")?;
     let (mut to, _) = listener.accept()?;
     for i in 0..16 {
+        seen.steps.take_blocking();
         to.write_all(format!("-rw-r--r--    1 me       users          10 Oct 30 09:10 {i:02}.jpg\r\n").as_bytes())?;
-        std::thread::sleep(std::time::Duration::from_secs(2));
     }
     drop(to);
     say("226 sent")
 }
 
-/// The LIST of `/mute-list/`: nothing for 20 s, then an empty folder.
-fn mute(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+/// The LIST of `/mute-list/`: nothing until the test says so (`Seen::steps`), then an empty folder.
+fn mute(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener, seen: &Seen) -> std::io::Result<()> {
     say("150 here it comes")?;
     let (to, _) = listener.accept()?;
-    std::thread::sleep(std::time::Duration::from_secs(20));
+    seen.steps.take_blocking();
     drop(to);
     say("226 sent")
 }
 
-/// The RETR of `/slow/a.png`: 1 MiB, 64 KiB every 2 s, or until the client goes: far longer than
-/// a test waits for a read let go (audit P.3).
-fn slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener) -> std::io::Result<()> {
+/// The RETR of `/slow/a.png`: 1 MiB, 64 KiB each time the test gives them (`Seen::steps`): never
+/// whole while a test waits for a read let go (audit P.3).
+fn slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListener, seen: &Seen) -> std::io::Result<()> {
     say("150 here it comes")?;
     let (mut to, _) = listener.accept()?;
     for _ in 0..16 {
+        seen.steps.take_blocking();
         to.write_all(&[0u8; 64 << 10])?;
-        std::thread::sleep(std::time::Duration::from_secs(2));
     }
     drop(to);
     say("226 sent")
@@ -259,7 +259,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             "PASV" => data = Some(passive(&mut say)?),
             "CWD" => say(changed(seen, path, &mut cwd))?,
             c if special(c, path).is_some() => match (special(c, path), data.take()) {
-                (Some(send), Some(listener)) => send(&mut say, listener)?,
+                (Some(send), Some(listener)) => send(&mut say, listener, seen)?,
                 _ => say("425 no data connection")?,
             },
             "LIST" => listed(seen, path, bare, data.take(), &mut say)?,

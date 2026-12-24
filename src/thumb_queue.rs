@@ -1069,19 +1069,19 @@ pub(super) mod tests {
     /// Audit V.7 (27/11): a thumbnail no longer wanted (another folder opened) was read to its
     /// end: a big file of a server held the thumbnails back for minutes. A disk's or a server's
     /// read is left as soon as the thumbnail is no longer wanted (a phone's never: a read let go
-    /// half way leaves it answering nothing, V.1). The test server sends this file in 32 s: a wide
-    /// bound still tells (audit P.3, a busy machine).
+    /// half way leaves it answering nothing, V.1). The test server sends one piece of this file and
+    /// no other: read on, it would never end (audit P.3).
     #[test]
     fn a_read_no_longer_wanted_is_left() {
-        use std::time::{Duration, Instant};
-        let (target, _) = crate::ftp::tests::fake::start();
+        let (target, seen) = crate::ftp::tests::fake::start();
         let op = Store::Ftp(crate::ftp::Server::shared(target));
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let file = File { path: "slow/a.png".into(), size: 1 << 20, modified: "v7-slow".into() };
-        let start = Instant::now();
-        let r = rt.block_on(generate(&op, "test-v7-slow://", file, || start.elapsed() < Duration::from_millis(300)));
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(10), "read on for {took:?} after the thumbnail was no longer wanted: {r:?}");
+        seen.steps.give();
+        // No longer wanted once the first piece came and the second is on its way.
+        let wanted = || !seen.steps.held();
+        let left = rt.block_on(async { tokio::time::timeout(crate::test_wait::limit(60), generate(&op, "test-v7-slow://", file, wanted)).await });
+        let r = left.expect("read on after the thumbnail was no longer wanted");
         assert_eq!(r.err().as_deref(), Some(NOT_WANTED));
     }
 

@@ -24,9 +24,9 @@
 //!   and files of `start` without an end (`endless-…`, every read answered in full) or whose size
 //!   the server does not tell (declared `NO_SIZE`);
 //! - as a slow server that goes on sending (audit 15/12 T.1): files of `start` named `slow-…`,
-//!   every read answered after `SLOW`, and `/slow/`, listed as `/endless/`, an answer every `SLOW`;
-//!   every write of a file `slow-…` is answered after `SLOW` too, as on a slow line out (16/12 D2),
-//!   and of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms;
+//!   every read answered when the test says so (`World::steps`), and `/slow/`, listed as
+//!   `/endless/`, each answer so; every write of a file `slow-…` too, as on a slow line out (16/12
+//!   D2); of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms;
 //! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
 //!   are there. A file made there is listed and read as it was written, and can be renamed, never
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
@@ -61,9 +61,6 @@ const HOSTILE: &[u8] = b"written by the server";
 pub const SHORT: usize = 1000;
 /// The size declared for a file of `start` whose size the server does not tell.
 pub const NO_SIZE: u64 = u64::MAX;
-/// How long the server takes to answer each read or write of a file `slow-…` and each part of
-/// the listing of `/slow/`.
-pub const SLOW: std::time::Duration = std::time::Duration::from_millis(500);
 /// Items in each answer of the listing of `/endless/`, and the length of their names.
 const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
@@ -133,6 +130,8 @@ pub struct World {
     pub renames: Mutex<Renames>,
     /// The next file made in `/up/` is made, and the connection ended instead of the answer.
     pub lose_open: std::sync::atomic::AtomicBool,
+    /// The answers of a slow server, given by the test.
+    pub steps: crate::test_wait::Steps,
 }
 
 /// The connection in use ended, as by a line that drops: the server still answers on a new one.
@@ -386,7 +385,7 @@ impl russh_sftp::server::Handler for Sftp {
         let handle = text(&handle);
         let slow = self.unread.get(&handle).is_some_and(|real| real == "/slow");
         if slow {
-            tokio::time::sleep(SLOW).await;
+            self.world.steps.take().await;
         }
         if slow || self.unread.get(&handle).is_some_and(|real| real == "/endless") {
             let first = self.endless;
@@ -428,9 +427,9 @@ impl russh_sftp::server::Handler for Sftp {
     async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
         let handle = text(&handle);
         if handle.starts_with("/slow-") {
-            tokio::time::sleep(SLOW).await;
+            self.world.steps.take().await;
         } else if handle.starts_with("/up/") && handle.contains("slow-") {
-            tokio::time::sleep(SLOW / 250).await;
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
         }
         let mut written = self.world.written.lock().unwrap();
         let content = written.get_mut(&handle).ok_or(StatusCode::OpUnsupported)?;
@@ -458,7 +457,7 @@ impl russh_sftp::server::Handler for Sftp {
             return Ok(Data { id, data: vec![b'x'; len as usize] });
         }
         if real.starts_with("/slow-") {
-            tokio::time::sleep(SLOW).await;
+            self.world.steps.take().await;
         }
         let made = real.strip_prefix("/up/").and_then(|n| self.world.wrote(n));
         let content = made.as_deref().unwrap_or(content);
@@ -585,7 +584,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default() });
+    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });
