@@ -268,7 +268,11 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
         // Not a Canon CR3 (`magick_door`), for which it is not said to be missing either.
-        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name))),
+        Kind::Raw => raw(bytes).or_else(|e| {
+            let crop = e.to_string() == crate::raw_meta::RAF_CROP;
+            let magick = magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name));
+            magick.or_else(|e| crop.then(|| crate::raw_meta::preview(bytes)).flatten().ok_or(e))
+        }),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
     }
