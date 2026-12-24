@@ -12,6 +12,9 @@ use super::*;
 use crate::fault::LONGER_THAN_SAID;
 use crate::sftp::tests::fake;
 
+mod before_going;
+mod before_going_live;
+
 const GREW: &str = "error-file-grew";
 /// Two chunks and more: `source::HALF_WAY` holds the copy after the second.
 const BIG: usize = 3 << 20;
@@ -75,8 +78,13 @@ type Done = (Vec<String>, Result<(), Error>, Progress);
 /// `paths` of `from` pasted into the top of `to`; `then` is done once `begun` says so, before the
 /// paste goes on: it is held half way through its first big file of this computer until then.
 async fn pasted(from: Store, to: &Store, paths: &[&str], cut: bool, begun: impl Fn(&Progress) -> bool, then: impl FnOnce()) -> Done {
+    pasted_as(from, to, (paths, cut, crate::replaced::Replaced::Deleted), begun, then).await
+}
+
+/// `pasted`; `replaced`: how a file it replaces goes.
+async fn pasted_as(from: Store, to: &Store, (paths, cut, replaced): (&[&str], bool, crate::replaced::Replaced), begun: impl Fn(&Progress) -> bool, then: impl FnOnce()) -> Done {
     let clip = Clip { op: from, base: "test-spg-a://".into(), paths: paths.iter().map(|p| p.to_string()).collect(), cut, text: String::new() };
-    let (p, choices) = (Progress::default(), HashMap::new());
+    let (p, choices) = (Progress { replaced, ..Default::default() }, HashMap::new());
     let go = Arc::new(tokio::sync::Semaphore::new(0));
     let (gone, r) = {
         let mut pasting = Box::pin(crate::source::HALF_WAY.scope(go.clone(), run(&clip, to, "test-spg-b://", "", &choices, &p)));

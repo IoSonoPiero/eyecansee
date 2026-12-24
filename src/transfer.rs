@@ -22,6 +22,7 @@ mod free_taken;
 mod grown;
 #[cfg(test)]
 mod kept_inside;
+mod last_look;
 #[cfg(test)]
 mod move_told;
 #[cfg(test)]
@@ -513,8 +514,8 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                     continue;
                 }
             }
-            if clip.cut && clip.op.local_file(&from).is_some() {
-                p.sent.lock().unwrap().insert(from.clone(), size);
+            if clip.cut {
+                p.last.sent(&from, size, (to, &dest, existed != Some(false)));
             }
             keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
             // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.

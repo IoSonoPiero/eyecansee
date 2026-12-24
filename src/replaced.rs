@@ -169,9 +169,11 @@ pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>) -> Result<(), Why>
 }
 
 /// A replaced file whose new one could not take its name after all: back at once.
-pub fn back_now(away: &Away) {
+/// Whether it is back.
+pub fn back_now(away: &Away) -> bool {
     let r = bring_back(away, &Trash::read(std::iter::once(away)));
     log!("paste: {:?} back from the trash, the new file not in its place: {r:?}", away.place());
+    r.is_ok()
 }
 
 /// What is at the place of a rename over a file (`renamed`).

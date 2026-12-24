@@ -6,7 +6,7 @@ use std::path::Path;
 
 use opendal::Operator;
 
-use super::{Error, local, name};
+use super::{Error, NOT_FOUND, Store, local, name};
 
 /// The file `path`, written with `wrote` bytes and closed: an error when it is not there with all
 /// of them, or cannot be asked. Under gvfs only, one question per file.
@@ -25,6 +25,18 @@ pub(super) async fn whole(op: &Operator, path: &str, wrote: u64) -> Result<(), E
     }
     log!("write {path:?}: {wrote} bytes written and closed, there: {now:?}");
     Err(("error-copy-not-whole", name(path).to_string()))
+}
+
+impl Store {
+    /// `size`, under gvfs asked of the server too: before a move deletes the original.
+    pub(crate) async fn size_now(&self, path: &str) -> Result<u64, Error> {
+        let Some(file) = self.local_file(path).filter(|_| self.gvfs(path)) else { return self.size(path).await };
+        match tokio::task::spawn_blocking(move || size_there(&file)).await.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
+            Ok(size) => Ok(size),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err((NOT_FOUND, path.to_string())),
+            Err(e) => Err(("error-detail", format!("{path}: {e}"))),
+        }
+    }
 }
 
 /// The size of `file` asked of the server: the system answers with what was written, remembered,

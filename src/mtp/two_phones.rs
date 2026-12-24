@@ -95,6 +95,33 @@ fn spt_a_file_arrives_whole() {
     }
 }
 
+/// A file moved, longer once its copy ended, while the one after it is copied: it stays, named, and
+/// nothing of it is left on the other phone (D330); the other goes.
+#[test]
+fn spt_a_file_grown_after_its_copy_stays() {
+    let v = Phones::new("after");
+    std::fs::create_dir(v.root.join("a/DCIM/f")).unwrap();
+    std::fs::write(v.file("a", "f/a.jpg"), b"photo").unwrap();
+    std::fs::write(v.file("a", "f/b.mp4"), long()).unwrap();
+    let clip = Clip { op: v.ops[0].clone(), base: "mtp://a/".into(), paths: vec![format!("{DCIM}f/")], cut: true, text: String::new() };
+    let (p, choices) = (Progress::default(), HashMap::new());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (_, r) = rt.block_on(async {
+        let mut pasting = Box::pin(run(&clip, &v.ops[1], "mtp://b/", DCIM, &choices, &p));
+        tokio::select! {
+            biased;
+            () = async { while p.files.load(std::sync::atomic::Ordering::Relaxed) == 0 { tokio::task::yield_now().await } } => {}
+            r = &mut pasting => panic!("ended before its start: {r:?}"),
+        }
+        std::fs::write(v.file("a", "f/a.jpg"), b"photo, more").unwrap();
+        pasting.await
+    });
+    let failed: Vec<_> = p.failed.lock().unwrap().iter().map(|(path, e)| (path.clone(), e.0)).collect();
+    assert_eq!((r, failed), (Ok(()), vec![(format!("{DCIM}f/a.jpg"), "error-file-grew")]));
+    assert_eq!(std::fs::read(v.file("a", "f/a.jpg")).ok().as_deref(), Some(&b"photo, more"[..]));
+    assert!(!v.file("a", "f/b.mp4").exists() && v.file("b", "f/b.mp4").exists() && !v.file("b", "f/a.jpg").exists());
+}
+
 /// A file that became larger, or smaller, after its size was read, while the one before it is
 /// copied: nothing of it is left on the other phone, and it stays where it was. Larger while it
 /// is read itself: the same.

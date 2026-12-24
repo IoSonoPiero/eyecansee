@@ -870,6 +870,9 @@ impl Seen {
 
     /// DELE of a file or a link, RMD of an empty folder: whether it went.
     fn delete(&self, path: &str, folder: bool) -> bool {
+        if let Some(file) = self.disk_file(path) {
+            return !folder && std::fs::remove_file(file).is_ok();
+        }
         if !folder && self.stored.lock().unwrap().remove(path).is_some() {
             return true;
         }

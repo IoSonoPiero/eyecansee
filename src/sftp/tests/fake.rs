@@ -151,6 +151,8 @@ pub struct World {
     pub renames: Mutex<Renames>,
     /// The next file made in `/up/` is made, and the connection ended instead of the answer.
     pub lose_open: std::sync::atomic::AtomicBool,
+    /// The paths whose attributes are refused when asked one by one (`stat`).
+    pub untold: Mutex<HashSet<String>>,
 }
 
 /// The connection in use ended, as by a line that drops: the server still answers on a new one.
@@ -387,6 +389,9 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
         self.world.asked.lock().unwrap().push(path.clone());
+        if self.world.untold.lock().unwrap().contains(&path) {
+            return Err(StatusCode::Failure);
+        }
         Ok(Attrs { id, attrs: self.world.attrs(&path)? })
     }
 
@@ -616,7 +621,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default() });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), untold: Mutex::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });
