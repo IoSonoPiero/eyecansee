@@ -202,7 +202,7 @@ fn mesh(raw: Raw) -> Result<Mesh, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -352,7 +352,7 @@ mod tests {
 
     /// The pretend engine of `occt_engine`'s tests: it runs the model it is given as a shell script.
     #[cfg(target_os = "linux")]
-    fn fake(dir: &std::path::Path) -> PathBuf {
+    pub(crate) fn fake(dir: &std::path::Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let program = dir.join(crate::occt_engine::PROGRAM);
         std::fs::write(&program, "#!/bin/sh\n. \"$2\"\n").unwrap();

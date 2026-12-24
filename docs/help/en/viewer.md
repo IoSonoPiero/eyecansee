@@ -20,7 +20,7 @@ With several files selected, Enter opens the first of them, and the viewer moves
 | ←, Backspace, Page Up | Previous photo |
 | Home, End | First, last photo |
 
-The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server.
+The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server. STEP, IGES and BREP models are read only when you get to them, so that a slow one does not hold up the photos near it.
 
 ## Very large images
 

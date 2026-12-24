@@ -377,6 +377,11 @@ impl App {
             if i != current && !loader.pdf_ahead(&listing.files[i]) {
                 continue;
             }
+            // Nor a STEP, IGES or BREP model: the CAD engine may work on one for two minutes, and
+            // the pictures would wait for its place in the loader (audit 24/12 C.4).
+            if i != current && crate::occt::occt_name(&listing.files[i].path) {
+                continue;
+            }
             // A drawing whose picture is here without its drawing is read again: its drawing
             // comes first, its picture later, and closing the viewer in between dropped the one
             // and kept the other, so Measure never came on it again (#348).
@@ -823,6 +828,67 @@ mod tests {
         h.app.viewing = Some(1);
         h.app.prefetch_full(1);
         assert!(h.app.pending.contains(&1), "the large PDF not asked for when shown");
+    }
+
+    /// Audit 24/12 C.4: moving among the pictures around STEP, IGES and BREP models never starts the
+    /// CAD engine (here a pretend one, which works until it is told to end), and the pictures are
+    /// read; a model starts it once it is the file shown, is shown when read, and is not read again
+    /// from the picture next to it.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_cad_model_is_read_only_when_shown() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let scratch = crate::test_folders::Scratch::new("eyecansee-viewer-cad-near");
+        let engine = crate::occt::tests::fake(&scratch);
+        if own_folder_with("viewer::tests::a_cad_model_is_read_only_when_shown", &[("EYECANSEE_OCCT", engine.as_os_str())]) {
+            return;
+        }
+        let names = ["a.png", "b.step", "c.png", "d.igs", "e.brep", "f.png"];
+        let folder = folder("viewer-c4", &["a.png", "c.png", "f.png"]);
+        let mut h = Harness::new(&folder);
+        // The model is what the engine does: it notes its start, waits for `go` (20 s at most), then
+        // gives a triangle. No frame of the window from here on: the grid's thumbnails start it too.
+        let model = "echo started >> \"$2.seen\"\necho 'eyecansee-occt-engine 1'\n\
+            n=0\nwhile [ ! -e \"$2.go\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done\n\
+            printf 'ok 3 1 0\\n'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 4 /dev/zero\n\
+            head -c 4 /dev/zero\nprintf '\\001\\000\\000\\000\\002\\000\\000\\000'\n";
+        for name in ["b.step", "d.igs", "e.brep"] {
+            std::fs::write(folder.join(name), model).unwrap();
+        }
+        let dir = h.app.dir.clone();
+        let files = names.map(|n| crate::source::File { path: format!("{dir}{n}"), size: std::fs::metadata(folder.join(n)).unwrap().len(), modified: String::new() }).to_vec();
+        h.app.listings.insert(dir, Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.full.clear();
+        h.app.pending.clear();
+        let show = |h: &mut Harness, i: usize| {
+            h.app.viewing = Some(i);
+            h.app.prefetch_full(i);
+        };
+        let read = |h: &mut Harness, i: usize| {
+            let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+            while !h.app.full.contains_key(&i) {
+                wait.check(|| format!("{} read, asked for: {:?}", names[i], h.app.pending));
+                h.app.receive(&h.ctx.clone());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(h.app.full[&i].is_ok(), "{}: {:?}", names[i], h.app.full[&i].as_ref().err());
+        };
+        let started = |i: usize| std::fs::read_to_string(folder.join(format!("{}.seen", names[i]))).map_or(0, |s| s.lines().count());
+        for i in [0, 2, 5, 2] {
+            show(&mut h, i);
+            assert!([1, 3, 4].iter().all(|m| !h.app.pending.contains(m)), "a model asked for from {}: {:?}", names[i], h.app.pending);
+            read(&mut h, i);
+        }
+        assert_eq!([started(1), started(3), started(4)], [0; 3], "the engine started for a model nobody opened");
+        show(&mut h, 1);
+        assert!(h.app.pending.contains(&1) && !h.app.pending.contains(&3), "from the model shown: {:?}", h.app.pending);
+        std::fs::write(folder.join("b.step.go"), "").unwrap();
+        read(&mut h, 1);
+        assert!(!h.app.pending.contains(&1) && h.app.viewed_mesh().is_some(), "the model not shown once read");
+        show(&mut h, 2);
+        show(&mut h, 1);
+        assert!(!h.app.pending.contains(&1) && h.app.viewed_mesh().is_some(), "the model read again from the picture next to it");
+        assert_eq!([started(1), started(3), started(4)], [1, 0, 0]);
     }
 
     /// M15.1B: a drawing near the one shown not prepared in advance (its pictures over the memory
