@@ -230,21 +230,27 @@ impl Server {
         retry!(self, dir, READ_TRIES, |c| read_dir(c, dir).await)?
     }
 
+    /// The attributes `a` of the entry `path`, those of what it leads to for a symlink: asked, one
+    /// request. The listing has those of the link itself, its size the few bytes of the path it
+    /// holds (24/12, SPL).
+    async fn led_to(&self, path: &str, a: &FileAttributes) -> Result<FileAttributes, Error> {
+        if a.file_type().is_symlink() { self.stat(path).await } else { Ok(a.clone()) }
+    }
+
     /// Is this entry a folder? A symlink is followed.
     async fn entry_is_dir(&self, path: &str, a: &FileAttributes) -> bool {
-        match a.file_type() {
-            t if t.is_symlink() => self.stat(path).await.is_ok_and(|a| a.file_type().is_dir()),
-            t => t.is_dir(),
-        }
+        self.led_to(path, a).await.is_ok_and(|a| a.file_type().is_dir())
     }
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
         let mut listing = Listing::default();
         for (name, a) in self.entries(dir).await? {
-            let is_dir = self.entry_is_dir(&format!("{dir}{name}"), &a).await;
+            let real = self.led_to(&format!("{dir}{name}"), &a).await;
+            let is_dir = real.as_ref().is_ok_and(|r| r.file_type().is_dir());
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
             let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
-            listing.add(path, &name, is_dir, a.size.unwrap_or(0), modified, true);
+            let size = real.map_or(a.size, |r| r.size).unwrap_or(0);
+            listing.add(path, &name, is_dir, size, modified, true);
         }
         listing.sort();
         Ok(listing)
@@ -414,7 +420,18 @@ impl Server {
             *p.current.lock().unwrap() = d.clone();
             for (name, a) in self.entries(&d).await? {
                 let path = format!("{d}{name}");
-                if self.entry_is_dir(&path, &a).await {
+                let real = match self.led_to(&path, &a).await {
+                    Ok(real) => real,
+                    Err(e) if e.0 == SILENT => return Err(e),
+                    // Never copied by the size of the link: cut there without a word, and a move
+                    // would then delete the link (24/12, SPL; on FTP `ftp::tree`).
+                    Err(e) => {
+                        log!("sftp: {path:?} left out of the walk, what it leads to not known: {e:?}");
+                        p.failed.lock().unwrap().push((path, e));
+                        continue;
+                    }
+                };
+                if real.file_type().is_dir() {
                     if a.file_type().is_symlink() && !self.new_root(&path, &mut roots).await {
                         log!("sftp: {path:?} left out of the walk: a link to a folder walked anyway");
                         p.links_skipped.lock().unwrap().push(path.clone());
@@ -423,7 +440,7 @@ impl Server {
                     found.push((format!("{path}/"), 0));
                     todo.push(format!("{path}/"));
                 } else {
-                    found.push((path, a.size.unwrap_or(0)));
+                    found.push((path, real.size.unwrap_or(0)));
                 }
                 p.found.fetch_add(1, Ordering::Relaxed);
             }
@@ -684,6 +701,7 @@ pub(crate) mod tests {
 
     mod failed;
     pub(crate) mod fake;
+    mod file_links;
     mod key_live;
     mod reads;
     mod writes;
