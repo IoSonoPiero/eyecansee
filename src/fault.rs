@@ -45,6 +45,10 @@ pub(crate) const TRANSFER_LOST: &str = "error-transfer-lost";
 /// by another program meanwhile: "name\u{1}", as `SERVER_CUT`.
 pub(crate) const FILE_SHRANK: &str = "error-file-shrank";
 
+/// A file longer than the size read before its copy (`source::grown`), still being written by
+/// another program: "name\u{1}", as `SERVER_CUT`.
+pub(crate) const FILE_GREW: &str = "error-file-grew";
+
 /// A link to a folder that is no longer one when a move removes it (`Store::remove_link`): it is
 /// left where it is. "name\u{1}", as `SERVER_CUT`.
 pub(crate) const NOT_A_LINK: &str = "error-not-a-link";
@@ -66,7 +70,7 @@ pub(crate) const RENAME_LEFT_FOLDER: &str = "error-rename-left-folder";
 
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
-    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED].contains(&id)
+    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, FILE_GREW, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED].contains(&id)
 }
 
 /// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the
@@ -1038,7 +1042,7 @@ mod tests {
     fn q30_errors_with_a_name_said() {
         for lang in ["en", "it"] {
             let i18n = I18n::new(lang);
-            for id in ["error-transfer-lost", "error-file-shrank", "error-not-a-link"] {
+            for id in ["error-transfer-lost", "error-file-shrank", "error-file-grew", "error-not-a-link"] {
                 let text = i18n.error(id, "a b.jpg\u{1}");
                 assert!(text.contains("\"a b.jpg\"") && !text.contains(id) && !text.contains(['\u{1}', '(']), "{lang} {id}: {text}");
                 assert!(i18n.error_md(id, "a*b.jpg\u{1}").contains(&format!("**\"{}\"**", md("a*b.jpg"))), "{lang} {id}");

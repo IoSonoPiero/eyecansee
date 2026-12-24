@@ -19,6 +19,8 @@ mod exact;
 #[cfg(test)]
 mod free_taken;
 #[cfg(test)]
+mod grown;
+#[cfg(test)]
 mod kept_inside;
 mod left_out;
 #[cfg(test)]
@@ -523,6 +525,9 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                     continue;
                 }
             }
+            if clip.cut && clip.op.local_file(&from).is_some() {
+                p.sent.lock().unwrap().insert(from.clone(), size);
+            }
             keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
             // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
             if merging || i >= photos {
@@ -745,7 +750,7 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
     // A phone takes the date only with the file, never after it (`keep_date`).
     let dated = if to_phone { local_date(from, src).await } else { None };
-    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)).await;
+    let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)).await;
     let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
     if read.is_ok() && write.is_ok() {
         keep_date(from, src, to, dest).await;

@@ -383,9 +383,10 @@ impl StoreReader {
                 let tx = tx.clone();
                 async move { tx.send(Ok(b)).await.map_err(|_| ("error-cancelled", String::new())) }
             };
+            let span = crate::source::grown::Span { from, size, whole: false };
             let r = match &op {
-                Store::Sftp(server) => server.send(&path, from, size, 1 << 20, &stop, push).await,
-                Store::Ftp(server) => server.send(&path, from, size, 1 << 20, &stop, push).await,
+                Store::Sftp(server) => server.send(&path, span, 1 << 20, &stop, push).await,
+                Store::Ftp(server) => server.send(&path, span, 1 << 20, &stop, push).await,
                 _ => Err(("error-detail", format!("{path}: no reading ahead here"))),
             };
             if let Err(e) = r {
