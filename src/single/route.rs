@@ -154,7 +154,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Routed, join_in, own_socket, route_in};
-    use crate::single::TIMES;
+    use crate::single::tests::TIMES;
     use crate::test_wait::Wait;
 
     fn test_dir(tag: &str) -> std::path::PathBuf {
@@ -207,7 +207,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (d, b) = (dir.clone(), base.clone());
         std::thread::spawn(move || tx.send(route_in(&d, &b, "/a.png", None, TIMES)));
-        let (mut got, wait) = ((Vec::new(), Vec::new(), Vec::new()), Wait::within(20));
+        let (mut got, wait) = ((Vec::new(), Vec::new(), Vec::new()), Wait::new());
         let routed = loop {
             got.0.extend(last.inbox.as_ref().unwrap().take(true));
             got.1.extend(before.inbox.as_ref().unwrap().take(false));
@@ -227,7 +227,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (d, b) = (dir.clone(), base.clone());
         std::thread::spawn(move || tx.send(route_in(&d, &b, "/b.png", None, TIMES)));
-        let wait = Wait::within(20);
+        let wait = Wait::new();
         let routed = loop {
             for listed in [&old, &before, &last] {
                 assert!(listed.inbox.as_ref().unwrap().take(true).is_empty());

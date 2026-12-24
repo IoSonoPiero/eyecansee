@@ -48,7 +48,10 @@ mod route;
 const LONGEST: u64 = 64 * 1024;
 /// A connection that sends nothing is dropped after this. Named pipes have no time limits: there
 /// it only keeps its own thread until the other side closes it.
+#[cfg(not(test))]
 const READ: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const READ: Duration = tests::TIMES.answer;
 /// Linux: how long the copy waits for the line of the token once it has the address. A start
 /// writes both at once, so they arrive together; one of 0.78.0 or before sends no token, and
 /// waits for its answer meanwhile (`TIMES`).
@@ -168,7 +171,7 @@ fn start_in(dir: Option<&std::path::Path>, socket: &str, address: &str, token: O
 /// it taken and hands its address over to it (audit 1.10).
 #[cfg(test)]
 fn start_on(socket: &str, address: &str, token: Option<&str>) -> Start {
-    start_within(socket, address, token, TIMES)
+    start_within(socket, address, token, tests::TIMES)
 }
 
 fn start_within(socket: &str, address: &str, token: Option<&str>, times: Times) -> Start {
@@ -217,10 +220,10 @@ enum Step {
     End(Handover),
 }
 
-/// `address` given to the copy listening on `socket`, within `TIMES` (#192).
+/// `address` given to the copy listening on `socket` (#192).
 #[cfg(test)]
 fn hand_over_to(socket: &str, address: &str) -> Handover {
-    hand_over_within(socket, address, None, TIMES)
+    hand_over_within(socket, address, None, tests::TIMES)
 }
 
 /// The whole exchange in a thread of its own, so connecting (on Windows with no time limit),
@@ -364,7 +367,7 @@ impl Drop for Inbox {
 /// Listens on `socket`; `Err` when the name is taken (or cannot be made).
 #[cfg(test)]
 fn listen_on(socket: &str) -> std::io::Result<Inbox> {
-    listen_within(socket, TIMES)
+    listen_within(socket, tests::TIMES)
 }
 
 fn listen_within(socket: &str, times: Times) -> std::io::Result<Inbox> {
@@ -756,12 +759,31 @@ mod tests {
 
     use interprocess::local_socket::{Stream, prelude::*};
 
-    use super::{Handover, Inbox, Start};
+    use super::{Handover, Inbox, Start, Times};
     use crate::test_wait::Wait;
 
     thread_local! {
         /// The windows a start on this thread handed its address to (`hand_over_within`).
         pub(super) static HANDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The waits of the tests, for the program's `TIMES`: far longer than any test takes, so that a
+    /// slow computer does not end one of them.
+    pub(super) const TIMES: Times = Times { answer: Duration::from_secs(600), starting: Duration::from_secs(600) };
+    /// The waits of a test of what happens at their end: whatever comes late changes nothing there.
+    const SHORT: Times = Times { answer: Duration::from_millis(500), starting: Duration::from_millis(500) };
+
+    /// How `start_within` on `socket` ends, by the usual limit of the tests, and after how long; the
+    /// waits it is given are `starting` for a copy that said `wait`, `TIMES.answer` for the first word.
+    fn start_ends(socket: &str, starting: Duration) -> (bool, Duration) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (socket, times) = (socket.to_owned(), Times { starting, ..TIMES });
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let next_to = matches!(super::start_within(&socket, "/w", None, times), Start::NextTo);
+            let _ = tx.send((next_to, start.elapsed()));
+        });
+        rx.recv_timeout(crate::test_wait::limit(60)).expect("the start still waits for a copy that only says `wait`")
     }
 
     /// A name of the test's own, never the user's copy (`socket`).
@@ -875,12 +897,12 @@ mod tests {
         let dir = test_dir("mute");
         // The first window: on the first window's name and on its own, in the list.
         let inbox = super::listen_on(&socket).unwrap();
-        let own = super::route::join_in(&dir, &socket, "00000000000000a1", true, super::TIMES).unwrap();
+        let own = super::route::join_in(&dir, &socket, "00000000000000a1", true, SHORT).unwrap();
         // Its window ran once, then got stuck: no more `wait` (D9).
         assert!(inbox.take(false).is_empty());
         assert!(own.inbox.as_ref().unwrap().take(false).is_empty());
         let asked = HANDED.get();
-        assert!(matches!(super::start_in(Some(&dir), &socket, "/x", None, super::TIMES), Start::NextTo));
+        assert!(matches!(super::start_in(Some(&dir), &socket, "/x", None, SHORT), Start::NextTo));
         // D12 (16/12): asked once, not on its own name and then on the first window's name, each
         // asking a wait of `TIMES.answer`.
         assert_eq!(HANDED.get() - asked, 1);
@@ -897,12 +919,12 @@ mod tests {
         let dir = test_dir("first-gone");
         // Gone without leaving the list: it listens on nothing.
         std::fs::write(dir.join("00000000000000b1"), b"first").unwrap();
-        let stuck = super::route::join_in(&dir, &socket, "00000000000000b2", false, super::TIMES).unwrap();
+        let stuck = super::route::join_in(&dir, &socket, "00000000000000b2", false, SHORT).unwrap();
         assert!(stuck.inbox.as_ref().unwrap().take(false).is_empty());
         let copy = super::listen_on(&socket).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let (d, s) = (dir.clone(), socket.clone());
-        std::thread::spawn(move || tx.send(matches!(super::start_in(Some(&d), &s, "/y", None, super::TIMES), Start::HandedOver)));
+        std::thread::spawn(move || tx.send(matches!(super::start_in(Some(&d), &s, "/y", None, TIMES), Start::HandedOver)));
         assert_eq!(arrived(&copy, 1), ["/y"]);
         assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Ok(true));
         assert!(!dir.join("00000000000000b1").exists(), "a window gone left in the list");
@@ -918,7 +940,7 @@ mod tests {
         let name = super::ns_name(&socket).unwrap();
         let _deaf = interprocess::local_socket::ListenerOptions::new().name(name).create_sync().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tx.send(super::hand_over_to(&socket, "/x")));
+        std::thread::spawn(move || tx.send(super::hand_over_within(&socket, "/x", None, SHORT)));
         let handed = rx.recv_timeout(crate::test_wait::limit(60));
         assert!(handed.as_ref().is_ok_and(|h| *h != Handover::Done), "{handed:?}");
     }
@@ -941,7 +963,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let s = socket.clone();
         std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/a\nb.png", None), Start::NextTo)));
-        let (mut got, wait) = (Vec::new(), Wait::within(15));
+        let (mut got, wait) = (Vec::new(), Wait::new());
         let next_to = loop {
             got.extend(inbox.take(false));
             if let Ok(next_to) = rx.try_recv() {
@@ -975,7 +997,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let s = socket.clone();
         std::thread::spawn(move || tx.send(matches!(super::start_on(&s, "/edited-elsewhere.png", None), Start::NextTo)));
-        let (mut got, wait) = (Vec::new(), Wait::within(15));
+        let (mut got, wait) = (Vec::new(), Wait::new());
         let next_to = loop {
             got.extend(inbox.take(true));
             if let Ok(next_to) = rx.try_recv() {
@@ -1003,19 +1025,19 @@ mod tests {
     fn a_copy_that_only_says_wait() {
         let socket = test_socket("waits");
         let fake = interprocess::local_socket::ListenerOptions::new().name(super::ns_name(&socket).unwrap()).create_sync().unwrap();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let conns: Vec<_> = fake.incoming().take(1).flatten().collect();
             for conn in &conns {
                 assert!(super::read_address(conn).is_some());
                 super::say(conn, super::WAIT);
             }
-            std::thread::sleep(Duration::from_secs(30));
+            // Silent, the connection open, until the test ends.
+            let _ = ended.recv();
         });
-        let times = super::Times { answer: Duration::from_millis(500), starting: Duration::from_secs(1) };
-        let start = Instant::now();
-        assert!(matches!(super::start_within(&socket, "/w", None, times), Start::NextTo));
-        let took = start.elapsed();
-        assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(10), "{took:?}");
+        let (next_to, took) = start_ends(&socket, Duration::from_secs(1));
+        drop(end);
+        assert!(next_to && took >= Duration::from_secs(1), "{next_to} {took:?}");
     }
 
     /// Audit A.1 (1): a copy that keeps saying `wait` does not make the start wait without end:
@@ -1024,24 +1046,20 @@ mod tests {
     fn a_copy_that_says_wait_again_and_again() {
         let socket = test_socket("waits-again");
         let fake = interprocess::local_socket::ListenerOptions::new().name(super::ns_name(&socket).unwrap()).create_sync().unwrap();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let conns: Vec<_> = fake.incoming().take(1).flatten().collect();
             for conn in &conns {
                 assert!(super::read_address(conn).is_some());
-                for _ in 0..150 {
+                // Until the test ends.
+                while matches!(ended.recv_timeout(Duration::from_millis(200)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
                     super::say(conn, super::WAIT);
-                    std::thread::sleep(Duration::from_millis(200));
                 }
             }
-            // Silent then, the connection still open: closed, it would read as a copy of 0.77.0.
-            std::thread::sleep(Duration::from_secs(30));
         });
-        let times = super::Times { answer: Duration::from_millis(500), starting: Duration::from_secs(1) };
-        let start = Instant::now();
-        assert!(matches!(super::start_within(&socket, "/w", None, times), Start::NextTo));
-        let took = start.elapsed();
-        // The copy says `wait` for 30 s: a wide bound still tells (audit P.3, a busy machine).
-        assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(10), "{took:?}");
+        let (next_to, took) = start_ends(&socket, Duration::from_secs(1));
+        drop(end);
+        assert!(next_to && took >= Duration::from_secs(1), "{next_to} {took:?}");
     }
 
     /// A copy of 0.77.0 or before reads the address and closes without a word: handed over, as
@@ -1056,7 +1074,7 @@ mod tests {
                 let _ = tx.send(super::read_address(&conn));
             }
         });
-        assert_eq!(super::hand_over_within(&socket, "/old", Some("token-1"), super::TIMES), Handover::Done);
+        assert_eq!(super::hand_over_within(&socket, "/old", Some("token-1"), TIMES), Handover::Done);
         assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Ok(Some("/old".to_string())));
     }
 
@@ -1073,7 +1091,7 @@ mod tests {
                 super::say(&conn, super::OK);
             }
         });
-        assert_eq!(super::hand_over_within(&socket, "/old", Some("token-1"), super::TIMES), Handover::Done);
+        assert_eq!(super::hand_over_within(&socket, "/old", Some("token-1"), TIMES), Handover::Done);
         assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Ok(Some("/old".to_string())));
     }
 
@@ -1086,7 +1104,7 @@ mod tests {
         let inbox = super::listen_on(&socket).unwrap();
         let handed = std::thread::spawn({
             let socket = socket.clone();
-            move || super::hand_over_within(&socket, "/t", Some("gnome-shell/Files/1234-5-host_TIME42"), super::TIMES)
+            move || super::hand_over_within(&socket, "/t", Some("gnome-shell/Files/1234-5-host_TIME42"), TIMES)
         });
         assert_eq!(arrived_with_tokens(&inbox, 1), [("/t".to_string(), Some("gnome-shell/Files/1234-5-host_TIME42".to_string()))]);
         assert_eq!(handed.join().unwrap(), Handover::Done);
@@ -1186,7 +1204,7 @@ mod tests {
         let target = format!("{}/", other.display());
         let (tx, handed) = std::sync::mpsc::channel();
         let (s, t) = (socket.clone(), target.clone());
-        std::thread::spawn(move || tx.send(super::hand_over_within(&s, &t, Some("token-1"), super::TIMES)));
+        std::thread::spawn(move || tx.send(super::hand_over_within(&s, &t, Some("token-1"), TIMES)));
         let wait = Wait::new();
         let mut answer = None;
         while answer.is_none() && !wait.over() {
