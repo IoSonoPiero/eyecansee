@@ -3,6 +3,7 @@
 //! never the system's.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::audit_family_1::{Harness, folder};
@@ -11,12 +12,16 @@ use egui::Key;
 /// The counting waits for it: held by a test, the files are not read yet.
 pub(super) static HOLD: Mutex<()> = Mutex::new(());
 
-/// Frames for a counting let go, or an answer of one given up, to arrive.
-fn settle(h: &mut Harness) {
-    for _ in 0..15 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+/// The countings started (`count_pages`), and those whose answers the app has had, given up or not.
+pub(super) static COUNTS: AtomicUsize = AtomicUsize::new(0);
+pub(super) static COUNTED: AtomicUsize = AtomicUsize::new(0);
+
+/// Frames until every counting started has given its answer, also one given up; and two more for
+/// what comes of it.
+pub(super) fn settle(h: &mut Harness) {
+    h.until(|_| COUNTED.load(Ordering::SeqCst) == COUNTS.load(Ordering::SeqCst), "the countings ended");
+    h.frame(Vec::new());
+    h.frame(Vec::new());
 }
 
 /// A folder with 25 photos, a TIFF of 25 pages and, with `pdf`, a PDF of 25.
