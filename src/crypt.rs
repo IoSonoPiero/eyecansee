@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) use aged::SecretString;
-pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise};
+pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise_of};
 
 mod aged;
 mod archive;
@@ -67,6 +67,9 @@ pub(crate) enum Error {
     Changed(PathBuf),
     /// The encrypted file, read again, is not as the original.
     Different(PathBuf),
+    /// Another disk, or a share of the network, mounted here: one of the items chosen, or inside one.
+    /// Its files are not destroyed with the others.
+    OtherDisk(PathBuf),
     /// Nothing that can be encrypted among the items: only links, or files that cannot be read.
     Nothing,
     /// An original, or the encrypted file, could not be read.
@@ -181,11 +184,16 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     let files = list.items.iter().filter(|i| !i.dir).count();
     let checked = if check { Some(verify::check(&part.path, password, list, is_archive(items), p)?) } else { None };
     p.stopped()?;
+    // From here on it can be the only copy left.
+    part.keep_as(wanted)?;
     let path = part.publish(wanted)?;
     let checked = checked.map(|c| c.named(&path)).transpose()?;
     Ok(Encrypted { path, files, skipped, checked })
-    // From here on it can be the only copy left.
-    part.keep_as(wanted)?;
+}
+
+/// Where another disk or a share is mounted, if one of `items` is that place or holds it.
+pub(crate) fn other_disk(items: &[PathBuf]) -> Option<PathBuf> {
+    crate::devices::mounted_in(items.iter().map(PathBuf::as_path)).into_iter().next().map(|(place, _)| place)
 }
 
 /// Whether `items` go in an archive: a folder, or more than one. A file alone is encrypted as it is.

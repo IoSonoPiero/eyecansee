@@ -3645,6 +3645,7 @@ crypt-err-work = Trying the password on this file would take too much memory: it
 crypt-err-name = It holds a name that leads out of the folder, **"{ $name }"**: nothing was written.
 crypt-err-space = There is not enough space: { $needed } needed, { $free } free.
 crypt-err-fat = This disk (FAT32) cannot hold files over 4 GB. Copy the files to another disk first, or encrypt fewer files at a time.
+crypt-err-disk = **"{ $name }"** is another disk or a network folder: the originals there cannot be destroyed together with the others. Keep the originals, or open that disk and encrypt its files from there.
 crypt-err-changed = **"{ $name }"** changed while it was being encrypted: close the program that uses it and try again.
 crypt-err-check = Read again from the disk, the encrypted file does not match **"{ $name }"**: it was deleted. The disk may have a problem.
 crypt-err-nothing = There is nothing to encrypt here: only links, or files that cannot be read.

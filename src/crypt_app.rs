@@ -55,9 +55,24 @@ impl Job {
 }
 
 impl App {
-    /// What to encrypt: the item clicked (`path`) or those chosen, as listed and on the disk; or
-    /// why not. Only on the disks of this computer (S6), and never in a trash.
+    /// What to encrypt: the item clicked (`path`) or those chosen (`crypt_chosen`); or why not. Not
+    /// while another job has files in use: an original written over under a copy or a conversion
+    /// that reads it would come out ruined there.
     pub(crate) fn encrypted_items(&self, path: Option<String>) -> Result<Vec<(String, PathBuf)>, String> {
+        let items = self.crypt_chosen(path)?;
+        if self.files_in_use() { Err(self.i18n.t("tb-off-busy")) } else { Ok(items) }
+    }
+
+    /// A job that reads or writes files is under way: a copy or a move (also one about to start), its
+    /// undo, a conversion, and those the ✕ asks about, not the downloads nor the search of duplicates.
+    fn files_in_use(&self) -> bool {
+        use crate::quit_jobs::Job::{Download, Duplicates, Update};
+        self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.batch.is_some() || self.quit_jobs().iter().any(|j| !matches!(j, Download | Duplicates | Update))
+    }
+
+    /// The items clicked or chosen for Encrypt and Decrypt, as listed and on the disk; or why not.
+    /// Only on the disks of this computer (S6), all of them, and never in a trash.
+    pub(crate) fn crypt_chosen(&self, path: Option<String>) -> Result<Vec<(String, PathBuf)>, String> {
         let no = |id| Err(self.i18n.t(id));
         if self.viewing.is_some() {
             return no("tb-off-viewer");
@@ -70,13 +85,14 @@ impl App {
         if items.iter().any(|p| source::is_trash(p) || source::in_trash(p)) {
             return no("tb-off-trash");
         }
+        // All in one folder, that of the grid.
         let dir = source::parent(first);
         let here = self.on_this_computer(&dir) && !self.on_network_share(&dir);
         let local = || items.iter().map(|p| Some((p.clone(), self.loader.as_ref()?.store().local_file(p)?))).collect::<Option<Vec<_>>>();
-        match here.then(local).flatten() {
-            Some(items) => Ok(items),
-            None => no("crypt-off-place"),
-        }
+        let Some(items) = here.then(local).flatten() else { return no("crypt-off-place") };
+        // A folder that is a share, or holds one.
+        let inside = crate::devices::mounted_in(items.iter().filter(|(p, _)| p.ends_with('/')).map(|(_, p)| p.as_path()));
+        if inside.iter().any(|(_, network)| *network) { no("crypt-off-place") } else { Ok(items) }
     }
 
     /// Encrypt… and Decrypt… for the Tools menu: label, why it is off, and what it does.

@@ -45,6 +45,7 @@ pub(crate) fn error(i18n: &I18n, e: &Error) -> String {
         Error::TooLargeForDisk => i18n.t("crypt-err-fat"),
         Error::Changed(p) => named("crypt-err-changed", &name(p)),
         Error::Different(p) => named("crypt-err-check", &name(p)),
+        Error::OtherDisk(p) => named("crypt-err-disk", &name(p)),
         Error::Nothing => i18n.t("crypt-err-nothing"),
         Error::Read(p, e) => i18n.t_args("crypt-err-read", &[("name", &name(p)), ("reason", &md(&e.to_string()))]),
         Error::Write(e) => i18n.t_args("crypt-err-write", &[("reason", &md(&e.to_string()))]),
@@ -218,7 +219,7 @@ mod tests {
         let p = || PathBuf::from("/made/up/a.jpg");
         let errors = [
             Error::WrongPassword, Error::NotAge, Error::NewerAge, Error::NotPassword, Error::TooMuchWork, Error::Damaged(4096), Error::UnsafeName("../x".into()),
-            Error::NoSpace { needed: 9000, free: 1 }, Error::TooLargeForDisk, Error::Changed(p()), Error::Different(p()), Error::Nothing, Error::Read(p(), io()), Error::Write(io()),
+            Error::NoSpace { needed: 9000, free: 1 }, Error::TooLargeForDisk, Error::Changed(p()), Error::Different(p()), Error::OtherDisk(p()), Error::Nothing, Error::Read(p(), io()), Error::Write(io()),
         ];
         let said: std::collections::HashSet<String> = errors.iter().map(|e| error(&i18n, e)).collect();
         assert!(said.len() == errors.len() && !said.contains(""), "{said:?}");

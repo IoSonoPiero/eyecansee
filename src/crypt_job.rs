@@ -50,6 +50,10 @@ pub(crate) enum Ended {
 
 /// Encrypts, checks and, when chosen, destroys the originals. It takes as long as the files are large.
 pub(crate) fn encrypt(job: Encrypt, p: &Progress) -> Result<Done, Error> {
+    // S6: only the disk they were chosen on; asked before anything is written.
+    if job.destroy && let Some(there) = crypt::other_disk(&job.items) {
+        return Err(Error::OtherDisk(there));
+    }
     let made = crypt::encrypt(&job.items, &job.wanted, &job.password, job.check || job.destroy, p)?;
     let checked = made.checked.is_some();
     // Only a file read again and compared can be here; Cancel from here on is seen by `destroy`

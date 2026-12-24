@@ -276,3 +276,19 @@ fn written_over_only_where_it_helps() {
         assert_eq!(way(kind, true), (true, Promise::Unsure(Why::UnknownDisk)), "{kind:?}");
     }
 }
+
+/// S5: said of all the items, the least that can be said of one, not of the first alone; of a folder
+/// by the disk it is on. /proc is of no disk known.
+#[cfg(target_os = "linux")]
+#[test]
+fn promised_for_all_the_items() {
+    use crate::crypt::originals::{least, promise_of};
+    let d = Dir::new("promises");
+    assert_eq!(promise_of(&[d.put("a", b"a")]), promise(&d.0));
+    let unknown = Promise::Unsure(Why::UnknownDisk);
+    assert_eq!((promise_of(&["/proc".into()]), promise_of(&["/proc/version".into()])), (unknown, unknown));
+    for all in [[Promise::Gone, Promise::Flash, unknown], [unknown, Promise::Flash, Promise::Gone]] {
+        assert_eq!(least(all.into_iter()), unknown);
+    }
+    assert_eq!(least([Promise::Flash, Promise::Gone].into_iter()), Promise::Flash);
+}

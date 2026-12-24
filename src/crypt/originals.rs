@@ -64,9 +64,26 @@ pub(crate) struct Destroyed {
     pub(crate) left: Vec<(PathBuf, Left)>,
 }
 
-/// What can be said beforehand of the files of the folder `dir`, for the window that asks.
-pub(crate) fn promise(dir: &Path) -> Promise {
+/// What can be said beforehand of the files of the folder `dir`.
+pub(super) fn promise(dir: &Path) -> Promise {
     way_of(dir).1
+}
+
+/// `promise` of all `items`, the least that can be said of one: a folder by the disk it is on, which
+/// can be another than that of the folder it is in.
+pub(crate) fn promise_of(items: &[PathBuf]) -> Promise {
+    let place = |i: &PathBuf| if i.is_dir() { i.clone() } else { i.parent().unwrap_or(Path::new("")).to_path_buf() };
+    let places: std::collections::BTreeSet<PathBuf> = items.iter().map(place).collect();
+    least(places.iter().map(|p| promise(p)))
+}
+
+pub(super) fn least(said: impl Iterator<Item = Promise>) -> Promise {
+    let less = |p: &Promise| match p {
+        Promise::Gone => 0,
+        Promise::Flash => 1,
+        Promise::Unsure(_) => 2,
+    };
+    said.max_by_key(less).unwrap_or(Promise::Unsure(Why::UnknownDisk))
 }
 
 fn way_of(dir: &Path) -> (bool, Promise) {

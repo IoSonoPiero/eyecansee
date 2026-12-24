@@ -268,6 +268,54 @@ pub(crate) fn disk_of<'a>(mounts: &'a str, path: &str) -> Option<&'a str> {
     mount_in(mounts, path).map(|(disk, _, _)| disk)
 }
 
+/// The mount table of now.
+#[cfg(not(windows))]
+fn mount_table() -> String {
+    #[cfg(test)]
+    if let Some(made_up) = MOUNTS.with_borrow(Clone::clone) {
+        return made_up;
+    }
+    std::fs::read_to_string("/proc/self/mounts").unwrap_or_default()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A mount table made by a test, in place of the system's, for `mounted_in`.
+    pub(crate) static MOUNTS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The disks and the shares mounted at one of `paths` of this computer, or below one: where, and
+/// whether each is of the network (a phone through gvfs too). Only the mount table and the links
+/// above each path are read, never what is mounted; no link at or below a path is followed.
+#[cfg(not(windows))]
+pub(crate) fn mounted_in<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<(std::path::PathBuf, bool)> {
+    let table = mount_table();
+    let mounts: Vec<(std::path::PathBuf, bool)> = table
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ').skip(1);
+            let (at, kind) = (unescape_mount(f.next()?), f.next()?);
+            Some((at.into(), network_kind(kind) || kind == "autofs"))
+        })
+        .collect();
+    let mut folders = std::collections::HashMap::new();
+    let mut found = Vec::new();
+    for path in paths {
+        let path: std::path::PathBuf = path.components().collect();
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
+        let dir = folders.entry(dir.to_path_buf()).or_insert_with(|| lead(&table, dir, |p| std::fs::read_link(p).ok()));
+        let real = dir.join(name);
+        found.extend(mounts.iter().filter(|(at, _)| at.starts_with(&real)).cloned());
+    }
+    found
+}
+
+/// Windows mounts a disk in a folder through a junction, a link as the others, never followed.
+#[cfg(windows)]
+pub(crate) fn mounted_in<'a>(_: impl Iterator<Item = &'a Path>) -> Vec<(std::path::PathBuf, bool)> {
+    Vec::new()
+}
+
 /// The mount of `mount_kind`: what is mounted, where, and its type.
 fn mount_in<'a>(mounts: &'a str, path: &str) -> Option<(&'a str, String, &'a str)> {
     let inside = |mount: &str| path == mount || path.starts_with(&format!("{}/", mount.trim_end_matches('/')));

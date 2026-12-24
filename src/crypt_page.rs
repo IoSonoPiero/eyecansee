@@ -53,8 +53,8 @@ impl Window {
         // Several items take the name of their folder; in the root of a disk, that of the first.
         let after = if items.len() > 1 { dir.file_name().or(path.file_name())? } else { path.file_name()? };
         let promise = Arc::new(OnceLock::new());
-        let (asked, place) = (promise.clone(), dir.clone());
-        std::thread::spawn(move || asked.set(crypt::promise(&place)));
+        let (asked, all) = (promise.clone(), items.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
+        std::thread::spawn(move || asked.set(crypt::promise_of(&all)));
         let name = format!("{}{end}", after.to_string_lossy());
         Some(Window { base, items, dir, end, name, first: String::new(), again: String::new(), shown: false, focus: true, destroy: true, skip_check: false, promise })
     }

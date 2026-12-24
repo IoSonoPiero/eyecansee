@@ -3658,6 +3658,7 @@ crypt-err-work = Per provare la password questo file chiede troppa memoria: è r
 crypt-err-name = Dentro c'è un nome che porta fuori dalla cartella, **"{ $name }"**: non è stato scritto niente.
 crypt-err-space = Non c'è abbastanza spazio: servono { $needed }, liberi { $free }.
 crypt-err-fat = Questo disco (FAT32) non tiene file oltre 4 GB. Copia prima i file su un altro disco, o cifra meno file alla volta.
+crypt-err-disk = **"{ $name }"** è un altro disco o una cartella di rete: lì gli originali non si possono distruggere insieme agli altri. Tieni gli originali, oppure apri quel disco e cifra i suoi file da lì.
 crypt-err-changed = **"{ $name }"** è cambiato durante la cifratura: chiudi il programma che lo usa e riprova.
 crypt-err-check = Riletto dal disco, il file cifrato non è uguale a **"{ $name }"**: è stato cancellato. Il disco può avere un problema.
 crypt-err-nothing = Qui non c'è niente che si possa cifrare: solo collegamenti, o file che non si possono leggere.

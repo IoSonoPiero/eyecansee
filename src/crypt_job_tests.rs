@@ -107,6 +107,39 @@ fn an_error_leaves_the_originals() {
     assert_eq!(std::fs::read(&a).unwrap(), b"a made-up photo");
 }
 
+/// S6: a folder that is, or holds, the place of another disk or of a share of the network: nothing
+/// is destroyed, nor written; also when it is reached through a link. Kept originals are encrypted.
+#[cfg(unix)]
+#[test]
+fn nothing_destroyed_on_another_disk() {
+    let d = Dir::new("mounted");
+    let trip = d.0.join("real/Trip");
+    std::fs::create_dir_all(trip.join("disk one")).unwrap();
+    std::fs::write(trip.join("a.jpg"), b"a made-up photo").unwrap();
+    std::fs::write(trip.join("disk one/b.jpg"), b"another one").unwrap();
+    std::os::unix::fs::symlink(d.0.join("real"), d.0.join("link")).unwrap();
+    let real = d.0.canonicalize().unwrap().join("real/Trip/disk one");
+    for kind in ["ext4", "fuse.sshfs"] {
+        crate::devices::MOUNTS.set(Some(format!("made-up {} {kind} rw 0 0\n", real.display().to_string().replace(' ', "\\040"))));
+        for item in ["real/Trip", "real/Trip/disk one", "link/Trip"] {
+            let r = encrypt(d.job(&[trip.join("a.jpg"), d.0.join(item)], "all.zip.age"), &Progress::default());
+            assert!(matches!(&r, Err(Error::OtherDisk(p)) if *p == real), "{kind}, {item}: {r:?}");
+            assert_eq!(d.names(), ["link", "real"], "{kind}, {item}: something written");
+            assert!(trip.join("a.jpg").exists() && trip.join("disk one/b.jpg").exists());
+        }
+        let kept = encrypt(Encrypt { destroy: false, ..d.job(std::slice::from_ref(&trip), "all.zip.age") }, &Progress::default()).unwrap();
+        assert_eq!(kept.files, 2);
+        std::fs::remove_file(kept.path).unwrap();
+        // Beside it, not in it.
+        let near = trip.join("near.jpg");
+        std::fs::write(&near, b"a third").unwrap();
+        encrypt(d.job(std::slice::from_ref(&near), "near.jpg.age"), &Progress::default()).unwrap();
+        assert!(!near.exists());
+        std::fs::remove_file(d.0.join("near.jpg.age")).unwrap();
+    }
+    crate::devices::MOUNTS.set(None);
+}
+
 /// The encrypted file read again is not as the original (a disk that fails): the originals stay,
 /// that file goes.
 #[test]

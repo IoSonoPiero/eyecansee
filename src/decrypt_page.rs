@@ -44,7 +44,7 @@ impl Window {
 impl App {
     /// The one encrypted file to decrypt, the item clicked (`path`) or the one chosen; or why not.
     pub(crate) fn decrypted_item(&self, path: Option<String>) -> Result<(String, PathBuf), String> {
-        let mut items = self.encrypted_items(path)?;
+        let mut items = self.crypt_chosen(path)?;
         match items.pop() {
             Some(item) if items.is_empty() && crate::decode::is_encrypted(&item.0) => Ok(item),
             _ => Err(self.i18n.t("crypt-off-choice")),

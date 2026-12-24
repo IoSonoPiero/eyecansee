@@ -74,6 +74,106 @@ fn off_where_it_cannot_be() {
     assert_eq!(why(&h, &a), Some(h.app.i18n.t("tb-off-busy")));
 }
 
+/// S6 for every item, not for the folder they are in alone: one that is a share of the network, or
+/// holds one.
+#[cfg(target_os = "linux")]
+#[test]
+fn off_for_any_item_elsewhere() {
+    if own_folder("crypt_app::tests::off_for_any_item_elsewhere") {
+        return;
+    }
+    let dir = folder("crypt-off-any", &["a.png"]);
+    std::fs::create_dir_all(dir.join("Trip/NAS")).unwrap();
+    let mut h = Harness::new(&dir);
+    let place = Some(h.app.i18n.t("crypt-off-place"));
+    let (a, trip) = (h.app.files()[0].path.clone(), format!("{}Trip/", h.app.dir));
+    let off = |h: &mut Harness, items: &[&String]| {
+        h.app.marked = items.iter().map(|p| p.to_string()).collect();
+        h.app.encrypted_items(Some(items[0].clone())).err()
+    };
+    assert_eq!(off(&mut h, &[&a, &trip]), None);
+    let real = dir.canonicalize().unwrap();
+    for (inside, kind, why) in [("Trip/NAS", "cifs", &place), ("Trip", "fuse.sshfs", &place), ("Trip/NAS", "ext4", &None), ("Other", "cifs", &None)] {
+        crate::devices::MOUNTS.set(Some(format!("made-up {}/{inside} {kind} rw 0 0\n", real.display())));
+        assert_eq!(off(&mut h, &[&a, &trip]), *why, "{inside}, {kind}");
+    }
+}
+
+/// Encrypt is off while another job reads or writes files, which would read what is written over
+/// them; Decrypt, which destroys nothing, is not.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn off_with_files_in_use() {
+    if own_folder("crypt_app::tests::off_with_files_in_use") {
+        return;
+    }
+    let dir = folder("crypt-in-use", &["a.png"]);
+    std::fs::write(dir.join("b.age"), b"made up").unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 2, "the folder");
+    let (a, sealed) = (h.app.files()[0].path.clone(), h.app.files()[1].path.clone());
+    let busy = Some(h.app.i18n.t("tb-off-busy"));
+    let off = |h: &Harness| (h.app.encrypted_items(Some(a.clone())).err(), h.app.decrypted_item(Some(sealed.clone())).err());
+    assert_eq!(off(&h), (None, None));
+    for cut in [false, true] {
+        h.app.transfer = Some((Arc::default(), cut, String::new(), String::new()));
+        assert_eq!(off(&h), (busy.clone(), None), "a copy or a move");
+        h.app.open_encrypt(Some(a.clone()));
+        assert!(h.app.crypt.encrypt.is_none());
+    }
+    h.app.transfer = None;
+    h.app.paste_ask = Some(crate::file_dialogs::PasteAsk { dir: String::new(), conflicts: None, choices: Default::default(), all: false, dropped: None });
+    assert_eq!(off(&h), (busy.clone(), None), "a copy about to start");
+    h.app.paste_ask = None;
+    h.app.batch = Some(crate::batch_page::running(&h.app.dir, vec![a.clone()]).0);
+    assert_eq!(off(&h), (busy.clone(), None), "a conversion");
+    h.app.batch = None;
+    h.app.ending.quit_jobs.saves.push(Default::default());
+    assert_eq!(off(&h), (busy, None), "a Save as…");
+    h.app.ending.quit_jobs.saves.clear();
+    assert_eq!(off(&h), (None, None));
+}
+
+/// A password typed does not come back in the same window opened later: Ctrl+Z in its fields, and
+/// the eye, gave it back until the program was closed.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_z_does_not_give_the_password_back() {
+    if own_folder("crypt_app::tests::ctrl_z_does_not_give_the_password_back") {
+        return;
+    }
+    let mut h = Harness::new(&folder("crypt-undo", &["a.png"]));
+    let a = h.app.files()[0].path.clone();
+    let mut clock = 1000.0;
+    // egui keeps a step to go back to once the text has been still for a second.
+    let mut still = |h: &mut Harness| {
+        for _ in 0..4 {
+            clock += 1.0;
+            h.clock = Some(clock);
+            h.frame(Vec::new());
+        }
+    };
+    let typed = |h: &Harness| h.app.crypt.encrypt.as_ref().map(|w| format!("{}{}", w.first, w.again)).unwrap();
+    for turn in 0..2 {
+        h.app.open_encrypt(Some(a.clone()));
+        still(&mut h);
+        for field in ["the password", "written again"] {
+            assert!(h.ctx.text_edit_focused(), "{field}: no keyboard");
+            h.key_with(Key::Z, eframe::egui::Modifiers::COMMAND);
+            still(&mut h);
+            assert_eq!(typed(&h).matches(PASSWORD).count(), usize::from(field == "written again"), "{turn}, {field}: the password is back");
+            h.frame(vec![eframe::egui::Event::Text(PASSWORD.into())]);
+            still(&mut h);
+            h.key(Key::Tab);
+            still(&mut h);
+        }
+        assert_eq!(typed(&h), PASSWORD.repeat(2));
+        h.key(Key::Escape);
+        still(&mut h);
+        assert!(h.app.crypt.encrypt.is_none());
+    }
+}
+
 /// A job that never ends, no thread behind it.
 fn made_up(h: &Harness, phase: Phase) -> Job {
     let job = Job { progress: Arc::default(), base: h.app.base.clone(), dir: h.app.dir.clone(), items: Vec::new() };
