@@ -2,7 +2,9 @@
 //! the video: `moov/udta/thmb` (a dashcam) or the standard cover
 //! `moov/udta/meta/ilst/covr` (DJI Mini 4 Pro: 1280×720, ~625 KB; music and films too). 2026-10-27.
 //! Also a video shown turned: that of a Motion Photo with its photo (`turned`, #54), and a file by
-//! itself (`turn_file`).
+//! itself (`turn_file`). The tags of a new video: `tags`.
+
+pub(crate) mod tags;
 
 /// Bytes read from the start of a video to look for the preview: the whole `moov` of a
 /// fragmented dashcam video fits (12 KB for 3 minutes).

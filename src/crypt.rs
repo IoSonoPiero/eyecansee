@@ -27,7 +27,7 @@ mod part;
 mod tests;
 mod verify;
 
-pub(crate) use part::tidy;
+pub(crate) use part::{Part, tidy};
 
 /// The ending of an encrypted file.
 pub(crate) const AGE: &str = ".age";

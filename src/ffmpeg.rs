@@ -375,6 +375,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
     }
     if matches!(c.muxer, "mp4" | "mov") {
         // MP4 writes only a few tags unless asked: the phone's place and model are among the others.
+        // `mp4::tags` then puts the title and the like where File Explorer looks (#457).
         a.extend(["-movflags".into(), if v.meta { "+faststart+use_metadata_tags" } else { "+faststart" }.into()]);
     }
     a.extend(["-f".into(), c.muxer.into(), output.into()]);
@@ -998,10 +999,10 @@ mod tests {
                         let out = dir.join(format!("out.{}", c.ext));
                         let v = Video { container, encoder, quality, audio, meta: true };
                         // Not smaller: NVENC refuses frames under 160 px wide (RTX 4070).
-                        let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[("location".into(), "+45.0+009.0/".into())], &Tracks::default()));
+                        let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[("location".into(), "+45.0+009.0/".into()), title()], &Tracks::default()));
                         for (a, how) in both_ways(a, c.muxer) {
                             runs += 1;
-                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), c.muxer));
                             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                             let _ = std::fs::remove_file(&out);
                             match r {
@@ -1023,6 +1024,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         println!("{runs} runs, {} failed", failed.len());
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// A made-up title, for `tagged` to have a tag to move.
+    fn title() -> (String, String) {
+        ("title".to_string(), "Made-up title".to_string())
+    }
+
+    /// The step after FFmpeg of a new MP4 or MOV (`mp4::tags`, #457) on `out`, made from `input`
+    /// with `title`: it must be done, and every packet still be at its place.
+    fn tagged(program: &Path, (input, out): (&Path, &Path), muxer: &str) -> Result<(), String> {
+        if !matches!(muxer, "mp4" | "mov") {
+            return Ok(());
+        }
+        let packets = || command(program).args(["-v", "error", "-i"]).arg(out).args(["-map", "0", "-c", "copy", "-f", "streamhash", "-"]).output().map(|o| o.stdout);
+        let before = packets().map_err(|e| e.to_string())?;
+        let added = crate::mp4::tags::keep(program, input, out, &[title()], &AtomicBool::new(false));
+        match (added, packets()) {
+            (Ok(true), Ok(after)) if !before.is_empty() && before == after => Ok(()),
+            (added, _) => Err(format!("the tags in their places: {added:?}, or the packets not as before")),
+        }
     }
 
     /// `a` as the matrices run it, and for MP4 and MOV also without `+faststart`, as a video with
@@ -1064,10 +1085,10 @@ mod tests {
                 for audio in [true, false] {
                     let out = dir.join(format!("copy-out.{}", CONTAINERS[container].ext));
                     let v = Video { container, encoder: "copy", quality: Quality::Medium, audio, meta: true };
-                    let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[], &tracks));
+                    let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[title()], &tracks));
                     for (a, how) in both_ways(a, CONTAINERS[container].muxer) {
                         *runs += 1;
-                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), CONTAINERS[container].muxer));
                         let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                         let _ = std::fs::remove_file(&out);
                         let what = format!("copy {name} into {} (as {}) audio={audio}{how}", c.name, CONTAINERS[container].name);

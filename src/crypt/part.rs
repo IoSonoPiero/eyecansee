@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::Error;
 
-pub(super) struct Part {
+pub(crate) struct Part {
     pub(super) path: PathBuf,
     note: Option<PathBuf>,
     published: bool,
@@ -17,7 +17,7 @@ pub(super) struct Part {
 
 impl Part {
     /// A new empty file for `wanted`.
-    pub(super) fn file(wanted: &Path) -> Result<(Self, File), Error> {
+    pub(crate) fn file(wanted: &Path) -> Result<(Self, File), Error> {
         Self::make(wanted, |path| File::options().read(true).write(true).create_new(true).open(path))
     }
 
@@ -52,6 +52,14 @@ impl Part {
         self.published = true;
         folder_on_disk(to.parent().unwrap_or(Path::new("")))?;
         Ok(to)
+    }
+
+    /// `to`, a file made here, replaced by this one, whole now (`mp4::tags`): until then `to` stays
+    /// as it is.
+    pub(crate) fn replace(mut self, to: &Path) -> std::io::Result<()> {
+        std::fs::rename(&self.path, to)?;
+        self.published = true;
+        Ok(())
     }
 }
 
