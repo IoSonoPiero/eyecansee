@@ -278,14 +278,28 @@ fn settle(note: &Path, wait: impl Fn(&One) -> bool) {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(mut said) = std::fs::read_to_string(note).ok().and_then(|text| Note::read(&text)) else { return };
-    let before = said.files.len();
-    said.files.retain(wait);
+    let (wait, over): (Vec<_>, Vec<_>) = said.files.into_iter().partition(wait);
+    said.files = wait;
+    erase_traces(&said.print, &over);
     if said.files.is_empty() {
         part::forget(Some(note));
-    } else if said.files.len() < before
+    } else if !over.is_empty()
         && let Some(text) = said.text()
     {
         part::note_again(note, &text);
+    }
+}
+
+/// The thumbnails and the data of those of `over` that are gone, out of the cache: the job that was to
+/// do it at its end (`crypt_job`) was cut short. By the names the cache has: the note has none.
+fn erase_traces(print: &str, over: &[One]) {
+    let names: HashSet<&Print> = over.iter().map(|one| &one.name).collect();
+    let folders: HashSet<&Path> = over.iter().filter_map(|one| one.path.parent()).collect();
+    let ours = |path: &String| Path::new(path).file_name().is_some_and(|name| names.contains(&name_print(print, name))) && part::gone(Path::new(path));
+    let paths: Vec<String> = folders.into_iter().flat_map(crate::thumbcache::kept_of).filter(ours).collect();
+    if !paths.is_empty() {
+        let n = paths.len();
+        crate::thumbcache::erase("", paths, move |ok| log!("crypt: the thumbnails and data of {n} originals of a destruction cut short erased: {ok}"));
     }
 }
 

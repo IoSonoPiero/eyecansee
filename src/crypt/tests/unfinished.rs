@@ -211,6 +211,31 @@ fn the_ones_not_reached_are_asked_about_if_unchanged() {
     assert!(tidy_in(&d.at("notes")).is_empty() && !note.exists());
 }
 
+/// The thumbnails and the data of those gone leave the cache too, which the job had no time for: under
+/// every place they were seen through; not those of the ones still there, nor another file's.
+#[test]
+fn the_traces_of_those_gone_are_erased() {
+    use crate::thumbcache::{load_meta, save_meta, written};
+    let d = Dir::new("traces");
+    let (_, others, _) = five(&d);
+    let first = d.at("in/0.jpg");
+    let seen = |path: &Path, from: &Path| {
+        let rest = path.strip_prefix(from).unwrap().components().map(|c| c.as_os_str().to_str().unwrap().to_string()).collect::<Vec<_>>().join("/");
+        (format!("{}/", from.display().to_string().trim_end_matches(['/', '\\'])), crate::source::File { path: rest, size: 7, modified: "m".into() })
+    };
+    let all = [seen(&first, &d.0), seen(&first, &d.at("in")), seen(&others[0], &d.0), seen(&d.at("in/never encrypted.jpg"), &d.0)];
+    all.iter().for_each(|(source, file)| save_meta(source, file, "{}".into()));
+    assert!(written(Duration::from_secs(60)));
+    let there = || all.iter().map(|(source, file)| load_meta(source, file).is_some()).collect::<Vec<_>>();
+    assert_eq!(there(), [true; 4]);
+    let left = tidy_in(&d.at("notes"));
+    assert!(written(Duration::from_secs(60)));
+    assert_eq!(there(), [false, false, true, true]);
+    assert_eq!(left[0].delete(), Ok(()));
+    assert!(written(Duration::from_secs(60)));
+    assert_eq!(there(), [false, false, false, true]);
+}
+
 /// Kept or deleted, each is asked about once: the note forgets it, and goes with the last.
 #[test]
 fn answered_once() {
