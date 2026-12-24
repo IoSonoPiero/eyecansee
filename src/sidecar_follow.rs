@@ -704,6 +704,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn along_with_one_not_readable() {
+        crate::test_skip::as_a_user();
         let f = Folder::new("d263-unread");
         for name in ["a.CR2", "a.NEF", "a.JPG", "a.xmp", "a.CR2.xmp"] {
             f.put(&format!("d/{name}"), "<x:xmpmeta/>");

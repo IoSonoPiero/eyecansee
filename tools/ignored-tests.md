@@ -134,9 +134,14 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 
 - `ds2n_system_svgs_within_the_limit` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share: a long check, by hand
 - `made_up_files_measured` (src/tiff_file/mark.rs): a measure: EYECANSEE_TIFF_MB and EYECANSEE_TIFF_PAGES, in --release
+- `occt_component_served_live` (src/component.rs): the CAD engine as built here, before it is in the release `components`: EYECANSEE_OCCT_COMPONENT=<its archive>, EYECANSEE_STEP_FILE, --nocapture
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `td3_phone_thumbnails_live` (src/thumb_queue/td3_live.rs): a measure of TD3 (the thumbnails of a phone's photos), needs the phone, EYECANSEE_MTP=<serial> and TD3_DIR
 - `merge94_live` (src/transfer/merge94_live.rs): a measure of #94 (a merge where every file is replaced), on a real server or the phone: EYECANSEE_SFTP, or EYECANSEE_MTP=<serial> and MERGE94_DIR
+- `spg_two_disks_live` (src/transfer/grown.rs): a folder moved between two real disks, a file growing after its size was read: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
+- `spg_sftp_live` (src/transfer/grown.rs): files moved from a real SFTP server (only the test account), one growing after its size was read, in a new folder that is deleted: EYECANSEE_SFTP
+- `spv_gvfs_live` (src/transfer/grown.rs): a move into a folder mounted by gvfs, of a server that refuses late.jpg at its end: EYECANSEE_GVFS_DIR
+- `spa_two_disks_live` (src/file_undo.rs): the undo of a folder moved between two real disks, a file arriving in it meanwhile: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
 - `d16d_speed_disk` (src/replace/fresh/speed.rs): a measure of D16D (the new files of a paste written under a hidden name first, beside the time under their own names from the start): 1000 files of 8 KB and 60 of 4 MB, TMPDIR on a real disk: by name, in --release, --nocapture
 - `d16d_speed_sftp` (src/replace/fresh/speed.rs): the same measure on the pretend SFTP server of the tests (nothing to plug in), behind a line with a delay of 0, 5 and 20 ms: in --release, --nocapture
 - `d16d_speed_server_live` (src/replace/fresh/speed.rs): the same measure on a real SFTP server (only the test account), in a new folder that is deleted, with a file of 200 MB too: EYECANSEE_SFTP, in --release, --nocapture
@@ -190,6 +195,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `spaces_vsftpd_live` (src/ftp/tests/spaces.rs): needs the vsftpd of a test container with the data made (names with a space in front, and with a dot): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `hidden_names_ftp_live` (src/ftp/tests/hidden_live.rs): needs a real FTP server that leaves the names with a dot out of its lists (vsftpd as installed, in a throwaway container): every way to write under a name a hidden item has; in a folder of its own, made-up data: EYECANSEE_FTP
 - `hidden_names_sftp_live` (src/ftp/tests/hidden_live.rs): the same on a real SFTP server, to compare (only the test account): EYECANSEE_SFTP
+- `spl_links_live` (src/sftp/tests/file_links.rs): a folder with a real link to a file copied and moved from a real SFTP server (only the test account), in a new folder that is deleted: EYECANSEE_SFTP
 - `ftpfc_live` (src/ftp/tests/files_told.rs): a link to a file beside the file, in the duplicates, on a real FTP server with made-up data (the Apache FtpServer, pyftpdlib and others in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `the_class_of_the_window_shown` (src/window_options/x11_class.rs): the program itself on an X server without a screen: needs mutter, Xwayland, dbus-run-session and the program built (`cargo build`)
 - `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
@@ -222,7 +228,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `occt_engine_cost_live` (src/occt_engine/live_tests.rs): the cost of the CAD engine as a program for each file (#175: its start, then each model read whole, with its bytes): EYECANSEE_OCCT, EYECANSEE_STEP, --nocapture
 - `occt_engine_ends_with_eyecansee_live` (src/occt_engine/win_tests.rs): on Windows, the real CAD engine ends with an EyeCanSee ended from outside, and starts no other program (#175, its job object): EYECANSEE_OCCT, EYECANSEE_STEP_BIG=<a model that takes it some seconds>, --nocapture
 - `occt_engine_low_cap_live` (src/occt_engine/live_tests.rs): the real CAD engine under low memory caps (120-400 MB, on Windows from 4) ends within seconds, never waited for until its time (#175: a thread of Open CASCADE's pool that could not start): EYECANSEE_OCCT, EYECANSEE_STEP_FILE=<nist_ftc_09_asme1_ap242-e1.stp of test-files>, --nocapture
+- `occt_engine_parts_beside_by_path_live` (src/occt_engine/parts_live_tests.rs): the same when the parts are named by a path that stays in the folder, or by a whole path of any computer: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_beside_live` (src/occt_engine/parts_live_tests.rs): the real CAD engine reads the parts of a STEP assembly that are in files beside the one opened (all made up by the test): EYECANSEE_OCCT, --nocapture
+- `occt_engine_parts_elsewhere_not_opened_live` (src/occt_engine/parts_live_tests.rs): on Linux, the files of other folders are not even opened by the engine, seen with inotify: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_of_parts_live` (src/occt_engine/parts_live_tests.rs): the same for the parts of a part, and a part that has itself or the file opened among its own: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_outside_live` (src/occt_engine/parts_live_tests.rs): a part named anywhere else than beside the file opened is missing, and the rest opens: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_windows_paths_live` (src/occt_engine/parts_live_tests.rs): on Windows, the parts of a file opened by a long path and from a network folder: EYECANSEE_OCCT, --nocapture

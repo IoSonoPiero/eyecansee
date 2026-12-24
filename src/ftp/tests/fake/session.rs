@@ -32,8 +32,8 @@ fn refused(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListen
 
 /// `/long/declared.png`: a file whose SIZE is `DECLARED`, and whose RETR sends `FLOOD` bytes. The
 /// other files of `/long/` have no SIZE and send as much (audit 27/11 S.10: a hostile server).
-const LONG: &str = "long/declared.png";
-const DECLARED: usize = 1 << 20;
+pub(super) const LONG: &str = "long/declared.png";
+pub(super) const DECLARED: usize = 1 << 20;
 const FLOOD: usize = 64 << 20;
 
 /// The RETR of a file of `/long/`: `FLOOD` bytes, a MiB at a time, or until the client goes.

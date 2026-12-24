@@ -11,7 +11,7 @@ use eframe::egui::Rect;
 use crate::audit_family_1::{Harness, folder, own_folder};
 
 /// The loader's answers held back, as from a slow disk, until given back to `Harness::app`.
-fn hold(h: &mut Harness) -> Receiver<crate::loader::Msg> {
+pub(super) fn hold(h: &mut Harness) -> Receiver<crate::loader::Msg> {
     std::mem::replace(&mut h.app.rx, channel().1)
 }
 

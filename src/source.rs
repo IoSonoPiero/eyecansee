@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use opendal::Operator;
 
+pub(crate) mod arrived;
 mod dal;
+pub(crate) mod grown;
 mod listing;
 mod local;
 mod paths;
@@ -230,17 +232,20 @@ pub(crate) type ChunksIn = tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>;
 
 /// `Store::write_chunks` on this computer. The writer is closed before the file is deleted
 /// (Windows does not delete an open file). The error of a full disk often comes only when the file
-/// is closed: tokio writes in the background, the closing flushes (#90).
+/// is closed: tokio writes in the background, the closing flushes (#90). Under gvfs not even then:
+/// what was written is asked for (`arrived::whole`).
 async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
     let _permit = gvfs_permit(op, path).await;
     let r = async {
         let mut writer = dal::writer(op, path).await?;
         crate::save_stop::opened();
+        let mut wrote = 0;
         let mut steps = crate::stick::Steps::new(local_path(op, path));
         while let Some(chunk) = chunks.recv().await {
             let written = match chunk {
                 Ok(c) => {
                     let n = c.len();
+                    wrote += n as u64;
                     match writer.write(c).await {
                         // Worded as OpenDAL's own errors (`fault::recognise`).
                         Ok(()) => steps.wrote_by_path(n).await.map_err(|e| ("error-detail", format!("write, context: {{ path: {path} }} => {e}"))),
@@ -254,7 +259,8 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                 return Err(e);
             }
         }
-        writer.close().await.map(|_| ()).map_err(dal_error)
+        writer.close().await.map_err(dal_error)?;
+        arrived::whole(op, path, wrote).await
     }
     .await;
     if let Err(e) = &r {

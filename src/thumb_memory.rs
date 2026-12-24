@@ -532,7 +532,7 @@ mod tests {
         let mut large = Box::pin(b.reserve(50 * MIB));
         assert!(large.as_mut().now_or_never().is_none());
         let small = b.try_reserve(30 * MIB).expect("a small one passes the large one waiting");
-        let mut also = Box::pin(b.reserve(5 * MIB));
+        let mut also = std::pin::pin!(b.reserve(5 * MIB));
         let also = also.as_mut().now_or_never().expect("waits for nothing");
         drop(first);
         let large = large.now_or_never().expect("room for it now");

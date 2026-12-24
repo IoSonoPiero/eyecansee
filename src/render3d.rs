@@ -207,7 +207,7 @@ pub fn to_screen(mesh: &Mesh, view: &View, [w, h]: [f32; 2], p: [f32; 3]) -> Opt
     let f = focal(view, short);
     let (cx, cy) = (w / 2.0 + view.pan[0] * short, h / 2.0 + view.pan[1] * short);
     let [x, y, z] = apply(&eye_matrix(mesh, view), p);
-    (z < 0.0).then(|| [cx + f * x / -z, cy - f * y / -z])
+    (z < 0.0).then_some([cx + f * x / -z, cy - f * y / -z])
 }
 
 fn draw(mesh: &Mesh, view: &View, w: u32, h: u32) -> RgbaImage {

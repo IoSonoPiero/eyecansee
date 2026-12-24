@@ -124,6 +124,36 @@ fn the_page_in_the_status_bar() {
     assert_eq!(placed(), first);
 }
 
+/// D325: a PDF of one page says "Page 1 / 1" where one of more says its page, in English and in
+/// Italian; the arrows and the button of the strip are there, off: a click on them changes nothing.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_page_is_said_too() {
+    if own_folder_with("pdf_page::tests::one_page_is_said_too", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("pdf-page-one", &["a.png"]);
+    std::fs::write(dir.join("b.pdf"), fake::file(1, None)).unwrap();
+    let mut h = Harness::new(&dir);
+    h.app.activate(1);
+    let b = h.app.files()[1].path.clone();
+    h.until(|a| a.pdf_page_mm(&b).is_some(), "the PDF shown");
+    h.keep_painted = true;
+    for (lang, page) in [("en", "Page"), ("it", "Pagina")] {
+        h.app.i18n = I18n::new(lang);
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!([page, "1", "/ 1"].iter().all(|t| h.visible(t)), "{lang}: {:?}", h.painted);
+        let strip = super::STRIP_BUTTON.with(|b| b.get()).expect("the button of the strip");
+        let (was, at) = (h.app.settings.pdf_strip, placed());
+        for spot in [strip, at.back, at.forward] {
+            assert!(h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w).any(|w| w.rect == spot && !w.enabled)), "{lang}: {spot:?} not there, or not off");
+            h.click(spot.center());
+        }
+        assert_eq!((h.app.settings.pdf_strip, h.app.viewing, placed()), (was, Some(1), at), "{lang}: a click did something");
+    }
+}
+
 /// Piero, 8/12: the pointer over the number of the page says it can be typed over, in English and
 /// in Italian; away from it, nothing is said.
 #[test]

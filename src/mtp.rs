@@ -46,6 +46,8 @@ mod remove;
 mod sd_live;
 mod storages;
 pub(crate) mod turn;
+#[cfg(test)]
+mod two_phones;
 mod undo;
 mod unseen;
 mod wait;

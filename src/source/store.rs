@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bytes::Bytes;
 
+use super::grown::Span;
 use super::*;
 impl Store {
     /// The place `path` is on, for `place_watch`: a phone, a server, or a share of the network of
@@ -590,11 +591,16 @@ impl Store {
     /// `error-cancelled` when `cancel` is set. An error also goes into `out`, so the writer
     /// knows the file is incomplete.
     pub async fn send_chunks(&self, path: &str, size: u64, out: Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+        self.send_sized(path, (size, false), out, done, cancel).await
+    }
+
+    /// `send_chunks`; `whole`: with an error at the end of a file longer than `size` (`grown`).
+    pub(super) async fn send_sized(&self, path: &str, (size, whole): (u64, bool), out: Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
         let saves = crate::save_lock::watch();
         crate::place_watch::watched_counting(self.place(path), done, async {
             crate::open_copy::forget(self, path);
             // Also what a phone on Windows answers after a stale handle (the whole copy of a video).
-            let r = self.noticed(self.send(path, size, &out, done, cancel).await, path, &saves);
+            let r = self.noticed(self.send(path, (size, whole), &out, done, cancel).await, path, &saves);
             if let Err((_, detail)) = &r {
                 let _ = out.send(Err(std::io::Error::other(detail.clone()))).await;
             }
@@ -603,7 +609,7 @@ impl Store {
         .await
     }
 
-    async fn send(&self, path: &str, size: u64, out: &Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+    async fn send(&self, path: &str, (size, whole): (u64, bool), out: &Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
         let push = |chunk: Bytes| async move {
             if cancel.load(Ordering::Relaxed) {
                 return Err(("error-cancelled", String::new()));
@@ -640,11 +646,18 @@ impl Store {
                         half_way().await;
                     }
                 }
+                if whole && dal::size(op, path).await.is_ok_and(|now| now > size) {
+                    return Err(super::grown::grew(path));
+                }
             }
-            Store::Sftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
-            Store::Ftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
+            Store::Sftp(server) => server.send(path, Span { from: 0, size, whole }, CHUNK, cancel, push).await?,
+            Store::Ftp(server) => server.send(path, Span { from: 0, size, whole }, CHUNK, cancel, push).await?,
             Store::Mtp(phone) => {
                 let mut download = phone.download(path).await?;
+                if whole && super::grown::more(download.size(), size) {
+                    phone.stop_download(&mut download).await;
+                    return Err(super::grown::grew(path));
+                }
                 #[cfg(test)]
                 let mut at = 0;
                 while let Some(chunk) = phone.next_chunk(&mut download).await {
@@ -661,6 +674,11 @@ impl Store {
                     if at >= 2 * CHUNK && at < size {
                         half_way().await;
                     }
+                }
+                drop(download);
+                // It ends where the file did as it began: asked again, one request per file.
+                if whole && phone.size(path).await.is_ok_and(|now| super::grown::more(now, size)) {
+                    return Err(super::grown::grew(path));
                 }
             }
         }

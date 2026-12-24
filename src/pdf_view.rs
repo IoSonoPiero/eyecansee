@@ -353,10 +353,10 @@ impl App {
     }
 
     /// The page of the PDF open, for the status bar (`pdf_page`): the page shown (from 1, choice 4)
-    /// and how many there are; none for a PDF of one page.
+    /// and how many there are, also of a PDF of one page (D325); none until it is read.
     pub(crate) fn pdf_status(&self, path: &str) -> Option<(&'static str, (usize, usize))> {
         let open = self.pdf.docs.get(path).filter(|_| self.pdf_open().as_deref() == Some(path))?;
-        (open.doc.pages > 1).then_some(("frames-page", (open.shown + 1, open.doc.pages as usize)))
+        Some(("frames-page", (open.shown + 1, open.doc.pages as usize)))
     }
 
     /// The size of the page shown (the one of the number) of the PDF at `path` open in the viewer,
