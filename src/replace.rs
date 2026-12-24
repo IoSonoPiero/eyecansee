@@ -356,7 +356,7 @@ pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: 
 pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion, seen: &Seen) -> Result<(), source::Error> {
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
-    let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string())) };
+    let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| crate::fault::refused_name(&e.to_string()).unwrap_or_else(|| ("error-detail", e.to_string()))) };
     swap(op, path, write, None, how, false, Some((seen, None))).await.map(|_| ())
 }
 

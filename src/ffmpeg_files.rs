@@ -398,6 +398,43 @@ mod tests {
         assert_eq!(mode & 0o077, 0, "permissions {mode:o}");
     }
 
+    /// A new video whose name the phone refuses (24/12): said in the words of a picture of that
+    /// name, or, longer than MTP holds, with the file it is; "unexpected error" before. On mtp-rs's
+    /// virtual phone, a folder of this computer: it refuses what the disks here do.
+    #[test]
+    fn a_name_the_phone_refuses_is_said() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-ffmpeg-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("DCIM")).unwrap();
+        // A made-up serial.
+        let serial = format!("eyecansee-test-ffmpeg-refused-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let phone = Store::Mtp(Arc::new(crate::mtp::Phone::new(&serial)));
+        let refused = if cfg!(windows) { "what?.mkv".to_string() } else { format!("{}.mkv", "\u{e8}".repeat(200)) };
+        let long = format!("{}.mkv", "a".repeat(251));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let got = [&refused, &long].map(|new| {
+            let to = format!("Internal storage/DCIM/{new}");
+            let mut output = Output::new(&phone, to.clone(), "clip.mp4").unwrap();
+            std::fs::write(&output.file, b"made-up video").unwrap();
+            let phases = Phases { p: progress(), count: 1 };
+            let video = rt.block_on(send(&phone, std::slice::from_mut(&mut output), &phases, Ok(()), |e| failed("clip.mp4", e)));
+            (video, rt.block_on(crate::replace::write_beside(&phone, &to, b"made-up picture".to_vec())).map(|_| ()))
+        });
+        let left = std::fs::read_dir(root.join("DCIM")).unwrap().count();
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+        let [(video, picture), (too_long, _)] = got;
+        assert_eq!(picture, Err((crate::mtp::NAME_REFUSED, refused)));
+        assert_eq!(video, picture);
+        assert_eq!(too_long, Err(("batch-failed", "clip.mp4: error-name-too-long\u{1}255".to_string())));
+        assert_eq!(left, 0, "left on the phone");
+    }
+
     #[test]
     fn errors_and_cancel_leave_nothing() {
         let (op, out) = (remote(), remote());

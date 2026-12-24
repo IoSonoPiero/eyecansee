@@ -21,7 +21,7 @@ pub(super) fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String>
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 51] = [
+pub(crate) const TOLD: [(&str, &str); 52] = [
     (crate::encode::pdf::TOO_LARGE, ""),
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
@@ -42,6 +42,7 @@ pub(crate) const TOLD: [(&str, &str); 51] = [
     ("fault-exists-brief", ""),
     ("fault-in-use-brief", ""),
     ("fault-bad-name-brief", ""),
+    ("error-name-too-long", "detail"),
     (JOB_FAILED_OTHER, ""),
     (JOB_UNREADABLE, ""),
     ("update-no-file", "tag"),
@@ -105,9 +106,23 @@ pub(crate) fn job_failed(name: &str, e: &str) -> source::Error {
     if TOLD.iter().any(|(k, _)| *k == id) {
         return ("batch-failed", format!("{name}: {id}\u{1}{value}"));
     }
+    // Its sentence names the new file: said as for a picture (`batch::saved_picture`).
+    if let Some(refused) = refused_name(e) {
+        return refused;
+    }
     log!("job: {name} failed: {e}");
     let id = recognise(e).map(|(kind, _)| kind.brief_id()).or_else(|| ffmpeg_said(e)).unwrap_or(JOB_FAILED_OTHER);
     ("batch-failed", format!("{name}: {id}\u{1}"))
+}
+
+/// The errors of a name a phone does not take: refused by it, or longer than MTP holds.
+pub(crate) const REFUSED_NAME: [&str; 2] = [crate::mtp::NAME_REFUSED, "error-name-too-long"];
+
+/// The error of `REFUSED_NAME` that the text `e` of an upload carries as "id\u{1}detail"
+/// (`batch_files::upload_as`); `None` for any other text.
+pub(crate) fn refused_name(e: &str) -> Option<source::Error> {
+    let (id, detail) = e.split_once('\u{1}')?;
+    REFUSED_NAME.into_iter().find(|k| *k == id).map(|k| (k, detail.to_string()))
 }
 
 /// The common errors of FFmpeg's last lines (`ffmpeg::run`), which give the system's words without
@@ -179,6 +194,8 @@ mod tests {
             ("i.mp4", "av_interleaved_write_frame(): No space left on device", "i.mp4: sul disco non c'è più spazio"),
             ("e.heic", &said(crate::heic_write::NO_FFMPEG, ""), "e.heic: Nessun FFmpeg su questo computer sa salvare in HEIC."),
             ("f.mp4", crate::mpv::CANNOT_PLAY, "f.mp4: Il motore video non riesce a riprodurre questo file."),
+            // A name longer than MTP holds (`upload_as`): which file it is, then the sentence.
+            ("j.mp4", "error-name-too-long\u{1}255", "j.mp4: Il nome è troppo lungo per il telefono: 255 caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).\nAccorcialo e riprova; non è stato copiato niente."),
         ];
         for (name, e, want) in cases {
             assert_eq!(shown(name, e), (want.to_string(), md(want)), "{name} {e}");

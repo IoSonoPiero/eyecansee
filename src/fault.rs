@@ -12,7 +12,7 @@ use crate::source::{self, NOT_FOUND};
 
 mod told;
 use told::{OWN_LINE, failed_told};
-pub(crate) use told::{JOB_FAILED_OTHER, JOB_UNREADABLE, TOLD, job_failed, said};
+pub(crate) use told::{JOB_FAILED_OTHER, JOB_UNREADABLE, REFUSED_NAME, TOLD, job_failed, refused_name, said};
 
 /// The error of a file that could not be decoded (Convert…, Resize…): with `name\u{1}raw`
 /// (`not_opened`), said as the viewer says it (`I18n::not_opened`).
