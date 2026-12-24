@@ -10,12 +10,26 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::*;
 use crate::replace::{whole, write_file, write_new, write_replacing};
 
-/// `files` files of `size` bytes pasted in `dir` of `op`, hidden first or not; the time of each.
-async fn pasted(op: &Store, dir: &str, tag: &str, (files, size): (usize, usize), hidden: bool) -> Duration {
+/// How the files are written.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// Under their own names from the start.
+    Own,
+    /// Under a hidden name first; the folder written to the disk once at the end, as a copy does.
+    Hidden,
+    /// The same, the folder written after each file, as a move of files between two disks does.
+    Moved,
+}
+
+const WAYS: [Way; 3] = [Way::Own, Way::Hidden, Way::Moved];
+
+/// `files` files of `size` bytes pasted in `dir` of `op`; the time of each.
+async fn pasted(op: &Store, dir: &str, tag: &str, (files, size): (usize, usize), way: Way) -> Duration {
+    let folder = op.local_file(dir);
     let start = Instant::now();
     for i in 0..files {
         let (path, data) = (format!("{dir}{tag}-{i:05}.jpg"), vec![(i % 251) as u8; size]);
-        if hidden {
+        if way != Way::Own {
             write_replacing(op, &path, size as u64, whole(data), Some(false), None, None).await.unwrap();
         } else if op.local_file(&path).is_some() {
             write_new(op, &path, data).await.unwrap();
@@ -25,6 +39,9 @@ async fn pasted(op: &Store, dir: &str, tag: &str, (files, size): (usize, usize),
         // As a paste between two folders of this computer (`transfer::keep_date`).
         if let Some(file) = op.local_file(&path) {
             source::set_modified(&file, std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+        }
+        if let Some(folder) = folder.as_ref().filter(|_| way == Way::Moved || (way == Way::Hidden && i + 1 == files)) {
+            source::folder_on_disk(folder).unwrap();
         }
     }
     start.elapsed() / files as u32
@@ -41,14 +58,14 @@ fn d16d_speed_disk() {
         for size in [8 << 10, 4 << 20] {
             for round in 0..5 {
                 let files = if size > 1 << 20 { 60 } else { 1000 };
-                let mut took = [Duration::ZERO; 2];
+                let mut took = [Duration::ZERO; 3];
                 // Each way first in turn.
-                for hidden in [round % 2 == 0, round % 2 != 0] {
-                    let sub = format!("{size}-{round}-{hidden}/");
+                for i in (0..3).map(|i| (i + round) % 3) {
+                    let sub = format!("{size}-{round}-{i}/");
                     std::fs::create_dir(dir.join(&sub)).unwrap();
-                    took[usize::from(hidden)] = pasted(&op, &sub, "f", (files, size), hidden).await;
+                    took[i] = pasted(&op, &sub, "f", (files, size), WAYS[i]).await;
                 }
-                println!("disk, {files} files of {size} bytes: own name {:.3?} each, hidden first {:.3?}", took[0], took[1]);
+                println!("disk, {files} files of {size} bytes: own name {:.3?} each, hidden first {:.3?}, in a move {:.3?}", took[0], took[1], took[2]);
             }
         }
     });
@@ -86,8 +103,8 @@ fn d16d_speed_sftp() {
             for size in [8 << 10, 1 << 20] {
                 for round in 0..3 {
                     let mut took = [Duration::ZERO; 2];
-                    for hidden in [round % 2 == 0, round % 2 != 0] {
-                        took[usize::from(hidden)] = pasted(&op, "up/", &format!("{size}-{round}-{hidden}"), (50, size), hidden).await;
+                    for i in [round % 2, 1 - round % 2] {
+                        took[i] = pasted(&op, "up/", &format!("{size}-{round}-{i}"), (50, size), WAYS[i]).await;
                     }
                     println!("SFTP, {ms} ms there and back, 50 files of {size} bytes: own name {:.2?} each, hidden first {:.2?}", took[0], took[1]);
                 }

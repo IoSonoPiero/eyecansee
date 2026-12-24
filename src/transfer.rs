@@ -35,6 +35,7 @@ mod progress;
 mod renames;
 #[cfg(test)]
 mod replaced_moved;
+mod synced;
 mod through_pc;
 mod trashes;
 #[cfg(test)]
@@ -260,7 +261,9 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
     clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p));
     let r = paste(&clip, to, to_base, to_dir, choices, p, &mut gone).await;
-    (gone, r)
+    // Also of a paste stopped: the files already there stay.
+    let written = p.on_disk(to).await;
+    (gone, r.and(written))
 }
 
 /// Whether the item `path` of `from` may be copied as `rel` (its path below the folder pasted, or
@@ -361,6 +364,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
             p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {
+            p.on_disk(to).await?;
             sides.iter().filter(|(s, _, _)| !failed(s, p)).for_each(|(s, _, _)| to_go.copied(s));
             if !src.is_empty() {
                 if !originals::delete(&clip.op, src, &copied, p).await? {
@@ -495,6 +499,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
             }
         }
         p.touched.lock().unwrap().push(parent(&dest));
+        p.came_into(parent(&dest));
         if i < photos {
             copied.push(from);
         }
@@ -698,10 +703,6 @@ async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, 
     let cancel = if to_phone { &never } else { &p.cancel };
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let writing = writing_guard(to, dest);
-    // Under gvfs, where nothing takes a name for us, the name is only asked first (question 24).
-    if existed == Some(false) {
-        crate::replace::take_to_paste(to, dest).await.map_err(Fail::Stop)?;
-    }
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
     // A phone takes the date only with the file, never after it (`keep_date`).

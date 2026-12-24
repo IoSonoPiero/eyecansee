@@ -39,9 +39,11 @@ impl Server {
             (Err((NOT_FOUND, _)), Ok(f)) => f,
             (there, opened) => {
                 log!("paste {path:?}: name {there:?}, hidden file {:?}", opened.as_ref().err());
-                // Also when not opened: made, and the answer lost with the connection.
-                drop(opened);
-                let _ = self.delete(hidden).await;
+                // Not opened, it may be there and not ours: never deleted.
+                if opened.is_ok() {
+                    drop(opened);
+                    let _ = self.delete(hidden).await;
+                }
                 return if there.is_ok() { Err(taken(path)) } else { Ok(Made::Not(chunks)) };
             }
         };

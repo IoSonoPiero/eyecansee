@@ -226,6 +226,20 @@ fn d16d_sftp_a_name_taken_meanwhile_stays_as_it_is() {
     });
 }
 
+/// On an SFTP server, a hidden name that is taken already is not ours: that file stays as it is, and
+/// the chunks are given back.
+#[test]
+fn d16d_sftp_a_hidden_name_taken_is_not_deleted() {
+    rt().block_on(async {
+        let (server, world) = fake::start(&[]).await;
+        let op = Store::Sftp(server.clone());
+        op.write_chunks("up/theirs.jpg", 6, crate::replace::whole(b"theirs".to_vec())).await.unwrap();
+        let made = server.write_hidden("up/new.jpg", "up/theirs.jpg", crate::replace::whole(b"ours".to_vec())).await;
+        assert!(matches!(made, Ok(Made::Not(_))));
+        assert_eq!(world.wrote("theirs.jpg").unwrap(), b"theirs");
+    });
+}
+
 /// An SFTP server whose answer to the rename is lost with the connection: the file is there, whole,
 /// and the paste says so. One that refuses to rename: the file is copied under its name, all of it
 /// also when a phone did not tell its true size, and nothing hidden is left.

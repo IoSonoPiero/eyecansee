@@ -103,23 +103,22 @@ pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks
 /// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
 /// and where it went is returned; `None` deletes it for good, as `write_file`. `modified`: the
 /// original's date, which a phone takes only with the file (DT; `Store::write_chunks_as`).
-/// A new file never has its name before it is whole, where that can be done (`fresh`, D16D): its
-/// name is not to be taken first (`take_to_paste`).
+/// A new file never has its name before it is whole, where that can be done (`fresh`, D16D);
+/// elsewhere its name is taken first (`take_name`; under gvfs, where nothing takes a name for us,
+/// only asked: question 24). Which of the two is asked once: a name neither taken nor given at the
+/// end could be another file's.
 pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    let hidden = fresh::hides(op, path);
     let existed = match existed {
-        None if fresh::hides(op, path) => Some(op.exists(path).await),
+        None if hidden => Some(op.exists(path).await),
         e => e,
     };
-    if existed == Some(false) && fresh::hides(op, path) {
-        return fresh::write(op, path, size, chunks).await.map(|()| None);
+    match existed {
+        Some(false) if hidden => return fresh::write(op, path, size, chunks).await.map(|()| None),
+        Some(false) => take_name(op, path).await?,
+        _ => {}
     }
     write_here(op, path, size, chunks, existed, away, modified).await
-}
-
-/// `take_name` for a paste, before `write_replacing`: nothing where the file takes its name at its
-/// end.
-pub(crate) async fn take_to_paste(op: &Store, path: &str) -> Result<(), source::Error> {
-    if fresh::hides(op, path) { Ok(()) } else { take_name(op, path).await }
 }
 
 /// `write_replacing`, a new file written under its own name.

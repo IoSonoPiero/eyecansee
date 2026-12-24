@@ -245,15 +245,17 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken.
+/// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken; with
+/// `MOVEFILE_WRITE_THROUGH` it is asked to return once the disk has the new name (`folder_on_disk`
+/// does nothing there).
 #[cfg(windows)]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
     let (a, b) = (wide(from), wide(to));
     // SAFETY: two paths ending in a zero, alive for the call.
-    match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 {
+    match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
         true => Ok(()),
         false => Err(std::io::Error::last_os_error()),
     }
@@ -306,7 +308,7 @@ fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// The names in the folder `dir` written to the disk. Windows writes them with the file; a disk
+/// The names in the folder `dir` written to the disk. Windows writes them with the rename; a disk
 /// that cannot (some FUSE and network ones) is no error.
 pub(crate) fn folder_on_disk(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
