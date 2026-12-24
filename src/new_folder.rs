@@ -66,3 +66,40 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    /// A new folder whose name the phone refuses (24/12): said with the name, nothing made, and
+    /// the grid stays as it was. On mtp-rs's virtual phone, which refuses what the disks here do.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_name_the_phone_refuses_is_said() {
+        if own_folder("new_folder::tests::a_name_the_phone_refuses_is_said") {
+            return;
+        }
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = folder("new-folder-refused", &[]);
+        let dcim = root.join("phone/DCIM");
+        std::fs::create_dir_all(dcim.join("there")).unwrap();
+        // A made-up serial.
+        let serial = format!("eyecansee-test-new-folder-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let mut h = Harness::start(&format!("mtp://{serial}/Internal storage/DCIM/"));
+        let dirs = |a: &crate::App| a.listings.get(&a.dir).and_then(|l| l.as_ref().ok()).map(|l| l.dirs.len());
+        h.until(|a| dirs(a) == Some(1), "the folder of the phone listed");
+        let refused = if cfg!(windows) { "what?".to_string() } else { "\u{e8}".repeat(200) };
+        h.app.loader.as_ref().unwrap().make_folder(format!("{}{refused}/", h.app.dir));
+        h.until(|a| a.error.is_some(), "the refusal said");
+        assert_eq!(h.app.error, Some(h.app.i18n.error(crate::mtp::NAME_REFUSED, &refused)));
+        assert_eq!((dirs(&h.app), h.app.select_after.is_none()), (Some(1), true));
+        drop(h);
+        unregister_virtual_device(device.location_id);
+        let left: Vec<_> = std::fs::read_dir(&dcim).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["there"], "on the phone");
+    }
+}
