@@ -170,6 +170,13 @@ fn make(job: &Job) -> Result<Made, String> {
     Ok(Made { stuck, bytes: bytes.into() })
 }
 
+/// Why a PDF of `len` bytes cannot be saved with `ram` bytes of memory (a Fluent id). In the memory
+/// at once: the new file, the same read again, and the original of a phone or a server read before
+/// it is replaced.
+fn memory_off(len: u64, ram: u64) -> Option<&'static str> {
+    crate::thumb_memory::over_half(len.saturating_mul(3), ram).then_some("pdfpages-too-large")
+}
+
 impl App {
     pub(crate) fn pdf_pages_ask(&mut self, what: Ask) {
         if self.pdf_pages_busy() || self.pdf_pages_save_off(&what).is_some() {
@@ -211,10 +218,7 @@ impl App {
             What::Save if page.signed() => t("pdfpages-signed"),
             What::Save if kept_out.is_some() => t(kept_out.unwrap_or_default()).map(|s| crate::save_dialogs::plain(&s)),
             _ if plan.len() > PLAN_MAX => t("pdfpages-too-many"),
-            // In the memory at once: the new file, the same read again, and the original of a phone
-            // or a server read before it is replaced.
-            _ if crate::thumb_memory::over_half(page.seen.len().saturating_mul(3), crate::thumb_memory::ram()) => t("pages-too-large"),
-            _ => None,
+            _ => memory_off(page.seen.len(), crate::thumb_memory::ram()).and_then(t),
         }
     }
 

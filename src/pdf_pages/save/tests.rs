@@ -1022,3 +1022,17 @@ fn still_the_same_file() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!((same, after, still(&here, &seen, None)), ([true, false], false, false));
 }
+
+/// A PDF too large for the memory says so in words of its own, not in those of the TIFF window
+/// ("extracted or removed"): it is the save that cannot be done, whatever was changed.
+#[test]
+fn a_pdf_too_large_for_the_memory_says_so_of_a_pdf() {
+    const GIB: u64 = 1 << 30;
+    assert_eq!(memory_off(GIB, 6 * GIB), None);
+    let id = memory_off(GIB, 6 * GIB - 2).unwrap();
+    for lang in ["en", "it"] {
+        let i18n = I18n::new(lang);
+        let said = i18n.t(id);
+        assert!(said.contains("PDF") && said != i18n.t("pages-too-large"), "{lang}: {said}");
+    }
+}

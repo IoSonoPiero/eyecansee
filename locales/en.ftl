@@ -2332,6 +2332,7 @@ pdfpages-saved = { $name } saved.
 pdfpages-saved-undo = { $name } saved. In the grid, Ctrl + Z undoes it.
 # Why Save and Save as are off.
 pdfpages-nothing = Nothing has been changed.
+pdfpages-too-large = This PDF is too large for this computer's memory: changes to its pages cannot be saved here, and pages cannot be extracted.
 pdfpages-too-many = Too many changes at once for the PDF engine. Undo the last ones until Save works, save, then make the others.
 # In place of kept-title, kept-failed-phone and kept-failed-server, for a PDF.
 pdfpages-kept-title = PDF not saved

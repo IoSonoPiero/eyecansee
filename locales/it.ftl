@@ -2343,6 +2343,7 @@ pdfpages-saved = { $name } salvato.
 pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z annulla il salvataggio.
 # Perché Salva e Salva come sono spenti.
 pdfpages-nothing = Non è cambiato niente.
+pdfpages-too-large = Questo PDF è troppo grande per la memoria di questo computer: qui non si possono salvare le modifiche alle pagine né estrarre pagine.
 pdfpages-too-many = Troppe modifiche in una volta sola per il motore PDF. Annulla le ultime finché Salva non funziona, salva, poi fai le altre.
 # Al posto di kept-title, kept-failed-phone e kept-failed-server, per un PDF.
 pdfpages-kept-title = PDF non salvato
