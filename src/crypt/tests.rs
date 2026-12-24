@@ -806,6 +806,24 @@ fn a_part_that_stays_is_removed_at_another_start() {
     assert!(!hidden.exists() && tree_names(&notes).is_empty());
 }
 
+/// A file called "..age" or "...age": without the ending it would be the folder itself, or the one
+/// above. It is decrypted beside, with a name of its own (audit 24/12).
+#[test]
+fn a_name_of_dots_only_is_not_given() {
+    let d = Dir::new("dots");
+    let sealed = lock(&[d.put("a.jpg", b"a made-up photo")], &d.at("a.jpg.age")).unwrap().path;
+    let several = lock(&[d.put("b", b"b"), d.put("c", b"c")], &d.at("two.zip.age")).unwrap().path;
+    for (from, own, made) in [(&sealed, "..age", "..age.decrypted"), (&sealed, "...age", "...age.decrypted"), (&sealed, "....AGE", "....AGE.decrypted"), (&several, "..zip.age", "..zip"), (&several, "...age", ".. (2).age")] {
+        let out = d.at("above/out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::copy(from, out.join(own)).unwrap();
+        assert_eq!(unlock(&out.join(own), &out).unwrap(), out.join(made), "{own}");
+        assert_eq!(tree_names(&d.at("above")), ["out"], "{own}: written out of its folder");
+        std::fs::remove_dir_all(d.at("above")).unwrap();
+    }
+    assert_eq!((strip(".a.age", AGE), strip("a..age", AGE), strip(". .age", AGE), strip(".age", AGE)), (Some(".a"), Some("a."), None, None));
+}
+
 #[test]
 fn the_hidden_name_is_not_a_save_to_recover() {
     let part = crate::trash::part_name(Path::new("d/a.jpg.age"), 0);

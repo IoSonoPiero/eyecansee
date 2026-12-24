@@ -232,10 +232,12 @@ pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Prog
     Ok(Decrypted { path: part.publish(&wanted)?, wanted })
 }
 
-/// `name` without `end`, whatever its capitals; `None` when it does not end so, or is only that.
+/// `name` without `end`, whatever its capitals; `None` when it does not end so, or is only that, or
+/// when only dots are left ("..age"), which name a folder and not a file; Windows takes spaces after
+/// them for nothing.
 pub(crate) fn strip<'a>(name: &'a str, end: &str) -> Option<&'a str> {
     let at = name.len().checked_sub(end.len()).filter(|at| *at > 0 && name.is_char_boundary(*at))?;
-    name[at..].eq_ignore_ascii_case(end).then_some(&name[..at])
+    (name[at..].eq_ignore_ascii_case(end) && !name[..at].trim_end_matches(['.', ' ']).is_empty()).then_some(&name[..at])
 }
 
 /// All of `from` into `to`, a piece at a time, Cancel looked at before each: how many bytes.
