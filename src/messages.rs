@@ -101,6 +101,7 @@ impl App {
                 // Shown in a window only when asked from the Help menu (the window is open).
                 // To the page that asked for it, the editor or Save as… (#200).
                 Msg::Original(asked, r) => self.on_original(ctx, asked, r),
+                Msg::EditRead(asked, bytes, seen) => self.on_edit_read(asked, bytes, seen),
                 Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
@@ -119,9 +120,7 @@ impl App {
                 #[cfg(feature = "print")]
                 Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
-                Msg::Motion(path, video) => {
-                    self.motion.read.insert(path, video);
-                }
+                Msg::Motion(path, video) => _ = self.motion.read.insert(path, video),
                 Msg::Pano(path, pano) => self.on_pano(path, pano),
                 Msg::EditPrepared(path, r) => self.on_edit_prepared(path, r),
                 Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),

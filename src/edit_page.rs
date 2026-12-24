@@ -30,6 +30,8 @@ mod column;
 mod crop;
 mod crop_canvas;
 #[cfg(test)]
+mod changed_tests;
+#[cfg(test)]
 mod defects;
 mod dup;
 mod field_font;
@@ -236,9 +238,12 @@ pub struct Window {
     typing_paused: bool,
     /// The object whose letters the text fields have their undo of (`typing::fresh_fields`).
     letters_of: Option<usize>,
-    /// The original's bytes, read at the first save: every save starts from them. Of a TIFF changed
-    /// since, its pages as they are now, with the page edited as it was (`pages::start`).
+    /// The original's bytes, as the page read them: every save starts from them. Of a TIFF of several
+    /// pages read at the first save, and when it changed since, its pages as they are now, with the
+    /// page edited as it was (`pages::start`).
     bytes: Option<Arc<Vec<u8>>>,
+    /// The original as it was then: Overwrite goes only over that file. `None` for a TIFF of several.
+    opened: Option<crate::replace::seen::Seen>,
     /// The copy written last and the one being sent: the next Save updates it while it is that file.
     copy: save::Marks,
     /// What Overwrite wrote last over the original: the next Overwrite replaces it without the
@@ -353,6 +358,7 @@ impl Window {
             typing_paused: false,
             letters_of: None,
             bytes: None,
+            opened: None,
             copy: save::Marks::default(),
             overwritten: save::Marks::default(),
             note: None,

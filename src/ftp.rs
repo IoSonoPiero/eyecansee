@@ -783,7 +783,7 @@ pub(crate) mod tests {
     mod links_off;
     mod links_told;
     mod move_told;
-    mod names_told;
+    pub(crate) mod names_told;
     mod pool;
     mod proftpd_live;
     mod size_told;

@@ -21,6 +21,12 @@ impl Seen {
         Seen { stamp, sha: None }
     }
 
+    /// The file as its folder's listing has it, which may be older than what is read: then its bytes
+    /// tell.
+    pub(crate) fn listed(file: &source::File) -> Seen {
+        Seen { stamp: Some(Stamp { size: Some(file.size), modified: file.modified.clone() }), sha: None }
+    }
+
     pub(crate) fn with(self, sha: [u8; 32]) -> Seen {
         Seen { sha: Some(sha), ..self }
     }
@@ -30,23 +36,38 @@ impl Seen {
         tokio::task::spawn_blocking(move || (sha256(&bytes), bytes)).await.map(|(sha, bytes)| (bytes, self.with(sha))).map_err(|e| ("error-detail", e.to_string()))
     }
 
-    /// Whether `path` is still that file: with the same size and date, or else, only touched, with
-    /// the same bytes. Those of `made`, the file being saved, pass too: an earlier try got there and
-    /// its answer was lost. A file that cannot be asked about, gone or its server with it, is not
-    /// refused here: the save fails on it as it leaves its name, and puts back what it moved.
+    /// `path` is still that file (`same`), asked before a save is planned; as it is there now. An
+    /// error too when it is gone.
+    pub(crate) async fn unchanged(self, op: &Store, path: &str) -> Result<Seen, source::Error> {
+        let now = op.stamp(path).await?;
+        self.same(op, path, Some(&now), None).await?;
+        Ok(Seen { stamp: Some(now), ..self })
+    }
+
+    /// The same asked right before the file is put away, for `made`. One that cannot be asked about,
+    /// gone or its server with it, is not refused here: the save fails on it as it leaves its name,
+    /// and puts back what it moved.
     pub(super) async fn still(&self, op: &Store, path: &str, made: Option<&[u8]>) -> Result<(), source::Error> {
-        let now = match (op.stamp(path).await, &self.stamp) {
-            (Ok(now), Some(before)) if now == *before && now.size.is_some() && !now.modified.is_empty() => return Ok(()),
-            (Err(_), Some(_)) => return Ok(()),
-            (now, _) => now.ok(),
-        };
+        match op.stamp(path).await {
+            Err(_) if self.stamp.is_some() => Ok(()),
+            now => self.same(op, path, now.ok().as_ref(), made).await,
+        }
+    }
+
+    /// Whether `path`, `now`, is still that file: with the same size and date, or else, only
+    /// touched, with the same bytes. Those of `made`, the file being saved, pass too: an earlier try
+    /// got there and its answer was lost.
+    async fn same(&self, op: &Store, path: &str, now: Option<&Stamp>, made: Option<&[u8]>) -> Result<(), source::Error> {
+        if now.is_some_and(|now| self.stamp.as_ref() == Some(now) && now.size.is_some() && !now.modified.is_empty()) {
+            return Ok(());
+        }
         let same = match self.sha {
             Some(sha) => {
                 let read = op.read(path).await?;
                 made == Some(&read[..]) || tokio::task::spawn_blocking(move || sha256(&read) == sha).await.map_err(|e| ("error-detail", e.to_string()))?
             }
             // Nothing to compare but the size, where the place gives no date.
-            None => match (&self.stamp, &now) {
+            None => match (&self.stamp, now) {
                 (Some(before), Some(now)) => before.size == now.size && (before.modified.is_empty() || now.modified.is_empty()),
                 _ => true,
             },

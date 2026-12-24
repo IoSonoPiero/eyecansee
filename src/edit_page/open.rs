@@ -173,6 +173,13 @@ impl App {
         self.editor_original(ctx, Ok((original, preview, 0)));
     }
 
+    /// The file of the picture being opened, for its saves (`Msg::EditRead`).
+    pub(crate) fn on_edit_read(&mut self, asked: u64, bytes: Arc<Vec<u8>>, seen: crate::replace::seen::Seen) {
+        if let Some(w) = self.editor.as_mut().filter(|w| w.asked == asked) {
+            (w.bytes, w.opened) = (Some(bytes), Some(seen));
+        }
+    }
+
     pub(crate) fn editor_original(&mut self, ctx: &egui::Context, r: Result<(Arc<Original>, crate::mipmap::Halved, u64), String>) {
         let Some(w) = &mut self.editor else { return };
         // Sent before its picture (`Msg::RealName`).

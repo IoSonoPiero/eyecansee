@@ -64,6 +64,9 @@ pub enum Msg {
     /// The picture of a page (Save in another format, the editor), with the number it was asked
     /// with (`convert::ask`): the original decoded, its preview with its halved copies and file size.
     Original(u64, Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String>),
+    /// The file of the picture the editor asked for with that number, sent before it: its bytes, and
+    /// what it was as they were read. Not of a TIFF of several pages.
+    EditRead(u64, Arc<Vec<u8>>, crate::replace::seen::Seen),
     /// The editor's result for the clipboard.
     /// The result for Copy, or why it could not be made (audit 5.15).
     EditCopy(Result<ColorImage, String>),
