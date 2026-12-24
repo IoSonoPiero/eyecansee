@@ -225,9 +225,9 @@ pub fn header(bytes: &[u8]) -> Option<crate::decode::Header> {
 /// of its sensor: its decoders take the size from these tags (Panasonic's and Kodak's own, else
 /// ImageWidth and ImageLength) and ask for width × height first, with no ceiling of their own
 /// (commented out in rawler 0.8.0), even for the size alone (`dummy`). Audit DS4. A RAF has its
-/// own check (`raf_size`). Not covered: the other formats whose size is in their own headers
-/// (CR2's LJPEG stream, CR3, CRW, MRW, X3F, IIQ, ARI, QTK). DNG's sensor is checked from its own
-/// tags (`decode::dng_size`). `src` is `bytes` as rawler reads them.
+/// own check (`raf_size`), and so have the formats whose size is in their own headers
+/// (`raw_size`). DNG's sensor is checked from its own tags (`decode::dng_size`). `src` is `bytes`
+/// as rawler reads them.
 pub(crate) fn tiff_size(decoder: &dyn rawler::decoders::Decoder, src: &RawSource, bytes: &[u8]) -> Result<(), String> {
     use rawler::decoders::FormatHint::*;
     use rawler::formats::tiff::{GenericTiffReader, reader::TiffReader};
@@ -235,6 +235,7 @@ pub(crate) fn tiff_size(decoder: &dyn rawler::decoders::Decoder, src: &RawSource
     if decoder.format_hint() == RAF {
         return raf_size(src);
     }
+    crate::raw_size::check(decoder, src, bytes)?;
     if !matches!(decoder.format_hint(), CR2 | NEF | NRW | ARW | RW2 | DCR | DCS | ERF | KDC | MEF | MOS | ORF | PEF | SRW | TFR) {
         return Ok(());
     }

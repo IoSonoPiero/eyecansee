@@ -163,6 +163,7 @@ mod portal_request;
 mod reduce;
 mod view_memory;
 mod raw_meta;
+mod raw_size;
 mod model;
 mod model_3mf;
 mod model_3ds;
