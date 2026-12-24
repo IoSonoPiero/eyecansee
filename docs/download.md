@@ -65,6 +65,8 @@ Download the `.AppImage` file from the [latest release](https://github.com/IoSon
 
 To have it in the applications menu (and in "Open with" for images and videos), open the AppImage with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), available from the software centre of most distributions, and let it move the file into its folder and add it to the menu. For PDFs, tick **Open PDF documents with EyeCanSee** in **Options > PDF**. EyeCanSee keeps updating itself there.
 
+With [AppMan](https://github.com/ivan-hc/AM), the version of AM that works without root: `appman -i eyecansee` downloads the AppImage of the latest release and adds it to the applications menu. Update it with `appman -u eyecansee`, remove it with `appman -r eyecansee`.
+
 ### Desktops
 
 On Linux it is tested on GNOME, Cinnamon (Linux Mint) and KDE Plasma 5 and 6. Other desktops that use gvfs for phones (Xfce, MATE) should work the same way, but they have not been tried. On KDE, opening a phone asks first: KDE holds it in its kiod service, and closing that service also makes KDE forget the passwords of network folders open in Dolphin.
