@@ -253,7 +253,7 @@ fn a_save_that_fails_keeps_the_page() {
     if own("a_save_that_fails_keeps_the_page") {
         return;
     }
-    for mark in ["+dies", "+refused", "+garbage"] {
+    for mark in ["+dies", "+refused", "+late", "+garbage"] {
         let before = fake::with_mark(fake::file(4, None), mark);
         let (mut h, file) = opened(&format!("pages-fail-{}", &mark[1..]), &before);
         without_2(&mut h);
@@ -268,6 +268,7 @@ fn a_save_that_fails_keeps_the_page() {
             ended(&mut h);
             let said = h.app.error.take().unwrap();
             assert!(said.starts_with("Cannot save.") && !said.contains("pdf-e"), "{mark}: {said}");
+            assert_eq!(said.contains("The PDF took too long to answer."), mark == "+late", "{mark}: {said}");
             assert!(h.app.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()), "{mark}: the changes lost");
             assert_eq!((std::fs::read(&file).unwrap(), trashed().len(), names(file.parent().unwrap()).len()), (before.clone(), 0, 2), "{mark}");
         }
@@ -672,6 +673,50 @@ fn the_wait_can_be_given_up() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
+    assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before, 2));
+}
+
+/// The seconds of the engine are seen whatever asked for them: Save, Save as, Extract, and the Save
+/// of the question on leaving the page or on closing EyeCanSee.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_wait_is_seen_however_it_was_asked() {
+    if own("the_wait_is_seen_however_it_was_asked") {
+        return;
+    }
+    let slow = fake::SLOW.lock().unwrap();
+    let before = fake::with_mark(fake::file(4, None), "+slow");
+    let (mut h, file) = opened("pages-wait-seen", &before);
+    without_2(&mut h);
+    choose(&mut h, &[1]);
+    for how in ["Save", "Save as", "Extract", "leave", "close"] {
+        match how {
+            "Save" => h.app.pdf_pages_ask(Ask::Save),
+            "Save as" => {
+                save_as(&mut h);
+                h.key(Key::Enter);
+            }
+            "Extract" => h.app.pdf_pages_ask(Ask::Extract),
+            _ => {
+                h.app.settings.close_to_grid = how == "leave";
+                assert!(!h.close());
+                (0..3).for_each(|_| h.frame(Vec::new()));
+                h.key(Key::Enter);
+            }
+        }
+        h.until(|a| matches!(step(a), Step::Making(_)), how);
+        let limit = crate::test_wait::Wait::new();
+        while !drawn(&h).contains("Making the new PDF…") {
+            limit.check(|| format!("{how}: the wait shown: {}", drawn(&h)));
+            h.frame(Vec::new());
+        }
+        let said = drawn(&h);
+        assert!(said.contains("A large PDF can take up to two minutes, and other PDFs wait in the meantime.") && said.contains("has not been touched."), "{how}: {said}");
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(matches!(step(&h.app), Step::Idle), "{how}: not given up");
+    }
+    drop(slow);
     assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before, 2));
 }
 
