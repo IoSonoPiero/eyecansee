@@ -1727,6 +1727,8 @@ default-app-explain-gone =
     More in the guide (F1).
 convert-file-size = { $size } on disk
 convert-ratio = { $percent }% of the original
+# The name of a control written before it ("Quality:").
+convert-named = { $name }:
 convert-format = Format
 convert-quality = Quality
 convert-speed = Speed
@@ -1762,6 +1764,8 @@ convert-name = File name
 convert-save = Save
 convert-cancel = Cancel
 convert-exists = An item with this name already exists: the new file will be saved as { $name }.
+# Under the name in Save as, when it ends in the extension of another format. $ext: "png"; $format: "JPEG".
+convert-other-ext = The name ends in .{ $ext }, but the file will be in { $format } format.
 convert-saved-elsewhere-title = Image saved
 convert-saved-elsewhere = Saved as **{ $path }**.
 

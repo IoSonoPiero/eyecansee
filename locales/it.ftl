@@ -1740,6 +1740,7 @@ default-app-explain-gone =
     Altro nella guida (F1).
 convert-file-size = { $size } su disco
 convert-ratio = { $percent }% dell'originale
+convert-named = { $name }:
 convert-format = Formato
 convert-quality = Qualità
 convert-speed = Velocità
@@ -1775,6 +1776,7 @@ convert-name = Nome del file
 convert-save = Salva
 convert-cancel = Annulla
 convert-exists = Esiste già un elemento con questo nome: il file nuovo verrà salvato come { $name }.
+convert-other-ext = Il nome finisce in .{ $ext }, ma il file sarà in formato { $format }.
 convert-saved-elsewhere-title = Immagine salvata
 convert-saved-elsewhere = Salvata come **{ $path }**.
 

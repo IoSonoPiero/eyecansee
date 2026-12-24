@@ -71,7 +71,7 @@ const JPEG2000: &[&str] = &["jp2", "j2k", "j2c", "jpf", "jpx"];
 /// Extensions of formats that `image` reads under another name: cursors are icons, MPO
 /// (multi-picture) and JPS (stereo) start with an ordinary JPEG, which is the one shown, and
 /// `.jpe` is a JPEG (`.jfif` `image` knows already).
-fn image_alias(ext: &str) -> &str {
+pub(crate) fn image_alias(ext: &str) -> &str {
     match ext {
         "cur" => "ico",
         "mpo" | "jps" | "jpe" => "jpg",
