@@ -54,8 +54,9 @@ struct Stored {
 /// sidecar of a RAW photo (#24), 4 = its caption from the EXIF and the IPTC too (`mwg`), 5 = the
 /// author, copyright, keywords and date taken too, the texts cameras write shown, 6 = pixels,
 /// altitude, speeds, bit rate and audio as numbers, their units added where they are shown
-/// (audit 4.16), 7 = the exposure's seconds without their unit too (US).
-const STORED: u32 = 7;
+/// (audit 4.16), 7 = the exposure's seconds without their unit too (US), 8 = width and height of
+/// the picture as it is shown (D238).
+const STORED: u32 = 8;
 
 /// The page of a TIFF and how many there are ("2/5", "1/1"), shown in the File box when more than one.
 const PAGES: &str = "meta-pages";
@@ -450,20 +451,18 @@ pub fn read_file(bytes: &[u8], name: &str) -> Option<Meta> {
     with_header(read(bytes), bytes, name)
 }
 
-/// `meta` (the EXIF's) with what the header of the file says.
+/// `meta` (the EXIF's) with what the header of the file says. Width and height are those of the
+/// picture as it is shown, as under its thumbnail and in the status bar (D238): the header's, and
+/// the EXIF's only without one (a program that changed the picture may have left the old ones).
 fn with_header(mut meta: Option<Meta>, bytes: &[u8], name: &str) -> Option<Meta> {
-    let header = crate::decode::header(bytes, name);
+    let header = crate::decode::header_shown(bytes, name);
     if meta.is_none() && header.is_none() {
         return None;
     }
     let meta_ref = meta.get_or_insert_default();
     if let Some(crate::decode::Header { format, size: [w, h], color }) = header {
-        let has = |label| meta_ref.fields.iter().any(|(_, l, _)| *l == label);
-        let mut add = vec![(Group::Image, "meta-format", format)];
-        if !has("meta-width") {
-            add.push((Group::Image, "meta-width", w.to_string()));
-            add.push((Group::Image, "meta-height", h.to_string()));
-        }
+        meta_ref.fields.retain(|(_, l, _)| !matches!(*l, "meta-width" | "meta-height"));
+        let mut add = vec![(Group::Image, "meta-format", format), (Group::Image, "meta-width", w.to_string()), (Group::Image, "meta-height", h.to_string())];
         if let Some(c) = color {
             add.push((Group::Image, "meta-color", color_kind(&c).to_string()));
             add.push((Group::Image, "meta-depth", format!("{} bit", c.bits)));
@@ -555,10 +554,17 @@ fn parse(bytes: &[u8]) -> Option<Exif> {
     }
 }
 
-/// The panel's fields of an EXIF.
+/// The panel's fields of an EXIF. Its width and height are those stored: swapped when its
+/// orientation turns the picture by a quarter.
 fn from_exif(exif: &Exif) -> Meta {
     let mut meta = Meta::default();
+    let turned = exif.get_field(Tag::Orientation, In::PRIMARY).and_then(|f| f.value.get_uint(0)).is_some_and(|o| (5..=8).contains(&o));
     for &(group, tag, label) in FIELDS {
+        let tag = match tag {
+            Tag::PixelXDimension if turned => Tag::PixelYDimension,
+            Tag::PixelYDimension if turned => Tag::PixelXDimension,
+            _ => tag,
+        };
         if let Some(f) = exif.get_field(tag, In::PRIMARY) {
             let value = value(exif, f);
             if !value.is_empty() {
@@ -1038,8 +1044,10 @@ mod tests {
     fn meta_roundtrip() {
         let m = super::Meta { fields: vec![(super::Group::Shot, "meta-taken", "2026-01-01 12:00:00".into()), (super::Group::Gps, "meta-altitude", "12".into())], gps: Some((45.4641, 9.1919)) };
         assert_eq!(super::Meta::from_json(&m.to_json()), Some(m));
-        // Saved with the units in the values (audit 4.16, MU): read from the file again.
+        // Saved with the units in the values (audit 4.16, MU), or with the sizes as stored (D238):
+        // read from the file again.
         assert_eq!(super::Meta::from_json(r#"{"version":5,"fields":[],"gps":null}"#), None);
+        assert_eq!(super::Meta::from_json(r#"{"version":7,"fields":[],"gps":null}"#), None);
         assert_eq!(super::Meta::from_json("{}"), None);
         assert_eq!(super::Meta::from_json(r#"{"fields":[],"gps":null}"#), None); // saved before versions
     }

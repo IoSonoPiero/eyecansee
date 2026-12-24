@@ -197,6 +197,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `occt_live` (src/occt.rs): needs the CAD engine and models: EYECANSEE_OCCT, EYECANSEE_STEP
 - `occt_long_path_live` (src/occt.rs): needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE
 - `eyecansee_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, in the session: EyeCanSee with a PDF, started where Windows lets its engine in no job, open for 25 s to see what it says (#396): EYECANSEE_EXE, EYECANSEE_TEST_PDF
+- `one_size_live` (src/decode/shown_size/tests.rs): files of your own: EYECANSEE_SAMPLES
 - `open_copy_leaves_the_runtime_free` (src/open_copy.rs): 16/12 OC2, 1 GB of memory and timing (a task of the runtime at most 50 ms late): --release, TMPDIR on a disk, --nocapture
 - `pdf_engine_in_no_job_live` (src/pdf_engine/job_tests.rs): Windows, started by a program in no job object (a window of the session, not SSH): the PDF engine where Windows lets it in no job: it works with its own block on other programs, or is not used (#396): EYECANSEE_PDF_ENGINE
 - `pdf_engine_old_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.0 or 1.1 (add-on 8193-1 or 8193-2), to check that EyeCanSee still works with it and takes it as an engine without text: EYECANSEE_PDF_ENGINE_OLD
