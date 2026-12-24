@@ -1221,14 +1221,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn tags_not_written_lose_nothing() {
+        crate::test_skip::as_a_user();
         use crate::ffmpeg::{Quality, Video};
         use std::os::unix::fs::PermissionsExt;
         let Some((dir, op, mut probe)) = ffmpeg_folder("tags-closed") else { return };
         clip(&dir, "plain.mp4", None);
         let tags = ["title=Made-up title", "com.android.version=99", "com.apple.quicktime.make=FakeMake", "location=+01.2345+002.3456/", "creation_time=2001-02-03T04:05:06Z"];
         let mut make = std::process::Command::new("ffmpeg");
-        make.current_dir(&dir).args(["-v", "error", "-display_rotation:v:0", "-90", "-i", "plain.mp4", "-c", "copy"]);
+        make.current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy"]);
         assert!(make.args(tags.iter().flat_map(|t| ["-metadata", t])).args(["-movflags", "+use_metadata_tags", "phone.mp4"]).status().unwrap().success());
+        // Turned by our own code: the FFmpeg of the CI, 4.4, has no `-display_rotation`.
+        let mut phone = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("phone.mp4")).unwrap();
+        assert!(crate::mp4::turn_file(&mut phone, 1).unwrap());
         // FFmpeg, then the folder closed to new files.
         let closing = dir.join("closing");
         std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\nchmod 555 '{}'\nexit $r\n", dir.join("out").display())).unwrap();

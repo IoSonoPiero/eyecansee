@@ -272,6 +272,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn d16d_an_error_on_a_file_of_a_group_keeps_that_one() {
+        crate::test_skip::as_a_user();
         use std::os::unix::fs::PermissionsExt;
         let (dir, from, to) = folders("error");
         let names = more(&dir, 9);
