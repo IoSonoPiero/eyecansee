@@ -493,13 +493,18 @@ move-left-why = { $n ->
    *[other] Sono arrivati durante lo spostamento, o qui non si vedono: sono rimasti dov'erano, con le loro cartelle.
 }
 copy-failed-heading = { $n ->
-    [one] 1 file non copiato
-   *[other] { $n } file non copiati
+    [one] 1 elemento non copiato
+   *[other] { $n } elementi non copiati
 }
 # Lo stesso in uno spostamento.
 move-failed-heading = { $n ->
     [one] 1 file non spostato
    *[other] { $n } file non spostati
+}
+# Lo stesso con almeno una cartella; "one" è una cartella sola.
+move-failed-heading-folders = { $n ->
+    [one] 1 cartella non spostata
+   *[other] { $n } tra file e cartelle non spostati
 }
 copy-failed-why = { $n ->
     [one] L'originale è rimasto dov'era.
@@ -524,6 +529,8 @@ error-pc-space = Non c'è abbastanza spazio libero su questo computer per **{ $d
     Libera un po' di spazio e riprova.
 error-phone-full = Il telefono non ha accettato il file: la memoria è piena, oppure il file è troppo grande per quella memoria (su una scheda di memoria FAT32 un file deve restare sotto i 4 GB).
 error-phone-space = Non c'è abbastanza spazio libero sul telefono per **{ $detail }**.
+error-phone-not-made = Il telefono non ha creato **"{ $detail }"** e non dice perché. Prova con un altro nome o in un'altra cartella.
+error-phone-not-made-brief = il telefono non l'ha creato e non dice perché
 error-move-same-item = Spostamento fermato: nella destinazione c'è già **{ $detail }**, ed è lo stesso elemento, raggiunto da un altro indirizzo o da un collegamento.
     È rimasto com'era.
 error-move-not-told = Spostamento fermato prima di copiare **{ $detail }**: è rimasto dov'era.

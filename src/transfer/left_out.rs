@@ -4,12 +4,22 @@
 use std::sync::atomic::Ordering;
 
 use super::item::Present;
-use super::{Error, Progress, Store, name_refused, parent};
+use super::{Error, Progress, Store, name, name_refused, parent};
 
-/// The item `from` left out of the paste, `e` a refusal of its name (`name_refused`): said at the end.
-pub(super) fn name_left_out(from: &str, e: &Error, p: &Progress) {
-    log!("paste: {from:?} left out, the phone does not take its name: {e:?}");
-    p.refused.lock().unwrap().push(from.to_string());
+/// Whether the item `from`, not made as `dest` for `e`, is left out of the paste, said at the end: a
+/// phone that does not take its name (`name_refused`), or named no reason (`mtp::UNEXPLAINED`),
+/// which goes with the files not copied, each with why.
+fn left_to_say((from, dest): (&str, &str), e: &Error, p: &Progress) -> bool {
+    let unexplained = e.0 == crate::mtp::UNEXPLAINED;
+    if unexplained {
+        p.failed.lock().unwrap().push((from.to_string(), (e.0, name(dest).to_string())));
+    } else if name_refused(e) {
+        p.refused.lock().unwrap().push(from.to_string());
+    } else {
+        return false;
+    }
+    log!("paste: {from:?} left out, not made by the phone: {e:?}");
+    true
 }
 
 /// An item left out of the copy, `file` one the box counts, of `size` bytes with what stays with
@@ -22,7 +32,7 @@ pub(super) fn not_to_come(p: &Progress, file: bool, size: u64, was: u64) {
 }
 
 /// The folder `dest` made for `from`, if it is not there; `false` when the phone does not take its
-/// name, or refuses it for no reason it names (`name_left_out`). `merge`: in a merge, the names
+/// name, or refuses it for no reason it names (`left_to_say`). `merge`: in a merge, the names
 /// there, and whether it is below the folder merged: Undo is then told of one that was not there.
 pub(super) async fn make_folder(to: &Store, (from, dest): (&str, &str), merge: Option<(&mut Present, bool)>, p: &Progress) -> Result<bool, Error> {
     let mut new = false;
@@ -32,9 +42,8 @@ pub(super) async fn make_folder(to: &Store, (from, dest): (&str, &str), merge: O
     }
     let made = to.create_dir(dest).await;
     if let Err(e) = &made
-        && (name_refused(e) || matches!(to, Store::Mtp(phone) if phone.refuses_folder(dest, e).await?))
+        && left_to_say((from, dest), e, p)
     {
-        name_left_out(from, e, p);
         return Ok(false);
     }
     if new {
@@ -77,7 +86,7 @@ pub(super) async fn not_copied(op: &Store, (from, dest): (&str, &str), fail: Fai
     match fail {
         // The trash refused the file it would replace (#377).
         Fail::Stop(e) if e.0 == crate::fault::REPLACED_TRASH => p.not_replaced.lock().unwrap().push((from.to_string(), dest.to_string(), e)),
-        Fail::Stop(e) if name_refused(&e) => name_left_out(from, &e, p),
+        Fail::Stop(e) if left_to_say((from, dest), &e, p) => {}
         Fail::Stop(e) => return Err(e),
         Fail::Source(e) => left_out(op, from, e, p).await?,
     }

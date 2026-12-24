@@ -320,7 +320,7 @@ fn virtual_phone(dir: &Folder, what: &str, capacity: u64) -> (u64, Store, String
 }
 
 /// A folder the phone does not make and does not say why, its name one it would take (24/12):
-/// left out as one with a name refused, the rest goes on, the bar to its end. The same answer from
+/// left out, said among what was not copied with that reason, the rest goes on, the bar to its end. The same answer from
 /// a phone with no room left stops the paste, with nothing said left out, and so does a phone
 /// unplugged. The virtual phone says it (GeneralError) of a folder too far down for this
 /// computer's disk, whose paths end at 4096 bytes; a shorter name is taken there.
@@ -329,8 +329,8 @@ fn a_folder_the_phone_does_not_make_is_left_out_unless_it_is_full_or_gone() {
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for what in ["refused", "full", "gone"] {
         let album = format!("album{}", "-".repeat(200));
-        let photo = format!("pc/{album}/deep/a.jpg");
-        let dir = Folder::new(&format!("unnamed-{what}"), &[(&photo, PLAIN), ("pc/z.jpg", SPACED)]);
+        let (photo, inside) = (format!("pc/{album}/deep/a.jpg"), format!("pc/trip/{album}/b.jpg"));
+        let dir = Folder::new(&format!("unnamed-{what}"), &[(&photo, PLAIN), (&inside, PLAIN), ("pc/trip/y.jpg", SPACED), ("pc/z.jpg", SPACED)]);
         // Room for the hidden name of a file being written, not for the folder.
         let mut far = String::from("DCIM/");
         while let left @ 1.. = (4096 - 120_usize).saturating_sub(dir.0.join("phone").join(&far).as_os_str().len()) {
@@ -345,22 +345,26 @@ fn a_folder_the_phone_does_not_make_is_left_out_unless_it_is_full_or_gone() {
             mtp_rs::virtual_device::unregister_virtual_device(location);
             // The session of a virtual phone outlives it: asked in a new one.
             let serial = base.strip_prefix("mtp://").unwrap().trim_end_matches('/');
-            let r = runtime.block_on(crate::mtp::Phone::new(serial).refuses_folder(&format!("{far}{album}/"), &e));
-            assert!(r.is_err(), "a phone gone taken for a folder refused ({e:?}): {r:?}");
+            assert_eq!(e, (crate::mtp::UNEXPLAINED, album.clone()));
+            let answer = ("error-detail", mtp_rs::Error::Other { detail: "GeneralError".into() }.to_string());
+            let r = runtime.block_on(crate::mtp::Phone::new(serial).unexplained(&format!("{far}{album}/"), answer));
+            assert!(!["error-detail", crate::mtp::UNEXPLAINED].contains(&r.0), "a phone gone taken for a folder refused: {r:?}");
             continue;
         }
-        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&format!("{album}/"), "z.jpg"]), cut: true, text: String::new() };
+        let clip = Clip { op: store_of(&dir.0.join("pc")), base: PC.into(), paths: names(&[&format!("{album}/"), "trip/", "z.jpg"]), cut: true, text: String::new() };
         let (gone, r) = runtime.block_on(run(&clip, &phone, &base, &far, &HashMap::new(), &p));
         drop((phone, runtime));
         mtp_rs::virtual_device::unregister_virtual_device(location);
-        let refused = p.refused.lock().unwrap().clone();
+        assert!(p.refused.lock().unwrap().is_empty(), "{what}: not for its name");
+        let failed = p.failed.lock().unwrap().clone();
         if what == "full" {
-            assert_eq!((r, refused, gone), (Err(("error-phone-space", album.clone())), Vec::new(), Vec::new()));
+            assert_eq!((r, failed, gone), (Err(("error-phone-space", album.clone())), Vec::new(), Vec::new()));
         } else {
-            assert_eq!((r, refused, gone), (Ok(()), names(&[&format!("{album}/")]), names(&["z.jpg"])));
-            at_its_end(&p, 1, what);
+            assert_eq!((r, failed, gone), (Ok(()), [format!("{album}/"), format!("trip/{album}/")].map(|f| (f, (crate::mtp::UNEXPLAINED, album.clone()))).to_vec(), names(&["z.jpg"])));
+            at_its_end(&p, 2, what);
         }
-        assert_eq!(std::fs::read_to_string(dir.0.join(&photo)).unwrap(), PLAIN, "{what}: the original");
+        let left = [&photo, &inside, "pc/trip/y.jpg"].map(|f| std::fs::read_to_string(dir.0.join(f)).ok());
+        assert_eq!(left, [PLAIN, PLAIN, SPACED].map(|c| Some(c.to_string())), "{what}: the originals");
     }
 }
 

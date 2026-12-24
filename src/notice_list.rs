@@ -246,8 +246,8 @@ mod tests {
         let it = I18n::new("it");
         let entries = ["/home/demo/viaggio/Moth.jpg", "/altrove/b.jpg"].map(|path| Entry::below("/home/demo/", path)).into_iter().collect();
         let n = told(&it, String::new(), ["In B.", "In /A/B/."], vec![Part::of(&it, "copy-failed-heading", "copy-failed-why", entries)]);
-        assert_eq!(plain(&n.text), "In B.\n\n2 file non copiati\n- /altrove/b.jpg\n- viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
-        assert_eq!(n.copy.unwrap(), "In /A/B/.\n\n2 file non copiati\n- /altrove/b.jpg\n- /home/demo/viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
+        assert_eq!(plain(&n.text), "In B.\n\n2 elementi non copiati\n- /altrove/b.jpg\n- viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
+        assert_eq!(n.copy.unwrap(), "In /A/B/.\n\n2 elementi non copiati\n- /altrove/b.jpg\n- /home/demo/viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
         // Nothing left out: Copy still has the whole folder.
         assert_eq!(told(&it, String::new(), ["In B.", "In /A/**B**/."], Vec::new()).copy.as_deref(), Some("In /A/B/."));
     }
@@ -277,7 +277,7 @@ mod tests {
         for (why, sentence) in [("", ""), ("copy-failed-why", "The original stayed where it was.\n")] {
             let part = Part::named(&en, "copy-failed-heading", why, &["a.jpg".to_string()]).because(Some("Made up.".into()));
             let n = told(&en, String::new(), ["x", "x"], vec![part]);
-            let want = format!("x\n\n1 file not copied\n- a.jpg\n\n{sentence}Made up.");
+            let want = format!("x\n\n1 item not copied\n- a.jpg\n\n{sentence}Made up.");
             assert_eq!((plain(&n.text), n.copy.unwrap()), (want.clone(), want));
         }
     }

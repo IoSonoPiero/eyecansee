@@ -466,7 +466,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     let (new, old) = source::save_names(path);
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
-    write(new.clone()).await.map_err(|e| if e.0 == crate::mtp::NAME_REFUSED { (e.0, own.to_string()) } else { e })?;
+    write(new.clone()).await.map_err(|e| if [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED].contains(&e.0) { (e.0, own.to_string()) } else { e })?;
     #[cfg(test)]
     seen::meanwhile::run(path);
     if let Some(reread) = &reread

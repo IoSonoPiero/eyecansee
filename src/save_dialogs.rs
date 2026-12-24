@@ -947,7 +947,7 @@ pub(crate) mod tests {
     #[test]
     fn the_end_of_a_work_drawn() {
         use eframe::egui;
-        let text = format!("3 files copied to **Trip**.\n\n5 MB in 2 s.\n\n**1 file not copied**\n- **{}**\n\nIts original stayed where it was.", super::md("trip/b.jpg"));
+        let text = format!("3 files copied to **Trip**.\n\n5 MB in 2 s.\n\n**1 item not copied**\n- **{}**\n\nIts original stayed where it was.", super::md("trip/b.jpg"));
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::fonts());
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
@@ -973,7 +973,7 @@ pub(crate) mod tests {
         let body = egui::TextStyle::Body.resolve(&ctx.global_style());
         let line = ctx.global_style().spacing.item_spacing.y + ctx.fonts_mut(|f| f.row_height(&body));
         let at = |words: &str| drawn.iter().find(|t| t.0 == words).unwrap_or_else(|| panic!("{words:?} not drawn: {drawn:?}")).clone();
-        let words = ["3 files copied to Trip.", "5 MB in 2 s.", "1 file not copied", "trip/b.jpg", "Its original stayed where it was."];
+        let words = ["3 files copied to Trip.", "5 MB in 2 s.", "1 item not copied", "trip/b.jpg", "Its original stayed where it was."];
         assert_eq!(words.map(|w| at(w).2), [false, false, true, false, false], "in bold: {drawn:?}");
         let tops = words.map(|w| at(w).1);
         let gaps = [tops[1] - tops[0], tops[2] - tops[1], tops[3] - tops[2], tops[4] - tops[3]];

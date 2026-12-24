@@ -30,7 +30,6 @@ mod busy;
 mod cache;
 mod download;
 mod events;
-mod folder_refused;
 mod gone;
 mod left;
 mod paced;
@@ -50,6 +49,7 @@ pub(crate) mod turn;
 #[cfg(test)]
 mod two_phones;
 mod undo;
+mod unexplained;
 mod unseen;
 mod wait;
 mod whole;
@@ -57,7 +57,7 @@ mod whole;
 pub(crate) use across::alone_limit;
 #[cfg(test)]
 pub(crate) use cache::{READ, REFUSED};
-pub(crate) use {across::unanswering, refused::NAME_REFUSED};
+pub(crate) use {across::unanswering, refused::NAME_REFUSED, unexplained::UNEXPLAINED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
@@ -640,7 +640,11 @@ impl Phone {
         if part::may_be_refused(source::name(dir).trim_end_matches(['.', ' '])) {
             self.takes_name((&storage, parent), dir).await?;
         }
-        let h = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await.map_err(error)?;
+        let made = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await;
+        let h = match made {
+            Ok(h) => h,
+            Err(e) => return Err(self.unexplained(dir, error(e)).await),
+        };
         self.handles.lock().unwrap().insert(dir.to_string(), h);
         self.read_whole(dir, std::time::Duration::ZERO);
         Ok(())

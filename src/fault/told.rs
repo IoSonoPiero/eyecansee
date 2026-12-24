@@ -115,8 +115,9 @@ pub(crate) fn job_failed(name: &str, e: &str) -> source::Error {
     ("batch-failed", format!("{name}: {id}\u{1}"))
 }
 
-/// The errors of a name a phone does not take: refused by it, or longer than MTP holds.
-pub(crate) const REFUSED_NAME: [&str; 2] = [crate::mtp::NAME_REFUSED, "error-name-too-long"];
+/// The errors of a name a phone does not take: refused by it, or longer than MTP holds; and of a
+/// file it did not make, naming no reason.
+pub(crate) const REFUSED_NAME: [&str; 3] = [crate::mtp::NAME_REFUSED, "error-name-too-long", crate::mtp::UNEXPLAINED];
 
 /// The error of `REFUSED_NAME` that the text `e` of an upload carries as "id\u{1}detail"
 /// (`batch_files::upload_as`); `None` for any other text.
@@ -205,6 +206,9 @@ mod tests {
         assert_eq!(en.error(id, &detail), "a.png: no space left on the disk");
         let (id, detail) = job_failed("c.mp4", "Conversion failed!");
         assert_eq!(en.error(id, &detail), "c.mp4: unexpected error");
+        // Not made by a phone that gives no reason: the sentence of a picture, which names it.
+        let (id, detail) = job_failed("d.mp4", "error-phone-not-made\u{1}d.mp4");
+        assert_eq!((id, detail.as_str()), (crate::mtp::UNEXPLAINED, "d.mp4"));
         // As it was sent before: the kind recognised, the name lost.
         assert!(!it.error("batch-failed", &format!("a.png: {FULL}")).contains("a.png"));
     }

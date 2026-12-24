@@ -287,7 +287,7 @@ const NAMED: [&str; 11] = [
 ];
 
 /// Ids with a sentence of a few words (`<id>-brief`), for the lists of the messages (`I18n::brief`).
-const BRIEF: [&str; 7] = [
+const BRIEF: [&str; 8] = [
     crate::model_gltf::MISSING_BIN,
     crate::model_gltf::OUTSIDE_BIN,
     crate::model_gltf::DAMAGED_INSIDE,
@@ -295,6 +295,7 @@ const BRIEF: [&str; 7] = [
     crate::model_gltf::CUT,
     crate::model_gltf::CUT_SIZES,
     SERVER_CUT,
+    crate::mtp::UNEXPLAINED,
 ];
 
 /// Ids whose sentence says all the user can act on (Fable's reading of the texts, 7/12): the

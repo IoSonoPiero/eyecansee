@@ -102,4 +102,34 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&dcim).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["there"], "on the phone");
     }
+
+    /// A folder the phone does not make and gives no reason for (24/12): said with its name and
+    /// what to try, not "device error: GeneralError". A folder of this computer nothing can be
+    /// written in, for the virtual phone.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_not_made_for_no_reason_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        if own_folder("new_folder::tests::a_folder_not_made_for_no_reason_is_said") {
+            return;
+        }
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = folder("new-folder-unexplained", &[]);
+        let dcim = root.join("phone/DCIM");
+        std::fs::create_dir_all(dcim.join("there")).unwrap();
+        // A made-up serial.
+        let serial = format!("eyecansee-test-new-unexplained-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let mut h = Harness::start(&format!("mtp://{serial}/Internal storage/DCIM/"));
+        h.until(|a| a.listings.get(&a.dir).is_some_and(|l| l.is_ok()), "the folder of the phone listed");
+        let shut = |mode| std::fs::set_permissions(&dcim, std::fs::Permissions::from_mode(mode)).unwrap();
+        shut(0o555);
+        h.app.loader.as_ref().unwrap().make_folder(format!("{}holiday/", h.app.dir));
+        h.until(|a| a.error.is_some(), "the refusal said");
+        shut(0o755);
+        assert_eq!(h.app.error, Some(h.app.i18n.error(crate::mtp::UNEXPLAINED, "holiday")));
+        drop(h);
+        unregister_virtual_device(device.location_id);
+    }
 }

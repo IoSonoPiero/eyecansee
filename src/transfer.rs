@@ -298,15 +298,17 @@ fn to_windows(to: &Store) -> bool {
 
 /// Whether `e` is a phone refusing the name of a file or a folder, before any of it is sent (asked
 /// first, `mtp::NAME_REFUSED`, or longer than MTP holds): it is left out as the names of `allowed`
-/// are (`name_left_out`), a folder with all it holds, its original stays, and the paste goes on
+/// are (`left_out::left_to_say`), a folder with all it holds, its original stays, and the paste goes on
 /// with the others.
 fn name_refused(e: &Error) -> bool {
     matches!(e.0, crate::mtp::NAME_REFUSED | "error-name-too-long")
 }
 
-/// Whether something below the folder `src` was left out (`allowed`): its original stays.
+/// Whether something below the folder `src` was left out (`allowed`), or a folder there, or itself,
+/// that the phone did not make: its original stays. Not for a file that failed: it stays alone.
 fn left_below(src: &str, p: &Progress) -> bool {
-    src.ends_with('/') && p.refused.lock().unwrap().iter().any(|r| r.starts_with(src))
+    let failed = |p: &Progress| p.failed.lock().unwrap().iter().any(|(f, _)| f.ends_with('/') && f.starts_with(src));
+    src.ends_with('/') && (p.refused.lock().unwrap().iter().any(|r| r.starts_with(src)) || failed(p))
 }
 
 /// Whether the paste of `clip` into `to_dir` of `to` is one the phone copies by itself inside
@@ -514,7 +516,7 @@ fn skips(clip: &Clip, here: &HashSet<String>, choices: &HashMap<String, Choice>)
 
 /// A folder and everything to copy from below it: (source, destination, size). `make`: the folder
 /// made at once, unless a check can still stop the move (`checked`); `copy_item` makes it anyway.
-/// Nothing of a folder whose name the phone does not take (`name_left_out`).
+/// Nothing of a folder the phone does not make (`left_out::left_to_say`).
 async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, bool), p: &Progress) -> Result<List, Error> {
     // Made before looking inside, which can take seconds on a phone: the folder shows up at once.
     if make {
