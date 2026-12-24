@@ -434,11 +434,10 @@ fn an_original_that_changes_meanwhile() {
     let p = Progress::default();
     for other in [&b"0123456789+"[..], b"012345678", b"9876543210"] {
         let src = d.put("a", b"0123456789");
+        crate::test_wait::an_hour_old(&src);
         let mut one = list::read(std::slice::from_ref(&src), &p).unwrap().items.remove(0);
         let (file, stamp) = list::open(&src).unwrap();
         one.stamp = stamp;
-        // The clock of the disks goes by steps of a few milliseconds.
-        std::thread::sleep(Duration::from_millis(20));
         let (written, mut sent) = (std::fs::write(&src, other), Vec::new());
         let r = list::send(&file, &one, &mut sent, &p);
         if cfg!(windows) {
@@ -717,16 +716,18 @@ fn the_start_does_not_wait_for_a_folder_that_does_not_answer() {
 fn a_decryption_cut_short_is_written_down() {
     let d = Dir::new("cut");
     std::fs::create_dir(d.at("out")).unwrap();
-    std::fs::File::create(d.at("big")).unwrap().set_len(64 << 20).unwrap();
+    std::fs::File::create(d.at("big")).unwrap().set_len(4 << 20).unwrap();
     let sealed = lock(&[d.at("big")], &d.at("big.age")).unwrap().path;
     let (p, hidden) = (Progress::default(), crate::trash::part_name(&d.at("out/big"), 0));
     let said = std::thread::scope(|s| {
+        // Stopped after its first piece, the file in clear begun.
+        let (reached, go) = p.part_way(Phase::Decrypting);
         let running = s.spawn(|| decrypt(&sealed, &d.at("out"), &good(), &p));
-        while !hidden.exists() && !running.is_finished() {
-            std::thread::yield_now();
-        }
+        reached.recv_timeout(crate::test_wait::limit(60)).expect("nothing decrypted");
+        assert!(hidden.exists(), "the file in clear not under its hidden name");
         let said = notes_of(&d, &hidden);
         p.cancel.store(true, Ordering::Relaxed);
+        drop(go);
         assert!(matches!(running.join().unwrap(), Err(Error::Stopped)));
         said
     });
