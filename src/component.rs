@@ -95,7 +95,7 @@ pub const FFMPEG: Option<Component> = Some(Component {
 /// (`tools/occt/`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh` (Ubuntu 22.04,
 /// libstdc++ inside: 28 MB, 11 MB compressed). A program of its own since 8.0.2-2 (#175), shown as
 /// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release. Today it
-/// is 8.0.2-3, built on 24/12 from b6b9a039, still shown as 2.0: no published version had 8.0.2-2.
+/// is 8.0.2-3, built on 24/12 from ed458e08, still shown as 2.0: no published version had 8.0.2-2.
 #[cfg(not(windows))]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
@@ -103,8 +103,8 @@ pub const OCCT: Option<Component> = Some(Component {
     file: crate::occt_engine::PROGRAM,
     url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-3.tar.gz",
     archive: true,
-    sha256: "bff170a2de901f5811258077d74ad1cb5ebf993a987fd9b44e902feaa0f88a9e",
-    size: 11_230_339,
+    sha256: "2a692d949203077a8185afaf6fd228c9b05bc9535f238b0a7e6a4b30c34aec70",
+    size: 11_226_727,
     shown: "2.0",
 });
 
