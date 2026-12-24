@@ -52,9 +52,9 @@ pub(super) fn same_name(handles: &Handles, dir: &str, name: &str) -> bool {
 }
 
 /// `path` deleted, moved or renamed: forgotten, a folder with the paths below it. A file only
-/// by its exact path: "a.jpg.xmp" starts with "a.jpg" and is still there (audit 2.12).
-pub(super) fn forget(handles: &mut Handles, path: &str) {
-    handles.retain(|p, _| if path.ends_with('/') { !p.starts_with(path) } else { p != path });
+/// by its exact path: "a.jpg.xmp" starts with "a.jpg" and is still there (audit 2.12). What was forgotten.
+pub(super) fn forget(handles: &mut Handles, path: &str) -> Vec<(String, ObjectHandle)> {
+    handles.extract_if(|p, _| if path.ends_with('/') { p.starts_with(path) } else { p == path }).collect()
 }
 
 /// `path` deleted, moved or renamed: a folder and the folders below it are no longer read whole.
