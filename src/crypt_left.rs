@@ -41,6 +41,11 @@ impl State {
     }
 }
 
+/// The title of the window of `n` files, and of the message of `n` that are still there.
+pub(crate) fn title(i18n: &I18n, n: usize) -> String {
+    i18n.t_args("crypt-start-title", &[("n", &n.to_string())])
+}
+
 /// The text of the window of `files` (Markdown). That they may be the only copies is said before
 /// where they are: under a long list, or in a small window, it was out of sight as it opened.
 fn said(i18n: &I18n, files: &[Remaining]) -> String {
@@ -107,12 +112,13 @@ impl App {
 
     fn crypt_left_window(&mut self, ctx: &egui::Context) {
         let i18n = &self.i18n;
-        let text = said(i18n, &self.crypt.left.windows[0]);
+        let files = &self.crypt.left.windows[0];
+        let (title, text) = (title(i18n, files.len()), said(i18n, files));
         // Esc is Later; Enter presses the highlighted button (`confirm::buttons`).
         let esc = (crate::confirm::answer(ctx, &mut self.key_answer, ID) == Some(false)).then_some(1);
         let labels = [(i18n.t("menu-delete-permanent"), true), (i18n.t("kept-start-later"), true)];
         let pressed = crate::ask_look::modal(ctx, ID, |ui| {
-            crate::ask_look::told(ui, Some(Sign::Warning), &i18n.t("crypt-start-title"), &text, 1.0, &mut |ui| crate::ask_look::words(ui, &text, true, true));
+            crate::ask_look::told(ui, Some(Sign::Warning), &title, &text, 1.0, &mut |ui| crate::ask_look::words(ui, &text, true, true));
             crate::ask_look::buttons(ui, ID, &labels, 1, &[])
         });
         match pressed.or(esc) {

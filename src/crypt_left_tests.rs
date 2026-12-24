@@ -162,6 +162,7 @@ fn the_only_copy_is_told_apart() {
     press(&mut h, 1);
     press(&mut h, 1);
     h.until(|a| a.notice.is_some(), "what was not deleted");
+    assert_eq!(h.app.notice.as_ref().unwrap().title, title(&h.app.i18n, 2));
     let told = h.app.notice.as_ref().map(|n| (n.warning, crate::save_dialogs::plain(&n.text))).unwrap();
     assert!(told.0 && told.1.contains("2 originals not destroyed") && told.1.contains(&h.app.i18n.t("crypt-left-no-copy")), "{}", told.1);
     assert!(HIDDEN.iter().all(|n| dir.join(n).exists()));
@@ -197,6 +198,14 @@ fn the_only_copy_is_told_apart() {
     press(&mut h, 1);
     press(&mut h, 1);
     h.until(|_| !other.join(HIDDEN[1]).exists() && !note.exists(), "deleted");
+}
+
+/// The title says one or more.
+#[test]
+fn the_title_counts_them() {
+    for (lang, one, more) in [("en", "Original not destroyed", "Originals not destroyed"), ("it", "Originale non distrutto", "Originali non distrutti")] {
+        assert_eq!([1, 2, 12].map(|n| title(&I18n::new(lang), n)), [one, more, more]);
+    }
 }
 
 /// One written over already is not told of, its encrypted file there or not: the file and its note

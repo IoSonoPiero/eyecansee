@@ -3789,7 +3789,10 @@ crypt-left-refused = it is untouched, the system did not let it be destroyed: { 
 crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted. { $reason }
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
-crypt-start-title = Original not destroyed
+crypt-start-title = { $n ->
+    [one] Original not destroyed
+   *[other] Originals not destroyed
+}
 crypt-start-left = { $n ->
     [one] The destruction of the originals was interrupted, and EyeCanSee could not finish it for this file.
 
