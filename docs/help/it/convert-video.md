@@ -4,7 +4,7 @@ Converte i video in un altro formato o in un'altra misura, li ruota, li fa più 
 
 ## Avviare la conversione
 
-Seleziona i video nella griglia (si possono selezionare anche immagini) e scegli ![Converti…](icon://scaling) **Converti…** dalla barra strumenti, dal menu **Strumenti** (**Ctrl + B**) o dal clic destro. Se tra i file ci sono video, la finestra ha una parte **Video**. La rotazione, le riflessioni e la destinazione funzionano come per le immagini; tra le dimensioni si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: vedi [Convertire e ridimensionare le immagini](convert.md).
+Seleziona i video nella griglia (si possono selezionare anche immagini) e scegli ![Converti…](icon://scaling) **Converti…** dalla barra strumenti, dal menu **Strumenti** (**Ctrl + B**) o dal clic destro. Se tra i file ci sono video, la finestra ha un riquadro **Video**. La rotazione, le riflessioni e la destinazione funzionano come per le immagini; tra le dimensioni si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: vedi [Convertire e ridimensionare le immagini](convert.md).
 
 ## FFmpeg
 
@@ -56,7 +56,7 @@ Un video senza audio resta fuori e alla fine viene elencato.
 
 ## Convertire i file audio
 
-**Converti…** lavora anche sui file audio, anche su molti insieme: se tra i file selezionati ci sono file audio, la finestra ha una parte **File audio**. Scegli il **Formato** (MP3, AAC (M4A), Opus, FLAC, WAV od Ogg Vorbis; compaiono solo quelli che l'FFmpeg in uso sa scrivere) e, tranne per FLAC e WAV che non perdono niente, la **Qualità**. Poi la destinazione, come per le immagini, e **Converti**. Gli originali non vengono toccati: ogni file nuovo ha il nome dell'originale con la nuova estensione, per esempio `canzone.mp3` da `canzone.flac`.
+**Converti…** lavora anche sui file audio, anche su molti insieme: se tra i file selezionati ci sono file audio, la finestra ha un riquadro **File audio**. Scegli il **Formato** (MP3, AAC (M4A), Opus, FLAC, WAV od Ogg Vorbis; compaiono solo quelli che l'FFmpeg in uso sa scrivere) e, tranne per FLAC e WAV che non perdono niente, la **Qualità**. Poi la destinazione, come per le immagini, e **Converti**. Gli originali non vengono toccati: ogni file nuovo ha il nome dell'originale con la nuova estensione, per esempio `canzone.mp3` da `canzone.flac`.
 
 I tag (titolo, artista, album, traccia…) restano. Resta anche la copertina in MP3, M4A e FLAC; Opus, Ogg Vorbis e WAV non hanno posto per la copertina. Come per i video serve FFmpeg: se il computer non ce l'ha, la finestra propone di scaricarlo.
 

@@ -10,7 +10,7 @@ For one image with a live preview use [Save as](save-as.md). Videos go through t
 
 1. In the grid, select the images (see [Selecting files](selection.md)). With nothing selected, the image under the cursor is used.
 2. Click ![Convert…](icon://scaling) in the toolbar, or choose **Tools > Convert…** (**Ctrl + B**), or right-click one of the selected files and choose **Convert…**. The window opens at the format choice, with the size **Unchanged** and no rotation or flip; **Resize > Custom…** opens it at the size choice (see below).
-3. Make your choices in the window and click **Convert**.
+3. Make your choices in the window and click **Convert**. Each part has a box of its own: **Format**, **Rotate and flip**, **Size**, **Where**, and one for the videos or the audio files when there are some.
 
 The window works on photos, videos and audio files (see [Converting videos](convert-video.md)). Other files you selected (3D models, CAD drawings) are left out: the window says how many, the summary at the end which ones. It does not work from the viewer, and only one conversion runs at a time.
 
@@ -61,11 +61,15 @@ Good to know:
 
 ## Rotate and flip
 
+This part is closed when the window opens, and its row says what is chosen: **No rotation**, or for example **Flip horizontally, 90° clockwise**. Click the row to open it, and again to close it.
+
 - **No rotation**, **90° clockwise**, **180°** or **90° anticlockwise**.
 - **Flip horizontally** and **Flip vertically**. With a rotation too, the flips come first, then the rotation.
 - JPEG photos that are only rotated, in their own format, are rotated without losing quality when their size allows it, as Save does.
 
 ## Size
+
+Choose the kind of size from the list; next to it are the numbers to write for that kind, if it has any.
 
 - **Unchanged**.
 - **Percent of the original** (50% by default).
@@ -73,9 +77,9 @@ Good to know:
 - **Long side**, **Short side**, **Width** or **Height** of a given number of pixels, keeping the proportions: a long side of 1920 makes landscape and portrait photos alike 1920 pixels on their longer side.
 - **Exactly, cropped in the middle**: exactly the size written; what does not fit the proportions is cut off equally on both sides.
 - **Exactly, stretched**: exactly the size written, with the image stretched or squeezed to fit.
-- With videos among the selected files, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for images only.
-- **Enlarge smaller files too**: off by default, so images already smaller than the size asked stay as they are (with an exact size, no side grows larger than the original's). In the format **Same as the original**, an image that would come out the same as the original gets no copy, and the message names it.
-- **Filter**, how the new pixels are worked out: **Lanczos** (sharpest, the default), **Catmull-Rom**, **Gaussian** (soft), **Bilinear** (fast), **Nearest pixel** (keeps the hard edges of pixel art).
+- With videos among the selected files, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for images only, and are greyed out in the list.
+- **Enlarge smaller files too**, there once a size is chosen: off by default, so images already smaller than the size asked stay as they are (with an exact size, no side grows larger than the original's). In the format **Same as the original**, an image that would come out the same as the original gets no copy, and the message names it.
+- **Filter**, also there once a size is chosen, for images: it says how the new pixels are worked out. Choose among **Lanczos** (sharpest, the default), **Catmull-Rom**, **Gaussian** (soft), **Bilinear** (fast), **Nearest pixel** (keeps the hard edges of pixel art).
 
 If nothing would change (same format, same size, no rotation), **Convert** (or **Resize**) stays off and a red line says so: the images would only lose quality.
 
@@ -83,7 +87,7 @@ If nothing would change (same format, same size, no rotation), **Convert** (or *
 
 - **Next to the originals**.
 - **In the subfolder**, with the name you write ("converted" by default). If it does not exist it is created, and removed again when nothing was saved in it (the work cancelled at once, or no file that could be converted).
-- **In another folder, also on another device**: type a folder or an address as in the address bar (`mtp://…` for a phone, `sftp://…` for a server), or click **Browse…**. The chooser shows your home folder, the disks, the connected phones and the saved servers on the left: click a folder to go into it, then **Use this folder**. A saved server opens in the folder it starts in, as in the grid. ![New folder](icon://folder-plus) next to the address makes a new folder there: a small window asks for its name, as **New folder** does in the grid ("New folder" already written and selected); type the one you want, then **Enter** or **Create**. The chooser then goes into it.
+- **In another folder, also on another device**: type a folder or an address as in the address bar (`mtp://…` for a phone, `sftp://…` for a server), or click **Browse…**; the field and the button appear when you choose this. The chooser shows your home folder, the disks, the connected phones and the saved servers on the left: click a folder to go into it, then **Use this folder**. A saved server opens in the folder it starts in, as in the grid. ![New folder](icon://folder-plus) next to the address makes a new folder there: a small window asks for its name, as **New folder** does in the grid ("New folder" already written and selected); type the one you want, then **Enter** or **Create**. The chooser then goes into it.
 
 A name already taken gets " (2)": nothing is ever written over a file. So you can, for example, convert the photos of a phone straight into a folder of the computer.
 

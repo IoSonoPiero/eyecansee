@@ -4,7 +4,7 @@ Converts videos into another format or size, rotates them, makes them smaller or
 
 ## Starting
 
-Select the videos in the grid (images can be selected too) and choose ![Convert…](icon://scaling) **Convert…** from the toolbar, the **Tools** menu (**Ctrl + B**) or the right-click menu. When there are videos among the files, the window has a **Videos** section. Rotate and flip and the destination work as they do for images; of the sizes only **Unchanged**, **Percent of the original** and **Inside** can be chosen: see [Converting and resizing images](convert.md).
+Select the videos in the grid (images can be selected too) and choose ![Convert…](icon://scaling) **Convert…** from the toolbar, the **Tools** menu (**Ctrl + B**) or the right-click menu. When there are videos among the files, the window has a **Videos** box. Rotate and flip and the destination work as they do for images; of the sizes only **Unchanged**, **Percent of the original** and **Inside** can be chosen: see [Converting and resizing images](convert.md).
 
 ## FFmpeg
 
@@ -56,7 +56,7 @@ A video without audio is left out and listed at the end.
 
 ## Converting audio files
 
-**Convert…** works on audio files too, even many at once: when there are audio files among the selected files, the window has an **Audio files** section. Choose the **Format** (MP3, AAC (M4A), Opus, FLAC, WAV or Ogg Vorbis; only those that the FFmpeg in use can write are listed) and, except for FLAC and WAV, which lose nothing, the **Quality**. Then the destination, as for images, and **Convert**. The originals are not touched: each new file has the original's name with the new extension, for example `song.mp3` from `song.flac`.
+**Convert…** works on audio files too, even many at once: when there are audio files among the selected files, the window has an **Audio files** box. Choose the **Format** (MP3, AAC (M4A), Opus, FLAC, WAV or Ogg Vorbis; only those that the FFmpeg in use can write are listed) and, except for FLAC and WAV, which lose nothing, the **Quality**. Then the destination, as for images, and **Convert**. The originals are not touched: each new file has the original's name with the new extension, for example `song.mp3` from `song.flac`.
 
 The tags (title, artist, album, track…) are kept. The cover is kept too in MP3, M4A and FLAC; Opus, Ogg Vorbis and WAV have no room for it. As with videos, FFmpeg is needed: if the computer does not have it, the window offers to download it.
 
