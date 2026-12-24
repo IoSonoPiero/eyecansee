@@ -78,6 +78,11 @@ pub(crate) fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: 
 /// than the bytes of the same name).
 const NAME_MAX: usize = 255;
 
+/// The longest hidden name made here: a phone takes 254 UTF-16 units (MTP), and refused the save
+/// over a file whose name has 240-254 characters (24/12). Up to 0.79.0 it was `NAME_MAX`: a name
+/// cut then is still told (`owner`).
+const HIDDEN_MAX: usize = 254;
+
 /// The two hidden paths of `path` while it is saved over itself: new file, original.
 pub fn save_names(path: &str) -> (String, String) {
     let (dir, own) = (parent(path), name(path));
@@ -95,11 +100,11 @@ pub fn moving_name(path: &str) -> String {
 }
 
 /// Whether the hidden name an original `name` of a move steps aside under (`moving_name`) holds
-/// the whole of it: at most 237 bytes. Over that it is cut, and a listing gives such an original
+/// the whole of it: at most 236 bytes. Over that it is cut, and a listing gives such an original
 /// its name back only by the names there (`owner`), never while it is aside: a move does not put
 /// it aside (`transfer::originals`, Piero, 7/12).
 pub fn moving_name_whole(name: &str) -> bool {
-    1 + name.len() + MOVING.len() <= NAME_MAX
+    1 + name.len() + MOVING.len() <= HIDDEN_MAX
 }
 
 /// Whether a folder's name is that of a folder a move put aside (`moving_name`): the only hidden
@@ -161,15 +166,20 @@ pub fn is_paste(name: &str) -> bool {
     pasted(name).is_some()
 }
 
-/// ".name" + `end`; for a name too long for that (a paste over a file of 241-255 characters
+/// ".name" + `end`; for a name too long for that (a paste over a file of 240-255 characters
 /// failed with "name not accepted"), the name cut, with "~" and a hash of the whole name, to fit.
 fn hidden(own: &str, end: &str) -> String {
+    hidden_within(own, end, HIDDEN_MAX)
+}
+
+/// `hidden`, `max` bytes at most.
+fn hidden_within(own: &str, end: &str, max: usize) -> String {
     let full = format!(".{own}{end}");
-    if full.len() <= NAME_MAX {
+    if full.len() <= max {
         return full;
     }
     let tag = format!("~{:08x}", fnv(own));
-    let mut cut = NAME_MAX - 1 - tag.len() - end.len();
+    let mut cut = max - 1 - tag.len() - end.len();
     while !own.is_char_boundary(cut) {
         cut -= 1;
     }
@@ -197,7 +207,7 @@ fn inner(name: &str) -> Option<(&str, bool)> {
 /// Whether `n`, what a hidden `name` holds of the item's own, is only its beginning (`hidden`).
 fn cut(name: &str, n: &str) -> bool {
     let tagged = n.rsplit_once('~').is_some_and(|(_, h)| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-    tagged && name.len() + 3 >= NAME_MAX
+    tagged && name.len() + 3 >= HIDDEN_MAX
 }
 
 /// The image a name of `save_names`, or of `paste_name`, belongs to: an error about the hidden file
@@ -219,7 +229,7 @@ fn owner(dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
     }
     let end = ENDS.into_iter().find(|end| own.ends_with(end))?;
     let saving: Vec<String> = SAVING.lock().unwrap().iter().filter(|p| parent(p) == dir).map(|p| name(p).to_string()).collect();
-    names.iter().chain(&saving).find(|n| hidden(n, end) == own).cloned()
+    names.iter().chain(&saving).find(|n| [HIDDEN_MAX, NAME_MAX].iter().any(|&max| hidden_within(n, end, max) == own)).cloned()
 }
 
 /// Is the hidden file `file` of `dir` that of an image this process is saving (`SAVING`)?
@@ -723,10 +733,15 @@ mod tests {
         let long = format!("{}.jpg", "é".repeat(124));
         let (new, old) = save_names(&format!("d/{long}"));
         let (new, old) = (name(&new).to_string(), name(&old).to_string());
-        assert!(new.len() <= NAME_MAX && old.len() <= NAME_MAX && leftover(&new) && leftover(&old), "{new}");
+        assert!(new.len() <= HIDDEN_MAX && old.len() <= HIDDEN_MAX && leftover(&new) && leftover(&old), "{new}");
         assert!(long.starts_with(saved_image(&new)) && saved_image(&new).len() > 200);
         assert_eq!(owner("d/", &new, &HashSet::from([long.clone()])), Some(long.clone()));
         assert_eq!(owner("d/", &new, &HashSet::new()), None);
+        // Cut by a version up to 0.79.0, at 255 bytes: its image is still found.
+        let ascii = format!("{}.jpg", "a".repeat(246));
+        let before = hidden_within(&ascii, OLD, NAME_MAX);
+        assert_eq!((before.len(), save_names(&ascii).1.len()), (255, 254));
+        assert_eq!(owner("d/", &before, &HashSet::from([ascii.clone()])), Some(ascii));
 
         // In a folder of its own, as `recover_leftovers`: `SAVING` is shared by the tests running in
         // parallel and holds paths without their store, and `long_name_replaced` saves the same

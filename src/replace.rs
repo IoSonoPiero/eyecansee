@@ -465,7 +465,8 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     let own = source::name(path);
     let (new, old) = source::save_names(path);
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
-    write(new.clone()).await?;
+    // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
+    write(new.clone()).await.map_err(|e| if e.0 == crate::mtp::NAME_REFUSED { (e.0, own.to_string()) } else { e })?;
     #[cfg(test)]
     seen::meanwhile::run(path);
     if let Some(reread) = &reread
@@ -1050,5 +1051,57 @@ mod tests {
         assert!(while_writing, "the paste not told to the other windows while it writes");
         assert!(!held_after, "still told once done");
         assert_eq!(content, b"new");
+    }
+
+    /// A video turned and saved over itself on a phone that refuses the hidden name its new file
+    /// is written under (24/12): said with the name of the video, not the hidden one, and the video
+    /// stays as it was, with nothing left beside it. One of the longest name a phone holds is
+    /// saved: its hidden name was one character too long for MTP. On mtp-rs's virtual phone, which
+    /// refuses what the disks here do: a name of Windows, a folder that takes nothing elsewhere.
+    #[test]
+    fn a_video_saved_under_a_name_the_phone_refuses() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-turned-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dcim = root.join("phone/DCIM");
+        std::fs::create_dir_all(&dcim).unwrap();
+        let turned = root.join("turned.mp4");
+        std::fs::write(&turned, b"made-up video, turned").unwrap();
+        let (asked, long) = ("what?.mp4", format!("{}.mp4", "a".repeat(250)));
+        for name in [asked, &long] {
+            if cfg!(not(windows)) || name != asked {
+                std::fs::write(dcim.join(name), b"made-up video").unwrap();
+            }
+        }
+        // A made-up serial.
+        let serial = format!("eyecansee-test-turned-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let save = |name: &str| rt.block_on(replace_with_file(&phone, &format!("Internal storage/DCIM/{name}"), &turned, Deletion::Permanent, &Seen { stamp: None, sha: None }));
+        #[cfg(unix)]
+        let takes = |mode| std::fs::set_permissions(&dcim, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        #[cfg(unix)]
+        takes(0o555);
+        let refused = save(asked);
+        #[cfg(unix)]
+        takes(0o755);
+        let kept = std::fs::read(dcim.join(asked)).ok();
+        let whole = save(&long);
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        let mut left: Vec<String> = std::fs::read_dir(&dcim).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let saved = std::fs::read(dcim.join(&long)).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(refused, Err((crate::mtp::NAME_REFUSED, asked.to_string())));
+        assert_eq!((whole, saved), (Ok(()), b"made-up video, turned".to_vec()), "the longest name");
+        if cfg!(windows) {
+            assert_eq!(left, [long]);
+        } else {
+            assert_eq!((kept, left), (Some(b"made-up video".to_vec()), vec![long, asked.to_string()]));
+        }
     }
 }
