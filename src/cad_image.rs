@@ -427,7 +427,7 @@ pub(crate) mod tests {
     /// NV (doubts of 16/12, other 9; 16/12 CQI): `cad_svg::options` looked for each picture placed
     /// among all those kept one by one: a made-up drawing of 4000 different tiny pictures, each
     /// placed once, looked at 7 998 000 of them, and the time to draw grew as the square of the
-    /// pictures (16 000: 1.1 s, 64 000: 17.7 s on IronManL, against 0.2 and 0.6 s for as many
+    /// pictures (16 000: 1.1 s, 64 000: 17.7 s on a desktop PC, against 0.2 and 0.6 s for as many
     /// places of one picture: `nv_many_tiny_pictures`). 1000 different pictures: each found with a
     /// few looks.
     #[test]

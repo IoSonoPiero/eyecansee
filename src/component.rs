@@ -147,12 +147,12 @@ pub const PDF: Option<Component> = Some(Component {
     shown: "1.1",
 });
 
-/// The engine on Windows, with pdfium.dll next to it, built in winvm by
+/// The engine on Windows, with pdfium.dll next to it, built on Windows 11 by
 /// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-3, PDFium chromium/8206 as 8206-1 (the fix
 /// of CVE-2026-153142), engine 1.5 with protocol 2: it takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built in winvm from 3a3cb086, which its
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on Windows 11 from 3a3cb086, which its
 /// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {

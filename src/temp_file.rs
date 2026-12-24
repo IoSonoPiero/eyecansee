@@ -146,7 +146,7 @@ mod tests {
     }
 
     /// The log says how many went and how many did not, with why: a folder with the name of a copy
-    /// (left by a test) was said removed and stayed (winvm, 14/12). Nothing to remove, no line.
+    /// (left by a test) was said removed and stayed (Windows 11, 14/12). Nothing to remove, no line.
     #[test]
     fn the_log_tells_what_stayed() {
         let dir = std::env::temp_dir().join(format!("eyecansee-temp-said-{}", std::process::id()));

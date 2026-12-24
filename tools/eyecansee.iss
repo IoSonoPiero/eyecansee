@@ -1037,7 +1037,7 @@ end;
 
 // Administrators (S-1-5-32-544) the owner of Target and of everything in it, and the rights its
 // maker gave by hand gone: as owner, a user could have given himself full control, which the
-// grants of Restrict would leave (winvm, 8/12). Restrict follows at once.
+// grants of Restrict would leave (Windows 11, 8/12). Restrict follows at once.
 procedure AdminsOwn(Target: String);
 var
   Code: Integer;
@@ -1065,7 +1065,7 @@ begin
 end;
 
 // Installed over an open EyeCanSee, nothing was installed: CloseApplications did not manage to close
-// it (exit code 5; winvm, 21/12). The installer asks to close it, as the uninstaller does (CloseFirst),
+// it (exit code 5; Windows 11, 21/12). The installer asks to close it, as the uninstaller does (CloseFirst),
 // with Inno Setup's own words: closed by the user, EyeCanSee asks about its jobs and changes. Seen
 // from eyecansee.exe in use, not from the mutex: also versions before 0.80.0, which make none, and
 // one open in another user's session; the zip, Scoop's and the test copy run from other folders.
@@ -1106,7 +1106,7 @@ end;
 // 0.79.0 and before): not installed, exit code 7. Silent, it waits first: an update starts the
 // installer as EyeCanSee closes. Silent, the message also goes above every window ($40000,
 // MB_TOPMOST, passed on to MessageBox): Windows left it behind the EyeCanSee just opened, with only
-// a button blinking in the taskbar (winvm, 22/12).
+// a button blinking in the taskbar (Windows 11, 22/12).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Exe: String;

@@ -60,7 +60,7 @@ fn an_answer_comes_back() {
 }
 
 /// Out of memory as the engine says it. A crash with little memory is a file Open CASCADE cannot
-/// take (seen in winvm on 21/12), and one that ends by itself without an answer did not crash.
+/// take (seen on Windows 11 on 21/12), and one that ends by itself without an answer did not crash.
 #[test]
 fn out_of_memory() {
     let hello = b"eyecansee-occt-engine 1\n";

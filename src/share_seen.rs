@@ -5,7 +5,7 @@
 //! evening: «né l'elenco di prima»), and after `GIVE_UP` EyeCanSee gives up, back to the place it
 //! came from. Opening the
 //! address looks at the share (`source::open` makes it canonical), which waits when the share does
-//! not answer (winvm, 9/12: `Y:\` entered again turned 20 s, then was given up): the place is
+//! not answer (Windows 11, 9/12: `Y:\` entered again turned 20 s, then was given up): the place is
 //! taken from what was remembered instead, by the text of the address only. A folder of this
 //! computer opens as before.
 

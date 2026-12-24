@@ -330,7 +330,7 @@ pub(crate) fn gone(detail: &str) -> bool {
 }
 
 /// Whether an error of a deletion to the Recycle Bin says that it was cancelled: No to Windows'
-/// own question, whether to delete for good a file too big for the Recycle Bin (#432; winvm,
+/// own question, whether to delete for good a file too big for the Recycle Bin (#432; Windows 11,
 /// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001).
 pub(crate) fn cancelled(detail: &str) -> bool {
     matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
@@ -338,7 +338,7 @@ pub(crate) fn cancelled(detail: &str) -> bool {
 
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
 /// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
-/// (53), which io calls "not found", from a NAS switched off (winvm, 9/12); on Linux the network
+/// (53), which io calls "not found", from a NAS switched off (Windows 11, 9/12); on Linux the network
 /// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH), and EIO,
 /// which gvfs gives for a file of a NAS switched off (P93, 10/12); the callers ask it only of a
 /// share of the network, where EIO is not a disk failing.
@@ -1387,7 +1387,7 @@ mod tests {
         assert_eq!((parts.lead, parts.lines, parts.detail), ("Impossibile salvare i server.", Vec::new(), vec!["(cifratura non riuscita)"]));
     }
 
-    /// Defects 4 and 5 of winvm (9/12): a NAS switched off answers on Windows "not found" with
+    /// Defects 4 and 5 seen on Windows 11 (9/12): a NAS switched off answers on Windows "not found" with
     /// ERROR_BAD_NETPATH (53): the share out of reach, not the file gone. On Linux 53 is another
     /// error; there the network down or no route to the computer.
     #[test]

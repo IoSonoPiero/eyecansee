@@ -237,7 +237,7 @@ mod tests {
     /// Doubt DC2 of the audit of 27/11, on Windows: the STEP in `EYECANSEE_STEP_FILE`, copied to a
     /// path of over 260 characters and read as the viewer reads a local file (`local`,
     /// `from_file`), with the engine in `EYECANSEE_OCCT`. The same path in the plain form is
-    /// tried too and only printed: on 4/12 in winvm it gave "not a STEP file, or damaged".
+    /// tried too and only printed: on 4/12 on Windows 11 it gave "not a STEP file, or damaged".
     #[cfg(windows)]
     #[test]
     #[ignore = "needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE"]

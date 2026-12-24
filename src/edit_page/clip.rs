@@ -359,7 +359,7 @@ mod tests {
         Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }
     }
 
-    /// Win + V (warmachinew): Windows keeps the press of V, the editor sees only V let go, with no
+    /// Win + V (Windows 11): Windows keeps the press of V, the editor sees only V let go, with no
     /// Ctrl (egui-winit puts no Win in the modifiers off the Mac): no paste, with Win let go after
     /// V or before. A quick Ctrl+V after it still pastes once.
     #[test]

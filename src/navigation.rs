@@ -888,7 +888,7 @@ mod tests {
 
     /// A folder of a source as the bar shows it: one separator between the base and the folder,
     /// also after a base without one at its end (a network share opened at its root,
-    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, winvm, 9/12); the base
+    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, Windows 11, 9/12); the base
     /// alone at the root. Linux and the servers as before.
     #[test]
     fn a_folder_shown_under_its_base() {

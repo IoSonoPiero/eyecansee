@@ -230,7 +230,7 @@ impl Harness {
         change(&mut settings);
         let mut app = App::new(&ctx, settings, Some(address.to_string()));
         // Never a copy that asks to be counted (#443), wherever the test program runs from: copied
-        // out of `target` on Windows (winvm) it is a zip for `copy_count`, and the first-start
+        // out of `target` on Windows it is a zip for `copy_count`, and the first-start
         // window came over the grid and the viewer with that question, taking the clicks (SCW,
         // 23/12). The tests of the question turn it on after the start.
         app.first_start_after.count = false;

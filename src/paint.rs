@@ -47,7 +47,7 @@ pub fn paint_tinted(painter: &egui::Painter, tex: &Picture, dest: egui::Rect, uv
         return;
     }
     // The picture's pixels on whole pixels of the screen: half a pixel off, each screen pixel takes
-    // the mean of two of the picture, and lines one pixel wide at 100% came out grey (P68, IronManL,
+    // the mean of two of the picture, and lines one pixel wide at 100% came out grey (P68, Linux,
     // 17/11; at 167% too, where the view's edge falls inside a pixel).
     let shift = onto_pixels(dest.min, uv.min.to_vec2() * turned_size(tex, turn), scale, ppp);
     quad(painter, tex.id_at(scale), corners.map(|(pos, uv)| (pos + shift, uv)), tint);
