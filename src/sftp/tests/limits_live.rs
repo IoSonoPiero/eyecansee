@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use crate::source::grown::Span;
 use crate::source::{self, Deletion, File, Store};
 
 /// `n` bytes that differ from piece to piece.
@@ -103,7 +104,7 @@ fn sftp_read_speed_live() {
             let whole = op.read(&big).await.map(|d| format!("{:.1} MiB/s of {} bytes", mb as f64 / t.elapsed().as_secs_f64(), d.len()));
             let (got, cancel) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicBool::new(false));
             let t = Instant::now();
-            let sent = server.send(&big, 0, (mb << 20) as u64, 4 << 20, &cancel, |part| {
+            let sent = server.send(&big, Span { from: 0, size: (mb << 20) as u64, whole: false }, 4 << 20, &cancel, |part| {
                 got.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
                 async { Ok(()) }
             });

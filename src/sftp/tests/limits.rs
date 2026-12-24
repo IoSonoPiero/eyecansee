@@ -11,6 +11,7 @@ use russh_sftp::extensions::LimitsExtension;
 
 use super::fake;
 use crate::source::Store;
+use crate::source::grown::Span;
 
 /// `n` bytes that differ from piece to piece, so that a piece out of place shows.
 fn pattern(n: usize) -> Vec<u8> {
@@ -58,7 +59,7 @@ fn read_whole_with(limits: [u64; 4]) {
             let range = server.read_range(name, 1000, end as u64 - 1000).await;
             assert!(range.as_ref().is_ok_and(|d| d[..] == data[1000..end]), "{name}, a range: {:?}", range.map(|d| d.len()));
             let (got, cancel) = (Mutex::new(Vec::new()), AtomicBool::new(false));
-            let sent = server.send(name, 0, data.len() as u64, 1 << 20, &cancel, |part| {
+            let sent = server.send(name, Span { from: 0, size: data.len() as u64, whole: false }, 1 << 20, &cancel, |part| {
                 got.lock().unwrap().extend_from_slice(&part);
                 async { Ok(()) }
             });
