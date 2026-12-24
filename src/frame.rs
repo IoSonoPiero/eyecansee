@@ -332,6 +332,7 @@ impl App {
         self.batch_summary_window(ctx);
         self.jobs_report_window(ctx);
         self.kept_window(ctx);
+        self.kept_start_windows(ctx);
         self.kiod_window(ctx);
         #[cfg(feature = "print")]
         self.print_window(ctx);
@@ -363,6 +364,7 @@ impl App {
         self.pdf_default_waiting();
         self.first_start_failed(ctx);
         self.first_start_later(ctx);
+        self.kept_start_later(ctx);
         // Enter or Esc that no window took (the one on top was not asking): forgotten, or it would
         // answer the window under it once that one is on top (#196).
         self.key_answer = None;

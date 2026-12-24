@@ -4,7 +4,8 @@
 //! new file next to it (`Send`). If sending fails the original there stays as it was
 //! (`replace::replace`) and the changed image is still on the computer: a window says so, where it
 //! is, and offers to try again, save it elsewhere or open its folder. The copy goes away only when
-//! sending works.
+//! sending works, or once it is saved elsewhere whole. One still there at a later start is offered
+//! again (`kept/start.rs`), as its note says (`kept/note.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,10 @@ use eframe::egui;
 
 use crate::App;
 use crate::source::{self, Store};
+
+pub(crate) mod note;
+pub(crate) mod start;
+mod start_ui;
 
 /// A changed image that could not be sent: where it was going, where it is kept, and why.
 #[derive(Clone)]
@@ -34,6 +39,9 @@ pub struct Kept {
     /// A PDF made anew with some of its pages: "Try again" too replaces only the file it was made
     /// from (`replace_pdf`).
     pub still: Option<crate::replace::Still>,
+    /// One left by an earlier start (`start.rs`): "Try again" looks at the original first, as Save
+    /// did.
+    pub left: Option<Box<note::Left>>,
 }
 
 /// How a kept image goes where it belongs.
@@ -61,21 +69,27 @@ pub fn remote(store: &Store) -> bool {
     !matches!(store, Store::Dal(_))
 }
 
+/// The place `base` is a phone (a server otherwise).
+pub(crate) fn on_phone(base: &str) -> bool {
+    base.starts_with("mtp://")
+}
+
 /// The folder for the image `path` of the place `base`, in `root`: its name and a hash of the
 /// whole address, so the same image always gets the same folder and two images with the same name
-/// do not mix.
-fn folder(root: &Path, base: &str, path: &str) -> PathBuf {
+/// do not mix. `n`: from 2 on, for another version of the image while one is still kept.
+fn folder(root: &Path, base: &str, path: &str, n: usize) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     (base, path).hash(&mut h);
-    root.join(format!("{}-{:016x}", local_name(path), h.finish()))
+    let number = if n > 1 { format!("-{n}") } else { String::new() };
+    root.join(format!("{}-{:016x}{number}", local_name(path), h.finish()))
 }
 
 /// The name of `path` as a file on this computer, also on Windows (`source::windows_name`): the
 /// characters it does not allow in a name (a phone or a server allows them) become "_", a final
 /// dot or space gets a "_" after it, a name it keeps for a device ("aux.jpg") one before it; a
 /// long name is cut to `KEPT_NAME` bytes, keeping its extension, so that the folder
-/// "name-<hash>" fits in 255 (audit 2.29).
+/// "name-<hash>-<n>" fits in 255 (audit 2.29).
 fn local_name(path: &str) -> String {
     let mut name: String = source::name(path).chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect();
     if name.len() > KEPT_NAME {
@@ -99,15 +113,26 @@ fn local_name(path: &str) -> String {
 /// stays within 255.
 const KEPT_NAME: usize = 200;
 
-/// Writes `data` as the image `path` of `base` in its folder in `root`, with a text saying where
-/// it was going; gives the file.
-fn keep_in(root: &Path, base: &str, path: &str, data: &[u8]) -> std::io::Result<PathBuf> {
-    let folder = folder(root, base, path);
+/// Writes `data` as the image `path` of `base` in its folder in `root`, with a note saying where
+/// it was going and how (`note::Note`); gives the file. Another version of it still kept there (not
+/// sent, nothing chosen for it yet) is never written over: this one gets a folder of its own.
+fn keep_in(root: &Path, base: &str, path: &str, data: &[u8], (send, how): (Send, source::Deletion)) -> std::io::Result<PathBuf> {
+    let name = local_name(path);
+    let free = |f: &PathBuf| !f.join(&name).exists() || holds(&f.join(&name), data);
+    let folder = (1..).map(|n| folder(root, base, path, n)).find(free).expect("a folder not taken");
+    let file = folder.join(name);
     std::fs::create_dir_all(&folder)?;
-    let file = folder.join(local_name(path));
-    std::fs::write(&file, data)?;
-    std::fs::write(folder.join("from.txt"), format!("{}\n{path}\n", crate::address::without_password(base)))?;
+    let original = note::take_seen(base, path).or_else(|| note::Note::read(&folder).map(|n| n.original)).unwrap_or_default();
+    note::Note { base: crate::address::without_password(base), path: path.to_string(), original, send: Some(send), how: Some(how) }.write(&folder)?;
+    if !file.exists() {
+        note::put(&file, data)?;
+    }
     Ok(file)
+}
+
+/// `file` has exactly the bytes `data`.
+fn holds(file: &Path, data: &[u8]) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.len() == data.len() as u64) && std::fs::read(file).is_ok_and(|there| there == data)
 }
 
 /// The folder of a kept image in `root`, gone once the image has been sent. Only a folder right
@@ -149,20 +174,25 @@ pub(crate) async fn replace_pdf(store: &Store, base: &str, path: &str, data: byt
 }
 
 async fn replace_pdf_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: bytes::Bytes, how: source::Deletion, still: crate::replace::Still) -> Result<Option<crate::replaced::Away>, (source::Error, Option<Box<Kept>>)> {
-    let file = keep(root.clone(), base, path, data.clone()).await;
+    let file = keep(root.clone(), base, path, data.clone(), (Send::Keeping, how)).await;
     let sent = crate::replace::replace_pdf(store, path, data, how, still.clone()).await;
+    if let (Err((id, _)), Some(file)) = (&sent, &file)
+        && [true, false].map(crate::save_back::pages::changed).contains(id)
+    {
+        note::original_changed(file);
+    }
     settle(root, store, base, path, file, how, Send::Keeping, sent).map_err(|(e, kept)| (e, kept.map(|k| Box::new(Kept { still: Some(still), ..*k }))))
 }
 
 /// `data` kept in `root` when there is one; `None` too when it cannot be written there.
-async fn keep(root: Option<PathBuf>, base: &str, path: &str, data: impl AsRef<[u8]> + std::marker::Send + 'static) -> Option<PathBuf> {
+async fn keep(root: Option<PathBuf>, base: &str, path: &str, data: impl AsRef<[u8]> + std::marker::Send + 'static, sent: (Send, source::Deletion)) -> Option<PathBuf> {
     let (root, at, to) = (root?, base.to_string(), path.to_string());
-    tokio::task::spawn_blocking(move || keep_in(&root, &at, &to, data.as_ref())).await.ok().and_then(|r| r.inspect_err(|e| log!("keep {path:?}: {e}")).ok())
+    tokio::task::spawn_blocking(move || keep_in(&root, &at, &to, data.as_ref(), sent)).await.ok().and_then(|r| r.inspect_err(|e| log!("keep {path:?}: {e}")).ok())
 }
 
 /// `send`, keeping the image in `root` when there is one.
 async fn send_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: Vec<u8>, how: source::Deletion, send: Send) -> Result<(), (source::Error, Option<Box<Kept>>)> {
-    let file = if root.is_some() { keep(root.clone(), base, path, data.clone()).await } else { None };
+    let file = if root.is_some() { keep(root.clone(), base, path, data.clone(), (send, how)).await } else { None };
     let sent = match send {
         Send::Replace => crate::replace::replace(store, path, data, how).await,
         Send::Keeping => crate::replace::replace_keeping(store, path, data, how).await,
@@ -186,7 +216,7 @@ fn settle<T>(root: Option<PathBuf>, store: &Store, base: &str, path: &str, file:
         (Ok(done), None) => Ok(done),
         (Err(e), file) => {
             log!("save {path:?} failed, kept as {file:?}");
-            let kept = file.map(|file| Box::new(Kept { store: (!matches!(store, Store::Mtp(_))).then(|| store.clone()), base: base.to_string(), path: path.to_string(), file, how, send, error: e.clone(), broke: session(store), still: None }));
+            let kept = file.map(|file| Box::new(Kept { store: (!matches!(store, Store::Mtp(_))).then(|| store.clone()), base: base.to_string(), path: path.to_string(), file, how, send, error: e.clone(), broke: session(store), still: None, left: None }));
             Err((e, kept))
         }
     }
@@ -214,12 +244,17 @@ pub(crate) fn retry_store(k: &Kept) -> Result<Store, source::Error> {
     if let Some(store) = &k.store {
         return Ok(store.clone());
     }
+    forget_broken(k);
+    source::open(&k.base).map(|s| s.op)
+}
+
+/// The phone's session that broke while `k` was sent, forgotten.
+fn forget_broken(k: &Kept) {
     if k.error.0 == crate::mtp::DISCONNECTED
         && let Some(phone) = k.broke.upgrade()
     {
         phone.forget_session();
     }
-    source::open(&k.base).map(|s| s.op)
 }
 
 /// The messages at the end of "Try again" of a kept image (`Loader::replace_kept`): sent through
@@ -235,7 +270,7 @@ pub(crate) fn retried(base: &str, path: String, renewed: Option<Store>, r: Resul
 /// original is as it was, and the folder on this computer that holds the changed image; and that
 /// folder.
 fn kept_text(i18n: &crate::i18n::I18n, k: &Kept) -> (String, String) {
-    let place = match (k.still.is_some(), k.store.is_none()) {
+    let place = match (k.pdf(), on_phone(&k.base)) {
         (false, true) => "kept-failed-phone",
         (false, false) => "kept-failed-server",
         (true, true) => "pdfpages-kept-phone",
@@ -247,6 +282,18 @@ fn kept_text(i18n: &crate::i18n::I18n, k: &Kept) -> (String, String) {
     (text, folder)
 }
 
+impl Kept {
+    /// A PDF: its window says so.
+    fn pdf(&self) -> bool {
+        self.still.is_some() || pdf(&self.path)
+    }
+}
+
+/// `path` is a PDF, by its name.
+fn pdf(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".pdf")
+}
+
 #[derive(Clone, Copy)]
 enum Choice {
     Retry,
@@ -255,6 +302,17 @@ enum Choice {
 }
 
 impl App {
+    /// Before a save over `path` of the place `base`: its original as its folder was listed, for
+    /// the note of the version kept (`note::Original`).
+    pub(crate) fn note_original(&self, base: &str, path: &str) {
+        // On this computer's own disks nothing is kept (`remote`).
+        if !base.contains("://") {
+            return;
+        }
+        let listing = self.listings.get(&source::parent(path)).filter(|_| base == self.base).and_then(|l| l.as_ref().ok());
+        note::saw(base, path, listing.and_then(|l| l.files.iter().find(|f| f.path == path)));
+    }
+
     /// A save that did not reach the phone or server, its image kept: the window, then the usual
     /// end of a save.
     pub(crate) fn on_not_replaced(&mut self, ctx: &egui::Context, kept: Box<Kept>) {
@@ -273,7 +331,7 @@ impl App {
         // Esc closes; Enter presses the highlighted button (`confirm::buttons`).
         let mut answer = crate::confirm::answer(ctx, &mut self.key_answer, "kept").and_then(|enter| (!enter).then_some(None));
         let choices = [(t("kept-retry"), self.loader.is_some(), Some(Choice::Retry)), (t("menu-save-copy"), true, Some(Choice::SaveAs)), (t("kept-open-folder"), true, Some(Choice::Folder)), (t("notice-close"), true, None)];
-        let head = crate::save_dialogs::Head { title: &t(if k.still.is_some() { "pdfpages-kept-title" } else { "kept-title" }), warning: true };
+        let head = crate::save_dialogs::Head { title: &t(if k.pdf() { "pdfpages-kept-title" } else { "kept-title" }), warning: true };
         crate::save_dialogs::message(ctx, "kept", head, &text, &t("notice-copy"), |ui| {
             // Try again highlighted: it repeats a save already confirmed (#311).
             let labels: Vec<(String, bool)> = choices.iter().map(|(l, on, _)| (l.clone(), *on)).collect();
@@ -282,6 +340,10 @@ impl App {
             }
         });
         match answer {
+            Some(Some(Choice::Retry)) if k.left.is_some() => {
+                forget_broken(&k);
+                self.kept_start_send(ctx, k.left.into_iter().map(|l| *l).collect());
+            }
             Some(Some(Choice::Retry)) => {
                 self.kept.remove(0);
                 if let Some(loader) = &self.loader {
@@ -294,7 +356,7 @@ impl App {
                     loader.replace_kept(k);
                 }
             }
-            // The window stays: the image still has to reach the phone or server ("Try again").
+            // The window stays until the copy is written whole (`on_kept_saved`).
             Some(Some(Choice::SaveAs)) => self.save_kept_as(ctx, k.file),
             Some(Some(Choice::Folder)) => open_path(Path::new(&folder)),
             Some(None) => {
@@ -304,8 +366,8 @@ impl App {
         }
     }
 
-    /// The system window to choose where a kept image goes; the copy stays where it was, and so does
-/// its window.
+    /// The system window to choose where a kept image goes. Written there whole and read again, it
+    /// is no longer kept (D213); otherwise it stays, and so does its window.
     fn save_kept_as(&self, ctx: &egui::Context, file: PathBuf) {
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let dialog = crate::window_parent::file_dialog().set_title(self.i18n.t("menu-save-copy")).set_file_name(name);
@@ -317,19 +379,42 @@ impl App {
         self.rt.spawn(async move {
             let Some(to) = dialog.save_file().await else { return };
             let to = to.path().to_path_buf();
-            let r = copy_whole(&file, &to).map(|()| to.display().to_string()).map_err(|e| ("error-detail", e.to_string()));
+            let r = dir().ok_or_else(|| std::io::ErrorKind::NotFound.into()).and_then(|root| moved_out(&root, &file, &to)).map(|()| to.display().to_string()).map_err(|e| ("error-detail", e.to_string()));
             log!("kept copy {file:?} saved as {to:?}: {r:?}");
-            let _ = tx.send(crate::loader::Msg::KeptSaved(r));
+            let _ = tx.send(crate::loader::Msg::KeptSaved(file, r));
             ctx.request_repaint();
         });
     }
 
-    pub(crate) fn on_kept_saved(&mut self, r: Result<String, source::Error>) {
+    pub(crate) fn on_kept_saved(&mut self, file: &Path, r: Result<String, source::Error>) {
         match r {
-            Ok(to) => self.tell_saved_as("kept-saved-title", "kept-saved", &to),
+            Ok(to) => {
+                self.kept.retain(|k| k.file != file);
+                self.kept_start.forget(file);
+                self.tell_saved_as("kept-saved-title", "kept-saved", &to);
+            }
             Err((id, detail)) => self.error = Some(self.i18n.save_failed(&(id, detail))),
         }
     }
+}
+
+/// The kept `file` of `root` saved as `to`: copied whole, both read again, and only then no longer
+/// kept. One saved inside `root` itself stays: its folder would go with it.
+fn moved_out(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
+    copy_whole(file, to)?;
+    checked(root, file, to)
+}
+
+/// The kept `file`, just copied as `to`, is no longer kept if the copy is as it is.
+fn checked(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
+    if !holds(to, &std::fs::read(file)?) {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    let inside = to.canonicalize()?.starts_with(root.canonicalize()?);
+    if !inside {
+        forget_in(root, file);
+    }
+    Ok(())
 }
 
 /// `file` copied to `to` on this computer under the hidden name of a "Save" next to it, renamed at
@@ -373,10 +458,13 @@ pub(crate) fn open_path(path: &Path) {
 pub(crate) mod tests {
     use super::*;
 
+    /// How the made-up images were being sent.
+    const SENT: (Send, source::Deletion) = (Send::Replace, source::Deletion::TrashFolder);
+
     /// An image of a phone that was not sent there.
     fn not_sent() -> Kept {
         let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a_b.jpg-1f/a_b.jpg");
-        Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default(), still: None }
+        Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a*b.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default(), still: None, left: None }
     }
 
     /// The folder its window says (`win_root`'s test).
@@ -410,7 +498,7 @@ pub(crate) mod tests {
         }
         let mut h = Harness::new(&folder("kept-window", &["a.png"]));
         let file = PathBuf::from("/home/p/.local/share/eyecansee/edits/a.png-1f/a.png");
-        let kept = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a.png".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default(), still: None };
+        let kept = Kept { store: None, base: "mtp://phone/".into(), path: "DCIM/a.png".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-detail", "timeout".into()), broke: Default::default(), still: None, left: None };
         for lang in ["en", "it"] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             h.app.kept = vec![kept.clone()];
@@ -436,7 +524,7 @@ pub(crate) mod tests {
         broke.forget_session();
         let anew = crate::mtp::Phone::shared(serial);
         let file = PathBuf::from("/k/a.jpg-1f/a.jpg");
-        let kept = Kept { store: None, base: format!("mtp://{serial}/"), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: (crate::mtp::DISCONNECTED, "x".into()), broke: std::sync::Arc::downgrade(&broke), still: None };
+        let kept = Kept { store: None, base: format!("mtp://{serial}/"), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: (crate::mtp::DISCONNECTED, "x".into()), broke: std::sync::Arc::downgrade(&broke), still: None, left: None };
         let Ok(Store::Mtp(sent)) = retry_store(&kept) else { panic!("no phone") };
         assert!(std::sync::Arc::ptr_eq(&sent, &anew), "the session the folder took anew forgotten");
         // Its session gone with nobody holding it: opened anew.
@@ -457,7 +545,7 @@ pub(crate) mod tests {
         assert!(matches!(&ok[0], Msg::Renewed(base, Store::Mtp(p)) if base == "mtp://TESTPHONE0040/" && matches!(&phone, Store::Mtp(q) if std::sync::Arc::ptr_eq(p, q))));
         assert!(matches!(&ok[1], Msg::Replaced(path, Ok(())) if path == "DCIM/a.jpg"));
         let file = PathBuf::from("/k/a.jpg-1f/a.jpg");
-        let kept = Kept { store: None, base: "mtp://TESTPHONE0040/".into(), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-phone-disconnected", "x".into()), broke: Default::default(), still: None };
+        let kept = Kept { store: None, base: "mtp://TESTPHONE0040/".into(), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-phone-disconnected", "x".into()), broke: Default::default(), still: None, left: None };
         let failed = retried("mtp://TESTPHONE0040/", "DCIM/a.jpg".into(), Some(phone), Err((kept.error.clone(), Some(Box::new(kept)))));
         assert!(matches!(failed.as_slice(), [Msg::NotReplaced(_)]), "a Try again that failed handed its session");
         let server = retried("sftp://h/", "a.jpg".into(), None, Ok(()));
@@ -475,7 +563,7 @@ pub(crate) mod tests {
             let local = local_name(&format!("DCIM/{name}"));
             assert!(source::windows_name(&local) && source::safe_name(&local), "{name:?} kept as {local:?}");
         }
-        let kept = keep_in(&root, "mtp://phone/", &format!("DCIM/{long}"), b"long");
+        let kept = keep_in(&root, "mtp://phone/", &format!("DCIM/{long}"), b"long", SENT);
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
         let file = kept.unwrap();
         assert!(file.file_name().unwrap().to_string_lossy().ends_with(".jpg"), "{file:?}");
@@ -487,15 +575,19 @@ pub(crate) mod tests {
     fn kept_and_forgotten() {
         let data = std::env::temp_dir().join(format!("eyecansee-kept-{}", std::process::id()));
         let root = data.join("edits");
-        let file = keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"new").unwrap();
+        let file = keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"new", SENT).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(file.file_name().unwrap(), "a_b.jpg");
         let folder = file.parent().unwrap();
         assert_eq!(folder.parent(), Some(root.as_path()));
         assert!(folder.file_name().unwrap().to_string_lossy().starts_with("a_b.jpg-"));
-        assert_eq!(std::fs::read_to_string(folder.join("from.txt")).unwrap(), "mtp://phone/\nDCIM/a:b.jpg\n");
-        assert_eq!(keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"newer").unwrap(), file);
-        assert_ne!(keep_in(&root, "mtp://other/", "DCIM/a:b.jpg", b"x").unwrap(), file);
+        assert_eq!(std::fs::read_to_string(folder.join("from.txt")).unwrap(), "mtp://phone/\nDCIM/a:b.jpg\n\nsend replace\noriginal-to trash-folder\n");
+        assert_eq!(keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"new", SENT).unwrap(), file, "sent again");
+        assert_ne!(keep_in(&root, "mtp://other/", "DCIM/a:b.jpg", b"x", SENT).unwrap(), file);
+        // Another version while this one is still here, nothing chosen for it: both stay (2.29f).
+        let newer = keep_in(&root, "mtp://phone/", "DCIM/a:b.jpg", b"newer", SENT).unwrap();
+        assert_eq!((std::fs::read(&file).unwrap(), std::fs::read(&newer).unwrap()), (b"new".to_vec(), b"newer".to_vec()));
+        forget_in(&root, &newer);
         forget_in(&root, &file);
         assert!(!folder.exists());
         // Not a kept image: left alone.

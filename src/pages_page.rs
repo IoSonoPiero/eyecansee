@@ -279,6 +279,7 @@ impl App {
         let (op, base, path, seq) = (loader.store(), self.base.clone(), w.path.clone(), seq.clone());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.saving.insert(path.clone());
+        self.note_original(&base, &path);
         self.frames.removing(&path, Some(gone));
         self.rt.spawn(async move {
             let r = pages_jobs::remove(&op, &base, &path, seq, keep, how).await;

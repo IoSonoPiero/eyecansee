@@ -148,7 +148,9 @@ impl App {
         let State::Ready(made) = std::mem::replace(&mut l.state, State::Writing) else { return };
         log!("save {:?} {:?} {how:?}, its picture left", l.path, l.of.turn);
         let (path, turn, video) = (l.path.clone(), l.of.turn, made.data.is_empty());
-        let here = l.base == self.base;
+        let (here, base) = (l.base == self.base, l.base.clone());
+        self.note_original(&base, &path);
+        let l = &self.left_saves[at];
         l.loader.write_prepared(path.clone(), turn, made, how);
         // Asked to go where there was nothing (the last picture): still shown, as `save_window` does.
         if here && !video && self.turn == turn && self.viewed(&path) {

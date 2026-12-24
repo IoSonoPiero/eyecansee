@@ -476,6 +476,9 @@ impl App {
         // file: its picture made with it, for the viewer to show at once, never "Loading" (RF).
         let after = self.settings.edit_after_save;
         let shown = here && self.viewing.is_some() && after != AfterSave::Thumbnails && (w.closing || after != AfterSave::Stay);
+        if let Some(place) = &w.place {
+            self.note_original(&place.base, &target);
+        }
         let Some(job) = w.send_save(p.clone(), how, self.tx.clone(), shown) else { return };
         (w.bytes, w.at) = (Some(p.bytes.clone()), p.at);
         // The viewer goes to the copy on the page edited (`frames_view`); on the original it stays there.
