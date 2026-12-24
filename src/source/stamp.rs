@@ -25,4 +25,72 @@ impl Store {
         })
         .await
     }
+
+    /// Whether the file `path`, listed with the date `listed`, has surely another one now: asked of
+    /// the file itself. No where that cannot be told: no date then or now, a date only to the minute
+    /// (for which nothing is asked), the two written so that they cannot be compared.
+    pub(crate) async fn redated(&self, path: &str, listed: &str) -> bool {
+        let ftp = matches!(self, Store::Ftp(_));
+        if listed.is_empty() || ftp && to_the_minute(listed) {
+            return false;
+        }
+        let Ok(now) = self.stamp(path).await else { return false };
+        let other = if ftp { mlst_seconds(&now.modified).is_some_and(|now| listed.parse() != Ok(now)) } else { differ(listed, &now.modified) };
+        if other {
+            log!("{path:?}: dated {listed:?} when it was listed, {:?} now", now.modified);
+        }
+        other
+    }
+}
+
+/// Whether the date `listed` of an FTP server (Unix seconds) may be of LIST, which gives the minute
+/// or the day, in the server's own time zone; that of MLSD, the same as MLST's, is one in sixty so.
+fn to_the_minute(listed: &str) -> bool {
+    listed.parse::<i64>().is_ok_and(|s| s % 60 == 0)
+}
+
+/// The date MLST gives ("20260101000001", then maybe a fraction; UTC) in Unix seconds, as the
+/// listing has that of MLSD. `None` for that of MDTM: a server with no MLST has no MLSD.
+fn mlst_seconds(modified: &str) -> Option<i64> {
+    let whole = modified.split('.').next().filter(|w| w.len() == 14 && w.bytes().all(|b| b.is_ascii_digit()))?;
+    Some(jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", whole).ok()?.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_second())
+}
+
+/// Two dates of a listing and of the file itself, on any other place: two instants, to the second,
+/// or two times of a phone's clock, which has no zone. One of each cannot be compared.
+fn differ(listed: &str, now: &str) -> bool {
+    let instant = |s: &str| s.parse::<i64>().ok().or_else(|| Some(s.parse::<jiff::Timestamp>().ok()?.as_second()));
+    match (instant(listed), instant(now)) {
+        (Some(listed), Some(at)) => listed != at,
+        (None, None) => !listed.is_empty() && !now.is_empty() && listed != now,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another date only where it surely is one. Made-up dates.
+    #[test]
+    fn another_date_only_when_sure() {
+        for (listed, now, other) in [
+            ("1767225601", "1767225601", false),
+            ("1767225601", "1767225602", true),
+            ("2026-01-01T00:00:01", "2026-01-01T00:00:01", false),
+            ("2026-01-01T00:00:01", "2026-01-01T00:00:03", true),
+            ("2026-01-01T00:00:01.25Z", "2026-01-01T00:00:01Z", false),
+            ("2026-01-01T00:00:01Z", "2026-01-01T00:00:03Z", true),
+            // A phone that gives the date with its zone in one place alone, or in one gives none.
+            ("2026-01-01T00:00:01", "1767225601", false),
+            ("2026-01-01T00:00:01", "", false),
+            ("", "1767225601", false),
+        ] {
+            assert_eq!(differ(listed, now), other, "{listed:?}, then {now:?}");
+        }
+        assert_eq!(["20260101000001", "20260101000001.999"].map(mlst_seconds), [Some(1767225601); 2]);
+        // MDTM's, none, and one that is no date.
+        assert_eq!(["2026-01-01 00:00:01", "", "20261301000001"].map(mlst_seconds), [None; 3]);
+        assert_eq!(["1767225600", "1767225601", "0"].map(to_the_minute), [true, false, true]);
+    }
 }
