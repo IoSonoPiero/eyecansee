@@ -19,6 +19,15 @@ const MAX_VISITS: usize = 10_000_000;
 const MAX_INLINE: u32 = 8;
 /// Files asked for by the Inlines, each name once: from a phone each one is a transfer.
 const MAX_INLINE_READS: usize = 1000;
+
+/// Where the walk is: files inside files, and nodes inside nodes, counted through the USEs and the
+/// inlined files too.
+#[derive(Clone, Copy, Default)]
+struct Level {
+    inline: u32,
+    depth: u32,
+}
+
 /// Segments around a sphere, a cylinder or a cone, and rings of a sphere.
 const SEGMENTS: usize = 32;
 const RINGS: usize = 16;
@@ -33,7 +42,7 @@ pub fn read_as(bytes: &[u8], sibling: Sibling, unpacked: &Unpacked, limit: crate
     let scene = crate::model_vrml::parse(bytes, unpacked)?;
     let mut b = Builder::up_to(limit);
     let mut w = Walk { b: &mut b, sibling, unpacked, visits: 0, inlined: HashMap::new(), reads: 0, lines: Vec::new(), points: Vec::new() };
-    w.node(&scene, &IDENTITY, 0)?;
+    w.node(&scene, &IDENTITY, Level::default())?;
     let (lines, points) = (std::mem::take(&mut w.lines), std::mem::take(&mut w.points));
     crate::model_lines::add(&mut b, &lines, &points)?;
     b.finish(false)
@@ -55,7 +64,12 @@ struct Walk<'a, 's> {
 }
 
 impl Walk<'_, '_> {
-    fn node(&mut self, n: &SceneNode, m: &Mat4, inline: u32) -> Result<(), String> {
+    fn node(&mut self, n: &SceneNode, m: &Mat4, at: Level) -> Result<(), String> {
+        // The scene of a file is one level more than its nodes.
+        if at.depth > crate::model_vrml::MAX_DEPTH + 1 {
+            return Err(crate::model_vrml::too_deep());
+        }
+        let below = Level { depth: at.depth + 1, ..at };
         self.visits += 1;
         if self.visits > MAX_VISITS {
             return Err(crate::model_limit::too_many(crate::model_limit::PLACED, MAX_VISITS));
@@ -65,29 +79,29 @@ impl Walk<'_, '_> {
         match n.kind.as_str() {
             "Transform" => {
                 let m = mul(m, &transform(n));
-                n.field_nodes("children").iter().try_for_each(|c| self.node(c, &m, inline))
+                n.field_nodes("children").iter().try_for_each(|c| self.node(c, &m, below))
             }
             "Shape" => self.shape(n, m),
             "Switch" => {
                 let choices = if n.field("choice").is_some() { n.field_nodes("choice") } else { n.field_nodes("children") };
                 let i = n.num("whichChoice", -1.0);
                 match choices.get(i as usize).filter(|_| i >= 0.0) {
-                    Some(c) => self.node(c, m, inline),
+                    Some(c) => self.node(c, m, below),
                     None => Ok(()),
                 }
             }
             // The most detailed level.
             "LOD" => {
                 let levels = if n.field("level").is_some() { n.field_nodes("level") } else { n.field_nodes("children") };
-                levels.first().map_or(Ok(()), |c| self.node(c, m, inline))
+                levels.first().map_or(Ok(()), |c| self.node(c, m, below))
             }
-            "Inline" if inline < MAX_INLINE => self.inline(n, m, inline),
+            "Inline" if at.inline < MAX_INLINE => self.inline(n, m, Level { inline: at.inline + 1, ..below }),
             "ProtoDeclare" | "ExternProtoDeclare" | "Script" | "Inline" => Ok(()),
-            _ => n.children().try_for_each(|c| self.node(c, m, inline)),
+            _ => n.children().try_for_each(|c| self.node(c, m, below)),
         }
     }
 
-    fn inline(&mut self, n: &SceneNode, m: &Mat4, inline: u32) -> Result<(), String> {
+    fn inline(&mut self, n: &SceneNode, m: &Mat4, inside: Level) -> Result<(), String> {
         // Its addresses are copied and looked up at each use (audit 27/11, D.6).
         self.b.work(n.strs("url").iter().map(|u| u.len() + 1).sum())?;
         let urls = n.strs("url").to_vec();
@@ -109,7 +123,7 @@ impl Walk<'_, '_> {
                 scene
             }
         };
-        scene.map_or(Ok(()), |scene| self.node(&scene, m, inline + 1))
+        scene.map_or(Ok(()), |scene| self.node(&scene, m, inside))
     }
 
     fn shape(&mut self, n: &SceneNode, m: &Mat4) -> Result<(), String> {
@@ -592,6 +606,49 @@ mod tests {
         let r = crate::model::parse_with(x3d.as_bytes(), "a.x3d", &next);
         println!("ended in {:.2?}: {:?}, the file next to it read {} times", t.elapsed(), r.as_ref().map(|m| m.tris.len()), reads.get());
         assert!(reads.get() <= 1, "read {} times", reads.get());
+    }
+
+    /// `r` on a thread with the stack of those that read the models (2 MB).
+    fn on_a_small_stack<T: Send + 'static>(r: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new().stack_size(2 << 20).spawn(r).unwrap().join().unwrap()
+    }
+
+    /// Nodes that each hold the one before through a USE: shallow in the text, as deep as they are
+    /// many in the scene. Refused as nodes written one inside the other are, in the text form and in
+    /// XML, before the walk or the release of the scene go down them. (Without the check the stack
+    /// ends, and the test's process with it.)
+    #[test]
+    fn a_chain_of_uses_is_as_deep_as_its_nodes() {
+        // `n` groups, each holding the one before, not drawn, then the last one drawn.
+        fn wrl(n: usize) -> String {
+            let chain: String = (1..=n).map(|k| format!("DEF a{k} Group {{ children USE a{} }}\n", k - 1)).collect();
+            format!("#VRML V2.0 utf8\nSwitch {{ whichChoice -1 choice [\nDEF a0 Shape {{ geometry Box {{ }} }}\n{chain}] }}\nUSE a{n}\n")
+        }
+        fn x3d(n: usize) -> String {
+            let chain: String = (1..=n).map(|k| format!("<Group DEF='a{k}'><Group USE='a{}'/></Group>", k - 1)).collect();
+            format!("<X3D><Scene><Switch whichChoice='-1'><Shape DEF='a0'><Box/></Shape>{chain}</Switch><Group USE='a{n}'/></Scene></X3D>")
+        }
+        for file in [wrl, x3d] {
+            for n in [300, 5000, 20_000] {
+                let r = on_a_small_stack(move || read(file(n).as_bytes(), &|_| None, &Default::default()).map(|m| m.tris.len()));
+                assert_eq!(r, Err(crate::model_vrml::too_deep()), "{n}");
+            }
+            let r = on_a_small_stack(move || read(file(200).as_bytes(), &|_| None, &Default::default()).map(|m| m.tris.len()));
+            assert_eq!(r, Ok(12));
+        }
+    }
+
+    /// The levels go on from a file into the one it inlines: two files of 150 levels each are 300.
+    #[test]
+    fn inlined_files_share_the_depth() {
+        let file = |n: usize, inner: &str| format!("#VRML V2.0 utf8\n{}{inner}{}", "Group { children ".repeat(n), "}".repeat(n));
+        let r = |n: usize| {
+            let next = file(n, "Shape { geometry Box { } }").into_bytes();
+            read(file(n, "Inline { url \"b.wrl\" }").as_bytes(), &|_| Some(next.clone()), &Default::default()).map(|m| m.tris.len())
+        };
+        assert_eq!(r(50), Ok(12));
+        assert_eq!(r(120), Ok(12));
+        assert_eq!(r(150), Err(crate::model_vrml::too_deep()));
     }
 
     /// Audit 6.19: the gzipped files an X3D inlines unpack within the same limit as the file
