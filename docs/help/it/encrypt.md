@@ -21,13 +21,23 @@ Con **Distruggi gli originali** EyeCanSee rilegge dal disco il file cifrato, lo 
 - Finché il lavoro non è finito, le altre voci che usano o cambiano i file, come Incolla, Elimina e Converti, sono spente. Guardare le foto si può.
 - Se dentro una cartella scelta c'è un altro disco o una cartella di rete, EyeCanSee non distrugge niente e lo dice: tieni gli originali, oppure apri quel disco e cifra i suoi file da lì.
 
+## Mentre lavora
+
+Un riquadro in basso a destra mostra l'avanzamento.
+
+- **Annulla** durante una cifratura o una decifratura la ferma: nessun file nuovo resta a metà. Gli originali, o il file cifrato che stavi aprendo, restano come sono.
+- **Annulla** durante la distruzione degli originali si ferma dopo il file in corso. Quelli già distrutti non tornano: sono nel file cifrato. Gli altri restano come sono.
+
+Se intanto chiudi EyeCanSee (la ✕ della finestra), prima te lo chiede. **Continua la cifratura** (**Continua la distruzione** mentre distrugge gli originali, **Continua la decifratura** durante una decifratura; evidenziato, anche con **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo ferma come fa **Annulla**, ed EyeCanSee si chiude appena il lavoro si è fermato.
+
 ## Gli originali si possono recuperare?
 
 Dipende dal disco, e la finestra lo dice prima:
 
-- **Dischi rigidi tradizionali (a piatti)**: i normali programmi di recupero non ritrovano i file.
-- **SSD, chiavette e schede SD**: i normali programmi di recupero non ritrovano i file, ma dentro i chip possono restare copie che solo un laboratorio può leggere.
+- **Dischi rigidi tradizionali (a piatti)**: i normali programmi di recupero non dovrebbero ritrovare i file. EyeCanSee riconosce questi dischi solo su Linux, e non se sono collegati via USB: negli altri casi la finestra dice quello che dice per gli SSD.
+- **SSD, chiavette e schede SD**: i normali programmi di recupero non dovrebbero ritrovare i file, ma dentro i chip possono restare copie che solo un laboratorio può leggere.
 - **btrfs e ZFS**: il disco può tenere copie vecchie, soprattutto con gli snapshot. EyeCanSee cancella i file, ma non può garantire altro.
+- **Un disco di un tipo che EyeCanSee non conosce**: EyeCanSee sovrascrive e cancella i file, ma non può garantire che siano irrecuperabili.
 
 EyeCanSee toglie anche le sue miniature e i dati dei file distrutti. **Non può togliere** le copie fatte da altri: backup, snapshot e punti di ripristino, copie nel cloud, versioni finite nel cestino in passato, i file temporanei e le copie fatte da altri programmi che li hanno aperti, miniature ed elenchi dei file recenti del sistema.
 

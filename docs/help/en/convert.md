@@ -4,7 +4,7 @@ Converts many images at once: into another format, smaller or larger, rotated or
 
 Convert works on the files selected in the grid, as they are on disk, all with the same settings. For one image, as you see it in the viewer or the editor, with the name you choose, there is [Save as](save-as.md).
 
-For one image with a live preview use [Save as](save-as.md). Videos go through the same window: see [Converting videos](convert-video.md).
+Videos go through the same window: see [Converting videos](convert-video.md).
 
 ## Starting
 

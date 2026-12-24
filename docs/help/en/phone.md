@@ -61,7 +61,7 @@ A copy inside one storage of the phone (from a folder of the internal storage to
 ## Windows
 
 - Right after a photo is taken, or a file is deleted, on the phone, Windows can stop talking to the phone for about six minutes. After 15 seconds a message says so (a large file being written to the phone counts only when its data stops moving), and it closes by itself when the phone answers again. Unplugging the cable and plugging it in again (then File transfer) frees it at once. More in [Windows stops talking to the phone](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md).
-- A video on the phone is first copied whole to the computer, then it plays, with a bar showing how much has been read.
+- A video on the phone plays while it is read, a piece at a time. Only from a phone that cannot jump into the middle of a file is it copied whole to the computer first, with a bar that shows how much has been read (see [Playing videos](video.md)).
 - A phone photo opened with a double click in File Explorer is a temporary copy Windows made, not the file on the phone: EyeCanSee cannot save over it, and the status bar says so. Use **Save as…**.
 
 ## Things to know

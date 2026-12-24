@@ -21,13 +21,23 @@ With **Destroy the originals**, EyeCanSee reads the encrypted file again from th
 - Until the job is finished, the other entries that use or change files, such as Paste, Delete and Convert, are off. You can still look at the photos.
 - If a folder you chose has another disk or a network folder inside, EyeCanSee destroys nothing and says so: keep the originals, or open that disk and encrypt its files from there.
 
+## While it works
+
+A box at the bottom right shows the progress.
+
+- **Cancel** during an encryption or a decryption stops it: no new file is left half written. The originals, or the encrypted file you were opening, stay as they are.
+- **Cancel** while the originals are being destroyed stops after the current file. Those already destroyed do not come back: they are in the encrypted file. The others stay as they are.
+
+If you close EyeCanSee (the window's ✕) meanwhile, it asks first. **Keep encrypting** (**Keep destroying** while the originals are being destroyed, **Keep decrypting** during a decryption; highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it as **Cancel** does, and EyeCanSee closes as soon as the work has stopped.
+
 ## Can the originals be recovered?
 
 It depends on the disk, and the window says so beforehand:
 
-- **Traditional hard disks (with platters)**: ordinary recovery programs do not find the files.
-- **SSDs, USB sticks and SD cards**: ordinary recovery programs do not find the files, but the chips may keep copies that only a laboratory can read.
+- **Traditional hard disks (with platters)**: ordinary recovery programs should not find the files. EyeCanSee recognises these disks only on Linux, and not over USB: otherwise the window says what it says of SSDs.
+- **SSDs, USB sticks and SD cards**: ordinary recovery programs should not find the files, but the chips may keep copies that only a laboratory can read.
 - **btrfs and ZFS**: the disk may keep old copies, above all with snapshots. EyeCanSee deletes the files, but cannot guarantee more.
+- **A disk of a kind EyeCanSee does not know**: EyeCanSee overwrites and deletes the files, but cannot guarantee that they are gone for good.
 
 EyeCanSee also removes its own thumbnails and data of the files destroyed. **It cannot remove** copies made by others: backups, snapshots and restore points, copies in the cloud, versions that went to the trash in the past, temporary files and copies made by other programs that opened them, the system's own thumbnails and lists of recent files.
 

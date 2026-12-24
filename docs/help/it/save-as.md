@@ -4,8 +4,6 @@ Salva un'immagine come file nuovo, nel formato e nella cartella che scegli: per 
 
 Salva come lavora su **una** immagine, così come la vedi, con le modifiche non ancora salvate. Per tante immagini insieme, così come sono sul disco, c'è [Convertire e ridimensionare](convert.md).
 
-Per convertire o ridimensionare tante immagini insieme usa [Convertire e ridimensionare le immagini](convert.md).
-
 ## Aprire la pagina
 
 - Nella griglia seleziona un'immagine e fai clic su ![Salva come…](icon://file-output) nella barra strumenti, oppure premi **Ctrl + Maiusc + S**, oppure scegli **File > Salva come…**, oppure fai clic destro sull'immagine e scegli **Salva come…**.
@@ -24,7 +22,7 @@ La parte a destra della linea è il file vero: ogni volta che cambi un'opzione, 
 
 Un'immagine riflessa o ruotata nel visore si vede così da tutte e due le parti della linea, perché le due corrispondano; sotto l'immagine resta il peso su disco dell'originale, con quello che ha fatto il visore, per esempio "ruotata di 90° in senso orario nel visore". Dopo un quarto di giro anche la misura scritta sotto l'immagine è quella dell'immagine ruotata, la stessa del riquadro **Convertita**: "4000 × 3000 pixel · ruotata di 90° in senso orario nel visore".
 
-Trascina la linea, dal suo pomello o da un altro suo punto, per vedere più originale o più immagine convertita; un doppio clic la riporta a metà. Dalla tastiera raggiungila con **Tab** (viene dopo la casella **100%**): **←** e **→** la spostano un poco alla volta, con **Maiusc** di più, **Home** e **Fine** la portano ai bordi. Se per un formato non c'è l'anteprima, o la conversione non riesce, si vede l'originale intero, senza la linea.
+Trascina la linea, dal suo pomello o da un altro suo punto, per vedere più originale o più immagine convertita; un doppio clic la riporta a metà. Dalla tastiera raggiungila con **Tab** (viene dopo la casella **100%**): **←** e **→** la spostano un poco alla volta, con **Maiusc** di più, **Inizio** e **Fine** la portano ai bordi. Se per un formato non c'è l'anteprima, o la conversione non riesce, si vede l'originale intero, senza la linea.
 
 Sotto il riquadro **Convertita** ci sono **Formato**, con i metadati, e le opzioni del formato scelto; in fondo **Dove**, con la cartella e il nome del file nuovo, poi **Salva** e **Annulla**. Cambiando formato, opzioni o nome, l'immagine, i campi e i pulsanti restano dove sono; in una finestra bassa le opzioni scorrono. Se qualcosa non riesce, il motivo compare sopra la parte bassa dell'immagine.
 
@@ -90,7 +88,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 - Solo JPEG, PNG, WebP, AVIF, HEIC, TIFF e PDF possono contenere metadati. BMP contiene solo la risoluzione: con BMP al posto dell'elenco c'è una casella, **Mantieni i metadati (solo la risoluzione)**, che si può cambiare quando l'originale ha una risoluzione. Con un altro formato, o se l'originale non ne ha, è grigia; passandoci sopra si legge il perché.
 - La **risoluzione** (per esempio i 600 dpi di una scansione) fa parte dei metadati: con **Nessuno** il file si salva senza, anche quando l'originale non ha altro.
 - L'orientamento viene messo dritto, perché i pixel salvati sono già ruotati, e le dimensioni scritte dentro sono quelle dell'immagine nuova.
-- Restano fuori: le piccole anteprime che le fotocamere mettono nel file e il video della foto in movimento, che il file nuovo non ha; le impostazioni di Lightroom e Camera Raw di un RAW, che EyeCanSee non usa quando lo sviluppa. Quelle delle altre foto restano, segnate come già applicate, anche con **Tutti tranne il luogo**; con **Nessuno** vanno via, come la maker note.
+- Restano fuori: le piccole anteprime che le fotocamere mettono nel file e il video della foto in movimento, che il file nuovo non ha; le impostazioni di Lightroom e Camera Raw di un RAW, che EyeCanSee non usa quando lo sviluppa. Quelle delle altre foto restano, segnate come già applicate, anche con **Tutti tranne il luogo**; con **Nessuno** vanno via, come la nota del produttore.
 - Un JPEG contiene al massimo 64 KB di EXIF e 64 KB di IPTC, e un XMP più grande solo se si può dividere: un EXIF troppo grande perde prima la miniatura dell'originale e poi, se serve, la nota del produttore, così la fotocamera, la data e il luogo restano. Ciò che non ci sta nemmeno così resta fuori, e una riga gialla sotto le opzioni dice quale parte.
 - Una foto **Ultra HDR** del telefono resta HDR se la salvi in JPEG con i metadati, anche dall'editor: la sua parte HDR viene ruotata, ritagliata e coperta insieme alla foto. Anche senza il luogo resta HDR. In un altro formato, o con **Nessuno**, perde l'HDR, e la pagina te lo dice prima di salvare.
 

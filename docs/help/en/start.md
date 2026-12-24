@@ -50,7 +50,7 @@ Double-click a thumbnail, or select it and press **Enter**: the photo fills the 
 
 ## Help
 
-Press **F1** at any time: this guide opens on the page about what you are doing. Press **F1** again to close it, or press **Esc** twice quickly with the pointer on the guide. When the guide is over another window, such as a message, pressing **Esc** twice closes the guide wherever the pointer is, and the other window stays open. **Help > Guide** opens the list of all the pages.
+Press **F1** at any time: this guide opens on the page about what you are doing. Press **F1** again to close it, or press **Esc** twice quickly with the pointer or the keyboard in the guide. When the guide is over another window, such as a message, pressing **Esc** twice closes the guide wherever the pointer is, and the other window stays open. **Help > Guide** opens the list of all the pages.
 
 The field at the top left searches every page, and you can type in it as soon as the guide opens. Each result opens its page, with the words found highlighted. The highlighting follows what is in the field, and ![Clear the search](icon://x) empties it.
 

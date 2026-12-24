@@ -4,7 +4,7 @@ Converte tante immagini insieme: in un altro formato, più piccole o più grandi
 
 Converti lavora sui file selezionati nella griglia, così come sono sul disco, tutti con le stesse regolazioni. Per una sola immagine, così come la vedi nel visore o nell'editor, col nome che scegli, c'è [Salva come](save-as.md).
 
-Per una sola immagine con l'anteprima dal vivo usa [Salva come](save-as.md). I video passano dalla stessa finestra: vedi [Convertire i video](convert-video.md).
+I video passano dalla stessa finestra: vedi [Convertire i video](convert-video.md).
 
 ## Avviare la conversione
 

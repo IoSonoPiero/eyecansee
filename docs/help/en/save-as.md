@@ -4,8 +4,6 @@ Saves one image as a new file, in the format and the folder you choose, for exam
 
 Save as works on **one** image, as you see it, with the changes not saved yet. For many images at once, as they are on disk, there is [Converting and resizing](convert.md).
 
-To convert or resize many images at once, use [Converting and resizing images](convert.md).
-
 ## Opening the page
 
 - In the grid, select one image and click ![Save as…](icon://file-output) in the toolbar, or press **Ctrl + Shift + S**, or choose **File > Save as…**, or right-click the image and choose **Save as…**.
