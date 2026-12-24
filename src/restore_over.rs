@@ -22,7 +22,7 @@
 use std::sync::Mutex;
 
 use crate::replace::aside;
-use crate::source::{Deletion, Error, Store, aside_name, is_taken, name, parent};
+use crate::source::{Deletion, Error, Store, aside_name, name, parent};
 
 /// Something in the way of a restore, by its path, not ending in "/".
 #[derive(Clone, Debug)]
@@ -144,6 +144,8 @@ pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&
     let mut done = Vec::new();
     match exchange(op, dest, &mut items, moves, &mut done).await {
         Ok(()) => {
+            #[cfg(test)]
+            crate::aside_back::tests::in_place();
             items.retain(|i| i.aside);
             let sent: Vec<Sent> = moves.iter().zip(&done).zip(sizes).map(|(((from, _), to), size)| Sent { from: from.to_string(), to: to.clone(), size }).collect();
             for _ in 0..LOOKS {
@@ -298,7 +300,7 @@ pub(crate) async fn settle(op: &Store, dir: &str) -> bool {
 }
 
 /// Whether `there` of `dir` is still to be settled (`LEFT`).
-fn still_left(op: &Store, dir: &str, there: &str) -> bool {
+pub(crate) fn still_left(op: &Store, dir: &str, there: &str) -> bool {
     let here = place(op, dir);
     LEFT.lock().unwrap().iter().any(|l| l.place == here && l.items.iter().any(|i| i.there == there))
 }
@@ -318,12 +320,9 @@ async fn show(op: &Store, dir: &str, items: &[Item]) -> Result<(), Error> {
             return Err((crate::source::NOT_FOUND, item.old()));
         }
     }
-    let Some((first, others)) = waiting.split_first() else { return Ok(()) };
-    let own = name(&first.there);
-    let others: Vec<String> = others.iter().map(|i| name(&i.there).to_string()).collect();
-    let chosen = crate::sidecar::free_pair(|n| is_taken(&names, n), own, &others);
+    let own: Vec<String> = waiting.iter().map(|i| name(&i.there).to_string()).collect();
     let mut all = Ok(());
-    for (item, new) in waiting.iter().zip(std::iter::once(chosen.clone()).chain(others.iter().map(|o| crate::sidecar::renamed(own, o, &chosen)))) {
+    for (item, new) in waiting.iter().zip(crate::aside_back::shown_as(&names, &own)) {
         let r = op.rename(&item.old(), &new).await;
         log!("restore: {:?} back as {new:?}: {r:?}", item.there);
         all = all.and(r.map(drop));

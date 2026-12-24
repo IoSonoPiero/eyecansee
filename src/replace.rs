@@ -183,6 +183,8 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
             Err(e)
         }
         Ok(true) => {
+            #[cfg(test)]
+            crate::aside_back::tests::in_place();
             if let Err(e) = op.delete(old, source::Deletion::Permanent).await {
                 log!("save {path:?}: original kept as {old:?}: {e:?}");
             }
@@ -194,12 +196,12 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
 
 /// The original `path` renamed `old`; false if it is not there any more (gone since it was seen).
 /// Looked at only when the rename fails: a file already under `old`, put aside by a paste cut
-/// short after its new version took the name, is deleted first, as that paste would have done.
+/// short after its new version took the name, is first given a free name, seen again (D328).
 pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, source::Error> {
     let Err(e) = raw_rename(op, path, old).await else { return Ok(true) };
     match (op.exists(path).await, op.exists(old).await || op.unlisted(old).await) {
         (true, true) => {
-            op.delete(old, source::Deletion::Permanent).await?;
+            crate::aside_back::make_way(op, path).await?;
             raw_rename(op, path, old).await.map(|()| true)
         }
         // The rename was done, its answer lost with the connection.
@@ -881,7 +883,7 @@ mod tests {
         let (new, old) = source::save_names("a.jpg");
         std::fs::write(dir.join("a.jpg"), b"original").unwrap();
         std::fs::write(dir.join(&old), b"saved before").unwrap();
-        for (round, aside_left) in [(1, false), (2, true)] {
+        for (round, aside_left, there) in [(1, false, &[".a.jpg.eyecansee-old", "a.jpg"][..]), (2, true, &[".a.jpg.eyecansee-old", "a (2).jpg", "a.jpg"])] {
             if aside_left {
                 std::fs::write(dir.join(source::aside_name("a.jpg")), b"pasted over before").unwrap();
             }
@@ -889,8 +891,9 @@ mod tests {
             rt.block_on(put_in_place(&op, &new, "a.jpg", &source::aside_name("a.jpg"))).unwrap();
             assert_eq!(std::fs::read_to_string(dir.join("a.jpg")).unwrap(), format!("pasted {round}"));
             assert_eq!(std::fs::read(dir.join(&old)).unwrap(), b"saved before", "round {round}");
-            assert_eq!(names(), [".a.jpg.eyecansee-old", "a.jpg"], "round {round}");
+            assert_eq!(names(), there, "round {round}");
         }
+        assert_eq!(std::fs::read(dir.join("a (2).jpg")).unwrap(), b"pasted over before");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -306,17 +306,9 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
     let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let backup = real.with_file_name(source::aside_name(&own));
-    // A file left aside by a replace cut short after its new version took the name: it goes now,
-    // read-only too (0.76.0 left such a file hidden: renamed aside, it could not be deleted).
-    if let Ok(m) = backup.symlink_metadata() {
-        if m.permissions().readonly() {
-            let mut p = m.permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            p.set_readonly(false);
-            std::fs::set_permissions(&backup, p)?;
-        }
-        std::fs::remove_file(&backup)?;
-    }
+    // A file left aside by a replace cut short after its new version took the name: seen again
+    // under a free name, never deleted (D328).
+    crate::aside_back::make_way_here(real)?;
     let (r, t, b) = (wide(real), wide(temp), wide(&backup));
     let flags = REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS;
     // SAFETY: three paths ending in a zero, alive for the call; the reserved pointers are null.

@@ -133,6 +133,8 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
     }
     let r = crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), false, p).await;
     if matches!(r, Ok(Renamed::Moved)) {
+        #[cfg(test)]
+        crate::aside_back::tests::in_place();
         if let Err(e) = to.delete(&old, Deletion::Permanent).await {
             log!("move {src:?}: the file replaced kept as {old:?}: {e:?}");
         }

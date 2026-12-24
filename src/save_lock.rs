@@ -8,6 +8,10 @@
 //! removed, a window starting to save the same image in that moment locked a file of no name, and
 //! its save was not told (audit 8/12 R2.2). They are emptied at the start of a window alone (`tidy`).
 //!
+//! On a server, and on a share of the network, the lock is held too, with a mark beside it that a job
+//! ended takes away: a mark no window holds the lock of is of a job of this computer cut short, and
+//! what it left aside is no other computer's, on its way (`cut_short`, D328).
+//!
 //! Between the original put away and the new file in its place there is no file of that name for a
 //! moment: a folder read then, or a read of the file, tells of it with a `Watch`, and it is not
 //! taken for a file deleted (SALVGR: the viewer closed during a Save).
@@ -25,13 +29,20 @@ pub(crate) struct Saving {
     paths: Vec<String>,
     locks: Vec<Held>,
     keys: Vec<Key>,
+    marks: Vec<PathBuf>,
 }
 
 /// `paths` of `op` being saved over, until the returned value is dropped.
 pub(crate) fn saving(op: &Store, paths: Vec<String>) -> Saving {
     let keys = paths.iter().map(|p| key(op, p)).collect();
-    let locks = paths.iter().filter_map(|p| op.local_file(p)).filter_map(|f| take(&f)).collect();
-    start(paths, locks, keys)
+    let locks = paths.iter().filter_map(|p| lock_at(op, p)).filter_map(|l| hold(&l)).collect();
+    let marks: Vec<PathBuf> = paths.iter().filter(|p| op.aside_key(p).is_some()).filter_map(|p| mark_at(op, p)).collect();
+    for m in &marks {
+        let _ = std::fs::write(m, b"");
+    }
+    let mut saving = start(paths, locks, keys);
+    saving.marks = marks;
+    saving
 }
 
 /// `saving` of the item `path` of `phone`.
@@ -46,7 +57,7 @@ fn start(paths: Vec<String>, locks: Vec<Held>, keys: Vec<Key>) -> Saving {
         seen.extend(keys.iter().cloned());
     }
     saves.now.extend(keys.iter().cloned());
-    Saving { paths, locks, keys }
+    Saving { paths, locks, keys, marks: Vec::new() }
 }
 
 impl Drop for Saving {
@@ -56,6 +67,9 @@ impl Drop for Saving {
             s.remove(p);
         }
         drop(s);
+        for m in &self.marks {
+            let _ = std::fs::remove_file(m);
+        }
         // Let go (`Held`); the files stay for the next save of the same image, in any window.
         self.locks.clear();
         let mut saves = saves();
@@ -189,7 +203,8 @@ pub(crate) fn tidy() {
 
 fn tidy_in(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
+    // The marks stay (`cut_short`): a folder is listed after this.
+    for entry in entries.flatten().filter(|e| e.path().extension().is_none()) {
         let _ = std::fs::remove_file(entry.path());
     }
 }
@@ -199,6 +214,24 @@ pub(crate) fn being_saved(file: &Path) -> bool {
     lock_path(file).is_some_and(|p| crate::proc_lock::held(&p))
 }
 
+/// `being_saved` for `path` of `op`, on a server too. Not on a phone, which one window has at a time.
+pub(crate) fn being_saved_at(op: &Store, path: &str) -> bool {
+    lock_at(op, path).is_some_and(|p| crate::proc_lock::held(&p))
+}
+
+/// Whether a window of this computer was closed while it was replacing `path` of `op`, on a server
+/// or a share of the network: its mark is there, and none holds the lock.
+pub(crate) fn cut_short(op: &Store, path: &str) -> bool {
+    mark_at(op, path).is_some_and(|m| m.exists()) && !being_saved_at(op, path)
+}
+
+/// What that window left of `path` is in order again (`cut_short`).
+pub(crate) fn settled(op: &Store, path: &str) {
+    if let Some(m) = mark_at(op, path) {
+        let _ = std::fs::remove_file(m);
+    }
+}
+
 /// Tests: whether a save of `file` took its lock (its lock file made; they stay, R2.2).
 #[cfg(test)]
 pub(crate) fn taken_once(file: &Path) -> bool {
@@ -206,10 +239,27 @@ pub(crate) fn taken_once(file: &Path) -> bool {
 }
 
 /// The lock of `file`, held shared (two windows may save the same image).
+#[cfg(test)]
 fn take(file: &Path) -> Option<Held> {
-    let path = lock_path(file)?;
-    std::fs::create_dir_all(path.parent()?).ok()?;
-    crate::proc_lock::hold_shared(&path)
+    hold(&lock_path(file)?)
+}
+
+fn hold(lock: &Path) -> Option<Held> {
+    std::fs::create_dir_all(lock.parent()?).ok()?;
+    crate::proc_lock::hold_shared(lock)
+}
+
+/// The lock of `path` of `op`: of its local file, or of its server and path.
+fn lock_at(op: &Store, path: &str) -> Option<PathBuf> {
+    match op.local_file(path) {
+        Some(file) => lock_path(&file),
+        None => lock_path(Path::new(&op.aside_key(path)?)),
+    }
+}
+
+/// The mark of `path` of `op`, beside its lock.
+fn mark_at(op: &Store, path: &str) -> Option<PathBuf> {
+    Some(lock_at(op, path)?.with_extension("aside"))
 }
 
 /// `saving/<digest of the path>` in the cache folder, the same for every window.
@@ -224,6 +274,18 @@ mod tests {
     use opendal::{services, Operator};
 
     use super::*;
+
+    /// D328: a window starting alone empties the locks, not the marks of the jobs cut short, which
+    /// the first listing after it looks for.
+    #[test]
+    fn a_window_starting_keeps_the_marks() {
+        let dir = crate::test_folders::Scratch::new("eyecansee-save-marks");
+        for n in ["0123abcd", "0123abcd.aside"] {
+            std::fs::write(dir.join(n), b"").unwrap();
+        }
+        tidy_in(&dir);
+        assert_eq!([dir.join("0123abcd").exists(), dir.join("0123abcd.aside").exists()], [false, true]);
+    }
 
     /// The store of the folder `name` made for this run, with the folder `in_it` in it.
     fn disk(name: &str, in_it: &str) -> (PathBuf, Store) {

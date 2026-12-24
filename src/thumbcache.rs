@@ -24,6 +24,11 @@ pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
     base.join(crate::test_copy::NAME)
 }
 
+/// Tests: on a copy of the test program, the folder whose cache it shares with its test, as two
+/// windows do.
+#[cfg(test)]
+pub(crate) const TEST_CACHE: &str = "EYECANSEE_TEST_CACHE";
+
 /// The app's cache folder (`~/.cache/eyecansee`, `%LOCALAPPDATA%\eyecansee`, the test copy's own),
 /// made if missing: the thumbnails, and the copies of the files opened from phones and servers
 /// (`open_copy`).
@@ -36,7 +41,8 @@ pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
         // Opening the user's wrote its WAL at every `cargo test`, and a test saved a row there
         // (2026-11-21). ponytail: left in the temporary folder, which the system clears.
         let base = if cfg!(test) {
-            Some(std::env::temp_dir().join(format!("eyecansee-test-cache-{}", std::process::id())))
+            // `TEST_CACHE`.
+            std::env::var_os("EYECANSEE_TEST_CACHE").map(PathBuf::from).or_else(|| Some(std::env::temp_dir().join(format!("eyecansee-test-cache-{}", std::process::id()))))
         } else if cfg!(windows) {
             std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         } else {

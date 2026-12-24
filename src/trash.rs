@@ -357,7 +357,8 @@ impl Store {
     /// being copied into its image in place (hard links) is whole, and the image may be cut: the
     /// copy is made again, or the new file takes the name if it is free. A file a paste put aside
     /// (`aside_name`) is an original too, and the one that gets the name back before an older
-    /// original a save left; so is the original a move put aside (`moving_name`, audit F.7 of
+    /// original a save left; next to its new version it is seen under a free name (`asides_back`,
+    /// D328). So is the original a move put aside (`moving_name`, audit F.7 of
     /// 27/11), a file or a folder, which gets its name back when it is free. Whether it touched
     /// anything: only then is the folder worth listing again (audit 2.24).
     pub(crate) async fn recover(&self, dir: &str, leftovers: &[File]) -> bool {
@@ -371,10 +372,17 @@ impl Store {
         // What a Restore with Replace of this process left aside (D320).
         let settled = crate::restore_over::settle(self, dir).await;
         let Ok(names) = self.names(dir).await else { return settled };
-        let mut touched = settled;
+        let (mut touched, mut asides) = (settled, Vec::new());
         for file in leftovers {
             let (path, own) = (&file.path, name(&file.path));
             if settled && !names.contains(own) {
+                continue;
+            }
+            if own.ends_with(ASIDE) {
+                // Gone since the listing: its job is over. FTP may not list it (`unlisted_aside`).
+                if (names.contains(own) || matches!(self, Store::Ftp(_))) && let Some(original) = owner(dir, own, &names) {
+                    asides.push((original, file));
+                }
                 continue;
             }
             // An original a move put aside on a server may be another computer's move on its way.
@@ -396,7 +404,7 @@ impl Store {
                 continue;
             }
             // Another window's save (#130, audit 8/12 F.1).
-            if self.local_file(&format!("{dir}{original}")).is_some_and(|f| crate::save_lock::being_saved(&f)) {
+            if crate::save_lock::being_saved_at(self, &format!("{dir}{original}")) {
                 log!("recover {path:?}: its image is being saved in another window: left");
                 continue;
             }
@@ -419,7 +427,9 @@ impl Store {
             log!("recover {path:?}: {r:?}");
             touched = true;
         }
-        touched
+        // Last: a new file or a save's original beside them is told by their hidden names.
+        let back = !asides.is_empty() && self.asides_back(dir, asides, &names, now).await;
+        touched || back
     }
 
     /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a
@@ -471,7 +481,7 @@ impl Store {
 
     /// What `LEFT_ASIDE` remembers the item at `path` by: its `shared_key`, a folder's without its
     /// last "/".
-    fn aside_key(&self, path: &str) -> Option<String> {
+    pub(crate) fn aside_key(&self, path: &str) -> Option<String> {
         let file = File { path: path.trim_end_matches('/').to_string(), size: 0, modified: String::new() };
         self.shared_key(&file, crate::devices::on_network)
     }
@@ -479,7 +489,7 @@ impl Store {
     /// Whether a save's new file `file` may be touched: at once where only this computer writes
     /// (a disk, a phone), on a server or a share of the network once it has stayed as it is
     /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
-    fn quiet(&self, file: &File, now: Instant) -> bool {
+    pub(crate) fn quiet(&self, file: &File, now: Instant) -> bool {
         let Some(key) = self.shared_key(file, crate::devices::on_network) else { return true };
         if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
             return true;
@@ -918,7 +928,8 @@ mod tests {
 
     /// What a paste cut short left (issue #91): a file put aside alone takes its name back; with
     /// the new file and a save's older original beside it, the file put aside gets the name, the
-    /// new file goes and the save's original stays hidden; one next to its image stays.
+    /// new file goes and the save's original stays hidden; one next to its image is
+    /// seen as "c (2).jpg" (D328).
     #[test]
     fn recover_set_aside() {
         let dir = std::env::temp_dir().join(format!("eyecansee-recover-aside-{}", std::process::id()));
@@ -940,13 +951,13 @@ mod tests {
             std::fs::write(p.join(f), data).unwrap();
         }
         let l = tokio::runtime::Runtime::new().unwrap().block_on(op.list("aside/")).unwrap();
-        assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["aside/a.jpg", "aside/b.jpg", "aside/c.jpg"]);
+        assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["aside/a.jpg", "aside/b.jpg", "aside/c.jpg", "aside/c (2).jpg"]);
         let read = |f: &str| std::fs::read_to_string(p.join(f)).unwrap();
         assert_eq!((read("a.jpg"), read("b.jpg"), read("c.jpg")), ("a".into(), "b".into(), "c pasted".into()));
         let mut left: Vec<String> = std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, [".b.jpg.eyecansee-old", ".c.jpg.eyecansee-aside", "a.jpg", "b.jpg", "c.jpg"]);
-        assert_eq!(read(".b.jpg.eyecansee-old"), "b saved before");
+        assert_eq!(left, [".b.jpg.eyecansee-old", "a.jpg", "b.jpg", "c (2).jpg", "c.jpg"]);
+        assert_eq!((read(".b.jpg.eyecansee-old"), read("c (2).jpg")), ("b saved before".into(), "c".into()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
