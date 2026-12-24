@@ -11,16 +11,15 @@ use crate::mipmap::{Halved, Picture};
 use crate::batch::with_ext;
 use crate::encode::{Format, Options, Original};
 
-mod cards;
 pub(crate) mod folder;
 mod format_ui;
 pub(crate) mod name_row;
 mod pages;
 mod panes;
+mod still;
 
-use format_ui::Names;
 pub(crate) use format_ui::{format_entries, format_entry, format_options, meta_choice};
-use name_row::Press;
+use name_row::{Press, name_row};
 use panes::convert_images;
 
 /// The original decoded, its texture and file size.
@@ -46,6 +45,8 @@ pub struct Window {
     actual: bool,
     pan: egui::Vec2,
     saving: bool,
+    /// The heights of what is under the images, as measured (`still`).
+    measured: Option<still::Measured>,
     error: Option<String>,
     /// A new image from the editor: no file yet, so no size on disk to show or compare with.
     unsaved: bool,
@@ -130,6 +131,7 @@ impl Window {
             actual: false,
             pan: egui::Vec2::ZERO,
             saving: false,
+            measured: None,
             error: None,
             unsaved: false,
             place: None,
@@ -527,8 +529,8 @@ impl crate::App {
         }
     }
 
-    /// Everything under the title: the two images, then what each one is, the format with its options
-    /// and where the new file goes (`cards`), and the button pressed.
+    /// Everything under the title: the two images, then what each one is, with the options and
+    /// the name on the side of the new one, and the button pressed.
     fn convert_body(&self, ui: &mut egui::Ui, w: &mut Window, folder: &str) -> Option<Press> {
         let i18n = &self.i18n;
         let original = match &w.original {
@@ -546,24 +548,34 @@ impl crate::App {
         };
         // A new image has no file: no size on disk, no percentage of it (issue #99).
         let (image, tex, size) = (&original.0.image, &original.1, (!w.unsaved && w.frame.is_none()).then_some(original.2));
+        let half = (ui.available_width() - GAP) / 2.0;
         let size_text = |(w, h): (u32, u32)| i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]);
+        // As the image above shows it: turned as in the viewer, the numbers of the right side.
+        let pixels = size_text(panes::shown_size((image.width(), image.height()), w.options.turn));
+        // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
+        let saved = size_text(saved_size((image.width(), image.height()), &w.options));
         // The other frames or pages are not in the new file shown: its size says nothing beside
         // that of the whole original.
         let one_of_more = w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path) != Some(1);
-        let shown = cards::Shown {
-            original: &original.0,
-            // As the image above shows it: turned as in the viewer, the numbers of the right side.
-            pixels: size_text(panes::shown_size((image.width(), image.height()), w.options.turn)),
-            // The new file's own: swapped by a quarter turn made in the viewer, reduced for an ICO.
-            saved: size_text(saved_size((image.width(), image.height()), &w.options)),
-            size,
-            compared: size.filter(|_| !one_of_more),
-            folder,
-        };
-        let below = self.below(ui, w, &shown);
-        convert_images(ui, w, i18n, tex, below.pane(ui), self.result_error(w).as_deref());
-        ui.add_space(UNDER_IMAGES);
-        self.under_images(ui, w, &shown, &below)
+        // The images get what the parts below leave: the same whatever is chosen there (`still`).
+        let room = self.room(ui, w, &original.0, half, &pixels);
+        convert_images(ui, w, i18n, tex, half, egui::vec2(half, room.pane), self.result_error(w).as_deref());
+        ui.add_space(4.0);
+        let from = ui.cursor().min;
+        let part = |x: f32, y: f32, high: f32| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(half, high));
+        still::at(ui, part(from.x, from.y, room.info), "original", |ui| self.original_info(ui, w, &pixels, size));
+        let right = from.x + half + GAP;
+        still::at(ui, part(right, from.y, room.info), "result", |ui| self.result_info(ui, w, &saved, size.filter(|_| !one_of_more)));
+        let top = from.y + room.info + still::BETWEEN;
+        still::column(ui, part(right, top, room.options), "options", |ui| self.options_rows(ui, w, &original.0));
+        // The folder and the name belong to the new image, so they sit on its side.
+        let top = top + room.options + still::BETWEEN;
+        let press = still::at(ui, part(right, top, room.name), "name", |ui| {
+            w.browse |= folder::folder_row(ui, i18n, folder, !w.saving);
+            name_row(ui, w, i18n, half)
+        });
+        self.under_name(ui, w, part(right, top + room.name + ui.spacing().item_spacing.y, room.lines));
+        press
     }
 }
 
@@ -609,9 +621,6 @@ fn max_side(f: Format) -> Option<u32> {
 
 /// Space between the two halves of the page.
 const GAP: f32 = 16.0;
-
-/// Space between the images and what is written of them.
-const UNDER_IMAGES: f32 = 4.0;
 
 /// Title of a page covering the window; `false` once closed (the window's ✕ or Esc, not Esc of a window over it).
 pub(crate) fn page_header(ui: &mut egui::Ui, title: &str) -> bool {
@@ -1300,7 +1309,7 @@ mod tests {
         assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
         assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
         // A name free, as long as that one: the room of the wrapped line stays (Piero, 14/12, #445).
-        let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
+        let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
         let still = row(&h);
         for name in ["Tramonta", "Tramonto", "Tramonti"] {
             h.app.convert.as_mut().unwrap().name = name.into();
@@ -1348,7 +1357,7 @@ mod tests {
         ];
         assert_eq!(line_of_the_name(&h).as_deref(), Some("Tramonto (2).jpg"), "before typing");
         // Where the name's row is: under the images, it moves with their size (Piero, 14/12).
-        let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
+        let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == h.app.i18n.t("convert-name")).expect("the name's row").1.top();
         let still = row(&h);
         // Every frame that says something else, all listed: the frame of a letter was the wrong one.
         let mut wrong = Vec::new();
@@ -1485,8 +1494,9 @@ mod tests {
     /// list went past it in narrower windows. In both languages, every 20 points from a 400 point
     /// window (the narrowest the toolbar is made for, #231), Save, Cancel and Browse… are whole
     /// inside the window, and from 460 points no control of the page goes past its right edge (at
-    /// 400 some labels of the options do, by a few points); Save is under the name; where the rows
-    /// fit (the guide's picture is taken 1000 wide), the metadata list is whole, with its name before it.
+    /// 400 some labels of the options do, by a few points); in Italian at 620 Save is under the
+    /// name; where the rows fit (the guide's picture is taken 1000 wide), Save stays on the row of
+    /// the name and the metadata list is drawn as before, whole, with its name beside it.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn nothing_cut_in_a_narrow_window() {
@@ -1516,17 +1526,21 @@ mod tests {
                 };
                 let (save, _, _) = (button("convert-save"), button("convert-cancel"), button("batch-browse"));
                 if width >= 460.0 {
-                    let past: Vec<_> = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().map(|w| w.rect).filter(|r| r.right() > width + 0.5)).collect());
-                    assert!(past.is_empty(), "{lang} {width}: controls past the window's right edge: {past:?}");
+                    let right = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().map(|w| w.rect.right())).fold(f32::MIN, f32::max));
+                    assert!(right <= width + 0.5, "{lang} {width}: a control up to {right}, past the window's right edge");
                 }
                 let field = painted("Tramonto.jpg").center().y;
-                assert!(save > field + 10.0, "{lang} {width}: Save not under the name ({save} against {field})");
+                if lang == "it" && width == 620.0 {
+                    assert!(save > field + 10.0, "it 620: Save not under the name ({save} against {field})");
+                }
                 if width >= 1000.0 {
+                    assert!((field - save).abs() < 3.0, "{lang} {width}: Save off the row of the name ({save} against {field})");
+                    // The metadata list as before: its text whole, its name beside it.
                     let kept = h.app.i18n.t(crate::meta_strip::Keep::All.label());
-                    let (list, name) = (painted(&kept), painted(&format_ui::before(&h.app.i18n, &h.app.i18n.t("meta-keep"))));
+                    let (list, name) = (painted(&kept), painted(&h.app.i18n.t("meta-keep")));
                     let font = eframe::egui::TextStyle::Button.resolve(&h.ctx.global_style());
                     let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(kept.clone(), font, eframe::egui::Color32::WHITE).size().x);
-                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0 && name.right() < list.left(), "{lang} {width}: the metadata list: {list:?}, {whole}, {name:?}");
+                    assert!(list.width() >= whole - 1.5 && (list.center().y - name.center().y).abs() < 3.0, "{lang} {width}: the metadata list changed: {list:?}, {whole}, {name:?}");
                 }
             }
         }

@@ -190,9 +190,9 @@ impl App {
         let rules = Rules { word, remote: self.settings.remote_delete };
         log!("kept copy {:?}: to {:?} {:?}, {way:?}", left.file, crate::address::without_password(&left.note.base), left.note.path);
         let (tx, come) = std::sync::mpsc::channel();
-        // The window is not closed under it (`window_close`), and the status bar says it.
-        self.saving.insert(left.note.path.clone());
         run.now = Some((left.clone(), come));
+        // The window is not closed under it (`window_close`), and the status bar says it.
+        self.save_begins(&left.note.base, left.note.path.clone());
         let ctx = ctx.clone();
         self.rt.spawn(async move {
             let _ = tx.send(start::go(root, left, way, rules).await);
@@ -260,7 +260,7 @@ impl App {
         {
             let how = left.note.how.unwrap_or(Deletion::TrashFolder);
             let send = left.note.send.unwrap_or(super::Send::Keeping);
-            self.kept.push(Kept { store: None, base: left.note.base.clone(), path: left.note.path.clone(), file: left.file.clone(), how, send, error, broke, still: None, left: Some(Box::new(left)) });
+            self.kept.push(Kept { store: None, base: left.note.base.clone(), path: left.note.path.clone(), file: left.file.clone(), how, send, error, broke, still: None, seen: None, left: Some(Box::new(left)) });
         } else if !failed.is_empty() {
             let failed: Vec<_> = failed.into_iter().map(|(l, e, _)| (l.name().to_string(), e)).collect();
             self.tell_notice(failures(&self.i18n, &failed, of));

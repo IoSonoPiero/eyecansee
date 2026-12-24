@@ -1,6 +1,6 @@
 //! The two images of Save as…: the original and, decoded back, the file it will write; fitted, or
-//! both at 100% around the same point, moved together by dragging either; under them their formats
-//! and sizes.
+//! both at 100% around the same point, moved together by dragging either; under the new one, its
+//! format and size.
 
 use eframe::egui;
 
@@ -11,13 +11,9 @@ use crate::mipmap::Picture;
 use crate::paint::{paint_turned, paint_zoomed, turned_size};
 use crate::transform::Turn;
 
-/// The height of the title of an image.
-pub(super) const TITLE: f32 = 22.0;
-
 /// The original and the new image side by side, each under its title; in place of a new one that
 /// could not be made, why (`error`): under it the message moved what is below.
-pub(super) fn convert_images(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, tex: &Picture, pane: egui::Vec2, error: Option<&str>) {
-    let half = pane.x;
+pub(super) fn convert_images(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, tex: &Picture, half: f32, pane: egui::Vec2, error: Option<&str>) {
     let t = |id| i18n.t(id);
     let result_tex = match &w.result {
         Some(Ok((_, Some(tex)))) => Some(tex),
@@ -26,8 +22,8 @@ pub(super) fn convert_images(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, tex
     // Titles in rows of the same height (the spinner is taller than the text), so the
     // two images start at the same height.
     let title = |ui: &mut egui::Ui, text: String, busy: bool| {
-        ui.allocate_ui_with_layout(egui::vec2(half, TITLE), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_size(egui::vec2(half, TITLE));
+        ui.allocate_ui_with_layout(egui::vec2(half, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(egui::vec2(half, 22.0));
             ui.strong(text);
             if busy {
                 ui.spinner();
@@ -54,7 +50,7 @@ pub(super) fn convert_images(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, tex
             let r = preview(ui, pane, result_tex, note.as_deref(), Turn::default(), w.actual, &mut w.pan);
             drag(&r, w.actual, &mut w.pan);
             if let Some(e) = error {
-                super::cards::column(ui, r.rect.shrink(12.0), "failed", |ui| _ = crate::error_bar::inline(ui, e));
+                super::still::column(ui, r.rect.shrink(12.0), "failed", |ui| _ = crate::error_bar::inline(ui, e));
             }
         });
     });
@@ -97,23 +93,22 @@ fn drag(response: &egui::Response, actual: bool, pan: &mut egui::Vec2) {
 }
 
 impl App {
-    /// The original's format and size as shown above, and what the viewer did to it.
-    pub(super) fn original_line(&self, w: &Window, pixels: &str) -> String {
+    /// The original's format and size as shown, what the viewer did to it, its size on disk and
+    /// the box to see both images at 100%.
+    pub(super) fn original_info(&self, ui: &mut egui::Ui, w: &mut Window, pixels: &str, size: Option<u64>) {
         let i18n = &self.i18n;
         let ext = crate::source::name(&w.path).rsplit_once('.').map_or(String::new(), |(_, e)| e.to_uppercase());
+        // Its format and size as shown above, and what the viewer did to it.
         match (turn_note(w.options.turn), w.frame) {
-            (Some(turn), _) => format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)])),
-            (None, Some(at)) => format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &super::frame_clock(at))])),
-            (None, None) => format!("{ext} · {pixels}"),
-        }
-    }
-
-    /// Under the original its `original_line` and its size on disk.
-    pub(super) fn original_info(&self, ui: &mut egui::Ui, w: &Window, pixels: &str, size: Option<u64>) {
-        ui.label(self.original_line(w, pixels));
+            (Some(turn), _) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-turned", &[("turn", turn)]))),
+            (None, Some(at)) => ui.label(format!("{ext} · {pixels} · {}", i18n.t_args("convert-frame-at", &[("time", &super::frame_clock(at))]))),
+            (None, None) => ui.label(format!("{ext} · {pixels}")),
+        };
         if let Some(size) = size {
-            ui.label(self.i18n.t_args("convert-file-size", &[("size", &self.human_size(size))]));
+            ui.label(i18n.t_args("convert-file-size", &[("size", &self.human_size(size))]));
         }
+        ui.add_space(6.0);
+        ui.checkbox(&mut w.actual, i18n.t("convert-actual"));
     }
 
     /// Format and size of the new file, against the original's; nothing if it failed.

@@ -16,6 +16,7 @@ mod listing;
 mod local;
 mod paths;
 mod share_server;
+pub(crate) mod stamp;
 mod store;
 #[cfg(test)]
 pub(crate) use store::tests as store_tests;

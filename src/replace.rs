@@ -5,11 +5,13 @@
 use crate::loader::SKIPPED;
 use crate::source::{self, Store};
 use crate::tiff_file;
+use seen::Seen;
 
 mod fresh;
 #[cfg(windows)]
 mod like;
 mod local;
+pub(crate) mod seen;
 mod went;
 
 /// Elsewhere than on Windows `local::keep` already gave the new file what is not content of the
@@ -225,17 +227,21 @@ pub(crate) const TOO_LARGE: &str = "save-too-large";
 /// The image read and turned in its own format, and whether it lost quality. Unless `anyway`, one
 /// too large for the memory, once decoded or, of a TIFF turned by its pages, with the new file, is
 /// not turned (`TOO_LARGE`); a JPEG turned without re-encoding never is. Of a TIFF of several pages the page `only` (from 0), or all of them.
+#[cfg(test)]
 pub(crate) async fn turned(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool) -> Result<(Vec<u8>, bool), source::Error> {
     turned_for(op, path, (turn, only), anyway, crate::thumb_memory::ram()).await
 }
 
 /// `turned` on a computer with `ram` bytes of memory.
+#[cfg(test)]
 async fn turned_for(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool, ram: u64) -> Result<(Vec<u8>, bool), source::Error> {
     let bytes = read_for(op, path, turn, anyway, ram).await?;
     turned_bytes(bytes, path, turn, only).await
 }
 
-/// The bytes of `path` for `turned_bytes`, as `turned` reads them.
+/// The bytes of `path` for `turned_bytes`. Unless `anyway`, one too large for the memory, once
+/// decoded or, of a TIFF turned by its pages, with the new file, is not read (`TOO_LARGE`); a JPEG
+/// turned without re-encoding always is.
 pub(crate) async fn read_to_turn(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool) -> Result<Vec<u8>, source::Error> {
     read_for(op, path, turn, anyway, crate::thumb_memory::ram()).await
 }
@@ -254,7 +260,8 @@ async fn read_for(op: &Store, path: &str, turn: crate::transform::Turn, anyway: 
     })
 }
 
-/// The file `bytes` (at `path`) turned, as `turned` says.
+/// The file `bytes` (at `path`) turned in its own format, and whether it lost quality. Of a TIFF of
+/// several pages the page `only` (from 0), or all of them.
 pub(crate) async fn turned_bytes(bytes: Vec<u8>, path: &str, turn: crate::transform::Turn, only: Option<usize>) -> Result<(Vec<u8>, bool), source::Error> {
     use crate::save_back::pages;
     if pages::in_pages(&bytes, source::name(path)) {
@@ -315,25 +322,42 @@ async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnO
 /// Never under gvfs (issue #45): for seconds after a rename gvfs-mtp still answers that the old
 /// name exists, and a rename onto that name can delete the file that left it (seen with test files
 /// on a phone, 2026-11-04). The app offers "Save as…" there instead (`Loader::no_overwrite`).
-pub(crate) async fn replace(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
-    replace_as(op, path, data, how, false).await
-}
-
-/// As `replace`, for the editor's "Overwrite the original": the original must reach its trash.
+///
+/// Nor over a file that is no longer the one it was made from (`seen`).
+///
+/// `strict`, for the editor's "Overwrite the original": the original must reach its trash.
 /// When it cannot go into the `.EyeCanSee-trash` folder (it cannot be made, no permission), the
 /// new image leaves its name again and the original gets it back: nothing changed, and the error
-/// says why (`replace` leaves it hidden until the next save instead).
-pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
-    replace_as(op, path, data, how, true).await
+/// says why (otherwise it stays hidden until the next save instead).
+pub(crate) async fn replace_seen(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool, seen: Option<&Seen>) -> Result<(), source::Error> {
+    can_replace(op, path)?;
+    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
+    let data = bytes::Bytes::from(data);
+    // One whose pages are not all there does not even leave this computer.
+    let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
+    let (size, seen) = (data.len() as u64, seen.map(|seen| (seen, Some(data.clone()))));
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, reread, how, strict, seen).await.map(|_| ())
 }
 
-/// As `replace`, the new file a local `file`, sent a MB at a time: a video turned (#125), too
+/// `replace_seen` over whatever file is there: the tests put their files so.
+#[cfg(test)]
+pub(crate) async fn replace(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
+    replace_seen(op, path, data, how, false, None).await
+}
+
+/// As `replace`, `strict`.
+#[cfg(test)]
+pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
+    replace_seen(op, path, data, how, true, None).await
+}
+
+/// As `replace_seen`, the new file a local `file`, sent a MB at a time: a video turned (#125), too
 /// large to hold in memory.
-pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion) -> Result<(), source::Error> {
+pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion, seen: &Seen) -> Result<(), source::Error> {
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string())) };
-    swap(op, path, write, None, how, false).await.map(|_| ())
+    swap(op, path, write, None, how, false, Some((seen, None))).await.map(|_| ())
 }
 
 /// Whether the original is still the file the new one was made from, asked right before it is
@@ -342,7 +366,7 @@ pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::
 /// (`save_back::pages::changed`).
 pub(crate) type Still = std::sync::Arc<dyn Fn(Option<&[u8]>) -> Result<(), &'static str> + Send + Sync>;
 
-/// As `replace_keeping`, for a PDF made anew with some of its pages (`pdf_pages`): the new file is
+/// As `replace_seen` and `strict`, for a PDF made anew with some of its pages (`pdf_pages`): the new file is
 /// read again before the original is touched, as a TIFF's, and the original only while it is
 /// `still` the file the new one was made from. Gives where the original went, for Undo; `None`: it
 /// was deleted for good, or it is on a phone or a server.
@@ -351,7 +375,7 @@ pub(crate) async fn replace_pdf(op: &Store, path: &str, data: bytes::Bytes, how:
     replace_read_again(op, path, data, how, Some(still)).await
 }
 
-/// As `replace_keeping`, the new file read again before the original is touched, whatever it is:
+/// As `replace_seen` and `strict`, the new file read again before the original is touched, whatever it is:
 /// for a version kept since an earlier start, which goes away once this one is there
 /// (`kept/start.rs`).
 pub(crate) async fn replace_checked(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion) -> Result<(), source::Error> {
@@ -362,17 +386,7 @@ async fn replace_read_again(op: &Store, path: &str, data: bytes::Bytes, how: sou
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let (size, reread) = (data.len() as u64, Reread::bytes(data.clone(), still));
-    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true).await
-}
-
-async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
-    can_replace(op, path)?;
-    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
-    let data = bytes::Bytes::from(data);
-    // One whose pages are not all there does not even leave this computer.
-    let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
-    let size = data.len() as u64;
-    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, reread, how, strict).await.map(|_| ())
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true, None).await
 }
 
 /// What a file just written must be when it is read again, before the original is touched: a
@@ -445,12 +459,15 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
 
 /// The new file written by `write` (given its hidden name) and put in the place of the original,
 /// which goes as `how` says. With `reread` (`read_again`) the new file is read again before the
-/// original is touched, and with its `still` the answer is where the original went.
-async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool) -> Result<Option<crate::replaced::Away>, source::Error> {
+/// original is touched, and with its `still` the answer is where the original went. With `seen`, and
+/// the bytes of the new file when they are in memory, only over the file it was made from.
+async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool, seen: Option<(&Seen, Option<bytes::Bytes>)>) -> Result<Option<crate::replaced::Away>, source::Error> {
     let own = source::name(path);
     let (new, old) = source::save_names(path);
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     write(new.clone()).await?;
+    #[cfg(test)]
+    seen::meanwhile::run(path);
     if let Some(reread) = &reread
         && let Err(e) = read_again(op, &new, reread).await
     {
@@ -459,9 +476,12 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
         return Err(e);
     }
     let still = reread.as_ref().and_then(|r| r.still.as_ref());
-    if let Some(still) = still
-        && let Err(e) = untouched(op, path, still).await
-    {
+    let same = match (still, &seen) {
+        (Some(still), _) => untouched(op, path, still).await,
+        (None, Some((seen, made))) => seen.still(op, path, made.as_deref()).await,
+        (None, None) => Ok(()),
+    };
+    if let Err(e) = same {
         let gone = op.delete(&new, source::Deletion::Permanent).await;
         log!("save {path:?}: {e:?}: nothing written; the new file removed: {gone:?}");
         return Err(e);
@@ -584,6 +604,8 @@ async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Re
     }
 }
 
+#[cfg(test)]
+mod meanwhile_tests;
 #[cfg(test)]
 mod pdf_tests;
 #[cfg(test)]
@@ -1003,7 +1025,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let before: Vec<bool> = ["a.jpg", "b.mp4", "c.jpg"].iter().map(|n| crate::save_lock::taken_once(&file(n))).collect();
         rt.block_on(replace_keeping(&op, "r2-3/a.jpg", b"new".to_vec(), Deletion::Permanent)).unwrap();
-        rt.block_on(replace_with_file(&op, "r2-3/b.mp4", &root.join("r2-3/turned.mp4"), Deletion::Permanent)).unwrap();
+        rt.block_on(replace_with_file(&op, "r2-3/b.mp4", &root.join("r2-3/turned.mp4"), Deletion::Permanent, &Seen { stamp: None, sha: None })).unwrap();
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         let c = file("c.jpg");
         let while_writing = std::thread::scope(|s| {

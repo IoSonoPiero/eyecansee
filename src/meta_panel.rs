@@ -362,16 +362,7 @@ impl App {
                 ui.separator();
                 ui.label(self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]));
             }
-            if self.turn_changed() {
-                ui.separator();
-                ui.label(crate::theme::alert(self.i18n.t(if self.preparing.as_ref() == Some(&f.path) {
-                    "status-preparing"
-                } else if self.saving.contains(&f.path) {
-                    "status-saving"
-                } else {
-                    "status-modified"
-                })));
-            }
+            self.save_status(ui, &f.path);
             ui.separator();
             ui.label(self.human_size(f.size));
             let taken = match &self.meta {

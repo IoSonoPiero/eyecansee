@@ -505,15 +505,12 @@ pub(crate) fn choice<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V,
     r
 }
 
-/// The least width of a `list`.
-pub(crate) const LIST_WIDTH: f32 = 150.0;
-
 /// A drop-down list in place of a row of round buttons for each of many choices: every entry in
 /// view, `current` with the keyboard on it (`choice`). Each of `entries` is its value, its text and,
-/// when it cannot be chosen, why (under the pointer). Gives back the box, to tell it its name.
-pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &mut V, entries: Vec<(V, String, Option<String>)>) -> egui::Response {
+/// when it cannot be chosen, why (under the pointer).
+pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &mut V, entries: Vec<(V, String, Option<String>)>) {
     let shown = entries.iter().find(|(v, ..)| v == current).map(|(_, text, _)| text.clone()).unwrap_or_default();
-    let list = egui::ComboBox::from_id_salt(id).width(LIST_WIDTH).height(300.0).selected_text(shown).show_list(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).width(150.0).height(300.0).selected_text(shown).show_list(ui, |ui| {
         for (value, text, off) in entries {
             let r = ui.add_enabled_ui(off.is_none(), |ui| choice(ui, current, value, text)).inner;
             if let Some(why) = off {
@@ -521,7 +518,6 @@ pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &m
             }
         }
     });
-    list.response
 }
 
 /// What `choice` does for an entry drawn otherwise (`selectable_label` with its own logic).

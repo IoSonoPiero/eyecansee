@@ -56,12 +56,14 @@ fn told(bytes: &[u8], name: &str) -> Option<(&'static str, &'static [&'static st
 
 /// A HEIF family file by the brands of its ftyp box: AVIF (also as a `.heif`), HEIC, or a CR3.
 fn heif(bytes: &[u8]) -> Option<(&'static str, &'static [&'static str])> {
+    if crate::decode::is_cr3(bytes) {
+        return Some(("cr3", &[]));
+    }
     let size = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
     // The major brand, its version, then the compatible ones.
     let brands = bytes.get(8..size.min(bytes.len()))?.as_chunks::<4>().0;
     let avif = |b: &[u8; 4]| matches!(b, b"avif" | b"avis");
     match brands.first()? {
-        b"crx " => Some(("cr3", &[])),
         major if avif(major) || (matches!(major, b"mif1" | b"msf1") && brands.iter().any(avif)) => Some(("avif", &["heif", "hif"])),
         b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"mif1" | b"msf1" => Some(("heic", &["heif", "hif"])),
         _ => None,

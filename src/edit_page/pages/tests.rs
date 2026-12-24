@@ -58,14 +58,14 @@ fn rt() -> tokio::runtime::Runtime {
 /// The page `at` of the file `name` edited as `edit` says: planned, as the confirmation has it.
 fn planned(store: &Store, name: &str, at: usize, edit: impl Fn(&Original) -> Doc, over: bool, keep: Keep) -> Result<Prepared, Error> {
     let original = read(&rt().block_on(store.read(name)).unwrap(), at);
-    rt().block_on(prepare(store, (name, at), (&edit(&original), original), None, ("edited".into(), over, None, keep)))
+    rt().block_on(prepare(store, (name, at), (&edit(&original), original), (None, None), ("edited".into(), over, None, keep)))
 }
 
 /// `planned`, confirmed: made and written. The file it wrote.
 fn saved(store: &Store, name: &str, at: usize, edit: impl Fn(&Original) -> Doc, over: bool) -> Result<String, Error> {
     let p = planned(store, name, at, edit, over, Keep::All)?;
     let data = make(&p, name)?;
-    rt().block_on(crate::kept::send(store, "file:///x/", &p.target, data, Deletion::TrashFolder, p.send)).map_err(|e| e.0)?;
+    rt().block_on(crate::kept::send(store, "file:///x/", &p.target, data, Deletion::TrashFolder, p.send, p.there.as_ref())).map_err(|e| e.0)?;
     Ok(p.target.clone())
 }
 

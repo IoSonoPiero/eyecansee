@@ -54,6 +54,7 @@ impl App {
             }
         }
         self.receive(ctx);
+        self.forget_saves_done();
         self.leave_encrypted();
         self.poll_opening(ctx);
         self.poll_drive_moved(ctx);

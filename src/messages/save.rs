@@ -58,6 +58,12 @@ impl App {
                 let text = self.i18n.t_args(id, &[("detail", &md(name)), ("name", &md(name))]);
                 self.tell_notice(Notice { save_as, warning: true, ..Notice::new(self.i18n.t("save-not-possible"), text) });
             }
+            // The editor's original, another file now: its work goes in a new one.
+            (id, detail) if save_as.is_some() && id == crate::save_back::pages::changed(false) => {
+                log!("save: {detail} changed since it was opened");
+                let text = self.i18n.t_args(id, &[("detail", &md(&detail))]);
+                self.tell_notice(Notice { save_as, warning: true, ..Notice::new(self.i18n.t("save-not-possible"), text) });
+            }
             (id, detail) => {
                 log!("save: ERROR {id} {detail}");
                 // A PSD saved over itself without the additional formats (`psd::encode` says so
@@ -127,6 +133,12 @@ impl App {
             }
             Err((loader::SKIPPED, detail)) => self.grid_save.skipped.push(detail),
             Err((crate::replace::TOO_LARGE, _)) => self.grid_save.skipped_large.push(source::name(&path).to_string()),
+            // As the editor was writing it; an image kept has its own window.
+            Err(e) if e.0 == crate::save_back::pages::changed(false) && self.editor.as_ref().is_some_and(|w| w.path == path) => {
+                if !self.kept.iter().any(|k| k.path == path) {
+                    self.tell_save_failed(e, Some(Act::RotateSaveAs));
+                }
+            }
             Err((id, detail)) => {
                 log!("save: ERROR {id} {detail}");
                 // A PSD saved over itself without the additional formats: the menu bar offers them.

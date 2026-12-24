@@ -8,5 +8,5 @@ open /home/demo/Pictures/Holiday
 7 click 600 406
 7.4 type made-up words, one after another
 9.5 move 600 700 0.2
-10.5 shot encrypt 350 129 500 543
+10.5 shot encrypt 371 142 459 516
 11 end

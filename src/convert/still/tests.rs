@@ -45,40 +45,33 @@ fn places(h: &Harness) -> Vec<Rect> {
     let ground = |c| c == egui::Color32::from_gray(24) || c == egui::Color32::from_gray(200);
     let mut out: Vec<Rect> = h.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = s { ground(r.fill).then_some(r.rect) } else { None }).collect();
     assert_eq!(out.len(), 2, "the two images not found");
-    let named = |id| before(&h.app.i18n, &h.app.i18n.t(id));
-    let texts = [h.app.i18n.t("convert-actual"), named("convert-format"), named("convert-folder"), named("convert-name"), h.app.i18n.t("batch-browse"), h.app.i18n.t("convert-save"), h.app.i18n.t("convert-cancel")];
-    out.extend(texts.iter().map(|t| seen(h, t)));
+    let texts = ["convert-actual", "convert-format", "convert-folder", "convert-name", "batch-browse", "convert-save", "convert-cancel"];
+    out.extend(texts.iter().map(|id| seen(h, &h.app.i18n.t(id))));
     out
 }
 
-/// Piero, 24/12: nothing moves on the page. The images, the format, the name of the file, Save and
-/// Cancel are at the same points with every format, with the name free, taken, or long,
-/// and with the options seldom changed open or closed, at 1200 × 800 and in a narrower window; and
-/// every name is before its control, with its colon.
+/// Piero, 24/12: nothing moves on the page. The images, the format, the folder, the name of the file,
+/// Save and Cancel are at the same points with every format, with its options changed, with the name
+/// free, taken, or long, from a window of 2560 points to the narrowest; and the options of the
+/// formats with the most are seen without scrolling where the images can give their room.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn nothing_moves() {
-    if own_folder("convert::cards::tests::nothing_moves") {
+    if own_folder("convert::still::tests::nothing_moves") {
         return;
     }
-    for (size, wide) in [((1200.0, 800.0), true), ((1199.0, 800.0), false), ((800.0, 700.0), false), ((675.0, 800.0), false)] {
+    for size in [(2560.0, 1408.0), (1200.0, 800.0), (800.0, 800.0), (675.0, 800.0)] {
         for lang in ["en", "it"] {
             let mut h = opened(&format!("save-as-still-{}-{lang}", size.0), size, lang);
             let first = places(&h);
             println!("{size:?} {lang}: {first:?}");
-            assert_eq!(first[2].top() < first[3].top() - 20.0 && first[3].left() < first[5].left(), wide, "{size:?}: the wide page");
+            assert!(first[3..].iter().all(|r| r.left() >= first[1].left() - 1.0), "not all under the new image: {first:?}");
             let (usual, others) = Format::listed();
             let formats: Vec<_> = usual.into_iter().chain(others).filter(|f| *f != Format::Heic || crate::heic_write::state() == State::Ready).collect();
             assert!(formats.len() >= 15, "{formats:?}");
-            for open in [false, true] {
-                h.app.convert.as_mut().unwrap().choose(Format::Jpeg);
-                still(&mut h);
-                if open {
-                    let row = seen(&h, &h.app.i18n.t_args("batch-format-options", &[("format", "JPEG")])).center();
-                    h.click(row);
-                    still(&mut h);
-                    seen(&h, &named_text(&h, "convert-chroma"));
-                }
+            for lossless in [false, true] {
+                let o = &mut h.app.convert.as_mut().unwrap().options;
+                (o.jpeg_lossless, o.webp_lossless, o.pdf_lossless) = (lossless, lossless, lossless);
                 for &f in &formats {
                     h.app.convert.as_mut().unwrap().choose(f);
                     made(&mut h);
@@ -86,22 +79,21 @@ fn nothing_moves() {
                         h.app.convert.as_mut().unwrap().name = name.into();
                         for _ in 0..3 {
                             h.frame(Vec::new());
-                            assert_eq!(places(&h), first, "{size:?} {lang} {f:?}, open {open}, {name:?}");
+                            assert_eq!(places(&h), first, "{size:?} {lang} {f:?}, lossless {lossless}, {name:?}");
                         }
                     }
-                    for id in ["convert-format", "convert-quality", "convert-chroma", "convert-png-filter", "convert-compression", "convert-pdf-page", "convert-effort", "convert-speed", "convert-folder", "convert-name"] {
-                        let bare = h.app.i18n.t(id);
-                        // The title of the card is "Format" too.
-                        assert_eq!(h.painted.iter().filter(|(t, _)| *t == bare).count(), usize::from(id == "convert-format"), "{f:?}: {bare} without its colon");
-                    }
+                    let last: &[&str] = match f {
+                        Format::Jpeg => &["convert-chroma", "convert-jpeg-lossless", "meta-keep"],
+                        Format::Webp => &["convert-effort", "meta-keep"],
+                        Format::Avif => &["convert-avif-rgb", "meta-keep"],
+                        Format::Pdf => &["convert-pdf-page", "meta-keep"],
+                        _ => &[],
+                    };
+                    last.iter().for_each(|id| _ = seen(&h, &h.app.i18n.t(id)));
                 }
             }
         }
     }
-}
-
-fn named_text(h: &Harness, id: &str) -> String {
-    before(&h.app.i18n, &h.app.i18n.t(id))
 }
 
 /// What the page says of a photo (its metadata left out, a write that failed) and a new file that
@@ -109,17 +101,17 @@ fn named_text(h: &Harness, id: &str) -> String {
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn messages_move_nothing() {
-    if own_folder("convert::cards::tests::messages_move_nothing") {
+    if own_folder("convert::still::tests::messages_move_nothing") {
         return;
     }
-    for size in [(1200.0, 800.0), (1000.0, 700.0)] {
+    for size in [(2560.0, 1408.0), (1200.0, 800.0), (1000.0, 700.0)] {
         let mut h = opened(&format!("save-as-said-{}", size.0), size, "it");
         let first = places(&h);
         let said = |h: &Harness, words: &str| h.painted.iter().zip(&h.painted_clip).any(|((t, r), clip)| t.contains(words) && clip.expand(0.5).contains_rect(*r));
         h.app.convert.as_mut().unwrap().left_out = crate::encoders::LeftOut { exif: true, ..Default::default() };
         still(&mut h);
-        assert!(said(&h, "troppo grandi per un file JPEG"), "{:?}", h.painted);
         assert_eq!(places(&h), first, "{size:?}: metadata left out");
+        read_whole(&mut h, "troppo grandi per un file JPEG", &format!("{size:?}, metadata left out"));
         h.app.convert.as_mut().unwrap().error = Some("Made-up error.".into());
         still(&mut h);
         assert!(said(&h, "Made-up error."), "{:?}", h.painted);
@@ -137,10 +129,10 @@ fn messages_move_nothing() {
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn an_extension_of_another_format_is_said() {
-    if own_folder("convert::cards::tests::an_extension_of_another_format_is_said") {
+    if own_folder("convert::still::tests::an_extension_of_another_format_is_said") {
         return;
     }
-    for size in [(1200.0, 800.0), (1199.0, 800.0), (675.0, 760.0)] {
+    for size in [(2560.0, 1408.0), (1200.0, 800.0), (675.0, 800.0)] {
         for lang in ["en", "it"] {
             let mut h = opened(&format!("save-as-ext-{}-{lang}", size.0), size, lang);
             let first = places(&h);
@@ -192,11 +184,11 @@ fn an_extension_of_another_format_is_said() {
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_long_message_is_read_whole() {
-    if own_folder("convert::cards::tests::a_long_message_is_read_whole") {
+    if own_folder("convert::still::tests::a_long_message_is_read_whole") {
         return;
     }
     let file = format!("{}.pdf", long());
-    for size in [(1200.0, 800.0), (1200.0, 420.0), (1000.0, 700.0), (675.0, 760.0), (675.0, 480.0)] {
+    for size in [(2560.0, 1408.0), (1200.0, 800.0), (1200.0, 420.0), (1000.0, 700.0), (675.0, 760.0), (675.0, 480.0)] {
         let mut h = opened(&format!("save-as-long-{}-{}", size.0, size.1), size, "it");
         let first = places(&h);
         let not_written = h.app.i18n.error(crate::fault::NAME_NOT_HERE, &file);
@@ -237,20 +229,24 @@ fn read_whole(h: &mut Harness, words: &str, what: &str) {
     assert!(clip.height() >= 30.0, "{what}: hardly a line seen, {clip:?}");
     assert!(clip.right() <= h.size.x && clip.bottom() <= h.size.y, "{what}: {clip:?} out of the window");
     h.frame(vec![egui::Event::PointerMoved(pos2(text.center().x, clip.center().y))]);
-    for _ in 0..60 {
-        h.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -40.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE }]);
-    }
-    still(h);
+    let wheel = |h: &mut Harness, by: f32| {
+        for _ in 0..60 {
+            h.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, by), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE }]);
+        }
+        still(h);
+    };
+    wheel(h, -40.0);
     let (text, clip) = find(h);
     assert!(text.bottom() <= clip.bottom() + 0.5, "{what}: its end is never seen, {text:?} in {clip:?}");
+    wheel(h, 40.0);
 }
 
-/// Lower windows: the images give up their room, then the cards, and Save, Cancel and the name stay
+/// Lower windows: the images give up their room, then the options, which scroll, and Save, Cancel and the name stay
 /// in the window, the images still seen.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn save_stays_in_a_low_window() {
-    if own_folder("convert::cards::tests::save_stays_in_a_low_window") {
+    if own_folder("convert::still::tests::save_stays_in_a_low_window") {
         return;
     }
     for size in [(1200.0, 600.0), (1200.0, 420.0), (1000.0, 600.0), (1000.0, 480.0), (675.0, 500.0)] {
@@ -268,32 +264,21 @@ fn save_stays_in_a_low_window() {
     }
 }
 
-/// Tab goes from the options to where the file goes, then Save and Cancel; the options closed are
-/// not in its way, and Space opens them. In the wide page the 100% box, over the cards, is first.
+/// Tab goes from the 100% box to the options, all of them, then to the folder, the name, Save and
+/// Cancel, also where the options scroll.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn tab_goes_down_the_page() {
-    if own_folder("convert::cards::tests::tab_goes_down_the_page") {
+    if own_folder("convert::still::tests::tab_goes_down_the_page") {
         return;
     }
-    for (width, wide) in [(1200.0, true), (1000.0, false)] {
-        let mut h = opened(&format!("save-as-tab-{width}"), (width, 800.0), "en");
-        let actual = "100% (drag the images to move around)";
-        let closed = ["JPEG", "JPEG options", "Browse…", "a.jpg", "Save", "Cancel"];
-        let mut order: Vec<&str> = closed.into();
-        order.insert(if wide { 0 } else { 2 }, actual);
-        assert_eq!(round(&mut h, order.len()), order, "{width}");
-        // Space on the row that opens the options: they come after it.
-        while focused(&h).as_deref() != Some("JPEG options") {
-            h.key(egui::Key::Tab);
-            h.frame(Vec::new());
-        }
-        h.key(egui::Key::Space);
-        still(&mut h);
-        let at = order.iter().position(|t| *t == "JPEG options").unwrap() + 1;
-        let inside = ["Quarter (4:2:0)", "Progressive (appears blurry first while loading)", "Optimised compression (smaller, same quality)", "Arithmetic coding (smaller, but many programs cannot open it)", "Lossless JPEG (many programs cannot open it)"];
-        order.splice(at..at, inside);
-        assert_eq!(round(&mut h, order.len()), order, "{width}, open");
+    let order = ["100% (drag the images to move around)", "JPEG", "Quarter (4:2:0)", "Progressive (appears blurry first while loading)", "Optimised compression (smaller, same quality)", "Arithmetic coding (smaller, but many programs cannot open it)", "Lossless JPEG (many programs cannot open it)", "All (EXIF, XMP, IPTC, colour profile)", "Browse…", "a.jpg", "Save", "Cancel"];
+    for size in [(2560.0, 1408.0), (1200.0, 800.0), (1000.0, 500.0)] {
+        let mut h = opened(&format!("save-as-tab-{}", size.0), size, "en");
+        // A photo with nothing to keep has its metadata off: without it here.
+        let on = h.app.convert.as_ref().unwrap().read().unwrap().meta_box(Format::Jpeg).0;
+        let order: Vec<_> = order.into_iter().filter(|t| on || !t.starts_with("All")).collect();
+        assert_eq!(round(&mut h, order.len()), order, "{size:?}");
     }
 }
 

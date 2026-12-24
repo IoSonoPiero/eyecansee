@@ -45,6 +45,12 @@ pub(super) async fn size(op: &Operator, path: &str) -> Result<u64, Error> {
     op.stat(path).await.map(|m| m.content_length()).map_err(dal_error)
 }
 
+pub(super) async fn size_and_date(op: &Operator, path: &str) -> Result<(u64, String), Error> {
+    exact(path)?;
+    let m = op.stat(path).await.map_err(dal_error)?;
+    Ok((m.content_length(), m.last_modified().map(|t| t.to_string()).unwrap_or_default()))
+}
+
 /// Whether what is at `path` is a folder; an error when nothing is. Only looked at, a path `opendal`
 /// would change is asked of the disk itself: "not there" would call its name free.
 pub(crate) async fn is_folder(op: &Operator, path: &str) -> Result<bool, Error> {

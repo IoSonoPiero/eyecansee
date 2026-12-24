@@ -19,6 +19,7 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, Status
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
 mod connect;
+mod stamp;
 mod watch;
 mod write;
 pub use connect::{Target, Unknown, forget, pending, rsa_login, trust, unknown};
