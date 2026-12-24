@@ -23,7 +23,7 @@ fn run<T>(f: impl std::future::Future<Output = T>) -> T {
 }
 
 /// A folder of this computer, gone at the end of a test.
-struct Folder(std::path::PathBuf);
+pub(super) struct Folder(pub(super) std::path::PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {

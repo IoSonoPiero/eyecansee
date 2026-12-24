@@ -766,6 +766,7 @@ pub(crate) mod tests {
     mod broken_links;
     mod file_links;
     mod files_told;
+    mod hidden_live;
     mod links_listed;
     mod links_off;
     mod links_told;
