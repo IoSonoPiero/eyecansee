@@ -1727,8 +1727,6 @@ default-app-explain-gone =
     More in the guide (F1).
 convert-file-size = { $size } on disk
 convert-ratio = { $percent }% of the original
-# The name of a control written before it ("Quality:").
-convert-named = { $name }:
 convert-format = Format
 convert-quality = Quality
 convert-speed = Speed

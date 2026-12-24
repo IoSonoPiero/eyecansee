@@ -24,14 +24,14 @@ L'immagine a destra è il file vero: ogni volta che cambi un'opzione, EyeCanSee 
 
 Un'immagine riflessa o ruotata nel visore si vede così da tutte e due le parti, perché le due corrispondano; sotto l'originale resta il suo peso su disco, con quello che ha fatto il visore, per esempio "ruotata di 90° in senso orario nel visore". Dopo un quarto di giro anche la misura scritta a sinistra è quella dell'immagine ruotata, la stessa della parte destra: "4000 × 3000 pixel · ruotata di 90° in senso orario nel visore".
 
-Sotto le immagini ci sono due riquadri: **Formato**, con il formato, i metadati e le opzioni, e **Dove**, con la cartella e il nome del file nuovo. In una finestra larga **Formato** sta sotto tutte e due le immagini e **Dove** alla sua destra, con **Salva** e **Annulla**; in una più stretta **Formato** sta sotto l'immagine convertita e il resto sotto l'originale. Cambiando formato, opzioni o nome, le immagini, i campi e i pulsanti restano dove sono; se in un riquadro non ci sta tutto, il riquadro scorre.
+Sotto l'immagine convertita ci sono il formato con le sue opzioni, poi la cartella e il nome del file nuovo. Cambiando formato, opzioni o nome, le immagini, i campi e i pulsanti restano dove sono; in una finestra bassa le opzioni scorrono.
 
 Spunta **100%** per vedere i pixel veri. Poi trascina una delle due immagini per spostarle entrambe e confrontare lo stesso punto.
 
 ## Salvare
 
 1. Scegli il **Formato**: i più usati sono in cima all'elenco, gli altri sotto la riga, in ordine alfabetico. La pagina si apre sul formato dell'ultima immagine salvata da qui finché EyeCanSee resta aperto; la prima volta su JPEG. Il PDF non viene ricordato: dopo un PDF la pagina si apre sul formato che avevi usato prima. Un'immagine nuova dell'editor si apre sempre su PNG. Un'immagine troppo grande per quel formato (WebP tiene al massimo 16383 pixel per lato, JPEG 65500, GIF e TGA 65535) si apre su JPEG o PNG come la prima volta. Le opzioni del formato partono come descritto qui sotto.
-2. Se vuoi, cambia le sue opzioni (vedi sotto). Quelle che si usano di rado stanno in **Opzioni JPEG** o **Opzioni AVIF**, chiusa all'inizio: un clic la apre e la chiude.
+2. Se vuoi, cambia le sue opzioni (vedi sotto).
 3. Controlla la cartella in **Cartella**: all'inizio è quella dell'originale. Se il percorso è lungo si vedono le ultime cartelle; passandoci sopra col puntatore si vede tutto. Per salvare altrove fai clic su **Sfoglia…** e scegli un'altra cartella, anche su un altro dispositivo: un telefono, un disco o un server salvato, come in [Convertire e ridimensionare le immagini](convert.md). **Invio** o **Usa questa cartella** la sceglie, **Esc** o **Annulla** tiene la cartella che avevi.
 4. Controlla il nome in **Nome del file** e fai clic su **Salva**.
 
@@ -62,7 +62,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre il file viene scritto, prima 
 
 - Per un originale JPEG vengono proposti la sua qualità e il suo dettaglio del colore, letti dal file; altrimenti qualità 90 e dettaglio Un quarto (4:2:0).
 - Un **PDF** ha l'immagine su una pagina girata come l'immagine, al centro, con margini di 1 cm e mai ingrandita; la pagina **Grande come l'immagine** non ha margini. Quanto è grande l'immagine sulla pagina è scritto in [Formati supportati](formats.md).
-- In fondo al riquadro **Formato** una riga dice quando il file nuovo tiene esattamente gli stessi pixel ("Senza perdita").
+- Sotto le opzioni una riga dice quando il file nuovo tiene esattamente gli stessi pixel ("Senza perdita").
 - Codifica aritmetica e JPEG senza perdita fanno file più piccoli o identici, ma molti programmi non li aprono.
 - Le HEIC le scrive FFmpeg, con il suo codificatore HEVC (x265, o kvazaar, che scrive solo a 8 bit): EyeCanSee non ne ha uno suo, per i brevetti di HEVC. Quando sul computer non c'è un FFmpeg che sappia scriverle, l'elenco mostra **HEIC (serve FFmpeg)**, in grigio: se la scegli si apre **Serve FFmpeg**, dove **Scarica FFmpeg** lo scarica una volta sola (vedi [Componenti aggiuntivi](components.md)); appena c'è, HEIC viene scelta. Con **Sempre di sistema, qualunque versione sia** in **Strumenti > Opzioni… > Video**, e un FFmpeg di sistema che non sa scrivere HEVC, non si può scegliere; passandoci sopra si legge il perché. **10 bit per colore** è grigia quando quell'FFmpeg scrive solo a 8 bit.
 
@@ -89,7 +89,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 - La **risoluzione** (per esempio i 600 dpi di una scansione) fa parte dei metadati: con **Nessuno** il file si salva senza, anche quando l'originale non ha altro.
 - L'orientamento viene messo dritto, perché i pixel salvati sono già ruotati, e le dimensioni scritte dentro sono quelle dell'immagine nuova.
 - Restano fuori: le piccole anteprime che le fotocamere mettono nel file e il video della foto in movimento, che il file nuovo non ha; le impostazioni di Lightroom e Camera Raw di un RAW, che EyeCanSee non usa quando lo sviluppa. Quelle delle altre foto restano, segnate come già applicate, anche con **Tutti tranne il luogo**; con **Nessuno** vanno via, come la maker note.
-- Un JPEG contiene al massimo 64 KB di EXIF e 64 KB di IPTC, e un XMP più grande solo se si può dividere: un EXIF troppo grande perde prima la miniatura dell'originale e poi, se serve, la nota del produttore, così la fotocamera, la data e il luogo restano. Ciò che non ci sta nemmeno così resta fuori, e una riga gialla in fondo al riquadro **Formato** dice quale parte.
+- Un JPEG contiene al massimo 64 KB di EXIF e 64 KB di IPTC, e un XMP più grande solo se si può dividere: un EXIF troppo grande perde prima la miniatura dell'originale e poi, se serve, la nota del produttore, così la fotocamera, la data e il luogo restano. Ciò che non ci sta nemmeno così resta fuori, e una riga sotto **Metadati** dice quale parte.
 - Una foto **Ultra HDR** del telefono resta HDR se la salvi in JPEG con i metadati, anche dall'editor: la sua parte HDR viene ruotata, ritagliata e coperta insieme alla foto. Anche senza il luogo resta HDR. In un altro formato, o con **Nessuno**, perde l'HDR, e la pagina te lo dice prima di salvare.
 
 ## Da sapere
