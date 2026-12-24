@@ -563,7 +563,8 @@ impl Phone {
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (`transfer::place`),
-    /// folders before what they contain: path and size (folders end in "/").
+    /// folders before what they contain: path and size (folders end in "/"). The names of each
+    /// folder are remembered inside the phone's turn (`children`), as a listing's.
     pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
@@ -573,13 +574,14 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
         let t = std::time::Instant::now();
-        let objects = self.queued("walk", dir, storage.list_objects(handle)).await.map_err(error)?;
+        let objects = self.queued("walk", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         p.found.fetch_add(objects.len(), Ordering::Relaxed);
         self.read_whole(dir, t.elapsed());
+        #[cfg(test)]
+        part::answered(dir).await;
         let mut found = Vec::new();
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
-            self.handles.lock().unwrap().insert(path.clone(), o.handle);
             if o.is_folder() {
                 found.push((path.clone(), 0));
                 found.extend(Box::pin(self.walk(&path, p)).await?);
