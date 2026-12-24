@@ -412,13 +412,16 @@ const BRIEF: [&str; 7] = [
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
 /// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
-const ALONE: [&str; 13] = [
+const ALONE: [&str; 16] = [
     "error-phone-disconnected",
     "error-phone-timeout",
     "error-phone-name-taken",
     "error-no-device",
     "error-not-ready",
     "error-no-storage",
+    "error-no-device-once",
+    "error-not-ready-once",
+    "error-no-storage-once",
     "error-device-kde",
     "error-device-kde-back",
     "error-use-mount",
@@ -428,6 +431,26 @@ const ALONE: [&str; 13] = [
     "pdf-engine-failed",
     "pdf-error-read",
 ];
+
+/// The id that says the error `id` where nothing tries again by itself (a save that failed,
+/// `kept.rs`): a phone not there without "EyeCanSee retries by itself every 2 seconds", which only the
+/// folder open does.
+pub(crate) fn tried_once(id: &str) -> &str {
+    match id {
+        "error-no-device" => "error-no-device-once",
+        "error-not-ready" => "error-not-ready-once",
+        "error-no-storage" => "error-no-storage-once",
+        id => id,
+    }
+}
+
+/// Whether `I18n::error` says the error as a file or a folder that is not there.
+pub(crate) fn said_not_there((id, detail): &source::Error) -> bool {
+    match recognise(detail) {
+        Some((kind, _)) => kind == Kind::NotFound && WRAPPERS.contains(id),
+        None => *id == NOT_FOUND,
+    }
+}
 
 /// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,
 /// as a window draws its error at every frame.

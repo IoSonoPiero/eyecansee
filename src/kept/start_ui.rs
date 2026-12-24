@@ -55,10 +55,10 @@ fn asked(i18n: &I18n, q: &Question) -> (String, String) {
     (i18n.t("kept-start-changed-title"), format!("{text}\n\n{}", i18n.t(goes)))
 }
 
-/// The message of `failed` out of `of` files, each with why.
-fn failures(i18n: &I18n, failed: &[(String, source::Error)], of: usize) -> Notice {
+/// The message of `failed` out of `of` files, each with why; they are not tried again by themselves.
+pub(super) fn failures(i18n: &I18n, failed: &[(String, source::Error)], of: usize) -> Notice {
     let said = |why: &dyn Fn(&source::Error) -> String| -> Vec<String> { failed.iter().map(|(name, e)| format!("{}: {}", crate::notice_list::item(name), md(&why(e)))).collect() };
-    let whole = |(id, detail): &source::Error| i18n.error(id, detail).replace('\n', " ");
+    let whole = |(id, detail): &source::Error| i18n.error(crate::fault::tried_once(id), detail).replace('\n', " ");
     let text = |list: &str| i18n.t_args("kept-start-failed", &[("k", &failed.len().to_string()), ("n", &of.to_string()), ("list", list)]);
     let short = said(&|e| i18n.brief(e.0, &e.1).unwrap_or_else(|| whole(e)));
     let every: Vec<String> = said(&whole).iter().map(|l| format!("- {l}")).collect();
