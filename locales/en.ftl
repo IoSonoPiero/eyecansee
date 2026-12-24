@@ -351,6 +351,10 @@ transfer-kept-why = { $n ->
     [one] It was copied, but the original stayed where it was.
    *[other] They were copied, but the originals stayed where they were.
 }
+transfer-in-trash-heading = { $n ->
+    [one] 1 replaced file in the trash
+   *[other] { $n } replaced files in the trash
+}
 transfer-kept-name = { $space ->
     [yes] Reason: **{ $folder }** contains **“{ $name }”**, a name that begins with a space.
         On this server it could be mistaken for another name, so EyeCanSee deletes nothing there.

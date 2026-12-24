@@ -116,7 +116,7 @@ fn in_folder(to: [&str; 2], say: impl Fn(&str) -> String) -> [String; 2] {
 /// The top of the message of a copy (`cut`: a move) into `dir` (Markdown already) stopped by the
 /// error `e`: what was done before it, then the error in its paragraph, its first line in bold (P7 of 26/11: a phone
 /// unplugged; the error bar that said it, a change of place clears). The same with a list under it
-/// (audit F.6 (b) of 27/11: that one said only where).
+/// (audit F.6 (b) of 27/11: that one said only where). Last, the files a move replaced (`in_trash`).
 fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress) -> String {
     let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(Done::of(p, cut).kept), p.files_total.load(Ordering::Relaxed));
     let done = if total > 0 {
@@ -125,7 +125,17 @@ fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &
     } else {
         i18n.t_args("transfer-to", &[("dir", dir)])
     };
-    format!("{done}\n\n{}", crate::save_dialogs::headed(&i18n.error_md(id, detail)))
+    let error = crate::save_dialogs::headed(&i18n.error_md(id, detail));
+    [done, error].into_iter().chain(in_trash(i18n, cut, p)).collect::<Vec<_>>().join("\n\n")
+}
+
+/// What a move that did not reach its end says of the files already there that it replaced: how many
+/// are in the trash, under their heading (Markdown). From what it did (`Did::Replaced`): a phone and
+/// a server have no trash, so nothing is said there. `None` for a copy, and with no file replaced.
+fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Option<String> {
+    let n = p.did.lock().unwrap().iter().filter(|d| matches!(d, crate::file_undo::Did::Replaced { .. })).count();
+    let say = |id: &str| i18n.t_args(id, &[("n", &n.to_string())]);
+    (cut && n > 0).then(|| format!("**{}**\n{}", md(&say("transfer-in-trash-heading")), say("undo-in-trash-why")))
 }
 
 /// What the end of a copy (`cut`: a move) into `to` has to say, all in one window
@@ -661,6 +671,97 @@ mod tests {
         let r = h.app.jobs_report.clone().expect("no report of the two jobs");
         assert_eq!(r.parts.iter().filter(|p| p.title == h.app.i18n.t("transfer-moved-partly") && p.warning).count(), 1, "the move not once in the report");
         assert!(h.app.notice.is_none() && h.app.waiting.is_empty(), "a window besides the report");
+    }
+
+    /// A true move (`cut`) or copy that ends halfway: two folders merged into those there, `n` files
+    /// of the first replaced (to the `.EyeCanSee-trash` beside them, never the system trash), then
+    /// `cancel`led, or stopped by an error in the second (a file where a folder goes). Made-up names.
+    fn halfway(n: usize, cut: bool, cancel: bool) -> (std::sync::Arc<crate::transfer::Progress>, Result<(), Error>) {
+        use crate::source::Store;
+        let dir = crate::audit_family_1::guard().join("halfway");
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |path: String, text: &str| {
+            let file = dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        for i in 0..n {
+            write(format!("a/first/{i}.jpg"), "new");
+            write(format!("b/first/{i}.jpg"), "old");
+        }
+        write("a/first/other.jpg".into(), "new");
+        (0..4).for_each(|i| write(format!("a/second/sub/{i}.jpg"), "new"));
+        std::fs::create_dir_all(dir.join("b/first")).unwrap();
+        std::fs::create_dir_all(dir.join("b/second")).unwrap();
+        if !cancel {
+            write("b/second/sub".into(), "a file");
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let clip = crate::transfer::Clip { op: op.clone(), base: "/".into(), paths: vec!["a/first/".into(), "a/second/".into()], cut, text: String::new() };
+        let p = crate::transfer::Progress { replaced: crate::replaced::Replaced::Into(crate::source::Deletion::TrashFolder), ..Default::default() };
+        let choices = clip.paths.iter().map(|s| (s.clone(), crate::transfer::Choice::Replace)).collect();
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            // Cancel once the first folder is whole at its place.
+            let cancelled = async {
+                while cancel && p.files.load(Ordering::Relaxed) <= n {
+                    tokio::task::yield_now().await;
+                }
+                p.cancel.store(cancel, Ordering::Relaxed);
+            };
+            let ((_, r), ()) = tokio::join!(crate::transfer::run(&clip, &op, "/", "b/", &choices, &p), cancelled);
+            crate::file_undo::seal(&clip, &op, "/", &p).await;
+            r
+        });
+        assert_eq!(r.as_ref().is_err_and(|e| e.0 == "error-cancelled"), cancel, "{r:?}");
+        let held = std::fs::read_dir(dir.join("b/first").join(crate::source::TRASH_DIR)).map_or(0, |d| d.count());
+        assert!(r.is_err() && held == n, "{r:?}, {held} in the trash");
+        (std::sync::Arc::new(p), r)
+    }
+
+    /// The window at the end of the paste `p`, `r` (`cut`: a move), closed again.
+    fn window(h: &mut crate::audit_family_1::Harness, cut: bool, (p, r): (std::sync::Arc<crate::transfer::Progress>, Result<(), Error>)) -> Option<crate::save_dialogs::Notice> {
+        h.app.transfer = Some((p, cut, h.app.base.clone(), h.app.dir.clone()));
+        h.frame(Vec::new());
+        h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), r)).unwrap();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert!(h.app.waiting.is_empty() && h.app.jobs_report.is_none(), "said twice");
+        h.app.notice.take()
+    }
+
+    /// The files replaced by a move that did not reach its end, as its window says them.
+    const IN_TRASH: [(&str, usize, &str); 4] = [
+        ("it", 1, "1 file sostituito nel cestino\nL'elemento che l'ha sostituito è rimasto com'è."),
+        ("it", 5, "5 file sostituiti nel cestino\nGli elementi che li hanno sostituiti sono rimasti come sono."),
+        ("en", 1, "1 replaced file in the trash\nThe item that replaced it was left as it is."),
+        ("en", 5, "5 replaced files in the trash\nThe items that replaced them were left as they are."),
+    ];
+
+    /// A move stopped by an error, with files already replaced: its window says under the error how
+    /// many are in the trash, also over a list; not with none replaced, nor in a copy.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_stopped_move_says_the_files_in_the_trash() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("transfer_end::tests::a_stopped_move_says_the_files_in_the_trash") {
+            return;
+        }
+        let mut h = Harness::new(&folder("move-stopped", &["a.png"]));
+        for (lang, n, said) in IN_TRASH {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let (p, r) = halfway(n, true, false);
+            let w = window(&mut h, true, (p.clone(), r.clone())).expect("no window for a move stopped");
+            assert_eq!((w.title, w.warning), (h.app.i18n.t("transfer-move-stopped"), true));
+            assert!(plain(&w.text).ends_with(&format!("\n\n{said}")) && w.text.contains(&format!("\n\n**{}**\n", said.split_once('\n').unwrap().0)), "{}", w.text);
+            assert!(w.copy.unwrap().ends_with(said));
+            p.failed.lock().unwrap().push(("a/x.jpg".into(), ("error-detail", "made up".into())));
+            let listed = super::transfer_notice(&h.app.i18n, true, ["/b/"; 2], &r, &p).unwrap().text;
+            assert!(plain(&listed).contains(&format!("\n\n{said}\n\n1 file ")), "{listed}");
+        }
+        for (n, cut) in [(0, true), (5, false)] {
+            let w = window(&mut h, cut, halfway(n, cut, false)).expect("no window for a paste stopped");
+            assert!(!w.text.contains("trash"), "{n} replaced, cut {cut}: {}", w.text);
+        }
     }
 
     /// Piero, 28/11: the bold of "To **folder**" is the message's at the end; the box of the copy
