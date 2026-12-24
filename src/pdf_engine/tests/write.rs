@@ -11,11 +11,6 @@ fn heard(answer: &[u8]) -> Vec<Said> {
     rx.try_iter().skip(1).collect()
 }
 
-/// An engine for the pretend ones that waits `rebuild_wait` for a new PDF and `wait` for the rest.
-fn patient(wait: Duration, rebuild_wait: Duration) -> &'static Engine {
-    Box::leak(Box::new(Engine { place: container::unboxed, rebuild_wait, ..Engine::new(wait, Duration::from_secs(60)) }))
-}
-
 #[test]
 fn the_answers_of_engine_1_5_are_read() {
     let said = heard(b"writable 1 0 2 200\nwritable 0 1 0 1\npdf 3 5 0\n%P\nF\xffpdf 1 1 1\nxpdf 1 1 2\nxpdf 1 1 3\nxpages 4\n");
@@ -53,7 +48,7 @@ fn wrong_answers_of_engine_1_5_end_the_engine() {
 #[test]
 fn a_new_pdf_comes_back() {
     let program = fake("write", HELLO, "write 200");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/a b/è.pdf");
     assert_eq!(e.writable(&program, file), Ok(Some(Writable { pdfium: true, change: true, signatures: 0, pages: 201 })));
     let made = e.rebuild(&program, file, 201, "0-9 12r1 11 13-200").unwrap().unwrap();
@@ -65,7 +60,7 @@ fn a_new_pdf_comes_back() {
 #[test]
 fn a_new_pdf_of_other_pages_is_refused() {
     let program = fake("write-other", HELLO, "write 2");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     for plan in ["0", "0-2", "0 1r3 2-3"] {
         assert_eq!(e.rebuild(&program, file, 5, plan).unwrap_err().0, NOT_MADE, "{plan}");
@@ -80,7 +75,7 @@ fn a_new_pdf_of_other_pages_is_refused() {
 /// say.
 #[test]
 fn a_wrong_plan_is_not_sent() {
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let nobody = scratch("no-engine").join("engine");
     let ask = |plan: &str| e.rebuild(&nobody, Path::new("/x/a.pdf"), 5, plan).unwrap_err();
     for plan in ["", " ", "0 ", "0  1", "2-2", "3-1", "1-", "-1", "+1", "0r0", "0r4", "0r", "r1", "0r1r1", "0-1-2", "a", "0,1", "99999999999", "0-4294967295"] {
@@ -98,7 +93,7 @@ fn a_wrong_plan_is_not_sent() {
 #[test]
 fn an_older_engine_writes_nothing() {
     let program = fake("old-write", HELLO, OLD);
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let file = Path::new("/x/a.pdf");
     assert_eq!(e.writable(&program, file), Ok(None));
     assert_eq!(e.rebuild(&program, file, 3, "2 0-1r1"), Ok(None));
@@ -111,7 +106,7 @@ fn an_older_engine_writes_nothing() {
 #[test]
 fn a_pdf_that_cannot_be_written() {
     let program = fake("write-error", HELLO, "errors");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let (id, detail) = e.rebuild(&program, Path::new("/x/write.pdf"), 3, "0").unwrap_err();
     assert_eq!((id.as_str(), detail.as_str()), ("pdf-error-write", "why"));
     assert_eq!(e.rebuild(&program, Path::new("/x/page.pdf"), 3, "0").unwrap_err().0, "pdf-error-page");
@@ -121,11 +116,11 @@ fn a_pdf_that_cannot_be_written() {
     assert_eq!(crate::i18n::I18n::new("it").error(&id, &detail), "Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.");
 }
 
-/// Only a new PDF is waited for longer: the same delay is a timeout for a page.
+/// Only a new PDF is waited for longer: a wait past the time of a page is a timeout for a page.
 #[test]
 fn only_a_new_pdf_is_waited_for_longer() {
-    let program = fake("write-late", HELLO, "write-late 3000 1");
-    let e = patient(Duration::from_secs(1), Duration::from_secs(120));
+    let program = fake("write-late", HELLO, "write-late 1500 1");
+    let e: &'static Engine = Box::leak(Box::new(Engine { wait: Duration::from_secs(1), ..super::patient() }));
     let file = Path::new("/x/a.pdf");
     assert!(e.rebuild(&program, file, 3, "2").unwrap().is_some());
     assert_eq!(e.draw(&program, file, 0, 100), Err(("pdf-error-timeout".to_string(), "1".to_string())));
@@ -138,14 +133,15 @@ fn only_a_new_pdf_is_waited_for_longer() {
 #[test]
 fn after_a_new_pdf_too_slow_the_password_comes_back() {
     let program = fake("write-locked", HELLO, LOCKED);
-    let e = patient(crate::test_wait::limit(10), Duration::from_secs(3));
+    let e = engine();
     let file = Path::new("/x/locked.pdf");
     assert_eq!(e.rebuild(&program, file, 2, "1").unwrap_err().0, PASSWORD);
     assert_eq!(e.unlock(&program, file, &Password::new("pässwörd €")), Ok(Unlocked::Open));
     let pid = e.pid().unwrap();
     // The pretend engine never answers this plan.
-    assert_eq!(e.rebuild(&program, file, 2, "0r3 1r3"), Err(("pdf-error-timeout".to_string(), "3".to_string())));
-    assert_eq!(e.pid(), None);
+    let hurried = hurried(e, Duration::from_secs(1));
+    assert_eq!(hurried.rebuild(&program, file, 2, "0r3 1r3"), Err(("pdf-error-timeout".to_string(), "1".to_string())));
+    assert_eq!((hurried.pid(), e.pid()), (None, None));
     assert!(ended(pid), "the slow engine is ended");
     assert!(e.rebuild(&program, file, 2, "1").unwrap().is_some(), "the password not given again");
     assert_eq!(e.count(&program, file), Ok(2));
