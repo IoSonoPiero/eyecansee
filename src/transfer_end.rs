@@ -685,6 +685,9 @@ mod tests {
     /// A true move (`cut`) or copy that ends halfway: two folders merged into those there, `n` files
     /// of the first replaced (to the `.EyeCanSee-trash` beside them, never the system trash), then
     /// `cancel`led, or stopped by an error in the second (a file where a folder goes). Made-up names.
+    /// The Cancel comes while a big file of the second waits half way (`source::HALF_WAY`): pressed
+    /// from beside the paste with nothing that waits, it came after the end of a paste that went
+    /// through the four small files in one go (a computer busy, the folder in memory; 24/12).
     fn halfway(n: usize, cut: bool, cancel: bool) -> (std::sync::Arc<crate::transfer::Progress>, Result<(), Error>) {
         use crate::source::Store;
         let dir = crate::audit_family_1::guard().join("halfway");
@@ -702,22 +705,31 @@ mod tests {
         (0..4).for_each(|i| write(format!("a/second/sub/{i}.jpg"), "new"));
         std::fs::create_dir_all(dir.join("b/first")).unwrap();
         std::fs::create_dir_all(dir.join("b/second")).unwrap();
-        if !cancel {
+        if cancel {
+            // Three chunks of zeros, nothing of it on the disk: its copy waits after the second.
+            std::fs::File::create(dir.join("a/second/sub/big.jpg")).unwrap().set_len(3 << 20).unwrap();
+        } else {
             write("b/second/sub".into(), "a file");
         }
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let clip = crate::transfer::Clip { op: op.clone(), base: "/".into(), paths: vec!["a/first/".into(), "a/second/".into()], cut, text: String::new() };
         let p = crate::transfer::Progress { replaced: crate::replaced::Replaced::Into(crate::source::Deletion::TrashFolder), ..Default::default() };
         let choices = clip.paths.iter().map(|s| (s.clone(), crate::transfer::Choice::Replace)).collect();
+        let go = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
         let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
-            // Cancel once the first folder is whole at its place.
+            // Cancel once the first folder is whole at its place; the paste cannot end before it:
+            // the big file of the second waits half way until then.
             let cancelled = async {
+                let wait = crate::test_wait::Wait::within(60);
                 while cancel && p.files.load(Ordering::Relaxed) <= n {
+                    wait.check(|| format!("the first folder whole: {} files of {}", p.files.load(Ordering::Relaxed), n + 1));
                     tokio::task::yield_now().await;
                 }
                 p.cancel.store(cancel, Ordering::Relaxed);
+                go.close();
             };
-            let ((_, r), ()) = tokio::join!(crate::transfer::run(&clip, &op, "/", "b/", &choices, &p), cancelled);
+            let pasting = crate::source::HALF_WAY.scope(go.clone(), crate::transfer::run(&clip, &op, "/", "b/", &choices, &p));
+            let ((_, r), ()) = tokio::join!(pasting, cancelled);
             crate::file_undo::seal(&clip, &op, "/", &p).await;
             r
         });
