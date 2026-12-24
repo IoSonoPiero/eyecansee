@@ -350,6 +350,10 @@ transfer-kept-why = { $n ->
     [one] È stato copiato, ma l'originale è rimasto dov'era.
    *[other] Sono stati copiati, ma gli originali sono rimasti dov'erano.
 }
+transfer-in-trash-heading = { $n ->
+    [one] 1 file sostituito nel cestino
+   *[other] { $n } file sostituiti nel cestino
+}
 transfer-kept-name = { $space ->
     [yes] Motivo: in **{ $folder }** c'è **«{ $name }»**, un nome che comincia con uno spazio.
         Su questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente.

@@ -549,11 +549,14 @@ pub(crate) struct Notice {
     /// How a work ended (`notice_list::told`, a copy): drawn as `ended_text`, its first sentence
     /// as the others.
     pub(crate) ended: bool,
+    /// What a report of more jobs says over the text, and over what Copy takes; not in the window
+    /// alone (a move cancelled, `App::tell_transfer`).
+    pub(crate) counted: Option<[String; 2]>,
 }
 
 impl Notice {
     pub(crate) fn new(title: String, text: String) -> Self {
-        Notice { title, text, save_as: None, warning: false, copy: None, help: None, job: false, open: None, ended: false }
+        Notice { title, text, save_as: None, warning: false, copy: None, help: None, job: false, open: None, ended: false, counted: None }
     }
 }
 
