@@ -503,17 +503,28 @@ async fn back(op: &Store, path: &str, new: &str, old: &str) {
     }
     .await;
     log!("save {path:?}: put back as it was: {r:?}");
+    if r.is_err() {
+        op.left_aside(old);
+    }
 }
 
 /// After a failed step of `swap`: the original back under its name if that is free (never over
-/// another file), the new file gone.
+/// another file), the new file gone. The hidden files are asked themselves where the listing leaves
+/// them out (`Store::unlisted`, #459). An original that may stay hidden, the server gone, is
+/// remembered for the next listing of its folder (`Store::left_aside`).
 pub(crate) async fn undo(op: &Store, path: &str, new: &str, old: &str) {
-    let names = op.names(&source::parent(path)).await.unwrap_or_default();
-    if names.contains(source::name(old)) && !names.contains(source::name(path)) {
+    let names = op.names(&source::parent(path)).await;
+    let listed = |p: &str| names.as_ref().is_ok_and(|n| n.contains(source::name(p)));
+    let mut left = names.is_err();
+    if names.is_ok() && !listed(path) && (listed(old) || op.unlisted(old).await) {
         let r = op.rename(old, source::name(path)).await;
         log!("save {path:?}: original back: {r:?}");
+        left = r.is_err();
     }
-    if names.contains(source::name(new)) {
+    if left {
+        op.left_aside(old);
+    }
+    if listed(new) || op.unlisted(new).await {
         let _ = op.delete(new, source::Deletion::Permanent).await;
     }
 }

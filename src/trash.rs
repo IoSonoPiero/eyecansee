@@ -45,8 +45,8 @@ const QUIET: Duration = Duration::from_secs(5 * 60);
 /// when this process first saw them so.
 static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
 
-/// Originals of a move this process may have left under their hidden name (`moving_name`,
-/// `transfer::originals`), by server and path (`Store::aside_key`), each with the key of its
+/// Originals of a move, a save or a paste this process may have left under their hidden name
+/// (`Store::left_aside`), by server and path (`Store::aside_key`), each with the key of its
 /// folder and its path (a folder's ending in "/"): theirs is no other computer's move on its way,
 /// so `Store::quiet` answers at once for them, and the next listing of their folder gives the
 /// name back instead of one 5 minutes later (`QUIET`). Each is forgotten as soon as a listing of
@@ -387,11 +387,12 @@ impl Store {
         touched
     }
 
-    /// The original of a move this process put aside at `path` (`moving_name`) and could not give
-    /// its name back: remembered for `quiet` (`LEFT_ASIDE`).
+    /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a
+    /// paste (`save_names`, `aside_name`; #459), that may not have its name back: remembered for
+    /// `quiet` and `unlisted_aside` (`LEFT_ASIDE`).
     pub(crate) fn left_aside(&self, path: &str) {
         if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
-            log!("move: {path:?} may be left aside, its name given back at the next listing");
+            log!("aside: {path:?} may be left hidden, its name given back at the next listing");
             LEFT_ASIDE.lock().unwrap().insert(key, (folder, path.to_string()));
         }
     }

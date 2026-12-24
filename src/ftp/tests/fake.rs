@@ -109,7 +109,11 @@
 //!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
 //!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
 //!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
-//!   original an earlier save left aside, with an empty trash);
+//!   original an earlier save left aside, with an empty trash); and for an original this process
+//!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
+//!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
+//!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
+//!   folder, are not made, the server gone as in `/down/`;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -201,7 +205,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -490,6 +494,12 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("hname-save", "a.jpg", Kind::File(PHOTO)),
     ("hname-save", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
     ("hname-save", ".EyeCanSee-trash", Kind::Dir),
+    ("", "hname-lost", Kind::Dir),
+    ("hname-lost", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-gone", Kind::Dir),
+    ("hname-gone", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-aside", Kind::Dir),
+    ("hname-aside", "x.jpg", Kind::File(ELSE)),
     ("", "sp", Kind::Dir),
     ("sp", " x", Kind::Dir),
     ("sp/ x", "in.jpg", Kind::File(PHOTO)),
@@ -598,8 +608,9 @@ pub struct Seen {
     pub connections: AtomicUsize,
     /// The folders of MNT whose fault came once already (`fault`).
     faulted: Mutex<HashSet<&'static str>>,
-    /// The server is gone (`Fault::Gone`): a new connection is closed at once.
-    gone: std::sync::atomic::AtomicBool,
+    /// The server is gone (`Fault::Gone`): a new connection is closed at once. Set to false by a
+    /// test, it is back.
+    pub gone: std::sync::atomic::AtomicBool,
     /// As a server over a network: every answer waits this long (a round trip), and the files of
     /// `disk` are sent at these bytes a second.
     pub pace: Mutex<Option<(std::time::Duration, u64)>>,
@@ -886,9 +897,12 @@ impl Seen {
             "down" if aside(to) => (false, Fault::Gone),
             "dotless" if aside(to) => (false, Fault::HungUp),
             "dotless-stuck" if aside(from) => (false, Fault::Refused),
+            "hname-lost" if to.ends_with(".eyecansee-old") => (false, Fault::HungUp),
+            "hname-gone" if from.ends_with(".eyecansee-new") => (false, Fault::Gone),
+            "hname-aside" if folder(from) != "hname-aside" => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 

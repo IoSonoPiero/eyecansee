@@ -89,3 +89,51 @@ fn aside_where_an_earlier_one_was_left() {
     assert_eq!(r, Ok(true));
     assert!(seen.deleted("hname-save", ".a.jpg.eyecansee-old") && !seen.deleted("hname-save", "a.jpg"));
 }
+
+/// The files a listing of `dir` shows, as the grid reads it: `Store::recover` runs before.
+fn shown(rt: &tokio::runtime::Runtime, op: &Store, dir: &str) -> Vec<String> {
+    rt.block_on(op.list(dir)).unwrap().files.iter().map(|f| crate::source::name(&f.path).to_string()).collect()
+}
+
+/// The answer of the server lost as a save puts the original aside: the rename was made. The
+/// original, looked for among the names of the folder (`replace::undo`), was taken for never put
+/// aside, and stayed hidden: no file under the image's name. It gets its name back.
+#[test]
+fn a_save_whose_answer_was_lost_gives_the_name_back() {
+    let (rt, op, seen) = start();
+    let r = rt.block_on(crate::replace::replace(&op, "hname-lost/a.jpg", b"saved".to_vec(), Deletion::TrashFolder));
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(names_on(&seen, "hname-lost"), ["a.jpg"], "the original left hidden");
+    assert_eq!(rt.block_on(op.read("hname-lost/a.jpg")).unwrap(), b"not a jpeg");
+    assert!(seen.stored.lock().unwrap().is_empty(), "the new file left hidden: {:?}", seen.stored.lock().unwrap().keys());
+}
+
+/// The server gone halfway through a save, the original aside: nothing can be put back then. Once
+/// the server is back, the next listing of the folder by this process, which does not show the
+/// original, asks for it and gives it its name back; it stayed hidden for good.
+#[test]
+fn a_save_cut_short_gives_the_name_back_at_the_next_listing() {
+    let (rt, op, seen) = start();
+    let r = rt.block_on(crate::replace::replace(&op, "hname-gone/a.jpg", b"saved".to_vec(), Deletion::TrashFolder));
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(names_on(&seen, "hname-gone"), [".a.jpg.eyecansee-old"]);
+    seen.gone.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(shown(&rt, &op, "hname-gone/"), ["a.jpg"], "still hidden");
+    assert_eq!(names_on(&seen, "hname-gone"), ["a.jpg"]);
+}
+
+/// The same for the file a cut pasted with Replace puts aside, the server gone before the other
+/// file takes its name.
+#[test]
+fn a_replace_cut_short_gives_the_name_back_at_the_next_listing() {
+    let (rt, op, seen) = start();
+    let base = "ftp://test-hidden-names/";
+    let clip = Clip { op: op.clone(), base: base.into(), paths: vec!["hname/x.jpg".into()], cut: true, text: String::new() };
+    let replace = [("hname/x.jpg".to_string(), crate::transfer::Choice::Replace)].into();
+    let (gone, r) = rt.block_on(crate::transfer::run(&clip, &op, base, "hname-aside/", &replace, &Progress::default()));
+    assert!(r.is_err() && gone.is_empty(), "{r:?}, {gone:?}");
+    assert_eq!(names_on(&seen, "hname-aside"), [".x.jpg.eyecansee-aside"]);
+    seen.gone.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(shown(&rt, &op, "hname-aside/"), ["x.jpg"], "still hidden");
+    assert!(!seen.deleted("hname-aside", "x.jpg"));
+}
