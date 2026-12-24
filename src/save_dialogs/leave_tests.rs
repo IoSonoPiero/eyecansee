@@ -403,9 +403,8 @@ fn turned_again_while_it_is_prepared() {
     }
     let (dir, mut h) = turned("leave-turned-again");
     next(&mut h);
-    let turn = h.app.turn;
-    press_save(&mut h);
-    h.app.turn = turn.then(Op::Cw);
+    // Not a click: its frames could take the file already prepared before the second turn.
+    press_save_then(&mut h, |h| h.app.turn = h.app.turn.then(Op::Cw));
     no_question_until(&mut h, |a| a.saving.is_empty());
     assert!(h.app.after_save.is_none() && viewed(&h).as_deref() == Some("a.png") && size(&dir.join("a.png")) == (8, 6));
     h.app.ask_save();
