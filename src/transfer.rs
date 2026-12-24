@@ -447,10 +447,10 @@ async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], p: &Progress, mak
         } else if src.ends_with('/') {
             folder_items(clip, to, (src, dest, make), p).await?
         } else {
-            vec![(src.clone(), dest.clone(), clip.op.size(src).await?)]
+            vec![(src.clone(), dest.clone(), last_look::size(clip, src, p).await?)]
         };
         for (s, d, _) in sides {
-            list.push((s.clone(), d.clone(), clip.op.size(s).await?));
+            list.push((s.clone(), d.clone(), last_look::size(clip, s, p).await?));
         }
         lists.push(list);
     }

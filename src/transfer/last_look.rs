@@ -1,6 +1,7 @@
 //! The last look at an original of a server or a phone, just before a move deletes it (D330, 24/12):
 //! a file another program wrote in since its copy was read would go with what the copy does not
-//! have. Its size is asked once more: when it is another one, the original stays and is named, and
+//! have. Its size is asked once more, and its date where a server gives it with
+//! that (`Store::size_dated`; D334): when it is another one, the original stays and is named, and
 //! the copy that no longer is the file goes (`take_back`); when the answer does not come, it stays.
 //! A server is asked for the next original while it deletes the one before, so that a move of many
 //! small files does not wait once more for each; a phone does one request at a time. A copy asks
@@ -11,8 +12,8 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
-use super::{Progress, originals, parent};
-use crate::fault::{FILE_GREW, FILE_SHRANK};
+use super::{Clip, Progress, originals, parent};
+use crate::fault::{FILE_CHANGED, FILE_GREW, FILE_SHRANK};
 use crate::file_undo::Did;
 use crate::replaced::{Away, Trash};
 use crate::source::{Deletion, Error, NO_TRUE_SIZE, NOT_FOUND, Store, name};
@@ -35,6 +36,8 @@ type Seen = Option<(String, Look)>;
 #[derive(Default)]
 pub struct Last {
     sent: Mutex<HashMap<String, Sent>>,
+    /// The dates of the files of a server as they were before their copy (`Store::size_dated`).
+    dates: Mutex<HashMap<String, i64>>,
     /// The originals about to go, in their order, and what was seen of the first one.
     going: Mutex<(VecDeque<String>, Seen)>,
     /// The sizes in a folder of a server without SIZE, read once for the originals `going`.
@@ -57,6 +60,11 @@ impl Last {
     pub(super) fn sent(&self, from: &str, size: u64, (to, dest, over): (&Store, &str, bool)) {
         let made = to.local_file(dest).and_then(|f| f.symlink_metadata().ok()?.modified().ok());
         self.sent.lock().unwrap().insert(from.to_string(), Sent { size, to: dest.to_string(), over, made });
+    }
+
+    /// The date of the file `path` of a server, before its copy.
+    pub(crate) fn dated(&self, path: &str, date: i64) {
+        self.dates.lock().unwrap().insert(path.to_string(), date);
     }
 
     /// The bytes that arrived of `path`.
@@ -117,6 +125,16 @@ pub(super) async fn delete(from: &Store, path: &str, p: &Progress) -> Result<boo
     gone.map(|()| true)
 }
 
+/// The size of the file `path`, about to be copied; for a move with its date (`Last::dated`).
+pub(super) async fn size(clip: &Clip, path: &str, p: &Progress) -> Result<u64, Error> {
+    if !clip.cut {
+        return clip.op.size(path).await;
+    }
+    let (size, date) = clip.op.size_dated(path).await?;
+    date.into_iter().for_each(|date| p.last.dated(path, date));
+    Ok(size)
+}
+
 /// What `path` is like now; an error when nobody says it.
 async fn look(from: &Store, path: &str, p: &Progress) -> Result<Look, Error> {
     #[cfg(test)]
@@ -124,18 +142,26 @@ async fn look(from: &Store, path: &str, p: &Progress) -> Result<Look, Error> {
         return Ok(Look::Same);
     }
     let Some(size) = p.last.size(path).filter(|s| *s != NO_TRUE_SIZE) else { return Ok(Look::Same) };
-    let now = match from.size(path).await {
+    let was = p.last.dates.lock().unwrap().get(path).copied();
+    let (now, date) = match from.size_dated_now(path, (size, was)).await {
         Ok(now) => now,
         Err(e) if originals::source_gone(&e) => return Err(e),
         // A server without SIZE says it in its listings.
         Err(e) => match listed(from, path, p).await? {
-            Some(now) => now,
+            Some(now) => (now, None),
             None if e.0 == NOT_FOUND && !from.there(path).await => return Ok(Look::Gone),
             None => return Err(e),
         },
     };
     if now == size || now == NO_TRUE_SIZE {
-        return Ok(Look::Same);
+        let Some(was) = was.filter(|was| date.is_some_and(|date| date != *was)) else { return Ok(Look::Same) };
+        // As long as before, with another date: unless the listing still has that one, as of a
+        // server that dates a file in two ways.
+        let listed = from.list(&parent(path)).await?.files.into_iter().find(|f| f.path == path);
+        if listed.is_some_and(|f| f.size == size && f.modified.parse() == Ok(was)) {
+            return Ok(Look::Same);
+        }
+        return Ok(Look::Changed((FILE_CHANGED, format!("{}\u{1}", name(path)))));
     }
     // A server whose answers do not agree: nobody may have touched the file.
     if !matches!(from, Store::Mtp(_)) && in_listing(from, path).await?.get(path) == Some(&size) {

@@ -9,6 +9,15 @@ use super::{Conn, Server, abs, after, error, waited};
 use crate::source::Error;
 
 impl Server {
+    /// The size and the date (`size_and_date`) MLST gives in one answer; `None` without it.
+    pub(crate) async fn facts(&self, path: &str) -> Option<(u64, String)> {
+        if self.no_mlst.load(Ordering::Relaxed) {
+            return None;
+        }
+        let line = self.mlst(path).await.ok()??;
+        Some((fact(&line, "size")?.parse().ok()?, fact(&line, "modify")?.to_string()))
+    }
+
     /// One command (MLST), or SIZE and MDTM where the server has not that one. No size where it
     /// does not know SIZE either, no date where it gives none; an error when the file is not there.
     pub(crate) async fn size_and_date(&self, path: &str) -> Result<(Option<u64>, String), Error> {

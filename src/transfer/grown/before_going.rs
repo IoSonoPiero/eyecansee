@@ -134,3 +134,59 @@ fn spb_a_server_without_size_is_asked_its_listing() {
     assert_eq!(r, Ok(()));
     assert!(d.read("to/nosize/b.jpg").is_some() && seen.deleted("nosize", "b.jpg"));
 }
+
+const CHANGED: &str = "error-file-changed";
+
+/// Written in after its copy and as long as before, as an `.xmp` whose stars went from 3 to 4: its
+/// date tells it (D334), in a folder and chosen alone, and it stays, named. One the server dates in
+/// two ways, never touched, goes.
+#[test]
+fn spd_a_file_of_the_same_size_changed_stays_on_sftp() {
+    for whole in [true, false] {
+        let d = Folders::new(&format!("date-{whole}"));
+        rt().block_on(async {
+            let (op, world) = sftp(&[("aa.jpg", "photo"), ("aa.jpg.xmp", "stars 3"), ("bb.jpg", "other"), ("odd.jpg", "third")]).await;
+            let first = world.names("up").iter().filter(|n| ["a.jpg", "full-b.jpg"].contains(&n.as_str())).count();
+            let change = || {
+                set(&world, "aa.jpg.xmp", b"stars 4");
+                world.dates.lock().unwrap().extend([("/up/aa.jpg.xmp".to_string(), 1_700_000_009), ("/up/odd.jpg".into(), 1_700_000_009)]);
+            };
+            let paths: &[&str] = if whole { &["up/"] } else { &["up/aa.jpg", "up/bb.jpg"] };
+            // In the folder the sidecar is copied before the second photo counted.
+            let begun = |p: &Progress| p.files.load(Ordering::Relaxed) >= if whole { first + 3 } else { 1 };
+            let (_, r, p) = pasted(op, &d.store("to"), paths, true, begun, change).await;
+            assert_eq!((r, not_read(&p)), (Ok(()), vec![("up/aa.jpg.xmp".to_string(), CHANGED)]));
+            assert_eq!(world.wrote("aa.jpg.xmp").as_deref(), Some(&b"stars 4"[..]));
+            let there = d.names(if whole { "to/up" } else { "to" });
+            assert!(there.contains(&"aa.jpg".to_string()) && !there.contains(&"aa.jpg.xmp".to_string()), "{there:?}");
+            assert!(world.wrote("aa.jpg").is_none() && world.wrote("bb.jpg").is_none());
+            assert_eq!(world.wrote("odd.jpg").is_some(), !whole);
+        });
+    }
+}
+
+/// On an FTP server with MLST, a folder and files chosen one by one.
+#[test]
+fn spd_a_file_of_the_same_size_changed_stays_on_ftp() {
+    for whole in [true, false] {
+        let d = Folders::new(&format!("date-ftp-{whole}"));
+        std::fs::create_dir(d.0.join("disk")).unwrap();
+        let date = |s: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + s);
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            d.write(&format!("disk/{name}"), b"photo");
+            crate::source::set_modified(&d.0.join("disk").join(name), date(1)).unwrap();
+        }
+        let (target, seen) = crate::ftp::tests::fake::start();
+        *seen.disk.lock().unwrap() = Some(d.0.join("disk"));
+        [&seen.disk_dated, &seen.tells].iter().for_each(|on| on.store(true, Ordering::SeqCst));
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let change = || {
+            d.write("disk/a.jpg", b"PHOTO");
+            crate::source::set_modified(&d.0.join("disk/a.jpg"), date(9)).unwrap();
+        };
+        let paths: &[&str] = if whole { &["disk/"] } else { &["disk/a.jpg", "disk/b.jpg", "disk/c.jpg"] };
+        let (_, r, p) = rt().block_on(pasted(op, &d.store("to"), paths, true, first_there, change));
+        assert_eq!((r, not_read(&p)), (Ok(()), vec![("disk/a.jpg".to_string(), CHANGED)]));
+        assert_eq!((d.names("disk"), d.names(if whole { "to/disk" } else { "to" })), (vec!["a.jpg".to_string()], vec!["b.jpg".to_string(), "c.jpg".into()]));
+    }
+}

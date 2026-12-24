@@ -126,6 +126,7 @@ error-longer-than-said = **"{ $name }"** is larger than the server said ({ $size
 error-over-half-memory = The server did not say how large **"{ $name }"** is, and it is over half of this computer's memory ({ $size }): EyeCanSee stopped reading it.
 error-file-shrank = **"{ $name }"** became smaller while it was being read: another program may have changed it.
 error-file-grew = **"{ $name }"** became larger while it was being read: another program may still be writing it.
+error-file-changed = **"{ $name }"** changed while it was being moved: another program may have modified it.
 error-not-a-link = **"{ $name }"** was not removed: it is no longer a link to a folder.
     It was left where it is.
 host-ask =

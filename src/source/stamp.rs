@@ -26,6 +26,32 @@ impl Store {
         .await
     }
 
+    /// `size` before a file is copied to be moved, with its date (Unix seconds) where a server gives
+    /// one to the second for no longer wait: SFTP in the same answer, FTP with MLST, asked beside.
+    pub(crate) async fn size_dated(&self, path: &str) -> Result<(u64, Option<i64>), Error> {
+        match self {
+            Store::Sftp(_) => self.stamp(path).await.map(|s| (s.size.unwrap_or(0), s.modified.parse().ok())),
+            Store::Ftp(server) => {
+                let (size, facts) = tokio::join!(self.size(path), server.facts(path));
+                Ok((size?, facts.and_then(|(_, date)| mlst_seconds(&date))))
+            }
+            _ => Ok((self.size(path).await?, None)),
+        }
+    }
+
+    /// `size_dated` once it was copied, `was` before: MLST alone where it says the same size, as of
+    /// a link it may say another one than SIZE; no date asked where there was none.
+    pub(crate) async fn size_dated_now(&self, path: &str, was: (u64, Option<i64>)) -> Result<(u64, Option<i64>), Error> {
+        match self {
+            Store::Sftp(_) => self.size_dated(path).await,
+            Store::Ftp(server) if was.1.is_some() => match server.facts(path).await {
+                Some((size, date)) if size == was.0 => Ok((size, mlst_seconds(&date))),
+                _ => Ok((self.size(path).await?, None)),
+            },
+            _ => Ok((self.size(path).await?, None)),
+        }
+    }
+
     /// Whether the file `path`, listed with the date `listed`, has surely another one now: asked of
     /// the file itself. No where that cannot be told: no date then or now, a date only to the minute
     /// (for which nothing is asked), the two written so that they cannot be compared.
