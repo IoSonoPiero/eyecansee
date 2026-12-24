@@ -4,7 +4,8 @@
 //! leaves nothing. Under its own name it read as the whole file, and under the hidden name of a
 //! replaced file (`trash::save_names`) as a whole new version (`Store::recover`). So a file takes
 //! its name only once whole (`Phone::send_whole`), and what a write cut short left goes at a
-//! later listing of its folder, only when it is surely nobody's any more (`left_behind`).
+//! later listing of its folder, only when it is surely nobody's any more (`left_behind`): when in
+//! doubt it stays, a rest being better than a file lost.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -14,28 +15,57 @@ use std::time::Instant;
 use crate::source::File;
 use crate::trash::settled;
 
-/// How the hidden names begin; then the moment, the process and a number, so that no two writes
-/// share one. Not the file's own name, which with more characters could be too long for a phone.
+/// How the hidden names begin; then the moment, the process, a number, so that no two writes
+/// share one, and the size of the whole file. Not the file's own name, which with more characters
+/// could be too long for a phone.
 const PART: &str = ".EyeCanSee-part-";
 
 /// The longest name MTP takes, in UTF-16 units: mtp-rs refuses a longer one before anything is sent.
 const NAME_UNITS: usize = 254;
 
-/// The hidden names of this process, and whether each is still being written.
-static OURS: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
+/// The longest name the disks of Android take, in bytes (ext4, f2fs).
+const NAME_BYTES: usize = 255;
+
+/// The characters a memory card (FAT, exFAT) takes in no name.
+const NOT_ON_CARDS: &str = "\"*:<>?\\|";
+
+/// The hidden names of this process: each with the count of its writes that had ended when its own
+/// did (`Ours::ended`), `None` while it is written.
+struct Ours {
+    ended: u64,
+    names: BTreeMap<String, Option<u64>>,
+}
+
+static OURS: Mutex<Ours> = Mutex::new(Ours { ended: 0, names: BTreeMap::new() });
 
 /// Those of others seen by the listings (`left_behind`): phone and path, size and date, and since when.
 static SEEN: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
+
+#[cfg(test)]
+thread_local! {
+    /// While it says so of a folder, a listing of it answered on this thread is not looked at yet (`answered`).
+    pub(super) static HELD: std::cell::RefCell<Option<Box<dyn Fn(&str) -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// In the tests, the listing of `dir` just answered waits here while `HELD` says so: what it saw
+/// grows old, as when its task runs late (`Phone::list`).
+#[cfg(test)]
+pub(super) async fn answered(dir: &str) {
+    while HELD.with(|held| held.borrow().as_ref().is_some_and(|held| held(dir))) {
+        tokio::task::yield_now().await;
+    }
+}
 
 /// A hidden name being written while it lives.
 pub(super) struct Part(String);
 
 impl Part {
-    pub(super) fn new() -> Self {
+    /// The hidden name of a file of `size` bytes, which it tells (`cut`).
+    pub(super) fn new(size: u64) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let name = format!("{PART}{at}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        OURS.lock().unwrap().insert(name.clone(), true);
+        let name = format!("{PART}{at}-{}-{}-{size}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        OURS.lock().unwrap().names.insert(name.clone(), None);
         Part(name)
     }
 
@@ -46,8 +76,17 @@ impl Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        OURS.lock().unwrap().insert(self.0.clone(), false);
+        let mut ours = OURS.lock().unwrap();
+        ours.ended += 1;
+        let ended = ours.ended;
+        ours.names.insert(self.0.clone(), Some(ended));
     }
+}
+
+/// How many writes of this process under a hidden name have ended: taken before a folder is
+/// asked for its objects, it tells `left_behind` which of them were over by then.
+pub(super) fn ended() -> u64 {
+    OURS.lock().unwrap().ended
 }
 
 /// Whether a file named `name` of `size` bytes keeps its own name while it is written: an empty
@@ -56,21 +95,55 @@ pub(super) fn keeps_name(name: &str, size: u64) -> bool {
     size == 0 || name.encode_utf16().count() > NAME_UNITS
 }
 
+/// Whether a phone may refuse `name`, or write it as another: a character its memory card does
+/// not take, a dot or a blank at its end, more bytes than its own disks take. Such a file goes
+/// in one piece under its own name, as before the hidden names: refused, it is before its first
+/// byte, not once all of it was sent under a hidden name it then could not leave.
+pub(super) fn may_be_refused(name: &str) -> bool {
+    name.len() > NAME_BYTES || name.ends_with(['.', ' ']) || name.chars().any(|c| c.is_control() || NOT_ON_CARDS.contains(c))
+}
+
+/// The process and the size of the whole file that the hidden name `name` tells, if it is exactly
+/// one that `Part::new` makes.
+fn told(name: &str) -> Option<(u32, u64)> {
+    let rest: Vec<&str> = name.strip_prefix(PART)?.split('-').collect();
+    let number = |n: &&str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    match rest[..] {
+        [_, pid, _, size] if rest.iter().all(number) => Some((pid.parse().ok()?, size.parse().ok()?)),
+        _ => None,
+    }
+}
+
 /// Is `name` exactly one that `Part::new` makes?
 pub(super) fn is_part(name: &str) -> bool {
-    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-    name.strip_prefix(PART).is_some_and(|rest| rest.split('-').count() == 3 && rest.split('-').all(number))
+    told(name).is_some()
+}
+
+/// Whether a process `pid` runs on this computer: it may be the EyeCanSee still writing a hidden
+/// file that tells its number. Where that cannot be asked, it may.
+fn alive(pid: u32) -> bool {
+    !cfg!(target_os = "linux") || std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
 /// Whether the hidden file `file` (`is_part`) of the phone `serial`, seen `now` by a listing, is
-/// surely the rest of a write cut short: one of this process that is over, at once; one of
-/// another EyeCanSee or another computer, which may still be writing it, only once it has stayed as
-/// it is for five minutes under our eyes (`trash::settled`); a window lasts about 2 s.
-pub(super) fn left_behind(serial: &str, file: &File, now: Instant) -> bool {
-    match OURS.lock().unwrap().get(crate::source::name(&file.path)) {
-        Some(writing) => !writing,
-        None => settled(&mut SEEN.lock().unwrap(), &format!("{serial} {}", file.path), file, now),
+/// surely the rest of a write cut short.
+/// - One of this process: only if its write had ended before the listing was asked (`ended`, the
+///   count taken then). Judged by how things are when the answer is looked at, a file that got its
+///   name in between, whole, was taken for a rest and deleted, and in a move its original was
+///   gone too.
+/// - One of another EyeCanSee (closed by force, say) that is smaller than the whole file its name
+///   tells: at once, when nobody can be writing it. `alone`: this phone is held as phones written
+///   in windows are, which one program at a time can do; and no process of this computer has the
+///   number in its name.
+/// - Any other, which may be whole or still being written: only once it has stayed as it is for
+///   five minutes under our eyes (`trash::settled`); a window lasts about 2 s.
+pub(super) fn left_behind(serial: &str, file: &File, (ended, alone): (u64, bool), now: Instant) -> bool {
+    let name = crate::source::name(&file.path);
+    if let Some(over) = OURS.lock().unwrap().names.get(name) {
+        return over.is_some_and(|at| at <= ended);
     }
+    let cut = told(name).is_some_and(|(pid, size)| file.size < size && !alive(pid));
+    (alone && cut) || settled(&mut SEEN.lock().unwrap(), &format!("{serial} {}", file.path), file, now)
 }
 
 #[cfg(test)]
@@ -78,26 +151,53 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// The rests of writes cut short go only when surely ours and surely over; made-up names.
+    /// The rests of writes cut short go only when surely nobody's and surely over; made-up names,
+    /// one made-up phone for each case.
     #[test]
     fn mt62_only_a_write_surely_over_is_tidied_up() {
         let file = |name: &str, size| File { path: format!("Internal storage/DCIM/{name}"), size, modified: "2026-01-01T00:00:00".into() };
         let t0 = Instant::now();
         let at = |s| t0 + Duration::from_secs(s);
-        let part = Part::new();
+        let part = Part::new(9);
         let name = part.name().to_string();
         assert!(is_part(&name));
-        assert!(!left_behind("made-up", &file(&name, 5), at(9999)), "being written by this process");
+        assert!(!left_behind("made-up", &file(&name, 5), (ended(), true), at(9999)), "being written by this process");
+        // Seen by a listing asked while it was written, looked at once the write is over: by then
+        // the file may have its name, whole.
+        let asked = ended();
         drop(part);
-        assert!(left_behind("made-up", &file(&name, 5), at(0)), "of this process, over");
-        // Of another EyeCanSee: growing, then still, then still for five minutes.
-        let other = |size| file(".EyeCanSee-part-1-2-3", size);
-        for (size, s, gone) in [(5, 0, false), (9, 400, false), (9, 600, false), (9, 701, true)] {
-            assert_eq!(left_behind("made-up", &other(size), at(s)), gone, "{size} bytes at {s} s");
+        assert!(!left_behind("made-up", &file(&name, 5), (asked, true), at(9999)), "of this process, over only since the listing was asked");
+        assert!(left_behind("made-up", &file(&name, 5), (ended(), true), at(0)), "of this process, over before the listing was asked");
+        // Of an EyeCanSee that is no more: no process has this number, above any Linux gives.
+        let gone = u32::MAX;
+        let other = |pid: u32, size| file(&format!(".EyeCanSee-part-1-{pid}-3-9"), size);
+        if cfg!(target_os = "linux") {
+            assert!(left_behind("made-up-a", &other(gone, 5), (0, true), at(0)), "cut short, nobody writing it: at once");
         }
-        for not_ours in ["EyeCanSee-part-1-2-3", ".EyeCanSee-part-", ".EyeCanSee-part-1-2", ".EyeCanSee-part-1-2-3.jpg", ".EyeCanSee-part-a-2-3", ".EyeCanSee-part-1-2-3-4", ".mtp-rs-date-probe-1.tmp"] {
+        assert!(!left_behind("made-up-b", &other(gone, 5), (0, false), at(0)), "a phone that others may be writing to");
+        assert!(!left_behind("made-up-c", &other(std::process::id(), 5), (0, true), at(0)), "a process has its number");
+        // As big as its name tells, whole maybe: only once still for five minutes.
+        for (s, goes) in [(0, false), (299, false), (300, true)] {
+            assert_eq!(left_behind("made-up-d", &other(gone, 9), (0, true), at(s)), goes, "whole maybe, at {s} s");
+        }
+        // Of a process that may be writing it: growing, then still, then still for five minutes.
+        for (size, s, goes) in [(5, 0, false), (7, 400, false), (7, 600, false), (7, 701, true)] {
+            assert_eq!(left_behind("made-up-e", &other(std::process::id(), size), (0, true), at(s)), goes, "{size} bytes at {s} s");
+        }
+        for not_ours in ["EyeCanSee-part-1-2-3-4", ".EyeCanSee-part-", ".EyeCanSee-part-1-2-3", ".EyeCanSee-part-1-2-3-4.jpg", ".EyeCanSee-part-a-2-3-4", ".EyeCanSee-part-1-2-3-4-5", ".EyeCanSee-part-1--3-4", ".mtp-rs-date-probe-1.tmp"] {
             assert!(!is_part(not_ours), "{not_ours}");
         }
         assert!(keeps_name("a.jpg", 0) && keeps_name(&"a".repeat(255), 1) && !keeps_name(&"a".repeat(254), 1));
+    }
+
+    /// The names a phone may refuse, or write as another: they go under their own name (defect 3).
+    #[test]
+    fn mt62_names_a_phone_may_refuse() {
+        for name in ["what?.mp4", "10:20:30.jpg", "a*.jpg", "a|b.jpg", "a<b>.jpg", "say \"a\".jpg", "a\\b.jpg", "a.jpg.", "a.jpg ", "a\tb.jpg", &"\u{e8}".repeat(128)] {
+            assert!(may_be_refused(name), "{name:?}");
+        }
+        for name in ["a.jpg", ".a.jpg.eyecansee-new", "a b (2).jpg", "caff\u{e8} \u{1f600}.jpg", &"a".repeat(254), Part::new(1).name()] {
+            assert!(!may_be_refused(name), "{name:?}");
+        }
     }
 }

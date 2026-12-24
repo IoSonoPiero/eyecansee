@@ -11,7 +11,7 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream};
 use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
 
-use super::{Phone, turn};
+use super::{Phone, part, turn};
 use crate::source::{Deletion, Store};
 
 const MIB: u64 = 1 << 20;
@@ -99,6 +99,44 @@ fn cut_short(rt: &tokio::runtime::Runtime, phone: &Phone, name: &str, size: u64,
     assert!(r.is_err(), "{name}: not cut short: {r:?}");
 }
 
+/// One step of `f`: what it came to, if it is over.
+async fn step<F: Future + Unpin>(f: &mut F) -> std::task::Poll<F::Output> {
+    std::future::poll_fn(|cx| std::task::Poll::Ready(std::pin::Pin::new(&mut *f).poll(cx))).await
+}
+
+/// While it lives, a listing of `DCIM` answered on this thread is looked at only once `go` says
+/// so, as when its task runs late (`part::answered`); 20 s after the first one anyway, so that no
+/// test hangs.
+struct Late;
+
+impl Late {
+    fn until(go: impl Fn() -> bool + 'static) -> Self {
+        let began = std::cell::OnceCell::new();
+        let held = move |dir: &str| dir == DCIM && !go() && began.get_or_init(std::time::Instant::now).elapsed() < Duration::from_secs(20);
+        part::HELD.with(|h| *h.borrow_mut() = Some(Box::new(held)));
+        Late
+    }
+}
+
+impl Drop for Late {
+    fn drop(&mut self) {
+        part::HELD.with(|held| *held.borrow_mut() = None);
+    }
+}
+
+/// A file of `BIG` bytes named `name` in the folder `pc` of `v`, dated `then`, and that folder as
+/// the source of a paste.
+fn on_pc(v: &Virtual, names: &[&str]) -> (PathBuf, Store) {
+    let pc = v.root.join("pc");
+    std::fs::create_dir_all(&pc).unwrap();
+    for name in names {
+        std::fs::write(pc.join(name), vec![7u8; BIG as usize]).unwrap();
+        std::fs::File::options().write(true).open(pc.join(name)).unwrap().set_modified(then()).unwrap();
+    }
+    let from = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(pc.to_str().unwrap())).unwrap());
+    (pc, from)
+}
+
 /// MT62: while a big file with a date is written to a phone that keeps dates in windows, and while
 /// one is read from it, a listing and a thumbnail are answered before its end (up to mtp-rs 0.42
 /// they waited for all of a file written); the status bar does not say the phone answers nothing;
@@ -179,18 +217,159 @@ fn mt62_a_write_cut_short_never_looks_whole() {
     }
 }
 
-/// A hidden file being written by another EyeCanSee, or on another computer, and one only named
-/// alike, are left alone by a listing (the time they may go: `part`).
+/// A hidden file that another EyeCanSee may be writing (a process of this computer has the number
+/// in its name), one as big as its name tells, whole maybe, and one only named alike are left
+/// alone by a listing (the time they may go: `part`).
 #[test]
 fn mt62_what_may_be_someone_elses_stays() {
     let v = Virtual::new("others", redmi());
-    let others = [".EyeCanSee-part-1-2-3", ".EyeCanSee-part-notes.txt"];
+    // 7 bytes each: the first of 99, the second of 7; no process has the number of the second.
+    let mut others = [format!(".EyeCanSee-part-1-{}-3-99", std::process::id()), format!(".EyeCanSee-part-1-{}-3-7", u32::MAX), ".EyeCanSee-part-notes.txt".to_string()];
+    others.sort();
     others.iter().for_each(|n| std::fs::write(v.on_phone(n), b"made up").unwrap());
     let (phone, rt) = (v.open(), rt());
     for _ in 0..2 {
         assert!(rt.block_on(phone.list(DCIM)).unwrap().files.is_empty());
     }
     assert_eq!(v.names(), others);
+}
+
+/// Defect 4: what an EyeCanSee closed by force left of a file, smaller than the whole file its
+/// hidden name tells, goes at the first listing of its folder in the next session, when nobody
+/// can be writing it: no process has the number in its name (where that can be asked: Linux).
+/// It waited for two listings five minutes apart, as one that may be whole still does.
+#[test]
+fn mt62_what_a_session_closed_by_force_left_goes_at_the_first_listing() {
+    let v = Virtual::new("forced", redmi());
+    let (cut, whole) = (format!(".EyeCanSee-part-1-{}-0-{BIG}", u32::MAX), format!(".EyeCanSee-part-1-{}-1-7", u32::MAX));
+    std::fs::write(v.on_phone(&cut), vec![7u8; MIB as usize]).unwrap();
+    std::fs::write(v.on_phone(&whole), b"made up").unwrap();
+    std::fs::write(v.on_phone("a.jpg"), b"made-up picture").unwrap();
+    let (phone, rt) = (v.open(), rt());
+    let listed = rt.block_on(phone.list(DCIM)).unwrap();
+    assert_eq!(listed.files.len(), 1);
+    let left = if cfg!(target_os = "linux") { vec![whole, "a.jpg".to_string()] } else { vec![cut, whole, "a.jpg".to_string()] };
+    assert_eq!(v.names(), left);
+}
+
+/// Defect 1: the listing of a folder answered between the last window of a file and its end,
+/// and looked at once the file has its name, saw the hidden name of a write that is over by then:
+/// taken for a rest, the whole file was deleted, and in a move its original went too. A file moved
+/// to the phone is there whole, with its date, whenever a listing of before is looked at.
+#[test]
+fn mt62_a_listing_looked_at_late_never_takes_a_whole_file_for_a_rest() {
+    use crate::transfer::{Clip, Progress, run};
+    let v = Virtual::new("late", redmi());
+    let (pc, from) = on_pc(&v, &["a.mp4"]);
+    let (phone, rt) = (v.open(), rt());
+    let to = Store::Mtp(phone.clone());
+    let (there, over) = (v.on_phone("a.mp4"), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let (named, ended) = (there.clone(), over.clone());
+    let _late = Late::until(move || named.exists() || ended.load(Ordering::Relaxed));
+    let (moved, unseen) = rt.block_on(async {
+        let listing = async {
+            // Asked once the phone has taken some of the file, under its hidden name.
+            while !v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-") && std::fs::metadata(v.on_phone(n)).is_ok_and(|m| m.len() > 0)) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            phone.list(DCIM).await.unwrap().unseen
+        };
+        let moving = async {
+            let clip = Clip { op: from.clone(), base: "/".into(), paths: vec!["a.mp4".to_string()], cut: true, text: String::new() };
+            let moved = run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &Progress::default()).await.1;
+            over.store(true, Ordering::Relaxed);
+            moved
+        };
+        tokio::join!(moving, listing)
+    });
+    assert!(unseen.iter().any(|n| n.starts_with(".EyeCanSee-part-")), "the listing was not answered while the file was hidden: {unseen:?}");
+    assert_eq!(moved, Ok(()));
+    let whole = std::fs::metadata(&there).map(|m| (m.len(), m.modified().unwrap())).ok();
+    assert_eq!(whole, Some((BIG, then())), "the file moved is not on the phone; its original still there: {}", pc.join("a.mp4").exists());
+    assert_eq!(v.names(), ["a.mp4"], "nothing hidden left");
+}
+
+/// Defect 2: the first file of a session that goes in windows is tried on the phone before it is
+/// sent (does the phone rename?). It was tried under its own name: a folder listed just then
+/// showed the file, empty, and remembered the name, so the file, arrived whole, was thrown away as
+/// "already exists". The listing here is answered right after the first call of the upload.
+#[test]
+fn mt62_a_listing_while_the_first_file_is_tried_never_sees_its_name() {
+    let v = Virtual::new("first", redmi());
+    let (phone, rt) = (v.open(), rt());
+    let path = format!("{DCIM}a.mp4");
+    let (listed, sent) = rt.block_on(async {
+        // The folder read whole, as a paste leaves it: the name is looked for in what is remembered.
+        phone.names(DCIM).await.unwrap();
+        // The phone's turn held: the upload waits at its first call, the listing behind it.
+        let (open, opened) = tokio::sync::oneshot::channel::<()>();
+        let mut gate = Box::pin(phone.queued("test", "", async { opened.await.ok() }));
+        let mut upload = Box::pin(phone.upload(&path, BIG, Some(then()), sevens(BIG, Arc::default())));
+        let mut listing = Box::pin(phone.list(DCIM));
+        assert!(step(&mut gate).await.is_pending() && step(&mut upload).await.is_pending() && step(&mut listing).await.is_pending());
+        open.send(()).unwrap();
+        assert!(step(&mut gate).await.is_ready());
+        assert!(step(&mut upload).await.is_pending(), "the upload over at its first call");
+        let listed = listing.await.unwrap();
+        (listed, upload.await)
+    });
+    assert!(!listed.files.iter().any(|f| f.path == path), "the file under its own name before it is whole");
+    assert_eq!(sent, Ok(()));
+    assert!(listed.unseen.iter().any(|n| n.starts_with(".EyeCanSee-part-")), "the listing was not answered while the file was tried: {:?}", listed.unseen);
+    let there = std::fs::metadata(v.on_phone("a.mp4")).unwrap();
+    assert_eq!((there.len(), there.modified().unwrap(), v.names()), (BIG, then(), vec!["a.mp4".to_string()]));
+}
+
+/// A name the folder is only remembered to have does not throw away a file that arrived whole:
+/// the phone is asked again first (defect 2, however the name got there).
+#[test]
+fn mt62_a_name_only_remembered_as_taken_is_asked_again() {
+    let v = Virtual::new("remembered", redmi());
+    let (phone, rt) = (v.open(), rt());
+    let path = format!("{DCIM}a.mp4");
+    // Once the file goes, the name is put among those remembered, with a made-up object: as a
+    // listing looked at late does with a file that is no longer there.
+    // Without a date: mtp-rs tries nothing of its own on the phone, whose news would have the folder read again.
+    let data = sevens(BIG, Arc::default()).inspect(|_| _ = phone.handles.lock().unwrap().insert(path.clone(), mtp_rs::mtp::ObjectHandle(u64::from(u32::MAX - 7))));
+    assert_eq!(rt.block_on(phone.upload(&path, BIG, None, data)), Ok(()));
+    assert_eq!((std::fs::metadata(v.on_phone("a.mp4")).unwrap().len(), v.names()), (BIG, vec!["a.mp4".to_string()]));
+}
+
+/// A listing answered before this app changes a folder, and looked at after, does not bring the
+/// old names back among those remembered. A save writes the new file whole under a hidden name,
+/// then puts it in place of the image; with that hidden name remembered again for the image
+/// itself, the next save found it taken, deleted "it", the image just saved, and then failed:
+/// nothing was left.
+#[test]
+fn mt62_a_listing_looked_at_late_does_not_bring_old_names_back() {
+    let v = Virtual::new("old-names", redmi());
+    std::fs::write(v.on_phone("a.jpg"), b"original").unwrap();
+    let (phone, rt) = (v.open(), rt());
+    let path = format!("{DCIM}a.jpg");
+    let new = crate::source::save_names(&path).0;
+    let one = |text: &'static [u8]| stream::iter([Ok(Bytes::from_static(text))]);
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let placed = over.clone();
+    let _late = Late::until(move || placed.load(Ordering::Relaxed));
+    rt.block_on(async {
+        phone.upload(&new, 5, None, one(b"first")).await.unwrap();
+        // The folder listed while the new file is whole and not yet in place.
+        let (open, opened) = tokio::sync::oneshot::channel::<()>();
+        let mut gate = Box::pin(phone.queued("test", "", async { opened.await.ok() }));
+        let mut listing = Box::pin(phone.list(DCIM));
+        let mut place = Box::pin(phone.put_in_place(&new, &path));
+        assert!(step(&mut gate).await.is_pending() && step(&mut listing).await.is_pending() && step(&mut place).await.is_pending());
+        open.send(()).unwrap();
+        assert!(step(&mut gate).await.is_ready());
+        assert!(step(&mut listing).await.is_pending(), "the listing looked at at once");
+        place.await.unwrap();
+        over.store(true, Ordering::Relaxed);
+        listing.await.unwrap();
+        // Saved again.
+        phone.upload(&new, 6, None, one(b"second")).await.unwrap();
+        phone.put_in_place(&new, &path).await.unwrap();
+    });
+    assert_eq!((std::fs::read(v.on_phone("a.jpg")).ok().as_deref(), v.names()), (Some(&b"second"[..]), vec!["a.jpg".to_string()]));
 }
 
 /// A phone that does not rename gets the file in one piece, under its own name.
@@ -205,21 +384,26 @@ fn mt62_a_phone_that_does_not_rename_gets_one_piece() {
     assert_eq!(v.names(), ["dated.mp4", "undated.mp4"]);
 }
 
+/// Whether a file of `BIG` bytes written as `name` goes under a hidden name, and what comes of it.
+fn hidden_while_sent(v: &Virtual, rt: &tokio::runtime::Runtime, phone: &Phone, name: &str) -> (bool, usize, Result<(), crate::source::Error>) {
+    let (asked, hidden) = (Arc::<AtomicUsize>::default(), std::sync::atomic::AtomicBool::new(false));
+    let data = sevens(BIG, asked.clone()).inspect(|_| _ = hidden.fetch_or(v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-")), Ordering::Relaxed));
+    let r = rt.block_on(phone.upload(&format!("{DCIM}{name}"), BIG, Some(then()), data));
+    (hidden.load(Ordering::Relaxed), asked.load(Ordering::Relaxed), r)
+}
+
 /// Moved to a phone that refuses the last rename (here a folder takes the name on the phone's
-/// disk): the error names the file, the original stays, nothing hidden is left; the next file
-/// goes in one piece under its own name, and only then its original goes.
+/// disk): the error names the file, the original stays, nothing hidden is left. Defect 3: the
+/// phone still renames, which is asked at once with another hidden name, so the next files go in
+/// windows as before, and only then their originals go; one name refused left every file after it
+/// in one piece.
 #[test]
 fn mt62_a_move_not_renamed_keeps_the_original() {
     use crate::transfer::{Clip, Progress, run};
     let v = Virtual::new("refused", redmi());
-    let pc = v.root.join("pc");
-    std::fs::create_dir_all(&pc).unwrap();
-    for name in ["a.mp4", "b.mp4"] {
-        std::fs::write(pc.join(name), vec![7u8; BIG as usize]).unwrap();
-        std::fs::File::options().write(true).open(pc.join(name)).unwrap().set_modified(then()).unwrap();
-    }
-    let from = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(pc.to_str().unwrap())).unwrap());
-    let (to, rt) = (Store::Mtp(v.open()), rt());
+    let (pc, from) = on_pc(&v, &["a.mp4", "b.mp4"]);
+    let (phone, rt) = (v.open(), rt());
+    let to = Store::Mtp(phone.clone());
     let moved = |name: &str| {
         let clip = Clip { op: from.clone(), base: "/".into(), paths: vec![name.to_string()], cut: true, text: String::new() };
         rt.block_on(run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &Progress::default())).1
@@ -242,6 +426,35 @@ fn mt62_a_move_not_renamed_keeps_the_original() {
     assert_eq!(moved("b.mp4"), Ok(()));
     assert_eq!(std::fs::metadata(v.on_phone("b.mp4")).unwrap().len(), BIG);
     assert_eq!((pc.join("b.mp4").exists(), v.names()), (false, vec!["a.mp4".to_string(), "b.mp4".to_string()]));
+    let (hidden, _, sent) = hidden_while_sent(&v, &rt, &phone, "c.mp4");
+    assert_eq!((hidden, sent), (true, Ok(())), "(in windows under a hidden name, sent) after one name refused");
+    assert_eq!(std::fs::metadata(v.on_phone("c.mp4")).unwrap().modified().unwrap(), then());
+}
+
+/// Defect 3: a name the phone may refuse is not found out once the whole file was sent under a
+/// hidden name it then cannot leave. It goes in one piece under its own name, as before the hidden
+/// names: taken, the file is there whole with its date; refused, it is before its first bytes.
+/// Two names: one of more bytes than the disks of Linux take, one with a character those of
+/// Windows do not take (the virtual phone is a folder of this computer). The files after them
+/// still go in windows.
+#[test]
+fn mt62_a_name_the_phone_may_refuse_is_not_sent_first() {
+    let v = Virtual::new("names", redmi());
+    let (phone, rt) = (v.open(), rt());
+    for name in [format!("{}.mp4", "\u{e8}".repeat(126)), "what?.mp4".to_string()] {
+        let (hidden, asked, sent) = hidden_while_sent(&v, &rt, &phone, &name);
+        assert!(!hidden, "{name}: sent under a hidden name");
+        match sent {
+            Ok(()) => {
+                let there = std::fs::metadata(v.on_phone(&name)).unwrap();
+                assert_eq!((there.len(), there.modified().unwrap()), (BIG, then()), "{name}");
+            }
+            Err(e) => assert!(asked <= 2, "{name}: refused ({e:?}) only after {asked} MiB"),
+        }
+        assert!(!v.names().iter().any(|n| n.starts_with('.')), "{name}: something hidden left: {:?}", v.names());
+    }
+    let (hidden, _, sent) = hidden_while_sent(&v, &rt, &phone, "a.mp4");
+    assert_eq!((hidden, sent), (true, Ok(())), "(in windows under a hidden name, sent) an ordinary name after them");
 }
 
 /// A name taken on the phone while the file is written: "already exists", the file there as it

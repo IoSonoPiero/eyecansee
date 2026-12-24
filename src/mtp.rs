@@ -336,32 +336,35 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         let located = began.elapsed().as_secs_f32();
         cache::read(dir);
-        let objects = self.queued_on("list", dir, handle.unwrap_or(ObjectHandle::ROOT), storage.list_objects(handle)).await;
+        // Before the folder is asked: what was over by now (`part::left_behind`).
+        let ended = part::ended();
+        // Hidden items too are remembered: `locate` finds them (the files of an interrupted "Save").
+        let objects = self.queued_on("list", dir, handle.unwrap_or(ObjectHandle::ROOT), self.children(dir, &storage, handle)).await;
         // Every listing, not only the slow calls of `queued`: DCIM once took 40 s and the log
         // told nothing of it (TD6). The answer has the wait for the phone's turn in it.
         let took = began.elapsed().as_secs_f32();
         let what = objects.as_ref().map_or_else(|e| format!("ERROR {e}"), |o| format!("{} items", o.len()));
         log!("phone {}: list {dir}: {what} in {took:.2} s (folder found in {located:.2} s, answer in {:.2} s)", self.serial, took - located);
         let objects = objects.map_err(error)?;
+        #[cfg(test)]
+        part::answered(dir).await;
         let (mut found, mut parts) = (Vec::new(), Vec::new());
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
-            // Hidden items too: `locate` finds them here (the files of an interrupted "Save").
             found.push((path.clone(), o.handle));
             let modified = o.modified.map(phone_modified).unwrap_or_default();
             if !o.is_folder() && part::is_part(&o.filename) {
-                parts.push(source::File { path: path.clone(), size: o.size, modified: modified.clone() });
+                parts.push((source::File { path: path.clone(), size: o.size, modified: modified.clone() }, o.handle));
             }
             listing.add(path, &o.filename, o.is_folder(), o.size, modified, true);
         }
         let stale = aside::left_behind(dir, found.iter().map(|(p, _)| source::name(p.trim_end_matches('/'))));
         let set_aside = remove::left_aside(&found);
-        cache::listed(&mut self.handles.lock().unwrap(), dir, found);
         if let Some(tmp) = stale {
             let r = self.delete(&tmp).await;
             log!("phone {}: {tmp:?} left by a copy broken off, deleted: {r:?}", self.serial);
         }
-        self.tidy_parts(parts).await;
+        self.tidy_parts(&storage, parts, ended).await;
         if self.put_right(dir, &set_aside).await {
             return Box::pin(self.list(dir)).await;
         }
@@ -464,18 +467,10 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
         let t = std::time::Instant::now();
-        let objects = self.queued("names", dir, storage.list_objects(handle)).await.map_err(error)?;
-        let mut handles = self.handles.lock().unwrap();
-        cache::forget_children(&mut handles, dir);
+        let objects = self.queued("names", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         self.read_whole(dir, t.elapsed());
-        Ok(objects
-            .into_iter()
-            .map(|o| {
-                handles.insert(cache::child(dir, &o.filename, o.is_folder()), o.handle);
-                let folder = o.is_folder();
-                (o.filename, folder)
-            })
-            .collect())
+        let named = |o: mtp_rs::mtp::ObjectInfo| (o.is_folder(), o.filename);
+        Ok(objects.into_iter().map(named).map(|(folder, name)| (name, folder)).collect())
     }
 
     /// `move_into`, with the item and its storage kept in `renamed` once renamed in place.

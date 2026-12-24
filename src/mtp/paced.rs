@@ -19,7 +19,7 @@ use futures_util::{Stream, StreamExt};
 use mtp_rs::mtp::{FileUpload, NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
 use super::part::{self, Part};
-use super::{Bytes, Error, LONG_COPY, Ordering, Phone, Waiting, cache, error, turn};
+use super::{Bytes, Error, LONG_COPY, Ordering, Phone, Waiting, cache, error, gone, turn};
 use crate::source;
 
 /// How long a window of an upload lasts at most, about.
@@ -70,61 +70,91 @@ impl Phone {
     }
 
     /// The upload of `path` begun, with the hidden name it is written under when it goes in windows.
-    /// Whether it does is known only once begun, and then holds for every file with, or without,
-    /// a date (`Ways`): the first one in windows, still empty, tries on the phone that a file can
-    /// be renamed, goes, and begins again hidden; or in one piece when the phone refuses.
+    /// Whether it does is known only once begun, so it is begun under a hidden name: in windows it
+    /// never has its own on the phone before it is whole, not even empty (a listing meanwhile saw
+    /// the name taken, and the file, arrived, was thrown away as "already exists"); in one piece
+    /// nothing is on the phone yet, and it is begun again under its own. The first one in windows
+    /// with, or without, a date (`Ways`) tries that the phone renames a file (`renames`); one that
+    /// refuses gets every file in one piece. So does a name the phone may refuse (`may_be_refused`).
     async fn begin(&self, (storage, parent): (&Storage, Option<ObjectHandle>), info: NewObjectInfo, path: &str) -> Result<(FileUpload, Option<Part>), Failed> {
-        let one_piece = || self.start_paced(storage, parent, info.clone(), path, UploadPacing::HeldOpen);
-        let hidden = async || {
-            let (part, mut info) = (Part::new(), info.clone());
-            info.filename = part.name().to_string();
-            Ok((self.start_paced(storage, parent, info, path, PACING).await?, Some(part)))
-        };
         let own = source::name(path);
         if part::keeps_name(own, info.size) {
-            return Ok((self.start_paced(storage, parent, info, path, PACING).await?, None));
+            return Ok((self.start_own(storage, parent, info, path, PACING).await?, None));
         }
         let can_rename = self.open.get().is_some_and(|(device, _)| device.capabilities().can_rename);
-        if !can_rename || self.ways.no_rename.load(Ordering::Relaxed) {
-            return Ok((one_piece().await?, None));
+        if !can_rename || self.ways.no_rename.load(Ordering::Relaxed) || part::may_be_refused(own) {
+            return Ok((self.start_own(storage, parent, info, path, UploadPacing::HeldOpen).await?, None));
+        }
+        let hidden = async || {
+            let (part, mut info) = (Part::new(info.size), info.clone());
+            info.filename = part.name().to_string();
+            let upload = self.queued("upload", path, storage.start_upload(parent, info, PACING)).await.map_err(|e| (e.source, e.partial))?;
+            Ok::<_, Failed>((upload, part))
+        };
+        let (upload, part) = hidden().await?;
+        if !upload.is_windowed() {
+            drop((upload, part));
+            return Ok((self.start_own(storage, parent, info, path, PACING).await?, None));
         }
         let windows = &self.ways.windows[usize::from(info.modified.is_some())];
         if windows.load(Ordering::Relaxed) {
-            return hidden().await;
+            return Ok((self.started(upload, path), Some(part)));
         }
-        let upload = self.start_paced(storage, parent, info.clone(), path, PACING).await?;
-        if !upload.is_windowed() {
-            return Ok((upload, None));
-        }
-        let mut renamed = Ok(());
-        if let Some(h) = self.queued("upload", path, upload.cancel()).await {
-            renamed = self.queued("rename", path, storage.rename(h, Part::new().name())).await;
-            self.queued("delete", path, storage.delete(h)).await.map_err(|e| (e, None))?;
-        }
-        log!("phone {}: files {} a date go in windows, renamed once whole: {renamed:?}", self.serial, if info.modified.is_some() { "with" } else { "without" });
-        if renamed.is_err() {
+        let renamed = self.renames(storage, path, upload, &part).await?;
+        log!("phone {}: files {} a date go in windows, renamed once whole: {renamed}", self.serial, if info.modified.is_some() { "with" } else { "without" });
+        if !renamed {
             self.ways.no_rename.store(true, Ordering::Relaxed);
-            return Ok((one_piece().await?, None));
+            return Ok((self.start_own(storage, parent, info, path, UploadPacing::HeldOpen).await?, None));
         }
         windows.store(true, Ordering::Relaxed);
-        hidden().await
+        let (upload, part) = hidden().await?;
+        Ok((self.started(upload, path), Some(part)))
+    }
+
+    /// The upload of `path` begun under its own name, to go in one piece. One that would go in
+    /// windows all the same [never seen: an empty file does not, and the others were just asked]
+    /// is not left to: cut short, it would stay under its name looking whole. The object it made,
+    /// still empty, goes, and the file is held open.
+    async fn start_own(&self, storage: &Storage, parent: Option<ObjectHandle>, info: NewObjectInfo, path: &str, pacing: UploadPacing) -> Result<FileUpload, Failed> {
+        let upload = self.start_paced(storage, parent, info.clone(), path, pacing).await?;
+        if !upload.is_windowed() {
+            return Ok(upload);
+        }
+        if let Some(h) = self.queued("upload", path, upload.cancel()).await {
+            self.queued("delete", path, storage.delete(h)).await.map_err(|e| (e, None))?;
+        }
+        self.start_paced(storage, parent, info, path, UploadPacing::HeldOpen).await
+    }
+
+    /// Whether the phone renames a file: tried on the object of `upload`, begun in windows under
+    /// the hidden name `part` and still empty, which takes another hidden name and goes. Both names
+    /// count as being written meanwhile: a listing leaves the object alone.
+    async fn renames(&self, storage: &Storage, path: &str, upload: FileUpload, part: &Part) -> Result<bool, Failed> {
+        let Some(h) = self.queued("upload", path, upload.cancel()).await else { return Ok(false) };
+        self.own.mark(h);
+        let other = Part::new(0);
+        let renamed = self.queued("rename", path, storage.rename(h, other.name())).await;
+        let gone = self.queued("delete", path, storage.delete(h)).await;
+        // A listing meanwhile saw it under one of the two.
+        let dir = source::parent(path);
+        for name in [part.name(), other.name()] {
+            cache::forget(&mut self.handles.lock().unwrap(), &format!("{dir}{name}"));
+        }
+        gone.map_err(|e| (e, None))?;
+        Ok(renamed.is_ok())
     }
 
     /// The whole file `h`, written under the hidden name `part`, takes the name of `path`. A name
     /// taken meanwhile is never replaced ("already exists"). Not named, the file goes, never left
-    /// hidden: the error says so, naming it, and what it was copied from is still there. A phone
-    /// that refused gets the next files in one piece under their own names.
+    /// hidden: the error says so, naming it, and what it was copied from is still there.
     async fn name_whole(&self, storage: &Storage, h: ObjectHandle, part: &Part, path: &str) -> Result<(), Error> {
         self.own.mark(h);
         let own = source::name(path);
-        let named = match self.still_free(path).await {
-            Ok(()) => self.queued("rename", path, storage.rename(h, own)).await.map_err(|e| {
-                self.ways.no_rename.store(true, Ordering::Relaxed);
-                match error(e) {
-                    ("error-detail", detail) => ("error-detail", format!("{own}: {detail}")),
-                    e => e,
-                }
-            }),
+        let named = match self.free_now(path).await {
+            Ok(()) => match self.queued("rename", path, storage.rename(h, own)).await {
+                Ok(()) => Ok(()),
+                Err(e) => Err(self.not_named(storage, h, path, e).await),
+            },
             Err(e) => Err(e),
         };
         if let Err(e) = &named {
@@ -136,15 +166,72 @@ impl Phone {
         named
     }
 
-    /// The rests of writes cut short among `parts`, the hidden files (`part::is_part`) of a folder
-    /// just listed, deleted (`part::left_behind`).
-    pub(super) async fn tidy_parts(&self, parts: Vec<source::File>) {
-        for file in parts {
-            if part::left_behind(&self.serial, &file, std::time::Instant::now()) {
-                let gone = self.delete(&file.path).await;
-                log!("phone {}: {:?}, the rest of a write cut short, deleted: {gone:?}", self.serial, file.path);
+    /// Nothing at `path`, the name of a file that has arrived whole (`still_free`). A name the
+    /// folder is only remembered to have is asked of the phone again before the file is thrown
+    /// away for it: what is remembered may be older than a change of this app (the listing of a
+    /// folder, answered before a file of it went and looked at after).
+    async fn free_now(&self, path: &str) -> Result<(), Error> {
+        let Err(e) = self.still_free(path).await else { return Ok(()) };
+        if e.0 != "error-exists" {
+            return Err(e);
+        }
+        let own = source::name(path).to_lowercase();
+        match self.names(&source::parent(path)).await?.iter().any(|n| n.to_lowercase() == own) {
+            true => Err(e),
+            false => {
+                log!("phone {}: {path:?} remembered as taken, free on the phone", self.serial);
+                Ok(())
             }
         }
+    }
+
+    /// The error of the whole file `h` that the phone refused to name `path`, with `e`, naming the
+    /// file. Whether it is that name the phone does not take, or the phone that renames no more, is
+    /// asked at once with another hidden name: only then do the next files go in one piece. One
+    /// name refused left every file after it in one piece, the phone answering nothing meanwhile.
+    async fn not_named(&self, storage: &Storage, h: ObjectHandle, path: &str, e: mtp_rs::Error) -> Error {
+        let refused = !(gone(&e) || matches!(e, mtp_rs::Error::Timeout | mtp_rs::Error::NoAnswerAfterData | mtp_rs::Error::NoAnswer | mtp_rs::Error::Busy));
+        if refused {
+            let other = Part::new(0);
+            let renames = self.queued("rename", path, storage.rename(h, other.name())).await;
+            log!("phone {}: {path:?} not given its name ({e}), another hidden name: {renames:?}", self.serial);
+            if renames.as_ref().is_err_and(|e| !gone(e)) {
+                self.ways.no_rename.store(true, Ordering::Relaxed);
+            }
+        }
+        let own = source::name(path);
+        match error(e) {
+            ("error-detail", detail) => ("error-detail", format!("{own}: {detail}")),
+            e => e,
+        }
+    }
+
+    /// The rests of writes cut short among `parts`, the hidden files (`part::is_part`) of a folder
+    /// of `storage` just listed, each with the object the listing gave, deleted
+    /// (`part::left_behind`; `ended`: `part::ended` before the listing was asked). By that object,
+    /// and only once the phone says it still has that hidden name: one named since stays.
+    pub(super) async fn tidy_parts(&self, storage: &Storage, parts: Vec<(source::File, ObjectHandle)>, ended: u64) {
+        let alone = self.open.get().is_some_and(|(device, _)| device.capabilities().supports_windowed_upload);
+        for (file, h) in parts {
+            if !part::left_behind(&self.serial, &file, (ended, alone), std::time::Instant::now()) {
+                continue;
+            }
+            let now = self.queued_on("info", &file.path, h, storage.get_object_info(h)).await.map(|o| o.filename);
+            let gone = match &now {
+                Ok(name) if name == source::name(&file.path) => self.delete_object(storage, &file.path, h).await.map(|()| "deleted"),
+                _ => Ok("left alone"),
+            };
+            log!("phone {}: {:?}, the rest of a write cut short (the phone says it is {now:?}): {gone:?}", self.serial, file.path);
+        }
+    }
+
+    /// `upload`, begun for `path`, marked as ours and told in the log (`start_paced`).
+    fn started(&self, upload: FileUpload, path: &str) -> FileUpload {
+        if let Some(h) = upload.handle() {
+            self.own.mark(h);
+        }
+        log!("phone {}: upload of {path}: {} bytes, windowed {}", self.serial, upload.size(), upload.is_windowed());
+        upload
     }
 
     /// Begins to write the new object `info` in the folder `parent` of `storage`, paced by
@@ -152,11 +239,7 @@ impl Phone {
     /// (`events::Own`). `path` names the file in the log and in the status bar.
     pub(super) async fn start_paced(&self, storage: &Storage, parent: Option<ObjectHandle>, info: NewObjectInfo, path: &str, pacing: UploadPacing) -> Result<FileUpload, Failed> {
         let upload = self.queued("upload", path, storage.start_upload(parent, info, pacing)).await.map_err(|e| (e.source, e.partial))?;
-        if let Some(h) = upload.handle() {
-            self.own.mark(h);
-        }
-        log!("phone {}: upload of {path}: {} bytes, windowed {}", self.serial, upload.size(), upload.is_windowed());
-        Ok(upload)
+        Ok(self.started(upload, path))
     }
 
     /// Hands `data`, the whole file, to the `upload` begun by `start_paced`: its handle.
