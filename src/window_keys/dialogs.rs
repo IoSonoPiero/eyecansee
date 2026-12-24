@@ -531,6 +531,7 @@ fn tab_goes_through_encrypt_and_decrypt() {
     }
     let mut h = on_grid("keys-encrypt");
     h.app.open_encrypt(None);
+    h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.settled), "the sidecars");
     tab_goes_through(&mut h, modal("encrypt"), |a| a.crypt.encrypt.is_some(), 5, true);
     h.key(Key::Tab);
     h.key(Key::Escape);

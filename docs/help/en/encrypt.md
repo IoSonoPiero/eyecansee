@@ -1,6 +1,6 @@
 # Encrypting files and folders
 
-**Encrypt with a password…**, in the right-click menu, locks files and folders into a file that opens only with the password. It works on the disks of this computer; the encrypted file can then be copied anywhere, to a phone or a server too.
+**Encrypt with a password…**, in the right-click menu, locks files and folders into a file that opens only with the password. It works on the disks of this computer; the encrypted file can then be copied anywhere, to a phone or a server too. If the entry is grey, another job on files is running: wait for it to finish.
 
 ![The Encrypt with a password window](../img/encrypt.webp)
 
@@ -17,6 +17,9 @@ To open it again: **Decrypt…**, or a double click. The files are in the open *
 ## The originals
 
 With **Destroy the originals**, EyeCanSee reads the encrypted file again from the disk, compares it with the originals and only then overwrites and deletes them, without going through the trash. This cannot be undone. Links are neither encrypted nor touched, and neither is what they lead to.
+
+- Until the job is finished, the other entries that use or change files, such as Paste, Delete and Convert, are off. You can still look at the photos.
+- If a folder you chose has another disk or a network folder inside, EyeCanSee destroys nothing and says so: keep the originals, or open that disk and encrypt its files from there.
 
 ## Can the originals be recovered?
 

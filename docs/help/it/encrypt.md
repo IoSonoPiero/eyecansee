@@ -1,6 +1,6 @@
 # Cifrare file e cartelle
 
-**Cifra con una password…**, nel menu del tasto destro, chiude file e cartelle in un file che si apre solo con la password. Funziona sui dischi di questo computer; il file cifrato si copia poi dove vuoi, anche su un telefono o un server.
+**Cifra con una password…**, nel menu del tasto destro, chiude file e cartelle in un file che si apre solo con la password. Funziona sui dischi di questo computer; il file cifrato si copia poi dove vuoi, anche su un telefono o un server. Se la voce è grigia, un altro lavoro sui file è in corso: aspetta che finisca.
 
 ![La finestra Cifra con una password](../img/encrypt.webp)
 
@@ -17,6 +17,9 @@ Per riaprirlo: **Decifra…**, o doppio clic. I file sono nel formato aperto **a
 ## Gli originali
 
 Con **Distruggi gli originali** EyeCanSee rilegge dal disco il file cifrato, lo confronta con gli originali e solo allora li sovrascrive e li cancella, senza passare dal cestino. Non si può annullare. I collegamenti non si cifrano e non si toccano, e nemmeno ciò a cui portano.
+
+- Finché il lavoro non è finito, le altre voci che usano o cambiano i file, come Incolla, Elimina e Converti, sono spente. Guardare le foto si può.
+- Se dentro una cartella scelta c'è un altro disco o una cartella di rete, EyeCanSee non distrugge niente e lo dice: tieni gli originali, oppure apri quel disco e cifra i suoi file da lì.
 
 ## Gli originali si possono recuperare?
 

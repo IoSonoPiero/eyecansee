@@ -9,7 +9,7 @@ use eframe::egui::{self, Key};
 
 use crate::confirm::FollowArea;
 use crate::crypt::{self, AGE, Promise, SecretString, ZIP_AGE};
-use crate::crypt_job::{self, Ended, Encrypt};
+use crate::crypt_job::{self, Ended, Encrypt, ReadSides, Sides};
 use crate::{App, ask_look, icons, servers};
 
 /// The window. No `Debug`: it holds the password being typed.
@@ -17,8 +17,11 @@ pub(crate) struct Window {
     /// Where the items are (`App::base`), as listed and on the disk.
     base: String,
     items: Vec<(String, PathBuf)>,
-    /// The names of the sidecars of the photos chosen that stay, being also of a photo not chosen.
-    pub(crate) stay: Vec<String>,
+    /// The sidecars of the photos among them, read away from the window: until then nothing starts.
+    pub(crate) sides: Arc<OnceLock<Sides>>,
+    read: Option<ReadSides>,
+    /// The name and its ending are those with the sidecars found.
+    pub(crate) settled: bool,
     /// The folder they are in, where the encrypted file goes.
     dir: PathBuf,
     /// `.age` or `.zip.age`.
@@ -48,24 +51,34 @@ pub(crate) fn wipe(typed: &mut String) -> SecretString {
 }
 
 impl Window {
-    /// `chosen`: how many of the `items` were chosen, the first ones; after them the sidecars of the
-    /// photos among those.
-    pub(crate) fn new(base: String, items: Vec<(String, PathBuf)>, chosen: usize) -> Option<Self> {
-        let (listed, path) = items.first()?;
+    /// On the `items` chosen; `read`: finds their sidecars.
+    pub(crate) fn new(base: String, items: Vec<(String, PathBuf)>, read: Option<ReadSides>) -> Option<Self> {
+        let (_, path) = items.first()?;
         let dir = path.parent()?.to_path_buf();
-        let end = if items.len() > 1 || listed.ends_with('/') { ZIP_AGE } else { AGE };
-        // Several items take the name of their folder; in the root of a disk, that of the first. A
-        // photo with its sidecar the photo's, without its ending: decrypted, it is a folder.
-        let after = match items.len() {
-            1 => path.file_name()?,
-            _ if chosen == 1 => path.file_stem()?,
-            _ => dir.file_name().or(path.file_name())?,
-        };
+        let (end, name) = named(&items, 0)?;
+        // A sidecar is beside its photo, on the same disk: the promise is not to wait for it.
         let promise = Arc::new(OnceLock::new());
         let (asked, all) = (promise.clone(), items.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
         std::thread::spawn(move || asked.set(crypt::promise_of(&all)));
-        let name = format!("{}{end}", after.to_string_lossy());
-        Some(Window { base, items, stay: Vec::new(), dir, end, name, first: String::new(), again: String::new(), shown: false, focus: true, destroy: true, skip_check: false, promise })
+        let sides = Arc::new(OnceLock::new());
+        match read.clone() {
+            Some(read) => {
+                let sides = sides.clone();
+                std::thread::spawn(move || sides.set(read()));
+            }
+            None => _ = sides.set(Sides::default()),
+        }
+        Some(Window { base, items, sides, read, settled: false, dir, end, name, first: String::new(), again: String::new(), shown: false, focus: true, destroy: true, skip_check: false, promise })
+    }
+
+    /// The sidecars counted, once: a photo and its own are two files, an archive.
+    pub(crate) fn settle(&mut self) {
+        if !self.settled && let Some(sides) = self.sides.get() {
+            self.settled = true;
+            if let Some((end, name)) = named(&self.items, sides.count()) {
+                (self.end, self.name) = (end, name);
+            }
+        }
     }
 
     /// The new file; `None` when its name is not one.
@@ -77,12 +90,13 @@ impl Window {
         (!blank && crate::file_dialogs::name_problem_id(cfg!(windows), true, &name, false).is_none()).then(|| self.dir.join(name))
     }
 
-    /// Everything is there: a name, the same password twice and, to destroy, what is said first.
+    /// Everything is there: the sidecars, a name, the same password twice and, to destroy, what is said first.
     pub(crate) fn ready(&self) -> bool {
-        !self.first.is_empty() && self.first == self.again && self.wanted().is_some() && (!self.destroy || self.promise.get().is_some())
+        self.settled && !self.first.is_empty() && self.first == self.again && self.wanted().is_some() && (!self.destroy || self.promise.get().is_some())
     }
 
-    /// The job of the choices made, with the password out of the fields.
+    /// The job of the choices made, with the password out of the fields; without the sidecars, which
+    /// it reads again (`crypt_job::encrypt_with`).
     pub(crate) fn job(&mut self) -> Option<Encrypt> {
         let wanted = self.ready().then(|| self.wanted())??;
         wipe(&mut self.again);
@@ -91,19 +105,24 @@ impl Window {
     }
 }
 
+/// The ending of the new file and the name it is given: for the `items` chosen with that many
+/// `sides`, their sidecars.
+fn named(items: &[(String, PathBuf)], sides: usize) -> Option<(&'static str, String)> {
+    let (listed, path) = items.first()?;
+    let end = if items.len() + sides > 1 || listed.ends_with('/') { ZIP_AGE } else { AGE };
+    // Several items take the name of their folder; in the root of a disk, that of the first. A
+    // photo with its sidecar the photo's, without its ending: decrypted, it is a folder.
+    let after = match (items.len(), sides) {
+        (1, 0) => path.file_name()?,
+        (1, _) => path.file_stem()?,
+        _ => path.parent()?.file_name().or(path.file_name())?,
+    };
+    Some((end, format!("{}{end}", after.to_string_lossy())))
+}
+
 /// `path` for the text of the window.
 fn called(path: &Path) -> String {
     crate::save_dialogs::md(&path.file_name().unwrap_or_default().to_string_lossy())
-}
-
-/// That the sidecars `stay` are not encrypted, with their names: the first ones of many.
-fn staying(i18n: &crate::i18n::I18n, stay: &[String]) -> String {
-    const NAMED: usize = 3;
-    let mut names: Vec<String> = stay.iter().take(NAMED).map(|p| format!("\"{}\"", crate::save_dialogs::md(crate::source::name(p)))).collect();
-    if stay.len() > NAMED {
-        names.push("…".into());
-    }
-    i18n.t_args("crypt-sidecar-stays", &[("n", &stay.len().to_string()), ("names", &names.join(", "))])
 }
 
 impl App {
@@ -111,12 +130,9 @@ impl App {
     pub(crate) fn open_encrypt(&mut self, path: Option<String>) {
         match self.encrypted_items(path) {
             Ok(items) => {
-                let chosen = items.len();
-                let (items, stay) = self.with_sidecars(items);
-                self.crypt.encrypt = Window::new(self.base.clone(), items, chosen);
-                if let Some(w) = &mut self.crypt.encrypt {
-                    w.stay = stay;
-                }
+                let photos = items.iter().any(|(p, _)| !crate::sidecar::names(p).is_empty());
+                let read = self.loader.as_ref().filter(|_| photos).map(|l| l.sidecars(items.iter().map(|(p, _)| p.clone()).collect()));
+                self.crypt.encrypt = Window::new(self.base.clone(), items, read);
             }
             Err(why) => log!("encrypt: not opened, {why}"),
         }
@@ -125,6 +141,7 @@ impl App {
     pub(crate) fn encrypt_window(&mut self, ctx: &egui::Context) {
         let id = "encrypt";
         let Some(mut w) = self.crypt.encrypt.take() else { return };
+        w.settle();
         let on_top = crate::confirm::on_top(ctx, id);
         // Read before the fields are drawn: Enter takes the keyboard from the one it is typed in.
         let typing = ctx.text_edit_focused();
@@ -161,7 +178,11 @@ impl App {
         });
         if go && let Some(job) = w.job() {
             log!("encrypt: {} items into {:?}, destroy {}, check {}", job.items.len(), job.wanted, job.destroy, job.check);
-            self.start_crypt(ctx, w.base.clone(), (w.items.clone(), job.destroy), move |p| Ended::Encrypted(crypt_job::encrypt(job, p)));
+            let counted = w.sides.get().map(Sides::counted).unwrap_or_default();
+            let all = w.items.iter().chain(&counted).cloned().collect();
+            let read = w.read.clone();
+            let now = move || read.map(|r| r()).unwrap_or_default();
+            self.start_crypt(ctx, w.base.clone(), (all, job.destroy), move |p| Ended::Encrypted(crypt_job::encrypt_with(job, counted, now, p)));
         } else if !cancel {
             self.crypt.encrypt = Some(w);
         }
@@ -171,19 +192,24 @@ impl App {
     fn encrypt_choices(&self, ui: &mut egui::Ui, w: &mut Window) {
         let t = |id: &str| self.i18n.t(id);
         let one = w.end == AGE;
-        let what = match w.items.first().filter(|_| one) {
-            Some((_, path)) => self.i18n.t_args("crypt-one", &[("name", &called(path))]),
-            None => self.i18n.t_args("crypt-items", &[("n", &w.items.len().to_string())]),
-        };
         let said = |ui: &mut egui::Ui, text: &str| ask_look::words(ui, text, false, false);
-        said(ui, &what);
-        if !w.stay.is_empty() {
-            ui.add_space(6.0);
-            said(ui, &staying(&self.i18n, &w.stay));
+        if let Some(sides) = w.sides.get().filter(|_| w.settled) {
+            said(ui, &match w.items.first().filter(|_| one) {
+                Some((_, path)) => self.i18n.t_args("crypt-one", &[("name", &called(path))]),
+                None => self.i18n.t_args("crypt-items", &[("n", &(w.items.len() + sides.count()).to_string())]),
+            });
+            if !sides.stay.is_empty() {
+                ui.add_space(6.0);
+                said(ui, &crate::crypt_said::staying(&self.i18n, &sides.stay));
+            }
+        } else {
+            ui.spinner();
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         ui.add_space(10.0);
         let label = ui.label(t("crypt-name"));
-        ui.add(egui::TextEdit::singleline(&mut w.name).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
+        // Not to be typed in while the sidecars found can still change it.
+        ui.add_enabled(w.settled, egui::TextEdit::singleline(&mut w.name).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
         if w.wanted().is_none() {
             crate::error_bar::hint(ui, &t("rename-bad"));
         } else if one {
