@@ -10,7 +10,7 @@ use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
 const PASSWORD: &str = "Zq9-made-up-pässwörd";
 
 /// The window of Encrypt open on `name`, both fields filled.
-fn asked(h: &mut Harness, name: &str) {
+pub(crate) fn asked(h: &mut Harness, name: &str) {
     let path = format!("{}{name}", h.app.dir);
     h.app.open_encrypt(Some(path));
     h.until(|a| a.crypt.encrypt.as_ref().is_some_and(|w| w.promise.get().is_some()), "the window");
@@ -20,7 +20,7 @@ fn asked(h: &mut Harness, name: &str) {
 }
 
 /// The text `id` painted, pressed; the last one painted (a button is under the texts).
-fn press(h: &mut Harness, id: &str) {
+pub(crate) fn press(h: &mut Harness, id: &str) {
     let text = h.app.i18n.t(id);
     h.keep_painted = true;
     // Twice: a box is measured before it is drawn.
@@ -211,9 +211,9 @@ fn a_photo_takes_its_sidecar() {
     }
 }
 
-/// A job that never ends, no thread behind it.
-fn made_up(h: &Harness, phase: Phase) -> Job {
-    let job = Job { progress: Arc::default(), base: h.app.base.clone(), dir: h.app.dir.clone(), items: Vec::new() };
+/// An encryption with Destroy, or a decryption, that never ends, no thread behind it.
+pub(crate) fn made_up(h: &Harness, phase: Phase) -> Job {
+    let job = Job { progress: Arc::default(), base: h.app.base.clone(), dir: h.app.dir.clone(), items: Vec::new(), destroy: phase != Phase::Decrypting };
     *job.progress.phase.lock().unwrap() = phase;
     job
 }

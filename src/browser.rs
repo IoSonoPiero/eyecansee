@@ -107,7 +107,7 @@ impl App {
         } else {
             items.extend(self.file_items(path, in_viewer));
         }
-        items
+        self.waiting_items(items)
     }
 
     /// The right-click menu of the viewer (every kind of file): Full screen second, after Back to

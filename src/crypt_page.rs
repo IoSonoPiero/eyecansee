@@ -126,11 +126,16 @@ impl App {
             // The buttons stay in sight in a low window.
             let most = ui.ctx().content_rect().height() - 150.0;
             egui::ScrollArea::vertical().max_height(most).auto_shrink([false, true]).show_follow(ui, |ui| self.encrypt_choices(ui, &mut w));
-            let ready = w.ready() && self.crypt.job.is_none();
+            // A job that was about to start when this window opened may have started under it.
+            let busy = w.destroy && self.files_in_use();
+            let ready = w.ready() && self.crypt.job.is_none() && !busy;
             let label = self.i18n.t(if w.destroy { "crypt-go-destroy" } else { "crypt-go" });
             let rows = ask_look::right(ui, |ui| {
                 let button = if w.destroy { ask_look::red_button(ui, label) } else { ask_look::full_button(ui, label) };
-                let go = ui.add_enabled(ready, button);
+                let mut go = ui.add_enabled(ready, button);
+                if busy {
+                    go = go.on_disabled_hover_text(self.i18n.t("tb-off-busy"));
+                }
                 [ui.add(ask_look::plain_button(self.i18n.t("delete-no"))), go]
             });
             ask_look::ring(ui, &rows);
@@ -140,7 +145,7 @@ impl App {
         });
         if go && let Some(job) = w.job() {
             log!("encrypt: {} items into {:?}, destroy {}, check {}", job.items.len(), job.wanted, job.destroy, job.check);
-            self.start_crypt(ctx, w.base.clone(), w.items.clone(), move |p| Ended::Encrypted(crypt_job::encrypt(job, p)));
+            self.start_crypt(ctx, w.base.clone(), (w.items.clone(), job.destroy), move |p| Ended::Encrypted(crypt_job::encrypt(job, p)));
         } else if !cancel {
             self.crypt.encrypt = Some(w);
         }

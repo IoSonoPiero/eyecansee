@@ -237,7 +237,8 @@ impl App {
     }
 
     pub(crate) fn paste_off(&self) -> Option<String> {
-        self.off(paste_id(self.viewing.is_some(), self.clip.is_some(), self.can_paste(&self.dir)))
+        let waits = self.clip.as_ref().and_then(|_| self.waits(&Act::Paste(None)));
+        waits.or_else(|| self.off(paste_id(self.viewing.is_some(), self.clip.is_some(), self.can_paste(&self.dir))))
     }
 
     /// Select all, Redo all thumbnails: the grid, with something in it.

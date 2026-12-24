@@ -204,7 +204,7 @@ impl App {
                 items.push(Some((t("menu-restore-all"), String::new(), Act::Restore(dir.clone()))));
                 items.push(Some((t("menu-empty-trash"), String::new(), Act::Delete(dir, true))));
             }
-            if let Some(a) = context_menu(ui, items) {
+            if let Some(a) = context_menu(ui, self.waiting_items(items)) {
                 self.act = Some(a);
             }
         });

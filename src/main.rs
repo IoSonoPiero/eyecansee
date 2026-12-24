@@ -66,6 +66,7 @@ mod crypt_app;
 mod crypt_job;
 mod crypt_page;
 mod crypt_said;
+mod crypt_wait;
 mod decrypt_page;
 #[cfg(debug_assertions)]
 mod debug_shot;

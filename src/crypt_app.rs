@@ -38,6 +38,8 @@ pub(crate) struct Job {
     base: String,
     dir: String,
     items: Vec<(String, PathBuf)>,
+    /// The originals are destroyed once encrypted: no other job on files meanwhile (`crypt_wait`).
+    pub(crate) destroy: bool,
 }
 
 impl Job {
@@ -64,10 +66,12 @@ impl App {
     }
 
     /// A job that reads or writes files is under way: a copy or a move (also one about to start), its
-    /// undo, a conversion, and those the ✕ asks about, not the downloads nor the search of duplicates.
-    fn files_in_use(&self) -> bool {
+    /// undo, a conversion, a turn being saved or about to be asked about, and those the ✕ asks about,
+    /// not the downloads nor the search of duplicates.
+    pub(crate) fn files_in_use(&self) -> bool {
         use crate::quit_jobs::Job::{Download, Duplicates, Update};
-        self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.batch.is_some() || self.quit_jobs().iter().any(|j| !matches!(j, Download | Duplicates | Update))
+        let turning = !self.saving.is_empty() || self.turn_look.is_some() || self.batch_turn.is_some() || self.ffmpeg_ask.is_some();
+        turning || self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.batch.is_some() || self.quit_jobs().iter().any(|j| !matches!(j, Download | Duplicates | Update))
     }
 
     /// `items` and, after them, the sidecars of the photos among them (D263): those a deletion of
@@ -123,8 +127,9 @@ impl App {
         items.map(|(label, off, act)| Some((label, String::new(), off.map_or(act, Act::Off)))).collect()
     }
 
-    /// `job` on a thread of its own, its end told by `Msg::Crypt`. `base`: the place of the items.
-    pub(crate) fn start_crypt(&mut self, ctx: &egui::Context, base: String, items: Vec<(String, PathBuf)>, job: impl FnOnce(&Progress) -> Ended + Send + 'static) {
+    /// `job` on a thread of its own, its end told by `Msg::Crypt`. `base`: the place of the items;
+    /// `destroy`: they are destroyed at its end.
+    pub(crate) fn start_crypt(&mut self, ctx: &egui::Context, base: String, (items, destroy): (Vec<(String, PathBuf)>, bool), job: impl FnOnce(&Progress) -> Ended + Send + 'static) {
         let progress = Arc::new(Progress::default());
         let dir = items.first().map(|(p, _)| source::parent(p)).unwrap_or_default();
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
@@ -132,7 +137,7 @@ impl App {
             let _ = tx.send(Msg::Crypt(Box::new(ended)));
             ctx.request_repaint();
         });
-        self.crypt.job = Some(Job { progress, base, dir, items });
+        self.crypt.job = Some(Job { progress, base, dir, items, destroy });
     }
 
     /// The end of the job, also in another place than where it was started.
@@ -246,4 +251,4 @@ impl App {
 
 #[cfg(test)]
 #[path = "crypt_app_tests.rs"]
-mod tests;
+pub(crate) mod tests;

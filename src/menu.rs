@@ -97,45 +97,45 @@ impl App {
 
     fn file_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
-        entry(ui, act, None, item(t("menu-new-window"), String::new()), Act::NewWindow);
+        self.entry(ui, act, None, item(t("menu-new-window"), String::new()), Act::NewWindow);
         ui.separator();
-        entry(ui, act, None, item(t("menu-open-location"), String::new()), Act::Address);
-        entry(ui, act, None, item(t("menu-servers"), String::new()), Act::Servers);
-        entry(ui, act, self.new_folder_off(), item(t("menu-new-folder"), t("key-new-folder")), Act::NewFolder(None));
-        entry(ui, act, self.new_image_off(), item(t("menu-new-image"), t("key-new-image")), Act::NewImage);
-        entry(ui, act, self.new_image_off(), item(t("menu-open-clipboard"), String::new()), Act::OpenClipboard);
+        self.entry(ui, act, None, item(t("menu-open-location"), String::new()), Act::Address);
+        self.entry(ui, act, None, item(t("menu-servers"), String::new()), Act::Servers);
+        self.entry(ui, act, self.new_folder_off(), item(t("menu-new-folder"), t("key-new-folder")), Act::NewFolder(None));
+        self.entry(ui, act, self.new_image_off(), item(t("menu-new-image"), t("key-new-image")), Act::NewImage);
+        self.entry(ui, act, self.new_image_off(), item(t("menu-open-clipboard"), String::new()), Act::OpenClipboard);
         ui.separator();
         // Also when it cannot overwrite (FTP, gvfs, format): `ask_save` then says why and offers Save as….
-        entry(ui, act, self.save_off(), item(t("menu-save"), t("key-save")), Act::Save);
+        self.entry(ui, act, self.save_off(), item(t("menu-save"), t("key-save")), Act::Save);
         // As in the right-click menu: in the grid one picture, in the viewer also what a 3D model
         // or a CAD drawing shows.
         let files = self.files_chosen(None);
         let saved = if self.viewing.is_some() { Some(true) } else { fits(&files, SAVED_AS) };
-        entry(ui, act, self.save_as_off(), item(starred(t(self.save_as_label()), saved != Some(false)), t("key-save-copy")), Act::Convert(None));
+        self.entry(ui, act, self.save_as_off(), item(starred(t(self.save_as_label()), saved != Some(false)), t("key-save-copy")), Act::Convert(None));
         // As in the right-click menus: the 3D models and the CAD drawings among the files chosen,
         // each with its window (issue #128).
         let model = fits(&files, &[Kind::Model]);
         let model_off = model.is_none().then(|| t(none_of(&[Kind::Model])));
-        entry(ui, act, model_off, item(starred(t("menu-export-3d"), model != Some(false)), String::new()), Act::ExportModel(None));
+        self.entry(ui, act, model_off, item(starred(t("menu-export-3d"), model != Some(false)), String::new()), Act::ExportModel(None));
         let drawing = fits(&files, &[Kind::Drawing]);
         let drawing_off = self.drawings_off(drawing);
-        entry(ui, act, drawing_off, item(starred(t("menu-export-drawings"), drawing != Some(false)), String::new()), Act::ExportDrawings(None));
-        entry(ui, act, self.compare_off(&files), item(t("menu-compare"), String::new()), Act::Compare);
+        self.entry(ui, act, drawing_off, item(starred(t("menu-export-drawings"), drawing != Some(false)), String::new()), Act::ExportDrawings(None));
+        self.entry(ui, act, self.compare_off(&files), item(t("menu-compare"), String::new()), Act::Compare);
         // In a trash, where nothing is changed, Restore has their place.
         if self.restore_entry().is_none() {
             for (op, label) in crate::pages_jobs::MENU {
-                entry(ui, act, self.pages_off(op, None), item(t(label), String::new()), Act::Pages(op, None));
+                self.entry(ui, act, self.pages_off(op, None), item(t(label), String::new()), Act::Pages(op, None));
             }
         }
         let printed = self.print_item(ui, act);
         partial_note(ui, [model, drawing, saved, printed].contains(&Some(false)), &self.i18n);
         ui.separator();
         self.restore_item(ui, act);
-        entry(ui, act, self.rename_off(), item(t("menu-rename"), "F2".into()), Act::Rename(None));
-        entry(ui, act, self.delete_off(), item(t("menu-delete"), t("key-delete")), Act::Delete(None, false));
-        entry(ui, act, self.delete_off(), item(t("menu-delete-permanent"), t("key-shift-delete")), Act::Delete(None, true));
+        self.entry(ui, act, self.rename_off(), item(t("menu-rename"), "F2".into()), Act::Rename(None));
+        self.entry(ui, act, self.delete_off(), item(t("menu-delete"), t("key-delete")), Act::Delete(None, false));
+        self.entry(ui, act, self.delete_off(), item(t("menu-delete-permanent"), t("key-shift-delete")), Act::Delete(None, true));
         ui.separator();
-        entry(ui, act, None, item(t("menu-quit"), String::new()), Act::Quit);
+        self.entry(ui, act, None, item(t("menu-quit"), String::new()), Act::Quit);
     }
 
     /// File > Print… (#385), with how it fits the files chosen ("*"); nothing without printing.
@@ -143,7 +143,7 @@ impl App {
     fn print_item(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) -> Option<bool> {
         let fit = self.print_fit();
         let label = starred(self.i18n.t("menu-print"), fit != Some(false));
-        entry(ui, act, self.print_off(), item(label, self.i18n.t("key-print")), Act::Print);
+        self.entry(ui, act, self.print_off(), item(label, self.i18n.t("key-print")), Act::Print);
         fit
     }
 
@@ -154,25 +154,25 @@ impl App {
 
     fn edit_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
-        entry(ui, act, self.undo_files_off(), self.undo_files_item(), Act::UndoFiles);
+        self.entry(ui, act, self.undo_files_off(), self.undo_files_item(), Act::UndoFiles);
         ui.separator();
-        entry(ui, act, self.clip_off(), item(t("menu-cut"), t("key-cut")), Act::Cut(None));
+        self.entry(ui, act, self.clip_off(), item(t("menu-cut"), t("key-cut")), Act::Cut(None));
         for (label, keys, off, a) in self.copy_entries() {
-            entry(ui, act, off, item(label, keys), a);
+            self.entry(ui, act, off, item(label, keys), a);
         }
-        entry(ui, act, self.paste_off(), item(t("menu-paste"), t("key-paste")), Act::Paste(None));
+        self.entry(ui, act, self.paste_off(), item(t("menu-paste"), t("key-paste")), Act::Paste(None));
         // #384: out of the copy, the selected ones or everything (Esc in the grid).
-        entry(ui, act, self.take_out_chosen_off(), item(self.clip_text("menu-take-out-chosen", &[]), t("key-take-out-chosen")), Act::TakeOutChosen(None));
-        entry(ui, act, self.take_out_all_off(), item(self.clip_text("menu-take-out-all", &[]), t("key-esc")), Act::TakeOutAll);
+        self.entry(ui, act, self.take_out_chosen_off(), item(self.clip_text("menu-take-out-chosen", &[]), t("key-take-out-chosen")), Act::TakeOutChosen(None));
+        self.entry(ui, act, self.take_out_all_off(), item(self.clip_text("menu-take-out-all", &[]), t("key-esc")), Act::TakeOutAll);
         self.restore_item(ui, act);
         ui.separator();
-        entry(ui, act, self.grid_off(), item(t("menu-select-all"), t("key-select-all")), Act::SelectAll);
+        self.entry(ui, act, self.grid_off(), item(t("menu-select-all"), t("key-select-all")), Act::SelectAll);
     }
 
     /// Inside a trash, Restore (Restore all on the trash folder), as in the right-click menu (issue #126).
     fn restore_item(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         if let Some((label, off)) = self.restore_entry() {
-            entry(ui, act, off, item(label, String::new()), Act::Restore(None));
+            self.entry(ui, act, off, item(label, String::new()), Act::Restore(None));
         }
     }
 
@@ -185,7 +185,7 @@ impl App {
         let star = |label| starred(label, fit != Some(false));
         for (op, label, keys) in transform_items() {
             let label = starred(t(label), self.turn_fits(op) != Some(false));
-            entry(ui, act, self.turn_op_off(op), item(label, keys.map(t).unwrap_or_default()), Act::Transform(op, None));
+            self.entry(ui, act, self.turn_op_off(op), item(label, keys.map(t).unwrap_or_default()), Act::Transform(op, None));
             if op == transform::Op::FlipV {
                 ui.separator();
             }
@@ -193,8 +193,8 @@ impl App {
         ui.separator();
         let (label, edit, off) = self.edit_entry(None);
         let text = if label == "menu-edit-image" { star(t(label)) } else { t(label) };
-        entry(ui, act, off, item(text, t("key-edit")), edit);
-        entry(ui, act, self.editor_off(), item(star(t("menu-rotate-crop")), String::new()), Act::RotateCrop(None));
+        self.entry(ui, act, off, item(text, t("key-edit")), edit);
+        self.entry(ui, act, self.editor_off(), item(star(t("menu-rotate-crop")), String::new()), Act::RotateCrop(None));
         partial_note(ui, fit == Some(false), &self.i18n);
     }
 
@@ -219,31 +219,31 @@ impl App {
     fn view_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
         let viewing = self.viewing.is_some();
-        entry(ui, act, self.open_off(), item(t("menu-open-selected"), t("key-enter")), Act::Open);
-        entry(ui, act, self.back_off(), item(t("menu-back-to-grid"), self.back_key()), Act::Back);
+        self.entry(ui, act, self.open_off(), item(t("menu-open-selected"), t("key-enter")), Act::Open);
+        self.entry(ui, act, self.back_off(), item(t("menu-back-to-grid"), self.back_key()), Act::Back);
         // As F11, in the grid too (#358).
         let full = crate::viewer::full_label(crate::viewer::full_screen(ui.ctx()));
-        entry(ui, act, None, item(t(full), "F11".into()), Act::FullScreen);
+        self.entry(ui, act, None, item(t(full), "F11".into()), Act::FullScreen);
         // Off without pictures and videos: the rest stays out of the slideshow.
-        entry(ui, act, self.slideshow_off(), item(t("menu-slideshow"), String::new()), Act::Slideshow(None));
+        self.entry(ui, act, self.slideshow_off(), item(t("menu-slideshow"), String::new()), Act::Slideshow(None));
         ui.separator();
         // Moving around (once a menu of its own, "Go", with only these).
-        entry(ui, act, self.go_off(), item(t("menu-next"), "→".into()), Act::Go(Go::Next));
-        entry(ui, act, self.go_off(), item(t("menu-prev"), "←".into()), Act::Go(Go::Prev));
+        self.entry(ui, act, self.go_off(), item(t("menu-next"), "→".into()), Act::Go(Go::Next));
+        self.entry(ui, act, self.go_off(), item(t("menu-prev"), "←".into()), Act::Go(Go::Prev));
         for (label, keys, a) in self.first_last_items() {
-            entry(ui, act, self.go_off(), item(t(label), t(keys)), a);
+            self.entry(ui, act, self.go_off(), item(t(label), t(keys)), a);
         }
-        entry(ui, act, self.parent_off(), item(t("menu-parent"), t("key-backspace")), Act::Up);
+        self.entry(ui, act, self.parent_off(), item(t("menu-parent"), t("key-backspace")), Act::Up);
         ui.separator();
-        entry(ui, act, None, item(t("menu-refresh"), "F5".into()), Act::Refresh);
-        entry(ui, act, self.redo_thumbs_off(), item(t("menu-redo-thumbs"), String::new()), Act::RedoThumbs(None));
-        entry(ui, act, self.grid_off(), item(t("menu-redo-all-thumbs"), t("key-shift-f5")), Act::RedoAllThumbs);
+        self.entry(ui, act, None, item(t("menu-refresh"), "F5".into()), Act::Refresh);
+        self.entry(ui, act, self.redo_thumbs_off(), item(t("menu-redo-thumbs"), String::new()), Act::RedoThumbs(None));
+        self.entry(ui, act, self.grid_off(), item(t("menu-redo-all-thumbs"), t("key-shift-f5")), Act::RedoAllThumbs);
         ui.separator();
         // How the grid is, the one it has ticked (#449): off in the viewer, where nothing would
         // change. Not a letter left for them.
         for view in [crate::grid_list::View::Grid, crate::grid_list::View::Details] {
             let tick = if self.settings.view == view { "✔ " } else { "" };
-            entry(ui, act, self.grid_off(), item(format!("{tick}{}", t(view.label())), t(view.key())), Act::View(view));
+            self.entry(ui, act, self.grid_off(), item(format!("{tick}{}", t(view.label())), t(view.key())), Act::View(view));
         }
         keys_ui::sub_menu(ui, icons::menu_icon(ui, None), t("sort-by"), |ui| {
             for by in settings::SortBy::ALL {
@@ -258,7 +258,7 @@ impl App {
             }
         });
         // #350: only the names that match, as Ctrl+I in Dolphin and Gwenview.
-        entry(ui, act, self.grid_off(), item(t("menu-filter"), t("key-filter")), Act::Filter);
+        self.entry(ui, act, self.grid_off(), item(t("menu-filter"), t("key-filter")), Act::Filter);
         // A CAD drawing or a PDF with layers (PDF38) in the viewer: its layers panel.
         #[cfg(feature = "pdf")]
         let pdf = self.pdf_layers().is_some().then(|| self.pdf_layers_shown());
@@ -269,15 +269,15 @@ impl App {
             None => (self.cad_layers_shown(), self.cad_layers_off(), "menu-layers"),
         };
         let tick = if shown { "✔ " } else { "" };
-        entry(ui, act, off, item(format!("{tick}{}", t(name)), t("key-layers")), Act::Layers);
+        self.entry(ui, act, off, item(format!("{tick}{}", t(name)), t("key-layers")), Act::Layers);
         // A PDF of more than one page in the viewer: its strip of thumbnails (PDF36), as F9.
         #[cfg(feature = "pdf")]
         if self.pdf_strip_offered() {
             let tick = if self.settings.pdf_strip { "✔ " } else { "" };
-            entry(ui, act, None, item(format!("{tick}{}", t("menu-pdf-strip")), "F9".into()), Act::PdfStrip);
+            self.entry(ui, act, None, item(format!("{tick}{}", t("menu-pdf-strip")), "F9".into()), Act::PdfStrip);
         }
         let tick = if self.model.measure.on && self.measure_off().is_none() { "✔ " } else { "" };
-        entry(ui, act, self.measure_off(), item(format!("{tick}{}", t("menu-measure")), "M".into()), Act::Measure);
+        self.entry(ui, act, self.measure_off(), item(format!("{tick}{}", t("menu-measure")), "M".into()), Act::Measure);
         ui.add_enabled_ui(!viewing, |ui| {
             let r = keys_ui::sub_menu(ui, icons::menu_icon(ui, None), t("menu-meta"), |ui| {
                 for g in meta::Group::ALL {
@@ -293,12 +293,12 @@ impl App {
         let t = |id| self.i18n.t(id);
         // As in the right-click menu: the same entries, greyed out with why or with "*".
         let partial = Cell::new(false);
-        if let Some(a) = crate::browser::context_menu(ui, self.tool_items(None, self.tools_off(), &partial)) {
+        if let Some(a) = crate::browser::context_menu(ui, self.waiting_items(self.tool_items(None, self.tools_off(), &partial))) {
             act.set(Some(a));
         }
-        entry(ui, act, self.duplicates_off(), item(t("menu-duplicates"), t("key-duplicates")), Act::Duplicates(None));
+        self.entry(ui, act, self.duplicates_off(), item(t("menu-duplicates"), t("key-duplicates")), Act::Duplicates(None));
         for (label, off, a) in self.crypt_items(None) {
-            entry(ui, act, off, item(label, String::new()), a);
+            self.entry(ui, act, off, item(label, String::new()), a);
         }
         partial_note(ui, partial.get(), &self.i18n);
         ui.separator();
@@ -306,17 +306,17 @@ impl App {
         if crate::desktop_icon::me().is_some() {
             // Grey when the icon is there already, with the reason on hover.
             let off = crate::desktop_icon::present().then(|| t("desktop-icon-there"));
-            entry(ui, act, off, item(t("menu-desktop-icon"), String::new()), Act::DesktopIcon);
+            self.entry(ui, act, off, item(t("menu-desktop-icon"), String::new()), Act::DesktopIcon);
         }
-        entry(ui, act, None, item(t("menu-options"), String::new()), Act::Options);
+        self.entry(ui, act, None, item(t("menu-options"), String::new()), Act::Options);
     }
 
     fn help_menu(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>) {
         let t = |id| self.i18n.t(id);
-        entry(ui, act, None, item(t("menu-manual"), "F1".into()), Act::Manual);
+        self.entry(ui, act, None, item(t("menu-manual"), "F1".into()), Act::Manual);
         ui.separator();
-        entry(ui, act, None, item(t("menu-check-updates"), String::new()), Act::CheckUpdates);
-        entry(ui, act, None, item(t("menu-about"), String::new()), Act::About);
+        self.entry(ui, act, None, item(t("menu-check-updates"), String::new()), Act::CheckUpdates);
+        self.entry(ui, act, None, item(t("menu-about"), String::new()), Act::About);
     }
 
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -460,14 +460,18 @@ fn pick(act: &Cell<Option<Act>>, r: egui::Response, a: Act) {
     }
 }
 
-/// An entry of the menu bar; greyed out with why (`off`) on hover, as in the right-click menus.
-fn entry(ui: &mut egui::Ui, act: &Cell<Option<Act>>, off: Option<String>, (label, keys): (String, String), a: Act) {
-    let button = icons::menu_item(ui, a.icon(), label, keys);
-    let r = ui.add_enabled(off.is_none(), button);
-    pick(act, match off {
-        Some(why) => keys_ui::greyed(r, why),
-        None => crate::browser::with_about(ui, r, &a),
-    }, a);
+impl App {
+    /// An entry of the menu bar; greyed out with why (`off`) on hover, as in the right-click menus,
+    /// also while it waits for the originals being destroyed (`crypt_wait`).
+    fn entry(&self, ui: &mut egui::Ui, act: &Cell<Option<Act>>, off: Option<String>, (label, keys): (String, String), a: Act) {
+        let off = off.or_else(|| self.waits(&a));
+        let button = icons::menu_item(ui, a.icon(), label, keys);
+        let r = ui.add_enabled(off.is_none(), button);
+        pick(act, match off {
+            Some(why) => keys_ui::greyed(r, why),
+            None => crate::browser::with_about(ui, r, &a),
+        }, a);
+    }
 }
 
 /// At the bottom of a menu with an entry marked "*": what the mark means.

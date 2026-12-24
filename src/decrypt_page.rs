@@ -87,7 +87,7 @@ impl App {
                 let (password, file) = (wipe(&mut w.typed), w.file.clone());
                 log!("decrypt: {:?}", file.1);
                 (w.trying, w.wrong) = (true, false);
-                self.start_crypt(ctx, w.base.clone(), vec![file.clone()], move |p| Ended::Decrypted(crypt::decrypt(&file.1, file.1.parent().unwrap_or(&file.1), &password, p)));
+                self.start_crypt(ctx, w.base.clone(), (vec![file.clone()], false), move |p| Ended::Decrypted(crypt::decrypt(&file.1, file.1.parent().unwrap_or(&file.1), &password, p)));
                 self.crypt.decrypt = Some(w);
             }
             Some(Said::Cancel) => {

@@ -72,7 +72,7 @@ fn cancelled_at_the_password() {
     h.app.activate(0);
     let (ctx, base, file) = (h.ctx.clone(), h.app.base.clone(), h.app.crypt.decrypt.as_ref().unwrap().file.clone());
     let (tx, rx) = std::sync::mpsc::channel::<()>();
-    h.app.start_crypt(&ctx, base, vec![file], move |_| {
+    h.app.start_crypt(&ctx, base, (vec![file], false), move |_| {
         let _ = rx.recv();
         Ended::Decrypted(Err(crypt::Error::WrongPassword))
     });
