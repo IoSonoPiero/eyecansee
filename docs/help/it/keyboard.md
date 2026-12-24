@@ -78,6 +78,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Maiusc + Canc** | Elimina definitivamente |
 | **Ctrl + N** | Nuova immagine (vedi [Nuova immagine](new-image.md)) |
 | **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)); su un PDF, modifica le pagine (vedi [Documenti PDF](pdf.md)) |
+| **Ctrl + Maiusc + S** | Salva come: un'immagine, un modello 3D o un disegno CAD alla volta (vedi [Salva come](save-as.md)) |
 | **Ctrl + B** | Converti… (vedi [Convertire e ridimensionare le immagini](convert.md)) |
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
 | **Ctrl + P** | Stampa le immagini e i documenti PDF selezionati (vedi [Stampare](print.md)) |

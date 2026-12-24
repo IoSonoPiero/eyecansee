@@ -422,6 +422,15 @@ mod tests {
         let device = it.error("error-no-device", "USB 3-2: no MTP device");
         let device = bar_parts(&device);
         assert_eq!((device.lead, device.lines.len(), device.detail.len()), ("Il dispositivo non è stato trovato", 1, 0));
+        // A phone without storage (Piero, 24/12): what to do when File transfer is chosen already on
+        // a line of its own, before the one about trying again; under the phone only the start.
+        for (lang, start, cable) in [("en", "The device shows no storage", "unplug the cable"), ("it", "Il dispositivo non mostra nessuna memoria", "stacca e riattacca il cavo")] {
+            let text = I18n::new(lang).error("error-no-storage", "SERIAL-FAKE");
+            let p = bar_parts(&text);
+            assert_eq!((p.lead, p.lines.len(), p.detail.len()), (start, 2, 0), "{text}");
+            assert!(p.lines[0].contains(cable) && p.lines[1].starts_with("EyeCanSee"), "{text}");
+            assert_eq!(tree_line(&text), start);
+        }
         let host = it.error("error-host-changed", "nas.local (known_hosts, line 12)");
         let host = bar_parts(&host);
         assert_eq!((host.lead, host.lines.len(), host.detail.len()), ("La chiave di nas.local (known_hosts, line 12) è cambiata", 2, 0));

@@ -242,7 +242,7 @@ impl App {
             // The frame shown (#16), on its own: a video is not among `SAVED_AS` in the grid.
             items.push(Some((t("menu-save-frame"), t("key-save-copy"), self.save_as_off().map_or(convert, Act::Off))));
         } else {
-            items.push(entry(save_as, "menu-save-copy", if in_viewer { t("key-save-copy") } else { String::new() }, convert));
+            items.push(entry(save_as, "menu-save-copy", t("key-save-copy"), convert));
         }
         // The two exports, each with its window, in the grid and in the viewer (issue #128).
         items.push(entry(&[Kind::Model], "menu-export-3d", String::new(), Act::ExportModel(path.clone())));
