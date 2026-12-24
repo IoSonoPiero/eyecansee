@@ -641,19 +641,17 @@ fn the_wait_can_be_given_up() {
     if own("the_wait_can_be_given_up") {
         return;
     }
+    let slow = fake::SLOW.lock().unwrap();
     let before = fake::with_mark(fake::file(4, None), "+slow");
     let (mut h, file) = opened("pages-slow", &before);
     without_2(&mut h);
     let wait = |h: &mut Harness| {
         h.app.pdf_pages_ask(Ask::Save);
-        for _ in 0..200 {
+        let limit = crate::test_wait::Wait::new();
+        while !drawn(h).contains("Making the new PDF") {
+            limit.check(|| format!("the wait shown: {}", drawn(h)));
             h.frame(Vec::new());
-            if drawn(h).contains("Making the new PDF") {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        panic!("the wait not shown: {}", drawn(h));
     };
     wait(&mut h);
     assert!(h.app.asking() && h.app.pdf_pages_busy());
@@ -664,8 +662,12 @@ fn the_wait_can_be_given_up() {
     assert!(!h.close(), "closed over the changes");
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
     // What the engine made of the ones given up comes to nobody.
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    h.frame(Vec::new());
+    drop(slow);
+    h.until(|_| *fake::SLOW.lock().unwrap() == 2, "the engine done with both");
+    for _ in 0..20 {
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
     assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before, 2));
 }

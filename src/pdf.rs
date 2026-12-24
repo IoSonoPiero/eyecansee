@@ -402,6 +402,9 @@ pub(crate) mod fake {
     /// the loader's threads: the stand-in for all of them, there only.
     pub(crate) const VAR: &str = "EYECANSEE_FAKE_PDF";
 
+    /// How many `+slow` files the engine has gone on with: each waits here while a test holds it.
+    pub(crate) static SLOW: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
     /// A page's size when the file does not say it, in PDF points.
     pub(crate) const SIZE: [f32; 2] = [300.0, 400.0];
 
@@ -456,8 +459,8 @@ pub(crate) mod fake {
     /// `bytes` of `file` with one more mark for `writable`: `+signed` (a digital signature),
     /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
     /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+garbage` (what comes is no
-    /// PDF), `+slow` (it takes 0.9 s), `+stuck` (it has a form, whose fields the engine cannot take
-    /// out), `+words` (nor the words of its tags).
+    /// PDF), `+slow` (it waits for `SLOW`), `+stuck` (it has a form, whose fields the engine cannot
+    /// take out), `+words` (nor the words of its tags).
     pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
         bytes.extend_from_slice(format!(" {mark}").as_bytes());
         bytes
@@ -482,7 +485,7 @@ pub(crate) mod fake {
         let f = read(path)?;
         let Some(sizes) = f.sizes.as_ref().filter(|_| !before_1_5(path, &f)) else { return Ok(None) };
         if marked(path, "+slow") {
-            std::thread::sleep(std::time::Duration::from_millis(900));
+            *SLOW.lock().unwrap() += 1;
         }
         if marked(path, "+dies") {
             return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
