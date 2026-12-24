@@ -12,6 +12,12 @@
 //!
 //! An empty folder in the way and a link to a folder step aside too, the link itself, never what it
 //! leads to; a folder with something in it is not replaced.
+//!
+//! Under gvfs an answer may be old: for seconds after a rename gvfs-mtp still says that the old name
+//! is there, and a rename onto that name can delete the file that left it (#45). There nothing takes
+//! the place of a file aside before its name is seen free, and the file aside is deleted only once
+//! the item is seen in its place and no longer in the trash; until then it is kept, and looked at
+//! again at the next listing.
 
 use std::sync::Mutex;
 
@@ -59,6 +65,11 @@ impl Item {
         aside_name(&self.there)
     }
 
+    /// The path to ask for it with while it is aside, a folder's and a link's ending in "/".
+    fn asked(&self) -> String {
+        format!("{}{}", self.old(), if self.kind == Kind::File { "" } else { "/" })
+    }
+
     /// Deleted, once aside.
     async fn delete(&self, op: &Store) -> Result<(), Error> {
         let old = self.old();
@@ -89,31 +100,59 @@ struct Left {
     todo: Todo,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Todo {
     /// The restore failed: to be seen again (`show`).
     Show,
-    /// The restore is done: to be deleted.
-    Delete,
+    /// The restore is done: to be deleted, under gvfs only once these are seen to be moved.
+    Delete(Vec<Sent>),
+}
+
+/// An item moved out of the trash under gvfs.
+#[derive(Clone, Debug)]
+struct Sent {
+    from: String,
+    to: String,
+    size: Option<u64>,
 }
 
 static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
+
+/// How many times gvfs is asked, and how long between, before its answer is taken for old: 15 s.
+const LOOKS: usize = 60;
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 0 } else { 250 });
 
 /// The items `moves` of a trash (path there, name to take in `dest`), a file alone or a photo with
 /// its sidecars, put back into the folder `dest` in place of the items `in_way` there (paths, not
 /// ending in "/", the photo's first). Where each went.
 pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&str, String)]) -> Result<Vec<String>, Error> {
+    // Another restore's, still aside there: a file aside is never deleted for another (`aside`).
+    settle(op, dest).await;
+    if let Some(there) = in_way.iter().find(|t| still_left(op, dest, t)) {
+        return Err(("error-exists", name(there).to_string()));
+    }
     // `Store::recover`, at a listing of the folder meanwhile, would give them their names back.
     let _saving = crate::save_lock::saving(op, in_way.clone());
     let mut items = Vec::new();
     for there in in_way {
         items.push(Item::new(op, there).await?);
     }
+    let mut sizes = Vec::new();
+    for (path, _) in moves.iter().filter(|_| op.gvfs(dest)) {
+        sizes.push(look(op, path).await.flatten());
+    }
     let mut done = Vec::new();
     match exchange(op, dest, &mut items, moves, &mut done).await {
         Ok(()) => {
             items.retain(|i| i.aside);
-            finish(op, dest, items, Todo::Delete).await;
+            let sent: Vec<Sent> = moves.iter().zip(&done).zip(sizes).map(|(((from, _), to), size)| Sent { from: from.to_string(), to: to.clone(), size }).collect();
+            for _ in 0..LOOKS {
+                if moved(op, &sent).await {
+                    break;
+                }
+                tokio::time::sleep(PAUSE).await;
+            }
+            finish(op, dest, items, Todo::Delete(sent)).await;
             Ok(done)
         }
         Err(e) => {
@@ -127,8 +166,12 @@ pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&
 /// `items` aside; then `moves` in their places, into `done`.
 async fn exchange(op: &Store, dest: &str, items: &mut [Item], moves: &[(&str, String)], done: &mut Vec<String>) -> Result<(), Error> {
     for item in items.iter_mut() {
-        // False: gone since the folder was read.
-        item.aside = aside(op, &item.there, &item.old()).await?;
+        if op.gvfs(dest) {
+            aside_in_gvfs(op, dest, item).await?;
+        } else {
+            // False: gone since the folder was read.
+            item.aside = aside(op, &item.there, &item.old()).await?;
+        }
     }
     for (path, new) in moves {
         #[cfg(test)]
@@ -143,6 +186,49 @@ async fn exchange(op: &Store, dest: &str, items: &mut [Item], moves: &[(&str, St
         done.push(to);
     }
     Ok(())
+}
+
+/// `item` aside under gvfs, its name seen free after. `replace::aside`, which takes a file already
+/// under the hidden name for one a paste left and deletes it, could delete this very one, its old
+/// name still said to be there: here such a file is shown (`show`).
+async fn aside_in_gvfs(op: &Store, dest: &str, item: &mut Item) -> Result<(), Error> {
+    let old = item.old();
+    if !matches!(look(op, &old).await, Some(None)) {
+        show(op, dest, std::slice::from_ref(item)).await?;
+    }
+    op.rename(&item.there, name(&old)).await?;
+    item.aside = true;
+    for _ in 0..LOOKS {
+        if look(op, &item.there).await == Some(None) && matches!(look(op, &old).await, Some(Some(_))) {
+            return Ok(());
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    log!("restore: {:?} aside, its name still said to be taken: nothing put there", item.there);
+    Err(("error-exists", name(&item.there).to_string()))
+}
+
+/// Whether all of `sent` are seen where they went, with their size, and no longer in the trash.
+async fn moved(op: &Store, sent: &[Sent]) -> bool {
+    for s in sent {
+        if s.size.is_none() || look(op, &s.from).await != Some(None) || look(op, &s.to).await != Some(s.size) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The size of what is at `path` of this computer, a link not followed, asked now: `Some(None)` when
+/// nothing is, `None` when that cannot be told.
+async fn look(op: &Store, path: &str) -> Option<Option<u64>> {
+    let file = op.local_file(path)?;
+    match tokio::task::spawn_blocking(move || file.symlink_metadata()).await.ok()? {
+        Ok(m) => Some(Some(m.len())),
+        #[cfg(test)]
+        Err(_) if tests::said_there(path) => Some(Some(0)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    }
 }
 
 /// Whether a move from `path` to `to` that answered an error was made all the same: on a phone or
@@ -169,14 +255,18 @@ async fn back_to_trash(op: &Store, moves: &[(&str, String)], done: &[String]) {
 /// Whether anything was done.
 async fn finish(op: &Store, dir: &str, items: Vec<Item>, todo: Todo) -> bool {
     let (mut left, all) = (Vec::new(), items.len());
-    match todo {
+    match &todo {
+        Todo::Delete(sent) if !moved(op, sent).await => {
+            log!("restore: {items:?} kept aside, not sure that {sent:?} are in their places");
+            left = items;
+        }
         Todo::Show => {
             if let Err(e) = show(op, dir, &items).await {
                 log!("restore: {items:?} still aside: {e:?}");
                 left = items;
             }
         }
-        Todo::Delete => {
+        Todo::Delete(_) => {
             for item in items {
                 let Err(e) = item.delete(op).await else { continue };
                 log!("restore: {:?}, replaced, still there as {:?}: {e:?}", item.there, item.old());
@@ -190,7 +280,7 @@ async fn finish(op: &Store, dir: &str, items: Vec<Item>, todo: Todo) -> bool {
     let done = left.len() < all;
     if !left.is_empty() {
         // Asked for by name too, where the listings leave the hidden names out (`unlisted_aside`).
-        left.iter().for_each(|i| op.left_aside(&i.old()));
+        left.iter().for_each(|i| op.left_aside(&i.asked()));
         LEFT.lock().unwrap().push(Left { place: place(op, dir), dir: dir.to_string(), items: left, todo });
     }
     done
@@ -207,6 +297,12 @@ pub(crate) async fn settle(op: &Store, dir: &str) -> bool {
     changed
 }
 
+/// Whether `there` of `dir` is still to be settled (`LEFT`).
+fn still_left(op: &Store, dir: &str, there: &str) -> bool {
+    let here = place(op, dir);
+    LEFT.lock().unwrap().iter().any(|l| l.place == here && l.items.iter().any(|i| i.there == there))
+}
+
 /// The items aside in `dir` under names that show: their own when all of them are free, otherwise
 /// free ones, a photo and its sidecars together ("a (2).CR2" with "a (2).CR2.xmp"). Never over
 /// another item (`Store::rename`).
@@ -216,8 +312,10 @@ async fn show(op: &Store, dir: &str, items: &[Item]) -> Result<(), Error> {
     for item in items {
         // Asked itself where the listing leaves it out (#459); one whose step aside answered an
         // error may be there too.
-        if names.contains(name(&item.old())) || op.unlisted(&item.old()).await {
+        if names.contains(name(&item.old())) || op.unlisted(&item.asked()).await {
             waiting.push(item);
+        } else if item.aside && op.gvfs(dir) {
+            return Err((crate::source::NOT_FOUND, item.old()));
         }
     }
     let Some((first, others)) = waiting.split_first() else { return Ok(()) };
@@ -244,5 +342,7 @@ fn place(op: &Store, dir: &str) -> String {
     }
 }
 
+#[cfg(test)]
+mod live;
 #[cfg(test)]
 mod tests;

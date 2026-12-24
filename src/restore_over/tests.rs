@@ -19,6 +19,18 @@ thread_local! {
     static HALFWAY: RefCell<Option<Halfway>> = const { RefCell::new(None) };
 }
 
+/// Whether gvfs still says that something is at a path, where nothing is.
+type Stale = Box<dyn FnMut(&str) -> bool>;
+
+thread_local! {
+    /// The old answers of gvfs (`super::look`).
+    static STALE: RefCell<Option<Stale>> = const { RefCell::new(None) };
+}
+
+pub(super) fn said_there(path: &str) -> bool {
+    STALE.with(|s| s.borrow_mut().as_mut().is_some_and(|stale| stale(path)))
+}
+
 pub(super) fn before_a_move(n: usize) {
     HALFWAY.with(|h| h.borrow_mut().iter_mut().for_each(|look| look(n)));
 }
@@ -285,6 +297,91 @@ fn on_a_server_gone_between_a_photo_and_its_sidecar() {
     rt.block_on(op.list("bin-pair/")).unwrap();
     assert_eq!(names(&seen, "bin-pair"), [TRASH_DIR, "r (2).CR2", "r (2).CR2.xmp", "r.CR2"]);
     assert_eq!(rt.block_on(op.read("bin-pair/r (2).CR2")).unwrap(), fake::ELSE);
+}
+
+/// The same, and the photo restored once more before the folder is listed: what waits aside under the
+/// hidden name of the first time is not deleted for the second.
+#[test]
+fn a_second_replace_never_deletes_what_the_first_left_aside() {
+    let (rt, op, seen, r) = on_ftp("bin-pair", "r.CR2");
+    assert!(r.is_err(), "{r:?}");
+    seen.gone.store(false, std::sync::atomic::Ordering::SeqCst);
+    let trashed = format!("bin-pair/{TRASH_DIR}/r.CR2");
+    rt.block_on(crate::replace::write_whole(&op, &trashed, b"second".to_vec())).unwrap();
+    let r = rt.block_on(restore(&op, &trashed, Conflict::Replace, &mut Folders::new()));
+    assert_eq!(r, Ok("bin-pair/r.CR2".to_string()));
+    assert_eq!(rt.block_on(op.read("bin-pair/r.CR2")).unwrap(), b"second");
+    assert_eq!(rt.block_on(op.read("bin-pair/r (2).CR2")).unwrap(), fake::ELSE);
+}
+
+/// A folder as gvfs mounts it, by its name (a ':' no Windows path may hold): made-up phone.
+#[cfg(unix)]
+const DCIM: &str = "gvfs/mtp:host=Made_up_phone/DCIM";
+
+/// `a.jpg` there and another in the trash, under gvfs, which answers `stale`; Replace.
+#[cfg(unix)]
+fn under_gvfs(tag: &str, more: &[(&str, &str)], stale: impl FnMut(&str) -> bool + 'static) -> (Folder, Result<String, crate::source::Error>) {
+    let trashed = format!("{DCIM}/{TRASH_DIR}/a.jpg");
+    let mut files = vec![(format!("{DCIM}/a.jpg"), "there"), (trashed.clone(), "from the trash")];
+    files.extend(more.iter().map(|(n, text)| (format!("{DCIM}/{n}"), *text)));
+    let f = Folder::with(tag, &files.iter().map(|(n, text)| (n.as_str(), *text)).collect::<Vec<_>>());
+    assert!(f.op().gvfs(&trashed));
+    STALE.set(Some(Box::new(stale)));
+    let r = f.replace(&f.op(), &trashed, &mut Folders::new());
+    STALE.set(None);
+    (f, r)
+}
+
+/// gvfs goes on saying that the name of the file aside is taken: a rename onto it could delete that
+/// very file (#45). Nothing is put there, the file has its name back; asked again.
+#[cfg(unix)]
+#[test]
+fn under_gvfs_nothing_goes_onto_a_name_still_said_to_be_there() {
+    let there = format!("{DCIM}/a.jpg");
+    let (f, r) = under_gvfs("gvfs-taken", &[], move |p| p == there);
+    assert_eq!(r, Err(("error-exists", "a.jpg".to_string())));
+    assert_eq!(f.files(DCIM), ["a.jpg = there"]);
+    assert_eq!(f.files(&format!("{DCIM}/{TRASH_DIR}")), ["a.jpg = from the trash"]);
+    // Said only the first times: waited for.
+    let (there, mut times) = (format!("{DCIM}/a.jpg"), 3);
+    let (f, r) = under_gvfs("gvfs-late", &[], move |p| p == there && times > 0 && { times -= 1; true });
+    assert_eq!((r, f.files(DCIM)), (Ok(format!("{DCIM}/a.jpg")), vec!["a.jpg = from the trash".to_string()]));
+}
+
+/// The item not seen for sure to have left the trash: the file it replaces is kept aside, and goes
+/// at the next listing, once it is.
+#[cfg(unix)]
+#[test]
+fn under_gvfs_the_file_aside_goes_only_when_the_new_one_is_seen() {
+    let (f, r) = under_gvfs("gvfs-unsure", &[], |p| p.contains(TRASH_DIR));
+    assert_eq!(r, Ok(format!("{DCIM}/a.jpg")));
+    assert_eq!(f.files(DCIM), [".a.jpg.eyecansee-aside = there", "a.jpg = from the trash"]);
+    f.rt.block_on(f.op().list(&format!("{DCIM}/"))).unwrap();
+    assert_eq!(f.files(DCIM), ["a.jpg = from the trash"]);
+}
+
+/// A file already under the hidden name is not deleted for another one: under gvfs it could be the
+/// only copy. It is shown.
+#[cfg(unix)]
+#[test]
+fn under_gvfs_an_earlier_file_aside_is_shown() {
+    let (f, r) = under_gvfs("gvfs-earlier", &[(".a.jpg.eyecansee-aside", "earlier")], |_| false);
+    assert_eq!(r, Ok(format!("{DCIM}/a.jpg")));
+    assert_eq!(f.files(DCIM), ["a (2).jpg = earlier", "a.jpg = from the trash"]);
+}
+
+/// A read-only file is replaced as any other, and nothing hidden is left of it (Windows, where a
+/// deletion may refuse one).
+#[test]
+fn a_read_only_file_is_replaced() {
+    let trashed = format!("read-only/{TRASH_DIR}/a.jpg");
+    let f = Folder::with("read-only", &[("read-only/a.jpg", "there"), (&trashed, "back")]);
+    let there = f.root.join("read-only/a.jpg");
+    let mut mode = std::fs::metadata(&there).unwrap().permissions();
+    mode.set_readonly(true);
+    std::fs::set_permissions(&there, mode).unwrap();
+    assert_eq!(f.replace(&f.op(), &trashed, &mut Folders::new()), Ok("read-only/a.jpg".to_string()));
+    assert_eq!(f.files("read-only"), ["a.jpg = back"]);
 }
 
 /// On an SFTP server, the item of the trash gone.

@@ -119,7 +119,7 @@
 //!   rename of an item out of the trash is always refused in `/bin-no/`; the first one is made and
 //!   the connection closed without an answer in `/bin-lost/`; it is not made, the server gone as in
 //!   `/down/`, in `/bin-gone/`, nor is that of a sidecar in `/bin-pair/` (`r.CR2`, `r.CR2.xmp`);
-//!   in `/bin-link/` (refused as in `/bin-no/`) and `/bin-link-ok/` `x.jpg` is a link to a folder;
+//!   in `/bin-link/` (refused as in `/bin-no/`; `DOTLESS`) and `/bin-link-ok/` `x.jpg` is a link to a folder;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -211,7 +211,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept", "bin-link"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";

@@ -460,6 +460,8 @@ impl App {
             }
             (path, Err((id, detail))) => {
                 log!("restore {path:?}: ERROR {id} {detail}");
+                // What it was to replace may be there under another name (`restore_over::show`).
+                self.relist(source::restore_place(&path).0);
                 self.delete_restore.restore_busy = false;
                 self.delete_restore.restore_queue.clear();
                 self.error = Some(self.i18n.error(id, &detail));
