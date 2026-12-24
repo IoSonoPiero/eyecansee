@@ -137,7 +137,7 @@ fn audit_5_8_lens_after_undo_shows_what_a_cover_hides() {
 }
 
 /// A cover box in the middle of the picture, red.
-fn red_cover(h: &mut Harness) {
+pub(super) fn red_cover(h: &mut Harness) {
     use crate::edit::doc::{Area, Obj, Pt, Shape, Style};
     let w = h.app.editor.as_mut().unwrap();
     w.doc.objects.push(Obj { shape: Shape::Cover(Area { centre: Pt::new(0.0, 0.0), w: 40.0, h: 30.0, rot: 0.0 }), style: Style { color: [255, 0, 0], ..Style::default() } });

@@ -7,7 +7,7 @@
 //! The bars (properties, status) are in `tools`, the tools' column in `column`, the style of the objects in the properties
 //! bar in `style_bar`, Rotate and crop's controls in `crop`, the canvas in `canvas` (Rotate and crop's part in
 //! `crop_canvas`), the questions
-//! before saving or closing in `save`, the page opened in `open`, its keys in `keys`, the previews
+//! before saving or closing in `save`, the page opened in `open` (not yet, or never: `not_ready`), its keys in `keys`, the previews
 //! of the filters in `previews`, Resize in `resize`.
 
 use std::sync::Arc;
@@ -30,6 +30,8 @@ mod column;
 mod crop;
 mod crop_canvas;
 #[cfg(test)]
+mod changed_tests;
+#[cfg(test)]
 mod defects;
 mod dup;
 mod field_font;
@@ -37,6 +39,7 @@ mod field_font;
 mod frame_work;
 mod keys;
 mod layers;
+mod not_ready;
 mod open;
 #[cfg(test)]
 mod options_open;
@@ -235,9 +238,12 @@ pub struct Window {
     typing_paused: bool,
     /// The object whose letters the text fields have their undo of (`typing::fresh_fields`).
     letters_of: Option<usize>,
-    /// The original's bytes, read at the first save: every save starts from them. Of a TIFF changed
-    /// since, its pages as they are now, with the page edited as it was (`pages::start`).
+    /// The original's bytes, as the page read them: every save starts from them. Of a TIFF of several
+    /// pages read at the first save, and when it changed since, its pages as they are now, with the
+    /// page edited as it was (`pages::start`).
     bytes: Option<Arc<Vec<u8>>>,
+    /// The original as it was then: Overwrite goes only over that file. `None` for a TIFF of several.
+    opened: Option<crate::replace::seen::Seen>,
     /// The copy written last and the one being sent: the next Save updates it while it is that file.
     copy: save::Marks,
     /// What Overwrite wrote last over the original: the next Overwrite replaces it without the
@@ -352,6 +358,7 @@ impl Window {
             typing_paused: false,
             letters_of: None,
             bytes: None,
+            opened: None,
             copy: save::Marks::default(),
             overwritten: save::Marks::default(),
             note: None,
@@ -706,49 +713,6 @@ impl App {
             log!("edit: page closed, viewing {:?}", self.viewing);
             self.select_saved();
         }
-    }
-
-    /// Why the picture cannot be edited, when it could not be read and nothing was changed: the
-    /// page closes and says it in the bar. Not when it is too large (`big_picture_page` asks).
-    fn edit_unreadable(&self, w: &Window) -> Option<String> {
-        let Some(Err(e)) = &w.original else { return None };
-        if w.changed() || crate::view_memory::need_of(e).is_some() {
-            return None;
-        }
-        // Without the Markdown of the message windows: the bar showed its asterisks.
-        let animated = || crate::save_dialogs::plain(&self.i18n.t_args("edit-animated", &[("name", source::name(&w.path))]));
-        Some(if e == ANIMATED { animated() } else { self.i18n.cannot_load(source::name(&w.path), e) })
-    }
-
-    /// The image being read, or why it cannot be edited, with Close; `false` once Close is clicked.
-    fn edit_not_ready(&self, ui: &mut egui::Ui, w: &Window) -> bool {
-        egui::Frame::central_panel(ui.style()).show(ui, |ui| self.not_ready_inside(ui, w)).inner
-    }
-
-    fn not_ready_inside(&self, ui: &mut egui::Ui, w: &Window) -> bool {
-        // The whole page: the frame was only as tall as its lines, the rest of it left bare
-        // (half the window white, half black, while loading).
-        ui.set_min_size(ui.available_size());
-        let mut open = true;
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                open = !ui.add(crate::icons::button(ui, crate::icons::Line::Close)).on_hover_text(format!("{} (Esc)", self.i18n.t("rc-close"))).clicked();
-            });
-        });
-        match &w.original {
-            // Too large for the memory: the question is over the page (`edit_page`).
-            Some(Err(e)) if crate::view_memory::need_of(e).is_some() => {}
-            Some(Err(e)) if e == ANIMATED => {
-                crate::error_bar::inline(ui, &crate::save_dialogs::plain(&self.i18n.t_args("edit-animated", &[("name", source::name(&w.path))])));
-            }
-            Some(Err(e)) => {
-                crate::error_bar::inline(ui, &self.i18n.cannot_load(source::name(&w.path), e));
-            }
-            _ => {
-                crate::theme::loading(ui, self.i18n.t("loading-file"), None);
-            }
-        }
-        open
     }
 
     /// End of the frame: an operation over (no button held, no field typed in, no drag) becomes a

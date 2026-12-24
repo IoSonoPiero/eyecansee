@@ -7,6 +7,7 @@ use crate::navigation::Go;
 use crate::{App, BOLD, confirm, encode, source, transform};
 
 pub(crate) mod left;
+mod under_way;
 
 /// What a "Save" on the grid left out or saved, for the message once every save is done: part
 /// of `App` (moved out of `main.rs` on 2026-12-15, audit A.3).
@@ -20,6 +21,8 @@ pub(crate) struct GridSave {
     pub(crate) not_turned: Vec<(String, source::Error)>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     pub(crate) batch_saved: Option<(transform::Op, usize, usize)>,
+    /// Of the paths in `App::saving`, from the viewer too, those of another place than the one open, and which.
+    pub(crate) elsewhere: std::collections::HashMap<String, String>,
 }
 
 /// What was asked while the image in the viewer had flips or turns not saved: done once the
@@ -788,6 +791,8 @@ mod ctrl_s_tests;
 mod leave_tests;
 #[cfg(test)]
 mod left_tests;
+#[cfg(test)]
+mod under_way_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

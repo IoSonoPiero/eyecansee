@@ -151,13 +151,14 @@ pub(crate) async fn replace(op: &crate::source::Store, path: &str, quarters: u8,
     if !holds_rotation(name) {
         return Err((NO_ROTATION, name.to_string()));
     }
+    let seen = crate::replace::seen::Seen::of(op, path).await;
     let Some(real) = container(&crate::inside::head(op, path).await?) else { return Err((NO_ROTATION, name.to_string())) };
     // FFmpeg writes the container of this extension.
     let real = format!("video.{real}");
     let output = temp("out", &real).map_err(|e| ("error-detail", e.to_string()))?;
     let written = if needs_display_rotation(&real) { by_ffmpeg(op, path, &real, &output, quarters).await } else { turned_copy(op, path, &output, quarters).await };
     let r = match written {
-        Ok(()) => crate::replace::replace_with_file(op, path, &output, how).await,
+        Ok(()) => crate::replace::replace_with_file(op, path, &output, how, &seen).await,
         Err(e) => Err(e),
     };
     let _ = std::fs::remove_file(&output);
