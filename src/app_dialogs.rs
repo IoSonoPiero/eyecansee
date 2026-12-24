@@ -418,7 +418,8 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
     }
     shown.default_app && {
         ui.add_space(10.0);
-        ui.button(t("default-app-button")).on_hover_text(t("default-app-hint")).clicked()
+        let hint = crate::save_dialogs::rich(ui, &t(crate::default_app::hint(crate::default_app::general_page())));
+        ui.button(t("default-app-button")).on_hover_text(hint).clicked()
     }
 }
 

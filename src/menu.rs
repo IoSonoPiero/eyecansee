@@ -110,10 +110,8 @@ impl App {
         // As in the right-click menu: in the grid one picture, in the viewer also what a 3D model
         // or a CAD drawing shows.
         let files = self.files_chosen(None);
-        // Ctrl+Shift+S works in the viewer only.
-        let keys = if self.viewing.is_some() { t("key-save-copy") } else { String::new() };
         let saved = if self.viewing.is_some() { Some(true) } else { fits(&files, SAVED_AS) };
-        entry(ui, act, self.save_as_off(), item(starred(t(self.save_as_label()), saved != Some(false)), keys), Act::Convert(None));
+        entry(ui, act, self.save_as_off(), item(starred(t(self.save_as_label()), saved != Some(false)), t("key-save-copy")), Act::Convert(None));
         // As in the right-click menus: the 3D models and the CAD drawings among the files chosen,
         // each with its window (issue #128).
         let model = fits(&files, &[Kind::Model]);

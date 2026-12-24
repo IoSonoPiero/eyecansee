@@ -45,10 +45,14 @@ impl Steps {
         Some(step.0)
     }
 
+    /// Ctrl+Y on `path`, now turned `now`, has a step to do again.
+    fn can_redo(&self, path: &str, now: Turn) -> bool {
+        path == self.path && self.ahead.last().is_some_and(|s| s.0 == now)
+    }
+
     /// The turn to show after Ctrl+Y on `path`, now turned `now`.
     pub fn redo(&mut self, path: &str, now: Turn) -> Option<Turn> {
-        let step = self.ahead.last().copied().filter(|s| path == self.path && s.0 == now)?;
-        self.ahead.pop();
+        let step = if self.can_redo(path, now) { self.ahead.pop()? } else { return None };
         self.back.push(step);
         Some(step.1)
     }
@@ -71,7 +75,7 @@ impl App {
         self.turn = Turn::default();
         self.save_ready = None;
         self.ffmpeg_not_for_save();
-        let after = (self.after_turn.take(), self.after_save.take().map(|l| l.after));
+        let after = (self.after_turn.take(), self.after_save.take().and_then(|l| l.after));
         if let Some(after) = after.0.or(after.1) {
             self.run_after(ctx, after);
         }
@@ -112,7 +116,8 @@ impl App {
             (redo, i.consume_key(Modifiers::COMMAND, Key::Z))
         });
         let Some(path) = self.files().get(current).map(|f| f.path.clone()) else { return };
-        if (redo || undo) && !self.turn.is_none() && self.told_being_saved(&path) {
+        let changes = if redo { self.turn_steps.can_redo(&path, self.turn) } else { undo && !self.turn.is_none() };
+        if changes && self.told_being_saved(&path) {
             return;
         }
         let turned = if redo {

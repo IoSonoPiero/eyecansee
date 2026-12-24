@@ -416,9 +416,7 @@ impl Phone {
     /// The copy left at `path`, as the handle `h` seen whole, deleted.
     async fn remove_left(&self, path: &str, h: ObjectHandle) -> Result<(), Error> {
         let storage = self.storage_of(path).await?;
-        self.own.mark(h);
-        self.queued("delete", path, storage.delete(h)).await.map_err(error)?;
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        self.delete_object(&storage, path, h).await?;
         cache::unread(&mut self.complete.lock().unwrap(), path);
         log!("phone {}: copy left {path} removed (handle {})", self.serial, h.0);
         Ok(())

@@ -201,6 +201,7 @@ error-use-mount = L'accesso diretto al dispositivo non è riuscito.
 settings-unread = Non è stato possibile leggere le tue impostazioni: EyeCanSee è partito con quelle predefinite.
     Il file è rimasto com'era. Le modifiche che fai adesso valgono finché non chiudi EyeCanSee, poi si perdono.
 error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
+    Se è già scelto, stacca e riattacca il cavo.
     EyeCanSee riprova da solo ogni 2 secondi.
 
 menu-file = File
@@ -1579,9 +1580,9 @@ hint-grid-tab = Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnal
 hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi non copia più niente
 hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: non copia più i selezionati | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
-hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
-hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 hint-grid-other = Ctrl + Maiusc + D: segnalibri | Ctrl + 1, Ctrl + 2: griglia, dettagli | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Backspace: cartella superiore
@@ -1708,10 +1709,16 @@ default-app-title = App predefinita
 default-app-text =
     Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
     Il pulsante apre la pagina di EyeCanSee nelle App predefinite di Windows: lì scegli i tipi di file che EyeCanSee deve aprire.
+# …-w10: su Windows 10, dove il pulsante apre la pagina generale App predefinite.
+default-app-text-w10 =
+    Windows lascia solo a te la scelta dell'app che apre ogni tipo di file.
+    Il pulsante apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**, e infine i tipi di file che deve aprire.
 default-app-button = Rendi EyeCanSee predefinito…
 default-app-hint = Apre la pagina di EyeCanSee nelle App predefinite di Windows, dove scegli i tipi di file che apre. Windows lascia fare questa scelta solo a te.
+default-app-hint-w10 = Apre le App predefinite di Windows. Lì scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**. Windows lascia fare questa scelta solo a te.
 default-app-later = Puoi farlo quando vuoi da Strumenti > Opzioni… > Generale.
 default-app-opened = Le Impostazioni di Windows sono aperte su EyeCanSee: scegli lì i tipi, poi torna qui.
+default-app-opened-w10 = Le Impostazioni di Windows sono aperte sulle App predefinite. Scegli **Configura le impostazioni predefinite in base all'app**, poi **EyeCanSee**, poi **Gestisci**, e infine i tipi. Alla fine torna qui.
 default-app-failed = Non è stato possibile aprire le Impostazioni di Windows.
 default-app-pdf = Apri i documenti PDF con EyeCanSee
 default-app-pdf-text = Se vuoi, i PDF si aprono con EyeCanSee quando fai doppio clic.
@@ -2464,8 +2471,69 @@ kept-failed-server = **{ $name }** non è stato salvato sul server.
 kept-retry = Riprova
 kept-open-folder = Apri la cartella
 kept-saved = Salvata come **{ $path }**.
+# The changed versions left on this computer by an earlier start (src/kept/start_ui.rs).
+kept-start-phone = **{ $name }** non è ancora salvato sul telefono.
 
-    La copia su questo computer resta dov'era, finché l'immagine non viene salvata sul telefono o sul server.
+    La versione modificata è su questo computer, l'originale sul telefono è intatto.
+
+    Con **Più tardi** resta qui: EyeCanSee te la ripropone al prossimo avvio.
+kept-start-server = **{ $name }** non è ancora salvato sul server.
+
+    La versione modificata è su questo computer, l'originale sul server è intatto.
+
+    Con **Più tardi** resta qui: EyeCanSee te la ripropone al prossimo avvio.
+# Where the file goes, under its name.
+kept-start-place-phone = Telefono, { $folder }
+kept-start-save-phone = Salva sul telefono
+kept-start-save-server = Salva sul server
+kept-start-later = Più tardi
+kept-start-delete = La versione modificata di **{ $name }** viene eliminata **definitivamente**.
+
+    L'originale non viene toccato.
+kept-start-delete-many = Le versioni modificate di **{ $n } file** vengono eliminate **definitivamente**.
+
+    Gli originali non vengono toccati.
+kept-start-changed-title = Originale cambiato
+kept-start-changed = **L'originale di { $name } è cambiato** dopo la tua modifica.
+
+    { "**" }Sostituisci** mette la tua versione al suo posto: i cambiamenti fatti all'originale si perdono.
+
+    { "**" }Salva accanto** crea **{ $copy }** e lascia l'originale com'è.
+kept-start-unknown = **EyeCanSee non sa se l'originale di { $name } è cambiato** dopo la tua modifica.
+
+    { "**" }Sostituisci** mette la tua versione al suo posto: i cambiamenti fatti all'originale si perdono.
+
+    { "**" }Salva accanto** crea **{ $copy }** e lascia l'originale com'è.
+# After one of the two above: where the original replaced goes.
+kept-start-goes-folder = L'originale va nel **Cestino di questa cartella** (la cartella nascosta .EyeCanSee-trash), da cui si ripristina con **Apri il cestino**.
+kept-start-goes-permanent = L'originale viene eliminato **definitivamente**.
+kept-start-beside = Salva accanto
+kept-start-gone = **{ $name }** non c'è nella cartella.
+
+    { "**" }Salva** lo crea con la tua versione.
+kept-start-many = **{ $n } file** non sono ancora salvati sul telefono o sul server.
+
+    Le versioni modificate sono su questo computer, gli originali sono intatti.
+kept-start-later-text = Con **Più tardi** restano qui: EyeCanSee te le ripropone al prossimo avvio.
+kept-start-folder = Salva in una cartella…
+kept-start-done-title = Salvato
+kept-start-done-phone = **{ $name }** è stato salvato sul telefono.
+kept-start-done-server = **{ $name }** è stato salvato sul server.
+kept-start-done-many = **{ $n } file salvati** al loro posto.
+# $list: a line for each file, its name and the error.
+kept-start-failed = { $k ->
+    [one] **1 file su { $n } non salvato.**
+
+    { $list }
+
+    Resta su questo computer: EyeCanSee te lo ripropone al prossimo avvio.
+   *[other] **{ $k } file su { $n } non salvati.**
+
+    { $list }
+
+    Restano su questo computer: EyeCanSee te li ripropone al prossimo avvio.
+}
+kept-start-folder-done = **{ $n } file** salvati in **{ $folder }**.
 status-modified = Modificata, non salvata
 status-saving = Salvataggio in corso…
 status-preparing = Preparo il salvataggio…

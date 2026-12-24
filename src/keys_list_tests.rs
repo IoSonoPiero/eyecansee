@@ -748,6 +748,19 @@ fn keys_page_has_the_esc_of_a_print() {
     }
 }
 
+/// CSG (24/12): Save as… has its key in the grid's Keys list and in the grid's table of the keys
+/// page, in both languages.
+#[test]
+fn save_as_in_the_keys_of_the_grid() {
+    for ((lang, md), heading) in KEYS_PAGE.into_iter().zip(["In the grid\n", "Nella griglia\n"]) {
+        let i18n = crate::i18n::I18n::new(lang);
+        let key = i18n.t("key-save-copy");
+        let text = i18n.t(super::with_print("hint-grid-images"));
+        assert!(super::key_rows(&text).iter().any(|(k, _)| *k == key), "{lang}: {text}");
+        assert!(guide_section(md, heading).contains(&format!("| **{key}** |")), "{lang}: no {key} in {heading}");
+    }
+}
+
 /// TK8 (Keys check of 18/12, point 8): every screen of the viewer whose Keys list has Ctrl + C
 /// has it in its table of the keys page too.
 #[test]

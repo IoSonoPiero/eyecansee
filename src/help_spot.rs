@@ -53,7 +53,8 @@ impl App {
             self.open_address.is_some().then_some("help:address"),
             self.host_ask.then_some("help:servers"),
             self.kiod_ask.then_some("help:phone"),
-            self.kept.first().map(|k| if k.store.is_none() { "help:phone" } else { "help:servers" }),
+            self.kept_start_asking().then_some("help:editor-save"),
+            self.kept.first().map(|k| if crate::kept::on_phone(&k.base) { "help:phone" } else { "help:servers" }),
             // A notice that names a page of the guide (the end of a copy) gives it; the others
             // have no page: F1 gives the one of what is under them.
             self.notice.as_ref().and_then(|n| n.help),

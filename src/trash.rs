@@ -47,8 +47,8 @@ const QUIET: Duration = Duration::from_secs(5 * 60);
 /// when this process first saw them so.
 static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
 
-/// Originals of a move this process may have left under their hidden name (`moving_name`,
-/// `transfer::originals`), by server and path (`Store::aside_key`), each with the key of its
+/// Originals of a move, a save or a paste this process may have left under their hidden name
+/// (`Store::left_aside`), by server and path (`Store::aside_key`), each with the key of its
 /// folder and its path (a folder's ending in "/"): theirs is no other computer's move on its way,
 /// so `Store::quiet` answers at once for them, and the next listing of their folder gives the
 /// name back instead of one 5 minutes later (`QUIET`). Each is forgotten as soon as a listing of
@@ -234,6 +234,10 @@ pub(crate) fn image_of(dir: &str, file: &File) -> Option<String> {
     owner(dir, name(&file.path), &HashSet::new()).map(|image| format!("{dir}{image}"))
 }
 
+/// How many names Keep both and Save next to it (`kept::start`) ask a server for, each taken by an
+/// item its listing leaves out: one that says yes to any name does not keep them for ever.
+pub(crate) const UNLISTED_TRIES: usize = 100;
+
 /// What to do when an item put back from the trash finds its name taken (`Store::restore`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Conflict {
@@ -413,11 +417,12 @@ impl Store {
         touched
     }
 
-    /// The original of a move this process put aside at `path` (`moving_name`) and could not give
-    /// its name back: remembered for `quiet` (`LEFT_ASIDE`).
+    /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a
+    /// paste (`save_names`, `aside_name`; #459), that may not have its name back: remembered for
+    /// `quiet` and `unlisted_aside` (`LEFT_ASIDE`).
     pub(crate) fn left_aside(&self, path: &str) {
         if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
-            log!("move: {path:?} may be left aside, its name given back at the next listing");
+            log!("aside: {path:?} may be left hidden, its name given back at the next listing");
             LEFT_ASIDE.lock().unwrap().insert(key, (folder, path.to_string()));
         }
     }
@@ -612,13 +617,18 @@ impl Store {
         self.restore_among(path, conflict, taken).await
     }
 
-    /// `restore`, with `taken` the names in the folder it goes back to, read by the caller.
-    pub async fn restore_among(&self, path: &str, conflict: Conflict, taken: HashSet<String>) -> Result<String, Error> {
+    /// `restore`, with `taken` the names in the folder it goes back to, read by the caller. A name
+    /// that listing leaves out is taken too (`Store::unlisted`, #459).
+    pub async fn restore_among(&self, path: &str, conflict: Conflict, mut taken: HashSet<String>) -> Result<String, Error> {
         let trash = parent(path);
         let (dest, own) = restore_place(path);
+        let slash = if path.ends_with('/') { "/" } else { "" };
         // "a.jpg" next to "A.JPG" is asked about too: where they are one file the move replaced it.
         if !is_taken(&taken, own) {
-            return self.put_back(path, &dest, own).await;
+            if !self.unlisted(&format!("{dest}{own}{slash}")).await {
+                return self.put_back(path, &dest, own).await;
+            }
+            taken.insert(own.to_string());
         }
         // The item the question names, as it is there: Replace and Merge go onto it, under its
         // name, as a paste does (#434, #433); "a.jpg" was deleted where "A.JPG" is.
@@ -628,7 +638,15 @@ impl Store {
             Conflict::KeepBoth => {
                 let mut all = taken;
                 all.extend(self.names(&trash).await?.into_iter().filter(|n| n != own));
-                self.put_back(path, &dest, &free_name(&all, own)).await
+                let mut free = free_name(&all, own);
+                for _ in 0..UNLISTED_TRIES {
+                    if !self.unlisted(&format!("{dest}{free}{slash}")).await {
+                        break;
+                    }
+                    all.insert(free);
+                    free = free_name(&all, own);
+                }
+                self.put_back(path, &dest, &free).await
             }
             Conflict::Replace => {
                 self.delete(&format!("{dest}{there}"), Deletion::Permanent).await?;

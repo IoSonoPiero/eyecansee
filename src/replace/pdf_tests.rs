@@ -78,7 +78,7 @@ fn a_pdf_not_written_whole_leaves_the_original() {
     for written in [&MADE[..9], b"", b"%PDF- made up: the pages kepT"] {
         let (r, left) = on_disk("short", |_| {}, async |op: &Store| {
             let write = |new: String| async move { op.write_chunks(&new, written.len() as u64, whole(written)).await };
-            swap(op, "a.pdf", write, Some(Reread::pdf(MADE.into(), always(true))), Deletion::TrashFolder, true).await.map_err(|e| e.0)
+            swap(op, "a.pdf", write, Some(Reread::bytes(MADE.into(), Some(always(true)))), Deletion::TrashFolder, true).await.map_err(|e| e.0)
         });
         assert_eq!((r, left), (Err("tiff-error-check"), only_the_original()), "{written:?}");
     }
@@ -91,7 +91,7 @@ fn a_pdf_not_written_whole_leaves_the_original() {
             drop(tx);
             op.write_chunks(&new, MADE.len() as u64, rx).await
         };
-        swap(op, "a.pdf", write, Some(Reread::pdf(MADE.into(), always(true))), Deletion::TrashFolder, true).await.is_err()
+        swap(op, "a.pdf", write, Some(Reread::bytes(MADE.into(), Some(always(true)))), Deletion::TrashFolder, true).await.is_err()
     });
     assert_eq!((r, left), (true, only_the_original()));
 }

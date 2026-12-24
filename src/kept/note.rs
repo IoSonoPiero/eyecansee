@@ -1,0 +1,228 @@
+//! The note next to a kept file (`from.txt`): where the file was going, and what tells at a later
+//! start whether the original changed meanwhile. Its first two lines are the address of the place
+//! and the path there, all that versions before 0.80.0 wrote; then an empty line and one line for
+//! each thing known. Without the interface.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use super::Send;
+use crate::source::{Deletion, File};
+
+const NOTE: &str = "from.txt";
+/// A file being written in a kept folder: only a whole one has its name.
+const PART: &str = ".part";
+
+/// The original, as the folder listed it when the changed version was made.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub(crate) enum Original {
+    /// Not known: a file kept by a version before 0.80.0, a folder not listed, a new file.
+    #[default]
+    Unknown,
+    Seen {
+        size: u64,
+        modified: String,
+    },
+    /// Seen to be another file already when the save was refused.
+    Changed,
+}
+
+/// What `from.txt` says.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Note {
+    pub(crate) base: String,
+    pub(crate) path: String,
+    pub(crate) original: Original,
+    /// How it was to be sent, and where the original was to go; `None`: not written then.
+    pub(crate) send: Option<Send>,
+    pub(crate) how: Option<Deletion>,
+}
+
+const SENDS: [(&str, Send); 4] = [("replace", Send::Replace), ("keeping", Send::Keeping), ("create", Send::Create), ("again", Send::Again)];
+const HOWS: [(&str, Deletion); 3] = [("system-trash", Deletion::SystemTrash), ("trash-folder", Deletion::TrashFolder), ("permanent", Deletion::Permanent)];
+
+/// The word of `what` in `words`, and what a word says.
+fn word<T: PartialEq>(words: &[(&'static str, T)], what: &T) -> &'static str {
+    words.iter().find(|(_, t)| t == what).map_or("", |(w, _)| w)
+}
+
+fn said<T: Copy>(words: &[(&'static str, T)], word: &str) -> Option<T> {
+    words.iter().find(|(w, _)| *w == word).map(|(_, t)| *t)
+}
+
+impl Note {
+    fn text(&self) -> String {
+        let mut out = format!("{}\n{}\n\n", self.base, self.path);
+        let mut line = |key: &str, value: &str| out.push_str(&format!("{key} {value}\n"));
+        if let Some(send) = &self.send {
+            line("send", word(&SENDS, send));
+        }
+        if let Some(how) = &self.how {
+            line("original-to", word(&HOWS, how));
+        }
+        match &self.original {
+            Original::Unknown => {}
+            Original::Seen { size, modified } => {
+                line("original-size", &size.to_string());
+                line("original-date", modified);
+            }
+            Original::Changed => line("original-changed", "yes"),
+        }
+        out
+    }
+
+    fn parse(text: &str) -> Option<Note> {
+        let (base, rest) = text.split_once('\n')?;
+        let (path, lines) = rest.split_once("\n\n").unwrap_or((rest.trim_end_matches('\n'), ""));
+        if base.is_empty() || path.is_empty() {
+            return None;
+        }
+        let lines: HashMap<&str, &str> = lines.lines().filter_map(|l| l.split_once(' ')).collect();
+        let get = |key: &str| lines.get(key).copied();
+        let original = match (get("original-changed"), get("original-size").and_then(|s| s.parse().ok())) {
+            (Some(_), _) => Original::Changed,
+            (None, Some(size)) => Original::Seen { size, modified: get("original-date").unwrap_or_default().to_string() },
+            (None, None) => Original::Unknown,
+        };
+        Some(Note { base: base.to_string(), path: path.to_string(), original, send: get("send").and_then(|w| said(&SENDS, w)), how: get("original-to").and_then(|w| said(&HOWS, w)) })
+    }
+
+    pub(super) fn write(&self, folder: &Path) -> std::io::Result<()> {
+        put(&folder.join(NOTE), self.text().as_bytes())
+    }
+
+    pub(super) fn read(folder: &Path) -> Option<Note> {
+        Note::parse(&std::fs::read_to_string(folder.join(NOTE)).ok()?)
+    }
+}
+
+/// `data` as `file`, written under another name first: one cut short is never taken for a file.
+pub(super) fn put(file: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut part = file.as_os_str().to_os_string();
+    part.push(PART);
+    let part = PathBuf::from(part);
+    let mut out = std::fs::File::create(&part)?;
+    out.write_all(data).and_then(|()| out.sync_all())?;
+    drop(out);
+    std::fs::rename(&part, file)
+}
+
+/// The save of the kept `file` was refused because the original is another file now: the next
+/// start asks, also if the folder was listed again since.
+pub(super) fn original_changed(file: &Path) {
+    let Some(folder) = file.parent() else { return };
+    if let Some(note) = Note::read(folder) {
+        let r = Note { original: Original::Changed, ..note }.write(folder);
+        log!("kept copy {file:?}: the original is another file ({r:?})");
+    }
+}
+
+/// The originals about to be saved over, by place and path, for the note of the kept file.
+static SEEN: Mutex<Option<HashMap<(String, String), Original>>> = Mutex::new(None);
+
+/// The original of `path`, as its folder was listed (`None`: not listed, or not there), told before
+/// a save of it: once the connection is gone it can no longer be asked.
+pub(super) fn saw(base: &str, path: &str, file: Option<&File>) {
+    let key = (crate::address::without_password(base), path.to_string());
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let seen = seen.get_or_insert_default();
+    match file {
+        Some(f) => _ = seen.insert(key, Original::Seen { size: f.size, modified: f.modified.clone() }),
+        None => _ = seen.remove(&key),
+    }
+}
+
+pub(super) fn take_seen(base: &str, path: &str) -> Option<Original> {
+    let key = (crate::address::without_password(base), path.to_string());
+    SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()?.remove(&key)
+}
+
+/// A changed version still on this computer.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Left {
+    pub(crate) note: Note,
+    pub(crate) file: PathBuf,
+}
+
+impl Left {
+    /// The one kept in `folder`: its note and its file, whole.
+    pub(super) fn of(folder: &Path) -> Option<Left> {
+        let note = Note::read(folder)?;
+        let file = folder.join(super::local_name(&note.path));
+        // A name an older version wrote in another way: the only other file there.
+        let file = Some(file).filter(|f| f.is_file()).or_else(|| {
+            let ours = |name: &str| name != NOTE && !name.ends_with(PART);
+            let files = std::fs::read_dir(folder).ok()?.flatten().filter(|e| e.path().is_file() && ours(&e.file_name().to_string_lossy()));
+            files.map(|e| e.path()).next()
+        })?;
+        Some(Left { note, file })
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        crate::source::name(&self.note.path)
+    }
+
+    pub(crate) fn on_phone(&self) -> bool {
+        super::on_phone(&self.note.base)
+    }
+}
+
+/// The changed versions in `root`, in the order of their names.
+pub(super) fn left_in(root: &Path) -> Vec<Left> {
+    let mut all: Vec<Left> = std::fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| Left::of(&e.path())).collect();
+    all.sort_by(|a, b| crate::source::natural(a.name(), b.name()).then_with(|| a.file.cmp(&b.file)));
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note() -> Note {
+        Note { base: "sftp://someone@server.invalid/".into(), path: "made up/a b.jpg".into(), original: Original::Seen { size: 12, modified: "Fake date 1".into() }, send: Some(Send::Keeping), how: Some(Deletion::TrashFolder) }
+    }
+
+    /// What is written is read again, whatever is known; the two lines of 0.79.0 and before too,
+    /// with nothing known of the original.
+    #[test]
+    fn a_note_written_and_read() {
+        for original in [note().original, Original::Unknown, Original::Changed] {
+            for (send, how) in [(None, None), (Some(Send::Again), Some(Deletion::Permanent)), (Some(Send::Create), Some(Deletion::SystemTrash)), (Some(Send::Replace), None)] {
+                let n = Note { original: original.clone(), send, how, ..note() };
+                assert_eq!(Note::parse(&n.text()), Some(n));
+            }
+        }
+        let old = Note { original: Original::Unknown, send: None, how: None, ..note() };
+        assert_eq!(Note::parse("sftp://someone@server.invalid/\nmade up/a b.jpg\n"), Some(old));
+        assert_eq!(Note::parse(""), None);
+        assert_eq!(Note::parse("sftp://server.invalid/\n"), None);
+    }
+
+    /// What was left is listed by name; a file cut short, a folder with no note, one with a note
+    /// and no file are not.
+    #[test]
+    fn what_is_left() {
+        let root = std::env::temp_dir().join(format!("eyecansee-kept-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let made = |folder: &str, path: &str, files: &[&str]| {
+            let folder = root.join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            Note { path: path.into(), ..note() }.write(&folder).unwrap();
+            files.iter().for_each(|f| std::fs::write(folder.join(f), b"made up").unwrap());
+        };
+        made("1", "p/b10.jpg", &["b10.jpg"]);
+        made("2", "p/b9.jpg", &["b9.jpg", "b9.jpg.part"]);
+        made("3", "p/cut.jpg", &["cut.jpg.part"]);
+        made("4", "p/none.jpg", &[]);
+        made("5", "p/c?.jpg", &["c-older-name.jpg"]);
+        std::fs::create_dir_all(root.join("6")).unwrap();
+        std::fs::write(root.join("6/x.jpg"), b"no note").unwrap();
+        let left = left_in(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(left.iter().map(Left::name).collect::<Vec<_>>(), ["b9.jpg", "b10.jpg", "c?.jpg"]);
+        assert!(left[2].file.ends_with("5/c-older-name.jpg"));
+        assert!(left_in(&root).is_empty(), "no folder: nothing left");
+    }
+}
