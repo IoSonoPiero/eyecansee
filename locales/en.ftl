@@ -3459,6 +3459,8 @@ tip-print-text =
     - You choose the printer, the paper and the copies next, in the system's print window.
 tip-rows-title = Your files in rows
 tip-rows-text = **View > Details** (**Ctrl + 2**) shows one row per file with name, type, size, resolution and date. Click a column to sort, click again to reverse.
+tip-encrypt-title = Encrypt with a password
+tip-encrypt-text = Right-click files or folders, then **Encrypt with a password…**: they become a file that opens only with the password.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working.
 pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
