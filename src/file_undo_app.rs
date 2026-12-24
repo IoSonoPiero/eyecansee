@@ -277,7 +277,7 @@ impl App {
         }
         let dir = crate::navigation::shown(&rec.from_base, &rec.entries.first().map(|e| crate::source::parent(&e.from_path)).unwrap_or_default());
         let called = self.folder_called(&dir);
-        let intro = [called.as_str(), dir.as_str()].map(|dir| undone_text(&self.i18n, rec.cut, report.done, dir));
+        let intro = [called.as_str(), dir.as_str()].map(|dir| undone(&self.i18n, rec.cut, report, dir));
         if report.left.is_empty() && report.rest.is_empty() {
             self.status.status_note = Some(crate::save_dialogs::plain(&intro[1]));
             self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
@@ -336,6 +336,17 @@ fn undone_text(i18n: &crate::i18n::I18n, cut: bool, n: usize, dir: &str) -> Stri
     match cut {
         true => i18n.t_args("undo-moved", &[("n", &n.to_string()), ("dir", &md(dir))]),
         false => i18n.t_args("undo-trashed", &[("n", &n.to_string())]),
+    }
+}
+
+/// `undone_text` of `report`: in a move, the copies of originals that had stayed in their place are
+/// said as trashed, not as put back, after the items that did go back, if any.
+fn undone(i18n: &crate::i18n::I18n, cut: bool, report: &Report, dir: &str) -> String {
+    let trashed = if cut { report.trashed } else { 0 };
+    match report.done - trashed {
+        0 if trashed > 0 => undone_text(i18n, false, trashed, dir),
+        back if trashed > 0 => format!("{} {}", undone_text(i18n, true, back, dir), undone_text(i18n, false, trashed, dir)),
+        done => undone_text(i18n, cut, done, dir),
     }
 }
 
@@ -784,7 +795,7 @@ mod tests {
             let report = Report {
                 done: 2,
                 left: vec![(PathBuf::from("/d/b/x.jpg"), Why::Changed), (PathBuf::from("/d/a/v.jpg"), Why::Taken), (PathBuf::from("/d/b/sub/"), Why::Changed), (PathBuf::from("/d/b/w.jpg"), Why::InTrash), (PathBuf::from("/d/b/u.jpg"), Why::Gone)],
-                rest: Vec::new(),
+                ..Report::default()
             };
             let intro = ["a", "/d/a"].map(|dir| undone_text(&i18n, true, 2, dir));
             let n = undone_notice(&i18n, true, &intro, &report);
@@ -798,8 +809,22 @@ mod tests {
                 assert!(text.contains(&format!("{}\n- {path}\n\n{}", one(heading), one(why))), "{lang}: {text}");
             }
             assert_eq!(n.title, i18n.t("undo-partly-title"));
-            let stopped = undone_notice(&i18n, false, &["", ""].map(|dir| undone_text(&i18n, false, 1, dir)), &Report { done: 1, left: Vec::new(), rest: vec![] });
+            let stopped = undone_notice(&i18n, false, &["", ""].map(|dir| undone_text(&i18n, false, 1, dir)), &Report { done: 1, ..Report::default() });
             assert!(!stopped.warning, "nothing left: no list");
+        }
+    }
+
+    /// D245: copies of originals that had stayed in their place are said as trashed, not as put
+    /// back; with items that did go back, both.
+    #[test]
+    fn d245_copies_trashed_are_not_said_put_back() {
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let said = |done, trashed| undone(&i18n, true, &Report { done, trashed, ..Report::default() }, "a");
+            let (back, copies) = (undone_text(&i18n, true, 1, "a"), undone_text(&i18n, false, 2, "a"));
+            assert_eq!((said(2, 2), said(1, 0)), (copies.clone(), back.clone()));
+            assert_eq!(said(3, 2), format!("{back} {copies}"));
+            assert_eq!(said(0, 0), undone_text(&i18n, true, 0, "a"));
         }
     }
 
@@ -809,7 +834,7 @@ mod tests {
     fn left_listed_without_the_prefix_of_windows() {
         let i18n = I18n::new("en");
         let left = vec![(PathBuf::from(r"\\?\C:\Photos\In\x.jpg"), Why::Changed), (PathBuf::from(r"\\?\C:\Photos\In\w.jpg"), Why::InTrash), (PathBuf::from(r"\\?\E:\Old\sub\"), Why::Taken)];
-        let text = plain(&undone_notice(&i18n, true, &Default::default(), &Report { done: 0, left, rest: Vec::new() }).text);
+        let text = plain(&undone_notice(&i18n, true, &Default::default(), &Report { left, ..Report::default() }).text);
         assert!(!text.contains(r"\\?\"), "{text}");
         for path in [r"- C:\Photos\In\x.jpg", r"- C:\Photos\In\w.jpg", r"- E:\Old\sub"] {
             assert!(text.contains(path), "{path} in {text}");

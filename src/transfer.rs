@@ -355,6 +355,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
         // A photo not copied (`failed`) stays, with its sidecars.
         let photo_failed = !src.is_empty() && !src.ends_with('/') && !copied.contains(src);
         if clip.cut && left_below(src, p) {
+            p.stayed(src);
             p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {

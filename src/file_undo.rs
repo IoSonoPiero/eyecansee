@@ -31,6 +31,11 @@ pub enum Did {
     /// The file at `to` that an item replaced, sent `away` (to the trash): Undo brings it back
     /// once that item is undone (`crate::replaced`).
     Replaced { to: String, away: crate::replaced::Away },
+    /// A move that left the originals of the folder `from` where they are on purpose (an item
+    /// below it left out for its name): what arrived of it is a copy, and Undo undoes it as one.
+    /// Said only where the move decides so, never told by looking at the disk: a folder whose
+    /// originals went in part would have its only whole copy sent to the trash.
+    Stayed { from: String },
 }
 
 /// A file or folder below an item, by its path from the item: a file with its size and time of
@@ -41,6 +46,15 @@ type Mark = (PathBuf, Option<(u64, Option<SystemTime>)>);
 /// Undo: it was changed since.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stamp(Vec<Mark>);
+
+impl Stamp {
+    /// Whether `original` holds all of this copy of it, each file of the same size (it can hold
+    /// more: what the copy left out). A link, copied as what it leads to, does not count as held.
+    fn all_in(&self, original: &Stamp) -> bool {
+        let sizes: std::collections::HashMap<&Path, Option<u64>> = original.0.iter().map(|(p, f)| (p.as_path(), f.map(|f| f.0))).collect();
+        self.0.iter().all(|(p, f)| sizes.get(p.as_path()) == Some(&f.map(|f| f.0)))
+    }
+}
 
 /// The stamp of `path`, links not followed; `None` when nothing is there.
 pub fn stamp(path: &Path) -> Option<Stamp> {
@@ -78,6 +92,8 @@ pub struct Entry {
     pub stamp: Option<Stamp>,
     /// The file it replaced, in the trash: back at its place once the item is undone.
     pub replaced: Option<crate::replaced::Away>,
+    /// A move that left the original in its place on purpose (`Did::Stayed`): what it is like.
+    pub original: Option<Stamp>,
 }
 
 /// The undo of a paste between folders of this computer.
@@ -171,18 +187,23 @@ async fn held(did: &[Did]) {
 /// this computer's disks.
 fn record(from: &Store, to: &Store, did: &[Did]) -> Option<Vec<Entry>> {
     let mut away: std::collections::HashMap<&str, &crate::replaced::Away> = did.iter().filter_map(|d| if let Did::Replaced { to, away } = d { Some((to.as_str(), away)) } else { None }).collect();
+    let stayed: Vec<&str> = did.iter().filter_map(|d| if let Did::Stayed { from } = d { Some(from.as_str()) } else { None }).collect();
     let entries = did
         .iter()
         .filter_map(|d| match d {
             Did::Item { from, to } => Some((from, to, true)),
             Did::Dir { from, to } => Some((from, to, false)),
-            Did::Replaced { .. } => None,
+            Did::Replaced { .. } | Did::Stayed { .. } => None,
         })
         .map(|(f, t, whole)| {
             let (from_abs, to_abs) = (on_disk(from, f)?, on_disk(to, t)?);
             let stamp = if whole { Some(stamp(&to_abs).unwrap_or(Stamp(Vec::new()))) } else { None };
             let replaced = away.remove(t.as_str()).filter(|_| whole).cloned();
-            Some(Entry { from: from_abs, to: to_abs, to_path: t.clone(), from_path: f.clone(), stamp, replaced })
+            // Never of an item reached through a link as its own copy: it is the only one.
+            let apart = || from_abs.canonicalize().ok() != to_abs.canonicalize().ok();
+            let own = || self::stamp(&from_abs).filter(|o| stamp.as_ref().is_some_and(|copy| copy.all_in(o)) && apart());
+            let original = if stayed.iter().any(|s| f.starts_with(s)) { own() } else { None };
+            Some(Entry { from: from_abs, to: to_abs, to_path: t.clone(), from_path: f.clone(), stamp, replaced, original })
         })
         .collect();
     // A file replaced by an item the paste did not get to tell (stopped right after): it stays in the trash.
@@ -215,6 +236,8 @@ pub enum Why {
 #[derive(Debug, Default)]
 pub struct Report {
     pub done: usize,
+    /// Of `done`, the copies of a move whose originals had stayed in their place, sent to the trash.
+    pub trashed: usize,
     pub left: Vec<(PathBuf, Why)>,
     pub rest: Vec<Entry>,
 }
@@ -259,10 +282,14 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
             }
             continue;
         }
-        let r = if rec.cut { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
+        // A move whose original stayed, both as they were: the copy goes, as after a copy. The
+        // original gone since: the copy is all there is, put back; changed: nothing is touched.
+        let stayed = rec.cut && original_there(&e).await;
+        let r = if rec.cut && !stayed { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
         match r {
             Ok(()) => {
                 report.done += 1;
+                report.trashed += usize::from(stayed);
                 if let Some(a) = &e.replaced
                     && let Err(why) = crate::replaced::back_from_trash(a, &trash).await
                 {
@@ -311,6 +338,13 @@ fn trash_failed((id, detail): crate::source::Error) -> Why {
 /// The item as stamped: still there, not changed.
 fn unchanged(e: &Entry) -> bool {
     e.stamp.is_some() && stamp(&e.to) == e.stamp
+}
+
+/// Whether the original of `e` stayed in its place on purpose (`Did::Stayed`) and is still there as
+/// it was at the end of the move.
+async fn original_there(e: &Entry) -> bool {
+    let (Some(was), from) = (e.original.clone(), e.from.clone()) else { return false };
+    tokio::task::spawn_blocking(move || stamp(&from) == Some(was)).await.unwrap_or(false)
 }
 
 /// A copy to the trash (`how`, or as Delete does there).
@@ -507,7 +541,7 @@ mod tests {
     #[test]
     fn copy_kept_by_a_no_in_windows_unsaid() {
         let raw = r#"Error during a `trash` operation: Os { code: -2144927744, description: "windows error: C:\\b\\x.jpg: the operation was cancelled (0x80270000)" }"#;
-        let e = Entry { from: "/a/x.jpg".into(), to: "/b/x.jpg".into(), to_path: "b/x.jpg".into(), from_path: "a/x.jpg".into(), stamp: None, replaced: None };
+        let e = Entry { from: "/a/x.jpg".into(), to: "/b/x.jpg".into(), to_path: "b/x.jpg".into(), from_path: "a/x.jpg".into(), stamp: None, replaced: None, original: None };
         let mut report = Report::default();
         left(&mut report, &e, trash_failed(("error-detail", raw.to_string())));
         assert!(report.left.is_empty(), "{:?}", report.left);
@@ -660,8 +694,197 @@ mod tests {
     }
 
     fn run(rt: &tokio::runtime::Runtime, last: Last) -> Report {
+        run_how(rt, last, Deletion::Permanent)
+    }
+
+    /// `run`, the copies going as `how` says.
+    fn run_how(rt: &tokio::runtime::Runtime, last: Last, how: Deletion) -> Report {
         let Last::Local(rec) = last else { panic!("no undo of a local paste") };
-        rt.block_on(undo(rec, Some(Deletion::Permanent), Arc::new(Undoing::default())))
+        rt.block_on(undo(rec, Some(how), Arc::new(Undoing::default())))
+    }
+
+    /// D245: the folder `a/sub/` moved into `b/`, merged into the one there (`b/sub/y.mp4`
+    /// replaced, to the trash folder next to it), with `y.mp4 ` left out for its name: every
+    /// original stays. Its undo. All contents made up.
+    #[cfg(unix)]
+    fn moved_in_part(rt: &tokio::runtime::Runtime, name: &str) -> (PathBuf, Last) {
+        let dir = folder(name);
+        std::fs::create_dir_all(dir.join("a/sub/deep")).unwrap();
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        for (path, text) in [("a/sub/y.mp4 ", "spaced"), ("a/sub/added.mp4", "added"), ("a/sub/deep/z.png", "deep"), ("b/sub/y.mp4", "old video")] {
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        let last = paste_as(rt, &store(&dir), (&["a/sub/"], true, replace(&["a/sub/"])), TO_TRASH).unwrap();
+        assert_eq!((read(&dir, "b/sub/y.mp4"), read(&dir, "b/sub/added.mp4"), read(&dir, "b/sub/deep/z.png")), ("video".into(), "added".into(), "deep".into()));
+        originals_whole(&dir);
+        (dir, last)
+    }
+
+    #[cfg(unix)]
+    fn originals_whole(dir: &Path) {
+        let found = ["a/sub/y.mp4", "a/sub/y.mp4 ", "a/sub/added.mp4", "a/sub/deep/z.png"].map(|p| read(dir, p));
+        assert_eq!(found, ["video", "spaced", "added", "deep"]);
+    }
+
+    /// What was left, by the last two names of its path.
+    #[cfg(unix)]
+    fn left_of(report: &Report) -> Vec<(String, Why)> {
+        report.left.iter().map(|(p, w)| (last_two(p), w.clone())).collect()
+    }
+
+    /// D245: the undo of a move whose originals stayed on purpose found them in their place and
+    /// left everything as it was: the copies there, the file replaced in the trash, an item "not
+    /// put back" that had never moved. Now the copies go to the trash, the file replaced comes
+    /// back, a folder the move made goes, and the originals are not touched.
+    #[cfg(unix)]
+    #[test]
+    fn d245_copies_of_originals_that_stayed_go() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for how in [Deletion::TrashFolder, Deletion::Permanent] {
+            let (dir, last) = moved_in_part(&rt, "stayed");
+            let report = run_how(&rt, last, how);
+            assert_eq!((left_of(&report), report.done, report.trashed), (vec![], 3, 3), "{how:?}");
+            assert_eq!(read(&dir, "b/sub/y.mp4"), "old video");
+            assert!(!dir.join("b/sub/added.mp4").exists() && !dir.join("b/sub/deep/z.png").exists());
+            originals_whole(&dir);
+            if how == Deletion::TrashFolder {
+                let held = |p: &str| read(&dir, &format!("b/sub/{TRASH_DIR}/{p}"));
+                assert_eq!(held("added.mp4"), "added", "a copy not in the trash");
+                assert_eq!(read(&dir, &format!("b/sub/deep/{TRASH_DIR}/z.png")), "deep", "a copy not in the trash");
+            } else {
+                assert!(!dir.join("b/sub/deep").exists(), "the folder made by the move left, empty");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// D245, a folder with no folder of its name there, copied whole from another place: one item.
+    #[cfg(unix)]
+    #[test]
+    fn d245_a_whole_folder_whose_originals_stayed() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for changed in [false, true] {
+            let dir = folder("stayed-whole");
+            std::fs::write(dir.join("a/sub/y.mp4 "), b"spaced").unwrap();
+            let op = store(&dir);
+            // Another `base`: no rename, as from another disk.
+            let clip = Clip { op: op.clone(), base: "other".into(), paths: vec!["a/sub/".into()], cut: true, text: String::new() };
+            let p = Progress { replaced: TO_TRASH, ..Default::default() };
+            rt.block_on(async {
+                crate::transfer::run(&clip, &op, "/", "b/", &HashMap::new(), &p).await.1.unwrap();
+                seal(&clip, &op, "/", &p).await;
+            });
+            assert_eq!(read(&dir, "b/sub/y.mp4"), "video");
+            if changed {
+                // One of the originals gone since: the copy is the only whole one.
+                std::fs::remove_file(dir.join("a/sub/y.mp4")).unwrap();
+            }
+            let report = run_how(&rt, p.undo.get().cloned().unwrap(), Deletion::TrashFolder);
+            assert_eq!(read(&dir, "a/sub/y.mp4 "), "spaced");
+            match changed {
+                false => {
+                    assert_eq!((left_of(&report), report.trashed), (vec![], 1));
+                    assert_eq!((read(&dir, "a/sub/y.mp4"), read(&dir, &format!("b/{TRASH_DIR}/sub/y.mp4"))), ("video".into(), "video".into()));
+                    assert!(!dir.join("b/sub").exists());
+                }
+                true => {
+                    assert_eq!((left_of(&report), report.done), (vec![("a/sub".into(), Why::Taken)], 0));
+                    assert_eq!(read(&dir, "b/sub/y.mp4"), "video", "the only whole copy gone");
+                }
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// D245: an original gone since the move: the copy is put back, as after any move, and the
+    /// file it replaced comes back too.
+    #[cfg(unix)]
+    #[test]
+    fn d245_an_original_gone_gets_its_copy_back() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (dir, last) = moved_in_part(&rt, "stayed-gone");
+        std::fs::remove_file(dir.join("a/sub/y.mp4")).unwrap();
+        let report = run_how(&rt, last, Deletion::TrashFolder);
+        assert_eq!((left_of(&report), report.done, report.trashed), (vec![], 3, 2));
+        assert_eq!(read(&dir, "b/sub/y.mp4"), "old video");
+        originals_whole(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D245: an original, or a copy, changed since the move: neither is touched, the file replaced
+    /// stays in the trash, and the undo says so as before.
+    #[cfg(unix)]
+    #[test]
+    fn d245_changed_since_both_stay() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (edited, why) in [("a/sub/y.mp4", ("sub/y.mp4".to_string(), Why::Taken)), ("b/sub/y.mp4", ("sub/y.mp4".to_string(), Why::Changed))] {
+            let (dir, last) = moved_in_part(&rt, "stayed-changed");
+            std::fs::write(dir.join(edited), b"edited since").unwrap();
+            let report = run_how(&rt, last, Deletion::TrashFolder);
+            assert_eq!(left_of(&report), [why, ("sub/y.mp4".into(), Why::InTrash)], "{edited}");
+            let other = if edited.starts_with('a') { "b/sub/y.mp4" } else { "a/sub/y.mp4" };
+            assert_eq!((read(&dir, edited), read(&dir, other)), ("edited since".into(), "video".into()));
+            assert_eq!(read(&dir, &format!("b/sub/{TRASH_DIR}/y.mp4")), "old video");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// D245: a move stopped halfway (here by a file where one of its folders goes) did not get to
+    /// leave the originals on purpose: its undo is as in 0.79.0, nothing touched and said.
+    #[cfg(unix)]
+    #[test]
+    fn d245_a_move_stopped_halfway_as_before() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = folder("stayed-stopped");
+        for d in ["a/sub/zz", "b/sub"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for (path, text) in [("a/sub/y.mp4 ", "spaced"), ("b/sub/y.mp4", "old video"), ("b/sub/zz", "a file")] {
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        let op = store(&dir);
+        let clip = Clip { op: op.clone(), base: "/".into(), paths: vec!["a/sub/".into()], cut: true, text: String::new() };
+        let p = Progress { replaced: TO_TRASH, ..Default::default() };
+        rt.block_on(async {
+            assert!(crate::transfer::run(&clip, &op, "/", "b/", &replace(&["a/sub/"]), &p).await.1.is_err());
+            seal(&clip, &op, "/", &p).await;
+        });
+        assert_eq!(read(&dir, "b/sub/y.mp4"), "video", "stopped before the file");
+        let report = run_how(&rt, p.undo.get().cloned().unwrap(), Deletion::TrashFolder);
+        assert_eq!((left_of(&report), report.trashed), (vec![("sub/y.mp4".into(), Why::Taken), ("sub/y.mp4".into(), Why::InTrash)], 0));
+        assert_eq!((read(&dir, "a/sub/y.mp4"), read(&dir, "b/sub/y.mp4"), read(&dir, &format!("b/sub/{TRASH_DIR}/y.mp4"))), ("video".into(), "video".into(), "old video".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D245: an original that went in part, or changed size, before the stamps were taken: the copy
+    /// is the only whole one, and never counts as one of an original in its place.
+    #[test]
+    fn d245_a_copy_more_whole_than_its_original() {
+        let dir = folder("stayed-less");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        std::fs::write(dir.join("b/sub/y.mp4"), b"video").unwrap();
+        let op = store(&dir);
+        let did = [Did::Item { from: "a/sub/".into(), to: "b/sub/".into() }, Did::Stayed { from: "a/sub/".into() }];
+        let original = || record(&op, &op, &did).unwrap()[0].original.is_some();
+        assert!(original());
+        std::fs::write(dir.join("a/sub/y.mp4"), b"cut").unwrap();
+        assert!(!original(), "another size");
+        std::fs::remove_file(dir.join("a/sub/y.mp4")).unwrap();
+        assert!(!original(), "gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D245: the folder of arrival a link to the one moved: the "copy" is the original itself, the
+    /// only one, and never goes to the trash.
+    #[cfg(unix)]
+    #[test]
+    fn d245_an_original_through_a_link_is_no_copy() {
+        let dir = folder("stayed-link");
+        std::os::unix::fs::symlink(dir.join("a/sub"), dir.join("b/sub")).unwrap();
+        let op = store(&dir);
+        let did = [Did::Item { from: "a/sub/y.mp4".into(), to: "b/sub/y.mp4".into() }, Did::Stayed { from: "a/sub/".into() }];
+        assert_eq!(record(&op, &op, &did).unwrap()[0].original, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A move on one disk, a photo with its sidecar and a folder: Undo puts them back where they
