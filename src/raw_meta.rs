@@ -209,7 +209,7 @@ pub fn header(bytes: &[u8]) -> Option<crate::decode::Header> {
             ("DNG".to_string(), dng_shape(&ifd)?)
         }
         hint => {
-            tiff_size(decoder.as_ref(), bytes).ok()?;
+            tiff_size(decoder.as_ref(), &src, bytes).ok()?;
             let raw = decoder.raw_image(&src, &RawDecodeParams::default(), true).ok()?;
             let name = if hint == FormatHint::Unknown { "RAW".to_string() } else { format!("{hint:?}") };
             (name, developed_shape(&raw))
@@ -224,13 +224,17 @@ pub fn header(bytes: &[u8]) -> Option<crate::decode::Header> {
 /// previews'), checked against the ceiling (`pixel_limit`) before rawler sets aside the memory
 /// of its sensor: its decoders take the size from these tags (Panasonic's and Kodak's own, else
 /// ImageWidth and ImageLength) and ask for width × height first, with no ceiling of their own
-/// (commented out in rawler 0.8.0), even for the size alone (`dummy`). Audit DS4. Not covered:
-/// the formats whose size is in their own headers (CR2's LJPEG stream, CR3, RAF, CRW, MRW, X3F,
-/// IIQ, ARI, QTK). DNG's sensor is checked from its own tags (`decode::dng_size`).
-pub(crate) fn tiff_size(decoder: &dyn rawler::decoders::Decoder, bytes: &[u8]) -> Result<(), String> {
+/// (commented out in rawler 0.8.0), even for the size alone (`dummy`). Audit DS4. A RAF has its
+/// own check (`raf_size`). Not covered: the other formats whose size is in their own headers
+/// (CR2's LJPEG stream, CR3, CRW, MRW, X3F, IIQ, ARI, QTK). DNG's sensor is checked from its own
+/// tags (`decode::dng_size`). `src` is `bytes` as rawler reads them.
+pub(crate) fn tiff_size(decoder: &dyn rawler::decoders::Decoder, src: &RawSource, bytes: &[u8]) -> Result<(), String> {
     use rawler::decoders::FormatHint::*;
     use rawler::formats::tiff::{GenericTiffReader, reader::TiffReader};
     use rawler::tags::TiffCommonTag::{ImageLength, ImageWidth, KdcLength, KdcWidth, PanaLength, PanaWidth};
+    if decoder.format_hint() == RAF {
+        return raf_size(src);
+    }
     if !matches!(decoder.format_hint(), CR2 | NEF | NRW | ARW | RW2 | DCR | DCS | ERF | KDC | MEF | MOS | ORF | PEF | SRW | TFR) {
         return Ok(());
     }
@@ -242,6 +246,62 @@ pub(crate) fn tiff_size(decoder: &dyn rawler::decoders::Decoder, bytes: &[u8]) -
             let get = |tag, more: u64| ifd.get_entry(tag).and_then(|e| e.value.get_usize(0).ok().flatten()).map_or(0, |v| v as u64 + more);
             crate::pixel_limit::check(get(w, more[0]), get(h, more[1]))?;
         }
+    }
+    Ok(())
+}
+
+/// The sizes a Fujifilm RAF declares, checked before rawler sets aside the memory of its sensor.
+/// A RAF can say them in more than one place (its main TIFF, the Fujifilm TIFF, the RAF block),
+/// and which one rawler takes can change from a run to the next (it walks a `HashMap`): all of
+/// them are checked. The three parts are read as rawler's `parse_raf` reads them; one that cannot
+/// be read is not there for rawler either.
+fn raf_size(src: &RawSource) -> Result<(), String> {
+    use rawler::decoders::raf::{FujiIFD, RafTags, parse_raf_format};
+    use rawler::formats::tiff::{Entry, IFD};
+    use rawler::tags::TiffCommonTag::{Make, Model};
+    // The parts of a RAF: the header keeps where each starts, as a big-endian u32.
+    let start = |at| src.subview(at, 4).ok().map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let main = start(84).and_then(|o| IFD::new_root(&mut src.reader(), o.wrapping_add(12)).ok());
+    let fuji = start(100).and_then(|o| IFD::new_root_with_correction(&mut src.reader(), 0, o, 0, 10, &[FujiIFD::FujiIFD.into()]).ok());
+    let block = start(92).and_then(|o| parse_raf_format(src, o).ok());
+    // A value missing or of another type is 0, as for rawler.
+    let number = |e: &Entry, i| e.value.get_usize(i).ok().flatten().unwrap_or(0) as u64;
+    let mut sizes = Vec::new();
+    for ifd in [&main, &fuji].into_iter().flatten().flat_map(|i| i.find_ifds_with_tag(FujiIFD::RawImageFullWidth)) {
+        if let (Some(w), Some(h)) = (ifd.get_entry(FujiIFD::RawImageFullWidth), ifd.get_entry(FujiIFD::RawImageFullHeight)) {
+            sizes.push((number(w, 0), number(h, 0)));
+        }
+    }
+    // The RAF block says the height first.
+    let in_block = |tag: RafTags| block.as_ref()?.get_entry(tag).map(|e| (number(e, 1), number(e, 0)));
+    sizes.extend(in_block(RafTags::RawImageFullSize));
+    let text = |tag| main.as_ref()?.get_entry(tag)?.value.get_string().ok().map(|s| s.trim_end());
+    let rotated = matches!((text(Make), text(Model)), (Some(make), Some(model)) if raf_rotated(make, model));
+    raf_sizes(&sizes, in_block(RafTags::RawImageCroppedSize), rotated)
+}
+
+/// A Fujifilm camera whose sensor rawler turns by 45 degrees (SuperCCD), into a larger square.
+fn raf_rotated(make: &str, model: &str) -> bool {
+    let camera = rawler::global_loader().get_cameras().get(&(make.to_string(), model.to_string(), String::new()));
+    camera.is_some_and(|c| c.find_hint("fuji_rotation") || c.find_hint("fuji_rotation_alt"))
+}
+
+/// The rule of `raf_size`: no size declared for the sensor over the ceiling, nor the square a
+/// `rotated` sensor is turned into (the camera's borders only make it smaller), nor the crop,
+/// which must also fit in the sensor (rawler sets aside its memory before it looks). A `rotated`
+/// sensor does not use the file's crop.
+fn raf_sizes(sizes: &[(u64, u64)], crop: Option<(u64, u64)>, rotated: bool) -> Result<(), String> {
+    for &(w, h) in sizes {
+        crate::pixel_limit::check(w, h)?;
+        if rotated {
+            let side = w.saturating_add(h / 2).max(h.saturating_add(w / 2));
+            crate::pixel_limit::check(side, side)?;
+        }
+    }
+    let Some((cw, ch)) = crop.filter(|_| !rotated) else { return Ok(()) };
+    crate::pixel_limit::check(cw, ch)?;
+    if sizes.iter().any(|&(w, h)| cw > w || ch > h) {
+        return Err("RAF: the crop is larger than the sensor".to_string());
     }
     Ok(())
 }
@@ -744,10 +804,157 @@ mod tests {
         let size = |w, h| {
             let mef = crate::decode::tests::audit_mef(w, h);
             let src = RawSource::new_from_slice(&mef);
-            tiff_size(rawler::get_decoder(&src).unwrap().as_ref(), &mef)
+            tiff_size(rawler::get_decoder(&src).unwrap().as_ref(), &src, &mef)
         };
         assert!(size(32768, 16384).is_ok());
         assert!(crate::pixel_limit::is_too_large(&size(32768, 16385).unwrap_err()));
+    }
+
+    /// The rule on the sizes of a RAF, numbers only.
+    #[test]
+    fn raf_sizes_checked() {
+        let large = |r: Result<(), String>| r.is_err_and(|e| crate::pixel_limit::is_too_large(&e));
+        assert_eq!(raf_sizes(&[(32768, 16384)], None, false), Ok(()));
+        let e = raf_sizes(&[(32768, 16385)], None, false).unwrap_err();
+        assert!(crate::pixel_limit::is_too_large(&e) && e.ends_with("32768 × 16385"), "{e}");
+        assert!(large(raf_sizes(&[(65535, 65535)], None, false)));
+        // The size of a GFX 100, 103 megapixels.
+        assert_eq!(raf_sizes(&[(11808, 8754)], None, false), Ok(()));
+        assert_eq!(raf_sizes(&[(11808, 8754)], None, true), Ok(()));
+        // Few pixels, but a very large square once turned, on either side.
+        for size in [(60000, 2), (2, 60000)] {
+            assert_eq!(raf_sizes(&[size], None, false), Ok(()));
+            assert!(large(raf_sizes(&[size], None, true)));
+        }
+        assert!(large(raf_sizes(&[(u64::MAX, 1)], None, true)));
+        // Sizes that disagree: one over the ceiling is enough, wherever it is.
+        assert!(large(raf_sizes(&[(6000, 4000), (70000, 70000)], None, false)));
+        assert!(large(raf_sizes(&[(70000, 70000), (6000, 4000)], None, false)));
+        // The crop.
+        assert_eq!(raf_sizes(&[(6000, 4000)], Some((6000, 4000)), false), Ok(()));
+        assert!(large(raf_sizes(&[(6000, 4000)], Some((65535, 65535)), false)));
+        for crop in [(7000, 5000), (6001, 4000), (6000, 4001)] {
+            assert_eq!(raf_sizes(&[(6000, 4000)], Some(crop), false), Err("RAF: the crop is larger than the sensor".to_string()));
+            assert_eq!(raf_sizes(&[(6000, 4000)], Some(crop), true), Ok(()));
+        }
+        assert_eq!(raf_sizes(&[], None, false), Ok(()));
+        assert_eq!(raf_sizes(&[], None, true), Ok(()));
+    }
+
+    /// The names of the cameras in rawler's list: a new rawler that changes them fails here.
+    #[test]
+    fn raf_rotated_cameras() {
+        assert!(raf_rotated("FUJIFILM", "FinePix S5Pro"));
+        assert!(raf_rotated("FUJIFILM", "DBP for GX680"));
+        assert!(rawler::global_loader().get_cameras().contains_key(&("FUJIFILM".to_string(), "GFX 100".to_string(), String::new())));
+        assert!(!raf_rotated("FUJIFILM", "GFX 100"));
+        assert!(!raf_rotated("NOBODY", "No camera"));
+    }
+
+    /// A little-endian TIFF of one directory, its entries of type LONG; `inside` is a second
+    /// directory that the tag 0xF000 of the first points to.
+    fn long_tiff(entries: &[(u16, u32)], inside: &[(u16, u32)]) -> Vec<u8> {
+        let directory = |entries: &[(u16, u32)]| {
+            let mut out = (entries.len() as u16).to_le_bytes().to_vec();
+            for (tag, value) in entries {
+                out.extend([&tag.to_le_bytes()[..], &[4, 0, 1, 0, 0, 0], &value.to_le_bytes()].concat());
+            }
+            out.extend([0; 4]);
+            out
+        };
+        let mut first = entries.to_vec();
+        if !inside.is_empty() {
+            first.push((0xF000, 8 + 2 + 12 * (entries.len() as u32 + 1) + 4));
+        }
+        let mut out = [&b"II*\0\x08\0\0\0"[..], &directory(&first)].concat();
+        if !inside.is_empty() {
+            out.extend(directory(inside));
+        }
+        out
+    }
+
+    /// The block of a RAF: each tag with its two u16, height first.
+    fn raf_block(entries: &[(u16, [u16; 2])]) -> Vec<u8> {
+        let mut out = (entries.len() as u32).to_be_bytes().to_vec();
+        for (tag, [h, w]) in entries {
+            out.extend([tag.to_be_bytes(), [0, 4], h.to_be_bytes(), w.to_be_bytes()].concat());
+        }
+        out
+    }
+
+    /// A decoder that only says its file is a RAF: `tiff_size` asks nothing else of it.
+    struct SaysRaf;
+
+    impl rawler::decoders::Decoder for SaysRaf {
+        fn raw_image(&self, _: &RawSource, _: &RawDecodeParams, _: bool) -> rawler::Result<rawler::RawImage> {
+            unreachable!("no picture is asked for")
+        }
+        fn raw_metadata(&self, _: &RawSource, _: &RawDecodeParams) -> rawler::Result<rawler::decoders::RawMetadata> {
+            unreachable!("no metadata is asked for")
+        }
+        fn format_dump(&self) -> rawler::analyze::FormatDump {
+            unreachable!("no dump is asked for")
+        }
+        fn format_hint(&self) -> rawler::decoders::FormatHint {
+            rawler::decoders::FormatHint::RAF
+        }
+    }
+
+    /// `tiff_size` of a fake RAF header, a few hundred bytes with no camera name, no maker note and
+    /// no picture: rawler does not take it for a RAF, and none of its decoders is given it. A part
+    /// that is empty has a pointer past the end.
+    fn fake_raf_size(main: &[u8], block: &[u8], fuji: &[u8]) -> Result<(), String> {
+        let mut raf = vec![0u8; 120];
+        raf[..16].copy_from_slice(b"FUJIFILMCCD-RAW ");
+        // The main TIFF is 12 bytes after its pointer (the header of the JPEG around it).
+        for (at, part, before) in [(84, main, 12), (92, block, 0), (100, fuji, 0)] {
+            let start = if part.is_empty() { 0x00FF_FFFF } else { raf.len() as u32 - before };
+            raf[at..at + 4].copy_from_slice(&start.to_be_bytes());
+            raf.extend(part);
+        }
+        tiff_size(&SaysRaf, &RawSource::new_from_slice(&raf), &raf)
+    }
+
+    /// Every place where a RAF declares its size is looked at.
+    #[test]
+    fn raf_size_of_fake_headers() {
+        let refused = |r: Result<(), String>, size: &str| {
+            let e = r.unwrap_err();
+            assert!(crate::pixel_limit::is_too_large(&e) && e.ends_with(size), "{e}");
+        };
+        let (small, huge) = ([(0xF001, 6000), (0xF002, 4000)], [(0xF001, 70000), (0xF002, 70001)]);
+        let (small_block, huge_block) = (raf_block(&[(0x100, [4000, 6000])]), raf_block(&[(0x100, [65534, 65535])]));
+        refused(fake_raf_size(&[], &huge_block, &[]), "65535 × 65534");
+        refused(fake_raf_size(&[], &[], &long_tiff(&[], &huge)), "70000 × 70001");
+        // The two disagree: the larger is refused in either place.
+        refused(fake_raf_size(&[], &small_block, &long_tiff(&[], &huge)), "70000 × 70001");
+        refused(fake_raf_size(&[], &huge_block, &long_tiff(&[], &small)), "65535 × 65534");
+        assert_eq!(fake_raf_size(&[], &small_block, &long_tiff(&[], &small)), Ok(()));
+        // In the main TIFF, with the tag that makes rawler look there first.
+        refused(fake_raf_size(&long_tiff(&[huge[0], huge[1], (0xF007, 0)], &[]), &small_block, &long_tiff(&[], &small)), "70000 × 70001");
+        // A width with no height: rawler gives an error before it asks for memory.
+        assert_eq!(fake_raf_size(&[], &[], &long_tiff(&[], &huge[..1])), Ok(()));
+        // The crop, over the ceiling and only larger than the sensor.
+        refused(fake_raf_size(&[], &raf_block(&[(0x100, [4000, 6000]), (0x111, [65534, 65535])]), &[]), "65535 × 65534");
+        assert_eq!(fake_raf_size(&[], &raf_block(&[(0x100, [4000, 6000]), (0x111, [5000, 7000])]), &[]), Err("RAF: the crop is larger than the sensor".to_string()));
+        // The numbers of an X-T4.
+        let block = raf_block(&[(0x100, [4182, 6384]), (0x110, [16, 72]), (0x111, [4160, 6240])]);
+        assert_eq!(fake_raf_size(&[], &block, &long_tiff(&[], &[(0xF001, 6384), (0xF002, 4182)])), Ok(()));
+    }
+
+    /// Headers cut short or pointing nowhere declare no size, and nothing panics.
+    #[test]
+    fn raf_size_of_broken_headers() {
+        for bytes in [&b""[..], &[0; 50], &[0xFF; 50], &[0; 104], &[0xFF; 104]] {
+            assert_eq!(raf_size(&RawSource::new_from_slice(bytes)), Ok(()));
+        }
+        assert_eq!(fake_raf_size(&[], &[], &[]), Ok(()));
+        // More entries than a RAF block may have, then one cut short.
+        let mut many = raf_block(&[(0x100, [65535, 65535])]);
+        many[..4].copy_from_slice(&4001u32.to_be_bytes());
+        assert_eq!(fake_raf_size(&[], &many, &[]), Ok(()));
+        many[..4].copy_from_slice(&2u32.to_be_bytes());
+        assert_eq!(fake_raf_size(&[], &many, &[]), Ok(()));
     }
 
     /// No RAW file of the private collection is refused by `tiff_size`, every RAW under it:
@@ -755,7 +962,7 @@ mod tests {
     #[test]
     #[ignore = "the private collection: EYECANSEE_SAMPLES"]
     fn tiff_size_live() {
-        let (mut dirs, mut seen) = (vec![std::path::PathBuf::from(std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set"))], 0);
+        let (mut dirs, mut seen, mut rafs) = (vec![std::path::PathBuf::from(std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES not set"))], 0, 0);
         while let Some(d) = dirs.pop() {
             for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
                 if p.is_dir() {
@@ -765,12 +972,14 @@ mod tests {
                     let src = RawSource::new_from_slice(&bytes);
                     let Ok(decoder) = rawler::get_decoder(&src) else { continue };
                     println!("{:?} {}", decoder.format_hint(), p.display());
-                    assert_eq!(tiff_size(decoder.as_ref(), &bytes), Ok(()), "{}", p.display());
+                    assert_eq!(tiff_size(decoder.as_ref(), &src, &bytes), Ok(()), "{}", p.display());
                     seen += 1;
+                    rafs += usize::from(decoder.format_hint() == rawler::decoders::FormatHint::RAF);
                 }
             }
         }
-        assert!(seen > 0);
+        println!("{seen} RAW files, {rafs} of them RAF");
+        assert!(seen > 0 && rafs > 0);
     }
 
     /// The start of a CRW (`view_memory::HEAD` bytes of a larger file), whose directory rawler
