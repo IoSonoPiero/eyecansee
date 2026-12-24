@@ -426,7 +426,8 @@ fn a_file_known_after_its_rename() {
     assert!(!before.renamed(&stamp(&other)));
 }
 
-/// An original written to after it was opened: the job stops, whether it grew, shrank or not.
+/// An original written to after it was opened: the job stops, whether it grew, shrank or not. Windows
+/// refuses the writing as long as the job has it open, and the job goes on.
 #[test]
 fn an_original_that_changes_meanwhile() {
     let d = Dir::new("meanwhile");
@@ -438,9 +439,12 @@ fn an_original_that_changes_meanwhile() {
         one.stamp = stamp;
         // The clock of the disks goes by steps of a few milliseconds.
         std::thread::sleep(Duration::from_millis(20));
-        // Windows does not let a file open so be written.
-        if std::fs::write(&src, other).is_ok() {
-            assert!(matches!(list::send(&file, &one, &mut Vec::new(), &p), Err(Error::Changed(path)) if path == src), "{other:?}");
+        let (written, mut sent) = (std::fs::write(&src, other), Vec::new());
+        let r = list::send(&file, &one, &mut sent, &p);
+        if cfg!(windows) {
+            assert!(written.is_err() && r.is_ok() && sent == b"0123456789", "{other:?}: {written:?}, {r:?}");
+        } else {
+            assert!(written.is_ok() && matches!(&r, Err(Error::Changed(path)) if *path == src), "{other:?}: {written:?}, {r:?}");
         }
         drop(file);
     }
