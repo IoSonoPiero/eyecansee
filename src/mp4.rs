@@ -378,7 +378,6 @@ pub(crate) mod tests {
     }
 
     /// The top-level boxes of the video `file`, in order.
-    #[cfg(unix)] // only for `batch::tests::camera_preview*`, which run FFmpeg as a script
     pub(crate) fn top_boxes(file: &std::path::Path) -> Vec<String> {
         let b = std::fs::read(file).unwrap();
         super::boxes(&b, 0, b.len()).iter().map(|(kind, _, _)| String::from_utf8_lossy(kind).into_owned()).collect()

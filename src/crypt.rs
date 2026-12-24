@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) use aged::SecretString;
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 pub(crate) use disk::MOUNTS;
 pub(crate) use disk::mounted_in;
 pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise_of};

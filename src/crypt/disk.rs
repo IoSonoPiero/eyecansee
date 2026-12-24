@@ -233,7 +233,7 @@ fn mount_table() -> String {
     std::fs::read_to_string("/proc/self/mounts").unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 thread_local! {
     /// A mount table made by a test, in place of the system's, for `mounted_in`.
     pub(crate) static MOUNTS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
