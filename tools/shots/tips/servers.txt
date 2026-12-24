@@ -1,6 +1,11 @@
-# Tip "A NAS or a server": File > Server manager with the two made-up servers.
+# Tip "A NAS or a server": File > Server manager with the two made-up servers. Over a photo opened
+# and made small, that the window hides: only the plain background of the viewer around it.
 open /home/demo/Pictures/Holiday
 width 640
-3 act servers
-5 shot servers 216 183 768 432
-5.5 end
+2 open Iceberg.jpg
+2.6 key Minus
+2.8 key Minus
+3 key Minus
+3.5 act servers
+5.5 shot servers 173 160 853 480
+6 end
