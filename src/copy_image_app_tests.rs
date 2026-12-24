@@ -204,6 +204,37 @@ fn another_programs_copy_still_ends_the_files() {
     }
 }
 
+/// D237: the image did not go on the clipboard, left empty: the files copied before it, still
+/// promised by the status bar, are pasted by Ctrl + V. Once another program copies something, that
+/// is read and the files are over, as always.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_paste_after_an_image_not_copied() {
+    use crate::copy_image::{Copied, Failure};
+    if own_folder("copy_image_app::tests::files_paste_after_an_image_not_copied") {
+        return;
+    }
+    let mut h = grid("copy-image-failed", &["a.png", "b.png"]);
+    let ctrl_v = || vec![Event::Key { key: Key::V, physical_key: Some(Key::V), pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }];
+    let failed = |h: &mut Harness| {
+        h.frame(vec![Event::Copy]);
+        assert_eq!(copied(h).len(), 1);
+        h.app.copy_image.set_busy(true);
+        let ctx = h.ctx.clone();
+        h.app.on_image_copied(&ctx, Copied::Not(Failure::Failed("made up".into())));
+        assert!(h.app.error.is_some() && h.app.copy_image.own.is_none(), "said, and no image of ours");
+    };
+    failed(&mut h);
+    h.app.copy_image.still = || true;
+    h.frame(ctrl_v());
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 3, "a.png pasted beside itself");
+    failed(&mut h);
+    h.app.copy_image.still = || false;
+    h.app.copy_image.clipboard = Box::new(|_| Some(Event::Paste("text from another program".into())));
+    h.frame(ctrl_v());
+    assert!(h.app.clip.is_none() && h.app.paste_ask.is_none() && h.app.transfer.is_none(), "the old files pasted, or promised still");
+}
+
 /// On a sound Ctrl + C does nothing and the entry is greyed out, with why (Piero, 9/12, question 2).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]

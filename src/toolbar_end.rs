@@ -177,7 +177,8 @@ impl App {
         if copy {
             ui.ctx().copy_text(crate::address::without_password(&self.address));
         }
-        if paste {
+        // Not while the viewer's image is going on the clipboard (`clipboard_taken`).
+        if paste && !self.clipboard_taken() {
             self.address.clear();
             ui.ctx().memory_mut(|m| m.request_focus(address_id()));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);

@@ -407,6 +407,12 @@ mod tests {
             h.frame(Vec::new());
         }
         assert_eq!((objects(&h.app), reads.get()), (1, 1), "objects pasted, times read");
+        // While that image is going on the clipboard it is not read (D237): nothing to paste, said.
+        h.app.copy_image.alone = true;
+        h.app.copy_image.set_busy(true);
+        h.frame(vec![v_down(Modifiers::COMMAND)]);
+        h.frame(vec![v_up(Modifiers::COMMAND)]);
+        assert_eq!((objects(&h.app), reads.get()), (1, 1), "read while the image goes on the clipboard");
     }
 
     /// P101W (Piero, Windows): an object copied, then Ctrl and V pressed almost together with

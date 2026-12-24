@@ -106,6 +106,57 @@ fn ctrl_v_does_not_read_the_viewers_image() {
     assert_eq!(*reads.borrow(), [true, false], "an image read for nothing");
 }
 
+/// D237: files copied, then Ctrl + V (and Edit > Paste) while the image copied in the viewer is still
+/// going on the clipboard: the files are pasted and the clipboard is not read, which on Windows
+/// made the copy of the image fail and left the clipboard empty, so nothing was pasted then or
+/// after. Taking a file out of the copy and Ctrl + V in a text field do not read it either. While
+/// the picture is still read from its source, and on Linux, it is read as always.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_v_while_the_image_goes_on_the_clipboard() {
+    if own_folder("clip_keys::tests::ctrl_v_while_the_image_goes_on_the_clipboard") {
+        return;
+    }
+    let mut h = grid("clip-keys-taken");
+    let asked = |h: &Harness| h.commands.contains(&egui::ViewportCommand::RequestPaste);
+    h.app.select_all();
+    h.frame(press(Key::C, CTRL).to_vec());
+    let a = h.app.files()[0].path.clone();
+    // arboard has emptied it already.
+    let reads = clipboard(&mut h, None);
+    h.app.copy_image.alone = true;
+    h.app.copy_image.set_busy(true);
+    h.app.act = Some(Act::TakeOut(a));
+    h.frame(Vec::new());
+    assert!(!asked(&h) && h.app.clip.as_ref().is_some_and(|c| c.paths.len() == 1), "a.png taken out without the clipboard");
+    h.frame(press(Key::V, CTRL).to_vec());
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 3, "b.png pasted beside itself");
+    assert!(reads.borrow().is_empty(), "read by Ctrl + V");
+    // Edit > Paste, the toolbar's and the right-click menu's.
+    h.frame(press(Key::C, CTRL).to_vec());
+    h.app.act = Some(Act::Paste(None));
+    h.frame(Vec::new());
+    assert!(!asked(&h), "read by Paste");
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() > 3, "pasted by Paste");
+    // The address bar gets nothing meanwhile; its text comes again once the image is copied, or
+    // while the picture is still read from its source, or on Linux.
+    let there = text("/made-up/");
+    let reads = clipboard(&mut h, there);
+    h.ctx.memory_mut(|m| m.request_focus(address_id()));
+    h.frame(Vec::new());
+    let ctrl_v = |h: &mut Harness| {
+        h.app.address.clear();
+        h.frame(press(Key::V, CTRL).to_vec());
+        h.app.address.clone()
+    };
+    assert_eq!((ctrl_v(&mut h).as_str(), reads.borrow().len()), ("", 0));
+    h.app.copy_image.set_asked(Some(1));
+    assert_eq!((ctrl_v(&mut h).as_str(), reads.borrow().len()), ("/made-up/", 1), "the picture still read");
+    h.app.copy_image.set_asked(None);
+    h.app.copy_image.alone = false;
+    assert_eq!((ctrl_v(&mut h).as_str(), reads.borrow().len()), ("/made-up/", 2), "on Linux");
+}
+
 /// The files copied and cut with the keys in the grid, pasted once with the text on the clipboard.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
