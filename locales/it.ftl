@@ -124,6 +124,7 @@ error-transfer-lost = La connessione al server si è interrotta durante il trasf
 error-longer-than-said = **"{ $name }"** è più grande di quanto aveva detto il server ({ $size }): EyeCanSee ha smesso di leggerlo.
 error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**, e il file supera metà della memoria RAM di questo computer ({ $size }): EyeCanSee ha smesso di leggerlo.
 error-file-shrank = **"{ $name }"** è diventato più piccolo mentre veniva letto: forse un altro programma l'ha cambiato.
+error-file-grew = **"{ $name }"** è diventato più grande mentre veniva letto: forse un altro programma lo sta ancora scrivendo.
 error-not-a-link = **"{ $name }"** non è stato tolto: non è più un collegamento a una cartella.
     È rimasto dov'è.
 host-ask =

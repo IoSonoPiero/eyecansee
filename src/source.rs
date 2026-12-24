@@ -12,6 +12,7 @@ use bytes::Bytes;
 use opendal::Operator;
 
 mod dal;
+pub(crate) mod grown;
 mod listing;
 mod local;
 mod paths;

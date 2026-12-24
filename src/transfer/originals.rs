@@ -234,7 +234,7 @@ fn not_told(own: &str, not: NotRenamed) -> Error {
 /// not go (`remove_file`) or those not reached when it stops, are in `Progress::kept`.
 pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progress) -> Result<bool, Error> {
     if !src.ends_with('/') {
-        let r = remove_file(from, src).await;
+        let r = remove_file(from, src, p).await;
         if !matches!(r, Ok(true)) {
             p.kept.fetch_add(1, Ordering::Relaxed);
         }
@@ -255,16 +255,27 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
 /// one stopped it, and the files after it stayed too), unless the source answers nothing any more
 /// (`source_gone`) or its folder cannot be reached either (as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
 /// an FTP server may answer so for a file it does not let go (vsftpd), which is still there then.
-async fn remove_file(from: &Store, path: &str) -> Result<bool, Error> {
+/// On this computer one no longer of the size copied stays too: another program wrote in it since,
+/// and the copy does not have that (SPG, 24/12).
+async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Error> {
     // OpenDAL says "deleted" of a file of this computer that is not there: so it would of every one
     // on a disk taken out, still there with it (D16D). Its folder tells the two apart; the delete is
     // asked all the same, for a link that leads nowhere.
-    if from.local_file(path).is_some()
-        && matches!(from.size(path).await, Err((NOT_FOUND, _)))
-        && let Err(gone) = from.check_dir(&parent(path)).await
-    {
-        log!("move: {path:?} not there, nor its folder ({gone:?}): stopping");
-        return Err(gone);
+    if from.local_file(path).is_some() {
+        let sent = p.sent.lock().unwrap().get(path).copied();
+        match from.size(path).await {
+            Err((NOT_FOUND, _)) => {
+                if let Err(gone) = from.check_dir(&parent(path)).await {
+                    log!("move: {path:?} not there, nor its folder ({gone:?}): stopping");
+                    return Err(gone);
+                }
+            }
+            Ok(now) if sent.is_some_and(|sent| sent != now) => {
+                log!("move: {path:?} copied, but it stays: {now} bytes now, {sent:?} copied");
+                return Ok(false);
+            }
+            _ => {}
+        }
     }
     let e = match from.delete(path, Deletion::Permanent).await {
         Ok(()) => return Ok(true),
@@ -327,7 +338,7 @@ impl<'a> Sides<'a> {
         let (stay, go): (Vec<_>, Vec<_>) = self.copied.drain(..).partition(|s| self.photos.get(s).is_some_and(|n| *n > 0));
         self.copied = stay;
         for side in go {
-            if !remove_file(from, side).await? {
+            if !remove_file(from, side, p).await? {
                 for n in [&p.files, &p.files_total, &p.kept] {
                     n.fetch_add(1, Ordering::Relaxed);
                 }
@@ -397,7 +408,7 @@ async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<
         }
         if held.contains(file) {
             log!("move: {file:?} stays with its photo");
-        } else if remove_file(from, file).await? {
+        } else if remove_file(from, file, p).await? {
             p.removed.fetch_add(1, Ordering::Relaxed);
             continue;
         }

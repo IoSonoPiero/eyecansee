@@ -19,6 +19,13 @@ pub struct Download<'a> {
     _turn: tokio::sync::MutexGuard<'a, ()>,
 }
 
+impl Download<'_> {
+    /// The size the phone gave as the download began.
+    pub fn size(&self) -> u64 {
+        self.file.size()
+    }
+}
+
 impl Phone {
     /// A file read in windows of about 0.5 s, sized by mtp-rs from the speed (0.38): the phone stays
     /// free for listings between one and the next. Fixed 4 MB windows (until 0.37) cost ~10% at

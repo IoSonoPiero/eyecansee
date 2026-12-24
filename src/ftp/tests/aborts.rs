@@ -38,7 +38,7 @@ async fn part_reads(server: &Server, path: &str, size: u64, strict: bool) {
 /// A copy of `path` cancelled after its first piece: "cancelled", and the next read right.
 async fn cancelled_copy(server: &Server, path: &str, size: u64, strict: bool) {
     let cancel = AtomicBool::new(false);
-    let r = server.send(path, 0, size, 64 << 10, &cancel, |_| async { cancel.store(true, Ordering::Relaxed); Ok(()) }).await;
+    let r = server.send(path, crate::source::grown::Span { from: 0, size, whole: false }, 64 << 10, &cancel, |_| async { cancel.store(true, Ordering::Relaxed); Ok(()) }).await;
     assert_eq!(r, Err(("error-cancelled", String::new())));
     kept(server, "a copy cancelled", strict);
     assert_eq!(server.read_range(path, 5, 3).await.unwrap(), [byte(5), byte(6), byte(7)]);
