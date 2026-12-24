@@ -1580,9 +1580,9 @@ hint-grid-tab = Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnal
 hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi non copia più niente
 hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: non copia più i selezionati | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
-hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
-hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
+hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 hint-grid-other = Ctrl + Maiusc + D: segnalibri | Ctrl + 1, Ctrl + 2: griglia, dettagli | F5: rilegge la cartella | Maiusc + F5: rifà le miniature | F11: schermo intero | F1: guida
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← nelle cartelle a sinistra: successiva, precedente, apre, chiude | Backspace: cartella superiore

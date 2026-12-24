@@ -1567,9 +1567,9 @@ hint-grid-tab = Tab, Shift + Tab: next, previous item, then the bookmarks, the d
 hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then stop copying everything
 hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
 hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: stop copying the selected | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
-hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
+hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
-hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
+hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
 hint-grid-other = Ctrl + Shift + D: bookmarks | Ctrl + 1, Ctrl + 2: grid, details | F5: read the folder again | Shift + F5: redo the thumbnails | F11: full screen | F1: guide
 # With the keyboard in the panel on the left, only the keys that work there (#384): the block's own, then those of the grid.
 hint-grid-tree = ↓ ↑ → ← in the folders on the left: next, previous, open, close | Backspace: parent folder

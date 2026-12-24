@@ -43,7 +43,7 @@ fn rest(h: &mut Harness, case: &Case) {
         a.close_viewer();
     }
     (a.rename, a.new_folder, a.new_image, a.editor, a.duplicates, a.batch, a.batch_turn) = (None, None, None, None, None, None, None);
-    (a.delete_restore.delete_confirm, a.notice, a.help.open) = (None, None, false);
+    (a.delete_restore.delete_confirm, a.notice, a.help.open, a.convert) = (None, None, false, None);
     a.close_filter();
     a.names.jump = None;
     if a.dir != case.root {
@@ -187,6 +187,7 @@ fn does(h: &mut Harness, case: &Case, name: &str) -> bool {
         "Ctrl + N" => did(h, key(), |h| h.app.new_image.is_some()),
         "Ctrl + R" | "Ctrl + Shift + R" => did(h, key(), |h| h.app.batch_turn.is_some()),
         "Ctrl + E" => did(h, key(), |h| h.app.editor.is_some()),
+        "Ctrl + Shift + S" => did(h, key(), |h| h.app.convert.is_some()),
         "Ctrl + B" => did(h, key(), |h| h.app.batch.is_some()),
         "Ctrl + D" => did(h, key(), |h| h.app.duplicates.is_some()),
         // Never pressed: it asks the desktop for its print window. Whether it would.
