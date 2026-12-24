@@ -202,6 +202,7 @@ error-use-mount = Direct access to the device failed.
 settings-unread = Your settings could not be read: EyeCanSee started with the default settings.
     The file was left as it was. The changes you make now last until you close EyeCanSee, then they are lost.
 error-no-storage = The device shows no storage: unlock it and choose "File transfer" on it.
+    If it is already chosen, unplug the cable and plug it in again.
     EyeCanSee retries by itself every 2 seconds.
 
 menu-file = File

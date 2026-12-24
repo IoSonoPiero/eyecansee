@@ -201,6 +201,7 @@ error-use-mount = L'accesso diretto al dispositivo non è riuscito.
 settings-unread = Non è stato possibile leggere le tue impostazioni: EyeCanSee è partito con quelle predefinite.
     Il file è rimasto com'era. Le modifiche che fai adesso valgono finché non chiudi EyeCanSee, poi si perdono.
 error-no-storage = Il dispositivo non mostra nessuna memoria: sbloccalo e scegli "Trasferimento file".
+    Se è già scelto, stacca e riattacca il cavo.
     EyeCanSee riprova da solo ogni 2 secondi.
 
 menu-file = File
