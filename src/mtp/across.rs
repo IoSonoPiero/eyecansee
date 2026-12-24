@@ -323,7 +323,11 @@ impl Phone {
                 (r, _) => r.map_err(|e| copy_error(e, path)),
             }
         };
-        let h = self.landed(made.await, flight, cancel.load(Ordering::Relaxed))?;
+        let h = match self.landed(made.await, flight, cancel.load(Ordering::Relaxed)) {
+            Ok(h) => h,
+            // Asked for its reason once its turn is let go (`queued_kept`).
+            Err(e) => return Err(self.unexplained(dir, e).await),
+        };
         log!("phone {}: copy {path} into {dir}: handle {} -> {}", self.serial, handle.0, h.0);
         if h == handle {
             return Err((NOT_MADE, path.to_string()));

@@ -207,7 +207,7 @@ impl Phone {
             }
         }
         let own = source::name(path);
-        match error(e) {
+        match self.unexplained(path, error(e)).await {
             ("error-detail", detail) => ("error-detail", format!("{own}: {detail}")),
             e => e,
         }

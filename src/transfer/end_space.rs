@@ -368,6 +368,48 @@ fn a_folder_the_phone_does_not_make_is_left_out_unless_it_is_full_or_gone() {
     }
 }
 
+/// A file the phone does not make and does not say why (24/12): it stopped the paste. Left out with
+/// that reason, its original there in a move, nothing of it on the phone, and the others go on; a
+/// small one, one of more than a window, one replacing the file there, and one the phone copies by
+/// itself. The virtual phone says it (GeneralError) of a folder of this computer nothing can be
+/// written in.
+#[test]
+fn a_file_the_phone_does_not_make_is_left_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let big = "made up ".repeat(3 << 17);
+    for (what, content, there, inside) in [("small", PLAIN, false, false), ("big", big.as_str(), false, false), ("over", PLAIN, true, false), ("inside", PLAIN, false, true)] {
+        let from = if inside { "phone/Pictures" } else { "pc" };
+        let dir = Folder::new(&format!("no-file-{what}"), &[(&format!("{from}/trip/a.jpg"), content), (&format!("{from}/trip/a.jpg.xmp"), SPACED), (&format!("{from}/z.jpg"), SPACED), ("phone/DCIM/trip/", "")]);
+        if there {
+            dir.put(&[("phone/DCIM/trip/a.jpg", THEIRS)]);
+        }
+        let shut = |mode| std::fs::set_permissions(dir.0.join("phone/DCIM/trip"), std::fs::Permissions::from_mode(mode)).unwrap();
+        shut(0o555);
+        let (location, phone, base) = virtual_phone(&dir, &format!("file-{what}"), 1 << 30);
+        let (op, own) = if inside { (phone.clone(), "Internal storage/Pictures/") } else { (store_of(&dir.0.join("pc")), "") };
+        let clip = Clip { op, base: if inside { base.clone() } else { PC.into() }, paths: ["trip/", "z.jpg"].map(|n| format!("{own}{n}")).to_vec(), cut: !inside, text: String::new() };
+        let (runtime, p) = (rt(), Progress::default());
+        let (gone, r) = runtime.block_on(run(&clip, &phone, &base, "Internal storage/DCIM/", &HashMap::new(), &p));
+        // A save over it says its name, not the hidden one it is written under.
+        if there {
+            let saved = runtime.block_on(crate::replace::replace(&phone, "Internal storage/DCIM/trip/a.jpg", SPACED.into(), Deletion::Permanent));
+            assert_eq!(saved, Err((crate::mtp::UNEXPLAINED, "a.jpg".to_string())));
+        }
+        drop((clip, phone, runtime));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        shut(0o755);
+        let failed: Vec<_> = p.failed.lock().unwrap().iter().map(|(path, e)| (path.clone(), e.0)).collect();
+        let out = [("a.jpg", crate::mtp::UNEXPLAINED), ("a.jpg.xmp", crate::mtp::UNEXPLAINED)].map(|(n, id)| (format!("{own}trip/{n}"), id));
+        assert_eq!((r, failed), (Ok(()), out.to_vec()), "{what}");
+        assert_eq!(gone, if inside { Vec::new() } else { names(&["z.jpg"]) }, "{what}");
+        assert_eq!(std::fs::read_to_string(dir.0.join(from).join("trip/a.jpg")).unwrap(), content, "{what}: the original");
+        let on_phone: &[(&str, &str)] = if there { &[("trip/a.jpg", THEIRS), ("z.jpg", SPACED)] } else { &[("trip/", ""), ("z.jpg", SPACED)] };
+        assert_eq!(dir.holds("phone/DCIM"), files(on_phone), "{what}: on the phone");
+        at_its_end(&p, 1, what);
+    }
+}
+
 /// The bar comes to its end with files left out (24/12), new there or in a folder that merges: a
 /// photo whose name the phone does not take, with its sidecar, one alike in a folder, and one that
 /// cannot be read. They stayed in the total, and the bar stopped short of it.

@@ -128,6 +128,9 @@ fn spg_a_file_grown_is_left_out_here() {
         let (gone, r, p) = rt().block_on(pasted(d.store("from"), &d.store("to"), &["f/"], cut, listed, grow));
         assert_eq!(r, Ok(()), "the others go on");
         assert_eq!(not_read(&p), [("f/a.mp4".to_string(), GREW), ("f/c.jpg".to_string(), GREW)]);
+        // Gone by in the copy box, whose bar comes to its end.
+        let (by, done, total) = p.counted();
+        assert_eq!((by, done), (p.files_total.load(Ordering::Relaxed), total), "cut {cut}: the bar");
         assert!(gone.is_empty());
         assert_eq!(d.read("from/f/a.mp4").map(|b| b.len()), Some(BIG + 6));
         assert_eq!(d.text("from/f/c.jpg").as_deref(), Some("photo, more"));

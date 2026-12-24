@@ -400,7 +400,7 @@ fn hidden_while_sent(v: &Virtual, rt: &tokio::runtime::Runtime, phone: &Phone, n
 }
 
 /// Moved to a phone that refuses the last rename (here a folder takes the name on the phone's
-/// disk): the error names the file, the original stays, nothing hidden is left. Defect 3: the
+/// disk) and does not say why: the file is left out, named, the original stays, nothing hidden is left. Defect 3: the
 /// phone still renames, which is asked at once with another hidden name, so the next files go in
 /// windows as before, and only then their originals go; one name refused left every file after it
 /// in one piece.
@@ -413,7 +413,9 @@ fn mt62_a_move_not_renamed_keeps_the_original() {
     let to = Store::Mtp(phone.clone());
     let moved = |name: &str| {
         let clip = Clip { op: from.clone(), base: "/".into(), paths: vec![name.to_string()], cut: true, text: String::new() };
-        rt.block_on(run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &Progress::default())).1
+        let p = Progress::default();
+        let r = rt.block_on(run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &p)).1;
+        r.map(|()| p.failed.into_inner().unwrap())
     };
     let over = std::sync::atomic::AtomicBool::new(false);
     let a = std::thread::scope(|s| {
@@ -428,9 +430,10 @@ fn mt62_a_move_not_renamed_keeps_the_original() {
         over.store(true, Ordering::Relaxed);
         a
     });
-    assert!(a.as_ref().is_err_and(|e| e.1.contains("a.mp4")), "the error names the file: {a:?}");
+    let name = || "a.mp4".to_string();
+    assert_eq!(a, Ok(vec![(name(), (super::UNEXPLAINED, name()))]), "left out, named");
     assert_eq!((pc.join("a.mp4").exists(), v.names()), (true, vec!["a.mp4".to_string()]), "the original stays, nothing hidden");
-    assert_eq!(moved("b.mp4"), Ok(()));
+    assert_eq!(moved("b.mp4"), Ok(Vec::new()));
     assert_eq!(std::fs::metadata(v.on_phone("b.mp4")).unwrap().len(), BIG);
     assert_eq!((pc.join("b.mp4").exists(), v.names()), (false, vec!["a.mp4".to_string(), "b.mp4".to_string()]));
     let (hidden, _, sent) = hidden_while_sent(&v, &rt, &phone, "c.mp4");

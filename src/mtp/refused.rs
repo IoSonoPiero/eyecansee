@@ -8,30 +8,31 @@
 
 use mtp_rs::mtp::{NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
-use super::{Phone, cache, error};
+use super::{Phone, UNEXPLAINED, cache, error};
 use crate::source::{self, Error};
 
 /// The phone does not take the name of a file (`Phone::takes_name`): said with the name; a paste
 /// leaves that file out and goes on with the others (`transfer::name_refused`).
 pub(crate) const NAME_REFUSED: &str = "error-phone-name-refused";
 
-/// Whether the phone refused an upload that failed with `e` before taking any of it (no
-/// half-written object, `partial`), for a reason it does not name (mtp-rs gives a response code
-/// it has no meaning for as `Other`): it may be the name. Not a timeout, a phone gone or busy, a
-/// full storage: only here is the folder read again.
-fn refused_unnamed(e: &mtp_rs::Error, partial: Option<ObjectHandle>) -> bool {
-    partial.is_none() && matches!(e, mtp_rs::Error::Other { .. })
+/// Whether the phone refused an upload that failed with `e` for a reason it does not name (mtp-rs
+/// gives a response code it has no meaning for as `Other`): it may be the name. Not a timeout, a
+/// phone gone or busy, a full storage: only here is the folder read again.
+fn refused_unnamed(e: &mtp_rs::Error) -> bool {
+    matches!(e, mtp_rs::Error::Other { .. })
 }
 
 impl Phone {
     /// The error of the upload of `path` that failed with `cause`: a half-written object it
-    /// left on the phone (`partial`) goes first. Refused at once (`refused_unnamed`): its folder
-    /// read again, and a name there like it, capitals and small letters alike, is "already exists".
+    /// left on the phone (`partial`) goes first. Refused for no named reason (`refused_unnamed`): its
+    /// folder read again, and a name there like it, capitals and small letters alike, is "already
+    /// exists", or that object, which did not go: the paste stops. With nothing there the phone
+    /// did not make the file (`unexplained`), and a paste goes on without it.
     pub(super) async fn not_uploaded(&self, storage: &Storage, path: &str, cause: mtp_rs::Error, partial: Option<ObjectHandle>) -> Error {
         if let Some(h) = partial {
             let _ = self.queued("delete", path, storage.delete(h)).await;
         }
-        if !refused_unnamed(&cause, partial) {
+        if !refused_unnamed(&cause) {
             log!("phone {}: upload of {path:?} failed ({cause}), half-written object: {partial:?}", self.serial);
             return error(cause);
         }
@@ -39,7 +40,11 @@ impl Phone {
         let listed = self.names(&dir).await;
         let taken = listed.is_ok() && cache::same_name(&self.handles.lock().unwrap(), &dir, source::name(path));
         log!("phone {}: upload of {path:?} refused ({cause}), its folder read again: {}", self.serial, listed.map_or_else(|l| format!("ERROR {l:?}"), |_| format!("name taken {taken}")));
-        if taken { ("error-exists", source::name(path).to_string()) } else { error(cause) }
+        match (taken, partial) {
+            (true, None) => ("error-exists", source::name(path).to_string()),
+            (true, Some(_)) => error(cause),
+            (false, _) => self.unexplained(path, error(cause)).await,
+        }
     }
 
     /// Asks the phone whether it takes the name of `path`, one it may refuse
@@ -70,7 +75,7 @@ impl Phone {
         // Refused for no named reason: the name, unless the folder has it (`not_uploaded`).
         let unnamed = matches!(cause, mtp_rs::Error::Other { .. });
         match self.not_uploaded(storage, path, cause, partial).await {
-            ("error-detail", _) if unnamed => Err((NAME_REFUSED, own.to_string())),
+            ("error-detail" | UNEXPLAINED, _) if unnamed => Err((NAME_REFUSED, own.to_string())),
             e => Err(e),
         }
     }
@@ -80,14 +85,13 @@ impl Phone {
 mod tests {
     use super::*;
 
-    /// 212C: only a refusal before any byte, for no named reason, reads the folder again.
+    /// 212C: only a refusal for no named reason reads the folder again.
     #[test]
     fn i212c_which_refusals_read_the_folder_again() {
         let other = || mtp_rs::Error::Other { detail: "GeneralError".into() };
-        assert!(refused_unnamed(&other(), None));
-        assert!(!refused_unnamed(&other(), Some(ObjectHandle(7))), "half-written");
+        assert!(refused_unnamed(&other()));
         for named in [mtp_rs::Error::Timeout, mtp_rs::Error::Disconnected, mtp_rs::Error::Busy, mtp_rs::Error::StorageFull, mtp_rs::Error::NoAnswerAfterData] {
-            assert!(!refused_unnamed(&named, None), "{named}");
+            assert!(!refused_unnamed(&named), "{named}");
         }
     }
 
