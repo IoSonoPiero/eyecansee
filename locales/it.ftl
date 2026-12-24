@@ -3797,7 +3797,7 @@ crypt-left-no-copy = il file cifrato non c'è più, o è cambiato: l'originale �
 crypt-left-stopped = hai annullato: è intatto
 crypt-left-not-empty = contiene ancora qualcosa
 crypt-left-refused = è intatto, il sistema non l'ha lasciato distruggere: { $reason }
-crypt-left-ruined = è già stato sovrascritto, ma non cancellato: **usa solo quello nel file cifrato**, questo si può eliminare. { $reason }
+crypt-left-ruined = è già stato sovrascritto, ma non cancellato: **usa solo quello nel file cifrato**, questo si può eliminare ({ $reason }).
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
 crypt-start-title = { $n ->

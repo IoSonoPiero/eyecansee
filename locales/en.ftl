@@ -3786,7 +3786,7 @@ crypt-left-no-copy = the encrypted file is gone, or it changed: the original is 
 crypt-left-stopped = you cancelled: it is untouched
 crypt-left-not-empty = it still holds something
 crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
-crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted. { $reason }
+crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted ({ $reason }).
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
 crypt-start-title = { $n ->

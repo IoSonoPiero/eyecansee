@@ -57,8 +57,8 @@ pub(crate) fn error(i18n: &I18n, e: &Error) -> String {
         Error::Different(p) => named("crypt-err-check", &name(p)),
         Error::OtherDisk(p) => named("crypt-err-disk", &name(p)),
         Error::Nothing => i18n.t("crypt-err-nothing"),
-        Error::Read(p, e) => i18n.t_args("crypt-err-read", &[("name", &name(p)), ("reason", &md(&e.to_string()))]),
-        Error::Write(e) => i18n.t_args("crypt-err-write", &[("reason", &md(&e.to_string()))]),
+        Error::Read(p, e) => i18n.t_args("crypt-err-read", &[("name", &name(p)), ("reason", &md(&reason(i18n, &e.to_string())))]),
+        Error::Write(e) => i18n.t_args("crypt-err-write", &[("reason", &md(&reason(i18n, &e.to_string())))]),
     }
 }
 
@@ -153,7 +153,7 @@ fn skip(i18n: &I18n, why: &Skip) -> String {
         Skip::Link => i18n.t("crypt-skip-link"),
         Skip::NotAFile => i18n.t("crypt-skip-not-file"),
         Skip::Name => i18n.t("crypt-skip-name"),
-        Skip::Unreadable(e) => i18n.t_args("crypt-skip-unreadable", &[("reason", e)]),
+        Skip::Unreadable(e) => i18n.t_args("crypt-skip-unreadable", &[("reason", &reason(i18n, e))]),
     }
 }
 
@@ -163,6 +163,11 @@ pub(crate) fn still_there(i18n: &I18n, kept: &[(std::path::PathBuf, Left)]) -> N
     with_guide(i18n, told(i18n, crate::crypt_left::title(i18n, kept.len()), ["", ""], vec![part]), HELP)
 }
 
+/// What the system said, in the words the program has for it ("access denied"); any other as it is.
+fn reason(i18n: &I18n, e: &str) -> String {
+    i18n.told_known(e).unwrap_or_else(|| e.to_string())
+}
+
 /// Plain text, as the reasons of every list.
 fn left_why(i18n: &I18n, why: &Left) -> String {
     match why {
@@ -170,8 +175,8 @@ fn left_why(i18n: &I18n, why: &Left) -> String {
         Left::NoCopy => i18n.t("crypt-left-no-copy"),
         Left::Stopped => i18n.t("crypt-left-stopped"),
         Left::NotEmpty => i18n.t("crypt-left-not-empty"),
-        Left::Refused(e) => i18n.t_args("crypt-left-refused", &[("reason", e)]),
-        Left::Ruined(e) => plain(&i18n.t_args("crypt-left-ruined", &[("reason", &md(e))])),
+        Left::Refused(e) => i18n.t_args("crypt-left-refused", &[("reason", &reason(i18n, e))]),
+        Left::Ruined(e) => plain(&i18n.t_args("crypt-left-ruined", &[("reason", &md(&reason(i18n, e)))])),
     }
 }
 
@@ -190,6 +195,26 @@ mod tests {
     fn all(i18n: &I18n, d: &Done) -> (String, bool, String) {
         let n = encrypted(i18n, d);
         (n.title, n.warning, format!("{}\n{}", n.text, n.copy.unwrap_or_default()))
+    }
+
+    /// A refusal of the system in the user's language, not "Permission denied (os error 13)"; what has
+    /// no words of ours as it came.
+    #[test]
+    fn the_system_in_the_language_of_the_user() {
+        let denied = || std::io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let words = i18n.t("fault-denied-brief");
+            let told = [
+                left_why(&i18n, &Left::Refused(denied().to_string())),
+                left_why(&i18n, &Left::Ruined(denied().to_string())),
+                skip(&i18n, &Skip::Unreadable(denied().to_string())),
+                error(&i18n, &Error::Write(denied())),
+                error(&i18n, &Error::Read("/made/up/a.jpg".into(), denied())),
+            ];
+            assert!(told.iter().all(|t| t.contains(&words) && !t.contains("os error")), "{told:?}");
+            assert!(left_why(&i18n, &Left::Refused("made-up reason".into())).ends_with("made-up reason"));
+        }
     }
 
     /// The title says whether something was left out or left there; what is ruined, still readable
