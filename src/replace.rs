@@ -78,7 +78,7 @@ pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Resul
 }
 
 /// The chunks of `data`, all of it in one.
-fn whole(data: impl Into<bytes::Bytes>) -> Chunks {
+pub(crate) fn whole(data: impl Into<bytes::Bytes>) -> Chunks {
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     let _ = tx.try_send(Ok(data.into()));
     rx

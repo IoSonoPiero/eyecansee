@@ -83,7 +83,8 @@ pub(super) async fn write(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
     };
     // What was kept of a file that had this name is not this one (#357).
     crate::open_copy::forget(op, path);
-    r
+    // An error names the file, never the hidden one.
+    r.map_err(|(id, detail)| (id, detail.replace(source::name(&hidden), source::name(path))))
 }
 
 /// The file written under its own name from the start, taken while free, as before D16D.

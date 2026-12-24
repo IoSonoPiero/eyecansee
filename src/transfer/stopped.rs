@@ -1,0 +1,312 @@
+//! A paste that stops in order leaves nothing of the file under way (D16D; Piero, 24/12): Cancel, an
+//! original that cannot be read to its end, a write refused, a full disk, a name taken before the
+//! last rename. On this computer and on an SFTP server, also over a connection that has just
+//! dropped. What a program killed leaves is in `replace::fresh::tests`. Made-up names and contents.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::sftp::tests::fake;
+
+/// What stops the paste, once half a file is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stop {
+    Cancel,
+    /// The original cut short while it is read.
+    Read,
+    /// The disk or the server refuses the bytes from a point on.
+    Write,
+    /// Another program makes a file with the name before the rename.
+    Taken,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    Copy,
+    Move,
+    Replace,
+    MoveReplace,
+    KeepBoth,
+    /// A folder new there.
+    Folder,
+    MoveFolder,
+    /// A folder merged into one there, with other files.
+    Merge,
+}
+use How::*;
+
+const FILES: [How; 5] = [Copy, Move, Replace, MoveReplace, KeepBoth];
+const ALL: [How; 8] = [Copy, Move, Replace, MoveReplace, KeepBoth, Folder, MoveFolder, Merge];
+
+fn store(dir: &Path) -> Store {
+    Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap())
+}
+
+/// A new folder, never one of another test under way.
+fn temp(what: &str) -> PathBuf {
+    static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = MADE.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("eyecansee-stopped-{what}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+async fn put(op: &Store, path: &str, data: &[u8]) {
+    op.write_chunks(path, data.len() as u64, crate::replace::whole(data.to_vec())).await.unwrap();
+}
+
+/// The files below `top`, hidden ones too, with their sizes.
+async fn there(op: &Store, top: &str) -> Vec<(String, u64)> {
+    let mut all = op.walk(top, &Progress::default()).await.unwrap();
+    all.sort();
+    all
+}
+
+/// The place a paste goes to.
+struct Place<'a> {
+    op: &'a Store,
+    top: &'a str,
+    /// The big file's name: a server of the tests refuses the bytes of a "full-…".
+    big: &'a str,
+    size: u64,
+    /// The connection to the server dropped too, as the paste stops.
+    cut: bool,
+    /// Done once the original is made, before the paste.
+    begin: fn(),
+}
+
+/// One paste stopped, and what must be true then.
+async fn stopped(place: &Place<'_>, stop: Stop, how: How) {
+    let Place { op, top, big, size, cut, begin } = *place;
+    let what = format!("{how:?} stopped by {stop:?}, connection dropped: {cut}");
+    let from = temp("from");
+    std::fs::create_dir(from.join("f")).unwrap();
+    let folder = matches!(how, Folder | MoveFolder | Merge);
+    let (src, dest) = if folder { (format!("f/{big}"), format!("{top}f/{big}")) } else { (big.to_string(), format!("{top}{big}")) };
+    // Its bytes are zeros: nothing of it is on the disk of the tests.
+    std::fs::File::create(from.join(&src)).unwrap().set_len(size).unwrap();
+    std::fs::write(from.join("f/1.jpg"), "small").unwrap();
+    if matches!(how, Replace | MoveReplace | KeepBoth) {
+        put(op, &dest, b"theirs").await;
+    }
+    if how == Merge {
+        op.create_dir(&format!("{top}f/")).await.unwrap();
+        put(op, &format!("{top}f/other.jpg"), b"theirs").await;
+    }
+    let before = there(op, top).await;
+    let item = if folder { "f/".to_string() } else { src.clone() };
+    let choices = HashMap::from([(item.clone(), if how == KeepBoth { Choice::KeepBoth } else { Choice::Replace })]);
+    let clip = Clip { op: store(&from), base: "test-stopped-a://".into(), paths: vec![item], cut: matches!(how, Move | MoveReplace | MoveFolder), text: String::new() };
+    let p = Progress::default();
+    let halfway = async {
+        if stop == Stop::Write {
+            return std::future::pending().await;
+        }
+        // Of the big file, not of the small one of a folder, which goes first.
+        let hidden = format!(".{}", big.trim_end_matches(".jpg"));
+        let half = |(n, size): &(String, u64)| crate::source::name(n).starts_with(&hidden) && n.contains(".eyecansee-") && *size > 0;
+        while !op.walk(top, &Progress::default()).await.is_ok_and(|all| all.iter().any(half)) {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        match stop {
+            Stop::Cancel => p.cancel.store(true, Ordering::Relaxed),
+            Stop::Read => std::fs::OpenOptions::new().write(true).open(from.join(&src)).unwrap().set_len(1).unwrap(),
+            Stop::Taken => put(op, &dest, b"another").await,
+            Stop::Write => {}
+        }
+        if let (true, Store::Sftp(server)) = (cut, op) {
+            fake::cut(server).await;
+        }
+    };
+    begin();
+    let pasting = run(&clip, op, "test-stopped-b://", top, &choices, &p);
+    let (mut halfway, mut pasting) = (std::pin::pin!(halfway), std::pin::pin!(pasting));
+    let (gone, r) = tokio::select! {
+        () = &mut halfway => pasting.await,
+        r = &mut pasting => {
+            assert_eq!(stop, Stop::Write, "{what}: ended before it was stopped: {r:?}");
+            r
+        }
+    };
+    // A file not read is left out, and the paste goes on.
+    let failed = p.failed.lock().unwrap().clone();
+    assert!(if stop == Stop::Read { r.is_ok() && !failed.is_empty() } else { r.is_err() }, "{what}: {r:?}, {failed:?}");
+    assert!(gone.is_empty(), "{what}: {gone:?} gone");
+    if stop == Stop::Cancel {
+        assert!(p.done.load(Ordering::Relaxed) < size, "{what}: cancelled too late");
+    }
+    let said = format!("{r:?} {failed:?}");
+    assert!(!said.contains("eyecansee-paste"), "{what}: the hidden name said: {said}");
+    let len = std::fs::metadata(from.join(&src)).unwrap().len();
+    assert_eq!(len, if stop == Stop::Read { 1 } else { size }, "{what}: the original");
+    // Only a move that went on without the file not read takes the other one, whole there.
+    let moved = how == MoveFolder && stop == Stop::Read;
+    let kept = std::fs::read_to_string(from.join("f/1.jpg")).ok();
+    assert_eq!(kept.as_deref(), if moved { None } else { Some("small") }, "{what}: the small original");
+    if moved {
+        assert_eq!(op.read(&format!("{top}f/1.jpg")).await.unwrap(), b"small", "{what}: moved, not whole there");
+    }
+
+    // What was there is as it was; the only new ones are a folder, its small file copied whole, and
+    // the file of the other program.
+    let after = there(op, top).await;
+    assert!(!after.iter().any(|(n, _)| n.contains(".eyecansee-")), "{what}: a hidden file left: {after:?}");
+    assert!(before.iter().all(|b| after.contains(b)), "{what}: {before:?}, then {after:?}");
+    let mut allowed = vec![(format!("{top}f/"), 0), (format!("{top}f/1.jpg"), 5)];
+    if stop == Stop::Taken {
+        allowed.push((dest.clone(), 7));
+        assert_eq!(op.read(&dest).await.unwrap(), b"another", "{what}");
+    }
+    assert!(after.iter().all(|a| before.contains(a) || allowed.contains(a)), "{what}: {before:?}, then {after:?}");
+    if matches!(how, Replace | MoveReplace | KeepBoth) {
+        assert_eq!(op.read(&dest).await.unwrap(), b"theirs", "{what}: the file there");
+    }
+    for name in if folder { vec!["f/"] } else { vec![big] } {
+        let _ = op.delete(&format!("{top}{name}"), crate::source::Deletion::Permanent).await;
+    }
+    std::fs::remove_dir_all(&from).unwrap();
+}
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+/// On this computer: Cancel, an original cut short, a name taken before the rename.
+#[test]
+fn d16d_stopped_in_order_nothing_is_left_here() {
+    let dir = temp("here");
+    let op = store(&dir);
+    let place = Place { op: &op, top: "", big: "big.jpg", size: 512 << 20, cut: false, begin: || {} };
+    rt().block_on(async {
+        for how in ALL {
+            stopped(&place, Stop::Cancel, how).await;
+            stopped(&place, Stop::Read, how).await;
+        }
+        for how in [Copy, Move, Folder, MoveFolder, Merge] {
+            stopped(&place, Stop::Taken, how).await;
+        }
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The largest file this process may write.
+#[cfg(target_os = "linux")]
+fn limit(bytes: u64) {
+    let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: a valid struct, alive for both calls; the signal is only ignored.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut now), 0);
+        now.rlim_cur = bytes.min(now.rlim_max);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &now), 0);
+    }
+}
+
+/// A write refused halfway, by a limit on the size of the files of this process (a process of its
+/// own): the system's own error, as that of a full disk (`d16d_a_full_disk_live`).
+#[cfg(target_os = "linux")]
+#[test]
+fn d16d_a_write_refused_leaves_nothing_here() {
+    if crate::audit_family_1::own_folder("transfer::stopped::d16d_a_write_refused_leaves_nothing_here") {
+        return;
+    }
+    let dir = temp("refused");
+    let op = store(&dir);
+    // The original is longer than that, made before (`set_len` is a write too).
+    let place = Place { op: &op, top: "", big: "big.jpg", size: 16 << 20, cut: false, begin: || limit(3 << 20) };
+    rt().block_on(async {
+        for how in ALL {
+            stopped(&place, Stop::Write, how).await;
+            limit(libc::RLIM_INFINITY);
+        }
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A real disk that fills up, of 8 MB, in a namespace of its own:
+/// `unshare --user --map-root-user --mount <test program> --ignored --exact <this test>`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts a made-up disk: run inside unshare"]
+fn d16d_a_full_disk_live() {
+    let dir = temp("full");
+    let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=8m", "made-up"]).arg(&dir).status().unwrap();
+    assert!(mounted.success(), "inside unshare?");
+    let op = store(&dir);
+    let place = Place { op: &op, top: "", big: "big.jpg", size: 64 << 20, cut: false, begin: || {} };
+    rt().block_on(async {
+        for how in ALL {
+            stopped(&place, Stop::Write, how).await;
+        }
+    });
+    assert!(std::process::Command::new("umount").arg(&dir).status().unwrap().success());
+}
+
+/// On an SFTP server, also with the connection dropped as the paste stops: what was written goes
+/// over a new one.
+#[test]
+fn d16d_stopped_in_order_nothing_is_left_on_a_server() {
+    rt().block_on(async {
+        let (server, _world) = fake::start(&[]).await;
+        let op = Store::Sftp(server);
+        for cut in [false, true] {
+            let place = Place { op: &op, top: "up/", big: "slow-big.jpg", size: 16 << 20, cut, begin: || {} };
+            for how in FILES {
+                stopped(&place, Stop::Cancel, how).await;
+                stopped(&place, Stop::Read, how).await;
+            }
+            for how in [Copy, Move] {
+                stopped(&place, Stop::Taken, how).await;
+            }
+        }
+        let place = Place { op: &op, top: "up/", big: "full-big.jpg", size: 24 << 20, cut: false, begin: || {} };
+        for how in FILES {
+            stopped(&place, Stop::Write, how).await;
+        }
+    });
+}
+
+/// The connection dropped just as the server made the hidden file: it is found again, and the paste
+/// goes on with it.
+#[test]
+fn d16d_the_hidden_file_made_and_not_answered_is_not_left() {
+    rt().block_on(async {
+        let (server, world) = fake::start(&[]).await;
+        let op = Store::Sftp(server);
+        let before = world.up().len();
+        world.lose_open.store(true, Ordering::Relaxed);
+        let written = crate::replace::write_replacing(&op, "up/new.jpg", 4, crate::replace::whole(b"ours".to_vec()), Some(false), None, None).await;
+        assert!(written.is_ok(), "{:?}", written.err());
+        assert_eq!(world.wrote("new.jpg").unwrap(), b"ours");
+        assert_eq!(world.up().len(), before + 1, "{:?}", world.up());
+        assert_eq!(world.renamed.lock().unwrap().len(), 1, "written under its own name");
+    });
+}
+
+/// The same on a real server, folders too, in a new folder that is deleted.
+/// `EYECANSEE_SFTP=sftp://user:password@host:port/folder/ cargo test --release d16d_stopped_server_live -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
+fn d16d_stopped_server_live() {
+    rt().block_on(async {
+        let (op, home, _) = crate::kept::tests::server("EYECANSEE_SFTP").await;
+        let top = format!("{home}eyecansee-stopped-{}/", std::process::id());
+        op.create_dir(&top).await.unwrap();
+        for cut in [false, true] {
+            let place = Place { op: &op, top: &top, big: "big.jpg", size: 96 << 20, cut, begin: || {} };
+            for how in ALL {
+                for stop in [Stop::Cancel, Stop::Read] {
+                    stopped(&place, stop, how).await;
+                    println!("{how:?}, {stop:?}, connection dropped {cut}: nothing left");
+                }
+            }
+            for how in [Copy, MoveFolder] {
+                stopped(&place, Stop::Taken, how).await;
+                println!("{how:?}, name taken, connection dropped {cut}: nothing left");
+            }
+        }
+        op.delete(&top, crate::source::Deletion::Permanent).await.unwrap();
+    });
+}

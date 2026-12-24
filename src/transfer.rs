@@ -35,6 +35,8 @@ mod progress;
 mod renames;
 #[cfg(test)]
 mod replaced_moved;
+#[cfg(test)]
+mod stopped;
 mod synced;
 mod through_pc;
 mod trashes;

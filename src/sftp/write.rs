@@ -35,12 +35,18 @@ impl Server {
     /// rename does not replace, and OpenSSH does not, but some servers do.
     pub(crate) async fn write_hidden(&self, path: &str, hidden: &str, mut chunks: ChunksIn) -> Result<Made, Error> {
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
-        let f = match tokio::join!(self.lstat(path), self.open_file(hidden, flags)) {
+        let (there, mut opened) = tokio::join!(self.lstat(path), self.open_file(hidden, flags));
+        // Made, and the answer lost with the connection: asked again, its name was taken, by itself.
+        // Any other file there is not ours, and is never deleted.
+        let ours = opened.is_ok() || self.size(hidden).await == Ok(0);
+        if ours && opened.is_err() {
+            opened = self.open_file(hidden, OpenFlags::WRITE).await;
+        }
+        let f = match (there, opened) {
             (Err((NOT_FOUND, _)), Ok(f)) => f,
             (there, opened) => {
                 log!("paste {path:?}: name {there:?}, hidden file {:?}", opened.as_ref().err());
-                // Not opened, it may be there and not ours: never deleted.
-                if opened.is_ok() {
+                if ours {
                     drop(opened);
                     let _ = self.delete(hidden).await;
                 }
@@ -95,7 +101,9 @@ impl Server {
         };
         if r.is_err() {
             drop(f);
-            let _ = self.delete(path).await;
+            if let Err(left) = self.delete(path).await {
+                log!("write {path:?} stopped, what was written is left: {left:?}");
+            }
         }
         r
     }
