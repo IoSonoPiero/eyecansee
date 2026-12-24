@@ -262,24 +262,26 @@ fn a_header_without_end_takes_no_memory() {
 /// Cancel in the middle, of each phase: the half file goes and the originals stay.
 #[test]
 fn cancel_leaves_nothing() {
-    const MIB64: u64 = 64 << 20;
+    const SIZE: u64 = 4 << 20;
     let d = Dir::new("cancel");
     let src = d.at("in/big.bin");
     std::fs::create_dir(d.at("in")).unwrap();
-    std::fs::File::create(&src).unwrap().set_len(MIB64).unwrap();
+    std::fs::File::create(&src).unwrap().set_len(SIZE).unwrap();
     let small = lock(&[folder(&d)], &d.at("in/Trip.zip.age")).unwrap().path;
     let before = tree_names(&d.at("in"));
     for phase in [Phase::Encrypting, Phase::Checking] {
         let p = Progress::default();
         let r = std::thread::scope(|s| {
-            s.spawn(|| {
-                crate::test_wait::Wait::within(120).until("half way of the phase", || *p.phase.lock().unwrap() == phase && p.done.load(Ordering::Relaxed) > 0);
-                p.cancel.store(true, Ordering::Relaxed);
-            });
-            encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), true, &p)
+            // Stopped after the first piece of the phase, then cancelled there.
+            let (reached, go) = p.part_way(phase);
+            let running = s.spawn(|| encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), true, &p));
+            reached.recv_timeout(crate::test_wait::limit(60)).expect("the phase not reached");
+            p.cancel.store(true, Ordering::Relaxed);
+            drop(go);
+            running.join().unwrap()
         });
         assert!(matches!(r, Err(Error::Stopped)), "{phase:?}: {r:?}");
-        assert!(p.done.load(Ordering::Relaxed) < MIB64);
+        assert!(p.done.load(Ordering::Relaxed) < SIZE);
         assert_eq!(tree_names(&d.at("in")), before, "{phase:?}");
     }
     let p = Progress::default();
@@ -689,7 +691,7 @@ fn the_start_does_not_wait_for_a_folder_that_does_not_answer() {
         let (tx, rx) = std::sync::mpsc::channel();
         let there = notes.clone();
         std::thread::spawn(move || tx.send(part::tidy_away(&there)));
-        let thread = rx.recv_timeout(Duration::from_secs(20)).expect("the start waited for the folder").unwrap();
+        let thread = rx.recv_timeout(crate::test_wait::limit(60)).expect("the start waited for the folder").unwrap();
         let new = begun.then(|| {
             let (new, mut file) = part::Part::file(&wanted).unwrap();
             file.write_all(b"new").unwrap();

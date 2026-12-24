@@ -1218,13 +1218,16 @@ mod tests {
         let _ = p.kept_why.set((crate::ftp::stopped::NAME, "sposta\u{1} prova".into()));
         let _ = p.begun.set(std::time::Instant::now().checked_sub(std::time::Duration::from_secs(2)).unwrap());
         for (lang, title, first, kept) in [
-            ("it", "Spostato in parte", "1 file spostato in /to/.\n\n2,0 MB in 2 s, ", ".\n\n1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.\nMotivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente."),
-            ("en", "Partly moved", "1 file moved to /to/.\n\n2.0 MB in 2 s, ", ".\n\n1 file not moved\nIt was copied, but the original stayed where it was.\nReason: sposta contains “ prova”, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there."),
+            ("it", "Spostato in parte", "1 file spostato in /to/.\n\n2,0 MB in ", ".\n\n1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.\nMotivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente."),
+            ("en", "Partly moved", "1 file moved to /to/.\n\n2.0 MB in ", ".\n\n1 file not moved\nIt was copied, but the original stayed where it was.\nReason: sposta contains “ prova”, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there."),
         ] {
             let part = super::quiet_copy(&crate::i18n::I18n::new(lang), true, ["/to/"; 2], &Ok(()), &p);
             assert_eq!((part.title.as_str(), part.warning), (title, true));
             let copy = part.copy.replace(crate::human::NBSP, " ");
-            assert!(copy.starts_with(first) && copy.ends_with(kept), "{copy}");
+            assert!(copy.ends_with(kept), "{copy}");
+            // "2 s, …", or some more on a slow computer: the clock goes on while the test does.
+            let secs = copy.strip_prefix(first).and_then(|c| c.split_once(" s, ")).and_then(|(secs, _)| secs.parse::<u64>().ok());
+            assert!(secs.is_some_and(|s| s >= 2), "{copy}");
             assert_eq!(part.text.split("\n\n").count(), 3, "{}", part.text);
         }
         // No file moved at all: the first sentence says they were copied, the title is the same.

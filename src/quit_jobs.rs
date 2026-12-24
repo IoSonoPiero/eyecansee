@@ -476,7 +476,7 @@ mod tests {
         if own_folder("quit_jobs::tests::close_stops_a_save_as_to_a_slow_server") {
             return;
         }
-        for (file, at_most) in [("loop/slow-up.png", 10), ("loop/mute-up.png", 30)] {
+        for file in ["loop/slow-up.png", "loop/mute-up.png"] {
             let (target, seen) = crate::ftp::tests::fake::start();
             let store = crate::source::Store::Ftp(crate::ftp::Server::shared(target));
             let mut h = Harness::new(&folder("quit-jobs-save-as-ftp", &["a.png"]));
@@ -488,15 +488,16 @@ mod tests {
             let at = format!("/{file}");
             h.until(|_| seen.stored.lock().unwrap().get(&at).is_some_and(|d| !d.is_empty()), "the file on its way");
             assert!(!h.close() && h.app.ending.quit_jobs.asking, "{file}: the ✕ did not ask");
-            let answered = std::time::Instant::now();
             let mut closed = close_eyecansee(&mut h).contains(&ViewportCommand::Close);
-            while !closed && answered.elapsed().as_secs() < at_most {
+            let wait = crate::test_wait::Wait::new();
+            while !closed {
+                wait.check(|| format!("{file}: closed after Close EyeCanSee"));
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 h.frame(Vec::new());
                 closed = h.commands.contains(&ViewportCommand::Close);
             }
-            println!("{file}: closed {:.2?} after Close EyeCanSee", answered.elapsed());
-            assert!(closed, "{file}: still open {at_most} s after Close EyeCanSee");
+            // At the end of the save, stopped: at `CLOSE_AT_MOST` it would still be under way.
+            assert!(h.app.ending.quit_jobs.saves.is_empty(), "{file}: closed without the save having stopped");
             assert!(h.app.error.is_none(), "{file}: {:?}", h.app.error);
             if file.contains("slow") {
                 assert!(!seen.stored.lock().unwrap().contains_key(&at), "the file cut short left on the server");

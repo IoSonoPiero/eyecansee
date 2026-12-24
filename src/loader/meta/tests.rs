@@ -93,13 +93,13 @@ fn pages_counted_without_reading_the_file() {
                 // As a version before #439 kept them.
                 let old = Info { pixels: Some([3, 2]), ..Info::default() };
                 thumbcache::save_info(&base, &file, &old);
-                assert!(thumbcache::written(WRITTEN_WITHIN));
+                assert!(thumbcache::written(crate::test_wait::limit(60)));
                 crate::source::BYTES_READ.with(|n| n.set(0));
                 let store = Store::Dal(op.clone());
                 let info = crate::thumb_queue::file_info(&store, &base, &file, Read::No).await;
                 assert_eq!(info, Some(Info { pages: wanted, ..old }), "{name}, {place}");
                 assert!(crate::source::BYTES_READ.with(std::cell::Cell::get) <= 256 * 1024, "{name}, {place}: read whole");
-                assert!(thumbcache::written(WRITTEN_WITHIN));
+                assert!(thumbcache::written(crate::test_wait::limit(60)));
                 assert_eq!(thumbcache::load_info(&base, &file).unwrap().pages, wanted, "kept");
             }
         }
@@ -134,7 +134,7 @@ fn details_view_never_reads_a_file_whole() {
             op.write(name, bytes.clone()).await.unwrap();
             let file = File { path: name.into(), size: bytes.len() as u64, modified: String::new() };
             thumbcache::save(&base, &file, &image::DynamicImage::new_rgb8(40, 20));
-            assert!(thumbcache::written(WRITTEN_WITHIN));
+            assert!(thumbcache::written(crate::test_wait::limit(60)));
             let store = Store::Dal(op.clone());
             crate::source::BYTES_READ.with(|n| n.set(0));
             let info = crate::thumb_queue::file_info(&store, &base, &file, Read::Start).await;

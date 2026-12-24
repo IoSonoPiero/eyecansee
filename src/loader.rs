@@ -1316,7 +1316,7 @@ mod tests {
         let held = old.full.clone().try_acquire_many_owned(2).unwrap();
         let generation = old.next_generation();
         old.load_full(generation, 0, "a.png".into(), None, crate::view_memory::Wanted::Shown);
-        let wait = crate::test_wait::Wait::within(30);
+        let wait = crate::test_wait::Wait::new();
         while Arc::strong_count(&old.full) == idle + 1 {
             wait.check(|| "the request's start".into());
             std::thread::yield_now();

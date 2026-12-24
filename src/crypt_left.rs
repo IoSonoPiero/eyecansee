@@ -66,7 +66,11 @@ fn asked(i18n: &I18n, files: &[Remaining]) -> String {
 impl App {
     /// The end of the tidying of the start (`crypt::tidy`), if there is one, waited for on a thread.
     pub(crate) fn crypt_left_at_start(&self, ctx: &egui::Context) {
-        let Some(tidying) = crate::crypt::tidying() else { return };
+        let Some(tidying) = crate::crypt::tidying() else {
+            #[cfg(test)]
+            tests::FOLLOWED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return;
+        };
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         crate::logging::spawn_named("crypt-left", move || {
             if let Ok(left) = tidying.join()
@@ -75,6 +79,8 @@ impl App {
                 let _ = tx.send(Msg::OriginalsLeft(left));
                 ctx.request_repaint();
             }
+            #[cfg(test)]
+            tests::FOLLOWED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
     }
 

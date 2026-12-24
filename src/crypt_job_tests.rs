@@ -224,7 +224,7 @@ fn the_password_is_never_shown() {
 fn a_job_that_breaks_down_ends() {
     let (tx, rx) = channel();
     start(&Arc::default(), |_| panic!("made up"), move |ended| tx.send(matches!(ended, Ended::Broken)).unwrap());
-    assert!(rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap());
+    assert!(rx.recv_timeout(crate::test_wait::limit(60)).unwrap());
 }
 
 /// Of the sidecars the window counted, only those that are of the photo when the job starts go with

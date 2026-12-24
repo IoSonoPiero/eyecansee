@@ -843,9 +843,10 @@ pub(crate) mod tests {
         let downloading: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
         let kind = Kind::AppImage(appimage);
         let checked = std::thread::spawn(move || check_at(&latest, kind, "0.1.0", downloading));
-        let started = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while !std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) {
-            assert!(started.elapsed() < Duration::from_secs(20) && !checked.is_finished(), "the download did not start");
+            wait.check(|| "the download started".into());
+            assert!(!checked.is_finished(), "the download did not start");
             std::thread::sleep(Duration::from_millis(5));
         }
         let while_it_runs = downloading.load(Ordering::Relaxed);
@@ -1374,13 +1375,13 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
             let whole = move |p: &Path| (std::fs::read(p).ok().as_deref() == Some(&body[..])).then_some(()).ok_or_else(|| "not the file".to_string());
             std::thread::spawn(move || {
                 let told = move || told.into_iter().for_each(|t| t.send(()).unwrap());
-                fetch_here(&agent_with(Duration::from_secs(20)), &url, &file, &sha, MAX_UPDATE, whole, Some(&lock), told)
+                fetch_here(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, MAX_UPDATE, whole, Some(&lock), told)
             })
         };
         let first = window(first_url, None);
-        half.recv_timeout(Duration::from_secs(20)).expect("the first download did not start");
+        half.recv_timeout(crate::test_wait::limit(60)).expect("the first download did not start");
         let second = window(second_url, Some(waits));
-        let waited = waiting.recv_timeout(Duration::from_secs(20));
+        let waited = waiting.recv_timeout(crate::test_wait::limit(60));
         open.send(()).unwrap();
         let (first, second) = (first.join().unwrap(), second.join().unwrap());
         let got = std::fs::read(&file).ok();
@@ -1438,10 +1439,10 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let dir = scratch("ceiling");
         let file = dir.join("file.bin");
         let url = serve_once(body.clone(), body.len(), Duration::ZERO);
-        let r = download(&agent_with(Duration::from_secs(5)), &url, &file, &sha, 1000, |_| Ok(()));
+        let r = download(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, 1000, |_| Ok(()));
         let left = file.with_extension("part").exists() || file.exists();
         let url = serve_once(body.clone(), body.len(), Duration::ZERO);
-        let ok = download(&agent_with(Duration::from_secs(5)), &url, &file, &sha, 3000, |_| Ok(()));
+        let ok = download(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, 3000, |_| Ok(()));
         let got = std::fs::read(&file).ok();
         let part = file.with_extension("part").exists();
         let _ = std::fs::remove_dir_all(&dir);

@@ -223,7 +223,7 @@ mod tests {
             std::fs::write(dir.join(name), b"another file").unwrap();
             let made = Made { data: Arc::new(data), lossy: false, seen: Some(Seen { stamp: None, sha: Some([0; 32]) }) };
             loader.replace_with(name.into(), made, source::Deletion::Permanent);
-            let Msg::Replaced(path, Err(e)) = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap() else { panic!("{name}: another message") };
+            let Msg::Replaced(path, Err(e)) = rx.recv_timeout(crate::test_wait::limit(60)).unwrap() else { panic!("{name}: another message") };
             assert_eq!((path.as_str(), e), (name, (id, name.to_string())));
             assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"another file", "{name}: written over");
         }

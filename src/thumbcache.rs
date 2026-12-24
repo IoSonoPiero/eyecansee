@@ -490,6 +490,10 @@ thread_local! {
     pub(crate) static WAITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Tests: the calls of `written` of the whole process, each with its question sent to the writer.
+#[cfg(test)]
+pub(crate) static WRITTEN_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Waits, `within` at most, until the writer has committed everything sent to it before: what was
 /// saved just before (a thumbnail just made and its details) can be read then. False if it was
 /// still busy (a slow disk, a VACUUM). It blocks: never on the window's thread.
@@ -501,6 +505,8 @@ pub fn written(within: Duration) -> bool {
     forget("", Vec::new(), move || {
         let _ = tx.send(());
     });
+    #[cfg(test)]
+    WRITTEN_ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     rx.recv_timeout(within).is_ok()
 }
 
@@ -740,7 +746,7 @@ impl Held {
             let _ = stopped.send(());
             let _ = wait.recv();
         });
-        held.recv_timeout(Duration::from_secs(30)).expect("the cache's writer not held");
+        held.recv_timeout(crate::test_wait::limit(60)).expect("the cache's writer not held");
         Held { _release: release }
     }
 }
@@ -762,10 +768,10 @@ impl Busy {
         Busy
     }
 
-    /// Openings fail for `long` from the first one, with an error that is not "busy" (a folder
-    /// without rights, say): not tried again at once.
-    fn failing_for(long: Duration) -> Busy {
-        *BUSY.lock().unwrap() = Some((long, None, rusqlite::ffi::SQLITE_CANTOPEN));
+    /// Openings fail until this is dropped, with an error that is not "busy" (a folder without
+    /// rights, say): not tried again at once.
+    fn failing() -> Busy {
+        *BUSY.lock().unwrap() = Some((Duration::MAX, None, rusqlite::ffi::SQLITE_CANTOPEN));
         Busy
     }
 
@@ -838,14 +844,14 @@ mod tests {
         // Made-up file and details, of no real picture.
         let (source, file) = ("test-again://", File { path: "again.jpg".into(), size: 30, modified: "made up".into() });
         let info = Info { pixels: Some([30, 20]), ..Default::default() };
-        let failing = Busy::failing_for(Duration::from_millis(300));
+        let failing = Busy::failing();
         assert_eq!(load_info(source, &file), None);
         save_info(source, &file, &info);
-        std::thread::sleep(Duration::from_secs(6));
         drop(failing);
-        save_info(source, &file, &info);
-        let start = std::time::Instant::now();
-        while load_info(source, &file).is_none() && start.elapsed() < Duration::from_secs(10) {
+        // Neither is tried again before `OPEN_AGAIN_AFTER`: sent and read until then.
+        let wait = crate::test_wait::Wait::new();
+        while load_info(source, &file).is_none() && !wait.over() {
+            save_info(source, &file, &info);
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(load_info(source, &file), Some(info), "not written, or not read, once the cache opens");

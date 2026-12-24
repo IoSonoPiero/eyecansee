@@ -220,14 +220,6 @@ mod info_tests {
     use crate::loader::INFOS_ASKED;
     use crate::thumb_details::version;
 
-    /// Some frames, for the answers on their way.
-    fn frames(h: &mut Harness) {
-        for _ in 0..10 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-    }
-
     /// Question 5 of 16/12 (MIN): a thumbnail just made comes to the grid before the cache's
     /// writer has written it and its details; the grid asked its details again at once, found
     /// nothing in the cache, and the file stayed asked, with its size only, until the folder was
@@ -244,7 +236,8 @@ mod info_tests {
         let v = version(&h.app.files()[0]);
         h.until(|app| app.thumb_state.generated.contains(&0), "the thumbnail of a.png made");
         h.until(|app| app.thumb_state.info_asked.contains(&v), "its details asked again");
-        frames(&mut h);
+        // Waiting for the writer; asked without waiting, the answer without details would come first.
+        h.until(|_| crate::thumbcache::WRITTEN_ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0, "the details waiting for the cache's writer");
         drop(held);
         h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png under its thumbnail");
     }
@@ -271,7 +264,6 @@ mod info_tests {
         changed.files.push(b);
         let open = h.app.dir.clone();
         h.app.swap_listing(&open, changed);
-        frames(&mut h);
         h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png after the folder changed");
     }
 
@@ -346,8 +338,8 @@ mod phone_info_tests {
         h.until(|app| app.files().len() == 10, "the folder of the phone listed");
         h.until_within(120, |app| (0..10).all(|i| app.thumb_state.generated.contains(&i)), "the thumbnails made");
         let with_pixels = |app: &crate::App| app.files().iter().filter(|f| app.thumb_state.thumb_infos.get(&version(f)).and_then(|i| i.pixels).is_some()).count();
-        let start = std::time::Instant::now();
-        while with_pixels(&h.app) < 10 && start.elapsed() < std::time::Duration::from_secs(10) {
+        let wait = crate::test_wait::Wait::new();
+        while with_pixels(&h.app) < 10 && !wait.over() {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -355,7 +347,7 @@ mod phone_info_tests {
         drop(h);
         drop(busy);
         unregister_virtual_device(device.location_id);
-        assert!(got == 10, "{} of 10 without pixels, 10 s after the last thumbnail", 10 - got);
+        assert!(got == 10, "{} of 10 without pixels, long after the last thumbnail", 10 - got);
     }
 }
 

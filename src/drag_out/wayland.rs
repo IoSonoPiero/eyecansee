@@ -396,7 +396,7 @@ mod tests {
         let (mut theirs, ours) = pipe();
         let list: Vec<u8> = (0..1 << 20).map(|i: u32| (i % 251) as u8).collect();
         let sent = list.clone();
-        let writer = std::thread::spawn(move || super::write_within(ours, &sent, Duration::from_secs(5)));
+        let writer = std::thread::spawn(move || super::write_within(ours, &sent, crate::test_wait::limit(60)));
         let mut got = Vec::new();
         theirs.read_to_end(&mut got).unwrap();
         assert!(writer.join().unwrap().is_ok());

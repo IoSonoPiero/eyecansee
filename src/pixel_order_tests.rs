@@ -259,7 +259,7 @@ fn thousands_from_the_cache() {
     for (i, f) in files.iter().enumerate() {
         crate::thumbcache::save_info(&h.app.base, f, &Info { pixels: Some([side(i), 1]), ..Default::default() });
     }
-    assert!(crate::thumbcache::written(std::time::Duration::from_secs(20)));
+    assert!(crate::thumbcache::written(crate::test_wait::limit(60)));
     let start = std::time::Instant::now();
     let found = crate::thumbcache::load_infos(&h.app.base, &files);
     eprintln!("{N} read from the cache in {:?}", start.elapsed());

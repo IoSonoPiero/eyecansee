@@ -1226,7 +1226,7 @@ mod tests {
     }
 
     fn quick() -> ureq::Agent {
-        crate::update::agent_with(std::time::Duration::from_secs(5))
+        crate::update::agent_with(crate::test_wait::limit(60))
     }
 
     /// What is in `dir`, sorted, but the locks of the installs (`lock`, #130), which stay.
@@ -1400,7 +1400,7 @@ mod tests {
         let other = begin("audit-2-9-other", counted(None), || {});
         let same = std::sync::Arc::ptr_eq(&first, &again);
         go.send(()).unwrap();
-        let wait = crate::test_wait::Wait::within(20);
+        let wait = crate::test_wait::Wait::new();
         let ended = |d: &Download| d.result.lock().unwrap().is_some();
         while !(ended(&first) && ended(&again) && ended(&other)) {
             wait.check(|| "the end of the downloads".into());

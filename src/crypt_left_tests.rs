@@ -39,13 +39,18 @@ fn start(dir: &Path) -> Harness {
     h
 }
 
-/// The start has followed the notes, and has nothing to ask.
-fn nothing_asked(h: &mut Harness) {
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(500);
-    while std::time::Instant::now() < end {
+/// The starts that followed the notes to their end, what they found sent to the window.
+pub(super) static FOLLOWED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A start of EyeCanSee on `dir` that has followed the notes, and has nothing to ask.
+fn nothing_asked(dir: &Path) {
+    let followed = || FOLLOWED.load(std::sync::atomic::Ordering::SeqCst);
+    let before = followed();
+    let mut h = start(dir);
+    h.until(|_| followed() > before, "the notes followed");
+    for _ in 0..3 {
         h.frame(Vec::new());
         assert!(!h.app.crypt_left_asking() && h.app.crypt.left.waiting.is_empty(), "asked");
-        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -89,7 +94,7 @@ fn later_then_deleted() {
     press(&mut h, 1);
     h.until(|a| !a.crypt_left_asking() && !file.exists() && !note.exists(), "deleted");
     assert!(dir.join(format!("{}.age", HIDDEN[0])).exists() && dir.join("a.png").exists() && h.app.notice.is_none());
-    nothing_asked(&mut start(&dir));
+    nothing_asked(&dir);
 }
 
 /// The file gone: the note too, without a window. Its disk not connected: no window, the note stays.
@@ -103,11 +108,11 @@ fn gone_or_away_nothing_is_asked() {
     let note = cut_short(&stick, &HIDDEN[..1], true);
     let away = stick.with_file_name("unplugged");
     std::fs::rename(&stick, &away).unwrap();
-    nothing_asked(&mut start(&dir));
+    nothing_asked(&dir);
     assert!(note.exists(), "forgotten with its disk away");
     std::fs::rename(&away, &stick).unwrap();
     std::fs::remove_file(stick.join(HIDDEN[0])).unwrap();
-    nothing_asked(&mut start(&dir));
+    nothing_asked(&dir);
     assert!(!note.exists(), "the note of a file gone stays");
 }
 
@@ -200,7 +205,7 @@ fn nothing_asked_of_one_written_over() {
         let note = cut_short(&dir, &HIDDEN[..1], sealed);
         let text = std::fs::read_to_string(&note).unwrap();
         std::fs::write(&note, format!("{}over\0end", text.strip_suffix("\0end").unwrap())).unwrap();
-        nothing_asked(&mut start(&dir));
+        nothing_asked(&dir);
         assert!(dir.join(HIDDEN[0]).exists() && note.exists(), "sealed {sealed}");
         std::fs::remove_file(&note).unwrap();
     }

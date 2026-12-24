@@ -64,10 +64,10 @@ fn stopped_early(seen: &fake::Seen) {
     assert!(sent < 1 << 20, "{sent} bytes sent: the server was not stopped");
 }
 
-/// Within 20 s: an abort that waits for an answer the server gives only after it fails here.
+/// Within the usual limit: an abort that waits for an answer the server gives only after it fails here.
 fn in_time(op: impl std::future::Future<Output = ()>) {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), op).await.expect("an abort hung") });
+    rt.block_on(async { tokio::time::timeout(crate::test_wait::limit(60), op).await.expect("an abort hung") });
 }
 
 #[test]

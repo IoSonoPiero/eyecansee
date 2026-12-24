@@ -570,11 +570,14 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
-        let wait = |h: &mut Harness| {
-            for _ in 0..5 {
+        // Asked for, and not read yet: held.
+        let until_asked = |h: &mut Harness, d: &PathBuf| {
+            let wait = crate::test_wait::Wait::new();
+            while !matches!(&state(&h.ctx).lock().unwrap().dir, Some((asked, None)) if asked == d) {
+                wait.check(|| format!("{d:?} being read"));
                 h.frame(Vec::new());
-                std::thread::sleep(std::time::Duration::from_millis(20));
             }
+            h.frame(Vec::new());
         };
         h.ctx.memory_mut(|m| m.request_focus(address_id()));
         h.app.address.clear();
@@ -584,7 +587,7 @@ mod tests {
         h.key(Key::Tab);
         assert_eq!(h.app.address, format!("{base}slow/"));
         // "slow" still being read: the second Tab stays in the field and changes nothing.
-        wait(&mut h);
+        until_asked(&mut h, &slow);
         h.key(Key::Tab);
         h.frame(Vec::new());
         assert!(focused(&h), "Tab while the folder is read left the field");
@@ -596,7 +599,7 @@ mod tests {
         assert_eq!(h.app.address, format!("{base}slow/inside/"));
         assert!(focused(&h), "Tab took the folder inside: the keyboard stays");
         // "inside" still being read: Shift + Tab leaves all the same.
-        wait(&mut h);
+        until_asked(&mut h, &inside);
         h.key_with(Key::Tab, egui::Modifiers::SHIFT);
         // The keyboard goes back to the control before in the next frame.
         h.frame(Vec::new());
