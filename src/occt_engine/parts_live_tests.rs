@@ -133,6 +133,7 @@ impl Files {
         files.face("third.stp", 5);
         files.face("inner/inner.stp", 7);
         files.face("../other/outside.stp", 7);
+        files.face("../other/beside.stp", 7);
         Some(files)
     }
 
@@ -183,15 +184,59 @@ fn occt_engine_parts_beside_live() {
     assert_eq!(f.parts(&["beside.stp", "third.stp", "perch\u{e9}.stp"]), Ok(1 + 2 + 3 + 2));
 }
 
-/// Every other name is a part that is missing: the rest of the model opens.
+/// A path that, read as text, leads to a file beside the one opened is the same as its name.
 #[test]
 #[ignore = "needs the CAD engine: EYECANSEE_OCCT"]
-fn occt_engine_parts_outside_live() {
-    let Some(f) = Files::new("parts-outside") else { return };
+fn occt_engine_parts_beside_by_path_live() {
+    let Some(f) = Files::new("parts-by-path") else { return };
+    let whole = step_text(&f.folder.join("beside.stp"));
+    let slashes = f.folder.to_str().unwrap().replace('\\', "/");
+    let mut taken = vec![
+        whole.clone(),
+        format!("{slashes}/beside.stp"),
+        format!("{slashes}/./beside.stp"),
+        format!("{slashes}/inner/../beside.stp"),
+        format!("{slashes}/../folder/beside.stp"),
+        "./beside.stp".into(),
+        "././beside.stp".into(),
+        "inner/../beside.stp".into(),
+        "inner/./deeper/../../beside.stp".into(),
+        // A folder that is not there: it is only text.
+        "made-up/../beside.stp".into(),
+        "./perch\\X2\\00E9\\X0\\.stp".into(),
+        r"\X\2E\X\2Fbeside.stp".into(),
+        r"inner\X\2F..\X\2Fbeside.stp".into(),
+    ];
+    if cfg!(windows) {
+        taken.extend([r".\\beside.stp", r"inner\\..\\beside.stp", r"inner/..\\beside.stp", "./BESIDE.STP"].map(String::from));
+        taken.extend([whole.to_uppercase(), whole.to_lowercase()]);
+    }
+    for name in &taken {
+        assert_eq!(f.parts(&[name]), Ok(3), "{name}");
+        for k in 0..4 {
+            let mut places = [""; 4];
+            places[k] = name;
+            assert_eq!(f.places(places), Ok(3), "{places:?}");
+        }
+    }
+    // One file under several names, and different ones.
+    assert_eq!(f.parts(&["beside.stp", "./beside.stp", &whole]), Ok(1 + 2 * 3));
+    assert_eq!(f.parts(&["./beside.stp", "inner/../third.stp", "../other/outside.stp"]), Ok(1 + 2 + 3));
+    // The system would go through the link, to the `beside.stp` of the other folder.
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(f.dir.join("other").join("deeper")).unwrap();
+        std::os::unix::fs::symlink(f.dir.join("other").join("deeper"), f.folder.join("away")).unwrap();
+        assert_eq!(f.parts(&["away/../beside.stp"]), Ok(3), "a link to a folder");
+    }
+}
+
+/// Names of other files than those beside the one opened, or of none.
+fn names_elsewhere(f: &Files) -> Vec<String> {
     let outside = step_text(&f.outside());
     let slashes = f.outside().to_str().unwrap().replace('\\', "/");
     let here = slashes.trim_start_matches('/');
-    let refused = [
+    vec![
         outside.clone(),
         slashes.clone(),
         slashes.replace('/', "\\X\\2F"),
@@ -203,9 +248,6 @@ fn occt_engine_parts_outside_live() {
         "./../other/outside.stp".into(),
         "inner/inner.stp".into(),
         r"inner\\inner.stp".into(),
-        "./beside.stp".into(),
-        "inner/../beside.stp".into(),
-        step_text(&f.folder.join("beside.stp")),
         format!("//127.0.0.1/{here}"),
         r"\\\\127.0.0.1\\made-up\\a.stp".into(),
         format!(r"\\\\?\\{outside}"),
@@ -223,7 +265,75 @@ fn occt_engine_parts_outside_live() {
         "COM1.stp".into(),
         "beside.stp.".into(),
         String::new(),
+    ]
+}
+
+/// Paths that lead elsewhere, or that only seem to lead beside the file opened.
+fn paths_elsewhere(f: &Files) -> Vec<String> {
+    let folder = f.folder.to_str().unwrap().replace('\\', "/");
+    let mut paths = vec![
+        "./inner/inner.stp".into(),
+        "inner/../inner/inner.stp".into(),
+        "inner/../../other/outside.stp".into(),
+        "inner/../../folder/beside.stp".into(),
+        "../folder/beside.stp".into(),
+        "folder/beside.stp".into(),
+        format!("{folder}/inner/inner.stp"),
+        format!("{folder}/../other/outside.stp"),
+        format!("{folder}/../beside.stp"),
+        format!("{folder}-2/beside.stp"),
+        format!("{folder}//beside.stp"),
+        format!("{folder}/beside.stp/"),
+        format!("//{}/beside.stp", folder.trim_start_matches('/')),
+        format!("//127.0.0.1/{}/beside.stp", folder.trim_start_matches('/')),
+        format!("file://{folder}/beside.stp"),
+        format!(r"\\\\?\\{}", step_text(&f.folder.join("beside.stp"))),
+        format!(r"\\\\.\\{}", step_text(&f.folder.join("beside.stp"))),
+        ".//beside.stp".into(),
+        "./beside.stp/".into(),
+        "./beside.stp/.".into(),
+        "./beside.stp:a".into(),
+        "./beside.stp::$DATA".into(),
+        "./C:beside.stp".into(),
+        "C:beside.stp".into(),
+        "C:/../beside.stp".into(),
+        "./missing.stp".into(),
+        "./inner".into(),
+        "inner/..".into(),
+        "./".into(),
+        "/".into(),
+        "./NUL".into(),
+        "NUL/../beside.stp".into(),
+        "com1.txt/../beside.stp".into(),
+        ".../../beside.stp".into(),
+        "inner /../beside.stp".into(),
+        "inner./../beside.stp".into(),
+        ".. /beside.stp".into(),
+        "%2e/beside.stp".into(),
+        "inner/%2e%2e/beside.stp".into(),
+        r"\X2\2024\X0\/beside.stp".into(),
+        r"inner/\X2\2025\X0\/beside.stp".into(),
+        r"inner\X2\2215\X0\..\X2\2215\X0\beside.stp".into(),
+        r"inner\X2\FF0F\X0\..\X2\FF0F\X0\beside.stp".into(),
     ];
+    if cfg!(windows) {
+        // Without its drive, and with a drive that is another one.
+        let bare = folder.split_once(':').map_or(folder.as_str(), |(_, bare)| bare);
+        paths.extend([format!("{bare}/beside.stp"), format!("1:{bare}/beside.stp"), format!("{folder}./beside.stp")]);
+    } else {
+        paths.extend([r".\\beside.stp", r"inner\\..\\beside.stp", r"./inner\\..\\beside.stp", "./BESIDE.STP"].map(String::from));
+        paths.push(format!("{}/beside.stp", folder.to_uppercase()));
+    }
+    paths
+}
+
+/// Every other name is a part that is missing: the rest of the model opens.
+#[test]
+#[ignore = "needs the CAD engine: EYECANSEE_OCCT"]
+fn occt_engine_parts_outside_live() {
+    let Some(f) = Files::new("parts-outside") else { return };
+    let outside = step_text(&f.outside());
+    let refused = [names_elsewhere(&f), paths_elsewhere(&f)].concat();
     for name in &refused {
         assert_eq!(f.parts(&[name]), Ok(1), "{name}");
         for k in 0..4 {
@@ -239,7 +349,9 @@ fn occt_engine_parts_outside_live() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(f.outside(), f.folder.join("link.stp")).unwrap();
-        assert_eq!(f.parts(&["link.stp"]), Ok(1), "a link");
+        for name in ["link.stp", "./link.stp", "inner/../link.stp", &step_text(&f.folder.join("link.stp"))] {
+            assert_eq!(f.parts(&[name]), Ok(1), "a link: {name}");
+        }
     }
 }
 
@@ -258,7 +370,10 @@ fn occt_engine_parts_of_parts_live() {
     let (with, without) = (middle("beside.stp"), middle("missing.stp"));
     println!("a part of a part: {with:?} with it, {without:?} without");
     assert!(with.is_ok() && without.is_ok() && with != without);
-    for part in [step_text(&f.outside()).as_str(), "../other/outside.stp", "inner/inner.stp", "middle.stp", "model.stp"] {
+    for part in ["./beside.stp", "inner/../beside.stp", &step_text(&f.folder.join("beside.stp"))] {
+        assert_eq!(middle(part), with, "{part}");
+    }
+    for part in [step_text(&f.outside()).as_str(), "../other/outside.stp", "inner/inner.stp", "middle.stp", "model.stp", "./middle.stp", "inner/../model.stp"] {
         assert_eq!(middle(part), without, "{part}");
     }
 }
@@ -284,6 +399,14 @@ fn occt_engine_parts_windows_paths_live() {
         }
         assert_eq!(f.opened_as(&opened, &[["beside.stp", "", "beside.stp", ""]]), Ok(3), "{}", opened.display());
         assert_eq!(f.opened_as(&opened, &[[&outside, "", &outside, ""]]), Ok(1), "{}", opened.display());
+        // By the folder's whole path: as the file is opened (the prefix of long paths aside), not
+        // by the other way there.
+        let network = opened.to_str().unwrap().starts_with(r"\\localhost\");
+        let by_drive = step_text(&f.folder.join("beside.stp"));
+        let by_network = format!(r"\\\\localhost\\{}", by_drive.replacen(':', "$", 1));
+        for (name, taken) in [(&by_drive, !network), (&by_network, network)] {
+            assert_eq!(f.opened_as(&opened, &[[name, "", name, ""]]), Ok(if taken { 3 } else { 1 }), "{name} in {}", opened.display());
+        }
         println!("tried: {}", opened.display());
     }
 }
