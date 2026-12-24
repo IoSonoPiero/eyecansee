@@ -6,7 +6,6 @@ use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui::ColorImage;
-use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::RawDevelop;
@@ -32,6 +31,10 @@ pub(crate) mod desktop_types;
 
 // JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
 mod jp2;
+
+// The size of a picture as it is shown (D238): in `decode/shown_size.rs`.
+mod shown_size;
+pub use shown_size::{header_shown, quarter};
 
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_limit;
@@ -436,8 +439,7 @@ fn jpeg_scaled_sized(bytes: &[u8], side: u32) -> Result<(DynamicImage, [u32; 2])
     let mut own = [header.width as u32, header.height as u32];
     if let Ok(o) = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).and_then(|mut d| d.orientation()) {
         img.apply_orientation(o);
-        use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-        if matches!(o, Rotate90 | Rotate90FlipH | Rotate270 | Rotate270FlipH) {
+        if quarter(o) {
             own.reverse();
         }
     }
@@ -685,8 +687,7 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
             }
         }
     };
-    let exif = crate::raw_meta::metadata(decoder.as_ref(), &src).and_then(|m| m.exif.orientation).or_else(|| crate::raw_meta::orientation(bytes));
-    if let Some(o) = exif.and_then(|o| Orientation::from_exif(o as u8)) {
+    if let Some(o) = crate::raw_meta::orientation_of(decoder.as_ref(), &src, bytes) {
         img.apply_orientation(o);
     }
     Ok(img)

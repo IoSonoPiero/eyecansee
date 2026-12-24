@@ -307,6 +307,18 @@ fn dng_shape(ifd: &rawler::formats::tiff::IFD) -> Option<([usize; 2], bool)> {
     Some((size, cpp > 1 || cfa))
 }
 
+/// The orientation `decode::raw` turns a developed RAW photo by: rawler's, else the file's own.
+pub(crate) fn orientation_of(decoder: &dyn rawler::decoders::Decoder, src: &RawSource, bytes: &[u8]) -> Option<image::metadata::Orientation> {
+    let exif = metadata(decoder, src).and_then(|m| m.exif.orientation).or_else(|| orientation(bytes));
+    exif.and_then(|o| image::metadata::Orientation::from_exif(o as u8))
+}
+
+/// `orientation_of` the file `bytes`, for its size as it is shown (`decode::header_shown`).
+pub(crate) fn shown_orientation(bytes: &[u8]) -> Option<image::metadata::Orientation> {
+    let src = RawSource::new_from_slice(bytes);
+    orientation_of(raw_decoder(&src).ok()?.as_ref(), &src, bytes)
+}
+
 /// The EXIF orientation of a RAW file as the file holds it, for `decode::raw` when rawler gives
 /// none.
 pub fn orientation(bytes: &[u8]) -> Option<u16> {

@@ -47,8 +47,7 @@ pub fn from_head(head: &[u8], side: u32) -> Option<(DynamicImage, [u32; 2])> {
     let mut own = own;
     if let Some(o) = uint(Tag::Orientation, In::PRIMARY).and_then(|o| u8::try_from(o).ok()).and_then(image::metadata::Orientation::from_exif) {
         thumb.apply_orientation(o);
-        use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-        if matches!(o, Rotate90 | Rotate90FlipH | Rotate270 | Rotate270FlipH) {
+        if crate::decode::quarter(o) {
             own.reverse();
         }
     }
