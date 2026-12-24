@@ -1,6 +1,6 @@
 //! Encrypting and decrypting with a password (#19): which items, the one job under way with its box
-//! in the corner, and its end. The window that asks is `crypt_page`, the work is `crypt_job`, what is
-//! said `crypt_said`.
+//! in the corner, and its end. The windows that ask are `crypt_page` and `decrypt_page`, the work
+//! is `crypt_job`, what is said `crypt_said`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use eframe::egui;
 
 use crate::actions::Act;
 use crate::browser::MenuItem;
-use crate::crypt::{Phase, Progress};
+use crate::crypt::{Error, Phase, Progress};
 use crate::crypt_job::{self, Ended};
 use crate::loader::Msg;
 use crate::save_dialogs::Notice;
@@ -19,13 +19,14 @@ use crate::{App, crypt_said, source};
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) encrypt: Option<crate::crypt_page::Window>,
+    pub(crate) decrypt: Option<crate::decrypt_page::Window>,
     pub(crate) job: Option<Job>,
 }
 
 impl State {
-    /// The window is open.
+    /// One of the two windows is open.
     pub(crate) fn asking(&self) -> bool {
-        self.encrypt.is_some()
+        self.encrypt.is_some() || self.decrypt.is_some()
     }
 }
 
@@ -78,15 +79,19 @@ impl App {
         }
     }
 
-    /// Encrypt… for the Tools menu: label, why it is off, and what it does.
-    pub(crate) fn crypt_item(&self, path: Option<String>) -> (String, Option<String>, Act) {
-        (self.i18n.t("menu-encrypt"), self.encrypted_items(path.clone()).err(), Act::Encrypt(path))
+    /// Encrypt… and Decrypt… for the Tools menu: label, why it is off, and what it does.
+    pub(crate) fn crypt_items(&self, path: Option<String>) -> [(String, Option<String>, Act); 2] {
+        [
+            (self.i18n.t("menu-encrypt"), self.encrypted_items(path.clone()).err(), Act::Encrypt(path.clone())),
+            (self.i18n.t("menu-decrypt"), self.decrypted_item(path.clone()).err(), Act::Decrypt(path)),
+        ]
     }
 
-    /// The same in the right-click menu of an item.
+    /// The same in the right-click menu of an item: Decrypt… only on an encrypted file.
     pub(crate) fn crypt_entries(&self, path: Option<String>) -> Vec<MenuItem> {
-        let (label, off, act) = self.crypt_item(path);
-        vec![Some((label, String::new(), off.map_or(act, Act::Off)))]
+        let sealed = path.as_deref().is_some_and(crate::decode::is_encrypted);
+        let items = self.crypt_items(path).into_iter().take(if sealed { 2 } else { 1 });
+        items.map(|(label, off, act)| Some((label, String::new(), off.map_or(act, Act::Off)))).collect()
     }
 
     /// `job` on a thread of its own, its end told by `Msg::Crypt`. `base`: the place of the items.
@@ -104,6 +109,7 @@ impl App {
     /// The end of the job, also in another place than where it was started.
     pub(crate) fn on_crypt(&mut self, ended: Ended) {
         let Some(job) = self.crypt.job.take() else { return };
+        let asking = self.crypt.decrypt.take_if(|w| w.trying);
         let i18n = &self.i18n;
         let (gone, said) = match ended {
             Ended::Encrypted(Ok(done)) => {
@@ -124,6 +130,12 @@ impl App {
             Ended::Encrypted(Err(e)) => {
                 log!("encrypt: ERROR {e:?}");
                 (Vec::new(), Some(crypt_said::not_encrypted(i18n, &e)))
+            }
+            // Asked again, in the window that waited for it.
+            Ended::Decrypted(Err(Error::WrongPassword)) if asking.is_some() => {
+                log!("decrypt: not the password");
+                self.crypt.decrypt = asking.map(crate::decrypt_page::Window::wrong);
+                return;
             }
             Ended::Decrypted(Err(e)) => {
                 log!("decrypt: ERROR {e:?}");
@@ -152,10 +164,13 @@ impl App {
     }
 
     /// The box of the job under way, in the corner above the others: what it does, the file on its
-    /// way, the bar and Cancel.
+    /// way, the bar and Cancel. Not while the window of Decrypt still tries the password.
     pub(crate) fn crypt_window(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.crypt.job else { return };
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        if self.crypt.decrypt.as_ref().is_some_and(|w| w.trying) {
+            return;
+        }
         let (p, phase) = (&job.progress, job.phase());
         let (title, doing) = match phase {
             Phase::Encrypting => ("crypt-title", "crypt-at-encrypting"),

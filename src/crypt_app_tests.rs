@@ -6,7 +6,6 @@ use eframe::egui::{Key, ViewportCommand};
 
 use super::*;
 use crate::audit_family_1::{Harness, folder, own_folder, own_folder_with};
-use crate::crypt::Error;
 
 const PASSWORD: &str = "Zq9-made-up-pässwörd";
 

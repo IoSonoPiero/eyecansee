@@ -325,6 +325,12 @@ impl App {
             self.cursor = true;
             self.scroll_to_selected = true;
         }
+        // An encrypted file asks its password, over the grid (#19), also when Show leaves it out.
+        let there = || matches!(self.listings.get(&self.dir), Some(Ok(l)) if l.unseen.iter().any(|n| n == source::name(&start)));
+        if crate::decode::is_encrypted(&start) && (found.is_some() || there()) {
+            self.viewing = None;
+            self.open_decrypt(Some(start));
+        }
     }
 
     /// Items deleted, out of their listings together (audit 1.8: the listing was copied once for

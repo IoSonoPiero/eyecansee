@@ -108,6 +108,8 @@ pub struct Kinds {
     pub occt: bool,
     /// PDFs (`decode::is_pdf`: none without the feature `pdf`), shown by the PDF engine.
     pub pdfs: usize,
+    /// Files encrypted with a password (`decode::is_encrypted`): the viewer goes past them.
+    pub encrypted: usize,
 }
 
 #[derive(Clone)]
@@ -166,6 +168,7 @@ impl Listing {
                 magick: any(crate::decode::is_magick),
                 occt: any(crate::occt::occt_name),
                 pdfs: count(crate::decode::is_pdf),
+                encrypted: count(crate::decode::is_encrypted),
             }
         })
     }

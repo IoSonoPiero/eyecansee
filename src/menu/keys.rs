@@ -348,6 +348,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-extract-audio"],
             &["menu-duplicates"],
             &["menu-encrypt"],
+            &["menu-decrypt"],
             &["menu-desktop-icon"],
             &["menu-options"],
         ],

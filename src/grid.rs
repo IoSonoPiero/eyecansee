@@ -328,9 +328,14 @@ impl App {
         match listing.dirs.get(i) {
             Some(dir) => self.set_dir(dir.clone()),
             None => {
+                let file = i - listing.dirs.len();
+                // An encrypted file asks its password (#19): there is nothing to look at.
+                if let Some(f) = listing.files.get(file).filter(|f| crate::decode::is_encrypted(&f.path)) {
+                    return self.open_decrypt(Some(f.path.clone()));
+                }
                 // A place still opening (`opening`) gives way: it would take the viewer away.
                 self.opening = None;
-                self.viewing = Some(i - listing.dirs.len());
+                self.viewing = Some(file);
             }
         }
     }
@@ -358,7 +363,9 @@ impl App {
         if self.thumb_state.thumb_queue_key.as_ref() == Some(&key) {
             return;
         }
-        let order = thumb_order(selected, visible, near, keep, nfiles, |i| self.thumbs.contains_key(&i), |i| {
+        // No thumbnail of an encrypted file, which is not read.
+        let sealed = |i: usize| listing.files.get(i).is_some_and(|f| crate::decode::is_encrypted(&f.path));
+        let order = thumb_order(selected, visible, near, keep, nfiles, |i| self.thumbs.contains_key(&i) || sealed(i), |i| {
             self.thumb_state.generated.contains(&i)
         });
         loader.set_thumb_queue(self.generation, order, || listing.files.clone());

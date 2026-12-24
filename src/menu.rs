@@ -299,8 +299,9 @@ impl App {
             act.set(Some(a));
         }
         entry(ui, act, self.duplicates_off(), item(t("menu-duplicates"), t("key-duplicates")), Act::Duplicates(None));
-        let (label, off, a) = self.crypt_item(None);
-        entry(ui, act, off, item(label, String::new()), a);
+        for (label, off, a) in self.crypt_items(None) {
+            entry(ui, act, off, item(label, String::new()), a);
+        }
         partial_note(ui, partial.get(), &self.i18n);
         ui.separator();
         // Windows only, in the copies that can have one (#210).
@@ -404,12 +405,15 @@ impl App {
             ui.label(self.i18n.t_args("status-folders", &[("n", &l.dirs.len().to_string())]));
             let (videos, audio) = l.played();
             // The PDFs apart, 3D models and CAD drawings among the images (Piero, 12/12).
-            let pdfs = l.kinds().pdfs;
-            if videos + audio + pdfs < l.files.len() {
-                ui.label(self.i18n.t_args("status-images", &[("n", &(l.files.len() - videos - audio - pdfs).to_string())]));
+            let (pdfs, sealed) = (l.kinds().pdfs, l.kinds().encrypted);
+            if videos + audio + pdfs + sealed < l.files.len() {
+                ui.label(self.i18n.t_args("status-images", &[("n", &(l.files.len() - videos - audio - pdfs - sealed).to_string())]));
             }
             if pdfs > 0 {
                 ui.label(self.i18n.t_args("status-documents", &[("n", &pdfs.to_string())]));
+            }
+            if sealed > 0 {
+                ui.label(self.i18n.t_args("status-encrypted", &[("n", &sealed.to_string())]));
             }
             if audio > 0 {
                 ui.label(self.i18n.t_args("status-audio", &[("n", &audio.to_string())]));

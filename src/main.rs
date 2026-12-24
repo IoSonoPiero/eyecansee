@@ -61,14 +61,12 @@ mod convert;
 mod copy_count;
 mod copy_image;
 mod copy_image_app;
-#[cfg_attr(not(test), allow(dead_code, reason = "Decrypt is in no menu yet"))]
 mod crypt;
 mod crypt_app;
-#[allow(dead_code, reason = "Decrypt is in no menu yet")]
 mod crypt_job;
 mod crypt_page;
-#[cfg_attr(not(test), allow(dead_code, reason = "Decrypt is in no menu yet"))]
 mod crypt_said;
+mod decrypt_page;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;

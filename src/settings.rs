@@ -296,7 +296,7 @@ impl Show {
     pub fn allows(self, path: &str) -> bool {
         match self {
             Show::All => true,
-            Show::Images => !crate::decode::is_played(path),
+            Show::Images => !crate::decode::is_played(path) && !crate::decode::is_encrypted(path),
             Show::Videos => crate::decode::is_video(path),
             Show::Audio => crate::decode::is_audio(path),
         }
