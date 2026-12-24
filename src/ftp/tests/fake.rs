@@ -119,6 +119,7 @@
 //!   rename of an item out of the trash is always refused in `/bin-no/`; the first one is made and
 //!   the connection closed without an answer in `/bin-lost/`; it is not made, the server gone as in
 //!   `/down/`, in `/bin-gone/`, nor is that of a sidecar in `/bin-pair/` (`r.CR2`, `r.CR2.xmp`);
+//!   in `/bin-link/` (refused as in `/bin-no/`) and `/bin-link-ok/` `x.jpg` is a link to a folder;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -518,6 +519,14 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("bin-gone", "x.jpg", Kind::File(ELSE)),
     ("bin-gone", ".EyeCanSee-trash", Kind::Dir),
     ("bin-gone/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-link", Kind::Dir),
+    ("bin-link", "x.jpg", Kind::Link("photos/album")),
+    ("bin-link", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-link/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-link-ok", Kind::Dir),
+    ("bin-link-ok", "x.jpg", Kind::Link("photos/album")),
+    ("bin-link-ok", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-link-ok/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
     ("", "bin-pair", Kind::Dir),
     ("bin-pair", "r.CR2", Kind::File(ELSE)),
     ("bin-pair", "r.CR2.xmp", Kind::File(ELSE)),
@@ -927,13 +936,13 @@ impl Seen {
             "hname-lost" if to.ends_with(".eyecansee-old") => (false, Fault::HungUp),
             "hname-gone" if from.ends_with(".eyecansee-new") => (false, Fault::Gone),
             "hname-aside" if folder(from) != "hname-aside" => (false, Fault::Gone),
-            "bin-no" if from_bin => (true, Fault::Refused),
+            "bin-no" | "bin-link" if from_bin => (true, Fault::Refused),
             "bin-lost" if from_bin => (false, Fault::HungUp),
             "bin-gone" if from_bin => (false, Fault::Gone),
             "bin-pair" if from_bin && to.ends_with(".xmp") => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside", "bin-no", "bin-lost", "bin-gone", "bin-pair"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside", "bin-no", "bin-link", "bin-lost", "bin-gone", "bin-pair"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 

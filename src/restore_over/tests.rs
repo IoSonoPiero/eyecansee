@@ -127,6 +127,58 @@ fn a_folder_in_the_way_stops_everything() {
     assert_eq!(f.files(&format!("d/{TRASH_DIR}")), ["a.CR2 = raw", "a.CR2.xmp = xmp"]);
 }
 
+/// An empty folder in the way of a file goes only once the file is back: it was removed first.
+#[test]
+fn an_empty_folder_in_the_way() {
+    let trash = format!("empty/{TRASH_DIR}/");
+    let f = Folder::with("empty", &[(&format!("{trash}b.jpg"), "b")]);
+    let (a, b) = (f.root.join("empty/a.jpg"), f.root.join("empty/b.jpg"));
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    let gone = f.replace(&f.op(), &format!("{trash}a.jpg"), &mut Folders::new());
+    assert!(gone.is_err() && a.is_dir(), "the folder is gone: {gone:?}");
+    let back = f.replace(&f.op(), &format!("{trash}b.jpg"), &mut Folders::new());
+    assert_eq!((back, f.files("empty")), (Ok("empty/b.jpg".to_string()), vec!["b.jpg = b".to_string()]));
+    let mut all: Vec<String> = std::fs::read_dir(f.root.join("empty")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    all.sort();
+    assert_eq!(all, [TRASH_DIR, "a.jpg", "b.jpg"], "something is left hidden");
+    // Closed halfway, the next listing shows it again.
+    std::fs::rename(&a, f.root.join("empty/.a.jpg.eyecansee-aside")).unwrap();
+    let listed = f.rt.block_on(f.op().list("empty/")).unwrap();
+    assert_eq!(listed.dirs, ["empty/a.jpg/"]);
+}
+
+/// A link to a folder in the way: the link goes only once the file is back, and never what it leads
+/// to. On this computer it could not be replaced.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_in_the_way() {
+    let trash = format!("link/{TRASH_DIR}/");
+    let f = Folder::with("link", &[(&format!("{trash}b.jpg"), "b"), ("far/in.jpg", "in")]);
+    for n in ["a.jpg", "b.jpg"] {
+        std::os::unix::fs::symlink("../far", f.root.join("link").join(n)).unwrap();
+    }
+    let gone = f.replace(&f.op(), &format!("{trash}a.jpg"), &mut Folders::new());
+    assert!(gone.is_err() && f.files("link/a.jpg") == ["in.jpg = in"], "the link is gone: {gone:?}");
+    let back = f.replace(&f.op(), &format!("{trash}b.jpg"), &mut Folders::new());
+    assert_eq!((back, f.files("link")), (Ok("link/b.jpg".to_string()), vec!["b.jpg = b".to_string()]));
+    assert_eq!(f.files("far"), ["in.jpg = in"]);
+}
+
+/// The same on an FTP server, which refuses to move the item out of the trash of `/bin-link/`.
+#[test]
+fn a_link_to_a_folder_on_a_server() {
+    let (_, _, seen, r) = on_ftp("bin-link", "x.jpg");
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(names(&seen, "bin-link"), [TRASH_DIR, "x.jpg"]);
+    assert!(!seen.deleted("bin-link", "x.jpg"), "the link was deleted: {r:?}");
+    let (_, _, seen, r) = on_ftp("bin-link-ok", "x.jpg");
+    assert_eq!(r, Ok("bin-link-ok/x.jpg".to_string()));
+    assert_eq!(names(&seen, "bin-link-ok"), [TRASH_DIR, "x.jpg"]);
+    assert!(seen.deleted("bin-link-ok", "x.jpg"), "the link stayed");
+    assert_eq!(names(&seen, "photos/album"), ["x.jpg"], "what the link leads to");
+}
+
 /// The program closed halfway: the disk as it is then, seen by the next listing of the folder, has
 /// the files there under their names. The Restore that goes on leaves nothing hidden.
 #[test]

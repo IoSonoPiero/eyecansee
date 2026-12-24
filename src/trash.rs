@@ -102,10 +102,10 @@ pub fn moving_name_whole(name: &str) -> bool {
     1 + name.len() + MOVING.len() <= NAME_MAX
 }
 
-/// Whether a folder's name is that of a folder a move put aside (`moving_name`): the only hidden
-/// folder `Store::recover` puts back.
+/// Whether a folder's name is that of a folder a move put aside (`moving_name`), or a restore that
+/// replaces it (`aside_name`, D320): the only hidden folders `Store::recover` puts back.
 pub fn moved_aside(name: &str) -> bool {
-    name.starts_with('.') && name.ends_with(MOVING)
+    name.starts_with('.') && (name.ends_with(MOVING) || name.ends_with(ASIDE))
 }
 
 /// The hidden path of the whole new version of `path` while it is copied into `path` in place.

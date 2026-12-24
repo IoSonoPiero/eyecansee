@@ -9,6 +9,9 @@
 //! not go back to the trash either, it is shown under a free one, "a (2).jpg", as Keep both names
 //! it (`show`). What cannot be done now, the server gone, is done at the next listing of its folder
 //! by this process (`LEFT`, `settle`).
+//!
+//! An empty folder in the way and a link to a folder step aside too, the link itself, never what it
+//! leads to; a folder with something in it is not replaced.
 
 use std::sync::Mutex;
 
@@ -19,14 +22,62 @@ use crate::source::{Deletion, Error, Store, aside_name, is_taken, name, parent};
 #[derive(Clone, Debug)]
 struct Item {
     there: String,
+    kind: Kind,
     /// Stepped aside: `old` is there.
     aside: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    File,
+    /// An empty one.
+    Folder,
+    /// To a folder.
+    Link,
+}
+
 impl Item {
+    /// What is at `there`; an error for a folder that is not empty, which is not replaced. On a phone
+    /// a folder's path without the "/" is not found (`aside`), and asking would list its folder once
+    /// more.
+    async fn new(op: &Store, there: String) -> Result<Item, Error> {
+        let folder = format!("{there}/");
+        let kind = if matches!(op, Store::Mtp(_)) || !op.is_dir(&folder).await {
+            Kind::File
+        } else if is_link(op, &folder).await? {
+            Kind::Link
+        } else if op.names(&folder).await?.is_empty() {
+            Kind::Folder
+        } else {
+            return Err(("error-detail", std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty).to_string()));
+        };
+        Ok(Item { there, kind, aside: false })
+    }
+
     /// Its hidden path while it is aside.
     fn old(&self) -> String {
         aside_name(&self.there)
+    }
+
+    /// Deleted, once aside.
+    async fn delete(&self, op: &Store) -> Result<(), Error> {
+        let old = self.old();
+        match self.kind {
+            Kind::Folder => op.remove_empty_dir(&format!("{old}/")).await,
+            // Not on FTP: there the path without the "/" is that of the link, refused for a folder.
+            Kind::Link if !matches!(op, Store::Ftp(_)) => op.remove_link(&old).await,
+            _ => op.delete(&old, Deletion::Permanent).await,
+        }
+    }
+}
+
+/// Whether the folder `path` (ending in "/") is a link to one. On FTP as its listing tells: a server
+/// that shows links as folders does not, and such a link is taken for the folder it leads to.
+async fn is_link(op: &Store, path: &str) -> Result<bool, Error> {
+    match op {
+        Store::Sftp(server) => server.is_link(path).await,
+        Store::Ftp(server) => Ok(server.folder_links(&parent(path)).await?.iter().any(|l| l == path)),
+        _ => Ok(op.local_file(path.trim_end_matches('/')).is_some_and(|f| f.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()))),
     }
 }
 
@@ -52,18 +103,12 @@ static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
 /// its sidecars, put back into the folder `dest` in place of the items `in_way` there (paths, not
 /// ending in "/", the photo's first). Where each went.
 pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&str, String)]) -> Result<Vec<String>, Error> {
-    // A folder does not step aside: asked to go first, as before, it is refused unless empty. On a
-    // phone its path without the "/" is not found, and asking would list the folder once more.
-    if !matches!(op, Store::Mtp(_)) {
-        for there in &in_way {
-            if op.is_dir(&format!("{there}/")).await {
-                op.delete(there, Deletion::Permanent).await?;
-            }
-        }
-    }
     // `Store::recover`, at a listing of the folder meanwhile, would give them their names back.
     let _saving = crate::save_lock::saving(op, in_way.clone());
-    let mut items: Vec<Item> = in_way.into_iter().map(|there| Item { there, aside: false }).collect();
+    let mut items = Vec::new();
+    for there in in_way {
+        items.push(Item::new(op, there).await?);
+    }
     let mut done = Vec::new();
     match exchange(op, dest, &mut items, moves, &mut done).await {
         Ok(()) => {
@@ -133,8 +178,10 @@ async fn finish(op: &Store, dir: &str, items: Vec<Item>, todo: Todo) -> bool {
         }
         Todo::Delete => {
             for item in items {
-                if let Err(e) = op.delete(&item.old(), Deletion::Permanent).await {
-                    log!("restore: the file replaced kept as {:?}: {e:?}", item.old());
+                let Err(e) = item.delete(op).await else { continue };
+                log!("restore: {:?}, replaced, still there as {:?}: {e:?}", item.there, item.old());
+                // A folder where something came meanwhile is not deleted: it is shown.
+                if item.kind != Kind::Folder || show(op, dir, std::slice::from_ref(&item)).await.is_err() {
                     left.push(item);
                 }
             }
