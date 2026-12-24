@@ -342,10 +342,19 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
 
     // The names in each destination folder of a merge, read once (`Present`).
     let mut there = Present::new(to_dir, present);
-    let mut to_go = originals::Sides::new(&sides_of, &copies);
+    let mut leaving = synced::Leaving::new(originals::Sides::new(&sides_of, &copies));
     for (item, list) in copies.iter().zip(lists) {
-        let copied = copy_item(clip, to, item, list, &mut there, p).await?;
-        let (src, dest, _, sides) = item;
+        let size = list.iter().map(|(_, _, size)| size).sum();
+        let copied = match copy_item(clip, to, item, list, &mut there, p).await {
+            Ok(copied) => copied,
+            Err(e) => {
+                // Stopped or failed: the originals of the files before it go all the same.
+                let left = leaving.leave(clip, to, p, gone).await;
+                log!("paste stopped at {:?}, the originals before it: {left:?}", item.0);
+                return Err(e);
+            }
+        };
+        let (src, dest, ..) = item;
         if !src.is_empty() && copied.contains(src) {
             p.made.lock().unwrap().push(dest.clone());
             // A folder merged into one there: its files and folders made were told one by one.
@@ -364,18 +373,13 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
             p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {
-            p.on_disk(to).await?;
-            sides.iter().filter(|(s, _, _)| !failed(s, p)).for_each(|(s, _, _)| to_go.copied(s));
-            if !src.is_empty() {
-                if !originals::delete(&clip.op, src, &copied, p).await? {
-                    continue;
-                }
-                gone.push(src.clone());
+            leaving.add(item, copied, size);
+            if leaving.due(to) {
+                leaving.leave(clip, to, p, gone).await?;
             }
-            to_go.photo_went(&clip.op, src, p).await?;
         }
     }
-    Ok(())
+    leaving.leave(clip, to, p, gone).await
 }
 
 /// Everything to copy of one item of the plan: (source, destination, size), as `lists_of` reads it.
