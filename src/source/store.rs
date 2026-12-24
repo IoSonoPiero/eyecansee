@@ -635,6 +635,10 @@ impl Store {
                     }
                     at += chunk.len() as u64;
                     push(chunk).await?;
+                    #[cfg(test)]
+                    if at >= 2 * CHUNK && at < size {
+                        half_way().await;
+                    }
                 }
             }
             Store::Sftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,

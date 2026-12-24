@@ -94,6 +94,22 @@ pub fn removing() {
     }
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// The copies of this task wait after the second chunk of a file of this computer, with others to
+    /// come, until the test closes it: what it does meanwhile comes half way, on any disk. Not after
+    /// the first: OpenDAL's writer keeps it until another comes.
+    pub(crate) static HALF_WAY: Arc<tokio::sync::Semaphore>;
+}
+
+/// Between two chunks of a file read here, for `HALF_WAY`.
+#[cfg(test)]
+async fn half_way() {
+    if let Ok(go) = HALF_WAY.try_with(Arc::clone) {
+        let _ = go.acquire().await;
+    }
+}
+
 /// A piece held in memory, for `LARGEST_READ`.
 #[cfg(test)]
 fn held(len: usize) {

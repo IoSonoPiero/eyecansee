@@ -1,7 +1,9 @@
 //! A paste that stops in order leaves nothing of the file under way (D16D; Piero, 24/12): Cancel, an
 //! original that cannot be read to its end, a write refused, a full disk, a name taken before the
 //! last rename. On this computer and on an SFTP server, also over a connection that has just
-//! dropped. What a program killed leaves is in `replace::fresh::tests`. Made-up names and contents.
+//! dropped. The copy waits half way until the test has done its part (`source::HALF_WAY`): small
+//! files, and no race with the disk. What a program killed leaves is in `replace::fresh::tests`.
+//! Made-up names and contents.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -73,6 +75,8 @@ struct Place<'a> {
     size: u64,
     /// The connection to the server dropped too, as the paste stops.
     cut: bool,
+    /// The copy waits half way for the test; if not, `size` must outlast it.
+    waits: bool,
     /// Done once the original is made, before the paste.
     begin: fn(),
 }
@@ -80,18 +84,20 @@ struct Place<'a> {
 /// Waits for a part of the big file under its hidden name, not of the small one of a folder, which
 /// goes first.
 async fn half_there(place: &Place<'_>) {
+    let wait = crate::test_wait::Wait::within(60);
     let hidden = format!(".{}", place.big.trim_end_matches(".jpg"));
     // Asked of the file itself: a folder of Windows tells the size of a file still open late.
     let size = |n: &str, listed: u64| place.op.local_file(n).map_or(listed, |f| std::fs::metadata(f).map_or(0, |m| m.len()));
     let half = |(n, listed): &(String, u64)| crate::source::name(n).starts_with(&hidden) && n.contains(".eyecansee-") && size(n, *listed) > 0;
     while !place.op.walk(place.top, &Progress::default()).await.is_ok_and(|all| all.iter().any(half)) {
+        wait.check(|| format!("a part of {hidden:?}"));
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
 }
 
 /// One paste stopped, and what must be true then.
 async fn stopped(place: &Place<'_>, stop: Stop, how: How) {
-    let Place { op, top, big, size, cut, begin } = *place;
+    let Place { op, top, big, size, cut, waits, begin } = *place;
     let what = format!("{how:?} stopped by {stop:?}, connection dropped: {cut}");
     let from = temp("from");
     std::fs::create_dir(from.join("f")).unwrap();
@@ -112,6 +118,7 @@ async fn stopped(place: &Place<'_>, stop: Stop, how: How) {
     let choices = HashMap::from([(item.clone(), if how == KeepBoth { Choice::KeepBoth } else { Choice::Replace })]);
     let clip = Clip { op: store(&from), base: "test-stopped-a://".into(), paths: vec![item], cut: matches!(how, Move | MoveReplace | MoveFolder), text: String::new() };
     let p = Progress::default();
+    let go = std::sync::Arc::new(tokio::sync::Semaphore::new(if waits { 0 } else { 1 }));
     let halfway = async {
         if stop == Stop::Write {
             return std::future::pending().await;
@@ -126,10 +133,11 @@ async fn stopped(place: &Place<'_>, stop: Stop, how: How) {
         if let (true, Store::Sftp(server)) = (cut, op) {
             fake::cut(server).await;
         }
+        go.close();
     };
     begin();
     // On the heap: together they are large for the stack of a test.
-    let (mut halfway, mut pasting) = (Box::pin(halfway), Box::pin(run(&clip, op, "test-stopped-b://", top, &choices, &p)));
+    let (mut halfway, mut pasting) = (Box::pin(halfway), Box::pin(crate::source::HALF_WAY.scope(go.clone(), run(&clip, op, "test-stopped-b://", top, &choices, &p))));
     let (gone, r) = tokio::select! {
         () = &mut halfway => pasting.await,
         r = &mut pasting => {
@@ -180,12 +188,12 @@ fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
 }
 
-/// On this computer: Cancel, an original cut short, a name taken before the rename.
-#[test]
-fn d16d_stopped_in_order_nothing_is_left_here() {
+/// On this computer, with a big file of `size`: Cancel, an original cut short, a name taken before
+/// the rename.
+fn stopped_here(size: u64, waits: bool) {
     let dir = temp("here");
     let op = store(&dir);
-    let place = Place { op: &op, top: "", big: "big.jpg", size: 512 << 20, cut: false, begin: || {} };
+    let place = Place { op: &op, top: "", big: "big.jpg", size, cut: false, waits, begin: || {} };
     rt().block_on(async {
         for how in ALL {
             stopped(&place, Stop::Cancel, how).await;
@@ -196,6 +204,18 @@ fn d16d_stopped_in_order_nothing_is_left_here() {
         }
     });
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn d16d_stopped_in_order_nothing_is_left_here() {
+    stopped_here(3 << 20, true);
+}
+
+/// The same with nothing that waits: a file large enough to be stopped while the disk writes it.
+#[test]
+#[ignore = "writes many files of 512 MB: TMPDIR on a real disk"]
+fn d16d_stopped_here_live() {
+    stopped_here(512 << 20, false);
 }
 
 /// The largest file this process may write.
@@ -222,7 +242,7 @@ fn d16d_a_write_refused_leaves_nothing_here() {
     let dir = temp("refused");
     let op = store(&dir);
     // The original is longer than that, made before (`set_len` is a write too).
-    let place = Place { op: &op, top: "", big: "big.jpg", size: 16 << 20, cut: false, begin: || limit(3 << 20) };
+    let place = Place { op: &op, top: "", big: "big.jpg", size: 16 << 20, cut: false, waits: false, begin: || limit(3 << 20) };
     rt().block_on(async {
         for how in ALL {
             stopped(&place, Stop::Write, how).await;
@@ -242,7 +262,7 @@ fn d16d_a_full_disk_live() {
     let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=8m", "made-up"]).arg(&dir).status().unwrap();
     assert!(mounted.success(), "inside unshare?");
     let op = store(&dir);
-    let place = Place { op: &op, top: "", big: "big.jpg", size: 64 << 20, cut: false, begin: || {} };
+    let place = Place { op: &op, top: "", big: "big.jpg", size: 64 << 20, cut: false, waits: false, begin: || {} };
     rt().block_on(async {
         for how in ALL {
             stopped(&place, Stop::Write, how).await;
@@ -259,7 +279,7 @@ fn d16d_stopped_in_order_nothing_is_left_on_a_server() {
         let (server, _world) = fake::start(&[]).await;
         let op = Store::Sftp(server);
         for cut in [false, true] {
-            let place = Place { op: &op, top: "up/", big: "slow-big.jpg", size: 16 << 20, cut, begin: || {} };
+            let place = Place { op: &op, top: "up/", big: "slow-big.jpg", size: 3 << 20, cut, waits: true, begin: || {} };
             for how in FILES {
                 stopped(&place, Stop::Cancel, how).await;
                 stopped(&place, Stop::Read, how).await;
@@ -268,7 +288,7 @@ fn d16d_stopped_in_order_nothing_is_left_on_a_server() {
                 stopped(&place, Stop::Taken, how).await;
             }
         }
-        let place = Place { op: &op, top: "up/", big: "full-big.jpg", size: 24 << 20, cut: false, begin: || {} };
+        let place = Place { op: &op, top: "up/", big: "full-big.jpg", size: 24 << 20, cut: false, waits: false, begin: || {} };
         for how in FILES {
             stopped(&place, Stop::Write, how).await;
         }
@@ -302,7 +322,7 @@ fn d16d_stopped_server_live() {
         let top = format!("{home}eyecansee-stopped-{}/", std::process::id());
         op.create_dir(&top).await.unwrap();
         for cut in [false, true] {
-            let place = Place { op: &op, top: &top, big: "big.jpg", size: 96 << 20, cut, begin: || {} };
+            let place = Place { op: &op, top: &top, big: "big.jpg", size: 96 << 20, cut, waits: false, begin: || {} };
             for how in ALL {
                 for stop in [Stop::Cancel, Stop::Read] {
                     stopped(&place, stop, how).await;
