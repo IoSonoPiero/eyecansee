@@ -391,6 +391,11 @@ impl App {
             let path = &listing.files[i].path;
             let lost = crate::cad::is_cad(path) && matches!(self.full.get(&i), Some(Ok(_))) && !self.model.cad.drawings.contains_key(path) && !self.comparing(path);
             let lost = lost || (i == current && pages_missing);
+            // A 3D model's picture here without its model, the same way (D317): the viewer never
+            // shows that picture of a model, so it goes, and the file is read as when first opened.
+            if crate::model::is_model(path) && matches!(self.full.get(&i), Some(Ok(_))) && !self.model.meshes.contains_key(path) {
+                self.full.remove(&i);
+            }
             // A drawing not prepared in advance, its pictures over the memory of the drawings
             // held (M15.1B): asked for again only when shown.
             let later = i != current && self.model.cad.not_ahead.contains(path);
