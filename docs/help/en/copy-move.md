@@ -78,7 +78,7 @@ Closing EyeCanSee (the window's ✕) during a copy or a move asks first (**Close
 
 **Ctrl + Z** in the grid or in the panel on the left, or **Edit > Undo move** (**Undo copy** after a copy), undoes the last move or copy of files, made by dragging or with **Ctrl + C**, **Ctrl + X** and **Ctrl + V**.
 
-- Undoing a move puts the files and folders back in the folder they came from, under their own names.
+- Undoing a move puts the files and folders back in the folder they came from, under their own names. If the move had left a folder in place because of a name ending in a space, undoing it sends the copies of its files to the trash.
 - Undoing a copy moves the copies to the trash (see [Deleting and the trash](delete.md)); the originals stay where they are.
 - Only the last move or copy can be undone, and only once. It stays ready while you open other folders.
 - Only between folders of this computer's disks, external disks included. After a move or a copy with a phone or a server, or with a folder opened through the file manager's connection (gvfs), **Undo** is greyed out, and its tip says why.
