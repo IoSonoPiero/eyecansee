@@ -22,11 +22,12 @@ impl Store {
     }
 
     /// A read's result, with a file gone noticed (`GONE`) and a local name that cannot be read
-    /// (`bad_name`) said as such. Not one being saved over while it was read (`saves`).
+    /// (`bad_name`) said as such. Not one being saved over while it was read (`saves`), nor one
+    /// EyeCanSee itself has just deleted on a phone (`Phone::just_gone`).
     fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
         match r {
             Err((NOT_FOUND, _)) if matches!(self, Store::Dal(op) if bad_name(op, path)) => Err((BAD_NAME, name(path).to_string())),
-            Err(e) if is_gone(&e) && !saves.saw(self, path) => {
+            Err(e) if is_gone(&e) && !saves.saw(self, path) && !matches!(self, Store::Mtp(phone) if phone.just_gone(path)) => {
                 mark_gone(path.to_string());
                 Err(e)
             }
