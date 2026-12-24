@@ -38,6 +38,8 @@ Dipende dal disco, e la finestra lo dice prima:
 - **SSD, chiavette e schede SD**: i normali programmi di recupero non dovrebbero ritrovare i file, ma dentro i chip possono restare copie che solo un laboratorio può leggere.
 - **btrfs e ZFS**: il disco può tenere copie vecchie, soprattutto con gli snapshot. EyeCanSee cancella i file, ma non può garantire altro.
 - **Un disco di un tipo che EyeCanSee non conosce**: EyeCanSee sovrascrive e cancella i file, ma non può garantire che siano irrecuperabili.
+- **File che il disco tiene compressi, cifrati da Windows o con parti vuote**: lì sovrascrivere non serve. EyeCanSee li cancella, ma non può garantire che siano irrecuperabili.
+- **File con un altro nome in un'altra cartella** (collegamenti fisici): EyeCanSee toglie solo quello scelto, e dall'altra parte il file **è ancora in chiaro**. Il riepilogo alla fine lo dice.
 
 EyeCanSee toglie anche le sue miniature e i dati dei file distrutti. **Non può togliere** le copie fatte da altri: backup, snapshot e punti di ripristino, copie nel cloud, versioni finite nel cestino in passato, i file temporanei e le copie fatte da altri programmi che li hanno aperti, miniature ed elenchi dei file recenti del sistema.
 
