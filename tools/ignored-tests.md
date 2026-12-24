@@ -106,6 +106,7 @@ On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 - `pdf_engine_password_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_write_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.5 (add-on 8206-3 or later, or a build of pdf-engine/), for a new PDF with some pages of another, moved and turned, and one before it, which says it does not know the request: EYECANSEE_PDF_ENGINE, EYECANSEE_PDF_ENGINE_OLD=<8206-1 or 8206-2>, each on its own too
 - `pdf_engine_words_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.6 (add-on 8206-4 or later, or a build of pdf-engine/), for what may stay in a new PDF of the pages left out, said in protocol 3: EYECANSEE_PDF_ENGINE
+- `an_encrypted_pdf_saved_over_itself_live` (src/pdf_pages/save/tests/live.rs): needs the PDF engine of the add-on 8206-4 or later, or a build of pdf-engine/, for an encrypted PDF whose pages are taken out, turned and moved, saved over itself through the whole app (#453): EYECANSEE_PDF_ENGINE
 - `a_pdf_saved_seen_by_the_engine_live` (src/convert/pdf_tests.rs): a TIFF of three pages saved as PDF from the viewer (#22), which then shows it with the engine: EYECANSEE_PDF_ENGINE
 
 On Windows, in the session of the Windows test machine (not through SSH), with the test executable built there with `--no-default-features --features heif,magick,pdf,print`:
