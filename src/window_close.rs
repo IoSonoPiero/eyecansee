@@ -7,6 +7,8 @@ use eframe::egui;
 
 use crate::App;
 
+mod hidden;
+
 /// The ✕ and the closes held back by a copy, a phone, a conversion or the editor: part of `App`
 /// (moved out of `main.rs` on 2026-12-15, audit A.3).
 #[derive(Default)]
@@ -32,6 +34,8 @@ pub(crate) struct Ending {
     pub(crate) quitting: Option<u64>,
     /// The update to install, or EyeCanSee to open again, as it closes.
     pub(crate) at_close: crate::update::at_close::AtClose,
+    /// A close asked while the window is not shown (`hidden`).
+    pub(crate) hidden: hidden::Hidden,
 }
 
 /// What is in front when the ✕ is clicked.

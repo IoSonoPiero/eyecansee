@@ -777,8 +777,8 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Also with the window hidden: a later start waits for its address to be taken.
-        self.answer_handed(ctx, frame);
+        // Also with the window hidden: a later start waits for its address to be taken; a close.
+        self.also_not_shown(ctx, frame);
         drag_out::bind(ctx, frame);
         gpu_start::frame_drawn(ctx);
         self.save_when_moved(ctx);
