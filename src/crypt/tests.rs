@@ -273,9 +273,7 @@ fn cancel_leaves_nothing() {
         let p = Progress::default();
         let r = std::thread::scope(|s| {
             s.spawn(|| {
-                while *p.phase.lock().unwrap() != phase || p.done.load(Ordering::Relaxed) == 0 {
-                    std::thread::yield_now();
-                }
+                crate::test_wait::Wait::within(120).until("half way of the phase", || *p.phase.lock().unwrap() == phase && p.done.load(Ordering::Relaxed) > 0);
                 p.cancel.store(true, Ordering::Relaxed);
             });
             encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), true, &p)

@@ -224,6 +224,7 @@ fn a_refused_file_stays() {
 #[test]
 fn a_ruined_file_is_told() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let d = Dir::new("ruined");
     let data = bytes(48 << 20);
     let src = d.put("in/a", &data);
@@ -232,17 +233,13 @@ fn a_ruined_file_is_told() {
     let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
     let done = std::thread::scope(|s| {
         s.spawn(|| {
-            while p.done.load(Ordering::Relaxed) == 0 || *p.phase.lock().unwrap() != Phase::Destroying {
-                std::thread::yield_now();
-            }
+            crate::test_wait::Wait::new().until("a part written over", || *p.phase.lock().unwrap() == Phase::Destroying && p.done.load(Ordering::Relaxed) > 0);
             mode(0o500);
         });
         destroy_with(ok, &p, |_| OVER)
     });
     mode(0o700);
-    if !src.exists() {
-        return; // root deletes everywhere
-    }
+    assert!(src.exists(), "deleted before its folder was closed");
     assert!(matches!(&done.left[..], [(path, Left::Ruined(_))] if *path == src), "{done:?}");
     assert!(std::fs::read(&src).unwrap() != data);
     assert_eq!(tree_names(&dir), ["a"]);

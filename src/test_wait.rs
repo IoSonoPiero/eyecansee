@@ -36,6 +36,15 @@ impl Wait {
         self.start.elapsed() >= self.limit
     }
 
+    /// Waits until `done`, asked every millisecond; past the limit the test fails, saying `what`.
+    #[track_caller]
+    pub(crate) fn until(&self, what: &str, done: impl Fn() -> bool) {
+        while !done() {
+            self.check(|| what.into());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Fails the test, saying `what` was not reached, once the limit is past.
     #[track_caller]
     pub(crate) fn check(&self, what: impl FnOnce() -> String) {
@@ -47,9 +56,12 @@ impl Wait {
 #[test]
 fn the_limit_is_kept() {
     Wait::new().check(|| "in time".into());
+    Wait::new().until("done", || true);
     assert!(!Wait::new().over());
     let late = Wait { start: Instant::now() - limit(SECS), limit: limit(SECS) };
     assert!(late.over());
     let failed = std::panic::catch_unwind(|| late.check(|| "late".into())).unwrap_err();
     assert!(failed.downcast_ref::<String>().is_some_and(|m| m.ends_with(": late")), "{failed:?}");
+    let failed = std::panic::catch_unwind(|| late.until("never", || false)).unwrap_err();
+    assert!(failed.downcast_ref::<String>().is_some_and(|m| m.ends_with(": never")), "{failed:?}");
 }
