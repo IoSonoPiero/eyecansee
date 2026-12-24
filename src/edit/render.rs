@@ -351,7 +351,7 @@ fn line(out: &mut String, a: Pt, b: Pt, c: Option<Pt>, stroke: &str) -> std::fmt
 fn direction(at: Pt, towards: Pt) -> Option<(f32, f32)> {
     let (dx, dy) = (at.x - towards.x, at.y - towards.y);
     let len = dx.hypot(dy);
-    (len > 0.0).then(|| (dx / len, dy / len))
+    (len > 0.0).then_some((dx / len, dy / len))
 }
 
 /// An arrow from `a` to `b` (bent by `c`) with its head: filled, open, at both ends, or a dot.
