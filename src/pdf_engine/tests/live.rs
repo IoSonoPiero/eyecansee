@@ -184,19 +184,22 @@ fn pdf_engine_write_live() {
 }
 
 /// The words of the tags that may stay in a new PDF, said by engine 1.6 (protocol 3): here of a PDF
-/// that says it has one page more than it has, and only when a page is left out.
+/// that says it has one page more than it has, and only when a page is left out (the pages all kept
+/// are turned, not moved: PDFium does not move the page such a file has not got).
 #[test]
 #[ignore = "needs the PDF engine 1.6: EYECANSEE_PDF_ENGINE=<its program>"]
 fn pdf_engine_words_live() {
     let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else { return crate::test_skip::skip("no EYECANSEE_PDF_ENGINE") };
-    let pdf = scratch("words-live").join("tags.pdf");
+    // Kept to the end of the test: the folder goes when `dir` does.
+    let dir = scratch("words-live");
+    let pdf = dir.join("tags.pdf");
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >>".to_string();
     let objects = |count: u32| {
         let element = "<< /Type /StructElem /S /Figure /P 6 0 R /Pg 5 0 R /K 0 /Alt (Made up) >>".to_string();
         ["<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>".into(), format!("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count {count} >>"), page.clone(), page.clone(), page.clone(), "<< /Type /StructTreeRoot /K 7 0 R >>".into(), element]
     };
     let e = real(WAIT, IDLE);
-    for (count, plan, words) in [(3, "0-1", false), (4, "0-1 3", true), (4, "1 0 2-3", false)] {
+    for (count, plan, words) in [(3, "0-1", false), (4, "0-1 3", true), (4, "0r1 1-3", false)] {
         std::fs::write(&pdf, pdf_from(&objects(count))).unwrap();
         let new = e.rebuild(&program, &pdf, count, plan).unwrap().expect("engine 1.5");
         assert_eq!((new.stuck, new.words), (false, words), "{count}, {plan}");
