@@ -16,6 +16,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) use aged::SecretString;
+#[cfg(test)]
+pub(crate) use disk::MOUNTS;
+pub(crate) use disk::mounted_in;
 pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise_of};
 
 mod aged;
@@ -193,7 +196,7 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
 
 /// Where another disk or a share is mounted, if one of `items` is that place or holds it.
 pub(crate) fn other_disk(items: &[PathBuf]) -> Option<PathBuf> {
-    crate::devices::mounted_in(items.iter().map(PathBuf::as_path)).into_iter().next().map(|(place, _)| place)
+    disk::mounted_in(items.iter().map(PathBuf::as_path)).into_iter().next().map(|(place, _)| place)
 }
 
 /// Whether `items` go in an archive: a folder, or more than one. A file alone is encrypted as it is.

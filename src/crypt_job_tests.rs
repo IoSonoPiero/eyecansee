@@ -120,7 +120,7 @@ fn nothing_destroyed_on_another_disk() {
     std::os::unix::fs::symlink(d.0.join("real"), d.0.join("link")).unwrap();
     let real = d.0.canonicalize().unwrap().join("real/Trip/disk one");
     for kind in ["ext4", "fuse.sshfs"] {
-        crate::devices::MOUNTS.set(Some(format!("made-up {} {kind} rw 0 0\n", real.display().to_string().replace(' ', "\\040"))));
+        crate::crypt::MOUNTS.set(Some(format!("made-up {} {kind} rw 0 0\n", real.display().to_string().replace(' ', "\\040"))));
         for item in ["real/Trip", "real/Trip/disk one", "link/Trip"] {
             let r = encrypt(d.job(&[trip.join("a.jpg"), d.0.join(item)], "all.zip.age"), &Progress::default());
             assert!(matches!(&r, Err(Error::OtherDisk(p)) if *p == real), "{kind}, {item}: {r:?}");
@@ -137,7 +137,7 @@ fn nothing_destroyed_on_another_disk() {
         assert!(!near.exists());
         std::fs::remove_file(d.0.join("near.jpg.age")).unwrap();
     }
-    crate::devices::MOUNTS.set(None);
+    crate::crypt::MOUNTS.set(None);
 }
 
 /// The encrypted file read again is not as the original (a disk that fails): the originals stay,

@@ -94,7 +94,7 @@ fn off_for_any_item_elsewhere() {
     assert_eq!(off(&mut h, &[&a, &trip]), None);
     let real = dir.canonicalize().unwrap();
     for (inside, kind, why) in [("Trip/NAS", "cifs", &place), ("Trip", "fuse.sshfs", &place), ("Trip/NAS", "ext4", &None), ("Other", "cifs", &None)] {
-        crate::devices::MOUNTS.set(Some(format!("made-up {}/{inside} {kind} rw 0 0\n", real.display())));
+        crate::crypt::MOUNTS.set(Some(format!("made-up {}/{inside} {kind} rw 0 0\n", real.display())));
         assert_eq!(off(&mut h, &[&a, &trip]), *why, "{inside}, {kind}");
     }
 }

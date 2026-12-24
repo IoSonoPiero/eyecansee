@@ -72,6 +72,11 @@ pub(super) fn promise(dir: &Path) -> Promise {
 /// `promise` of all `items`, the least that can be said of one: a folder by the disk it is on, which
 /// can be another than that of the folder it is in.
 pub(crate) fn promise_of(items: &[PathBuf]) -> Promise {
+    // The pictures of the guide are taken in a folder in memory, of no disk known: they show the
+    // usual case.
+    if cfg!(feature = "shots") {
+        return Promise::Flash;
+    }
     let place = |i: &PathBuf| if i.is_dir() { i.clone() } else { i.parent().unwrap_or(Path::new("")).to_path_buf() };
     let places: std::collections::BTreeSet<PathBuf> = items.iter().map(place).collect();
     least(places.iter().map(|p| promise(p)))

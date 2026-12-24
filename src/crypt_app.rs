@@ -104,7 +104,7 @@ impl App {
         let local = || items.iter().map(|p| Some((p.clone(), self.loader.as_ref()?.store().local_file(p)?))).collect::<Option<Vec<_>>>();
         let Some(items) = here.then(local).flatten() else { return no("crypt-off-place") };
         // A folder that is a share, or holds one.
-        let inside = crate::devices::mounted_in(items.iter().filter(|(p, _)| p.ends_with('/')).map(|(_, p)| p.as_path()));
+        let inside = crate::crypt::mounted_in(items.iter().filter(|(p, _)| p.ends_with('/')).map(|(_, p)| p.as_path()));
         if inside.iter().any(|(_, network)| *network) { no("crypt-off-place") } else { Ok(items) }
     }
 
