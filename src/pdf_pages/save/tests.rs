@@ -609,6 +609,31 @@ fn fields_that_stay_are_said() {
     assert!(drawn(&h).contains(LINE), "{}", drawn(&h));
 }
 
+/// The words for the pictures of the pages left out that may still be in the new file: said as the
+/// fields are, after them when both stay.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn words_that_may_stay_are_said() {
+    if own("words_that_may_stay_are_said") {
+        return;
+    }
+    const LINE: &str = "may stay inside the new file";
+    for (name, marks) in [("pages-words", "+words"), ("pages-words-form", "+words +stuck")] {
+        let (mut h, file) = opened(name, &fake::with_mark(fake::file(3, None), marks));
+        choose(&mut h, &[1]);
+        ask(&mut h, Ask::Extract);
+        assert!(drawn(&h).contains(LINE), "{marks}: {}", drawn(&h));
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert_eq!(names(file.parent().unwrap()), ["a.png", "doc.pdf"], "written without the Yes");
+        without_2(&mut h);
+        ask(&mut h, Ask::Save);
+        let said = drawn(&h);
+        let (fields, words) = (said.find(" stays inside the new file"), said.find(LINE));
+        assert!(words.is_some() && fields.is_some() == marks.contains("+stuck") && fields < words, "{marks}: {said}");
+    }
+}
+
 /// While the engine works it is said, and Esc gives it up; so does the ✕, which then asks about the
 /// changes. The file is never touched, and the page keeps its changes.
 #[test]

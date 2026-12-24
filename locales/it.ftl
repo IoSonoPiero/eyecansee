@@ -2336,6 +2336,8 @@ pdfpages-save-removed = { $n ->
 }
 # Nella domanda di Salva, Salva come ed Estrai, quando il PDF ha un modulo e qualche pagina resta fuori.
 pdfpages-form = Questo PDF contiene un modulo che EyeCanSee non riesce a ripulire. Ciò che è scritto nei campi delle pagine lasciate fuori **resta dentro il file nuovo**, anche se non si vede più.
+# As pdfpages-form, when the pages or the tags (descriptions of the pictures…) of the PDF cannot be followed; after it when both are said.
+pdfpages-words = Questo PDF è fatto in un modo che EyeCanSee non riesce a ripulire. Le descrizioni delle immagini e i commenti delle pagine lasciate fuori **possono restare dentro il file nuovo**, anche se non si vedono più.
 # Nel nome del file nuovo di Salva come: "scan (modificato).pdf".
 pdfpages-copy-word = modificato
 # Nella barra di stato.

@@ -107,6 +107,8 @@ pub(super) struct Made {
     bytes: Bytes,
     /// What is written in the form fields of the pages left out stays in the file (`NewPdf::stuck`).
     pub(super) stuck: bool,
+    /// So may the words for their pictures, and their comments (`NewPdf::words`).
+    pub(super) words: bool,
 }
 
 /// One save, whole: it does not need the page any more.
@@ -163,11 +165,11 @@ fn make(job: &Job) -> Result<Made, String> {
     let made = crate::pdf_engine::for_viewer(|| file.rebuild(job.doc.pages, &job.plan));
     // First: a file changed while it was read is why the engine did not find its pages.
     same()?;
-    let NewPdf { bytes, stuck } = made?.ok_or("pdf-error-write\u{1}")?;
+    let NewPdf { bytes, stuck, words } = made?.ok_or("pdf-error-write\u{1}")?;
     if !bytes.starts_with(b"%PDF-") {
         return Err("pdf-error-write\u{1}".into());
     }
-    Ok(Made { stuck, bytes: bytes.into() })
+    Ok(Made { stuck, words, bytes: bytes.into() })
 }
 
 impl App {
@@ -384,7 +386,7 @@ impl App {
         };
         let job = making.job;
         match made {
-            Ok(made) if job.what == What::Save || made.stuck => self.pdf_pages.save.step = Step::Asking(job, made),
+            Ok(made) if job.what == What::Save || made.stuck || made.words => self.pdf_pages.save.step = Step::Asking(job, made),
             Ok(made) => self.pdf_pages_write(ctx, job, made),
             Err(e) => {
                 log!("pdf pages: {:?} not made: ERROR {e}", job.to.path);
