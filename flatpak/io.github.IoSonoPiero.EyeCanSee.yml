@@ -58,8 +58,8 @@ modules:
     license-files: [LICENSE, NOTICE]
     sources:
       - type: archive
-        url: https://github.com/ImageMagick/ImageMagick/archive/refs/tags/7.1.2-37.tar.gz
-        sha256: 197726f9d5834a74efcf31846edcada92ff9a939045916c1a2b267d5830fadb0
+        url: https://github.com/ImageMagick/ImageMagick/archive/refs/tags/7.1.2-38.tar.gz
+        sha256: 87b7fa4c3190143d77acf1ecf0006f2ac8b492bccbab018f7189ed0cc82e1605
 
   - name: eyecansee
     buildsystem: simple

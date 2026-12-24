@@ -1277,7 +1277,7 @@ mod tests {
         assert!(!again, "said again after a new start");
     }
 
-    /// #130, N2 (winvm, 7/12): two windows open, the other one says "Servers saved in plain text"
+    /// #130, N2 (Windows 11, 7/12): two windows open, the other one says "Servers saved in plain text"
     /// and writes so; this one, which read the settings before, said it again.
     #[test]
     fn plain_servers_warned_once_for_all_the_windows() {

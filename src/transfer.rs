@@ -941,7 +941,7 @@ mod tests {
 
     /// A copy, a copy over a file there and a move to another disk (copied, then removed) keep the
     /// original's modification date, as File Explorer and GNOME Files: the copy gave it the date of
-    /// now (seen in winvm, 30/11; the same on Linux). Two sources on two folders are two disks to
+    /// now (seen on Windows 11, 30/11; the same on Linux). Two sources on two folders are two disks to
     /// the paste: it copies, it does not rename.
     #[test]
     fn copies_keep_the_date() {

@@ -340,7 +340,7 @@ mod tests {
         assert!(rt.block_on(op.read_range(gone, 0, 1)).is_err());
         assert!(rt.block_on(op.size(gone)).is_err());
         // Only this test's names: other tests running at the same time (the editor's saves) put
-        // theirs in the same list, and on Windows one came between (2026-11-14, winvm).
+        // theirs in the same list, and on Windows one came between (2026-11-14, Windows 11).
         let mine = || take_gone().into_iter().filter(|p| p == gone).count();
         assert_eq!(mine(), 3);
         assert_eq!(mine(), 0, "taken once");

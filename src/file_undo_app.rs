@@ -829,7 +829,7 @@ pub(crate) mod tests {
     }
 
     /// #377 on Windows: the items left are listed as File Explorer writes them, without the "\\?\"
-    /// of the paths the undo works on (seen in winvm, 30/11: "\\?\C:\prova-377\…").
+    /// of the paths the undo works on (seen on Windows 11, 30/11: "\\?\C:\prova-377\…").
     #[test]
     fn left_listed_without_the_prefix_of_windows() {
         let i18n = I18n::new("en");

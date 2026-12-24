@@ -1145,7 +1145,7 @@ mod tests {
         assert!(!same_drive(r"\\nas\Media\a.mkv", r"\\nas\Media"));
     }
 
-    /// The same on Windows with the real home folder (runs only there: winvm).
+    /// The same on Windows with the real home folder (runs only there: Windows 11).
     #[cfg(windows)]
     #[test]
     fn home_disk_with_verbatim_paths() {

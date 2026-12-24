@@ -714,7 +714,7 @@ mod tests {
         assert_eq!(after_hook(&mut h), 2, "once the tip is on top, egui keeps the click from what is behind");
     }
 
-    /// UP1 (Piero, 7/12, winvm after 0.78.0): the update arrives a few seconds after the start,
+    /// UP1 (Piero, 7/12, Windows 11 after 0.78.0): the update arrives a few seconds after the start,
     /// with the tip already open; the tip is modal, and the red button "Install … and restart"
     /// under it did nothing however often clicked. The tip closes by itself when the update
     /// arrives, and the first click on the button installs (here a file refused: the refusal says

@@ -343,7 +343,7 @@ pub(crate) fn share_of(path: &Path) -> Option<String> {
 
 /// `path` in the form the window writes it: Windows' long form, which OpenDAL gives the root of a
 /// folder (`\\?\UNC\nas\Media`, `\\?\C:\`), as `\\nas\Media`, `C:\`. A share of Windows was never
-/// a place, the window's `\\nas\Media\` not found in it (P96W, 10/12, seen in winvm).
+/// a place, the window's `\\nas\Media\` not found in it (P96W, 10/12, seen on Windows 11).
 fn plain(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
@@ -930,7 +930,7 @@ pub(crate) mod tests {
         assert_eq!(h.app.error, said, "something else said over it");
     }
 
-    /// WIN2A (winvm, 9/12; Piero 16/12, also for the network folders GNOME opens): the place left
+    /// WIN2A (Windows 11, 9/12; Piero 16/12, also for the network folders GNOME opens): the place left
     /// for the home folder while a deletion there had no answer, the system gives it up later
     /// (Windows "not found" after 56 s, gvfs EIO after 40 s). It said the share's folder out of
     /// reach, read as one of the home folder on Linux, and nothing on Windows: the file not deleted
@@ -1132,7 +1132,7 @@ pub(crate) mod tests {
 
     /// P96W (10/12 evening): a folder of a share of Windows (`\\server\share\`), opened as the
     /// window opens it, is a place: its requests are watched. Live: it needs the computer's own
-    /// administrative share (`\\localhost\C$`), as winvm has it.
+    /// administrative share (`\\localhost\C$`), as Windows 11 has it.
     #[cfg(windows)]
     #[test]
     #[ignore = "live: needs the share localhost C$"]

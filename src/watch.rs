@@ -449,7 +449,7 @@ impl App {
     /// the folder not found: on Windows ERROR_BAD_NETPATH is NotFound, which `local_items` reads as
     /// empty), a listing is shown, and it was not asked with F5: the grid read before stays, the
     /// viewer too, until the next turn (Piero, 9/12). The timed reading, coming back, the
-    /// watcher's (on Windows a share removed tells it at once, winvm 9/12), and the readings after
+    /// watcher's (on Windows a share removed tells it at once, Windows 11 9/12), and the readings after
     /// a paste, a conversion or a deletion (they emptied the grid, check of 9/12 D5). F5 and a
     /// first opening show what came, as before. Also a folder left while its reading was on its
     /// way, if it was found on a share while open (`NetworkFolders::known`).
@@ -1045,7 +1045,7 @@ mod tests {
         h.until(read_again, "the watcher's reading back");
     }
 
-    /// Winvm, 9/12: a share removed (Remove-SmbShare) told the watcher at once, and its reading,
+    /// Windows 11, 9/12: a share removed (Remove-SmbShare) told the watcher at once, and its reading,
     /// "not found", emptied the grid of the folder open, which the timed readings then kept
     /// empty. Piero, 9/12: the watcher's reading keeps the grid and the viewer as the timed one,
     /// and it is tried again at the next turn.

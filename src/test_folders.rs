@@ -34,7 +34,7 @@ const LEFT: [&str; 3] = ["eyecansee-test-cache-", "eyecansee-test-config-", "eye
 
 /// TD24B: once in a test process, at the first folder of its own asked, the folders of `LEFT`
 /// of the test processes that are over are taken out of the temporary folder. They stayed at
-/// every run, and after a run stopped by force (in winvm on 7/12 there were eight caches). Those
+/// every run, and after a run stopped by force (on Windows 11 on 7/12 there were eight caches). Those
 /// of a process still running (other test runs at the same time) stay, and so does any process
 /// not known to be over.
 pub(crate) fn tidy() {

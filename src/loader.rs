@@ -1390,7 +1390,7 @@ mod tests {
         // The viewer's request polled here, not by a task of the runtime: in SLOW's line before the
         // held places come back, and given one, or not, at that moment. With a task, the count was
         // read after it woke up, and in the whole suite on Windows (no video engine in the tests:
-        // each video fails at once) the worker's one place had made all 8 by then (winvm, 9/12).
+        // each video fails at once) the worker's one place had made all 8 by then (Windows 11, 9/12).
         let mut viewer = std::pin::pin!(SLOW.acquire());
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(viewer.as_mut().poll(&mut cx).is_pending(), "a SLOW place free while both were held");
