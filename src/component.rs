@@ -1067,11 +1067,26 @@ mod tests {
     #[test]
     #[ignore = "downloads the real component"]
     fn occt_component_live() {
-        let Some(c) = OCCT else { return };
+        if let Some(c) = OCCT {
+            occt_installed(&c);
+        }
+    }
+
+    /// The same before it is in the release "components": its archive `EYECANSEE_OCCT_COMPONENT`
+    /// (`tools/build-occt-linux.sh`'s), served from this computer, is the one `OCCT` names.
+    #[test]
+    #[ignore = "needs the archive of the CAD engine"]
+    fn occt_component_served_live() {
+        let (Some(c), Some(gz)) = (OCCT, std::env::var_os("EYECANSEE_OCCT_COMPONENT")) else { return };
+        let url = crate::update::tests::serve_once(std::fs::read(gz).unwrap(), usize::MAX, std::time::Duration::ZERO).leak();
+        occt_installed(&Component { url, ..c });
+    }
+
+    fn occt_installed(c: &Component) {
         let done = AtomicU64::new(0);
         let t = std::time::Instant::now();
-        install(&c, &done).unwrap();
-        println!("{} bytes in {:?} to {:?}", done.load(Ordering::Relaxed), t.elapsed(), path(&c));
+        install(c, &done).unwrap();
+        println!("{} bytes in {:?} to {:?}", done.load(Ordering::Relaxed), t.elapsed(), path(c));
         assert_eq!(done.load(Ordering::Relaxed), c.size);
         assert!(crate::occt::available());
         if let Ok(f) = std::env::var("EYECANSEE_STEP_FILE") {

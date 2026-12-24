@@ -134,6 +134,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 
 - `ds2n_system_svgs_within_the_limit` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share: a long check, by hand
 - `made_up_files_measured` (src/tiff_file/mark.rs): a measure: EYECANSEE_TIFF_MB and EYECANSEE_TIFF_PAGES, in --release
+- `occt_component_served_live` (src/component.rs): the CAD engine as built here, before it is in the release `components`: EYECANSEE_OCCT_COMPONENT=<its archive>, EYECANSEE_STEP_FILE, --nocapture
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `td3_phone_thumbnails_live` (src/thumb_queue/td3_live.rs): a measure of TD3 (the thumbnails of a phone's photos), needs the phone, EYECANSEE_MTP=<serial> and TD3_DIR
 - `merge94_live` (src/transfer/merge94_live.rs): a measure of #94 (a merge where every file is replaced), on a real server or the phone: EYECANSEE_SFTP, or EYECANSEE_MTP=<serial> and MERGE94_DIR
@@ -222,8 +223,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `occt_engine_cost_live` (src/occt_engine/live_tests.rs): the cost of the CAD engine as a program for each file (#175: its start, then each model read whole, with its bytes): EYECANSEE_OCCT, EYECANSEE_STEP, --nocapture
 - `occt_engine_ends_with_eyecansee_live` (src/occt_engine/win_tests.rs): on Windows, the real CAD engine ends with an EyeCanSee ended from outside, and starts no other program (#175, its job object): EYECANSEE_OCCT, EYECANSEE_STEP_BIG=<a model that takes it some seconds>, --nocapture
 - `occt_engine_low_cap_live` (src/occt_engine/live_tests.rs): the real CAD engine under low memory caps (120-400 MB, on Windows from 4) ends within seconds, never waited for until its time (#175: a thread of Open CASCADE's pool that could not start): EYECANSEE_OCCT, EYECANSEE_STEP_FILE=<nist_ftc_09_asme1_ap242-e1.stp of test-files>, --nocapture
-- `occt_engine_parts_beside_by_path_live` (src/occt_engine/parts_live_tests.rs): the same when the parts are named by a path that leads beside the file opened: EYECANSEE_OCCT, --nocapture
+- `occt_engine_parts_beside_by_path_live` (src/occt_engine/parts_live_tests.rs): the same when the parts are named by a path that stays in the folder, or by a whole path of any computer: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_beside_live` (src/occt_engine/parts_live_tests.rs): the real CAD engine reads the parts of a STEP assembly that are in files beside the one opened (all made up by the test): EYECANSEE_OCCT, --nocapture
+- `occt_engine_parts_elsewhere_not_opened_live` (src/occt_engine/parts_live_tests.rs): on Linux, the files of other folders are not even opened by the engine, seen with inotify: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_of_parts_live` (src/occt_engine/parts_live_tests.rs): the same for the parts of a part, and a part that has itself or the file opened among its own: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_outside_live` (src/occt_engine/parts_live_tests.rs): a part named anywhere else than beside the file opened is missing, and the rest opens: EYECANSEE_OCCT, --nocapture
 - `occt_engine_parts_windows_paths_live` (src/occt_engine/parts_live_tests.rs): on Windows, the parts of a file opened by a long path and from a network folder: EYECANSEE_OCCT, --nocapture
