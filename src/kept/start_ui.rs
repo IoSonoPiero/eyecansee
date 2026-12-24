@@ -260,7 +260,7 @@ impl App {
         {
             let how = left.note.how.unwrap_or(Deletion::TrashFolder);
             let send = left.note.send.unwrap_or(super::Send::Keeping);
-            self.kept.push(Kept { store: None, base: left.note.base.clone(), path: left.note.path.clone(), file: left.file.clone(), how, send, error, broke, still: None, left: Some(Box::new(left)) });
+            self.kept.push(Kept { store: None, base: left.note.base.clone(), path: left.note.path.clone(), file: left.file.clone(), how, send, error, broke, still: None, seen: None, left: Some(Box::new(left)) });
         } else if !failed.is_empty() {
             let failed: Vec<_> = failed.into_iter().map(|(l, e, _)| (l.name().to_string(), e)).collect();
             self.tell_notice(failures(&self.i18n, &failed, of));

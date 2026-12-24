@@ -119,7 +119,7 @@ pub(super) fn unique(line: &str) -> Option<String> {
 }
 
 /// The fact `key` of a line of MLST or MLSD, its name in any capitals.
-fn fact<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+pub(super) fn fact<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let (facts, _) = line.trim_start().split_once("; ")?;
     facts.split(';').find_map(|f| f.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v))
 }

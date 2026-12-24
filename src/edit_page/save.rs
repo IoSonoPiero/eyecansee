@@ -667,7 +667,7 @@ impl Window {
                             crate::decode::decode(&bytes, &name).map(crate::mipmap::Halved::of)
                         })
                     });
-                    let sent = crate::kept::send(&store, &base, &target, data, how, send).await;
+                    let sent = crate::kept::send(&store, &base, &target, data, how, send, None).await;
                     if let Some(job) = picture
                         && let Ok(Ok(halved)) = job.await
                     {
@@ -977,7 +977,7 @@ mod tests {
         let original = bytes.as_ref().map_or(original, |b| Arc::new(Original::with_meta_of(crate::decode::decode_full(b, "a.jpg").unwrap(), b, "a.jpg")));
         let p = Arc::new(rt.block_on(prepare(store, ("p/a.jpg", 0), (doc, original), bytes, ("edited".into(), over, written, Keep::All))).unwrap());
         let data = make(&p, "a.jpg").unwrap();
-        rt.block_on(crate::kept::send(store, "file:///x/", &p.target, data.clone(), Deletion::TrashFolder, p.send)).unwrap_or_else(|e| panic!("{:?}", e.0));
+        rt.block_on(crate::kept::send(store, "file:///x/", &p.target, data.clone(), Deletion::TrashFolder, p.send, None)).unwrap_or_else(|e| panic!("{:?}", e.0));
         let mark = Written::of(p.target.clone(), &data);
         (p, mark)
     }

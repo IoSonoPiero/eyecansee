@@ -65,7 +65,7 @@ fn planned(store: &Store, name: &str, at: usize, edit: impl Fn(&Original) -> Doc
 fn saved(store: &Store, name: &str, at: usize, edit: impl Fn(&Original) -> Doc, over: bool) -> Result<String, Error> {
     let p = planned(store, name, at, edit, over, Keep::All)?;
     let data = make(&p, name)?;
-    rt().block_on(crate::kept::send(store, "file:///x/", &p.target, data, Deletion::TrashFolder, p.send)).map_err(|e| e.0)?;
+    rt().block_on(crate::kept::send(store, "file:///x/", &p.target, data, Deletion::TrashFolder, p.send, None)).map_err(|e| e.0)?;
     Ok(p.target.clone())
 }
 

@@ -313,7 +313,8 @@ macro_rules! with {
     }};
 }
 
-// After `with!`, which it uses.
+// After `with!`, which they use.
+mod stamp;
 mod tree;
 pub(crate) use tree::FileTold;
 
@@ -785,6 +786,7 @@ pub(crate) mod tests {
     mod names_told;
     mod pool;
     mod proftpd_live;
+    mod size_told;
     mod slow;
     mod spaces;
     mod why_told;
