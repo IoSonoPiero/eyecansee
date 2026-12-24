@@ -622,11 +622,18 @@ mod tests {
         (h.size, h.keep_painted) = (egui::vec2(675.0, 400.0), true);
         let lines: Vec<String> = (0..60).map(|i| format!("Made-up line {i}")).collect();
         h.app.tell_notice(crate::save_dialogs::Notice::new("Made-up title".into(), lines.join("\n\n")));
+        // The handle of the bar of the window: narrow, at the right of its middle.
+        let bar = |h: &Harness| {
+            let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique("notice"))).unwrap();
+            let handle = |r: &egui::Rect| r.width() <= 12.0 && r.height() >= 12.0 && r.left() > window.center().x && window.contains_rect(*r);
+            h.shapes.iter().find_map(|s| if let egui::Shape::Rect(r) = s { (r.fill.a() > 0 && handle(&r.rect)).then_some(r.rect) } else { None })
+        };
         let settle = |h: &mut Harness| (0..3).for_each(|_| h.frame(Vec::new()));
         let seen = |h: &Harness| (0..60).filter(|i| h.visible(&lines[*i])).collect::<Vec<_>>();
         settle(&mut h);
         let (first, selected, button) = (seen(&h), h.app.selected, h.ctx.memory(|m| m.focused()));
         assert!(first.first() == Some(&0) && first.len() > 2 && first.len() < 30, "{first:?}");
+        assert!(bar(&h).is_some_and(|b| h.painted.iter().filter(|(t, _)| lines.contains(t)).all(|(_, r)| r.right() <= b.left())), "no bar beside the text, the pointer away: {:?}", bar(&h));
         h.key(egui::Key::PageDown);
         settle(&mut h);
         let second = seen(&h);
