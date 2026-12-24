@@ -64,6 +64,7 @@ mod copy_image_app;
 mod crypt;
 mod crypt_app;
 mod crypt_job;
+mod crypt_left;
 mod crypt_page;
 mod crypt_said;
 mod crypt_wait;
