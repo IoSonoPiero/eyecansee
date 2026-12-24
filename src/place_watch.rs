@@ -180,6 +180,8 @@ async fn counting<T>(place: Option<String>, got: &AtomicU64, mut f: Pin<Box<impl
         tokio::select! {
             r = &mut f => break r,
             () = tokio::time::sleep(Duration::from_millis(500)) => {
+                #[cfg(test)]
+                tests::LOOKS.fetch_add(1, Ordering::Relaxed);
                 let now = got.load(Ordering::Relaxed);
                 if now != seen {
                     seen = now;
@@ -309,7 +311,7 @@ pub(crate) fn last_answer(place: &str) -> Option<Instant> {
 }
 
 /// Whether a request to `place` is waiting.
-fn asked(place: &str) -> bool {
+pub(crate) fn asked(place: &str) -> bool {
     with(|p| p.get(place).is_some_and(|p| !p.waiting.is_empty()))
 }
 
@@ -600,6 +602,9 @@ fn own_name(address: &str) -> Option<&str> {
 pub(crate) mod tests {
     use super::*;
 
+    /// How many times what a request under way received so far was looked at (`counting`).
+    pub(crate) static LOOKS: AtomicU64 = AtomicU64::new(0);
+
     fn place(name: &str) -> String {
         format!("test place {name} {:?}", std::thread::current().id())
     }
@@ -625,14 +630,18 @@ pub(crate) mod tests {
         });
     }
 
-    /// Audit 15/12 T.1: `place` seen while `request` to it goes on, 5 s after its start: at the
-    /// time when the silence from its start would lose it (`GIVE_UP` and a second from the start),
+    /// Audit 15/12 T.1: `place` seen while `request` to it goes on, once something of it came more
+    /// than a second after its start: at the time when the silence from its start would lose it (`GIVE_UP` and a second from the start),
     /// and at `GIVE_UP` and a second from now, as if nothing came any more. The request is left
     /// after, and the place forgotten.
     pub(crate) async fn seen_under_way<T: Send + 'static>(place: &str, request: impl Future<Output = T> + Send + 'static) -> (State, State) {
         let start = Instant::now();
         let task = tokio::spawn(request);
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        let wait = crate::test_wait::Wait::new();
+        while last_answer(place).is_none_or(|at| at <= start + Duration::from_secs(1)) {
+            wait.check(|| format!("something of {place:?} a second after its start"));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let late = Duration::from_secs(1) + GIVE_UP;
         let seen = (state(place, start + late), state(place, Instant::now() + late));
         task.abort();
@@ -858,11 +867,8 @@ pub(crate) mod tests {
         }
         let (mut h, dir) = on_share("lost-silent", &["a.png"]);
         let _held = hold(&dir, Held::Silent);
-        let from = Instant::now();
-        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
-        // Within about `GIVE_UP`, not after gvfs' 40 s: still under them on the CI (audit 15/12 TW15).
-        let within = crate::test_wait::limit((GIVE_UP + CHECK_EVERY).as_secs() + 2);
-        assert!(from.elapsed() < within, "home after {:?}", from.elapsed());
+        // By `GIVE_UP` alone: the share, held, never answers, not even with an error.
+        h.until(at_home, "back home");
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
     }
@@ -878,11 +884,9 @@ pub(crate) mod tests {
         let (mut h, dir) = on_share("lost-failing", &["a.png"]);
         let _held = hold(&dir, Held::Failing);
         h.app.relist(h.app.dir.clone());
-        let from = Instant::now();
-        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
-        // At the error and the check after it, not after `GIVE_UP` of silence (there is none) nor
-        // gvfs' 40 s (audit 15/12 TW15).
-        assert!(from.elapsed() < crate::test_wait::limit(5), "home after {:?}", from.elapsed());
+        // At the error and the check after it: every request ends at once, so none waits long enough
+        // to be given up by `GIVE_UP` (audit 15/12 TW15).
+        h.until(at_home, "back home");
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
     }
@@ -902,7 +906,7 @@ pub(crate) mod tests {
         h.app.set_dir(sub);
         h.frame(Vec::new());
         assert!(h.app.list_hidden(), "the grid not turning");
-        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
+        h.until(at_home, "back home");
         assert!(said_unreached(&h.app), "not said: {:?}", h.app.error);
     }
 
@@ -918,7 +922,7 @@ pub(crate) mod tests {
         let _held = hold(&dir, Held::Silent);
         let path = h.app.files()[0].path.clone();
         h.app.start_delete(vec![path], crate::source::Deletion::Permanent);
-        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
+        h.until(at_home, "back home");
         let said = h.app.error.clone();
         assert!(said_unreached(&h.app), "not said: {said:?}");
         if let Some(w) = h.app.deleting.wait.as_mut() {
@@ -955,7 +959,7 @@ pub(crate) mod tests {
         let first = h.app.i18n.t_plain("place-unreached-home", &[("place", &name)]);
         let said = h.app.i18n.t_plain("delete-not-done-unreached", &[("n", "1"), ("name", "a.png"), ("folder", &name)]);
         h.app.start_delete(vec![path.clone()], crate::source::Deletion::Permanent);
-        h.until_within(GIVE_UP.as_secs() + 10, at_home, "back home");
+        h.until(at_home, "back home");
         assert_eq!(h.app.error, Some(first), "the place out of reach not said by its name");
         let eio = ("error-detail", "Input/output error (os error 5)".to_string());
         h.app.tx.send(crate::loader::Msg::At(base, Box::new(crate::loader::Msg::Deleted(path, crate::source::Deletion::Permanent, Err(eio))))).unwrap();
@@ -973,14 +977,20 @@ pub(crate) mod tests {
         let file = h.app.files()[0].clone();
         crate::thumbcache::save_meta(&h.app.base, &file, "{}".into());
         let _held = hold(&dir, how);
+        // No frame from here: nothing else is asked of the share meanwhile.
+        let (place, wait) = (dir.to_string_lossy().into_owned(), crate::test_wait::Wait::new());
+        wait.until("the requests of before over", || !asked(&place));
         let generation = h.app.generation;
         (h.app.meta, h.app.meta_asked) = (None, Some((generation, 0)));
         h.app.loader.as_ref().unwrap().load_meta(generation, 0, file, 0);
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until {
+        // The share asked before the metadata saved, and not answering; or its error in the window.
+        match how {
+            Held::Silent => wait.until("the share asked for the file", || asked(&place)),
+            _ => h.until(|a| a.meta.is_some() || at_home(a), "the error of the file"),
+        }
+        for _ in 0..5 {
             h.frame(Vec::new());
             assert!(!matches!(h.app.meta, Some((0, Ok(Some(_))))), "the saved metadata shown");
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

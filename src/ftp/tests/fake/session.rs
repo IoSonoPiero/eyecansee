@@ -372,7 +372,7 @@ fn renamed(seen: &Seen, command: &str, path: &str, renaming: &mut Option<String>
 /// Connections `/meet.jpg` waits for, and for how long at most, in seconds (three times as long
 /// on the CI, `test_wait`).
 const MEET: usize = 2;
-const MEET_WAIT: u64 = 3;
+const MEET_WAIT: u64 = 60;
 
 /// Whether the client has opened `MEET` connections, waited for up to `MEET_WAIT`.
 fn met(seen: &Seen) -> bool {

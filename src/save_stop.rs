@@ -108,6 +108,10 @@ async fn write_new(op: &Store, path: &str, data: &Bytes, stop: &Stop) -> Result<
     let (opened, all_sent) = (Arc::new(AtomicBool::new(claimed)), AtomicBool::new(false));
     let feed = async {
         for at in (0..data.len()).step_by(PIECE) {
+            #[cfg(test)]
+            if at == tests::HELD_AT {
+                crate::source::half_way().await;
+            }
             if stop.raised() {
                 let _ = tx.send(Err(std::io::Error::other("stopped"))).await;
                 break;

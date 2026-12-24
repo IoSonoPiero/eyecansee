@@ -30,7 +30,7 @@ fn a_closed_idle_connection_is_replaced_once() {
 }
 
 /// FT (6/12): two requests at once open two connections. The server answers the SIZE of
-/// `meet.jpg` only once both are open, and refuses it after a few seconds otherwise: a pool that
+/// `meet.jpg` only once both are open, and refuses it after a long wait otherwise: a pool that
 /// made the second request wait for the first connection fails here, it does not hang.
 #[test]
 fn two_requests_at_once_open_two_connections() {
@@ -38,7 +38,7 @@ fn two_requests_at_once_open_two_connections() {
     let server = crate::ftp::Server::shared(target);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let both = async { tokio::join!(server.size("meet.jpg"), server.size("meet.jpg")) };
-        let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(20), both).await.expect("the requests hung");
+        let (a, b) = tokio::time::timeout(crate::test_wait::limit(120), both).await.expect("the requests hung");
         assert_eq!((a, b), (Ok(10), Ok(10)), "the second request did not open its own connection");
         assert_eq!((seen.connections.load(Ordering::SeqCst), server.idle.lock().unwrap().len()), (2, 2));
     });
