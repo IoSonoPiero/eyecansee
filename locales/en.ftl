@@ -3531,6 +3531,8 @@ tip-print-text =
     - You choose the printer, the paper and the copies next, in the system's print window.
 tip-rows-title = Your files in rows
 tip-rows-text = **View > Details** (**Ctrl + 2**) shows one row per file with name, type, size, resolution and date. Click a column to sort, click again to reverse.
+tip-encrypt-title = Encrypt with a password
+tip-encrypt-text = Right-click files or folders, then **Encrypt with a password…**: they become a file that opens only with the password.
 # Why a PDF's page is not shown, as the PDF engine says (pdf_engine.rs, #396).
 pdf-engine-failed = The PDF engine stopped working.
 pdf-engine-unsafe = EyeCanSee cannot open PDFs safely on this computer, so it does not open them. The system lacks a protection that the PDF engine needs.
@@ -3665,3 +3667,141 @@ print-win-long = { $n } sheets: getting them ready can be slow and use a lot of 
 print-win-paper =
     The preview is on { $paper } paper.
     You choose the printer and the paper next, in the system's window: on other paper the size can change.
+
+# Encrypting and decrypting with a password (#19).
+menu-encrypt = Encrypt with a password…
+menu-decrypt = Decrypt…
+crypt-off-place = This works only on the disks of this computer: copy the files here first.
+crypt-off-choice = Select one encrypted file (.age) first.
+crypt-title = Encrypt with a password
+crypt-one = **"{ $name }"** becomes an encrypted file.
+crypt-items = { $n ->
+    [one] **1 item** becomes a single encrypted file: names, number and folders cannot be seen from outside.
+   *[other] **{ $n } items** become a single encrypted file: names, number and folders cannot be seen from outside.
+}
+crypt-sidecar-stays = { $n ->
+    [one] **{ $names }** stays as it is, not encrypted: it also belongs to a photo you did not choose.
+   *[other] **{ $names }** stay as they are, not encrypted: they also belong to photos you did not choose.
+}
+crypt-name = Name of the encrypted file
+crypt-name-seen = Anyone can see this name: change it if it says too much.
+crypt-password = Password
+crypt-show = Show the password
+crypt-weak = This password can be guessed: several unrelated words are better.
+crypt-lost = **If you lose the password, these files are lost.** Nobody can get them back, not even EyeCanSee.
+crypt-destroy = Destroy the originals
+crypt-keep = Keep the originals
+crypt-skip-check = Skip the check (files may be damaged)
+crypt-skip-check-off = The encrypted file is always checked before the originals are destroyed.
+crypt-go = Encrypt
+crypt-go-destroy = Encrypt and destroy the originals
+crypt-will-platters = They are overwritten and deleted, without going to the trash. Ordinary recovery programs should not find them.
+crypt-will-flash = They are overwritten and deleted, without going to the trash. Ordinary recovery programs should not find them, but the disk may keep copies inside that only a laboratory can read.
+crypt-will-snapshots = They are deleted, without going to the trash, but it **cannot be guaranteed** that they are gone for good: this disk may keep old copies.
+crypt-will-unknown = They are overwritten and deleted, without going to the trash, but it **cannot be guaranteed** that they are gone for good: EyeCanSee does not know this kind of disk.
+crypt-no-undo = This cannot be undone.
+decrypt-title = Decrypt
+decrypt-text = Type the password of **"{ $name }"**.
+decrypt-note = The files come back into this folder. The encrypted file stays where it is.
+decrypt-go = Decrypt
+crypt-at-encrypting = Encrypting **{ $name }**
+crypt-at-checking = Checking the encrypted file: **{ $name }**
+crypt-at-destroying = Destroying the originals: **{ $name }**
+crypt-at-decrypting = Decrypting **{ $name }**
+crypt-cancel-destroying = It stops after the current file: those already destroyed do not come back.
+crypt-err-title = Files not encrypted
+decrypt-err-title = File not decrypted
+crypt-untouched = The originals are untouched.
+crypt-err-password = Wrong password, or the beginning of the file is damaged.
+crypt-err-damaged = The file is damaged or incomplete, about { $where } from its start: nothing was decrypted.
+crypt-err-not-age = This is not a file encrypted with age.
+crypt-err-newer = This file was encrypted with a newer version of the age format: a newer EyeCanSee is needed.
+crypt-err-key = This file opens with a key, not with a password: EyeCanSee cannot decrypt it.
+crypt-err-work = Trying the password on this file would take too much memory: it is damaged, or made on purpose to block the computer.
+crypt-err-name = It holds a name that leads out of the folder, **"{ $name }"**: nothing was written.
+crypt-err-space = There is not enough space: { $needed } needed, { $free } free.
+crypt-err-fat = This disk (FAT32) cannot hold files over 4 GB. Copy the files to another disk first, or encrypt fewer files at a time.
+crypt-err-disk = **"{ $name }"** is another disk or a network folder: the originals there cannot be destroyed together with the others. Keep the originals, or open that disk and encrypt its files from there.
+crypt-err-changed = **"{ $name }"** changed while it was being encrypted: close the program that uses it and try again.
+crypt-err-check = Read again from the disk, the encrypted file does not match **"{ $name }"**: it was deleted. The disk may have a problem.
+crypt-err-nothing = There is nothing to encrypt here: only links, or files that cannot be read.
+crypt-err-read = **"{ $name }"** cannot be read: { $reason }
+crypt-err-write = The new file cannot be written: { $reason }
+crypt-done-title = Files encrypted
+crypt-part-title = Partly encrypted
+crypt-done = { $n ->
+    [one] 1 file encrypted into **"{ $name }"**.
+   *[other] { $n } files encrypted into **"{ $name }"**.
+}
+crypt-taken = **"{ $name }"** was already there and was left as it was: the encrypted file is **"{ $new }"**.
+crypt-checked = The encrypted file was read again and compared with the originals: it matches.
+crypt-not-checked = The encrypted file **was not checked**.
+decrypt-done-title = Files decrypted
+decrypt-done = Decrypted into **"{ $name }"**.
+decrypt-taken = **"{ $name }"** was already there and was left as it was: the decrypted files are in **"{ $new }"**.
+crypt-skipped = { $n ->
+    [one] 1 item not encrypted, still readable by anyone:
+   *[other] { $n } items not encrypted, still readable by anyone:
+}
+crypt-skip-link = it is a link
+crypt-skip-not-file = it is not a normal file
+crypt-skip-name = its name cannot go in an archive
+crypt-skip-unreadable = it cannot be read: { $reason }
+crypt-gone-platters = { $n ->
+    [one] 1 original overwritten and deleted. Ordinary recovery programs should not find it.
+   *[other] { $n } originals overwritten and deleted. Ordinary recovery programs should not find them.
+}
+crypt-gone-flash = { $n ->
+    [one] 1 original overwritten and deleted. Ordinary recovery programs should not find it, but the disk may keep copies inside that only a laboratory can read.
+   *[other] { $n } originals overwritten and deleted. Ordinary recovery programs should not find them, but the disk may keep copies inside that only a laboratory can read.
+}
+crypt-gone-windows = An earlier copy may still be in backups, snapshots and Windows restore points: EyeCanSee cannot remove it.
+crypt-gone-snapshots = { $n ->
+    [one] 1 original deleted, but it **cannot be guaranteed** that it is gone for good: this disk may keep old copies.
+   *[other] { $n } originals deleted, but it **cannot be guaranteed** that they are gone for good: this disk may keep old copies.
+}
+crypt-gone-unknown = { $n ->
+    [one] 1 original overwritten and deleted, but it **cannot be guaranteed** that it is gone for good: EyeCanSee does not know this kind of disk.
+   *[other] { $n } originals overwritten and deleted, but it **cannot be guaranteed** that they are gone for good: EyeCanSee does not know this kind of disk.
+}
+crypt-gone-elsewhere = { $n ->
+    [one] 1 original deleted, but it **cannot be guaranteed** that it is gone for good: the disk kept it compressed, encrypted by Windows or with empty parts, where overwriting does not help.
+   *[other] { $n } originals deleted, but it **cannot be guaranteed** that they are gone for good: the disk kept them compressed, encrypted by Windows or with empty parts, where overwriting does not help.
+}
+crypt-gone-other-name = { $n ->
+    [one] 1 original removed only from here: the same file has another name in another folder, where **anyone can still read it**.
+   *[other] { $n } originals removed only from here: the same file has another name in another folder, where **anyone can still read it**.
+}
+crypt-left = { $n ->
+    [one] 1 original not destroyed:
+   *[other] { $n } originals not destroyed:
+}
+crypt-left-changed = it changed after the encryption: it is as you left it, and the encrypted file holds the version before
+crypt-left-no-copy = the encrypted file is gone, or it changed: the original is untouched
+crypt-left-stopped = you cancelled: it is untouched
+crypt-left-not-empty = it still holds something
+crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
+crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted. { $reason }
+crypt-traces = Thumbnails and data of these files may still be in the cache: empty it in Options.
+quit-encrypt-ask = **An encryption is still in progress.**
+
+    If you close now, the encryption **is cancelled**:
+    - the originals **stay as they are**
+    - no encrypted file **is left half written**
+quit-encrypt-no = Keep encrypting
+quit-destroy-ask = **The originals are still being destroyed.**
+
+    If you close now, EyeCanSee **finishes the current file** and then closes:
+    - those already destroyed **do not come back**: they are in the encrypted file
+    - the others **stay as they are**
+quit-destroy-no = Keep destroying
+quit-decrypt-ask = **A decryption is still in progress.**
+
+    If you close now, the decryption **is cancelled**:
+    - no decrypted file **is left half written**
+    - the encrypted file **stays where it is**
+quit-decrypt-no = Keep decrypting
+crypt-tip = Encrypted file: double-click to decrypt it
+status-encrypted = Encrypted files: { $n }
+letter-menu-encrypt = E
+letter-menu-decrypt = P

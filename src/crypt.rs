@@ -16,6 +16,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) use aged::SecretString;
+#[cfg(test)]
+pub(crate) use disk::MOUNTS;
+pub(crate) use disk::mounted_in;
+pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise_of};
 
 mod aged;
 mod archive;
@@ -28,6 +32,7 @@ mod tests;
 mod verify;
 
 pub(crate) use part::{Part, tidy};
+pub(crate) use verify::Checked;
 
 /// The ending of an encrypted file.
 pub(crate) const AGE: &str = ".age";
@@ -65,6 +70,9 @@ pub(crate) enum Error {
     Changed(PathBuf),
     /// The encrypted file, read again, is not as the original.
     Different(PathBuf),
+    /// Another disk, or a share of the network, mounted here: one of the items chosen, or inside one.
+    /// Its files are not destroyed with the others.
+    OtherDisk(PathBuf),
     /// Nothing that can be encrypted among the items: only links, or files that cannot be read.
     Nothing,
     /// An original, or the encrypted file, could not be read.
@@ -133,17 +141,28 @@ impl Progress {
 pub(crate) struct Encrypted {
     /// The new file: the name asked for, or the first free one after it.
     pub(crate) path: PathBuf,
+    /// How many files it holds; the folders are not counted.
+    pub(crate) files: usize,
     /// The items left out, in clear where they were.
     pub(crate) skipped: Vec<(PathBuf, Skip)>,
     /// The originals, when the new file was read again and is as they are.
-    pub(crate) checked: Option<verify::Checked>,
+    pub(crate) checked: Option<Checked>,
+}
+
+/// What `decrypt` made.
+#[derive(Debug)]
+pub(crate) struct Decrypted {
+    pub(crate) path: PathBuf,
+    /// The name it has in the encrypted file: `path` has another one when this was taken.
+    pub(crate) wanted: PathBuf,
 }
 
 /// `items` encrypted into the new file `wanted` (`foto.jpg.age`, `Folder.zip.age`): one file as it
 /// is, a folder or several items as an archive (`is_archive`). `check`: read again from the disk and
 /// compared with the originals before it takes its name.
 pub(crate) fn encrypt(items: &[PathBuf], wanted: &Path, password: &SecretString, check: bool, p: &Progress) -> Result<Encrypted, Error> {
-    encrypt_with(aged::WORK, items, wanted, password, check, p)
+    // The tests of the windows encrypt too: no second of work for each password.
+    encrypt_with(if cfg!(test) { 8 } else { aged::WORK }, items, wanted, password, check, p)
 }
 
 /// `encrypt` with the work of the password said, small in the tests.
@@ -154,7 +173,7 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     let needed = aged::sealed_size(if is_archive(items) { list.zip_size() } else { list.size() });
     disk::room(dir, needed)?;
     disk::file_fits(dir, needed)?;
-    let (part, file) = part::Part::file(wanted)?;
+    let (mut part, file) = part::Part::file(wanted)?;
     let out = aged::seal(std::io::BufWriter::new(file), password, work)?;
     let out = if is_archive(items) { archive::write(&mut list, out, p)? } else { list.write_one(out, p)? };
     let file = out.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map_err(Error::Write)?;
@@ -165,11 +184,19 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     file.sync_all().map_err(Error::Write)?;
     drop(file);
     let skipped = std::mem::take(&mut list.skipped);
+    let files = list.items.iter().filter(|i| !i.dir).count();
     let checked = if check { Some(verify::check(&part.path, password, list, is_archive(items), p)?) } else { None };
     p.stopped()?;
+    // From here on it can be the only copy left.
+    part.keep_as(wanted)?;
     let path = part.publish(wanted)?;
     let checked = checked.map(|c| c.named(&path)).transpose()?;
-    Ok(Encrypted { path, skipped, checked })
+    Ok(Encrypted { path, files, skipped, checked })
+}
+
+/// Where another disk or a share is mounted, if one of `items` is that place or holds it.
+pub(crate) fn other_disk(items: &[PathBuf]) -> Option<PathBuf> {
+    disk::mounted_in(items.iter().map(PathBuf::as_path)).into_iter().next().map(|(place, _)| place)
 }
 
 /// Whether `items` go in an archive: a folder, or more than one. A file alone is encrypted as it is.
@@ -181,7 +208,7 @@ pub(crate) fn is_archive(items: &[PathBuf]) -> bool {
 /// first free name after its own when that is taken. An archive made here is unpacked: the folder it
 /// holds, or, of several items, a folder with the archive's name. A zip encrypted by itself, here or
 /// elsewhere, comes back as the zip it was.
-pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Progress) -> Result<PathBuf, Error> {
+pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Progress) -> Result<Decrypted, Error> {
     let size = std::fs::metadata(file).map_err(|e| Error::Read(file.into(), e))?.len();
     p.start(Phase::Decrypting, size);
     p.at(file);
@@ -201,11 +228,11 @@ pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Prog
     new.sync_all().map_err(Error::Write)?;
     drop(new);
     p.stopped()?;
-    part.publish(&wanted)
+    Ok(Decrypted { path: part.publish(&wanted)?, wanted })
 }
 
 /// `name` without `end`, whatever its capitals; `None` when it does not end so, or is only that.
-fn strip<'a>(name: &'a str, end: &str) -> Option<&'a str> {
+pub(crate) fn strip<'a>(name: &'a str, end: &str) -> Option<&'a str> {
     let at = name.len().checked_sub(end.len()).filter(|at| *at > 0 && name.is_char_boundary(*at))?;
     name[at..].eq_ignore_ascii_case(end).then_some(&name[..at])
 }

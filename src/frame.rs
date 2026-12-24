@@ -54,6 +54,7 @@ impl App {
             }
         }
         self.receive(ctx);
+        self.leave_encrypted();
         self.poll_opening(ctx);
         self.poll_drive_moved(ctx);
         self.give_up_waiting(ctx);
@@ -356,6 +357,9 @@ impl App {
         self.new_folder_window(ctx);
         self.new_image_window(ctx);
         self.model_export_window(ctx);
+        self.encrypt_window(ctx);
+        self.decrypt_window(ctx);
+        self.crypt_window(ctx);
         self.pages_window(ctx);
         #[cfg(feature = "pdf")]
         self.pdf_pages_windows(ctx);

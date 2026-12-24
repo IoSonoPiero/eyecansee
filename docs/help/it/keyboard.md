@@ -273,4 +273,5 @@ Vedi [Modificare un'immagine](editor.md).
 
 - **Salva come**: **Tab** e **Maiusc + Tab** passano tra i suoi controlli, le frecce passano dall'uno all'altro, **Invio** o **Spazio** premono quello evidenziato; **Esc** chiude la pagina senza salvare.
 - **Trova duplicati**: **↑** e **↓** passano tra le copie, **Spazio** mette o toglie la spunta, **Esc** chiude. Invio non elimina. **Tab** va ai controlli della pagina; lì le frecce passano dall'uno all'altro.
+- **Cifra con una password** (vedi [Cifrare file e cartelle](encrypt.md)): **Tab** e **Maiusc + Tab** passano tra i suoi controlli. **Invio** da un campo cifra solo quando gli originali restano; per distruggerli premi **Cifra e distruggi gli originali**. **Esc** chiude la finestra.
 - **Modifica pagine** di un PDF: le frecce passano tra le pagine, **Spazio** mette la spunta, **Ctrl + ←** e **Ctrl + →** spostano le pagine spuntate, **Canc** le toglie, **Esc** chiude. Tutti i suoi tasti sono in [Documenti PDF](pdf.md).

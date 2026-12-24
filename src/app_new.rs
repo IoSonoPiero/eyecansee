@@ -166,6 +166,7 @@ impl App {
             duplicates: None,
             batch: None,
             batch_form: None,
+            crypt: Default::default(),
             show: None,
             maintained: HashSet::new(),
             delete_restore: Default::default(),

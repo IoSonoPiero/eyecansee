@@ -23,7 +23,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre i fogli vanno alla stampante,
 
 A sinistra c'è il foglio, con l'immagine o la pagina dove verrà stampata; la linea tratteggiata è il bordo a cui arriva la stampante. Sotto leggi la misura sulla carta, e tra parentesi quanto è grande rispetto alla misura vera. Con più di un foglio, le frecce mostrano gli altri.
 
-A destra scegli come va tutto sui fogli. La scala, la posizione e il margine restano per la stampa successiva.
+A destra, nel primo riquadro, scegli come va tutto sui fogli. La scala, la posizione e il margine restano per la stampa successiva.
 
 - **Scala immagini** e **Scala PDF** (ognuna solo quando ci sono immagini, o PDF, da stampare):
   - **Nessuna**: la misura vera, rimpicciolita solo se è più grande della carta. I PDF partono così: un modulo A4 esce della stessa misura. Se la stampante non arriva fino al bordo del foglio, qualche millimetro ai bordi della pagina può non uscire.
@@ -35,7 +35,7 @@ A destra scegli come va tutto sui fogli. La scala, la posizione e il margine res
 
 Il foglio si gira sempre come l'immagine o la pagina.
 
-Con più di un foglio, **Fogli da stampare** dice quali:
+Con più di un foglio, il riquadro **Fogli da stampare** lì sotto dice quali:
 
 - **Tutti**.
 - **Solo la pagina aperta nel visore**, quando stampi da lì un file con più pagine.
