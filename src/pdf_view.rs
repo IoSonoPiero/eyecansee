@@ -494,6 +494,11 @@ mod tests {
         h.key(Key::Num0);
         h.frame(Vec::new());
         assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0: the zoom it opens at");
+        for key in [Key::Plus, Key::Minus, Key::Num0] {
+            h.key_with(key, Modifiers::COMMAND);
+            (0..2).for_each(|_| h.frame(Vec::new()));
+            assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "Ctrl and {key:?}: the size of the interface alone");
+        }
 
         h.key(Key::PageDown);
         h.frame(Vec::new());

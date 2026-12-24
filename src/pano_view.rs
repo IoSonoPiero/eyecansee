@@ -93,7 +93,7 @@ impl App {
         self.wheel_go(next);
         view = view.zoomed(1.3f32.powf(wheel) * pinch);
         let keys = !ui.ctx().egui_wants_keyboard_input();
-        let key = |k| keys && ui.input(|i| i.key_pressed(k) && !i.modifiers.command);
+        let key = |k| keys && ui.input(|i| crate::viewer::plain_press(i, k));
         let asked = self.zoom_bar.ask.take();
         if key(Key::Plus) || key(Key::Equals) || asked == Some(crate::zoom::Ask::In) {
             view = view.zoomed(1.5);

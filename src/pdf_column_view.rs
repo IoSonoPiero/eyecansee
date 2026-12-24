@@ -223,7 +223,7 @@ fn column_input(ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> I
     }
     if !ui.ctx().egui_wants_keyboard_input() {
         ui.input(|i| {
-            let key = |k| i.key_pressed(k) && !i.modifiers.command;
+            let key = |k| crate::viewer::plain_press(i, k);
             let z = &mut input.zooming;
             (z.zoom_in, z.zoom_out, z.start, z.actual) = (key(egui::Key::Plus) || key(egui::Key::Equals), key(egui::Key::Minus), key(egui::Key::Num0), key(egui::Key::Num1));
         });

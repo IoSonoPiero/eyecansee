@@ -597,7 +597,7 @@ impl App {
             (false, false, false, false)
         } else {
             ui.input(|i| {
-                let key = |k| i.key_pressed(k) && !i.modifiers.command;
+                let key = |k| plain_press(i, k);
                 (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0), key(Key::Num1))
             })
         };
@@ -708,6 +708,12 @@ fn wheel_events(events: &[egui::Event], wheel_zoom: bool) -> (f32, f32, f32) {
         }
     }
     (wheel, next, pinch)
+}
+
+/// `key` pressed in this pass without Ctrl, which with +, − and 0 is the size of the interface. Ctrl
+/// as it was at the press: at the end of a slow frame it may be up already.
+pub(crate) fn plain_press(i: &egui::InputState, key: Key) -> bool {
+    i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && !modifiers.command))
 }
 
 /// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points.
