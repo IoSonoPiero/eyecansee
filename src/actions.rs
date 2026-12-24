@@ -516,7 +516,7 @@ impl App {
     /// comes here too. `Ok(false)`, the Store's page opened.
     pub(crate) fn update_started(&mut self, ctx: &egui::Context, r: Result<bool, String>) {
         match r {
-            Ok(true) => self.update_and_quit(ctx),
+            Ok(true) => self.close_then(ctx, update::at_close::Then::Update),
             Ok(false) => {}
             Err(e) => {
                 log!("update: ERROR {e}");

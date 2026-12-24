@@ -1,41 +1,61 @@
-//! The red button of an update, up to the helper that installs it (`update::apply`). The button only
-//! asks EyeCanSee to close: the helper starts once the close is certain, in the last frame, after
-//! everything that can hold the close back. Started at the click, it stayed there when the close
-//! was cancelled (a question about changes not saved, or a job under way): it installed the update
-//! at the next close, hours later, and a second click started another one (audit P.1).
+//! What the red button of an update and Restart of the video engine start as EyeCanSee closes: the
+//! helper that waits for its end, then installs the update (`update::apply`) or opens it again
+//! (`update::restart`). The buttons only ask EyeCanSee to close: the helper starts once the close is
+//! certain, in the last frame, after everything that can hold the close back. Started at the click,
+//! it stayed there when the close was cancelled (a question about changes not saved, or a job under
+//! way): it did its work at the next close, hours later, and a second click started another one
+//! (audit P.1).
 
 use eframe::egui;
 
 use super::Ready;
 use crate::App;
 
-/// An update to install as EyeCanSee closes.
+/// What the close is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Then {
+    /// The update installed, and the new version opened.
+    Update,
+    /// EyeCanSee opened again.
+    Restart,
+}
+
+/// What to start as EyeCanSee closes.
 pub(crate) struct AtClose {
-    /// Asked with the red button, and the close it asked for still on its way.
-    wanted: bool,
-    /// What starts the helper: `update::apply`; the tests count instead.
-    start: fn(&Ready) -> Result<(), String>,
+    /// Asked with a button, and the close it asked for still on its way.
+    then: Option<Then>,
+    /// What starts each helper; the tests count instead.
+    update: fn(&Ready) -> Result<(), String>,
+    pub(crate) restart: fn() -> Result<(), String>,
 }
 
 impl Default for AtClose {
     fn default() -> Self {
-        Self { wanted: false, start: super::apply }
+        Self { then: None, update: install, restart: super::restart }
     }
 }
 
+/// The file checked again, then its helper started.
+fn install(ready: &Ready) -> Result<(), String> {
+    super::check_file(ready)?;
+    super::apply(ready)
+}
+
 impl App {
-    /// The red button: EyeCanSee closes (`quit`), and the update is installed once it has.
-    pub(crate) fn update_and_quit(&mut self, ctx: &egui::Context) {
-        self.ending.update.wanted = true;
+    /// EyeCanSee closes (`quit`), and `then` comes once it has.
+    pub(crate) fn close_then(&mut self, ctx: &egui::Context, then: Then) {
+        self.ending.at_close.then = Some(then);
         self.quit(ctx);
     }
 
-    /// Every frame, first (`quit_held_back`): a close that was cancelled takes the update with it.
-    /// EyeCanSee stays open, the red button too, and the next close installs nothing by itself.
-    pub(crate) fn update_held_back(&mut self) {
-        if self.ending.update.wanted && !self.close_on_its_way() {
-            log!("update: the close was cancelled, nothing installed");
-            self.ending.update.wanted = false;
+    /// Every frame, first (`quit_held_back`): a close that was cancelled takes with it what it was
+    /// for. EyeCanSee stays open, the button too, and the next close starts nothing by itself.
+    pub(crate) fn at_close_held_back(&mut self) {
+        if let Some(then) = self.ending.at_close.then
+            && !self.close_on_its_way()
+        {
+            log!("{then:?}: the close was cancelled, nothing started");
+            self.ending.at_close.then = None;
         }
     }
 
@@ -50,33 +70,37 @@ impl App {
     /// Every frame, last, once all that can hold the close back has drawn: with the ✕ in this frame
     /// and no `CancelClose` sent, eframe closes the window after it, so the helper starts now. If it
     /// does not start, the close is held back here: EyeCanSee stays open and says why.
-    pub(crate) fn update_as_it_closes(&mut self, ctx: &egui::Context) {
+    pub(crate) fn start_as_it_closes(&mut self, ctx: &egui::Context) {
         let cancel = egui::ViewportCommand::CancelClose;
         if !ctx.input(|i| i.viewport().close_requested()) || ctx.viewport(|v| v.commands.contains(&cancel)) {
             return;
         }
-        if let Err(e) = self.start_update() {
-            ctx.send_viewport_cmd(cancel);
-            // The turn of the picture shown is asked about again at the next ✕.
-            self.ending.quit_dropped_turn = false;
-            self.update_started(ctx, Err(e));
+        let Some((then, e)) = self.start_at_close() else { return };
+        ctx.send_viewport_cmd(cancel);
+        // The turn of the picture shown is asked about again at the next ✕.
+        self.ending.quit_dropped_turn = false;
+        match then {
+            Then::Update => self.update_started(ctx, Err(e)),
+            Then::Restart => self.restart_failed(e),
         }
     }
 
-    /// EyeCanSee is closed (`closed`): the update still to be installed when no last frame was drawn
-    /// (closed from the taskbar with the window minimized). Too late to stay open: an error is logged.
-    pub(crate) fn update_once_closed(&mut self) {
-        if let Err(e) = self.start_update() {
-            log!("update: ERROR {e}");
+    /// EyeCanSee is closed (`closed`): what is still to start when no last frame was drawn (closed
+    /// from the taskbar with the window minimized). Too late to stay open: an error is logged.
+    pub(crate) fn start_once_closed(&mut self) {
+        if let Some((then, e)) = self.start_at_close() {
+            log!("{then:?}: ERROR {e}");
         }
     }
 
-    /// Starts the helper, if the update was asked for: once only.
-    fn start_update(&mut self) -> Result<(), String> {
-        match &self.update {
-            Some(ready) if std::mem::take(&mut self.ending.update.wanted) => (self.ending.update.start)(ready),
-            _ => Ok(()),
-        }
+    /// Starts the helper that was asked for, if any, once only: why it did not start.
+    fn start_at_close(&mut self) -> Option<(Then, String)> {
+        let then = self.ending.at_close.then.take()?;
+        let started = match then {
+            Then::Update => self.update.as_ref().map_or(Ok(()), self.ending.at_close.update),
+            Then::Restart => (self.ending.at_close.restart)(),
+        };
+        started.err().map(|e| (then, e))
     }
 }
 
@@ -86,6 +110,7 @@ mod tests {
 
     use eframe::egui::{Key, ViewportCommand};
 
+    use super::Then;
     use crate::audit_family_1::{Harness, folder, own_folder, turned_middle};
 
     /// Helpers started (each test in a process of its own, `own_folder`).
@@ -98,7 +123,7 @@ mod tests {
     /// An update ready in `h`, its file made up; its helper counted, never started.
     fn ready(h: &mut Harness, name: &str) {
         h.app.update = Some(crate::update::tests::refused_ready(&folder(name, &[])));
-        h.app.ending.update.start = |_| {
+        h.app.ending.at_close.update = |_| {
             STARTED.fetch_add(1, Ordering::Relaxed);
             Ok(())
         };
@@ -108,7 +133,7 @@ mod tests {
     fn click(h: &mut Harness) {
         let ctx = h.ctx.clone();
         h.app.update_started(&ctx, Ok(true));
-        assert!(h.app.ending.update.wanted, "the update not kept for the close");
+        assert!(h.app.ending.at_close.then.is_some(), "the update not kept for the close");
     }
 
     /// Audit P.1: the red button, then Cancel to the question about the changes, twice. The helper
@@ -128,7 +153,7 @@ mod tests {
             assert_eq!(started(), 0, "a helper started with the question open");
             h.key(Key::Escape);
             h.frame(Vec::new());
-            assert!(!h.app.ending.update.wanted, "still to be installed after Cancel");
+            assert!(h.app.ending.at_close.then.is_none(), "still to be installed after Cancel");
             assert!(h.app.update.is_some(), "the red button gone");
         }
         // The changes dropped, the ✕ of the user closes EyeCanSee: no update nobody asked for.
@@ -162,11 +187,11 @@ mod tests {
             for _ in 0..3 {
                 h.frame(Vec::new());
             }
-            assert!(h.app.ending.update.wanted, "the update lost with the question open");
+            assert!(h.app.ending.at_close.then.is_some(), "the update lost with the question open");
             if keep {
                 h.key(Key::Escape);
                 h.frame(Vec::new());
-                assert!(!h.app.ending.update.wanted, "still to be installed after Keep copying");
+                assert!(h.app.ending.at_close.then.is_none(), "still to be installed after Keep copying");
             }
         }
         h.key(Key::ArrowLeft);
@@ -174,7 +199,7 @@ mod tests {
         for _ in 0..3 {
             h.frame(Vec::new());
         }
-        assert!(h.app.ending.update.wanted, "the update lost while the copy ends");
+        assert!(h.app.ending.at_close.then.is_some(), "the update lost while the copy ends");
         h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-cancelled", String::new())))).unwrap();
         h.until(|a| a.transfer.is_none(), "the copy let go");
         assert!(h.commands.contains(&ViewportCommand::Close), "no close at the end of the copy");
@@ -203,7 +228,7 @@ mod tests {
         for _ in 0..3 {
             h.frame(Vec::new());
         }
-        assert!(h.app.ending.update.wanted, "the update lost while the file is written");
+        assert!(h.app.ending.at_close.then.is_some(), "the update lost while the file is written");
         h.app.ending.quit_jobs.saved("made-up.png");
         h.frame(Vec::new());
         assert!(h.commands.contains(&ViewportCommand::Close), "no close once the file was written");
@@ -240,7 +265,7 @@ mod tests {
         assert!(!h.close(), "closed without installing the update");
         assert!(h.app.error.is_some() && h.app.update.is_none(), "the refusal not said");
         h.frame(Vec::new());
-        assert!(h.app.ending.quitting.is_none() && !h.app.ending.update.wanted, "still closing");
+        assert!(h.app.ending.quitting.is_none() && h.app.ending.at_close.then.is_none(), "still closing");
         assert!(h.close(), "the next ✕ held back");
     }
 
@@ -256,5 +281,40 @@ mod tests {
         click(&mut h);
         h.app.closed();
         assert_eq!(started(), 1, "closed without installing the update");
+    }
+
+    /// Restart of the video engine, the same: a close that was cancelled starts no second EyeCanSee,
+    /// now or at the next ✕; one that comes starts it once; one that fails to start is said, and
+    /// EyeCanSee stays open.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn p1_restart_only_as_it_closes() {
+        if own_folder("update::at_close::tests::p1_restart_only_as_it_closes") {
+            return;
+        }
+        let mut h = turned_middle("restart-cancelled");
+        h.app.ending.at_close.restart = || {
+            STARTED.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        let (ctx, engine) = (h.ctx.clone(), crate::component::VIDEO.expect("an engine to download"));
+        let restart = |h: &mut Harness| h.app.engine_click(&ctx, engine, crate::video_engine::Click::Restart);
+        restart(&mut h);
+        assert_eq!(h.app.ending.at_close.then, Some(Then::Restart));
+        assert!(!h.close() && h.app.after_turn.is_some(), "the turned image not asked about");
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.ending.at_close.then.is_none(), "still to be started after Cancel");
+        h.app.turn = Default::default();
+        h.app.settings.close_to_grid = false;
+        assert!(h.close(), "the ✕ did not close");
+        assert_eq!(started(), 0, "a second EyeCanSee started by a cancelled close");
+        restart(&mut h);
+        assert!(h.close(), "Restart did not close");
+        assert_eq!(started(), 1, "closed without starting again");
+        h.app.ending.at_close.restart = || Err("made up".into());
+        restart(&mut h);
+        assert!(!h.close(), "closed without starting again");
+        assert_eq!(h.app.restart_error.as_deref(), Some("made up"), "the error not said");
     }
 }

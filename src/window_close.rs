@@ -30,8 +30,8 @@ pub(crate) struct Ending {
     /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
     /// the close is held back.
     pub(crate) quitting: Option<u64>,
-    /// The update to install as EyeCanSee closes, after the red button.
-    pub(crate) update: crate::update::at_close::AtClose,
+    /// The update to install, or EyeCanSee to open again, as it closes.
+    pub(crate) at_close: crate::update::at_close::AtClose,
 }
 
 /// What is in front when the ✕ is clicked.
@@ -172,7 +172,7 @@ impl App {
             }
             self.files_undo.stay_open();
         }
-        self.update_held_back();
+        self.at_close_held_back();
         crate::theme::set_quitting(ctx, self.ending.quitting.is_some());
     }
 
@@ -241,9 +241,10 @@ impl App {
 }
 
 impl crate::App {
-    /// The window is closed: an update still to install, `at_exit`, then the process ends in `end_limit` at most.
+    /// The window is closed: what is still to start (`at_close`), `at_exit`, then the process ends
+    /// in `end_limit` at most.
     pub(crate) fn closed(&mut self) {
-        self.update_once_closed();
+        self.start_once_closed();
         self.at_exit();
         if let Some(limit) = self.end_limit() {
             crate::process_end::within(limit);

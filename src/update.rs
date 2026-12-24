@@ -633,10 +633,9 @@ pub fn check_file(ready: &Ready) -> Result<(), String> {
     before_install(ready, PUBLIC_KEYS)
 }
 
-/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
-/// Called with the window closing (`at_close`): the helper waits for as long as EyeCanSee is open.
-pub fn apply(ready: &Ready) -> Result<(), String> {
-    before_install(ready, PUBLIC_KEYS)?;
+/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it. Only
+/// with the window closing and the file just checked (`at_close::install`).
+fn apply(ready: &Ready) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| dl::local("update", &e))?;
     let pid = std::process::id();
     match &ready.kind {
@@ -735,7 +734,7 @@ pub(crate) fn restarted() -> std::io::Result<PathBuf> {
     appimage().map_or_else(crate::new_window::this_program, Ok)
 }
 
-/// EyeCanSee started again once this process has exited (the caller closes the window): after the
+/// EyeCanSee started again once this process has exited (the window closing, `at_close`): after the
 /// video engine is downloaded, which loaded only after a restart on Windows (2026-10-27). It opens
 /// on the last folder, saved at closing.
 pub fn restart() -> Result<(), String> {
