@@ -226,6 +226,107 @@ pub(super) fn rename_new(from: &Path, to: &Path) -> Result<(), Error> {
     })
 }
 
+/// `from` renamed to `to` in the same folder, never over an item there (a plain rename replaces a
+/// file, and on Linux an empty folder): `AlreadyExists` then.
+#[cfg(target_os = "linux")]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let (a, b) = (c(from)?, c(to)?);
+    // SAFETY: two paths ending in a zero, alive for the call.
+    if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    match e.raw_os_error() {
+        // A disk that does not take the flag (NFS, disks through FUSE [Unverified]).
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_unflagged(from, to),
+        _ => Err(e),
+    }
+}
+
+/// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken; with
+/// `MOVEFILE_WRITE_THROUGH` it is asked to return once the disk has the new name (`folder_on_disk`
+/// does nothing there).
+#[cfg(windows)]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (a, b) = (wide(from), wide(to));
+    // SAFETY: two paths ending in a zero, alive for the call.
+    match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+        true => Ok(()),
+        false => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_unflagged(from, to)
+}
+
+/// `rename_free` on a disk that cannot be asked not to replace. A file never takes the place of
+/// another here either: it gets `to` as a second name, which the disk refuses when it is taken, and
+/// then loses the first one; where files have one name only (FAT), `to` is taken with an empty
+/// file of ours, refused in the same way (`create_new`), and the rename replaces that one.
+#[cfg(not(windows))]
+fn rename_unflagged(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.symlink_metadata()?.is_file() {
+        return rename_looked(from, to);
+    }
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            if let Err(e) = std::fs::remove_file(from) {
+                log!("rename {from:?}: whole under its new name, the first one stays: {e}");
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => rename_onto_ours(from, to),
+    }
+}
+
+/// `from` renamed over an empty file made as `to`, only if nothing is there.
+#[cfg(not(windows))]
+fn rename_onto_ours(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::File::options().write(true).create_new(true).open(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        if to.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = std::fs::remove_file(to);
+        }
+    })
+}
+
+/// A rename after a look that finds `to` free: an item made between the two would be replaced.
+/// For folders and links only.
+#[cfg(not(windows))]
+fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
+/// The names in the folder `dir` written to the disk: whether they surely are. Windows is asked with
+/// each rename (`rename_free`), here nothing is known; a disk that cannot (some FUSE and network
+/// ones) is no error.
+pub(crate) fn folder_on_disk(dir: &Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+        match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+            Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => Err(e),
+            done => Ok(done.is_ok()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(false)
+    }
+}
+
 /// Is `to`, which exists, `from` itself under a name that differs only in case? Not when the
 /// folder holds the new name exactly as written: another item (a disk that tells case apart).
 fn only_case(from: &Path, to: &Path) -> bool {
@@ -571,5 +672,56 @@ mod tests {
         // A folder that is there: where it really is, as before.
         let here = std::env::temp_dir();
         assert_eq!(walked_key(&here), here.canonicalize().unwrap());
+    }
+
+    /// D16B: the rename that gives a whole copy back its name never takes the place of an item:
+    /// a file, an empty folder, a folder; a free name is taken.
+    #[test]
+    fn d16b_rename_never_over_an_item() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/x.jpg"), b"photo").unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::write(dir.join("b/f"), b"new, made up").unwrap();
+        std::fs::create_dir_all(dir.join("b/d/in")).unwrap();
+        std::fs::write(dir.join("c"), b"there, made up").unwrap();
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        for (from, to) in [("b/f", "c"), ("b/d", "empty"), ("b/d", "a")] {
+            let e = rename_free(&dir.join(from), &dir.join(to)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{from} to {to}: {e}");
+        }
+        assert_eq!(std::fs::read(dir.join("c")).unwrap(), b"there, made up");
+        assert!(std::fs::read_dir(dir.join("empty")).unwrap().next().is_none() && dir.join("a/x.jpg").exists());
+        assert!(dir.join("b/f").exists() && dir.join("b/d/in").exists());
+        rename_free(&dir.join("b/d"), &dir.join("free")).unwrap();
+        assert!(dir.join("free/in").is_dir() && !dir.join("b/d").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D16D: where the disk does not take the flag (NFS), a file is never renamed over another
+    /// either, by its second name or, on disks without them, over an empty file of ours; a rename
+    /// that fails leaves no empty file. Made-up names and contents.
+    #[cfg(not(windows))]
+    #[test]
+    fn d16d_rename_without_the_flag_never_over_a_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-unflagged-{}", std::process::id()));
+        for rename in [rename_unflagged, rename_onto_ours] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("folder/in")).unwrap();
+            std::fs::write(dir.join("new"), b"new, made up").unwrap();
+            std::fs::write(dir.join("there"), b"there, made up").unwrap();
+            for to in ["there", "folder"] {
+                let e = rename(&dir.join("new"), &dir.join(to)).unwrap_err();
+                assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{to}: {e}");
+            }
+            assert_eq!(std::fs::read(dir.join("there")).unwrap(), b"there, made up");
+            rename(&dir.join("new"), &dir.join("free")).unwrap();
+            assert_eq!(std::fs::read(dir.join("free")).unwrap(), b"new, made up");
+            assert!(!dir.join("new").exists() && dir.join("folder/in").is_dir());
+            assert!(rename(&dir.join("gone"), &dir.join("left")).is_err());
+            assert!(dir.join("left").symlink_metadata().is_err(), "an empty file left");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

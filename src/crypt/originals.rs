@@ -254,7 +254,7 @@ fn hidden(path: &Path) -> Result<PathBuf, Left> {
 #[cfg(unix)]
 pub(super) fn delete(path: &Path, file: &File) -> Result<(), Left> {
     let hidden = hidden(path)?;
-    crate::file_undo::rename_free(path, &hidden).map_err(refused)?;
+    crate::source::rename_free(path, &hidden).map_err(refused)?;
     let back = |left: Left| match super::part::rename(&hidden, path) {
         Ok(_) => left,
         Err(e) => {

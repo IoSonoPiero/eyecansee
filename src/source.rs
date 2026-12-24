@@ -22,7 +22,7 @@ mod store;
 pub(crate) use store::tests as store_tests;
 pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
-pub(crate) use local::{gone, local_path, set_modified};
+pub(crate) use local::{folder_on_disk, gone, local_path, rename_free, set_modified};
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
 pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, typed_name_fits, windows_folder, windows_name, windows_temp_copy};
 
@@ -123,6 +123,10 @@ pub enum Store {
 /// object after a change made on the phone itself), or removed by a phone's event while the
 /// viewer showed them (`mark_gone`). The app reads the folder again (`App::notice_gone`).
 static GONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The tests that take what `GONE` holds, one at a time: one would take what another waits for.
+#[cfg(test)]
+pub(crate) static GONE_TESTS: Mutex<()> = Mutex::new(());
 
 pub fn mark_gone(path: String) {
     GONE.lock().unwrap().push(path);
@@ -314,9 +318,6 @@ mod tests {
         assert!(dir.join("album/folder").is_dir());
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-    /// The tests that take what `GONE` holds, one at a time.
-    static GONE_TESTS: Mutex<()> = Mutex::new(());
 
     /// A read of a file that is not there any more is noticed, so the folder gets read again.
     #[test]

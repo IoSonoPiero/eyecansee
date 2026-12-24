@@ -293,6 +293,45 @@ mod tests {
         (h, p)
     }
 
+    /// D16D (Piero, 24/12): "Close EyeCanSee" during a real paste. The file under way goes before the
+    /// program closes, its hidden name too, and the original stays.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn d16d_the_x_during_a_paste_leaves_no_hidden_file() {
+        if own_folder("quit_phone::tests::d16d_the_x_during_a_paste_leaves_no_hidden_file") {
+            return;
+        }
+        for cut in [false, true] {
+            let from = folder(&format!("quit-paste-from-{cut}"), &[]);
+            let to = folder(&format!("quit-paste-to-{cut}"), &["there.png"]);
+            const SIZE: u64 = 4 << 30;
+            // Zeros, not on the disk: the copy is stopped long before its end.
+            std::fs::File::create(from.join("big.mp4")).unwrap().set_len(SIZE).unwrap();
+            let mut h = Harness::new(&to);
+            let path = |f: &std::path::Path| format!("{}big.mp4", crate::source::open(&f.to_string_lossy()).unwrap().dir);
+            let clip = transfer::Clip { op: h.app.loader.as_ref().unwrap().store(), base: h.app.base.clone(), paths: vec![path(&from)], cut, text: String::new() };
+            let p = Arc::new(transfer::Progress::default());
+            let dest = transfer::Dest { op: h.app.loader.as_ref().unwrap().store(), base: "another-place://".into(), dir: h.app.dir.clone(), home: false };
+            h.app.transfer = Some((p.clone(), cut, h.app.base.clone(), h.app.dir.clone()));
+            h.app.loader.as_ref().unwrap().paste(clip, dest, Default::default(), p.clone());
+            let names = || std::fs::read_dir(&to).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+            h.until(|_| names().iter().any(|n| crate::trash::is_paste(n)) && p.done.load(Ordering::Relaxed) > 0, "the hidden file");
+            assert!(!h.close() && h.app.ending.quit_phone.asking.is_some(), "no question");
+            h.frame(Vec::new());
+            h.key(Key::ArrowLeft);
+            h.key(Key::Enter);
+            let mut closed = h.commands.contains(&ViewportCommand::Close);
+            let start = Instant::now();
+            while !closed && start.elapsed() < Duration::from_secs(30) {
+                h.frame(Vec::new());
+                closed = h.commands.contains(&ViewportCommand::Close);
+            }
+            assert!(closed && p.cancel.load(Ordering::Relaxed), "not closed");
+            assert_eq!(names(), ["there.png"], "cut {cut}: left in the destination");
+            assert_eq!(std::fs::metadata(from.join("big.mp4")).unwrap().len(), SIZE);
+        }
+    }
+
     /// CQ (5/12): the ✕ during a copy that goes through this computer (a disk, a USB stick, a
     /// server, the two storages of a phone) cancelled it and closed at its end without a word. It
     /// asks first (FD: "Close EyeCanSee?", with its own buttons). "Keep copying"

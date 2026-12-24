@@ -140,9 +140,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// image (folders, images, and paths already gone, which may have been either). A file written
 /// all the time in the open folder, such as the log of `EYECANSEE_LOG=1 … 2> registro.log`,
 /// made it read the folder again every 0.3 s, and each reading wrote to the log. Neither a file
-/// a conversion is writing: it is read again once closed (`batch_progress`).
+/// a conversion is writing: it is read again once closed (`batch_progress`). Nor the hidden name a
+/// file is pasted under, gone as soon as it is whole (`trash::paste_name`).
 fn shown(path: &std::path::Path) -> bool {
-    !crate::batch::writing(path) && (!path.is_file() || path.file_name().is_some_and(|n| crate::decode::is_media(&n.to_string_lossy())))
+    !crate::batch::writing(path) && !path.file_name().is_some_and(|n| crate::trash::is_paste(&n.to_string_lossy())) && (!path.is_file() || path.file_name().is_some_and(|n| crate::decode::is_media(&n.to_string_lossy())))
 }
 
 /// The path of the folder `dir` of this computer's source `base` (`/`, `C:\`, `\\server\share\`)

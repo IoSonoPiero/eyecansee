@@ -141,9 +141,12 @@ mod tests {
     /// and the window is not told of a file removed on the phone: it was removed here.
     #[test]
     fn td49_nothing_is_asked_about_a_file_just_deleted() {
-        // Names no other test deletes: `take_gone` holds what the tests before told too.
-        with_phone("td49-a", &[made_up("quiet-a.jpg"), made_up("b.jpg"), made_up("quiet-c.jpg")], async |op, phone, _| {
-            let a = format!("{DIR}quiet-a.jpg");
+        // The files found gone are one list for all the tests: taken one test at a time, and names
+        // no other test reads, which would put theirs in it meanwhile.
+        let _taking = crate::source::GONE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (deleted_name, trashed_name) = ("td49-deleted.jpg", "td49-trashed.jpg");
+        with_phone("td49-a", &[made_up(deleted_name), made_up("b.jpg"), made_up(trashed_name)], async |op, phone, _| {
+            let a = format!("{DIR}{deleted_name}");
             let turn = phone.turn.lock().await;
             // In the order they wait for the phone: the deletion, then the read.
             let (deleted, read, ()) = tokio::join!(op.delete(&a, Deletion::Permanent), op.read(&a), async { drop(turn) });
@@ -155,7 +158,7 @@ mod tests {
             assert_eq!(phone.thumbnail(&a).await.unwrap_err().0, NOT_FOUND);
             assert_eq!(cache::READ.take(), [""; 0], "a later read listed the folder");
             // Into the phone's trash folder: the same.
-            let c = format!("{DIR}quiet-c.jpg");
+            let c = format!("{DIR}{trashed_name}");
             op.delete(&c, Deletion::TrashFolder).await.unwrap();
             cache::READ.take();
             assert_eq!(op.read(&c).await.unwrap_err().0, NOT_FOUND);

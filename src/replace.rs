@@ -7,6 +7,7 @@ use crate::source::{self, Store};
 use crate::tiff_file;
 use seen::Seen;
 
+mod fresh;
 #[cfg(windows)]
 mod like;
 mod local;
@@ -26,6 +27,7 @@ mod like {
 
 #[cfg(windows)]
 pub(crate) use local::by_handle;
+pub(crate) use fresh::{Made, taken};
 pub(crate) use local::{closed_folder, copy_in_place};
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program
@@ -78,7 +80,7 @@ pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Resul
 }
 
 /// The chunks of `data`, all of it in one.
-fn whole(data: impl Into<bytes::Bytes>) -> Chunks {
+pub(crate) fn whole(data: impl Into<bytes::Bytes>) -> Chunks {
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     let _ = tx.try_send(Ok(data.into()));
     rx
@@ -97,13 +99,32 @@ type Chunks = tokio::sync::mpsc::Receiver<std::io::Result<bytes::Bytes>>;
 /// folder is listed (`Store::recover`). Reading it for every file made a paste of 300 files over
 /// SFTP take 241 s instead of 44 (2026-11-10).
 pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>) -> Result<(), source::Error> {
-    write_replacing(op, path, size, chunks, existed, None, None).await.map(drop)
+    write_here(op, path, size, chunks, existed, None, None).await.map(drop)
 }
 
 /// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
 /// and where it went is returned; `None` deletes it for good, as `write_file`. `modified`: the
 /// original's date, which a phone takes only with the file (DT; `Store::write_chunks_as`).
+/// A new file never has its name before it is whole, where that can be done (`fresh`, D16D);
+/// elsewhere its name is taken first (`take_name`; under gvfs, where nothing takes a name for us,
+/// only asked: question 24). Which of the two is asked once: a name neither taken nor given at the
+/// end could be another file's.
 pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    let hidden = fresh::hides(op, path);
+    let existed = match existed {
+        None if hidden => Some(op.exists(path).await),
+        e => e,
+    };
+    match existed {
+        Some(false) if hidden => return fresh::write(op, path, size, chunks).await.map(|()| None),
+        Some(false) => take_name(op, path).await?,
+        _ => {}
+    }
+    write_here(op, path, size, chunks, existed, away, modified).await
+}
+
+/// `write_replacing`, a new file written under its own name.
+async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
     // A name the caller saw free: an item that took it meanwhile stays (Q42).
     let new = existed == Some(false);
     let existed = match existed {
