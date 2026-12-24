@@ -3785,6 +3785,27 @@ crypt-left-stopped = you cancelled: it is untouched
 crypt-left-not-empty = it still holds something
 crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
 crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted. { $reason }
+# At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
+# their paths come under it.
+crypt-start-title = Original not destroyed
+crypt-start-left = { $n ->
+    [one] The destruction of the originals was interrupted, and EyeCanSee could not finish it for this file.
+
+    It is still on the disk, not encrypted, under a hidden name:
+   *[other] The destruction of the originals was interrupted, and EyeCanSee could not finish it for these files.
+
+    They are still on the disk, not encrypted, under a hidden name:
+}
+# When the encrypted file is not there or not whole: before the reason, and alone in the question
+# before deleting for good.
+crypt-start-only = { $n ->
+    [one] It may be the only copy left
+   *[other] They may be the only copies left
+}
+crypt-start-alone = { $n ->
+    [one] { "**" }{ crypt-start-only }**: EyeCanSee can no longer find its encrypted file, or that file is not whole. Before deleting it, check that you have the encrypted file and that it opens.
+   *[other] { "**" }{ crypt-start-only }**: EyeCanSee can no longer find their encrypted file, or that file is not whole. Before deleting them, check that you have the encrypted file and that it opens.
+}
 crypt-traces = Thumbnails and data of these files may still be in the cache: empty it in Options.
 quit-encrypt-ask = **An encryption is still in progress.**
 

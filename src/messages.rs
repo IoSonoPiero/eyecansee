@@ -130,6 +130,8 @@ impl App {
                 Msg::Saved(asked, r) => self.convert_saved(&asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
                 Msg::Crypt(ended) => self.on_crypt(*ended),
+                Msg::OriginalsLeft(left) => self.crypt.left.found(left),
+                Msg::OriginalsKept(kept) => self.on_originals_kept(&kept),
                 Msg::Compared(r) => self.on_compared(r),
                 Msg::Prepared(base, path, of, r) => self.on_prepared(&base, path, of, r),
                 Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
@@ -138,10 +140,7 @@ impl App {
                 Msg::KeptSaved(file, r) => self.on_kept_saved(&file, r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
-                Msg::Purged(purged) => {
-                    log!("{purged}");
-                    self.refresh();
-                }
+                Msg::Purged(purged) => self.on_purged(&purged),
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
@@ -149,6 +148,12 @@ impl App {
             }
         }
         self.on_deleted_ok(deleted);
+    }
+
+    /// The thumbnail cache emptied: the folder open is read again.
+    fn on_purged(&mut self, purged: &str) {
+        log!("{purged}");
+        self.refresh();
     }
 
     /// `msg`, out of its `Msg::At`; `None` when it is about paths of a source left meanwhile,
