@@ -102,7 +102,7 @@ impl App {
                     let n = self.frames.shown.as_ref().map_or(0, |s| s.at + 1).to_string();
                     let why = self.i18n.t_args("frames-page-broken", &[("n", &n)]);
                     let path = self.files().get(current).map(|f| f.path.clone()).unwrap_or_default();
-                    if *e == crate::decode::MAGICK_MISSING || crate::magick_addon::may_help(&path, e) {
+                    if *e == crate::decode::MAGICK_MISSING || self.magick_may_help(&path, e) {
                         return self.magick_try(ui, &why);
                     }
                     ui.label(egui::RichText::new(why).size(16.0).color(egui::Color32::from_gray(220)));
