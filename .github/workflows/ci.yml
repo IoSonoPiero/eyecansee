@@ -80,7 +80,7 @@ jobs:
           # Saved again only when the crates change (Cargo.lock): EyeCanSee itself is quick to build.
           # The C libraries in the key too: libheif-sys keeps in target the folder of libde265 and
           # dav1d it was built with, gone once their versions change (dav1d 1.5.5, #172).
-          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock', 'pdf-engine/Cargo.lock') }}
+          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock', 'pdf-engine/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: appimage-check-${{ steps.deps.outputs.key }}-
       - name: Clippy and tests
         env:

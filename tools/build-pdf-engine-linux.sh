@@ -40,15 +40,16 @@ apt-get update -qq
 apt-get install -y -qq build-essential curl ca-certificates jq >/dev/null
 source tools/fetch.sh
 # Rust from the AppImage's cache; installed as build-appimage.sh does when the cache is new (the same
-# rustup release and SHA-256: change both together). No `rustup update` here: the cache is shared.
+# rustup release and SHA-256: change both together), in the version of rust-toolchain.toml.
 RUSTUP=1.29.3 RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 if [[ ! -x /cache/cargo/bin/cargo ]]; then
     fetch https://static.rust-lang.org/rustup/archive/$RUSTUP/x86_64-unknown-linux-gnu/rustup-init \
         $RUSTUP_SHA256 /cache/rustup-init
     chmod +x /cache/rustup-init
-    /cache/rustup-init -y --profile minimal
+    /cache/rustup-init -y --default-toolchain none
     rm /cache/rustup-init
 fi
+rustup toolchain install --no-self-update
 
 B=$(mktemp -d -p /cache)
 # The build folder goes also when the script stops halfway.
