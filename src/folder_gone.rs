@@ -109,6 +109,9 @@ impl App {
     }
 }
 
+/// Repeating these tests in many copies at once: one test per copy (`--test-threads=1`). Each of
+/// them opens inotify instances, and Linux gives a user 128 in all, a desktop at rest using more
+/// than half of them: with none left the watcher does not start, and the test fails for that.
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::Cell;
