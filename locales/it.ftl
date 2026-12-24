@@ -1205,7 +1205,8 @@ convert-no-preview = Per questo formato non c'è l'anteprima: il file si può sa
 convert-calculating = Calcolo della dimensione in corso…
 convert-error = Impossibile convertire: { $detail }
 convert-error-other = Impossibile convertire l'immagine in questo formato.
-convert-actual = 100% (trascina le immagini per spostarti)
+convert-actual-one = 100% (trascina l'immagine per spostarti)
+convert-split = Linea di confronto: a sinistra l'originale, a destra l'immagine convertita. Trascinala, o usa i tasti freccia.
 convert-pixels = { $w } × { $h } pixel
 convert-frame-at = fotogramma a { $time }
 save-frame-subtitles = Con i sottotitoli
@@ -1744,6 +1745,7 @@ default-app-explain-gone =
     Altro nella guida (F1).
 convert-file-size = { $size } su disco
 convert-ratio = { $percent }% dell'originale
+convert-named = { $name }:
 convert-format = Formato
 convert-quality = Qualità
 convert-speed = Velocità

@@ -234,6 +234,17 @@ pub(crate) fn inline(ui: &mut egui::Ui, text: &str) -> egui::Response {
     .response
 }
 
+/// The height of `inline` in a column `width` wide, to make room for it before it is drawn.
+pub(crate) fn inline_height(ui: &egui::Ui, text: &str, width: f32) -> f32 {
+    let (lines, detail) = bar_jobs(text, &theme::error_bar(ui.visuals()), BAR);
+    // Beside the triangle, with the spaces of `inline`.
+    let width = width - 18.0 - 8.0 - ui.spacing().item_spacing.x;
+    let tall = |job: LayoutJob| egui::WidgetText::from(job).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body).size().y;
+    let detail = detail.map_or(0.0, |d| tall(d) + LINES);
+    let texts: Vec<f32> = lines.into_iter().map(tall).chain((detail > 0.0).then_some(detail)).collect();
+    (texts.iter().sum::<f32>() + LINES * (texts.len() - 1) as f32).max(19.0)
+}
+
 /// A hint while something is typed or chosen (a port that is not a number, an empty name, a
 /// size too large): no triangle, the theme's text, wrapped. Not an error, so not red either.
 pub(crate) fn hint(ui: &mut egui::Ui, text: &str) -> egui::Response {
@@ -270,25 +281,33 @@ pub(crate) fn short_on_dark(ui: &mut egui::Ui, text: &str) {
     });
 }
 
-/// The text of the bar (`bar_parts`): the first line with its start in bold, the next lines one a
-/// line, the detail fainter and smaller.
-fn bar_text(ui: &mut egui::Ui, text: &str, c: &theme::BarColours, look: Look) {
+/// The texts of the bar (`bar_parts`), one under the other: the first line with its start in bold,
+/// the next lines one a line, and the detail, fainter and smaller, with a little room above it.
+fn bar_jobs(text: &str, c: &theme::BarColours, look: Look) -> (Vec<LayoutJob>, Option<LayoutJob>) {
     let parts = bar_parts(text);
     let format = |(size, height): (f32, f32), family: FontFamily, color| egui::TextFormat { font_id: FontId::new(size, family), color, line_height: Some(height), ..Default::default() };
-    let line = |ui: &mut egui::Ui, job: LayoutJob| ui.add(egui::Label::new(job).wrap());
     let single = |text: &str, size, color| LayoutJob::single_section(text.to_string(), format(size, FontFamily::Proportional, color));
-    ui.spacing_mut().item_spacing.y = 3.0;
-    ui.add_space(look.top);
     let mut first = LayoutJob::default();
     first.append(parts.lead, 0.0, format(look.text, FontFamily::Name(BOLD.into()), c.lead));
     first.append(parts.rest, 0.0, format(look.text, FontFamily::Proportional, c.text));
-    line(ui, first);
-    for l in parts.lines {
-        line(ui, single(l, look.text, c.text));
+    let lines = std::iter::once(first).chain(parts.lines.iter().map(|l| single(l, look.text, c.text))).collect();
+    (lines, (!parts.detail.is_empty()).then(|| single(&parts.detail.join("\n"), look.detail, c.detail)))
+}
+
+/// Between two lines of the text, and above the detail once more.
+const LINES: f32 = 3.0;
+
+/// The text of the bar (`bar_jobs`).
+fn bar_text(ui: &mut egui::Ui, text: &str, c: &theme::BarColours, look: Look) {
+    let (lines, detail) = bar_jobs(text, c, look);
+    ui.spacing_mut().item_spacing.y = LINES;
+    ui.add_space(look.top);
+    for l in lines {
+        ui.add(egui::Label::new(l).wrap());
     }
-    if !parts.detail.is_empty() {
-        ui.add_space(3.0);
-        line(ui, single(&parts.detail.join("\n"), look.detail, c.detail));
+    if let Some(d) = detail {
+        ui.add_space(LINES);
+        ui.add(egui::Label::new(d).wrap());
     }
 }
 
@@ -299,6 +318,25 @@ mod tests {
 
     fn parts<'a>(lead: &'a str, rest: &'a str, lines: &[&'a str], detail: &[&'a str]) -> BarParts<'a> {
         BarParts { lead, rest, lines: lines.to_vec(), detail: detail.to_vec() }
+    }
+
+    /// The room made for a message is the one it takes: on one line, on many, with a detail.
+    #[test]
+    fn the_height_of_a_message() {
+        for text in ["Made-up error.", "Cannot save: the disk is full.", &"a made-up long message ".repeat(20), "The first: a line.\nThe second.\n(a made-up detail\non two lines)"] {
+            for width in [180.0, 400.0] {
+                let (ctx, _) = crate::addons_ui::tests::headless();
+                let mut heights = (0.0, 0.0);
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        ui.set_width(width);
+                        heights = (inline_height(ui, text, width), inline(ui, text).rect.height());
+                    });
+                    out.textures_delta.clear();
+                }
+                assert!((heights.0 - heights.1).abs() < 1.0, "{text:?} in {width}: {heights:?}");
+            }
+        }
     }
 
     /// One line: bold up to the first ": ", or whole without one.

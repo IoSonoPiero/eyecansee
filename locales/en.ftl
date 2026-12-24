@@ -1207,7 +1207,8 @@ convert-no-preview = There is no preview for this format: the file can be saved 
 convert-calculating = Working out the size…
 convert-error = Cannot convert: { $detail }
 convert-error-other = The image cannot be converted to this format.
-convert-actual = 100% (drag the images to move around)
+convert-actual-one = 100% (drag the image to move around)
+convert-split = Comparison line: the original on its left, the converted image on its right. Drag it, or use the arrow keys.
 convert-pixels = { $w } × { $h } pixels
 convert-frame-at = frame at { $time }
 save-frame-subtitles = With the subtitles
@@ -1731,6 +1732,8 @@ default-app-explain-gone =
     More in the guide (F1).
 convert-file-size = { $size } on disk
 convert-ratio = { $percent }% of the original
+# The name of a control written before it ("Quality:").
+convert-named = { $name }:
 convert-format = Format
 convert-quality = Quality
 convert-speed = Speed

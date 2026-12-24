@@ -312,13 +312,6 @@ pub struct Original {
     pub mark: Option<crate::tiff_file::mark::Mark>,
 }
 
-impl Original {
-    /// Metadata a JPEG may not hold whole: a segment of it takes 64 KB (#217).
-    pub(crate) fn large_meta(&self) -> bool {
-        [&self.exif, &self.xmp, &self.irb].into_iter().flatten().any(|b| b.len() > 65000)
-    }
-}
-
 /// The metadata of a file being written, made to fit its pixels (`Original::blocks`).
 #[derive(Default)]
 pub(crate) struct Blocks {

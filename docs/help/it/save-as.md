@@ -18,15 +18,17 @@ Per convertire o ridimensionare tante immagini insieme usa [Convertire e ridimen
 
 ## Che cosa mostra la pagina
 
-La pagina occupa tutta la finestra. A sinistra c'è l'originale, a destra l'immagine convertita, ciascuna con il formato, le dimensioni in pixel e il peso su disco; per quella convertita anche in percentuale dell'originale. Le dimensioni in pixel dell'immagine convertita sono quelle del file che verrà scritto: scambiate dopo un quarto di giro nel visore, ridotte per un'icona. Un'immagine nuova dell'editor non ha ancora un file, quindi il suo peso su disco e la percentuale non compaiono.
+La pagina occupa tutta la finestra. L'immagine è grande a sinistra, divisa da una linea: a sinistra della linea c'è l'originale, a destra l'immagine convertita, nello stesso punto. Sotto l'immagine ci sono il formato, le dimensioni in pixel e il peso su disco dell'originale; quelli dell'immagine convertita stanno in alto a destra, nel riquadro **Convertita**, con il peso scritto in grande e la sua percentuale dell'originale. Le dimensioni in pixel dell'immagine convertita sono quelle del file che verrà scritto: scambiate dopo un quarto di giro nel visore, ridotte per un'icona. Un'immagine nuova dell'editor non ha ancora un file, quindi il suo peso su disco e la percentuale non compaiono.
 
-L'immagine a destra è il file vero: ogni volta che cambi un'opzione, EyeCanSee rifà il file e lo mostra. Mentre lavora, il peso dice "Calcolo della dimensione in corso…" e **Salva** aspetta: così il peso che vedi è sempre quello del file che otterrai. Per un PDF vedi l'immagine che va sulla pagina, senza i margini intorno.
+La parte a destra della linea è il file vero: ogni volta che cambi un'opzione, EyeCanSee rifà il file e lo mostra. Mentre lavora, il peso dice "Calcolo della dimensione in corso…" e **Salva** aspetta: così il peso che vedi è sempre quello del file che otterrai. Per un PDF vedi l'immagine che va sulla pagina, senza i margini intorno.
 
-Un'immagine riflessa o ruotata nel visore si vede così da tutte e due le parti, perché le due corrispondano; sotto l'originale resta il suo peso su disco, con quello che ha fatto il visore, per esempio "ruotata di 90° in senso orario nel visore". Dopo un quarto di giro anche la misura scritta a sinistra è quella dell'immagine ruotata, la stessa della parte destra: "4000 × 3000 pixel · ruotata di 90° in senso orario nel visore".
+Un'immagine riflessa o ruotata nel visore si vede così da tutte e due le parti della linea, perché le due corrispondano; sotto l'immagine resta il peso su disco dell'originale, con quello che ha fatto il visore, per esempio "ruotata di 90° in senso orario nel visore". Dopo un quarto di giro anche la misura scritta sotto l'immagine è quella dell'immagine ruotata, la stessa del riquadro **Convertita**: "4000 × 3000 pixel · ruotata di 90° in senso orario nel visore".
 
-Sotto l'immagine convertita ci sono il formato con le sue opzioni, poi la cartella e il nome del file nuovo. Cambiando formato, opzioni o nome, le immagini, i campi e i pulsanti restano dove sono; in una finestra bassa le opzioni scorrono.
+Trascina la linea, dal suo pomello o da un altro suo punto, per vedere più originale o più immagine convertita; un doppio clic la riporta a metà. Dalla tastiera raggiungila con **Tab** (viene dopo la casella **100%**): **←** e **→** la spostano un poco alla volta, con **Maiusc** di più, **Home** e **Fine** la portano ai bordi. Se per un formato non c'è l'anteprima, o la conversione non riesce, si vede l'originale intero, senza la linea.
 
-Spunta **100%** per vedere i pixel veri. Poi trascina una delle due immagini per spostarle entrambe e confrontare lo stesso punto.
+Sotto il riquadro **Convertita** ci sono **Formato**, con i metadati, e le opzioni del formato scelto; in fondo **Dove**, con la cartella e il nome del file nuovo, poi **Salva** e **Annulla**. Cambiando formato, opzioni o nome, l'immagine, i campi e i pulsanti restano dove sono; in una finestra bassa le opzioni scorrono. Se qualcosa non riesce, il motivo compare sopra la parte bassa dell'immagine.
+
+Spunta **100%** per vedere i pixel veri. Poi trascina l'immagine: l'originale e quella convertita si spostano insieme e la linea resta ferma, così porti un dettaglio sotto la linea e lo confronti.
 
 ## Salvare
 
@@ -89,7 +91,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 - La **risoluzione** (per esempio i 600 dpi di una scansione) fa parte dei metadati: con **Nessuno** il file si salva senza, anche quando l'originale non ha altro.
 - L'orientamento viene messo dritto, perché i pixel salvati sono già ruotati, e le dimensioni scritte dentro sono quelle dell'immagine nuova.
 - Restano fuori: le piccole anteprime che le fotocamere mettono nel file e il video della foto in movimento, che il file nuovo non ha; le impostazioni di Lightroom e Camera Raw di un RAW, che EyeCanSee non usa quando lo sviluppa. Quelle delle altre foto restano, segnate come già applicate, anche con **Tutti tranne il luogo**; con **Nessuno** vanno via, come la maker note.
-- Un JPEG contiene al massimo 64 KB di EXIF e 64 KB di IPTC, e un XMP più grande solo se si può dividere: un EXIF troppo grande perde prima la miniatura dell'originale e poi, se serve, la nota del produttore, così la fotocamera, la data e il luogo restano. Ciò che non ci sta nemmeno così resta fuori, e una riga sotto **Metadati** dice quale parte.
+- Un JPEG contiene al massimo 64 KB di EXIF e 64 KB di IPTC, e un XMP più grande solo se si può dividere: un EXIF troppo grande perde prima la miniatura dell'originale e poi, se serve, la nota del produttore, così la fotocamera, la data e il luogo restano. Ciò che non ci sta nemmeno così resta fuori, e una riga gialla sotto le opzioni dice quale parte.
 - Una foto **Ultra HDR** del telefono resta HDR se la salvi in JPEG con i metadati, anche dall'editor: la sua parte HDR viene ruotata, ritagliata e coperta insieme alla foto. Anche senza il luogo resta HDR. In un altro formato, o con **Nessuno**, perde l'HDR, e la pagina te lo dice prima di salvare.
 
 ## Da sapere

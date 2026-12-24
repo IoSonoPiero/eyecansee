@@ -49,24 +49,23 @@ impl App {
         w.all_pages && many(w.options.format) && self.convert_page_count(w).is_some()
     }
 
-    /// Under the options: which of the pictures of the file go in the new one. For a TIFF or a PDF
-    /// the box of all the pages, ticked at first; when only one is saved, which.
-    pub(super) fn pages_choice(&self, ui: &mut egui::Ui, w: &mut Window) {
+    /// Under the options of a TIFF or a PDF, for a file of several pages: the box of all of them,
+    /// ticked at first.
+    pub(super) fn pages_box(&self, ui: &mut egui::Ui, w: &mut Window) {
+        if let Some(count) = self.convert_page_count(w).filter(|_| many(w.options.format)) {
+            ui.checkbox(&mut w.all_pages, self.i18n.t_args("convert-all-pages", &[("total", &count.to_string())]));
+        }
+    }
+
+    /// Which of the pictures of the file goes in the new one, when not all of them do.
+    pub(super) fn pages_note(&self, w: &Window) -> Option<String> {
         let Some(count) = self.convert_page_count(w) else {
             // The other frames of an animation (as Convert… says, leaving it out).
-            if w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path).is_none() {
-                ui.label(crate::theme::alert(self.i18n.t("convert-first-only")));
-            }
-            return;
+            let frames = w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path).is_none();
+            return frames.then(|| self.i18n.t("convert-first-only"));
         };
-        let total = count.to_string();
-        if many(w.options.format) {
-            ui.checkbox(&mut w.all_pages, self.i18n.t_args("convert-all-pages", &[("total", &total)]));
-        }
-        if !self.convert_whole(w) {
-            let page = (w.at.unwrap_or(0) + 1).to_string();
-            ui.label(crate::theme::alert(self.i18n.t_args("convert-one-page", &[("n", &page), ("total", &total)])));
-        }
+        let page = (w.at.unwrap_or(0) + 1).to_string();
+        (!self.convert_whole(w)).then(|| self.i18n.t_args("convert-one-page", &[("n", &page), ("total", &count.to_string())]))
     }
 
     /// Save pressed with all the pages: the original read again, its pages made one after the
