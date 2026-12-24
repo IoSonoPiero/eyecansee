@@ -94,16 +94,17 @@ pub const FFMPEG: Option<Component> = Some(Component {
 /// The CAD engine (`occt_engine.rs`): Open CASCADE Technology 8.0.2 with our program around it
 /// (`tools/occt/`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh` (Ubuntu 22.04,
 /// libstdc++ inside: 28 MB, 11 MB compressed). A program of its own since 8.0.2-2 (#175), shown as
-/// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release.
+/// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release. Today it
+/// is 8.0.2-3, built on 24/12 from 49d57395, still shown as 2.0: no published version had 8.0.2-2.
 #[cfg(not(windows))]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-2",
+    version: "8.0.2-3",
     file: crate::occt_engine::PROGRAM,
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-3.tar.gz",
     archive: true,
-    sha256: "196784f68d1d7a5bab71b496b813bacfd7588f6a48aa59636568f9aaa3fe9e7b",
-    size: 11_204_581,
+    sha256: "47d904a9221eaa09fde2a38d19efb1c1a431979ccb4f461eda82769c41bdc12c",
+    size: 11_221_369,
     shown: "2.0",
 });
 
