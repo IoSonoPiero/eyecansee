@@ -130,9 +130,10 @@ impl Phone {
     /// the hidden name `part` and still empty, which takes another hidden name and goes. Both names
     /// count as being written meanwhile: a listing leaves the object alone.
     async fn renames(&self, storage: &Storage, path: &str, upload: FileUpload, part: &Part) -> Result<bool, Failed> {
+        // Its other name tells the size of the file too: left there empty, it is a rest, not a whole file.
+        let other = Part::new(upload.size());
         let Some(h) = self.queued("upload", path, upload.cancel()).await else { return Ok(false) };
         self.own.mark(h);
-        let other = Part::new(0);
         let renamed = self.queued("rename", path, storage.rename(h, other.name())).await;
         let gone = self.queued("delete", path, storage.delete(h)).await;
         // A listing meanwhile saw it under one of the two.
@@ -209,16 +210,17 @@ impl Phone {
     /// The rests of writes cut short among `parts`, the hidden files (`part::is_part`) of a folder
     /// of `storage` just listed, each with the object the listing gave, deleted
     /// (`part::left_behind`; `ended`: `part::ended` before the listing was asked). By that object,
-    /// and only once the phone says it still has that hidden name: one named since stays.
+    /// and only once the phone says it still has that hidden name and is still smaller than the
+    /// whole file: one named since, or whole by now, stays.
     pub(super) async fn tidy_parts(&self, storage: &Storage, parts: Vec<(source::File, ObjectHandle)>, ended: u64) {
         let alone = self.open.get().is_some_and(|(device, _)| device.capabilities().supports_windowed_upload);
         for (file, h) in parts {
-            if !part::left_behind(&self.serial, &file, (ended, alone), std::time::Instant::now()) {
+            if !part::left_behind(&self.serial, &file, (ended, alone), part::now()) {
                 continue;
             }
-            let now = self.queued_on("info", &file.path, h, storage.get_object_info(h)).await.map(|o| o.filename);
+            let now = self.queued_on("info", &file.path, h, storage.get_object_info(h)).await.map(|o| (o.filename, o.size));
             let gone = match &now {
-                Ok(name) if name == source::name(&file.path) => self.delete_object(storage, &file.path, h).await.map(|()| "deleted"),
+                Ok((name, size)) if name == source::name(&file.path) && part::cut(name, *size) => self.delete_object(storage, &file.path, h).await.map(|()| "deleted"),
                 _ => Ok("left alone"),
             };
             log!("phone {}: {:?}, the rest of a write cut short (the phone says it is {now:?}): {gone:?}", self.serial, file.path);
