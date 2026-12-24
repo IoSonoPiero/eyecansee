@@ -57,6 +57,13 @@ fn with_id((id, detail): crate::source::Error) -> String {
 /// its requests still waiting stop at once (`load_full`).
 static GENERATION: std::sync::LazyLock<Arc<AtomicU64>> = std::sync::LazyLock::new(Arc::default);
 
+#[cfg(test)]
+thread_local! {
+    /// The folders whose reading started from this thread (`Loader::list`), answered or not: the
+    /// answer of a quick disk may be taken in within the frame that asked for it.
+    pub(crate) static LISTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub struct Loader {
     rt: Handle,
     op: Store,
@@ -123,6 +130,8 @@ impl Loader {
     }
 
     pub fn list(&self, dir: String) {
+        #[cfg(test)]
+        LISTED.with(|l| l.borrow_mut().push(dir.clone()));
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let task = {
             let dir = dir.clone();
