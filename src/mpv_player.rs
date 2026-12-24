@@ -597,6 +597,8 @@ impl Drop for Player {
                 let _ = std::fs::remove_file(copy);
             }
         });
+        #[cfg(test)]
+        tests::closed_at_exit();
         let mut all = CLOSING.lock().unwrap();
         all.retain(|t| !t.is_finished());
         all.push(closing);
@@ -993,6 +995,20 @@ pub(crate) mod tests {
         assert_eq!(start_options(at(62.345678, true, false)), (paused("yes"), seek("62.346", "absolute+exact")));
         assert_eq!(start_options(at(4.5, false, false)), (paused("no"), seek("4.500", "absolute+exact")));
         assert_eq!(start_options(at(9.958, true, true)), (paused("no"), seek("100", "absolute-percent+exact")));
+    }
+
+    /// The test program ends as EyeCanSee does, with no player still being destroyed: one whose
+    /// last test had just let a player go crashed in mpv, its libraries closed under it.
+    pub(super) fn closed_at_exit() {
+        unsafe extern "C" {
+            fn atexit(at_exit: extern "C" fn()) -> std::ffi::c_int;
+        }
+        extern "C" fn closed() {
+            wait_closed(crate::test_wait::limit(60));
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: C's own function, given one that takes nothing and does not unwind.
+        ONCE.call_once(|| assert_eq!(unsafe { atexit(closed) }, 0));
     }
 
     /// #211 with the real player: opened at a time, it is there, paused when asked, playing when
