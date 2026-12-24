@@ -178,6 +178,22 @@ mod tests {
         (gone, r, p)
     }
 
+    /// The folder `from` renamed to `to` under a paste, as a disk taken out. Windows refuses to rename
+    /// a folder ("access denied") while a file below it is open: the one the paste is making right
+    /// then, off the thread of the runtime (`replace::fresh`), or one just written that the antivirus
+    /// reads. Asked again there, for five seconds at most: the paste does not go on meanwhile, its
+    /// thread is here, so a file it left open would still be refused at the end of them.
+    fn taken_away(from: &Path, to: &Path) {
+        let start = Instant::now();
+        loop {
+            match std::fs::rename(from, to) {
+                Ok(()) => break,
+                Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied && start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => panic!("{from:?} not renamed, asked for {:?}: {e}", start.elapsed()),
+            }
+        }
+    }
+
     /// `n` more files in `a` of `dir`, their paths there; each holds its name many times over.
     fn more(dir: &Path, n: usize) -> Vec<String> {
         let names: Vec<String> = (0..n).map(|i| format!("m{i:03}.jpg")).collect();
@@ -277,7 +293,7 @@ mod tests {
         let (dir, from, to) = folders("gone");
         let names = more(&dir, 40);
         let (b, away) = (dir.join("b"), dir.join("away"));
-        let (gone, r, _) = paste_until(&from, &to, &names.iter().map(String::as_str).collect::<Vec<_>>(), true, 7, |_| std::fs::rename(&b, &away).unwrap());
+        let (gone, r, _) = paste_until(&from, &to, &names.iter().map(String::as_str).collect::<Vec<_>>(), true, 7, |_| taken_away(&b, &away));
         assert!(r.is_err() && gone.len() < 40, "{r:?}, {} gone", gone.len());
         for f in &names {
             let whole = |d: &str| std::fs::read_to_string(dir.join(d).join(f)).is_ok_and(|t| t == f.repeat(9000));
