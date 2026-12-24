@@ -23,6 +23,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `magick_component_unpacked_live` (src/component.rs): downloads the real component
 - `pdf_component_live` (src/component.rs): downloads the real component, and draws with it; EYECANSEE_PDF_ENGINE_FOLDER=<folder of an older engine, pdf-engine-8193-5>: as an update
 - `update_live` (src/update.rs): downloads the real latest release
+- `other_programs_open_it_live` (src/crypt/tests/unix.rs): 10 GB of disk, and `age`, `unzip` and `7z` installed; EYECANSEE_CRYPT_LIVE=<folder>
 - `ffmpeg_matrix_live` (src/audio_convert.rs, src/ffmpeg.rs): needs FFmpeg
 - `system_ffmpeg_live` (src/ffmpeg.rs): needs the system's FFmpeg
 - `system_mpv_live` (src/mpv_load.rs): needs the system's libmpv
@@ -83,6 +84,14 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `a_folder_past_260_characters_updates_live` (src/watch.rs): a folder past the 260 characters of Windows' old limit, open in the grid, updates by itself (TD12B); it says how the watcher alone fares: --nocapture
 - `ctrl_v_while_the_photo_is_copied_live` (src/clip_keys/live.rs): the real clipboard of Windows, in the session of a VM (it writes over what is copied there): Ctrl + V while a large photo goes on it pastes the files and the photo is copied; the copy broken by a read, then the files pasted all the same (D237): --nocapture, --profile prova or --release
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
+- `crypt_read_only_live` (src/crypt/tests/win.rs): changes attributes of files
+- `crypt_compressed_live` (src/crypt/tests/win.rs): compact
+- `crypt_holes_live` (src/crypt/tests/win.rs): fsutil
+- `crypt_encrypted_by_windows_live` (src/crypt/tests/win.rs): cipher (EFS, not in Windows Home), in the session: through SSH Windows may not open the user's key, and the test says SKIPPED
+- `crypt_open_elsewhere_live` (src/crypt/tests/win.rs): starts PowerShell
+- `crypt_links_put_after_the_check_live` (src/crypt/tests/win.rs): mklink and links to files (administrator, or developer mode)
+- `crypt_long_path_live` (src/crypt/tests/win.rs): needs a disk with NTFS
+- `crypt_network_folder_live` (src/crypt/tests/win.rs): needs the share \\localhost\C$ (administrator)
 
 ## Every release, with the PDF engine of the published add-on
 

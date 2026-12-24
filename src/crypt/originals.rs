@@ -1,0 +1,304 @@
+//! The originals destroyed, once they are in an encrypted file read again and compared (`Checked`,
+//! which only `verify` makes): written over once and deleted where that helps, only deleted where the
+//! disk would write elsewhere, never through a trash. Not one byte goes before that, and a file
+//! changed since, or another one under its name, stays. A link is never followed nor deleted.
+//!
+//! In no menu yet (#19): nothing outside the tests may call it before its windows are approved.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use ring::rand::{SecureRandom, SystemRandom};
+
+use super::list::{self, Original, Stamp};
+use super::verify::Checked;
+use super::{Phase, Progress, disk};
+
+/// What can be said of the files deleted from a place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Promise {
+    /// Written over in place on a disk with platters: programs that recover files read nothing.
+    Gone,
+    /// Written over, on a disk made of memory, or not known to have platters: those programs find
+    /// nothing, a laboratory could still find old copies in the chips.
+    Flash,
+    /// Not to be promised.
+    Unsure(Why),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Why {
+    /// btrfs, ZFS: what is written over goes elsewhere, and snapshots keep the file. Only deleted.
+    Snapshots,
+    /// A file compressed or encrypted by NTFS, or with holes: written elsewhere too. Only deleted.
+    Elsewhere,
+    /// A disk not known. Written over all the same.
+    UnknownDisk,
+    /// The file has another name elsewhere, which keeps it. Only this name is deleted.
+    OtherName,
+}
+
+/// Why an original is still there.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub(crate) enum Left {
+    /// Another content, or another file, since it was compared: as it is.
+    Changed,
+    /// The encrypted file is not there any more, or is another one: as it is.
+    NoCopy,
+    /// Cancel, before its turn: as it is.
+    Stopped,
+    /// A folder with something in it that is not in the archive.
+    NotEmpty,
+    /// The system refused, with its words: as it is.
+    Refused(String),
+    /// Written over, all or in part, and then not deleted, with the system's words: what is there
+    /// is ruined, and good only in the encrypted file.
+    Ruined(String),
+}
+
+/// What `destroy` did.
+#[derive(Debug, Default)]
+pub(crate) struct Destroyed {
+    /// The files deleted, each with what can be said of it.
+    pub(crate) gone: Vec<(PathBuf, Promise)>,
+    pub(crate) left: Vec<(PathBuf, Left)>,
+}
+
+/// What can be said beforehand of the files of the folder `dir`, for the window that asks.
+pub(crate) fn promise(dir: &Path) -> Promise {
+    way_of(dir).1
+}
+
+fn way_of(dir: &Path) -> (bool, Promise) {
+    way(disk::file_system(dir).as_deref(), disk::has_platters(dir))
+}
+
+/// Whether writing over a file helps on a disk with the file system `kind`, and what can be said.
+pub(super) fn way(kind: Option<&str>, platters: bool) -> (bool, Promise) {
+    match kind {
+        Some("btrfs" | "zfs") => (false, Promise::Unsure(Why::Snapshots)),
+        Some("ntfs" | "ntfs3" | "ext2" | "ext3" | "ext4" | "vfat" | "msdos" | "fat" | "fat32" | "exfat") => (true, if platters { Promise::Gone } else { Promise::Flash }),
+        _ => (true, Promise::Unsure(Why::UnknownDisk)),
+    }
+}
+
+/// Destroys the originals of `checked`; Cancel stops between two files.
+pub(crate) fn destroy(checked: Checked, p: &Progress) -> Destroyed {
+    destroy_with(checked, p, way_of)
+}
+
+pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -> (bool, Promise)) -> Destroyed {
+    let mut did = Destroyed::default();
+    let size = checked.items.iter().filter(|i| !i.dir).map(|i| i.stamp.len).sum();
+    p.start(Phase::Destroying, size);
+    let mut ways = HashMap::new();
+    // Files with two names, both here: deleting the first changes when the other changed last.
+    let mut seen: HashMap<Stamp, Stamp> = HashMap::new();
+    for one in checked.items.iter().filter(|i| !i.dir) {
+        let left = if p.stopped().is_err() {
+            Left::Stopped
+        } else if !checked.still_there() {
+            Left::NoCopy
+        } else {
+            let dir = one.path.parent().unwrap_or(Path::new("")).to_path_buf();
+            let way = *ways.entry(dir).or_insert_with_key(|dir| way(dir));
+            p.at(&one.path);
+            match file(one, way, &mut seen, p) {
+                Ok(promise) => {
+                    did.gone.push((one.path.clone(), promise));
+                    continue;
+                }
+                Err(left) => left,
+            }
+        };
+        did.left.push((one.path.clone(), left));
+    }
+    // Each folder after what it holds, and only if nothing is left in it.
+    for one in checked.items.iter().rev().filter(|i| i.dir) {
+        if let Err(left) = folder(&one.path, p) {
+            did.left.push((one.path.clone(), left));
+        }
+    }
+    did
+}
+
+fn folder(path: &Path, p: &Progress) -> Result<(), Left> {
+    p.stopped().map_err(|_| Left::Stopped)?;
+    // Windows deletes a link to a folder as an empty folder.
+    if !path.symlink_metadata().map_err(refused)?.is_dir() {
+        return Err(Left::Changed);
+    }
+    std::fs::remove_dir(path).map_err(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Left::NotEmpty } else { refused(e) })
+}
+
+fn refused(e: std::io::Error) -> Left {
+    Left::Refused(e.to_string())
+}
+
+/// The file `one` written over (when the first of the way says so), given a name that says nothing,
+/// and deleted.
+fn file(one: &Original, (over, promise): (bool, Promise), seen: &mut HashMap<Stamp, Stamp>, p: &Progress) -> Result<Promise, Left> {
+    let expected = seen.get(&one.stamp).unwrap_or(&one.stamp).clone();
+    if !one.path.symlink_metadata().map_err(refused)?.is_file() {
+        return Err(Left::Changed);
+    }
+    let same = |stamp: &Stamp| if *stamp == expected { Ok(()) } else { Err(Left::Changed) };
+    let (file, stamp) = list::open(&one.path).map_err(refused)?;
+    same(&stamp)?;
+    // Written over, the file would be lost under its other name too, which nobody chose.
+    let (over, promise) = if disk::names(&file).map_err(refused)? > 1 {
+        (false, Promise::Unsure(Why::OtherName))
+    } else if disk::elsewhere(&file) {
+        // Of a disk where that helps no file, that is said.
+        (false, if over { Promise::Unsure(Why::Elsewhere) } else { promise })
+    } else {
+        (over, promise)
+    };
+    // Windows: opened again to delete it, which nobody else may have it open for.
+    drop(file);
+    let (mut file, stamp) = list::open_as(&one.path, &mut to_destroy(over)).map_err(refused)?;
+    same(&stamp)?;
+    if over {
+        can_delete(&one.path).map_err(refused)?;
+        write_over(&mut file, stamp.len, p).map_err(|e| Left::Ruined(e.to_string()))?;
+    } else {
+        p.moved(usize::try_from(stamp.len).unwrap_or(usize::MAX));
+    }
+    delete(&one.path, &file).map_err(|left| match left {
+        Left::Refused(why) if over => Left::Ruined(why),
+        left => left,
+    })?;
+    if let Ok(after) = Stamp::of(&file) {
+        seen.insert(one.stamp.clone(), after);
+    }
+    Ok(promise)
+}
+
+/// How the file is opened: to write in it without emptying it (`over`), and, on Windows, to delete
+/// it from there.
+pub(super) fn to_destroy(over: bool) -> std::fs::OpenOptions {
+    let mut how = File::options();
+    how.read(true).write(over);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES};
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut how, DELETE | FILE_READ_ATTRIBUTES | if over { FILE_GENERIC_WRITE } else { 0 });
+    }
+    how
+}
+
+/// Whether the folder of `path` lets a file go: asked before the file is written over, or it would
+/// stay there ruined. On Windows the open file has the right already (`to_destroy`).
+#[cfg(unix)]
+fn can_delete(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: a path ending in a zero, alive for the call.
+    if unsafe { libc::access(dir.as_ptr(), libc::W_OK | libc::X_OK) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(windows)]
+fn can_delete(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// The first `len` bytes of `file` written over with random ones, once, and on the disk before this
+/// returns: deleted earlier, the system would never write them.
+fn write_over(file: &mut File, len: u64, p: &Progress) -> std::io::Result<()> {
+    let random = SystemRandom::new();
+    let mut buf = vec![0; 1 << 20];
+    let mut todo = len;
+    while todo > 0 {
+        let n = buf.len().min(usize::try_from(todo).unwrap_or(usize::MAX));
+        random.fill(&mut buf[..n]).map_err(|_| std::io::Error::other("no random numbers"))?;
+        file.write_all(&buf[..n])?;
+        todo -= n as u64;
+        p.moved(n);
+    }
+    file.sync_all()
+}
+
+/// A name in the folder of `path` that says nothing of it.
+fn hidden(path: &Path) -> Result<PathBuf, Left> {
+    let mut random = [0; 8];
+    SystemRandom::new().fill(&mut random).map_err(|_| Left::Refused("no random numbers".into()))?;
+    Ok(path.with_file_name(format!(".{:016x}", u64::from_ne_bytes(random))))
+}
+
+/// Deletes `path`, open as `file`, under a name that says nothing. The system deletes by name, and
+/// another file can have taken this one while it was written over: looked at under the new name,
+/// which nobody else knows, and given its own back.
+#[cfg(unix)]
+pub(super) fn delete(path: &Path, file: &File) -> Result<(), Left> {
+    let hidden = hidden(path)?;
+    crate::file_undo::rename_free(path, &hidden).map_err(refused)?;
+    let back = |left: Left| match super::part::rename(&hidden, path) {
+        Ok(_) => left,
+        Err(e) => {
+            log!("crypt: {path:?} is now {hidden:?}: {e:?}");
+            Left::Refused(format!("{}: {e:?}", hidden.display()))
+        }
+    };
+    if !disk::is_at(file, &hidden) {
+        return Err(back(Left::Changed));
+    }
+    std::fs::remove_file(&hidden).map_err(|e| back(refused(e)))
+}
+
+/// Deletes `file`, open for that, whatever is now at `path`: Windows deletes the open file itself,
+/// once it is closed. Its name that says nothing is refused by some disks: deleted with its own.
+#[cfg(windows)]
+pub(super) fn delete(path: &Path, file: &File) -> Result<(), Left> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
+    // Windows lets a read-only file change its name, and only then refuses to delete it.
+    if file.metadata().map_err(refused)?.permissions().readonly() {
+        return Err(refused(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32)));
+    }
+    let hidden = hidden(path)?;
+    let named = give_name(file, &hidden);
+    if let Err(e) = &named {
+        log!("crypt: a file deleted under its own name: {e}");
+    }
+    let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    // SAFETY: a plain structure, alive for the call, of the size said.
+    if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&raw const gone).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) != 0 } {
+        return Ok(());
+    }
+    let why = std::io::Error::last_os_error();
+    match named.and_then(|()| give_name(file, path)) {
+        Ok(()) => Err(refused(why)),
+        // Never given the other name: it has its own.
+        Err(_) if disk::is_at(file, path) => Err(refused(why)),
+        Err(e) => {
+            log!("crypt: {path:?} is now {hidden:?}: {e}");
+            Err(Left::Refused(format!("{}: {why}", hidden.display())))
+        }
+    }
+}
+
+/// The name `to`, never over another item, given to the open `file`, whatever is at its path now.
+#[cfg(windows)]
+fn give_name(file: &File, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+    let name: Vec<u16> = std::path::absolute(to)?.as_os_str().encode_wide().collect();
+    let at = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // The name at the end of the structure, with a zero after it. In u64, for its alignment.
+    let size = (at + (name.len() + 1) * 2).max(size_of::<FILE_RENAME_INFO>());
+    let mut info = vec![0u64; size.div_ceil(8)];
+    // SAFETY: `info` is large and aligned enough for the structure and the name after it, and
+    // alive for the call; all zeros is a good value of it (no folder, nothing replaced).
+    let named = unsafe {
+        let info = info.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        (*info).FileNameLength = (name.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(name.as_ptr(), info.cast::<u8>().add(at).cast::<u16>(), name.len());
+        SetFileInformationByHandle(file.as_raw_handle(), FileRenameInfo, info.cast_const().cast(), size as u32) != 0
+    };
+    if named { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}

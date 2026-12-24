@@ -1,0 +1,127 @@
+//! The encrypted file read again from the disk, decrypted whole and compared, byte by byte, with the
+//! originals. Only what passes here (`Checked`) may cost the originals anything.
+
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use super::archive::{self, zip_error};
+use super::list::{self, List, Original, Stamp};
+use super::{Error, PIECE, Phase, Progress, SecretString, aged};
+
+/// The originals found, as they are now, in an encrypted file. Made only by `check`.
+#[derive(Debug)]
+pub(crate) struct Checked {
+    pub(super) items: Vec<Original>,
+    /// The encrypted file, and how it was when it was read.
+    sealed: (PathBuf, Stamp),
+}
+
+impl Checked {
+    /// The encrypted file is `path` now: its own name, given once it was checked. Refused when what
+    /// is there is not the file that was read.
+    pub(super) fn named(self, path: &Path) -> Result<Self, Error> {
+        let (_, now) = list::open(path).map_err(|e| Error::Read(path.into(), e))?;
+        if !self.sealed.1.renamed(&now) {
+            return Err(Error::Different(path.into()));
+        }
+        Ok(Self { sealed: (path.into(), now), ..self })
+    }
+
+    /// Whether the encrypted file is still there, as it was read: without it the originals are the
+    /// only copy.
+    pub(super) fn still_there(&self) -> bool {
+        let (path, stamp) = &self.sealed;
+        list::open(path).is_ok_and(|(_, now)| now == *stamp)
+    }
+}
+
+/// Compares the encrypted `sealed` with the originals of `list`, all of them and nothing else.
+pub(super) fn check(sealed: &Path, password: &SecretString, list: List, archive: bool, p: &Progress) -> Result<Checked, Error> {
+    p.start(Phase::Checking, list.size());
+    forget_cached(sealed);
+    let (_, stamp) = list::open(sealed).map_err(|e| Error::Read(sealed.into(), e))?;
+    let mut plain = aged::open(sealed, password)?;
+    if archive {
+        let ours = archive::is_ours(&mut plain, sealed)?;
+        // The names as a decryption looks at them: an archive it would refuse is found here.
+        let (mut zip, entries) = archive::entries(plain, sealed)?;
+        if !ours || entries.len() != list.items.len() {
+            return Err(Error::Different(sealed.into()));
+        }
+        for (i, (one, entry)) in list.items.iter().zip(&entries).enumerate() {
+            if one.entry != entry.name || one.dir != entry.dir || (!one.dir && one.stamp.len != entry.size) {
+                return Err(Error::Different(one.path.clone()));
+            }
+            if !one.dir {
+                let at = p.done.load(Ordering::Relaxed);
+                compare(&mut zip.by_index(i).map_err(|e| zip_error(e, sealed, at))?, one, sealed, p)?;
+            }
+        }
+    } else {
+        compare(&mut plain, &list.items[0], sealed, p)?;
+    }
+    Ok(Checked { items: list.items, sealed: (sealed.into(), stamp) })
+}
+
+/// `copy`, what `sealed` holds of the original `one`, to its end, as that file is now.
+fn compare(copy: &mut impl Read, one: &Original, sealed: &Path, p: &Progress) -> Result<(), Error> {
+    p.at(&one.path);
+    let read = |e| Error::Read(one.path.clone(), e);
+    let (mut file, stamp) = list::open(&one.path).map_err(read)?;
+    let changed = || Error::Changed(one.path.clone());
+    if stamp != one.stamp {
+        return Err(changed());
+    }
+    let (mut a, mut b) = (vec![0; PIECE], vec![0; PIECE]);
+    loop {
+        p.stopped()?;
+        let n = full(copy, &mut a).map_err(|e| aged::read_error(e, sealed, p.done.load(Ordering::Relaxed)))?;
+        let m = full(&mut file, &mut b).map_err(read)?;
+        if a[..n] != b[..m] {
+            let same = Stamp::of(&file).is_ok_and(|now| now == one.stamp);
+            return Err(if same { Error::Different(one.path.clone()) } else { changed() });
+        }
+        if n == 0 {
+            break;
+        }
+        p.moved(n);
+    }
+    if Stamp::of(&file).map_err(read)? != one.stamp {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+/// Fills `buf`, less only at the end.
+fn full(from: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match from.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(m) => n += m,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
+}
+
+/// Asks the system to let go of what it keeps in memory of `path`, already on the disk: the next
+/// read comes from the disk, and tells one that took the data and did not keep it.
+fn forget_cached(path: &Path) {
+    #[cfg(target_os = "linux")]
+    if let Ok(file) = File::open(path) {
+        // SAFETY: a plain call on a file open for its length.
+        unsafe { libc::posix_fadvise(std::os::fd::AsRawFd::as_raw_fd(&file), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    }
+    // A file opened without buffering loses what is kept of it, when nobody else has it open.
+    #[cfg(windows)]
+    {
+        let mut how = File::options();
+        how.read(true);
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut how, windows_sys::Win32::Storage::FileSystem::FILE_FLAG_NO_BUFFERING);
+        drop(how.open(path));
+    }
+}

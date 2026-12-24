@@ -22,6 +22,8 @@ mod like {
     pub(super) fn give(_: &Like, _: &std::path::Path) {}
 }
 
+#[cfg(windows)]
+pub(crate) use local::by_handle;
 pub(crate) use local::{closed_folder, copy_in_place};
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program

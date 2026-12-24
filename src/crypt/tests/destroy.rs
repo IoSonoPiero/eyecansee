@@ -1,0 +1,278 @@
+//! The originals destroyed: only in folders of the tests, made here.
+
+use super::*;
+use crate::crypt::originals::{self, Left, Promise, Why, destroy, destroy_with, promise, way};
+use crate::crypt::verify::Checked;
+
+const OVER: (bool, Promise) = (true, Promise::Gone);
+
+/// `items` encrypted and checked.
+fn checked(items: &[PathBuf], wanted: &Path) -> Checked {
+    lock(items, wanted).unwrap().checked.unwrap()
+}
+
+/// What an open file holds now, its name gone or not.
+fn held(file: &mut std::fs::File) -> Vec<u8> {
+    let mut data = Vec::new();
+    file.rewind().unwrap();
+    file.read_to_end(&mut data).unwrap();
+    data
+}
+
+/// Everything goes, folders too, and the encrypted file still opens with all of it.
+#[test]
+fn a_folder_goes_once_checked() {
+    let d = Dir::new("destroy");
+    let src = folder(&d);
+    let before = tree(&d.at("in"));
+    let said = promise(&src);
+    let p = Progress::default();
+    let done = destroy(checked(std::slice::from_ref(&src), &d.at("Trip.zip.age")), &p);
+    assert!(done.left.is_empty(), "{:?}", done.left);
+    assert_eq!(done.gone.len(), 4);
+    assert!(done.gone.iter().all(|(_, now)| *now == said), "as said beforehand");
+    assert_eq!(p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed));
+    assert!(tree(&d.at("in")).is_empty(), "no name of any kind left");
+    unlock(&d.at("Trip.zip.age"), &d.at("in")).unwrap();
+    assert_eq!(tree(&d.at("in")), before);
+}
+
+/// Written over where it is, all of it, before it goes; or only deleted.
+#[test]
+fn written_over_in_place() {
+    let d = Dir::new("over");
+    let data = bytes((2 << 20) + 5);
+    for over in [true, false] {
+        let src = d.put("a.bin", &data);
+        let mut open = std::fs::File::open(&src).unwrap();
+        let done = destroy_with(checked(std::slice::from_ref(&src), &d.at("a.bin.age")), &Progress::default(), |_| (over, Promise::Gone));
+        assert_eq!(done.gone, [(src.clone(), Promise::Gone)]);
+        assert!(!src.exists());
+        let now = held(&mut open);
+        assert_eq!(now.len(), data.len());
+        assert_eq!(now == data, !over);
+        assert!(!over || !now.windows(64).step_by(4096).zip(data.windows(64).step_by(4096)).any(|(a, b)| a == b), "a part not written over");
+    }
+}
+
+/// A file changed since the check stays as it is, and so does the folder that holds it.
+#[test]
+fn what_changed_since_stays() {
+    let d = Dir::new("since");
+    let src = folder(&d);
+    let ok = checked(std::slice::from_ref(&src), &d.at("Trip.zip.age"));
+    std::fs::write(src.join("one.jpg"), b"written after").unwrap();
+    d.put("in/Trip/nothing here/new", b"new");
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    assert_eq!(done.gone.len(), 3);
+    let mut left = done.left;
+    left.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(left, [(src.clone(), Left::NotEmpty), (src.join("nothing here"), Left::NotEmpty), (src.join("one.jpg"), Left::Changed)]);
+    assert_eq!(std::fs::read(src.join("one.jpg")).unwrap(), b"written after");
+    assert_eq!(std::fs::read(src.join("nothing here/new")).unwrap(), b"new");
+}
+
+/// Without the encrypted file, or with another one in its place, nothing goes.
+#[test]
+fn nothing_goes_without_the_encrypted_file() {
+    let d = Dir::new("no-copy");
+    for replaced in ["", "by another", "by a copy of itself"] {
+        let src = d.put("a", b"the only copy");
+        let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
+        let (sealed, copy) = (d.at("a.age"), d.at("copy"));
+        std::fs::copy(&sealed, &copy).unwrap();
+        std::fs::File::options().write(true).open(&copy).unwrap().set_modified(sealed.metadata().unwrap().modified().unwrap()).unwrap();
+        std::fs::remove_file(&sealed).unwrap();
+        match replaced {
+            "by another" => std::fs::write(&sealed, b"another file").unwrap(),
+            // As long, with the same date: not the file that was read again.
+            "by a copy of itself" => std::fs::rename(&copy, &sealed).unwrap(),
+            _ => {}
+        }
+        let done = destroy_with(ok, &Progress::default(), |_| OVER);
+        assert_eq!((done.gone.len(), done.left), (0, vec![(src.clone(), Left::NoCopy)]), "replaced {replaced}");
+        assert_eq!(std::fs::read(&src).unwrap(), b"the only copy");
+        let _ = std::fs::remove_file(&sealed);
+    }
+}
+
+#[test]
+fn cancel_before_a_file_keeps_it() {
+    let d = Dir::new("stop");
+    let src = folder(&d);
+    let before = tree(&d.at("in"));
+    let ok = checked(std::slice::from_ref(&src), &d.at("Trip.zip.age"));
+    let p = Progress::default();
+    p.cancel.store(true, Ordering::Relaxed);
+    let done = destroy_with(ok, &p, |_| OVER);
+    assert!(done.gone.is_empty() && done.left.iter().all(|(_, why)| *why == Left::Stopped));
+    assert_eq!(done.left.len(), 9);
+    assert_eq!(tree(&d.at("in")), before);
+}
+
+/// Links: those of the folder stay, with what they lead to; a file or a folder swapped for a link
+/// after the check is not followed either.
+#[cfg(unix)]
+#[test]
+fn a_link_never_costs_what_it_leads_to() {
+    use std::os::unix::fs::symlink;
+    let d = Dir::new("destroy-links");
+    let src = folder(&d);
+    let outside = d.put("outside/secret.txt", b"outside");
+    d.put("outside/x", b"x");
+    symlink(&outside, src.join("link")).unwrap();
+    symlink(d.at("outside"), src.join("folder link")).unwrap();
+    let ok = checked(std::slice::from_ref(&src), &d.at("Trip.zip.age"));
+    // After the check: a file and a folder each become a link.
+    std::fs::remove_file(src.join("one.jpg")).unwrap();
+    symlink(&outside, src.join("one.jpg")).unwrap();
+    std::fs::remove_dir_all(src.join("Città 😀/deep/down")).unwrap();
+    symlink(d.at("outside"), src.join("Città 😀/deep/down")).unwrap();
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    assert_eq!(done.gone.len(), 2);
+    let outside = tree(&d.at("outside"));
+    assert_eq!(outside.len(), 2);
+    assert_eq!((outside["secret.txt"].as_deref(), outside["x"].as_deref()), (Some(&b"outside"[..]), Some(&b"x"[..])));
+    for link in ["link", "folder link", "one.jpg", "Città 😀/deep/down"] {
+        assert!(src.join(link).symlink_metadata().unwrap().is_symlink(), "{link}");
+    }
+}
+
+/// A file with another name outside keeps its content there. With both names chosen, both go, and
+/// the last one is written over.
+#[cfg(unix)]
+#[test]
+fn a_file_with_two_names() {
+    let d = Dir::new("names-two");
+    let data = bytes(100_000);
+    let (a, away) = (d.put("in/a", &data), d.at("away"));
+    std::fs::hard_link(&a, &away).unwrap();
+    let done = destroy_with(checked(std::slice::from_ref(&a), &d.at("a.age")), &Progress::default(), |_| OVER);
+    assert_eq!(done.gone, [(a.clone(), Promise::Unsure(Why::OtherName))]);
+    assert!(!a.exists());
+    assert_eq!(std::fs::read(&away).unwrap(), data);
+
+    let b = d.at("in/b");
+    std::fs::hard_link(&away, &b).unwrap();
+    let mut open = std::fs::File::open(&b).unwrap();
+    let done = destroy_with(checked(&[away.clone(), b.clone()], &d.at("two.zip.age")), &Progress::default(), |_| OVER);
+    assert_eq!(done.gone, [(away, Promise::Unsure(Why::OtherName)), (b, Promise::Gone)]);
+    assert!(done.left.is_empty());
+    assert_ne!(held(&mut open), data);
+}
+
+/// Written again with the same bytes, and its date put back by hand: another file all the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_same_bytes_and_date_written_again_stay() {
+    let d = Dir::new("same");
+    let src = d.put("a", b"the same");
+    let date = src.metadata().unwrap().modified().unwrap();
+    let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
+    std::fs::write(&src, b"the same").unwrap();
+    std::fs::File::options().write(true).open(&src).unwrap().set_modified(date).unwrap();
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    assert_eq!((done.gone.len(), done.left), (0, vec![(src.clone(), Left::Changed)]));
+    assert_eq!(std::fs::read(&src).unwrap(), b"the same");
+}
+
+/// The system deletes by name: a file that took the name while the original was written over stays,
+/// with its name, and is not in the encrypted file.
+#[test]
+fn another_file_under_the_name_is_not_deleted() {
+    let d = Dir::new("swapped");
+    let src = d.put("in/a", b"the original");
+    // As `file` opens it; on Windows that is what deletes it.
+    let open = list::open_as(&src, &mut originals::to_destroy(true)).unwrap().0;
+    if std::fs::rename(&src, d.at("away")).is_err() {
+        return; // Windows does not let a file open so be moved
+    }
+    std::fs::write(&src, b"never encrypted").unwrap();
+    let r = originals::delete(&src, &open);
+    assert!(cfg!(windows) || r == Err(Left::Changed), "{r:?}");
+    assert_eq!(std::fs::read(&src).unwrap(), b"never encrypted");
+    assert_eq!(tree_names(&d.at("in")), ["a"]);
+}
+
+/// A file the system does not let write, or delete, stays whole, with its name, and is told.
+#[cfg(unix)]
+#[test]
+fn a_refused_file_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("refused");
+    let src = d.put("in/a", b"read only");
+    let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(&src, 0o400);
+    if std::fs::File::options().write(true).open(&src).is_ok() {
+        return; // root writes everything
+    }
+    let refused = |name: &str, over| {
+        let done = destroy_with(checked(std::slice::from_ref(&src), &d.at(name)), &Progress::default(), |_| (over, Promise::Gone));
+        assert!(matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "{name}: {done:?}");
+        assert_eq!(std::fs::read(&src).unwrap(), b"read only", "{name}");
+        assert_eq!(tree_names(&d.at("in")), ["a"]);
+    };
+    refused("file.age", true);
+    // The folder keeps it: asked before it is written over.
+    mode(&src, 0o600);
+    mode(&d.at("in"), 0o500);
+    refused("only deleted.age", false);
+    refused("written over.age", true);
+    mode(&d.at("in"), 0o700);
+}
+
+/// Written over, and then not deleted: what is there is ruined, and is not told as left as it was.
+#[cfg(unix)]
+#[test]
+fn a_ruined_file_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("ruined");
+    let data = bytes(48 << 20);
+    let src = d.put("in/a", &data);
+    let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
+    let (p, dir) = (Progress::default(), d.at("in"));
+    let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    let done = std::thread::scope(|s| {
+        s.spawn(|| {
+            while p.done.load(Ordering::Relaxed) == 0 || *p.phase.lock().unwrap() != Phase::Destroying {
+                std::thread::yield_now();
+            }
+            mode(0o500);
+        });
+        destroy_with(ok, &p, |_| OVER)
+    });
+    mode(0o700);
+    if !src.exists() {
+        return; // root deletes everywhere
+    }
+    assert!(matches!(&done.left[..], [(path, Left::Ruined(_))] if *path == src), "{done:?}");
+    assert!(std::fs::read(&src).unwrap() != data);
+    assert_eq!(tree_names(&dir), ["a"]);
+}
+
+/// A file with holes is written elsewhere, and writing it over would fill them: only deleted.
+#[cfg(unix)]
+#[test]
+fn holes_are_not_filled() {
+    let d = Dir::new("holes");
+    let src = d.put("a", b"");
+    std::fs::File::options().write(true).open(&src).unwrap().set_len(1 << 20).unwrap();
+    let mut open = std::fs::File::open(&src).unwrap();
+    let done = destroy_with(checked(std::slice::from_ref(&src), &d.at("a.age")), &Progress::default(), |_| OVER);
+    assert_eq!(done.gone, [(src.clone(), Promise::Unsure(Why::Elsewhere))]);
+    assert!(!src.exists() && held(&mut open).iter().all(|b| *b == 0));
+}
+
+/// What helps on each disk, as decided for #19 (S4 and S13).
+#[test]
+fn written_over_only_where_it_helps() {
+    for kind in ["ntfs", "ntfs3", "ext4", "vfat", "fat32", "exfat"] {
+        assert_eq!((way(Some(kind), true), way(Some(kind), false)), ((true, Promise::Gone), (true, Promise::Flash)), "{kind}");
+    }
+    for kind in ["btrfs", "zfs"] {
+        assert_eq!(way(Some(kind), true), (false, Promise::Unsure(Why::Snapshots)), "{kind}");
+    }
+    for kind in [Some("xfs"), Some("fuseblk"), Some("tmpfs"), None] {
+        assert_eq!(way(kind, true), (true, Promise::Unsure(Why::UnknownDisk)), "{kind:?}");
+    }
+}

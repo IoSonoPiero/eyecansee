@@ -31,6 +31,8 @@ const MOVING: &str = ".eyecansee-moving";
 const ENDS: [&str; 5] = [NEW, OLD, INPLACE, ASIDE, MOVING];
 /// The ending of a copy back of an Undo on its way (`back_name`): not a leftover to recover.
 const BACK: &str = ".eyecansee-back";
+/// The ending of a file or folder being encrypted or decrypted (`part_name`).
+const PART: &str = ".eyecansee-part";
 
 /// Images being saved over themselves: `Store::recover` leaves their hidden files alone.
 pub static SAVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -118,6 +120,20 @@ pub fn back_name(path: &std::path::Path, n: usize) -> std::path::PathBuf {
     let own = path.file_name().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
     let end = if n == 0 { BACK.to_string() } else { format!("{BACK}-{}", n + 1) };
     path.with_file_name(hidden(&own, &end))
+}
+
+/// The `n`-th hidden path next to `path` under which an encrypted or decrypted file or folder is made
+/// (#19, `crypt::part`): ".name.eyecansee-part", then "-2", "-3"... Not one of `ENDS`: `Store::recover`
+/// would give a half file left by a crash the name, looking whole.
+pub fn part_name(path: &std::path::Path, n: usize) -> std::path::PathBuf {
+    let own = path.file_name().map(|o| o.to_string_lossy().into_owned()).unwrap_or_default();
+    let end = if n == 0 { PART.to_string() } else { format!("{PART}-{}", n + 1) };
+    path.with_file_name(hidden(&own, &end))
+}
+
+/// Whether `name` is one of `part_name`.
+pub fn is_part(name: &str) -> bool {
+    name.starts_with('.') && name.rsplit_once(PART).is_some_and(|(_, n)| n.is_empty() || n.strip_prefix('-').is_some_and(|n| n.parse::<usize>().is_ok()))
 }
 
 /// ".name" + `end`; for a name too long for that (a paste over a file of 241-255 characters

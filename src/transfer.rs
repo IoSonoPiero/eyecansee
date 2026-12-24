@@ -42,7 +42,7 @@ pub use by_phone::LONG_SECS;
 pub use by_phone::{Bar, Data, Leave, Note, Seen, view};
 pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
-pub(crate) use through_pc::remove_left;
+pub(crate) use through_pc::{free_space, remove_left};
 
 use names::Names;
 use renames::renames;
