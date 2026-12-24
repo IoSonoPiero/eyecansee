@@ -226,6 +226,53 @@ pub(super) fn rename_new(from: &Path, to: &Path) -> Result<(), Error> {
     })
 }
 
+/// `from` renamed to `to` in the same folder, never over an item there (a plain rename replaces a
+/// file, and on Linux an empty folder): `AlreadyExists` then.
+#[cfg(target_os = "linux")]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let (a, b) = (c(from)?, c(to)?);
+    // SAFETY: two paths ending in a zero, alive for the call.
+    if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    match e.raw_os_error() {
+        // A disk that does not take the flag (NFS, disks through FUSE [Unverified]).
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_looked(from, to),
+        _ => Err(e),
+    }
+}
+
+/// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken.
+#[cfg(windows)]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (a, b) = (wide(from), wide(to));
+    // SAFETY: two paths ending in a zero, alive for the call.
+    match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 {
+        true => Ok(()),
+        false => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_looked(from, to)
+}
+
+/// A rename after a look that finds `to` free: an item made between the two would be replaced.
+#[cfg(not(windows))]
+fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
 /// Is `to`, which exists, `from` itself under a name that differs only in case? Not when the
 /// folder holds the new name exactly as written: another item (a disk that tells case apart).
 fn only_case(from: &Path, to: &Path) -> bool {
@@ -571,5 +618,30 @@ mod tests {
         // A folder that is there: where it really is, as before.
         let here = std::env::temp_dir();
         assert_eq!(walked_key(&here), here.canonicalize().unwrap());
+    }
+
+    /// D16B: the rename that gives a whole copy back its name never takes the place of an item:
+    /// a file, an empty folder, a folder; a free name is taken.
+    #[test]
+    fn d16b_rename_never_over_an_item() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/x.jpg"), b"photo").unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::write(dir.join("b/f"), b"new, made up").unwrap();
+        std::fs::create_dir_all(dir.join("b/d/in")).unwrap();
+        std::fs::write(dir.join("c"), b"there, made up").unwrap();
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        for (from, to) in [("b/f", "c"), ("b/d", "empty"), ("b/d", "a")] {
+            let e = rename_free(&dir.join(from), &dir.join(to)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{from} to {to}: {e}");
+        }
+        assert_eq!(std::fs::read(dir.join("c")).unwrap(), b"there, made up");
+        assert!(std::fs::read_dir(dir.join("empty")).unwrap().next().is_none() && dir.join("a/x.jpg").exists());
+        assert!(dir.join("b/f").exists() && dir.join("b/d/in").exists());
+        rename_free(&dir.join("b/d"), &dir.join("free")).unwrap();
+        assert!(dir.join("free/in").is_dir() && !dir.join("b/d").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -69,7 +69,7 @@ pub(super) fn rename(from: &Path, wanted: &Path) -> Result<PathBuf, Error> {
     let own = wanted.file_name().unwrap_or_default().to_string_lossy();
     let mut to = wanted.to_path_buf();
     loop {
-        match crate::file_undo::rename_free(from, &to) {
+        match crate::source::rename_free(from, &to) {
             Ok(()) => return Ok(to),
             // Free when looked at, and taken since: looked for again.
             Err(e) if e.kind() == ErrorKind::AlreadyExists => to = wanted.with_file_name(free_name(&own, |n| wanted.with_file_name(n).symlink_metadata().is_ok())),
