@@ -966,10 +966,14 @@ mod tests {
             h.app.transfer = Some((p, true, h.app.base.clone(), to.clone()));
             h.keep_painted = true;
             h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Ok(()))).unwrap();
+            // The readings started in that frame, not those still on their way after it: a quick
+            // disk answers within it.
+            crate::loader::LISTED.with(|l| l.borrow_mut().clear());
             h.frame(Vec::new());
             assert!(h.app.transfer.is_none(), "the end of the move taken in");
-            let mut read: Vec<String> = h.app.listing_pending.iter().cloned().collect();
+            let mut read = crate::loader::LISTED.with(|l| l.take());
             read.sort();
+            read.dedup();
             let trip_kept = h.app.listings.contains_key(&trip);
             for k in 0..90 {
                 let seen = h.painted.iter().zip(&h.painted_clip).any(|((t, r), c)| t == "d25" && c.left() < 400.0 && c.contains_rect(*r));
