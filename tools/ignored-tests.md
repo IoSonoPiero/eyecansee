@@ -67,6 +67,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `sftp_live` (src/sftp.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `ftp_live` (src/sftp.rs): needs a real FTP server: EYECANSEE_FTP
 - `sftp_cut_live` (src/sftp.rs): needs a real SFTP server: EYECANSEE_SFTP
+- `sftp_large_pieces_live` (src/sftp/tests/limits_live.rs): needs a real SFTP server, best one whose limits allow reads of 256 KiB and more: EYECANSEE_SFTP
 - `restore_all_sftp_live` (src/loader/trash_folders.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `restore_all_ftp_live` (src/loader/trash_folders.rs): needs a real FTP server: EYECANSEE_FTP
 - `sidecars_live` (src/sidecar_follow.rs): needs a real SFTP server: EYECANSEE_SFTP
@@ -140,6 +141,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `d16d_speed_disk` (src/replace/fresh/speed.rs): a measure of D16D (the new files of a paste written under a hidden name first, beside the time under their own names from the start): 1000 files of 8 KB and 60 of 4 MB, TMPDIR on a real disk: by name, in --release, --nocapture
 - `d16d_speed_sftp` (src/replace/fresh/speed.rs): the same measure on the pretend SFTP server of the tests (nothing to plug in), behind a line with a delay of 0, 5 and 20 ms: in --release, --nocapture
 - `d16d_speed_server_live` (src/replace/fresh/speed.rs): the same measure on a real SFTP server (only the test account), in a new folder that is deleted, with a file of 200 MB too: EYECANSEE_SFTP, in --release, --nocapture
+- `sftp_read_speed_live` (src/sftp/tests/limits_live.rs): a measure of how fast a file is read from a real SFTP server (200 MiB whole and as a copy reads it, 262135 bytes 30 times), to compare two builds; an OpenSSH server on 127.0.0.1 will do: EYECANSEE_SFTP [EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR, EYECANSEE_SFTP_MB], in --release, --nocapture
 - `d16d_stopped_here_live` (src/transfer/stopped.rs): a paste stopped on this computer (Cancel, an original cut short, a name taken before the last rename) while the disk writes a file of 512 MB, with nothing that makes it wait, leaves nothing of it (D16D): about 5 GB written in all, a file or two at a time, TMPDIR on a real disk
 - `d16d_a_full_disk_live` (src/transfer/stopped.rs): Linux: a paste stopped by a real disk that fills up (a made-up disk of 8 MB, in memory) leaves nothing of the file under way, in every kind of paste (D16D): `unshare --user --map-root-user --mount <test program> --ignored --exact transfer::stopped::d16d_a_full_disk_live`
 - `d16d_stopped_server_live` (src/transfer/stopped.rs): a paste stopped on a real SFTP server (only the test account) leaves nothing of the file under way (D16D): Cancel, an original cut short, a name taken before the last rename, also with the connection dropped, folders too; in a new folder that is deleted, files of 96 MB: EYECANSEE_SFTP, --nocapture

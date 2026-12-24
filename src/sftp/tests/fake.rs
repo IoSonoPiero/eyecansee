@@ -31,7 +31,10 @@
 //!   are there. A file made there is listed and read as it was written, and can be renamed, never
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
 //!   file whose name holds `full-` past its first `FULL` bytes is refused with a plain failure,
-//!   as OpenSSH answers a full disk in SFTP v3 [Inference: ENOSPC is not one of v3's codes].
+//!   as OpenSSH answers a full disk in SFTP v3 [Inference: ENOSPC is not one of v3's codes];
+//! - `limits@openssh.com`, only when `World::limits` is set (before the first request, which
+//!   connects): the server then says those limits and answers a read with at most that many
+//!   bytes, as OpenSSH does with its own. It takes packets up to `LARGE`'s from the client.
 //!
 //! Requests are answered one at a time, in order, as `russh-sftp` serves them (and as OpenSSH's
 //! `sftp-server` does [Inference]).
@@ -49,7 +52,7 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session};
 use russh::{Channel, ChannelId};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version};
+use russh_sftp::protocol::{Attrs, Data, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status, StatusCode, Version};
 
 use crate::sftp::{Server, Target};
 
@@ -69,6 +72,9 @@ const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
 /// The bytes a file whose name holds `full-` takes in `/up/` before its writes are refused.
 pub const FULL: usize = 64 << 10;
+/// The limits a real server said on 24/12 (packet, read, write, open handles), twice those of
+/// OpenSSH (262144, 261120, 261120): a read of 256 KiB is answered whole there.
+pub const LARGE: [u64; 4] = [524_288, 523_264, 523_264, 1016];
 /// The link whose `lstat` always fails (B1 of 18/12).
 const NUMB: &str = "/numb/link";
 /// The folder whose `realpath` is answered once only (B1C, 19/12).
@@ -133,6 +139,8 @@ pub struct World {
     pub renames: Mutex<Renames>,
     /// The next file made in `/up/` is made, and the connection ended instead of the answer.
     pub lose_open: std::sync::atomic::AtomicBool,
+    /// What the server says in `limits@openssh.com` (as `LARGE`); `None`: no such extension.
+    pub limits: Mutex<Option<[u64; 4]>>,
 }
 
 /// The connection in use ended, as by a line that drops: the server still answers on a new one.
@@ -462,7 +470,8 @@ impl russh_sftp::server::Handler for Sftp {
         }
         let made = real.strip_prefix("/up/").and_then(|n| self.world.wrote(n));
         let content = made.as_deref().unwrap_or(content);
-        let most = if real.starts_with("/short-") { SHORT } else { len as usize };
+        let limit = self.world.limits.lock().unwrap().map_or(usize::MAX, |l| l[1] as usize);
+        let most = if real.starts_with("/short-") { SHORT } else { limit };
         let from = usize::try_from(offset).unwrap_or(usize::MAX).min(content.len());
         let data = &content[from..content.len().min(from.saturating_add(most.min(len as usize)))];
         if data.is_empty() { Err(StatusCode::Eof) } else { Ok(Data { id, data: data.to_vec() }) }
@@ -492,6 +501,13 @@ impl russh_sftp::server::Handler for Sftp {
     async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
         self.world.delete(&path, true).map(|()| ok(id))
     }
+
+    async fn extended(&mut self, id: u32, request: String, _data: Vec<u8>) -> Result<Packet, StatusCode> {
+        match *self.world.limits.lock().unwrap() {
+            Some(limits) if request == "limits@openssh.com" => Ok(ExtendedReply { id, data: limits.iter().flat_map(|n| n.to_be_bytes()).collect() }.into()),
+            _ => Err(StatusCode::OpUnsupported),
+        }
+    }
 }
 
 /// One SSH connection: any password is accepted, the only subsystem is "sftp".
@@ -518,7 +534,8 @@ impl russh::server::Handler for Ssh {
             Some(channel) if name == "sftp" => {
                 session.channel_success(id)?;
                 let sftp = Sftp { world: self.world.clone(), unread: HashMap::new(), opened: 0, endless: 0, ssh: session.handle() };
-                russh_sftp::server::run(channel.into_stream(), sftp).await;
+                let config = russh_sftp::server::Config { max_client_packet_len: LARGE[0] as u32 };
+                russh_sftp::server::run_with_config(channel.into_stream(), sftp, config).await;
             }
             _ => session.channel_failure(id)?,
         }
@@ -585,7 +602,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default() });
+    let world = Arc::new(World { files, listed: Mutex::new(Vec::new()), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), limits: Mutex::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

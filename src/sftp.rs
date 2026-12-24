@@ -38,8 +38,7 @@ pub struct Server {
 struct Conn {
     handle: Handle<connect::Client>,
     raw: RawSftpSession,
-    /// Largest read and write the server accepts (`limits@openssh.com`, else the 32 KiB every
-    /// server must accept).
+    /// The pieces of a read and of a write (`pieces`).
     read_len: u32,
     write_len: usize,
     /// The server renames a file over another in one request (`posix-rename@openssh.com`).
@@ -522,19 +521,44 @@ async fn start(handle: Handle<connect::Client>, t: &Target) -> Result<Conn, Erro
     let channel = handle.channel_open_session().await.map_err(|e| detail(&e))?;
     // A server with SSH but no SFTP (a NAS with SFTP off) refuses here.
     channel.request_subsystem(true, "sftp").await.map_err(|e| ("error-no-sftp", format!("{}: {e}", t.host)))?;
-    let mut raw = RawSftpSession::new(channel.into_stream());
+    let config = russh_sftp::client::Config { max_packet_len: PACKET, ..Default::default() };
+    let mut raw = RawSftpSession::new_with_config(channel.into_stream(), config);
     let version = raw.init().await.map_err(|e| ("error-no-sftp", format!("{}: {e}", t.host)))?;
     let posix_rename = version.extensions.get(POSIX_RENAME).is_some_and(|v| v == "1");
     log!("sftp {}: extensions {:?}", t.host, version.extensions);
-    let (mut read_len, mut write_len) = (32 << 10, 32 << 10);
+    let (mut read_len, mut write_len) = (PIECE_MIN as u32, PIECE_MIN as usize);
     if let Ok(limits) = raw.limits().await {
-        read_len = limits.max_read_len.clamp(32 << 10, 256 << 10);
-        write_len = limits.max_write_len.clamp(32 << 10, 256 << 10);
+        (read_len, write_len) = pieces(&limits);
         raw.set_limits(limits.into());
     }
     // Only a last resort: a connection that stopped is found by `Conn::ask` after `SILENCE`.
     raw.set_timeout(60);
-    Ok(Conn { handle, raw, read_len: read_len as u32, write_len: write_len as usize, posix_rename, watch: Watch::default() })
+    Ok(Conn { handle, raw, read_len, write_len, posix_rename, watch: Watch::default() })
+}
+
+/// The longest SFTP packet taken from a server, as russh-sftp is told (its own default too). A
+/// longer one ends the SFTP channel there, and every request waiting on it fails ("sender
+/// dropped"); the connection is then made again, for nothing.
+const PACKET: u32 = 256 << 10;
+/// The room left in a packet for what goes with the bytes of a read or of a write (kind, id,
+/// handle, place, length: 9 bytes in the answer to a read, some 30 in a write), as OpenSSH leaves
+/// in its own limits.
+const HEADER: u64 = 1024;
+/// The piece every server must take, asked of one that tells no limits.
+const PIECE_MIN: u64 = 32 << 10;
+
+/// The pieces of a read and of a write on a server that tells these limits
+/// (`limits@openssh.com`): as large as it allows, and never so large that a piece with its header
+/// is over `PACKET`, whatever the server says. A server that allowed 256 KiB and more answered a
+/// read with a packet 9 bytes over it, and no file over 262135 bytes could be read from it
+/// (24/12; OpenSSH allows 255 KiB). A write also fits the packets the server says it takes.
+fn pieces(limits: &russh_sftp::extensions::LimitsExtension) -> (u32, usize) {
+    let most = u64::from(PACKET) - HEADER;
+    // 0: the server does not say.
+    let theirs = if limits.max_packet_len == 0 { most } else { limits.max_packet_len.saturating_sub(HEADER) };
+    let read = limits.max_read_len.min(most).max(PIECE_MIN);
+    let write = limits.max_write_len.min(most).min(theirs).max(PIECE_MIN);
+    (read as u32, write as usize)
 }
 
 /// The extension that renames over a file; its request carries the two paths as SFTP strings.
@@ -685,6 +709,8 @@ pub(crate) mod tests {
     mod failed;
     pub(crate) mod fake;
     mod key_live;
+    mod limits;
+    mod limits_live;
     mod reads;
     mod writes;
 
