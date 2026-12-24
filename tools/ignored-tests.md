@@ -160,6 +160,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mp4_tags_live` (src/mp4/tags_tests.rs): videos of your own: EYECANSEE_TAGS_IN, EYECANSEE_TAGS_OUT
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
+- `declared_is_the_picture_live` (src/raw_size.rs): the private collection, every RAW under EYECANSEE_SAMPLES (read only): for the CR2, CR3, CRW, MRW and IIQ files the first size read before rawler (the one checked against the limit) is the size of the picture rawler gives; fails if one of the five formats has no file: `EYECANSEE_SAMPLES=<folder> cargo test declared_is_the_picture_live -- --ignored --nocapture`
 - `crw_portrait_live` (src/raw_meta.rs): a RAW of the private collection
 - `cups_margins_live` (src/print/cups.rs): needs CUPS on this computer and a print queue: EYECANSEE_PRINTER (and EYECANSEE_PAPER, EYECANSEE_PAPER_MM for a paper other than A4); reads only, prints nothing
 - `devices_now` (src/devices.rs): prints the devices of this computer
@@ -241,9 +242,11 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `quebec_city_live` (src/meta.rs): a photo of the private collection
 - `r1_measure_a_large_paste` (src/edit_page/frame_work.rs): a measure: by name, in --release
 - `r1_measure_the_frames_with_a_piece` (src/edit_page/frame_work.rs): a measure: by name, in --release
+- `raf_crop_refused_live` (src/raw_meta.rs): the private collection, the RAF files under EYECANSEE_SAMPLES (read only): with a crop two pixels wider than the sensor written in the copy in memory each is refused before rawler, and still shows a picture (ImageMagick's with `magick`, else the camera's own); prints the two sizes: `EYECANSEE_SAMPLES=<folder> cargo test raf_crop_refused_live -- --ignored --nocapture`
 - `raw_header` (src/decode.rs): a measure: EYECANSEE_SAMPLES, in --release
 - `raw_issue7_live` (src/decode.rs): RAW files of the private collection: EYECANSEE_RAW
 - `raw_photos_by_content_live` (src/inside/tests.rs): RAW files of the private collection: EYECANSEE_RAW
+- `raw_samples_live` (src/raw_size.rs): the private collection, every RAW under EYECANSEE_SAMPLES (read only): no real file is refused for its counts, and one line each (`RAW <name>`: the size of the metadata panel, the picture's size and a sum of its pixels, or its error) to compare before and after a change to `raw_size.rs`, `raw_counts.rs`, `raw_meta.rs` or to rawler's version: `EYECANSEE_SAMPLES=<folder> cargo test --profile prova raw_samples_live -- --ignored --nocapture | grep '^RAW ' > <file>`, then `diff` of the two files
 - `reading_times_live` (src/read_live.rs): a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)
 - `rename_only_case_caseless_live` (src/source.rs): needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR
 - `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release
