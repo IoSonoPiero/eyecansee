@@ -51,6 +51,11 @@ impl App {
             if self.page_in_place(index, &name) {
                 return;
             }
+            // A 3D model's picture come after the viewer was closed, as the model (`on_mesh`).
+            if self.viewing.is_none() && crate::model::is_model(&name) {
+                log!("image {index} {name:?}: a model's picture come after the viewer was closed, let go");
+                return;
+            }
             // A PDF's picture without the PDF (let go by `on_pdf_read`, or as the viewer moved far
             // from it): not kept, so that it is asked again, with the PDF, when it is shown.
             #[cfg(feature = "pdf")]
@@ -141,7 +146,14 @@ impl App {
         self.thumb_state.thumb_infos.insert(v, info);
     }
 
+    /// A 3D model read for the viewer; let go when it comes after the viewer was closed (24/12):
+    /// kept, it stayed in memory, with its picture, until the viewer opened again, which reads it
+    /// again (`prefetch_full`). A slideshow shows no models (`slideshow::in_show`).
     pub(super) fn on_mesh(&mut self, index: usize, mesh: Arc<crate::model::Mesh>) {
+        if self.viewing.is_none() {
+            log!("model {index}: read after the viewer was closed, let go");
+            return;
+        }
         if let Some(f) = self.files().get(index) {
             self.model.meshes.insert(f.path.clone(), mesh);
         }

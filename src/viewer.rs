@@ -1331,6 +1331,10 @@ mod tests {
             // a frame is drawn. (A drawing's is how the drawing looks: it stays while it is read.)
             let alone = |a: &App| name == "a.obj" && a.viewing == Some(i) && !whole(a) && matches!(a.full.get(&i), Some(Ok(_)));
             give(&mut h, slow.picture(i));
+            // Come with the viewer closed, a model is let go, with its picture (24/12).
+            if name == "a.obj" && h.app.viewing.is_none() {
+                assert!(h.app.model.meshes.is_empty() && !h.app.full.contains_key(&i), "{left:?}: the model or its picture kept with the viewer closed");
+            }
             let mut seen_alone = alone(&h.app);
             open(&mut h, i);
             seen_alone |= alone(&h.app);
