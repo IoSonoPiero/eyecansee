@@ -27,7 +27,7 @@ const STEP: Vec2 = vec2(CELL.x + GAP, CELL.y + GAP);
 /// How the page is looked at; nothing of it goes into the file.
 #[derive(Default)]
 pub(super) struct Look {
-    small: Arc<Small>,
+    pub(super) small: Arc<Small>,
     /// By page of the file, not by place: moving a page draws nothing again.
     pub(super) pictures: Pictures,
     /// The pixels per point `pictures` were made for.

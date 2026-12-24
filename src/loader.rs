@@ -30,6 +30,8 @@ mod turn;
 pub(crate) use pdf_load::thumbnail as pdf_thumbnail;
 #[cfg(feature = "pdf")]
 pub(crate) use pdf_load::on_disk as pdf_on_disk;
+#[cfg(all(test, feature = "pdf"))]
+pub(crate) use pdf_load::LAYERS_ASKED;
 
 pub(crate) use msg::replaced;
 pub use msg::Msg;

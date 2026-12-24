@@ -105,6 +105,10 @@ pub(crate) async fn thumbnail(op: &Store, base: &str, file: File) -> Result<Colo
     .unwrap_or_else(|e| Err(e.to_string()))
 }
 
+/// Tests only: how many times the layers of a PDF were asked for (`Loader::pdf_layers`).
+#[cfg(test)]
+pub(crate) static LAYERS_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Loader {
     /// Whether the viewer reads the file `f` in advance, as a neighbour of the one shown: not a
     /// PDF that `read` would read whole into memory and copy (a phone's, a server's) when its
@@ -126,6 +130,8 @@ impl Loader {
 
     /// The layers of the PDF `doc` open in the viewer at `path` (PDF38), sent as `Got::Layers`.
     pub(crate) fn pdf_layers(&self, path: String, doc: Arc<Doc>) {
+        #[cfg(test)]
+        LAYERS_ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), Arc::downgrade(&doc));
         self.rt.spawn_blocking(move || {
             let known = crate::pdf_engine::for_viewer(|| doc.file.layers());
