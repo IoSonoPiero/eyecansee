@@ -7,7 +7,7 @@ libde265, dav1d and ImageMagick are built at the same version for the AppImage
 (tools/build-appimage.sh), the Flatpak (its manifest) and, for dav1d, the video engine
 (tools/build-mpv-linux.sh); ImageMagick's version is also the official Windows build's
 (.github/actions/windows-deps) and that of the ImageMagick component for Windows (src/component.rs,
-MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-37-1"; COMPONENT_WAITS while it
+MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-38-1"; COMPONENT_WAITS while it
 is still to be made again). OCCT, the CAD engine, is built from the same archive on Linux and
 Windows. PDFium, in the PDF engine, is the same version on Linux and Windows (tools/build-pdf-engine-*)
 and in the two PDF components of src/component.rs ("8206-1": its version and a build number of ours;
@@ -34,7 +34,7 @@ PDF_WINDOWS = "tools/build-pdf-engine-windows.ps1"
 # everywhere else: until then, the (older version it may still have, new version it waits for). Only
 # this pair passes, with a warning; anything else, or the pair left here once the component is the
 # new one, fails, and so does the pair itself on a release branch. None when nothing waits.
-COMPONENT_WAITS = ("7.1.2-37", "7.1.2-38")
+COMPONENT_WAITS = None
 
 
 def read(path):

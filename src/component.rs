@@ -178,22 +178,22 @@ pub const MAGICK: Option<Component> = None;
 #[cfg(all(windows, feature = "magick"))]
 pub const MAGICK: Option<Component> = Some(MAGICK_WINDOWS);
 
-/// ImageMagick 7.1.2-37 for Windows, the official build (`IM_VERSION` of
+/// ImageMagick 7.1.2-38 for Windows, the official build (`IM_VERSION` of
 /// `.github/actions/windows-deps`), with the Microsoft runtime it needs, all in one folder
 /// (`tools/magick-component.ps1`): MagickWand is the file looked for. Published in the release
-/// "components" on 12/12/2026, after 7.1.2-36-1 of 6/12 (left there for the trial copies made
-/// with it); still "1.0", as no released EyeCanSee had an older one. Also in the tests
-/// elsewhere: its download is checked on Linux too (`magick_component_unpacked_live`).
+/// "components" on 24/12/2026; 7.1.2-37-1, shown as "1.0", stays there for EyeCanSee 0.79.0.
+/// Also in the tests elsewhere: its download is checked on Linux too
+/// (`magick_component_unpacked_live`).
 #[cfg(any(test, all(windows, feature = "magick")))]
 pub(crate) const MAGICK_WINDOWS: Component = Component {
     kind: "magick",
-    version: "7.1.2-37-1",
+    version: "7.1.2-38-1",
     file: "CORE_RL_MagickWand_.dll",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-37-1.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/magick-windows-x64-7.1.2-38-1.tar.gz",
     archive: true,
-    sha256: "3098447d2299b27a3b724ca188440a8cc1f93a8cf9a283e83ea6936c788d876c",
-    size: 17_794_645,
-    shown: "1.0",
+    sha256: "5883d3ed791b04c2ac519ee7257a9a18b905a32ab31fcfb56c42ebbb18ce4964",
+    size: 15_822_518,
+    shown: "1.1",
 };
 
 /// Where components go: the app's data folder (`%LOCALAPPDATA%\eyecansee\components` on Windows,
