@@ -11,6 +11,8 @@ All the keys of EyeCanSee, grouped by where they work. The menus show the key ne
 | Tab, **Shift + Tab** (this guide open) | Go through the search field, the contents and the page of this guide; they do not reach the grid or the viewer under it |
 | F6 | Move the keyboard to **Cancel** of a job in progress: a copy or its undo, a conversion, an export of 3D models, an encryption or a decryption (with more than one, F6 again goes to the next); **Enter** or **Space** stops it. It also goes to **Close** of the box of a cancelled copy removed from the phone |
 
+**Ctrl + +** and **Ctrl + -** make the whole interface larger and smaller, **Ctrl + 0** restores the normal size.
+
 ## The menu bar
 
 | Key | Action |
