@@ -3,12 +3,17 @@
 //! (`SendObjectInfo` answered GeneralError [from its sources; seen on a Redmi Note 9 Pro, P2 of
 //! 7/12]): a name taken on the phone after the paste read the folder, which the phone told
 //! nothing of. Said "already exists", as when the paste finds it (`Phone::still_free`), not the
-//! phone's "device error: GeneralError" (212C).
+//! phone's "device error: GeneralError" (212C). And a name the phone does not take, asked before
+//! the file is sent (`Phone::takes_name`).
 
-use mtp_rs::mtp::{ObjectHandle, Storage};
+use mtp_rs::mtp::{NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
 use super::{Phone, cache, error};
 use crate::source::{self, Error};
+
+/// The phone does not take the name of a file (`Phone::takes_name`): said with the name; a paste
+/// leaves that file out and goes on with the others (`transfer::name_refused`).
+pub(crate) const NAME_REFUSED: &str = "error-phone-name-refused";
 
 /// Whether the phone refused an upload that failed with `e` before taking any of it (no
 /// half-written object, `partial`), for a reason it does not name (mtp-rs gives a response code
@@ -35,6 +40,39 @@ impl Phone {
         let taken = listed.is_ok() && cache::same_name(&self.handles.lock().unwrap(), &dir, source::name(path));
         log!("phone {}: upload of {path:?} refused ({cause}), its folder read again: {}", self.serial, listed.map_or_else(|l| format!("ERROR {l:?}"), |_| format!("name taken {taken}")));
         if taken { ("error-exists", source::name(path).to_string()) } else { error(cause) }
+    }
+
+    /// Asks the phone whether it takes the name of `path`, one it may refuse
+    /// (`part::may_be_refused`), before any byte of the file is sent: with an empty file of that
+    /// name, deleted at once. Android says yes to the description of a file whatever its name and
+    /// opens it only as its bytes come: a name it cannot write is refused then, the bytes unread,
+    /// which it goes on to read as commands ("Malformed MTP request packet"), and its file transfer
+    /// answers nothing more until switched off and on. Seen on a Redmi Note 9 Pro (Android 12,
+    /// 24/12), on its own storage and on its FAT32 card alike, with a file of 48 MiB named with
+    /// more than 255 bytes, or with one of `"*:<>?\|`; a file of a few bytes is refused cleanly,
+    /// and so is an empty one, which has no bytes to misread: `NAME_REFUSED`, nothing left there.
+    /// A dot or a blank at the end, which a card drops, writing the file over the one named
+    /// without them (seen there): "already exists" when there is one.
+    pub(super) async fn takes_name(&self, (storage, parent): (&Storage, Option<ObjectHandle>), path: &str) -> Result<(), Error> {
+        let own = source::name(path);
+        let plain = own.trim_end_matches(['.', ' ']);
+        if plain != own && !plain.is_empty() {
+            self.still_free(&format!("{}{plain}", source::parent(path))).await?;
+        }
+        let asked = match self.start_paced(storage, parent, NewObjectInfo::file(own, 0), path, UploadPacing::HeldOpen).await {
+            Ok(empty) => self.feed(empty, path, futures_util::stream::empty()).await,
+            Err(e) => Err(e),
+        };
+        let (cause, partial) = match asked {
+            Ok(h) => return self.queued("delete", path, storage.delete(h)).await.map_err(error),
+            Err(e) => e,
+        };
+        // Refused for no named reason: the name, unless the folder has it (`not_uploaded`).
+        let unnamed = matches!(cause, mtp_rs::Error::Other { .. });
+        match self.not_uploaded(storage, path, cause, partial).await {
+            ("error-detail", _) if unnamed => Err((NAME_REFUSED, own.to_string())),
+            e => Err(e),
+        }
     }
 }
 

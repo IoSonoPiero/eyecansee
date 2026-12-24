@@ -54,6 +54,10 @@ impl Phone {
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
+        // Refused with the bytes of the file on their way, Android answers nothing more.
+        if info.size > 0 && part::may_be_refused(&info.filename) {
+            self.takes_name((storage, parent), path).await?;
+        }
         let sent = match self.begin((storage, parent), info, path).await {
             Ok((upload, part)) => self.feed(upload, path, data).await.map(|h| (h, part)),
             Err(e) => Err(e),
@@ -75,7 +79,8 @@ impl Phone {
     /// the name taken, and the file, arrived, was thrown away as "already exists"); in one piece
     /// nothing is on the phone yet, and it is begun again under its own. The first one in windows
     /// with, or without, a date (`Ways`) tries that the phone renames a file (`renames`); one that
-    /// refuses gets every file in one piece. So does a name the phone may refuse (`may_be_refused`).
+    /// refuses gets every file in one piece. So does a name the phone may refuse (`may_be_refused`),
+    /// which it has just been asked about (`takes_name`).
     async fn begin(&self, (storage, parent): (&Storage, Option<ObjectHandle>), info: NewObjectInfo, path: &str) -> Result<(FileUpload, Option<Part>), Failed> {
         let own = source::name(path);
         if part::keeps_name(own, info.size) {

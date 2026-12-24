@@ -201,6 +201,45 @@ fn from_phone(cut: bool) -> Pasted<Held> {
     (asked, r, on_pc, on_phone, refused)
 }
 
+/// Two files of this computer pasted into `DCIM/` of the virtual phone, the first with a name of
+/// 255 characters, one more than a phone holds: how it ended, what the phone holds, what is left
+/// on this computer, and the names left out.
+fn to_phone(cut: bool) -> Pasted<Held> {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let long = format!("{}.jpg", "a".repeat(251));
+    let dir = Folder::new(&format!("to-phone-{cut}"), &[(&format!("pc/{long}"), SPACED), ("pc/b.jpg", PLAIN), ("phone/DCIM/", "")]);
+    // A made-up serial.
+    let serial = format!("eyecansee-test-phone-names-{}-{cut}", std::process::id());
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: dir.0.join("phone"), read_only: false };
+    let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    let device = register_virtual_device(&config);
+    let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (asked, r, refused) = rt.block_on(paste((&store_of(&dir.0.join("pc")), PC), &[&long, "b.jpg"], cut, (&phone, &format!("mtp://{serial}/")), "Internal storage/DCIM/"));
+    let (on_phone, on_pc) = (dir.holds("phone/DCIM"), dir.holds("pc"));
+    drop((phone, rt));
+    unregister_virtual_device(device.location_id);
+    (asked, r, on_phone, on_pc, refused)
+}
+
+/// A file whose name the phone does not take (24/12): it is left out, the paste goes on with the
+/// file after it and ends well, naming it; in a move it stays where it was. The paste stopped at
+/// it, and the files after it were not copied. Here a name longer than MTP holds, refused before
+/// anything is sent as one the phone is asked about is (`mtp::NAME_REFUSED`, `Phone::takes_name`).
+#[test]
+fn a_name_the_phone_refuses_is_left_out_and_the_paste_goes_on() {
+    let long = format!("{}.jpg", "a".repeat(251));
+    for cut in [false, true] {
+        let (asked, r, on_phone, on_pc, refused) = to_phone(cut);
+        assert_eq!((asked, r, refused), (0, Ok(()), names(&[&long])), "cut {cut}");
+        assert_eq!(on_phone, files(&[("b.jpg", PLAIN)]), "cut {cut}: on the phone");
+        let left: &[(&str, &str)] = if cut { &[(&long, SPACED)] } else { &[(&long, SPACED), ("b.jpg", PLAIN)] };
+        assert_eq!(on_pc, files(left), "cut {cut}: on this computer");
+    }
+    assert!(name_refused(&(crate::mtp::NAME_REFUSED, String::new())) && !name_refused(&("error-exists", String::new())));
+}
+
 /// The folder `album/` of a disk of this computer, with `foto.jpg ` (`spaced`) and, with `plain`,
 /// `foto.jpg`, pasted into another disk of it (two places: a copy, never a rename), or with
 /// `same` into `to/` of its own disk: how it ended, what arrived, and what the folder holds after.

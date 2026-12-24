@@ -473,6 +473,8 @@ transfer-links-why-moved = I collegamenti a cartelle restano dov'erano, con la c
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
     Accorcialo e riprova; non è stato copiato niente.
+error-phone-name-refused = Il telefono non accetta il nome **"{ $detail }"**: è troppo lungo, oppure ha un carattere che un telefono non può scrivere, come ? o :.
+    Cambia il nome e riprova; non è stato copiato niente.
 name-refused-heading = { $n ->
     [one] 1 file non copiato per il nome
    *[other] { $n } file non copiati per il nome
