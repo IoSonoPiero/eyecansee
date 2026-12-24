@@ -23,7 +23,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `magick_component_unpacked_live` (src/component.rs): downloads the real component
 - `pdf_component_live` (src/component.rs): downloads the real component, and draws with it; EYECANSEE_PDF_ENGINE_FOLDER=<folder of an older engine, pdf-engine-8193-5>: as an update
 - `update_live` (src/update.rs): downloads the real latest release
-- `other_programs_open_it_live` (src/crypt/tests/unix.rs): 10 GB of disk, and `age`, `unzip` and `7z` installed; EYECANSEE_CRYPT_LIVE=<folder>
+- `other_programs_open_it_live` (src/crypt/tests/unix.rs): 20 GB of disk, and `age`, `unzip` and `7z` installed, which open what EyeCanSee encrypts, also over 4 GB; EYECANSEE_CRYPT_LIVE=<folder>, on a real disk: what it makes there is removed
 - `ffmpeg_matrix_live` (src/audio_convert.rs, src/ffmpeg.rs): needs FFmpeg
 - `system_ffmpeg_live` (src/ffmpeg.rs): needs the system's FFmpeg
 - `system_mpv_live` (src/mpv_load.rs): needs the system's libmpv

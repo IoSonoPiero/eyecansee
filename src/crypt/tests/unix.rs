@@ -80,27 +80,79 @@ fn a_folder_read_only() {
     assert!(matches!(&r, Err(Error::Write(e)) if e.kind() == std::io::ErrorKind::PermissionDenied) || r.is_ok());
 }
 
-/// With `age`, `unzip` and `7z` of this computer: what is made here opens with them, also a file over
-/// 4 GB and one after it.
-#[test]
-#[ignore = "10 GB of disk, and age, unzip and 7z installed: EYECANSEE_CRYPT_LIVE=<folder>"]
-fn other_programs_open_it_live() {
-    let Some(dir) = std::env::var_os("EYECANSEE_CRYPT_LIVE").map(PathBuf::from) else { return };
-    let src = dir.join("Big");
-    std::fs::create_dir_all(src.join("empty")).unwrap();
-    let mut big = std::fs::File::create(src.join("big.bin")).unwrap();
-    let block = bytes(1 << 20);
-    for i in 0..4500u32 {
-        big.write_all(&i.to_le_bytes()).unwrap();
-        big.write_all(&block).unwrap();
+/// `command` runs to its end without an error; not installed, the test fails.
+fn runs(command: &mut std::process::Command) {
+    let start = std::time::Instant::now();
+    let done = command.env("LC_ALL", "C.UTF-8").output().unwrap_or_else(|e| panic!("{command:?}: {e}"));
+    assert!(done.status.success(), "{command:?}: {}\n{}{}", done.status, String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    println!("{:?} in {:.1?}", command.get_program(), start.elapsed());
+}
+
+/// `file` decrypted into `to` by the program `age`, which reads a password only from a terminal: one
+/// of its own, with the password typed on it.
+fn age_decrypts(file: &Path, to: &Path) {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    let (mut typed, mut shown) = (-1, -1);
+    // SAFETY: the two numbers are alive for the call, the rest may be null; then each is owned once.
+    let (mut keyboard, terminal) = unsafe {
+        assert_eq!(libc::openpty(&mut typed, &mut shown, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
+        (std::fs::File::from_raw_fd(typed), std::fs::File::from_raw_fd(shown))
+    };
+    keyboard.write_all(b"made-up test password\n").unwrap();
+    let mut age = std::process::Command::new("age");
+    age.args(["-d", "-o"]).args([to, file]).stdin(terminal);
+    // SAFETY: only two system calls between the fork and the program: a session of its own, whose
+    // terminal is its input.
+    unsafe {
+        age.pre_exec(|| match libc::setsid() != -1 && libc::ioctl(0, libc::TIOCSCTTY, 0) != -1 {
+            true => Ok(()),
+            false => Err(std::io::Error::last_os_error()),
+        });
     }
-    std::fs::write(src.join("small è.txt"), b"after it").unwrap();
-    let start = std::time::Instant::now();
-    let made = encrypt(std::slice::from_ref(&src), &dir.join("Big.zip.age"), &good(), true, &Progress::default()).unwrap();
-    println!("encrypted and checked in {:?}: {:?}", start.elapsed(), made.path);
-    let start = std::time::Instant::now();
-    let back = unlock(&made.path, &dir).unwrap();
-    println!("decrypted in {:?}: {back:?}", start.elapsed());
-    let same = std::process::Command::new("diff").arg("-r").args([&src, &back]).status().unwrap();
-    assert!(same.success());
+    runs(&mut age);
+}
+
+/// With `age`, `unzip` and `7z` of this computer: what is made here opens with them, a file alone
+/// and a folder, also with a file over 4 GB and one after it. What each gives is as the originals.
+#[test]
+#[ignore = "20 GB of disk, and age, unzip and 7z installed: EYECANSEE_CRYPT_LIVE=<folder>"]
+fn other_programs_open_it_live() {
+    use std::process::Command;
+    let dir = PathBuf::from(std::env::var_os("EYECANSEE_CRYPT_LIVE").expect("EYECANSEE_CRYPT_LIVE=<folder>")).join("eyecansee-crypt-live");
+    let _ = std::fs::remove_dir_all(&dir);
+    let block = bytes(1 << 20);
+    for blocks in [3, 4500u32] {
+        let src = dir.join("Made up");
+        std::fs::create_dir_all(src.join("empty")).unwrap();
+        let mut big = std::fs::File::create(src.join("big.bin")).unwrap();
+        for i in 0..blocks {
+            big.write_all(&i.to_le_bytes()).unwrap();
+            big.write_all(&block).unwrap();
+        }
+        std::fs::write(src.join("small è.txt"), b"after it").unwrap();
+        println!("--- {blocks} MB");
+        let same = |back: &Path| runs(Command::new("diff").arg("-r").args([&src, back]));
+
+        let alone = src.join("big.bin");
+        let made = encrypt(std::slice::from_ref(&alone), &dir.join("big.bin.age"), &good(), true, &Progress::default()).unwrap().path;
+        age_decrypts(&made, &dir.join("big.bin"));
+        runs(Command::new("cmp").args([&alone, &dir.join("big.bin")]));
+        std::fs::remove_file(dir.join("big.bin")).unwrap();
+        std::fs::remove_file(made).unwrap();
+
+        let made = encrypt(std::slice::from_ref(&src), &dir.join("Made up.zip.age"), &good(), true, &Progress::default()).unwrap().path;
+        let back = unlock(&made, &dir).unwrap();
+        same(&back);
+        std::fs::remove_dir_all(back).unwrap();
+        let (zip, out) = (dir.join("Made up.zip"), dir.join("out"));
+        age_decrypts(&made, &zip);
+        std::fs::remove_file(made).unwrap();
+        runs(Command::new("unzip").arg("-q").arg(&zip).arg("-d").arg(&out));
+        same(&out.join("Made up"));
+        std::fs::remove_dir_all(&out).unwrap();
+        runs(Command::new("7z").args(["x", "-y"]).arg(format!("-o{}", out.display())).arg(&zip));
+        same(&out.join("Made up"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
