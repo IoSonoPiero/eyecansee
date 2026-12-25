@@ -636,8 +636,7 @@ async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> 
     if let Err(e) = put_away_leftover(op, old, own, crate::save_left::kept(op, path), false).await {
         log!("save {path:?}: no trash for {old:?}, left by an earlier save: {e:?}");
         if op.exists(old).await || op.unlisted(old).await {
-            let shown = op.free_name(&op.names(&source::parent(path)).await?, own);
-            op.rename(old, &shown).await?;
+            op.shown_again(&source::parent(path), old, own).await?;
         }
     }
     Ok(())

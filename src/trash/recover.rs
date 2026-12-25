@@ -57,8 +57,8 @@ impl Store {
     /// (`aside_name`) is an original too, and the one that gets the name back before an older
     /// original a save left; next to its new version it is seen under a free name (`asides_back`,
     /// D328). So is the original a move put aside (`moving_name`, audit F.7 of
-    /// 27/11), a file or a folder, which gets its name back when it is free. Whether it touched
-    /// anything: only then is the folder worth listing again (audit 2.24).
+    /// 27/11), a file or a folder, which gets its name back when it is free, and otherwise is seen
+    /// under a free one. Whether it touched anything: only then is the folder worth listing again (audit 2.24).
     pub(crate) async fn recover(&self, dir: &str, leftovers: &[File]) -> bool {
         self.recover_at(dir, leftovers, Instant::now()).await
     }
@@ -128,6 +128,8 @@ impl Store {
             } else if own.ends_with(OLD) && names.contains(original) {
                 let Some(r) = Box::pin(self.original_left(dir, original, file, &names, now)).await else { continue };
                 r
+            } else if own.ends_with(MOVING) {
+                self.shown_again(dir, path, original).await
             } else {
                 continue;
             };
@@ -137,6 +139,12 @@ impl Store {
         // Last: a new file or a save's original beside them is told by their hidden names.
         let back = !asides.is_empty() && self.asides_back(dir, asides, &names, now).await;
         touched || back
+    }
+
+    /// The hidden original `old` of `dir`, whose name `own` another item has, seen again as "name (2)".
+    pub(crate) async fn shown_again(&self, dir: &str, old: &str, own: &str) -> Result<(), Error> {
+        let free = self.free_name(&self.names(dir).await?, own);
+        self.rename(old, &free).await.map(|_| ())
     }
 
     /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a

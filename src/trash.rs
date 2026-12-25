@@ -698,7 +698,7 @@ mod tests {
     /// Audit F.7 of 27/11: a move stopped between the two renames of `originals::not_the_same` (a
     /// phone unplugged, the program closed) left the original under its hidden name, which nothing
     /// put back: the photo was not seen any more. The folder's listing gives it its name back when
-    /// that is free; next to an item of that name it stays.
+    /// that is free; next to an item of that name it is seen as "b (2).jpg", and that one is left as it is.
     #[test]
     fn recover_put_aside_by_a_move() {
         let dir = std::env::temp_dir().join(format!("eyecansee-recover-moving-{}", std::process::id()));
@@ -716,12 +716,12 @@ mod tests {
         let l = tokio::runtime::Runtime::new().unwrap().block_on(op.list("moving/")).unwrap();
         let files: Vec<String> = l.files.iter().map(|f| f.path.clone()).collect();
         let a = std::fs::read_to_string(p.join("a.jpg")).ok();
-        let b_aside = p.join(".b.jpg.eyecansee-moving").exists();
+        let b = ["b.jpg", "b (2).jpg"].map(|n| std::fs::read_to_string(p.join(n)).ok());
         let album = p.join("album/c.jpg").exists();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(files, ["moving/a.jpg", "moving/b.jpg"], "the original put aside by a move is not seen");
+        assert_eq!(files, ["moving/a.jpg", "moving/b.jpg", "moving/b (2).jpg"], "the original put aside by a move is not seen");
         assert_eq!(a.as_deref(), Some("a"));
-        assert!(b_aside, "the original put aside went, its name taken");
+        assert_eq!(b.each_ref().map(|b| b.as_deref()), [Some("b there"), Some("b")], "the original put aside went, its name taken");
         assert!(album, "the folder put aside by a move is not back");
     }
 

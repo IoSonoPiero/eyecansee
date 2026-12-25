@@ -289,6 +289,47 @@ fn an_original_next_to_a_new_file_is_never_lost() {
     p.has(&[(".EyeCanSee-trash/a.jpg", "original"), ("a.jpg", "another")], "then the original");
 }
 
+/// The original a move put aside, a file or a folder, its name taken: it is seen again under a free
+/// one, but not while the move may be on its way, of this window, of another one, or, on a server, of
+/// another computer: the move would not find it any more.
+#[test]
+fn what_a_move_put_aside_waits_for_the_move() {
+    if own_folder("save_left::tests::what_a_move_put_aside_waits_for_the_move") {
+        return;
+    }
+    let p = Place::new();
+    let taken = [("album/there.jpg", "there"), ("here.jpg", "there"), ("window.jpg", "there")];
+    let asides = [(".album.eyecansee-moving/in.jpg", "aside"), (".here.jpg.eyecansee-moving", "aside"), (".window.jpg.eyecansee-moving", "aside")];
+    p.put(&taken);
+    p.put(&asides);
+    let here = crate::save_lock::saving(&p.op, vec!["p/here.jpg".into(), "p/album".into()]);
+    let window = crate::save_lock::take(&p.dir.join("window.jpg")).unwrap();
+    let read = |n: &str| std::fs::read_to_string(p.dir.join(n)).unwrap_or_default();
+    p.open();
+    assert_eq!(asides.map(|(n, _)| read(n)), ["aside"; 3], "on their way");
+    drop((here, window));
+    p.open();
+    assert_eq!(["album (2)/in.jpg", "here (2).jpg", "window (2).jpg"].map(read), ["aside"; 3], "over");
+    assert_eq!(taken.map(|(n, _)| read(n)), ["there"; 3], "what took their names");
+    assert_eq!(asides.map(|(n, _)| p.dir.join(n).exists()), [false; 3]);
+
+    let (server, _world) = p.rt.block_on(crate::sftp::tests::fake::start(&[]));
+    let op = Store::Sftp(server);
+    p.rt.block_on(async {
+        for (n, text) in [("up/x.jpg", "there"), ("up/.x.jpg.eyecansee-moving", "aside")] {
+            crate::replace::write_whole(&op, n, text.into()).await.unwrap();
+        }
+        let l = op.list("up/").await.unwrap();
+        let first = Instant::now();
+        for (after, seen) in [(0, false), (299, false), (301, true)] {
+            op.recover_at("up/", &l.leftovers, first + std::time::Duration::from_secs(after)).await;
+            let name = if seen { "up/x (2).jpg" } else { "up/.x.jpg.eyecansee-moving" };
+            assert_eq!(op.read(name).await.ok().as_deref(), Some(&b"aside"[..]), "after {after} seconds");
+        }
+        assert_eq!(op.read("up/x.jpg").await.unwrap(), b"there");
+    });
+}
+
 /// A trash that refuses: the original stays hidden, under the same name, never deleted instead, and
 /// is not tried again at each listing; it is once the Options send it elsewhere.
 #[test]
