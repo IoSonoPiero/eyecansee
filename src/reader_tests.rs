@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Key, Modifiers};
 
-use crate::audit_family_1::{Harness, folder, own_folder};
+use crate::audit_family_1::{Harness, Order, folder, modifier_events, own_folder};
 use crate::bookmarks::Bookmark;
 use crate::devices::Device;
 use crate::grid_list::View;
@@ -463,6 +463,51 @@ fn the_file_and_the_zoom_of_the_viewer() {
         told(&mut h, &["b.png"], "the same file again", &mut wrong);
         h.app.close_viewer();
         h.frame(Vec::new());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How many are selected, as the status bar writes it, once Shift or Ctrl is up: Ctrl + A, Shift
+/// with an arrow held, a change from many to fewer; nothing while they are down, for one item
+/// alone, nor when the selection ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn how_many_are_selected() {
+    if own_folder("tab_order::reader_tests::how_many_are_selected") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for view in [View::Grid, View::Details] {
+        let mut h = opened(&folder(&format!("reader-marked-{view:?}"), &["a.png", "b.png", "c.png", "d.png"]), view);
+        let selected = |h: &Harness, n: u64| {
+            let size = h.app.human_size(n * h.app.files()[0].size);
+            h.app.i18n.t_args("status-marked", &[("n", &n.to_string()), ("size", &size)])
+        };
+        let held = |down| if down { Modifiers::SHIFT } else { Modifiers::NONE };
+        h.key(Key::ArrowRight);
+        told(&mut h, &[], "one item", &mut wrong);
+        // Shift down, the arrow held, Shift up.
+        h.shift(true, Order::Linux);
+        let hold = |repeat| egui::Event::Key { key: Key::ArrowRight, physical_key: None, pressed: true, repeat, modifiers: held(true) };
+        for repeat in [false, true] {
+            h.frame(vec![hold(repeat)]);
+            told(&mut h, &[], &format!("{view:?}, Shift down"), &mut wrong);
+        }
+        assert_eq!(h.app.marked.len(), 3, "Shift and the arrow do not select");
+        assert!(is(h.heard().as_deref(), "c.png"), "{:?}", h.heard());
+        h.shift(false, Order::Linux);
+        let want = selected(&h, 3);
+        told(&mut h, &[&want], &format!("{view:?}, Shift up"), &mut wrong);
+        h.key(Key::ArrowLeft);
+        assert!(h.app.marked.is_empty());
+        told(&mut h, &[], "the selection ended", &mut wrong);
+        h.frame(modifier_events(Key::ControlLeft, Modifiers::COMMAND | Modifiers::CTRL, true, Order::Linux));
+        h.key_with(Key::A, Modifiers::COMMAND | Modifiers::CTRL);
+        assert_eq!(h.app.marked.len(), 4, "Ctrl + A does not select");
+        told(&mut h, &[], "Ctrl down", &mut wrong);
+        h.frame(modifier_events(Key::ControlLeft, Modifiers::COMMAND | Modifiers::CTRL, false, Order::Linux));
+        let want = selected(&h, 4);
+        told(&mut h, &[&want], &format!("{view:?}, Ctrl + A"), &mut wrong);
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

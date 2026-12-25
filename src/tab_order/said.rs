@@ -16,12 +16,16 @@ struct Said {
     lit: Option<egui::Id>,
     error_now: String,
     error: Line,
-    viewer: Line,
+    /// Everything else: the file and the zoom of the viewer, the selection.
+    line: Line,
     /// The folder of the grid, and how many were opened until now (`cell`).
     folder: Option<(String, String)>,
     folders: u64,
     /// The file in the viewer (its path) and its zoom as the status bar writes it.
     seen: Option<(String, String)>,
+    /// How many items were selected in the grid, and whether that is still to be said.
+    marked: usize,
+    marked_due: bool,
 }
 
 /// A text said once. Each one is another node than the one before: the same text is said again,
@@ -144,9 +148,10 @@ impl App {
                 said.error.say(error);
             }
             self.viewer_said(ctx, &mut said, new);
+            self.selection_said(ctx, &mut said);
         }
         said.error.tell(ctx, accesskit::Role::Alert, accesskit::Live::Assertive);
-        said.viewer.tell(ctx, accesskit::Role::Status, accesskit::Live::Polite);
+        said.line.tell(ctx, accesskit::Role::Status, accesskit::Live::Polite);
         ctx.data_mut(|d| d.insert_temp(said_id(), said));
     }
 
@@ -155,7 +160,9 @@ impl App {
     /// (`error`) names it already.
     fn viewer_said(&self, ctx: &egui::Context, said: &mut Said, error: bool) {
         let Some(path) = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone()) else {
-            (said.seen, said.viewer.text) = (None, String::new());
+            if said.seen.take().is_some() {
+                said.line.text = String::new();
+            }
             return;
         };
         let zoom = crate::zoom::percent_text(self.zoom_shown, &self.i18n.t("decimal-separator"), &self.i18n.t("unit-percent"));
@@ -167,15 +174,28 @@ impl App {
         match &said.seen {
             Some((p, z)) if *p == path => {
                 if *z != zoom && key && !wheel && !crate::zoom_bar::slider_focused(ctx) {
-                    said.viewer.say(zoom.clone());
+                    said.line.say(zoom.clone());
                 }
             }
             _ => {
                 let name = crate::source::name(&path);
                 let silent = wheel || (error && said.error.text.contains(name));
-                said.viewer.say(if silent { String::new() } else { name.to_string() });
+                said.line.say(if silent { String::new() } else { name.to_string() });
             }
         }
         said.seen = Some((path, zoom));
+    }
+    /// How many are selected in the grid, as the status bar writes it, once they changed: when Shift
+    /// and Ctrl are up again and no button is down. With Shift and an arrow held the items alone
+    /// are said, as they come.
+    fn selection_said(&self, ctx: &egui::Context, said: &mut Said) {
+        let marked = if self.viewing.is_none() { self.marked.len() } else { 0 };
+        if marked != said.marked {
+            (said.marked, said.marked_due) = (marked, marked > 0);
+        }
+        if said.marked_due && ctx.input(|i| i.modifiers.is_none() && !i.pointer.any_down()) {
+            said.marked_due = false;
+            said.line.say(self.marked_text().unwrap_or_default());
+        }
     }
 }

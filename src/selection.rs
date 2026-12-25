@@ -370,6 +370,12 @@ impl App {
         (n + l.dirs.iter().filter(|d| self.marked.contains(*d)).count(), size)
     }
 
+    /// "Selected: 3 (2 MB)", of the status bar and for a screen reader; `None`: nothing is.
+    pub(crate) fn marked_text(&self) -> Option<String> {
+        let (n, size) = self.marked_weight();
+        (n > 0).then(|| self.i18n.t_args("status-marked", &[("n", &n.to_string()), ("size", &self.human_size(size))]))
+    }
+
     /// `f` with `chosen_now` and `grid_chosen_now` made once for all it asks: the toolbar
     /// weighing each of its entries asked for the list of the marked items eighty times a frame
     /// (audit 1.1).

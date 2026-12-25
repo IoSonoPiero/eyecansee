@@ -408,11 +408,9 @@ impl App {
             if videos > 0 {
                 ui.label(self.i18n.t_args("status-videos", &[("n", &videos.to_string())]));
             }
-            let (marked, size) = self.marked_weight();
-            if marked > 0 {
+            if let Some(marked) = self.marked_text() {
                 ui.separator();
-                let size = self.human_size(size);
-                ui.label(self.i18n.t_args("status-marked", &[("n", &marked.to_string()), ("size", &size)]));
+                ui.label(marked);
                 return;
             }
             if !self.cursor {
