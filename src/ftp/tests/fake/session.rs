@@ -176,6 +176,10 @@ fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListe
     if path.contains("slow-up") || path.contains("mute-up") {
         return receive_slowly(say, from, path, seen);
     }
+    if path.contains("held-up") {
+        seen.stored.lock().unwrap().insert(path.to_string(), Vec::new());
+        seen.steps.take_blocking();
+    }
     let mut got = Vec::new();
     std::io::Read::read_to_end(&mut from, &mut got)?;
     seen.stored.lock().unwrap().insert(path.to_string(), got);

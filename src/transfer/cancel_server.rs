@@ -211,7 +211,7 @@ fn annsrv_cancel_at_any_moment_on_sftp() {
     });
 }
 
-/// The same on FTP, Cancel pressed as the first bytes are there.
+/// The same on FTP, Cancel pressed as the first bytes are there: the others are mostly sent by then.
 #[test]
 fn annsrv_cancel_on_ftp_is_all_or_nothing() {
     const NAME: &str = "slow-up.jpg";
@@ -239,6 +239,38 @@ fn annsrv_cancel_on_ftp_is_all_or_nothing() {
             let whole = coherent(&from, NAME, (&op, to), how, (crate::ftp::tests::fake::UNO, &r), &format!("{how:?}")).await;
             let left: Vec<String> = seen.stored.lock().unwrap().keys().cloned().collect();
             assert_eq!(left, if whole { vec![format!("/{to}{NAME}")] } else { vec![] }, "{how:?}");
+        }
+    });
+}
+
+/// Cancel in the middle of a file on FTP, larger than what waits in the network, the server taking
+/// none of it yet: cancelled, and nothing is left of it.
+#[test]
+fn annsrv_cancel_half_way_on_ftp() {
+    const NAME: &str = "held-up.jpg";
+    const SIZE: u64 = 256 << 20;
+    rt().block_on(async {
+        for how in HOWS {
+            let (target, seen) = crate::ftp::tests::fake::start();
+            let op = Store::Ftp(crate::ftp::Server::shared(target));
+            let from = From::new(NAME);
+            std::fs::File::options().write(true).open(from.path(NAME)).unwrap().set_len(SIZE).unwrap();
+            let p = Progress::default();
+            let to = if how.over { "annsrv/" } else { "loop/" };
+            let cancel = async {
+                let wait = crate::test_wait::Wait::within(60);
+                while !seen.steps.held() {
+                    wait.check(|| "the file begun".into());
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+                p.cancel.store(true, Ordering::Relaxed);
+                seen.steps.open();
+            };
+            let ((_, r), ()) = tokio::join!(paste(&from, NAME, (&op, to), how, &p), cancel);
+            assert_eq!(r.as_ref().map_err(|e| e.0), Err("error-cancelled"), "{how:?}");
+            assert!(seen.stored.lock().unwrap().is_empty(), "{how:?}: left there");
+            assert_eq!(op.read(&format!("{to}{NAME}")).await.ok().as_deref(), how.over.then_some(crate::ftp::tests::fake::UNO), "{how:?}: the file there");
+            assert_eq!(std::fs::metadata(from.path(NAME)).unwrap().len(), SIZE, "{how:?}: the original");
         }
     });
 }
