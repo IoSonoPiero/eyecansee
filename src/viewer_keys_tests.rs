@@ -1,5 +1,6 @@
 //! Keys of the viewer that did something else than their list says (#342, #343, #345), tried on
-//! the app without a screen, each test in a folder of its own (`own_folder`).
+//! the app without a screen, each test in a folder of its own (`own_folder`). In `slow_frame`, the
+//! keys of the viewer and of the grid that look at Ctrl or Shift, in a frame that took long.
 
 use eframe::egui::{self, Key, Modifiers};
 
@@ -228,4 +229,262 @@ fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
     assert!(h.app.sphere_shown());
     check(&mut h, PANORAMA);
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// CTRLAL: a key does the same whether the program keeps up or not. In a frame that took long the
+/// window gives all at once what was pressed and let go meanwhile, and egui's `modifiers` are Ctrl
+/// and Shift as they are when the frame ends (the last `ModifiersChanged`), not as they were when
+/// the key went down: only the key's own event says that. As fixed for Ctrl with +, - and 0
+/// (`viewer::plain_press`). One test for each key; each presses it three ways (`quick`, `slow`,
+/// `then`) and says every way that went wrong.
+mod slow_frame {
+    use std::sync::Arc;
+
+    use eframe::egui::{Event, Key, Modifiers};
+
+    use super::showing;
+    use crate::audit_family_1::{Harness, folder, own_folder};
+
+    const NONE: Modifiers = Modifiers::NONE;
+    const CTRL: Modifiers = Modifiers::COMMAND;
+    const SHIFT: Modifiers = Modifiers::SHIFT;
+
+    fn key(key: Key, pressed: bool, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }
+    }
+
+    /// `k` pressed and let go with `held` down (nothing, Ctrl or Shift), all in one frame: `held`
+    /// is up again before the frame ends. The events as the window gives them: the modifiers
+    /// with an event of their own, and on the key's.
+    fn slow(k: Key, held: Modifiers) -> Vec<Vec<Event>> {
+        let mut events = vec![key(k, true, held), key(k, false, held)];
+        if held != NONE {
+            events.insert(0, Event::ModifiersChanged(held));
+            events.push(Event::ModifiersChanged(NONE));
+        }
+        vec![events]
+    }
+
+    /// The events of `slow`, a frame for each: the program keeps up. What this does is what the key does.
+    fn quick(k: Key, held: Modifiers) -> Vec<Vec<Event>> {
+        slow(k, held).remove(0).into_iter().map(|e| vec![e]).collect()
+    }
+
+    /// `k` alone, pressed and let go, and `after` (Ctrl or Shift) pressed before the same frame ends,
+    /// as for the key that comes next; let go in the frame after.
+    fn then(k: Key, after: Modifiers) -> Vec<Vec<Event>> {
+        vec![vec![key(k, true, NONE), key(k, false, NONE), Event::ModifiersChanged(after)], vec![Event::ModifiersChanged(NONE)]]
+    }
+
+    /// Each of `cases` (what is pressed, its frames, what it must do) given to the program as
+    /// `reset` leaves it, and a frame more; `seen` reads what it did. Every case is tried, and the
+    /// wrong ones are said together.
+    fn check<T: PartialEq + std::fmt::Debug>(h: &mut Harness, cases: Vec<(String, Vec<Vec<Event>>, T)>, reset: impl Fn(&mut Harness), seen: impl Fn(&Harness) -> T) {
+        let mut wrong = Vec::new();
+        for (what, frames, wanted) in cases {
+            reset(h);
+            h.frame(Vec::new());
+            frames.into_iter().for_each(|events| h.frame(events));
+            h.frame(Vec::new());
+            let got = seen(h);
+            if got != wanted {
+                wrong.push(format!("{what}: {got:?}, not {wanted:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// M turns Measure on and off; Ctrl + M is no key of the viewer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn m_of_measure() {
+        if own_folder("viewer_keys_tests::slow_frame::m_of_measure") {
+            return;
+        }
+        let mut h = showing("slow-m-measure", "c.dxf");
+        h.until(|a| a.measure_off().is_none(), "the drawing read");
+        let cases = vec![
+            ("M".to_string(), quick(Key::M, NONE), true),
+            ("M, in a slow frame".to_string(), slow(Key::M, NONE), true),
+            ("Ctrl + M".to_string(), quick(Key::M, CTRL), false),
+            ("Ctrl + M, Ctrl up before the slow frame ends".to_string(), slow(Key::M, CTRL), false),
+            ("M, then Ctrl down before the slow frame ends".to_string(), then(Key::M, CTRL), true),
+        ];
+        check(&mut h, cases, |h| h.app.model.measure.on = false, |h| h.app.model.measure.on);
+    }
+
+    /// On a video M turns the sound off and on; Ctrl + M is no key of the viewer. A clip with sound
+    /// made with ffmpeg, quiet throughout (volume 0, paused). Skipped without libmpv, ffmpeg or a
+    /// sound output (mpv leaves the sound track off, and M does nothing), as `dc9_m_during_the_frames_back_is_kept`.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn m_of_the_sound() {
+        use crate::audit_family_1::PLAYER_SECS;
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264", "libopus"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        if !crate::mpv::tests::sound_output() {
+            crate::test_skip::skip("no sound output");
+            return;
+        }
+        if own_folder("viewer_keys_tests::slow_frame::m_of_the_sound") {
+            return;
+        }
+        let dir = folder("slow-m-sound", &[]);
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=4:s=160x120:r=10", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-c:a", "libopus"])
+            .arg(dir.join("clip.mkv"))
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(made, "ffmpeg made no video");
+        let mut h = Harness::new(&dir);
+        (h.app.settings.video_mute, h.app.settings.video_volume) = (true, 0);
+        let path = h.app.files()[0].path.clone();
+        h.app.viewing = Some(0);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.has_audio()), "the video open, with its sound");
+        h.app.player_of(&path).unwrap().pause();
+        // `true`: the sound went from off to on.
+        let cases = vec![
+            ("M".to_string(), quick(Key::M, NONE), true),
+            ("M, in a slow frame".to_string(), slow(Key::M, NONE), true),
+            ("Ctrl + M".to_string(), quick(Key::M, CTRL), false),
+            ("Ctrl + M, Ctrl up before the slow frame ends".to_string(), slow(Key::M, CTRL), false),
+            ("M, then Ctrl down before the slow frame ends".to_string(), then(Key::M, CTRL), true),
+        ];
+        check(&mut h, cases, |h| h.app.settings.video_mute = true, |h| !h.app.settings.video_mute);
+        assert_eq!(h.app.viewing, Some(0), "the video is still the one shown");
+    }
+
+    /// On a drawing with layouts L is the next sheet, Shift + L the one before, Ctrl + L the panel
+    /// of the layers. A drawing of one line, given two layouts: from the first of them (sheet 1 of
+    /// 0, 1 and 2) the next is 2 and the one before is 0.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn l_of_the_sheets() {
+        if own_folder("viewer_keys_tests::slow_frame::l_of_the_sheets") {
+            return;
+        }
+        let mut h = showing("slow-l", "c.dxf");
+        h.until(|a| a.measure_off().is_none(), "the drawing read");
+        let current = h.app.viewing.unwrap();
+        let path = h.app.files()[current].path.clone();
+        let read = h.app.model.cad.drawings[&path].clone();
+        let layouts = crate::cad::Drawing { sheets: vec![("A".to_string(), read.clone()), ("B".to_string(), read.clone())], ..(*read).clone() };
+        h.app.model.cad.drawings.insert(path.clone(), Arc::new(layouts));
+        h.frame(Vec::new());
+        assert!(h.app.cad_has_sheets(current) && h.app.cad_layers_off().is_none(), "the drawing has no sheets, or no layers to show");
+        // The sheet shown, and whether the panel of the layers is open.
+        let cases = vec![
+            ("L".to_string(), quick(Key::L, NONE), (2, false)),
+            ("L, in a slow frame".to_string(), slow(Key::L, NONE), (2, false)),
+            ("Shift + L".to_string(), quick(Key::L, SHIFT), (0, false)),
+            ("Shift + L, Shift up before the slow frame ends".to_string(), slow(Key::L, SHIFT), (0, false)),
+            ("L, then Shift down before the slow frame ends".to_string(), then(Key::L, SHIFT), (2, false)),
+            ("L, then Ctrl down before the slow frame ends".to_string(), then(Key::L, CTRL), (2, false)),
+            ("Ctrl + L".to_string(), quick(Key::L, CTRL), (1, true)),
+            ("Ctrl + L, Ctrl up before the slow frame ends".to_string(), slow(Key::L, CTRL), (1, true)),
+        ];
+        let reset = |h: &mut Harness| {
+            h.app.model.cad.sheet = (path.clone(), 1);
+            h.app.model.cad.panel = false;
+            h.blur();
+        };
+        check(&mut h, cases, reset, |h| (h.app.cad_sheet(&path), h.app.model.cad.panel));
+        assert_eq!(h.app.viewing, Some(current), "the drawing is still the one shown");
+    }
+
+    /// On a 3D model the arrows turn it, a tap as a key held; with Ctrl they do not. The last case of
+    /// each arrow: it goes down alone and is still down when Ctrl goes down, before the frame ends.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn arrows_of_a_model() {
+        if own_folder("viewer_keys_tests::slow_frame::arrows_of_a_model") {
+            return;
+        }
+        let mut h = showing("slow-arrows", "a.obj");
+        let shown = h.app.viewing;
+        let start = crate::render3d::View::default().turned;
+        let mut cases = Vec::new();
+        for k in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowUp, Key::ArrowDown] {
+            let held_then_ctrl = vec![vec![key(k, true, NONE), Event::ModifiersChanged(CTRL)], vec![key(k, false, CTRL)], vec![Event::ModifiersChanged(NONE)]];
+            cases.extend([
+                (format!("{k:?}"), quick(k, NONE), true),
+                (format!("{k:?}, in a slow frame"), slow(k, NONE), true),
+                (format!("Ctrl + {k:?}"), quick(k, CTRL), false),
+                (format!("Ctrl + {k:?}, Ctrl up before the slow frame ends"), slow(k, CTRL), false),
+                (format!("{k:?} held, then Ctrl down before the slow frame ends"), held_then_ctrl, true),
+            ]);
+        }
+        // `true`: the model turned.
+        check(&mut h, cases, |h| h.app.model.view = crate::render3d::View::default(), |h| h.app.model.view.turned != start);
+        assert_eq!(h.app.viewing, shown, "the model is still the one shown");
+    }
+
+    /// The grid on a folder of three pictures, the keyboard on the first.
+    fn grid(dir: &str) -> Harness {
+        let mut h = Harness::new(&folder(dir, &["a.png", "b.png", "c.png"]));
+        h.until(|a| a.files().len() == 3, "the three pictures listed");
+        h.frame(Vec::new());
+        h
+    }
+
+    /// The grid as at the start of each case: the keyboard on the first picture, nothing marked, no
+    /// box of the letters.
+    fn first(h: &mut Harness) {
+        (h.app.cursor, h.app.up_selected, h.app.selected, h.app.anchor, h.app.focus) = (true, false, 0, 0, crate::Focus::Grid);
+        h.app.marked.clear();
+        h.app.names.jump = None;
+    }
+
+    /// In the grid Ctrl + A marks everything; A alone is a letter of the name to go to, and marks
+    /// nothing (it comes with its text, as the window gives a letter typed).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_a_in_the_grid() {
+        if own_folder("viewer_keys_tests::slow_frame::ctrl_a_in_the_grid") {
+            return;
+        }
+        let mut h = grid("slow-ctrl-a");
+        let letter = || Event::Text("a".to_string());
+        let cases = vec![
+            ("Ctrl + A".to_string(), quick(Key::A, CTRL), 3),
+            ("Ctrl + A, Ctrl up before the slow frame ends".to_string(), slow(Key::A, CTRL), 3),
+            ("A".to_string(), vec![vec![key(Key::A, true, NONE), letter()], vec![key(Key::A, false, NONE)]], 0),
+            ("A, in a slow frame".to_string(), vec![vec![key(Key::A, true, NONE), letter(), key(Key::A, false, NONE)]], 0),
+            (
+                "A, then Ctrl down before the slow frame ends".to_string(),
+                vec![vec![key(Key::A, true, NONE), letter(), key(Key::A, false, NONE), Event::ModifiersChanged(CTRL)], vec![Event::ModifiersChanged(NONE)]],
+                0,
+            ),
+        ];
+        // How many are marked.
+        check(&mut h, cases, first, |h| h.app.marked.len());
+    }
+
+    /// Not one of the keys CTRLAL asked about, read on the same lines as Ctrl + A (`grid_keys`): in
+    /// the grid Shift and an arrow mark from where the keyboard was to where it goes, an arrow
+    /// alone moves and marks nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn shift_and_the_arrows_in_the_grid() {
+        if own_folder("viewer_keys_tests::slow_frame::shift_and_the_arrows_in_the_grid") {
+            return;
+        }
+        let mut h = grid("slow-shift-arrows");
+        let k = Key::ArrowRight;
+        // The picture with the keyboard, and how many are marked.
+        let cases = vec![
+            ("Shift + →".to_string(), quick(k, SHIFT), (1, 2)),
+            ("Shift + →, Shift up before the slow frame ends".to_string(), slow(k, SHIFT), (1, 2)),
+            ("→".to_string(), quick(k, NONE), (1, 0)),
+            ("→, in a slow frame".to_string(), slow(k, NONE), (1, 0)),
+            ("→, then Shift down before the slow frame ends".to_string(), then(k, SHIFT), (1, 0)),
+        ];
+        check(&mut h, cases, first, |h| (h.app.selected, h.app.marked.len()));
+    }
 }
