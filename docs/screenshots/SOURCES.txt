@@ -31,7 +31,7 @@ password, converted to PNG with ImageMagick. Dark theme, English. The home folde
 disks BACKUP and USB STICK and the servers (photos.example.com, nas.example.com, media.example.com,
 user "demo") are made up for the pictures.
 
-browse.gif (800 x 533, 10 fps, 31 s) and the site's browse.mp4 (800 x 534) and browse-poster.jpg:
+browse.gif (800 x 533, 10 fps, 32 s) and the site's browse.mp4 (800 x 534) and browse-poster.jpg:
 a folder Sample photos on disk with the 13 photos below, Bees on flowers.webm, Earth from space.webm,
 Flowers.webm and Avocado.glb (below). Quebec City.jpg in the viewer, zoomed in and back; the image
 editor with an arrow, a text and a box covering the parked cars, then Save copy; Iceberg.jpg,
