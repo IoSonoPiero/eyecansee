@@ -277,7 +277,7 @@ async fn copy(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Erro
     }
     .await;
     match r {
-        Err(other) if other.0 != "error-exists" => {
+        Err(other) if other.0 != "error-exists" && other != crate::paste_stop::CANCELLED => {
             log!("new file {path:?}: not copied either: {other:?}");
             Err(e)
         }

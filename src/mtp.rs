@@ -645,11 +645,8 @@ impl Phone {
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
         // Refused, a folder stays in the phone's listings, so its name is asked first, as a file's,
         // and so is a place too far down (CARFAN).
-        let named = part::may_be_refused(source::name(dir));
-        if named || part::too_far(dir) {
-            // Of a good name, it is the place that is refused: "not made", as by the phone.
-            let place = |e: Error| if e.0 == NAME_REFUSED && !named { (UNEXPLAINED, e.1) } else { e };
-            self.takes_name((&storage, parent), dir).await.map_err(place)?;
+        if part::asked_first(dir) {
+            self.takes_name((&storage, parent), dir).await?;
         }
         let made = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await;
         #[cfg(test)]
@@ -686,12 +683,21 @@ impl Phone {
             let _saving = crate::save_lock::saving_on_phone(self, dest);
             return self.copy_over(path, dest, cancel).await;
         }
+        self.copy_free(path, dest, cancel).await
+    }
+
+    /// `path` copied as `dest`, a name just seen free: looked at again before the copy takes it.
+    async fn copy_free(&self, path: &str, dest: &str, cancel: &AtomicBool) -> Result<(), Error> {
         self.named(dest, Some(path)).await?;
         let dir = source::parent(dest);
         if !self.clash(path, &dir).await? {
             let h = self.copy_object(path, &dir, cancel).await?;
             let place = async {
                 if source::name(dest) != source::name(path) {
+                    if let Err(e) = self.not_come(dest).await {
+                        self.remove_copy(&dir, source::name(path), h).await?;
+                        return Err(e);
+                    }
                     self.queued("rename", dest, self.storage_of(path).await?.rename(h, source::name(dest))).await.map_err(error)?;
                 }
                 self.handles.lock().unwrap().insert(dest.to_string(), h);
@@ -733,6 +739,7 @@ impl Phone {
             }
             let made = format!("{tmp}{name}");
             let moved = async {
+                self.not_come(dest).await?;
                 // Asked after the last `settle`: an object of someone else told meanwhile still
                 // leaves the folder unread at the next one.
                 let whole = self.complete.lock().unwrap().contains(&dir);

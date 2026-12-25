@@ -132,7 +132,7 @@ impl Phone {
         let sending = Sending::start(&self.ways);
         // Refused with the bytes of the file on their way, Android answers nothing more; an empty
         // file is asked too, for the refusal to tell the name.
-        if part::may_be_refused(&info.filename) {
+        if part::asked_first(path) {
             self.takes_name((storage, parent), path).await?;
         }
         let sent = match self.begin((storage, parent), info, path).await {
@@ -157,7 +157,7 @@ impl Phone {
     /// the name taken, and the file, arrived, was thrown away as "already exists"); in one piece
     /// nothing is on the phone yet, and it is begun again under its own. The first one in windows
     /// with, or without, a date (`Ways`) tries that the phone renames a file (`renames`); one that
-    /// refuses gets every file in one piece. So does a name the phone may refuse (`may_be_refused`),
+    /// refuses gets every file in one piece. So does a name the phone may refuse (`asked_first`),
     /// which it has just been asked about (`takes_name`).
     async fn begin(&self, (storage, parent): (&Storage, Option<ObjectHandle>), info: NewObjectInfo, path: &str) -> Result<(FileUpload, Option<Part>), Failed> {
         let own = source::name(path);
@@ -165,7 +165,7 @@ impl Phone {
             return Ok((self.start_own(storage, parent, info, path, PACING).await?, None));
         }
         let can_rename = self.open.get().is_some_and(|(device, _)| device.capabilities().can_rename);
-        if !can_rename || self.ways.no_rename.load(Ordering::Relaxed) || part::may_be_refused(own) {
+        if !can_rename || self.ways.no_rename.load(Ordering::Relaxed) || part::asked_first(path) {
             return Ok((self.start_own(storage, parent, info, path, UploadPacing::HeldOpen).await?, None));
         }
         let hidden = async || {

@@ -479,6 +479,57 @@ fn telupl_a_file_come_meanwhile_is_not_deleted() {
     }
 }
 
+/// A copy the phone makes inside itself, under a name a paste saw free (TELCOP): a file that takes
+/// the name before the copy stays, and nothing else is left. In another folder with the same name
+/// and with another one, and in the same folder.
+#[test]
+fn telcop_a_file_come_before_the_copy_is_not_replaced() {
+    come_at(1, &["Pictures/a.jpg", "Pictures/b.jpg", "DCIM/b.jpg"]);
+}
+
+/// The same with a file that takes the name while the phone copies.
+#[test]
+fn telcop_a_file_come_while_the_phone_copies_is_not_replaced() {
+    come_at(2, &["Pictures/b.jpg", "DCIM/b.jpg"]);
+}
+
+/// `DCIM/a.jpg` copied as each of `dests`, taken by another file at the look `moment` of the copy.
+fn come_at(moment: usize, dests: &[&str]) {
+    for (n, dest) in dests.iter().enumerate() {
+        let what = format!("{dest}, come at look {moment}");
+        let v = Virtual::new(&format!("telcop-{moment}-{n}"), redmi());
+        std::fs::create_dir(v.root.join("phone/Pictures")).unwrap();
+        std::fs::write(v.on_phone("a.jpg"), b"ours").unwrap();
+        let (phone, rt) = (v.open(), rt());
+        let path = format!("Internal storage/{dest}");
+        let (theirs, teller, at) = (v.root.join("phone").join(dest), phone.clone(), path.clone());
+        let looks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = looks.clone();
+        part::HELD.with(|held| {
+            *held.borrow_mut() = Some(Box::new(move |asked| {
+                if asked == at {
+                    count.set(count.get() + 1);
+                    if count.get() == moment {
+                        std::fs::write(&theirs, b"theirs").unwrap();
+                        // As its event does: no folder stays read whole.
+                        super::cache::added(&mut teller.complete.lock().unwrap());
+                    }
+                }
+                false
+            }))
+        });
+        let copied = rt.block_on(phone.copy_inside_new(&format!("{DCIM}a.jpg"), &path, &std::sync::atomic::AtomicBool::new(false)));
+        part::HELD.with(|held| *held.borrow_mut() = None);
+        assert!(looks.get() >= moment, "{what}: the file did not come");
+        assert_eq!(std::fs::read(v.root.join("phone").join(dest)).ok().as_deref(), Some(&b"theirs"[..]), "{what}: {copied:?}");
+        assert_eq!(copied, Err(("error-exists", crate::source::name(&path).to_string())), "{what}");
+        assert_eq!(std::fs::read(v.on_phone("a.jpg")).unwrap(), b"ours", "{what}: the original");
+        let mut all = v.names();
+        all.extend(std::fs::read_dir(v.root.join("phone/Pictures")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()));
+        assert_eq!(all, ["a.jpg", crate::source::name(&path)], "{what}: left");
+    }
+}
+
 /// CARFAN: a folder too far down for the phone's disk, its name a good one, is not asked for: a phone
 /// lists it for good, though it did not make it (`not_made` has each one asked for and refused). It
 /// is said not made, as before; one still within what the disk takes is made, and the empty file
@@ -495,11 +546,19 @@ fn carfan_a_folder_too_far_down_is_not_asked_for() {
         far += &format!("{}/", "d".repeat((left - 1).clamp(1, 200)));
         rt.block_on(phone.create_dir(&far)).unwrap();
     }
-    assert!(part::too_far(&far), "{} bytes: a shorter folder for the tests is needed", far.len());
+    assert!(part::asked_first(&far), "{} bytes: a shorter folder for the tests is needed", far.len());
     let (made, refused) = (format!("{far}{}/", "m".repeat(20)), format!("{far}{}/", "r".repeat(200)));
     assert_eq!(rt.block_on(phone.create_dir(&made)), Ok(()));
     assert_eq!(rt.block_on(phone.create_dir(&refused)), Err((super::UNEXPLAINED, "r".repeat(200))));
     assert!(phone.not_made.lock().unwrap().is_empty(), "the phone was asked for a folder it cannot make");
+    // A file: refused before any of its bytes, and one that fits arrives whole.
+    let asked = Arc::<AtomicUsize>::default();
+    let sent = rt.block_on(phone.upload_new(&format!("{far}{}", "f".repeat(200)), BIG, None, sevens(BIG, asked.clone())));
+    assert_eq!((sent, asked.load(Ordering::Relaxed)), (Err((super::UNEXPLAINED, "f".repeat(200))), 0), "(outcome, chunks read)");
+    let fits = format!("{far}{}", "g".repeat(20));
+    assert_eq!(rt.block_on(phone.upload_new(&fits, 3 * MIB, None, sevens(3 * MIB, Arc::default()))), Ok(()));
+    assert_eq!(std::fs::metadata(on_disk(&fits)).unwrap().len(), 3 * MIB);
+    std::fs::remove_file(on_disk(&fits)).unwrap();
     let there: Vec<_> = std::fs::read_dir(on_disk(&far)).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().into_string().unwrap(), e.path().is_dir())).collect();
     assert_eq!(there, [("m".repeat(20), true)]);
 }

@@ -60,14 +60,14 @@ fn rt() -> tokio::runtime::Runtime {
 /// What a paste stopped by Cancel at any moment must have left: all of it or nothing, as it says;
 /// the original of a move there until the file is whole at the other end, the file replaced as it
 /// was until then; nothing else. Whether it arrived.
-async fn coherent(from: &From, name: &str, (op, to): (&Store, &str), how: How, (theirs, r): (&[u8], &Result<(), Error>), what: &str) -> bool {
-    let size = SMALL.len();
+async fn coherent(from: &From, name: &str, (op, to): (&Store, &str), how: How, (ours, theirs, r): (&[u8], &[u8], &Result<(), Error>), what: &str) -> bool {
+    let size = ours.len();
     let there = op.read(&format!("{to}{name}")).await.ok();
     match r {
-        Ok(()) => assert!(there.as_deref() == Some(SMALL), "{what}: said done, there {:?}", there.map(|t| t.len())),
+        Ok(()) => assert!(there.as_deref() == Some(ours), "{what}: said done, there {:?}", there.map(|t| t.len())),
         Err(e) => {
             assert_eq!(e.0, "error-cancelled", "{what}: {e:?}");
-            assert_eq!(there.as_deref(), how.over.then_some(theirs), "{what}: said cancelled");
+            assert!(there.as_deref() == how.over.then_some(theirs), "{what}: said cancelled, there {:?}", there.map(|t| t.len()));
         }
     }
     let original = std::fs::metadata(from.path(name)).map(|m| m.len()).ok();
@@ -175,15 +175,18 @@ fn annsrv_no_new_connection_and_nothing_is_left() {
 }
 
 /// Cancel at each request of a paste, the last ones too: arrived or cancelled, never half of each.
+/// Also where the hidden file is not renamed, and is copied under its name.
 #[test]
 fn annsrv_cancel_at_any_moment_on_sftp() {
     const NAME: &str = "any.jpg";
     rt().block_on(async {
-        for how in HOWS {
+        let refused = HOWS.into_iter().filter(|h| !h.over).map(|h| (h, fake::Renames::Refused));
+        for (how, renames) in HOWS.into_iter().map(|h| (h, fake::Renames::Done)).chain(refused) {
             let (mut arrived, mut cancelled) = (0, 0);
             for n in 0.. {
                 assert!(n < 100, "{how:?}: no end");
                 let (server, world) = fake::start(&[]).await;
+                *world.renames.lock().unwrap() = renames;
                 let op = Store::Sftp(server);
                 let from = From::new(NAME);
                 std::fs::write(from.path(NAME), SMALL).unwrap();
@@ -197,7 +200,7 @@ fn annsrv_cancel_at_any_moment_on_sftp() {
                 let (_, r) = paste(&from, NAME, (&op, "up/"), how, &p).await;
                 let reached = world.at_request.lock().unwrap().take().is_none();
                 let what = format!("{how:?}, Cancel at request {n}");
-                let whole = coherent(&from, NAME, (&op, "up/"), how, (THEIRS, &r), &what).await;
+                let whole = coherent(&from, NAME, (&op, "up/"), how, (SMALL, THEIRS, &r), &what).await;
                 let extra: Vec<String> = world.up().into_iter().filter(|n| !before.contains(n) && n != NAME).collect();
                 assert!(extra.is_empty(), "{what}: left {extra:?}");
                 if !reached {
@@ -207,6 +210,49 @@ fn annsrv_cancel_at_any_moment_on_sftp() {
                 if whole { arrived += 1 } else { cancelled += 1 }
             }
             assert!(arrived > 0 && cancelled > 0, "{how:?}: {arrived} arrived, {cancelled} cancelled");
+        }
+    });
+}
+
+/// Cancel at each look of who writes by path, up to after the last piece, on this computer's disk
+/// (a network drive of Windows is written so) and in a folder of gvfs, where a paste replaces
+/// nothing: the pieces read and not yet written stop there.
+#[test]
+fn annsrv_cancel_at_any_moment_by_path() {
+    const NAME: &str = "any.jpg";
+    // Five pieces.
+    let ours: Vec<u8> = (0..5usize << 20).map(|i| (i % 251) as u8).collect();
+    // The mount's name has a ':' no Windows path may hold.
+    let gvfs = HOWS.into_iter().filter(|h| cfg!(unix) && !h.over).map(|h| (h, "gvfs/smb-share:server=made-up,share=x/"));
+    rt().block_on(async {
+        for (how, to) in HOWS.into_iter().map(|h| (h, "")).chain(gvfs) {
+            let (mut arrived, mut cancelled) = (0, 0);
+            for n in 0.. {
+                let what = format!("{how:?} in {to:?}, Cancel at look {n}");
+                assert!(n < 100, "{what}: no end");
+                let (from, there) = (From::new(NAME), From::new("other.jpg"));
+                std::fs::write(from.path(NAME), &ours).unwrap();
+                let dir = there.path(to);
+                std::fs::create_dir_all(&dir).unwrap();
+                if how.over {
+                    std::fs::write(dir.join(NAME), THEIRS).unwrap();
+                }
+                let names = || std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<std::collections::BTreeSet<_>>();
+                let (before, op, p) = (names(), store(&there.0), Progress::default());
+                crate::paste_stop::tests::press_at(&p.cancel, n);
+                let (_, r) = paste(&from, NAME, (&op, to), how, &p).await;
+                let pressed = crate::paste_stop::tests::pressed(&p.cancel);
+                let whole = coherent(&from, NAME, (&op, to), how, (&ours, THEIRS, &r), &what).await;
+                let after = names();
+                assert!(after.iter().all(|a| before.contains(a) || a == NAME), "{what}: left {after:?}");
+                if !pressed {
+                    assert!(whole, "{what}: never pressed");
+                    break;
+                }
+                if whole { arrived += 1 } else { cancelled += 1 }
+            }
+            // One look before each piece, one after the last.
+            assert_eq!((cancelled, arrived), (5, 1), "{how:?} in {to:?}");
         }
     });
 }
@@ -236,41 +282,48 @@ fn annsrv_cancel_on_ftp_is_all_or_nothing() {
                 () = cancel => pasting.await,
                 (_, r) = &mut pasting => panic!("{how:?}: ended before Cancel: {r:?}"),
             };
-            let whole = coherent(&from, NAME, (&op, to), how, (crate::ftp::tests::fake::UNO, &r), &format!("{how:?}")).await;
+            let whole = coherent(&from, NAME, (&op, to), how, (SMALL, crate::ftp::tests::fake::UNO, &r), &format!("{how:?}")).await;
             let left: Vec<String> = seen.stored.lock().unwrap().keys().cloned().collect();
             assert_eq!(left, if whole { vec![format!("/{to}{NAME}")] } else { vec![] }, "{how:?}");
         }
     });
 }
 
-/// Cancel in the middle of a file on FTP, larger than what waits in the network, the server taking
-/// none of it yet: cancelled, and nothing is left of it.
+/// Cancel in the middle of a file on FTP, a new one and one over another: who writes ends by itself,
+/// cancelled, without a word from the reader (it could come first in a whole paste, and hide it), and
+/// what the server had is deleted.
 #[test]
 fn annsrv_cancel_half_way_on_ftp() {
-    const NAME: &str = "held-up.jpg";
-    const SIZE: u64 = 256 << 20;
     rt().block_on(async {
-        for how in HOWS {
+        for (path, over) in [("loop/held-up.jpg", false), ("annsrv/held-up.jpg", true)] {
             let (target, seen) = crate::ftp::tests::fake::start();
             let op = Store::Ftp(crate::ftp::Server::shared(target));
-            let from = From::new(NAME);
-            std::fs::File::options().write(true).open(from.path(NAME)).unwrap().set_len(SIZE).unwrap();
-            let p = Progress::default();
-            let to = if how.over { "annsrv/" } else { "loop/" };
-            let cancel = async {
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            // Two pieces of four, and no more until the end.
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            for _ in 0..2 {
+                tx.try_send(Ok(vec![7u8; 1 << 20].into())).unwrap();
+            }
+            let press = async {
                 let wait = crate::test_wait::Wait::within(60);
                 while !seen.steps.held() {
                     wait.check(|| "the file begun".into());
                     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                 }
-                p.cancel.store(true, Ordering::Relaxed);
+                cancel.store(true, Ordering::Relaxed);
                 seen.steps.open();
+                // The reader ends only once the file is deleted: it is not what stopped the writer.
+                while seen.deles.lock().unwrap().is_empty() {
+                    wait.check(|| "the file deleted".into());
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+                drop(tx);
             };
-            let ((_, r), ()) = tokio::join!(paste(&from, NAME, (&op, to), how, &p), cancel);
-            assert_eq!(r.as_ref().map_err(|e| e.0), Err("error-cancelled"), "{how:?}");
-            assert!(seen.stored.lock().unwrap().is_empty(), "{how:?}: left there");
-            assert_eq!(op.read(&format!("{to}{NAME}")).await.ok().as_deref(), how.over.then_some(crate::ftp::tests::fake::UNO), "{how:?}: the file there");
-            assert_eq!(std::fs::metadata(from.path(NAME)).unwrap().len(), SIZE, "{how:?}: the original");
+            let write = crate::paste_stop::heeded(&cancel, crate::replace::write_replacing(&op, path, 4 << 20, rx, Some(over), None, None));
+            let (r, ()) = tokio::join!(Box::pin(write), press);
+            assert_eq!(r.map(drop), Err(crate::paste_stop::CANCELLED), "{path}");
+            assert!(seen.stored.lock().unwrap().is_empty(), "{path}: left there");
+            assert_eq!(op.read(path).await.ok().as_deref(), over.then_some(crate::ftp::tests::fake::UNO), "{path}: the file there");
         }
     });
 }

@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 use mtp_rs::mtp::ObjectHandle;
 
@@ -35,6 +36,30 @@ impl Drop for InUse {
 }
 
 impl Phone {
+    /// `copy_inside` to a name the caller saw free: an item that has it by now stays, "already
+    /// exists" (`still_free`), and so does one come while the phone copies (`not_come`). Looked at
+    /// once: a second look, that of `copy_inside`, took a file come in between for the one to
+    /// replace (TELCOP).
+    pub async fn copy_inside_new(&self, path: &str, dest: &str, cancel: &AtomicBool) -> Result<(), Error> {
+        self.still_free(dest).await?;
+        // In the tests: what happens meanwhile (a file that takes the name).
+        #[cfg(test)]
+        super::part::answered(dest).await;
+        super::left::taken(&self.serial, dest);
+        self.copy_free(path, dest, cancel).await
+    }
+
+    /// Nothing has come at `dest` while the phone copied, before the copy takes that name. By the
+    /// exact name: the copy itself may be there already, under its original's.
+    pub(super) async fn not_come(&self, dest: &str) -> Result<(), Error> {
+        #[cfg(test)]
+        super::part::answered(dest).await;
+        match self.taken(dest).await? {
+            true => Err(("error-exists", source::name(dest).to_string())),
+            false => Ok(()),
+        }
+    }
+
     /// Whether a copy of `path` into `dir` goes through the hidden folder (`copy_aside`): into
     /// its own folder (Android does not copy a file there), or onto a name of `dir` that differs
     /// only by case. A folder read whole answers from what the phone remembers, as `taken`

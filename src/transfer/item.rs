@@ -132,10 +132,10 @@ pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&St
         // it made goes and the paste stops there (`by_phone::undone`, #354).
         let never = AtomicBool::new(false);
         let cancel: &AtomicBool = if p.by_phone.undone(src, dest) { &p.cancel } else { &never };
-        if existed == Some(false) {
-            a.still_free(dest).await.map_err(Fail::Stop)?;
-        }
-        let r = a.copy_inside(src, dest, cancel).await;
+        let r = match existed {
+            Some(false) => a.copy_inside_new(src, dest, cancel).await,
+            _ => a.copy_inside(src, dest, cancel).await,
+        };
         // The file there may be another one now: the copy kept of a picture opened is no longer
         // it (#357; audit 6/12 T.4, as `replace::write_replacing`). Also after an error: the copy
         // over may have stopped once the file had taken the place.
