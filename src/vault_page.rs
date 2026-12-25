@@ -93,6 +93,8 @@ impl App {
             text: t("vault-unlock-text"),
             note: t("password-note"),
             wrong: u.wrong.clone(),
+            field: t("crypt-password"),
+            eye: t("crypt-show"),
             open: t("vault-unlock"),
             cancel: t("delete-no"),
         };
