@@ -135,8 +135,8 @@ fn half_moved_the_lines_of_the_message_add_up() {
         let copied = FILES.iter().filter(|f| d.read(&format!("from/{f}")).is_some() && d.read(&format!("{to}/{f}")) == Some(content(f))).count();
         assert_eq!((went(d, &FILES), copied, not_read(p).len(), untried), (1, 2, named, FILES.len() - 1 - 2 - named));
         for (lang, top, only_copied, list) in [
-            ("en", "1 of 7 files moved to /made-up/ before it stopped.", "2 files not moved\nThey were copied, but the originals stayed where they were.", ["3 files not copied\n", "one more file was not moved."]),
-            ("it", "1 file su 7 spostati in /made-up/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", ["3 file non copiati\n", "un altro file non è stato spostato."]),
+            ("en", "1 of 7 files moved to /made-up/ before it stopped.", "2 files not moved\nThey were copied, but the originals stayed where they were.", ["3 items not copied\n", "one more file was not moved."]),
+            ("it", "1 file su 7 spostati in /made-up/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", ["3 elementi non copiati\n", "un altro file non è stato spostato."]),
         ] {
             let i18n = crate::i18n::I18n::new(lang);
             let notice = crate::transfer_end::transfer_notice(&i18n, true, ["Made-up", "/made-up/"], r, p);
