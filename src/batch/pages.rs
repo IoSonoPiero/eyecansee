@@ -199,6 +199,7 @@ pub(super) async fn run(paged: Paged, job: &Arc<Job>, p: &Arc<Progress>, (out, d
         let work = move || if j.format == Some(Format::Pdf) { this.pdf_of(&j, step) } else { this.tiff_of(&j, step) };
         let (name, data, left) = blocking(p, &paged.name, work).await?;
         // The other half of the bar is the writing.
+        p.part.store(500, Ordering::Relaxed);
         return saved_picture(p, 1000, (out, dest, taken), &paged.name, (name, data, before, left)).await.map(drop);
     }
     let (mut saved, mut failed, mut stopped, mut written) = (0, Vec::new(), false, true);
