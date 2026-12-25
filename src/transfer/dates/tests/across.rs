@@ -338,6 +338,81 @@ fn sposd_a_merge_cancelled_keeps_the_xmp_of_a_photo_only_copied() {
     assert_eq!(p.files.load(Ordering::Relaxed), p.kept.load(Ordering::Relaxed), "copied, not moved");
 }
 
+/// Three photos, each with its `.xmp`, the last under the name Adobe gives it. In no other test:
+/// `LATE` is of all of them.
+const ACROSS: [&str; 6] = ["unicop-0.jpg", "unicop-0.jpg.xmp", "unicop-1.jpg", "unicop-1.jpg.xmp", "unicop-2.jpg", "unicop-2.xmp"];
+const THEIRS: &str = "unicop-theirs.jpg";
+
+/// `up/album/`, with `ACROSS`, moved to the other storage, where `album/` is there with a file of its
+/// own (`merges`) or not, and cancelled as soon as one of its files, whichever, has arrived. `then`
+/// gets the two folders `album`, the phone, what the paste came to and its progress.
+fn cancelled_across(what: &str, merges: bool, then: impl FnOnce([&Path; 2], &Store, (Vec<String>, Result<(), crate::source::Error>), &Progress)) {
+    let mut d = Places::new(&format!("unicop-{what}-{merges}"));
+    let (inner, card) = (d.root.join("inner"), Card::new(&d));
+    // Each `.xmp` made before its photo: so a folder of btrfs or ext4 may list them, and the phone.
+    ACROSS.iter().rev().for_each(|f| write(&inner.join("up/album").join(f), &bytes(f, 4096), DATES[0]));
+    std::fs::create_dir_all(card.0.join("there")).unwrap();
+    if merges {
+        write(&card.0.join("there/album").join(THEIRS), b"theirs, another length", 1_600_000_000);
+    }
+    let phone = d.phone(&[&inner, &card.0], DATES[0]);
+    let p = Progress::default();
+    for f in ACROSS {
+        let cancel = p.cancel.clone();
+        crate::source::arrived::LATE.lock().unwrap().push((format!("Storage 1/there/album/{f}").into(), Box::new(move || cancel.store(true, Ordering::Relaxed))));
+    }
+    let done = rt().block_on(paste(&phone, &["Storage 0/up/album/".into()], true, "Storage 1/there/", &p));
+    // Those of the files that did not arrive.
+    crate::source::arrived::LATE.lock().unwrap().retain(|(file, _)| !file.starts_with("Storage 1/there/album") || !ACROSS.iter().any(|f| file.ends_with(f)));
+    then([&inner.join("up/album"), &card.0.join("there/album")], &phone, done, &p);
+}
+
+/// Cancel while a folder goes to the other storage, merged into one there or new: the photo that
+/// arrived has its `.xmp` there, whatever the order the phone lists them in, and every original stays.
+#[test]
+fn unicop_a_folder_cancelled_across_never_parts_a_photo_from_its_xmp() {
+    for merges in [true, false] {
+        cancelled_across("cancel", merges, |[here, there], _, (gone, r), p| {
+            assert_eq!((r.map_err(|e| e.0), gone.len()), (Err("error-cancelled"), 0), "merges {merges}");
+            assert_eq!(all_in(here), ACROSS, "merges {merges}");
+            let mut went = all_in(there);
+            assert_eq!(went.iter().any(|f| f == THEIRS), merges);
+            went.retain(|f| f != THEIRS);
+            assert!(ACROSS.chunks(2).any(|couple| went == *couple), "merges {merges}, there: {went:?}");
+            assert_eq!((p.files.load(Ordering::Relaxed), p.kept.load(Ordering::Relaxed)), (2, 2), "copied, not moved");
+        });
+    }
+}
+
+/// The same move asked again after that Cancel, answered Merge to its only question: everything is
+/// there once, whole, with its date, and nothing where it was.
+#[test]
+fn unicop_the_same_merge_after_a_cancel_puts_all_together() {
+    for merges in [true, false] {
+        cancelled_across("again", merges, |[here, there], phone, _, _| {
+            let paths = ["Storage 0/up/album/".to_string()];
+            let clip = Clip { op: phone.clone(), base: "test-sposd://".into(), paths: paths.to_vec(), cut: true, text: String::new() };
+            let p = Progress::default();
+            let (asked, (gone, r)) = rt().block_on(async {
+                let asked = crate::transfer::conflicts(&clip, phone, "test-sposd://", "Storage 1/there/").await.unwrap();
+                (asked, paste(phone, &paths, true, "Storage 1/there/", &p).await)
+            });
+            assert_eq!(asked.iter().map(|(src, _)| src.as_str()).collect::<Vec<_>>(), paths, "merges {merges}");
+            assert_eq!((r, gone, p.failed.lock().unwrap().len(), p.kept.load(Ordering::Relaxed)), (Ok(()), paths.to_vec(), 0, 0), "merges {merges}");
+            let all: Vec<&str> = ACROSS.into_iter().chain(merges.then_some(THEIRS)).collect();
+            assert_eq!(all_in(there), all, "merges {merges}");
+            for f in ACROSS {
+                assert_eq!(std::fs::read(there.join(f)).unwrap(), bytes(f, 4096), "{f}, merges {merges}");
+                assert_eq!(rt().block_on(dated(phone, &format!("Storage 1/there/album/{f}"))), Some(DATES[0]), "{f}, merges {merges}");
+            }
+            if merges {
+                assert_eq!(std::fs::read(there.join(THEIRS)).unwrap(), b"theirs, another length");
+            }
+            assert!(!here.exists(), "merges {merges}");
+        });
+    }
+}
+
 /// Cancel while a photo is written to the other storage: the `.xmp` of a small one goes after it; a
 /// big one is only copied, and its original stays with its `.xmp`. The photo after them stays with its own.
 #[test]
