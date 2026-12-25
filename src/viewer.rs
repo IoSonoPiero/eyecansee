@@ -602,7 +602,7 @@ impl App {
             })
         };
         let pointer = response.hover_pos().map(|p| ((p - rect.center()) * ppp).into());
-        let drag = response.dragged().then(|| (response.drag_delta() * ppp).into());
+        let drag = crate::input_hook::drag_moved(ui, response).map(|d| (d * ppp).into());
         let input = zoom::Input { wheel, pinch, zoom_in, zoom_out, fitted, actual, ask, pointer, drag };
         let view = zoom::step(zoom::View { zoom: self.zoom, pan: self.pan.into() }, input, t.into(), per, bounds);
         (self.zoom, self.pan) = (view.zoom, view.pan.into());

@@ -4,7 +4,7 @@
 
 use eframe::egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, vec2};
 
-use super::super::showing;
+use super::super::{panorama, showing};
 use super::{CTRL, NONE, SHIFT, check, first, grid, no_video, on_video};
 use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
 use crate::drag::tests::{cells, drag_to, marked};
@@ -260,5 +260,134 @@ fn timeline_let_go_with_shift() {
             wrong.push(format!("{what}: at {got} s, not {wanted}"));
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A drag with `b` from `from` to `to`, `m` held, leaves the same behind when its last move and the
+/// button let go come in one frame, the pointer gone on and `m` up before it ends. `reset`: before
+/// each. `state`: what the drag moves, in numbers. What went wrong is said.
+fn same_end(h: &mut Harness, (from, to): (Pos2, Pos2), (b, m): (PointerButton, Modifiers), reset: impl Fn(&mut Harness), state: impl Fn(&Harness) -> Vec<f32>) -> Option<String> {
+    let button = |pos, pressed| Event::PointerButton { pos, button: b, pressed, modifiers: m };
+    let [half, whole, slow] = [0, 1, 2].map(|way| {
+        reset(h);
+        // Long after the drag before.
+        (0..40).for_each(|_| h.frame(Vec::new()));
+        for e in [Event::PointerMoved(from), held(m), button(from, true), Event::PointerMoved(from.lerp(to, 0.5))] {
+            h.frame(vec![e]);
+        }
+        let half = state(h);
+        let last = vec![vec![Event::PointerMoved(to), button(to, false), held(NONE), Event::PointerMoved(from.lerp(to, 1.25))]];
+        if way == 2 { last } else { quick(last) }.into_iter().for_each(|events| h.frame(events));
+        h.frame(Vec::new());
+        if way == 0 { half } else { state(h) }
+    });
+    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3 * (1.0 + a.abs()));
+    assert!(!near(&half, &whole), "the drag did nothing in its second half: {whole:?}");
+    (!near(&whole, &slow)).then(|| format!("{b:?} with {m:?}: {slow:?}, not {whole:?} (half way {half:?})"))
+}
+
+/// The viewer on a picture zoomed past the window.
+fn large_picture(dir: &str) -> Harness {
+    let dir = folder(dir, &[]);
+    image::DynamicImage::new_rgb8(1600, 1200).save(dir.join("large.png")).unwrap();
+    let mut h = Harness::new(&dir);
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0) && a.full.contains_key(&0), "the picture shown");
+    (0..3).for_each(|_| h.key(eframe::egui::Key::Plus));
+    h
+}
+
+/// A drag in the viewer ends where the button is let go, also in a slow frame: its last move was lost.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn last_move_of_a_drag_in_the_viewer() {
+    if own_folder("viewer_keys_tests::slow_frame::mouse::last_move_of_a_drag_in_the_viewer") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let (left, middle) = (PointerButton::Primary, PointerButton::Middle);
+    let mut h = showing("slow-end-model", "a.obj");
+    let at = h.ctx.content_rect().center();
+    let way = (at, at + vec2(120.0, 40.0));
+    for by in [(left, NONE), (left, SHIFT), (middle, NONE)] {
+        let state = |h: &Harness| [h.app.model.view.pan.to_vec(), h.app.model.view.turned.concat()].concat();
+        wrong.extend(same_end(&mut h, way, by, |h| h.app.model.view = Default::default(), state).map(|w| format!("a 3D model, {w}")));
+    }
+    let mut h = large_picture("slow-end-picture");
+    let pan = h.app.pan;
+    wrong.extend(same_end(&mut h, way, (left, NONE), |h| h.app.pan = pan, |h| vec![h.app.pan.x, h.app.pan.y]).map(|w| format!("a picture, {w}")));
+    let mut h = panorama("slow-end-pano");
+    let view = |h: &Harness| h.app.pano.view.as_ref().map(|(_, v)| vec![v.yaw, v.pitch]).unwrap();
+    wrong.extend(same_end(&mut h, way, (left, NONE), |h| h.app.pano.view = None, view).map(|w| format!("a panorama, {w}")));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A drag gone out of the window and let go as it comes back in, all in one slow frame: the picture
+/// stays where it was, as with a frame for each event. It jumped back.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn drag_let_go_back_in_the_window() {
+    if own_folder("viewer_keys_tests::slow_frame::mouse::drag_let_go_back_in_the_window") {
+        return;
+    }
+    let mut h = large_picture("slow-back-in");
+    let start = h.app.pan;
+    let from = h.ctx.content_rect().center();
+    let [quickly, slowly] = [true, false].map(|apart| {
+        h.app.pan = start;
+        for e in [Event::PointerMoved(from), button(from, true, NONE), Event::PointerMoved(from + vec2(60.0, 20.0)), Event::PointerGone] {
+            h.frame(vec![e]);
+        }
+        let back = from + vec2(90.0, 30.0);
+        let last = vec![vec![Event::PointerMoved(back), button(back, false, NONE), Event::PointerMoved(back + vec2(40.0, 10.0))]];
+        if apart { quick(last) } else { last }.into_iter().for_each(|events| h.frame(events));
+        h.frame(Vec::new());
+        (0..40).for_each(|_| h.frame(Vec::new()));
+        h.app.pan
+    });
+    assert!((quickly - start).length() > 1.0, "the drag did nothing");
+    assert!((slowly - quickly).length() < 0.1, "from {start:?} to {slowly:?}, not {quickly:?}");
+}
+
+/// The same on the pages of a PDF and on their scroll bar; and a click on the bar whose pointer slips
+/// off it before the button is let go stays a click.
+#[cfg(feature = "pdf")]
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn last_move_of_a_drag_on_a_pdf() {
+    use crate::pdf::fake;
+    if crate::audit_family_1::own_folder_with("viewer_keys_tests::slow_frame::mouse::last_move_of_a_drag_on_a_pdf", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("slow-end-pdf", &[]);
+    std::fs::write(dir.join("a.pdf"), fake::file(3, None)).unwrap();
+    let mut h = Harness::new(&dir);
+    h.app.activate(0);
+    let path = h.app.files()[0].path.clone();
+    h.until(|a| a.zoom_of == Some(0) && a.pdf.docs.get(&path).is_some_and(|o| !o.on_screen.is_empty()), "the PDF shown");
+    let bar = h.ctx.read_response(eframe::egui::Id::unique(("pdf-scroll-bar", 1usize))).expect("no scroll bar").rect;
+    let mut wrong = Vec::new();
+    // Beside the pages, where there is no text to select, up; and the handle of the bar, down.
+    let beside = Pos2::new(bar.left() - 20.0, bar.center().y);
+    let handle = Pos2::new(bar.center().x, bar.top() + 20.0);
+    for (what, way) in [("the pages", (beside, beside - vec2(0.0, 120.0))), ("the scroll bar", (handle, handle + vec2(0.0, 60.0)))] {
+        let state = |h: &Harness| h.app.pdf.places.get(&path).map(|p| vec![p.page as f32, p.into, p.x]).unwrap_or_default();
+        wrong.extend(same_end(&mut h, way, (PointerButton::Primary, NONE), |h| h.app.pdf.places.clear(), state).map(|w| format!("{what}, {w}")));
+    }
+    // Under the handle, just inside the left edge.
+    let track = Pos2::new(bar.left() + 1.0, bar.bottom() - 30.0);
+    let [start, still, slipped] = [None, Some(track), Some(track - vec2(4.0, 0.0))].map(|to| {
+        h.app.pdf.places.clear();
+        (0..40).for_each(|_| h.frame(Vec::new()));
+        if let Some(to) = to {
+            for e in [Event::PointerMoved(track), button(track, true, NONE), Event::PointerMoved(to), button(to, false, NONE)] {
+                h.frame(vec![e]);
+            }
+            h.frame(Vec::new());
+        }
+        h.app.pdf.places.get(&path).map(|p| (p.page, p.into, p.x))
+    });
+    assert_ne!(start, still, "the click on the bar did nothing");
+    assert_eq!(slipped, still, "the pointer slipped off the bar");
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -25,6 +25,23 @@ fn open(h: &mut Harness, name: &str) {
     h.until(|a| a.viewed_mesh().is_some() || a.zoom_of == a.viewing, "the file shown");
 }
 
+/// The viewer on a picture all around, shown as a sphere.
+fn panorama(dir: &str) -> Harness {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let dir = folder(dir, &[]);
+    image::DynamicImage::new_rgb8(800, 400).save(dir.join("round.png")).unwrap();
+    let mut h = Harness::new(&dir);
+    let first = crate::pano::View { yaw: 0.0, pitch: 0.0, fov: FRAC_PI_2 };
+    let pano = crate::pano::Pano { lon0: -PI, lon_span: TAU, lat_top: FRAC_PI_2, lat_span: PI, aspect: 2.0, first };
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0) && a.full.contains_key(&0), "the picture shown");
+    let path = h.app.files()[0].path.clone();
+    h.app.pano.read.insert(path, pano);
+    h.frame(Vec::new());
+    assert!(h.app.sphere_shown());
+    h
+}
+
 /// M, and Measure is on.
 fn measure(h: &mut Harness) {
     h.key(Key::M);
@@ -187,8 +204,6 @@ fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
         return;
     }
     let mut h = showing("keys-ctrl-plus", "a.obj");
-    let dir = folder("keys-ctrl-plus-pano", &[]);
-    image::DynamicImage::new_rgb8(800, 400).save(dir.join("round.png")).unwrap();
     const PANORAMA: &str = "the panorama";
     let mut wrong = Vec::new();
     let mut check = |h: &mut Harness, name: &str| {
@@ -217,16 +232,7 @@ fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
         open(&mut h, name);
         check(&mut h, name);
     }
-    let mut h = Harness::new(&dir);
-    use std::f32::consts::{FRAC_PI_2, PI, TAU};
-    let first = crate::pano::View { yaw: 0.0, pitch: 0.0, fov: FRAC_PI_2 };
-    let pano = crate::pano::Pano { lon0: -PI, lon_span: TAU, lat_top: FRAC_PI_2, lat_span: PI, aspect: 2.0, first };
-    h.app.activate(0);
-    h.until(|a| a.zoom_of == Some(0) && a.full.contains_key(&0), "the picture shown");
-    let path = h.app.files()[0].path.clone();
-    h.app.pano.read.insert(path, pano);
-    h.frame(Vec::new());
-    assert!(h.app.sphere_shown());
+    let mut h = panorama("keys-ctrl-plus-pano");
     check(&mut h, PANORAMA);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

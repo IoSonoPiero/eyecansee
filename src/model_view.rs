@@ -243,13 +243,15 @@ impl App {
     /// Dragging turns the model (with Shift or the middle button it moves it), the wheel zooms.
     fn model_mouse(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let short = response.rect.width().min(response.rect.height()).max(1.0);
-        let d = response.drag_delta();
-        let shift = crate::input_hook::at_move(ui.ctx()).shift;
-        if response.dragged_by(egui::PointerButton::Middle) || (shift && response.dragged_by(egui::PointerButton::Primary)) {
-            self.model.view.pan[0] += d.x / short;
-            self.model.view.pan[1] += d.y / short;
-        } else if response.dragged_by(egui::PointerButton::Primary) {
-            self.model.view.turn(d.x * DRAG_TURN, d.y * DRAG_TURN);
+        if let Some(d) = crate::input_hook::drag_moved(ui, response) {
+            let shift = crate::input_hook::at_move(ui.ctx()).shift;
+            let by = |button| response.dragged_by(button) || response.drag_stopped_by(button);
+            if by(egui::PointerButton::Middle) || (shift && by(egui::PointerButton::Primary)) {
+                self.model.view.pan[0] += d.x / short;
+                self.model.view.pan[1] += d.y / short;
+            } else if by(egui::PointerButton::Primary) {
+                self.model.view.turn(d.x * DRAG_TURN, d.y * DRAG_TURN);
+            }
         }
         if response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);

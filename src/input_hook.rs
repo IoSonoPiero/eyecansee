@@ -131,17 +131,37 @@ impl App {
     }
 }
 
+/// The buttons of the mouse let go in this pass, in order: which, where, and with what held.
+fn all_let_go(i: &egui::InputState) -> impl DoubleEndedIterator<Item = (egui::PointerButton, egui::Pos2, egui::Modifiers)> {
+    i.events.iter().filter_map(|e| if let egui::Event::PointerButton { pos, button, pressed: false, modifiers } = e { Some((*button, *pos, *modifiers)) } else { None })
+}
+
 /// The last button of the mouse let go in this pass: where, and with what held.
 fn let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Modifiers)> {
-    i.events.iter().rev().find_map(|e| if let egui::Event::PointerButton { pos, pressed: false, modifiers, .. } = e { Some((*pos, *modifiers)) } else { None })
+    all_let_go(i).next_back().map(|(_, at, held)| (at, held))
 }
 
 /// Where a drag of the left button under way was let go in this pass, and with what held: the first
 /// time it was. A click after it in the same slow frame, of any button, is no part of the drag.
 pub(crate) fn drag_let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Modifiers)> {
-    i.events.iter().find_map(|e| match e {
-        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers } => Some((*pos, *modifiers)),
-        _ => None,
+    all_let_go(i).find(|(b, ..)| *b == egui::PointerButton::Primary).map(|(_, at, held)| (at, held))
+}
+
+/// How far a drag of `response` went in this pass; `None` without one. As `Response::drag_delta`,
+/// which says nothing of the pass a drag ends in: its last move may come in it, up to where the
+/// first button was let go (there egui ends a drag).
+pub(crate) fn drag_moved(ui: &egui::Ui, response: &egui::Response) -> Option<egui::Vec2> {
+    if response.dragged() {
+        return Some(response.drag_delta());
+    }
+    if !response.drag_stopped() {
+        return None;
+    }
+    ui.input(|i| {
+        let (_, at, _) = all_let_go(i).next()?;
+        let (to, moved) = (i.pointer.latest_pos()?, i.pointer.delta());
+        // Back into the window in this pass: from where is not known, and egui says it did not move.
+        (moved != egui::Vec2::ZERO).then(|| at - (to - moved))
     })
 }
 
@@ -168,11 +188,13 @@ const AT_MOVE: &str = "held at the last move of the pointer";
 /// Before the pass: what was held at the last move of the pointer among `events`, for `at_move`. The
 /// move does not say it: the events before it do, from what was held in the pass before.
 fn note_move(ctx: &egui::Context, events: &[egui::Event]) {
-    let (mut held, mut moved) = (ctx.input(|i| i.modifiers), None);
+    let (mut held, mut moved, mut ended) = (ctx.input(|i| i.modifiers), None, false);
     for e in events {
         match e {
             egui::Event::ModifiersChanged(m) => held = *m,
-            egui::Event::PointerMoved(_) => moved = Some(held),
+            // Once the button is let go the pointer moves for nothing.
+            egui::Event::PointerButton { pressed, .. } => ended = !pressed,
+            egui::Event::PointerMoved(_) if !ended => moved = Some(held),
             _ => {}
         }
     }

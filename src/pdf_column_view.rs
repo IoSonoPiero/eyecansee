@@ -59,10 +59,11 @@ impl App {
         if place.zoom_by(&f, input.zooming) {
             open.zoomed = now;
         }
-        if response.dragged() && !selecting {
-            let d = response.drag_delta();
+        if !selecting && let Some(d) = crate::input_hook::drag_moved(ui, response) {
             place.go(&f, Move::By([-d.x, -d.y]));
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if response.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
         }
         // The zoom of this pass may have made the pages wider than the window, or no longer.
         f.window = column::window(size, place.layout(&f).wide(f.window[0]));
@@ -264,8 +265,8 @@ fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [
     let colour = if r.dragged() { held } else if r.hovered() { hover } else { idle };
     painter.rect_filled(thumb_rect, 4.0, colour);
     let pointer = r.interact_pointer_pos().map(|p| if axis == 1 { p.y } else { p.x });
-    if r.dragged() {
-        let d = r.drag_delta();
+    // A click whose pointer slipped off the bar is a drag for egui too: it stays a click.
+    if let Some(d) = crate::input_hook::drag_moved(ui, &r).filter(|_| !r.clicked()) {
         let moved = if axis == 1 { d.y } else { d.x };
         return (moved != 0.0).then(|| column::thumb_to(len, view, content, at + moved, thumb));
     }
