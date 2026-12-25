@@ -244,7 +244,7 @@ impl App {
     fn model_mouse(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let short = response.rect.width().min(response.rect.height()).max(1.0);
         let d = response.drag_delta();
-        let shift = ui.input(|i| i.modifiers.shift);
+        let shift = crate::input_hook::at_move(ui.ctx()).shift;
         if response.dragged_by(egui::PointerButton::Middle) || (shift && response.dragged_by(egui::PointerButton::Primary)) {
             self.model.view.pan[0] += d.x / short;
             self.model.view.pan[1] += d.y / short;
@@ -254,12 +254,13 @@ impl App {
         if response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
-        // Alt and the wheel move a section's plane instead.
-        if !self.section_wheel(ui, response.hovered()) && response.hovered() {
+        if response.hovered() {
+            // Alt and the wheel move a section's plane instead.
+            let cut = self.section_wheel(ui);
             let f = ui.input(|i| {
                 i.events.iter().fold(1.0, |f, e| match e {
-                    egui::Event::MouseWheel { unit, delta, .. } => f * 1.15f32.powf(crate::viewer::notches(*unit, *delta)),
-                    egui::Event::Zoom(z) => f * z,
+                    egui::Event::MouseWheel { unit, delta, modifiers, .. } if !(cut && modifiers.alt) => f * 1.15f32.powf(crate::viewer::notches(*unit, *delta)),
+                    egui::Event::Zoom(z) if !(cut && i.modifiers.alt) => f * z,
                     _ => f,
                 })
             });

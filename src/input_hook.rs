@@ -131,6 +131,11 @@ impl App {
     }
 }
 
+/// The last button of the mouse let go in this pass: where, and with what held.
+fn let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Modifiers)> {
+    i.events.iter().rev().find_map(|e| if let egui::Event::PointerButton { pos, pressed: false, modifiers, .. } = e { Some((*pos, *modifiers)) } else { None })
+}
+
 /// Where a drag of the left button under way was let go in this pass, and with what held: the first
 /// time it was. A click after it in the same slow frame, of any button, is no part of the drag.
 pub(crate) fn drag_let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Modifiers)> {
@@ -138,6 +143,18 @@ pub(crate) fn drag_let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Mod
         egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers } => Some((*pos, *modifiers)),
         _ => None,
     })
+}
+
+/// Ctrl, Shift and Alt as they were when a button of the mouse was let go in this pass (a click, a
+/// drop, the end of a drag); with none let go, as they are now. At the end of a slow frame
+/// (`InputState::modifiers`) they may be up already, or down for what comes next.
+pub(crate) fn at_release(i: &egui::InputState) -> egui::Modifiers {
+    let_go(i).map_or(i.modifiers, |(_, held)| held)
+}
+
+/// `at_release` for a control that Space and Enter click too.
+pub(crate) fn at_click(i: &egui::InputState) -> egui::Modifiers {
+    [Key::Space, Key::Enter].into_iter().find_map(|k| crate::viewer::presses(i, k).last()).unwrap_or_else(|| at_release(i))
 }
 
 const AT_MOVE: &str = "held at the last move of the pointer";

@@ -286,7 +286,7 @@ fn cell(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs, at: usize,
         }
     }
     if r.clicked() {
-        asked.push(Do::Tick { at, shift: ui.input(|i| i.modifiers.shift) });
+        asked.push(Do::Tick { at, shift: ui.input(crate::input_hook::at_click).shift });
     }
     if r.drag_started_by(egui::PointerButton::Primary) && offs.barred.is_none() && !offs.busy {
         page.look.held = Some(at);

@@ -11,7 +11,7 @@ use crate::model::Mesh;
 use crate::render3d::{self, Cut, View};
 
 /// How far a key or a notch of the wheel moves the plane, across the model.
-const STEP: f32 = 0.01;
+pub(crate) const STEP: f32 = 0.01;
 /// Seconds the plane stays drawn after it was moved, the last of them fading.
 const PLANE_SHOWN: f64 = 1.0;
 
@@ -46,13 +46,10 @@ impl App {
         });
     }
 
-    /// Alt and the wheel over the model move the plane; `true` if they did (the wheel then does
-    /// not zoom).
-    pub(crate) fn section_wheel(&mut self, ui: &egui::Ui, hovered: bool) -> bool {
+    /// Alt and the wheel over the model move the plane; `true` with a section on (the wheel
+    /// with Alt then does not zoom).
+    pub(crate) fn section_wheel(&mut self, ui: &egui::Ui) -> bool {
         let Some(cut) = &mut self.model.view.cut else { return false };
-        if !hovered {
-            return false;
-        }
         let notches: f32 = ui.input(|i| {
             i.events
                 .iter()
@@ -66,7 +63,7 @@ impl App {
         if notches != 0.0 {
             self.model.section_moved = ui.input(|i| i.time);
         }
-        ui.input(|i| i.modifiers.alt)
+        true
     }
 
     /// In the status bar while a section is on: its axis, where the plane is, the side kept, why

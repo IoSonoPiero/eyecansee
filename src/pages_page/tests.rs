@@ -378,3 +378,48 @@ fn one_page_left() {
     assert_eq!((h.app.page_on_screen(&path), h.app.held_now(0).is_some(), h.app.pages_off(Op::Remove, None)), (0, false, Some(h.app.i18n.t("pages-off-one"))));
     assert!(!h.large_pictures().is_empty());
 }
+
+/// CTRLAL: Shift + click on a page chooses up to there, and Shift + Space on its box too: by Shift as
+/// it was then, not as it is when a slow frame ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_click_in_a_slow_frame() {
+    use eframe::egui::{Event, PointerButton};
+    if own_folder("pages_page::tests::shift_click_in_a_slow_frame") {
+        return;
+    }
+    let mut h = viewed("pages-slow", 5, 0);
+    open(&mut h, Op::Extract);
+    let fourth = h.app.i18n.t_args("pages-page", &[("n", "4")]);
+    let at = h.painted.iter().rev().find(|(t, _)| *t == fourth).expect("the fourth page not drawn").1.center();
+    let (none, shift) = (Modifiers::NONE, Modifiers::SHIFT);
+    let mut wrong = Vec::new();
+    let button = |pressed, modifiers| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers };
+    let space = |pressed, modifiers| Event::Key { key: Key::Space, physical_key: None, pressed, repeat: false, modifiers };
+    for (what, by_key) in [("click", false), ("Space", true)] {
+        for (m, after, wanted) in [(shift, none, vec![0, 1, 2, 3]), (none, shift, vec![0, 3])] {
+            for apart in [true, false] {
+                let choice = &mut h.app.page_choice.window.as_mut().unwrap().choice;
+                choice.all(false);
+                choice.click(0, false);
+                h.frame(vec![Event::PointerMoved(at)]);
+                let pressed = if by_key { [space(true, m), space(false, m)] } else { [button(true, m), button(false, m)] };
+                let events: Vec<Event> = [vec![Event::ModifiersChanged(m)], pressed.to_vec(), vec![Event::ModifiersChanged(after)]].concat();
+                match apart {
+                    true => events.into_iter().for_each(|e| h.frame(vec![e])),
+                    false => h.frame(events),
+                }
+                h.frame(vec![Event::ModifiersChanged(none)]);
+                let got = chosen(&h);
+                if got != wanted {
+                    wrong.push(format!("{what}, held {m:?}, after it {after:?}, a frame for each event {apart}: {got:?}, not {wanted:?}"));
+                }
+            }
+        }
+        // The click left the pointer on the box; the keyboard goes there for Space.
+        let id = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.is_focusable() && w.sense.senses_click() && w.rect.contains(at)).last().map(|w| w.id)).expect("no box under the pointer");
+        h.ctx.memory_mut(|m| m.request_focus(id));
+        h.frame(Vec::new());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

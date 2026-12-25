@@ -238,6 +238,8 @@ fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
 /// (`viewer::plain_press`). One test for each key; each presses it three ways (`quick`, `slow`,
 /// `then`) and says every way that went wrong.
 mod slow_frame {
+    mod mouse;
+
     use std::sync::Arc;
 
     use eframe::egui::{Event, Key, Modifiers};
@@ -313,29 +315,20 @@ mod slow_frame {
         check(&mut h, cases, |h| h.app.model.measure.on = false, |h| h.app.model.measure.on);
     }
 
-    /// On a video M turns the sound off and on; Ctrl + M is no key of the viewer. A clip with sound
-    /// made with ffmpeg, quiet throughout (volume 0, paused). Skipped without libmpv, ffmpeg or a
-    /// sound output (mpv leaves the sound track off, and M does nothing), as `dc9_m_during_the_frames_back_is_kept`.
-    #[test]
-    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn m_of_the_sound() {
-        use crate::audit_family_1::PLAYER_SECS;
-        if !crate::mpv::available() {
-            crate::test_skip::skip("no libmpv");
-            return;
-        }
-        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libx264", "libopus"]) {
-            crate::test_skip::skip(&why);
-            return;
-        }
-        if !crate::mpv::tests::sound_output() {
-            crate::test_skip::skip("no sound output");
-            return;
-        }
-        if own_folder("viewer_keys_tests::slow_frame::m_of_the_sound") {
-            return;
-        }
-        let dir = folder("slow-m-sound", &[]);
+    /// Without libmpv, ffmpeg or a sound output (mpv leaves the sound track off, and M does nothing)
+    /// the tests on a video are skipped, as `dc9_m_during_the_frames_back_is_kept`: said here.
+    fn no_video() -> bool {
+        let why = if !crate::mpv::available() {
+            Some("no libmpv".to_string())
+        } else {
+            crate::test_skip::ffmpeg_lacks(&["libx264", "libopus"]).or_else(|| (!crate::mpv::tests::sound_output()).then(|| "no sound output".to_string()))
+        };
+        why.inspect(|why| crate::test_skip::skip(why)).is_some()
+    }
+
+    /// The viewer on a clip with sound made with ffmpeg, quiet throughout (volume 0) and paused.
+    fn on_video(dir: &str) -> Harness {
+        let dir = folder(dir, &[]);
         let made = std::process::Command::new("ffmpeg")
             .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=4:s=160x120:r=10", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-c:a", "libopus"])
             .arg(dir.join("clip.mkv"))
@@ -346,8 +339,19 @@ mod slow_frame {
         (h.app.settings.video_mute, h.app.settings.video_volume) = (true, 0);
         let path = h.app.files()[0].path.clone();
         h.app.viewing = Some(0);
-        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.has_audio()), "the video open, with its sound");
+        h.until_within(crate::audit_family_1::PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.has_audio()), "the video open, with its sound");
         h.app.player_of(&path).unwrap().pause();
+        h
+    }
+
+    /// On a video M turns the sound off and on; Ctrl + M is no key of the viewer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn m_of_the_sound() {
+        if no_video() || own_folder("viewer_keys_tests::slow_frame::m_of_the_sound") {
+            return;
+        }
+        let mut h = on_video("slow-m-sound");
         // `true`: the sound went from off to on.
         let cases = vec![
             ("M".to_string(), quick(Key::M, NONE), true),
