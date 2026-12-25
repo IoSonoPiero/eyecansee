@@ -42,7 +42,7 @@ pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, vi
         }
     }
     if (response.clicked() || response.drag_stopped())
-        && let Some(s) = response.interact_pointer_pos()
+        && let Some(s) = crate::input_hook::dragged_to(ui, response)
     {
         if let Some(c) = around(w, view, Some(s)).and_then(|g| average(&g, w.pick_size)) {
             w.picked = Some(c);

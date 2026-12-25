@@ -145,6 +145,12 @@ pub(crate) fn drag_let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Mod
     })
 }
 
+/// `Response::interact_pointer_pos`, where a button of the mouse was let go in this pass: at the end
+/// of a slow frame (`PointerState::interact_pos`) the pointer may have gone on to somewhere else.
+pub(crate) fn dragged_to(ui: &egui::Ui, response: &egui::Response) -> Option<egui::Pos2> {
+    response.interact_pointer_pos().map(|p| ui.input(let_go).map_or(p, |(at, _)| at))
+}
+
 /// Ctrl, Shift and Alt as they were when a button of the mouse was let go in this pass (a click, a
 /// drop, the end of a drag); with none let go, as they are now. At the end of a slow frame
 /// (`InputState::modifiers`) they may be up already, or down for what comes next.
