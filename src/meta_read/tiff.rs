@@ -33,16 +33,20 @@ const PICTURES: &[(u16, u16)] = &[(0x0111, 0x0117), (0x0144, 0x0145), (0x0201, 0
 
 pub(crate) const TIFF: Dialect = Dialect { magic: &[(b"II*\0", true), (b"MM\0*", false)], pointers: POINTERS, pictures: PICTURES, to_the_end: &[], jpegs: &[], raw: false };
 
-/// Olympus ORF and Panasonic RW2 have another number in the header; RW2 says where its sensor
-/// data starts (0x0118) and keeps its preview, with the EXIF, in a tag of its own (0x002E).
+/// Olympus ORF has another number in the header.
 pub(crate) const RAW: Dialect = Dialect {
-    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IISR", true), (b"IIU\0", true)],
+    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IISR", true)],
     pointers: POINTERS,
     pictures: PICTURES,
-    to_the_end: &[0x0118],
-    jpegs: &[0x002E],
+    to_the_end: &[],
+    jpegs: &[],
     raw: true,
 };
+
+/// Panasonic RW2 too; it says where its sensor data starts (0x0118) and keeps its preview, with the
+/// EXIF, in a tag of its own (0x002E). In other files these tags are something else: 0x0118 is a
+/// TIFF's lowest sample value, 0 in a Kodak DCR, of which nearly nothing was read.
+const RW2: Dialect = Dialect { magic: &[(b"IIU\0", true)], pointers: POINTERS, pictures: PICTURES, to_the_end: &[0x0118], jpegs: &[0x002E], raw: true };
 
 /// The TIFF in a Fujifilm RAF: its own directory (0xF000) with the sensor data (0xF007, 0xF008).
 pub(crate) const FUJI: Dialect = Dialect {
@@ -70,7 +74,7 @@ pub(super) fn plan(s: &Sparse) -> Plan {
 }
 
 pub(super) fn plan_raw(s: &Sparse) -> Plan {
-    plan_as(s, &RAW)
+    plan_as(s, if s.take(0, 4) == Ok(b"IIU\0") { &RW2 } else { &RAW })
 }
 
 fn plan_as(s: &Sparse, d: &Dialect) -> Plan {

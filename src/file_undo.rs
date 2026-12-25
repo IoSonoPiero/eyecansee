@@ -250,6 +250,9 @@ pub struct Report {
     pub rest: Vec<Entry>,
 }
 
+/// `Undoing::half`, shared with what brings a replaced file back from the trash.
+pub type Half = Arc<Mutex<Option<PathBuf>>>;
+
 /// An undo running: what the window shows, Cancel, and the report at its end.
 #[derive(Default)]
 pub struct Undoing {
@@ -264,7 +267,10 @@ pub struct Undoing {
     /// The hidden item a copy back from another disk is making next to its place of origin, until
     /// it is whole and takes its name, or is taken away: what a close that does not wait for the
     /// undo leaves halfway (D16, 16/12; hidden, D16B).
-    pub half: Mutex<Option<PathBuf>>,
+    pub half: Half,
+    /// The item copied back has permissions of its own, and its folders dates: it comes from the trash.
+    /// One moved to another disk has there those of its copy (755 on exFAT), which stay there.
+    pub own: bool,
     /// What stayed where it was of the items copied back from another disk (`still_there`).
     pub stayed: Mutex<Vec<(PathBuf, Why)>>,
 }
@@ -302,7 +308,7 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
                 report.done += 1;
                 report.trashed += usize::from(stayed);
                 if let Some(a) = &e.replaced
-                    && let Err(why) = crate::replaced::back_from_trash(a, &trash).await
+                    && let Err(why) = crate::replaced::back_from_trash(a, &trash, &u.half).await
                 {
                     report.left.push((a.place().to_path_buf(), why));
                 }
@@ -381,8 +387,9 @@ fn back(from: &Path, to: &Path, u: &Undoing) -> Result<(), Option<Why>> {
     back_with(from, to, u, |a, b| std::fs::rename(a, b))
 }
 
-/// `back`, with `rename` (the tests give one that finds another disk).
-fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), Option<Why>> {
+/// `back`, with `rename`: a file from the trash is given one of its own (`replaced`), the tests one that
+/// finds another disk.
+pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), Option<Why>> {
     let failed = |e: std::io::Error| Some(Why::Failed(e.to_string()));
     if from.symlink_metadata().is_ok() {
         return Err(Some(Why::Taken));
@@ -392,6 +399,7 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
     }
     match rename(to, from) {
         Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(Some(Why::Taken)),
         Err(e) if e.kind() != std::io::ErrorKind::CrossesDevices => return Err(failed(e)),
         Err(_) => {}
     }
@@ -419,11 +427,31 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
         (_, Some(Err(e))) | (Err(e), None) => return Err(failed(e)),
         (Ok(_), None) => return Err(None),
     }
+    if u.own {
+        dress_folders(to, from, &hidden, &made);
+    }
     #[cfg(test)]
     back_there(to);
     take_moved(to, &hidden, &made, &was).map_err(failed)?;
     u.stayed.lock().unwrap().extend(still_there(to, &was));
     Ok(())
+}
+
+/// `rel` below `dir`: joined to nothing it would end in "/", and a file would not be found, a link followed.
+fn below(dir: &Path, rel: &Path) -> PathBuf {
+    if rel.as_os_str().is_empty() { dir.to_path_buf() } else { dir.join(rel) }
+}
+
+/// The folders of the item `to`, copied as `hidden` (`made`) and now back at `from`, given their
+/// permissions and date: once nothing more is written in them, or taken away if the copy fails (a
+/// read-only folder refuses both). What the disk refuses (FAT, gvfs) is skipped.
+fn dress_folders(to: &Path, from: &Path, hidden: &Path, made: &[PathBuf]) {
+    for rel in made.iter().rev().filter_map(|copy| copy.strip_prefix(hidden).ok()) {
+        let Some(meta) = below(to, rel).symlink_metadata().ok().filter(|m| m.is_dir()) else { continue };
+        let new = below(from, rel);
+        let _ = meta.modified().and_then(|t| crate::source::set_modified(&new, t));
+        let _ = std::fs::set_permissions(&new, meta.permissions());
+    }
 }
 
 /// The item `to`, copied back whole as `hidden` (`made`), taken away from where it had been moved:
@@ -433,8 +461,7 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
 fn take_moved(to: &Path, hidden: &Path, made: &[PathBuf], was: &Stamp) -> std::io::Result<()> {
     for copy in made.iter().rev() {
         let Ok(rel) = copy.strip_prefix(hidden) else { continue };
-        // Joined to nothing it would end in "/", and a file would not be found.
-        let at = if rel.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rel) };
+        let at = below(to, rel);
         let Ok(meta) = at.symlink_metadata() else { continue };
         let r = match meta.is_dir() {
             true => std::fs::remove_dir(&at),
@@ -458,7 +485,7 @@ fn still_there(to: &Path, was: &Stamp) -> Vec<(PathBuf, Why)> {
     let arrived = |rel: &Path| was.mark(rel).is_none();
     left.iter()
         .filter(|(rel, file)| if arrived(rel) { !rel.parent().is_some_and(arrived) } else { file.is_some() })
-        .map(|(rel, _)| (if rel.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rel) }, if arrived(rel) { Why::Arrived } else { Why::Changed }))
+        .map(|(rel, _)| (below(to, rel), if arrived(rel) { Why::Arrived } else { Why::Changed }))
         .collect()
 }
 
@@ -545,8 +572,12 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
         u.bytes.fetch_add(n as u64, Ordering::Relaxed);
     }
     dst.sync_all()?;
-    if let Ok(t) = from.metadata().and_then(|m| m.modified()) {
-        let _ = dst.set_modified(t);
+    if let Ok(meta) = from.metadata() {
+        // What the disk refuses (FAT, gvfs) is skipped.
+        if u.own {
+            let _ = dst.set_permissions(meta.permissions());
+        }
+        let _ = meta.modified().and_then(|t| dst.set_modified(t));
     }
     Ok(true)
 }
@@ -1077,6 +1108,59 @@ mod tests {
         std::fs::create_dir_all(dir.join("b/sub")).unwrap();
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other), Err(Some(Why::Taken)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file and a folder, with permissions and dates of their own, copied back from another disk, as from
+    /// the trash (`own`) or as moved there: the permissions and dates where they were, once back, and the
+    /// permissions of new ones. Made-up contents.
+    fn back_dressed(own: bool) -> [Vec<(&'static str, std::fs::Permissions, SystemTime)>; 3] {
+        let dir = folder(if own { "back-own" } else { "back-moved" });
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        for file in ["there/one.jpg", "there/sub/in/two.jpg", "new/one.jpg", "new/sub/in/two.jpg"] {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), b"made up").unwrap();
+        }
+        // The deepest first: what is made in a folder changes its date.
+        let items = [("one.jpg", 0o755), ("sub/in/two.jpg", 0o440), ("sub/in", 0o700), ("sub", 0o750)];
+        for (n, (item, mode)) in items.iter().enumerate() {
+            let at = dir.join("there").join(item);
+            crate::source::set_modified(&at, std::time::UNIX_EPOCH + std::time::Duration::from_secs(981_173_106 + n as u64)).unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(*mode)).unwrap();
+            #[cfg(windows)]
+            let _ = mode;
+        }
+        let look = |under: &str| {
+            let one = |(item, _)| dir.join(under).join(item).metadata().map(|m| (item, m.permissions(), m.modified().unwrap())).unwrap();
+            items.into_iter().map(one).collect::<Vec<_>>()
+        };
+        let before = look("there");
+        for item in ["one.jpg", "sub"] {
+            let u = Undoing { own, ..Default::default() };
+            assert_eq!(back_with(&dir.join("back").join(item), &dir.join("there").join(item), &u, other), Ok(()), "{item}");
+        }
+        let seen = [before, look("back"), look("new")];
+        let _ = std::fs::remove_dir_all(&dir);
+        seen
+    }
+
+    /// PERANN (25/12): a replaced file, or a folder, back from a trash on another disk came back with the
+    /// permissions of a new one, and a folder with its date: it has those it had in the trash.
+    #[test]
+    fn back_from_the_trash_with_its_permissions_and_dates() {
+        let [before, back, _] = back_dressed(true);
+        assert_eq!(back, before);
+    }
+
+    /// An item moved to another disk has there the permissions of its copy, not its own (755 on exFAT):
+    /// put back, it has those of a new one, and a file its date.
+    #[test]
+    fn put_back_without_the_permissions_of_the_copy() {
+        let [before, back, new] = back_dressed(false);
+        for ((back, before), new) in back.iter().zip(&before).zip(&new) {
+            assert_eq!((back.0, &back.1), (new.0, &new.1));
+            assert!(!back.0.ends_with(".jpg") || back.2 == before.2, "{}: its date", back.0);
+        }
     }
 
     /// 24/12, SPA: a folder moved to another disk and put back by Undo: what another program puts in

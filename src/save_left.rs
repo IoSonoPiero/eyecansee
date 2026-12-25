@@ -16,9 +16,11 @@
 //! deletion for good.
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::Read;
 use std::path::Path;
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::recycle_bin::Check;
 use crate::settings::{RemoteDelete, Settings};
@@ -91,8 +93,13 @@ impl Store {
             log!("save left {old:?}: may be another computer's save, on its way: left");
             return None;
         }
-        // The save was stopped before the original went: the photo is the original, by its other name.
-        if self.second_name(old, &photo).await {
+        let saving = || crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo);
+        // The save was stopped before the original went: the photo is the original, and this another
+        // name or a copy of it. Asked again whether one is on its way: reading them may take a while.
+        if self.same_as(old, &photo).await {
+            if saving() {
+                return None;
+            }
             return Some(self.delete(old, Deletion::Permanent).await.inspect(|()| crate::save_lock::settled(self, &photo)));
         }
         let how = match goes(self, &photo)? {
@@ -112,7 +119,7 @@ impl Store {
         }
         let in_trash = how == Deletion::SystemTrash && self.in_system_trash(old, &photo).await;
         // Asked again: what is above may have taken a while.
-        if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
+        if saving() {
             return None;
         }
         let r = match in_trash {
@@ -139,17 +146,16 @@ impl Store {
             return false;
         }
         match hidden_there(names, own, OLD) {
-            Some(old) => !self.second_name(&format!("{dir}{old}"), &photo).await,
+            Some(old) => !self.same_as(&format!("{dir}{old}"), &photo).await,
             None => crate::save_lock::new_kept(self, &photo, &format!("{dir}{new}")).await,
         }
     }
 
-    /// Whether the hidden `old` is another name of the file `photo` itself (a hard link). Never by
-    /// what is in them: a new version may begin with all of the original (a PDF with changes added at
-    /// its end). On this computer only: elsewhere a save makes no second name.
-    async fn second_name(&self, old: &str, photo: &str) -> bool {
+    /// Whether the hidden `old` is another name of the file `photo` itself (a hard link) or, on a disk
+    /// without them (FAT), a whole copy of it. On this computer only: elsewhere a save makes neither.
+    async fn same_as(&self, old: &str, photo: &str) -> bool {
         let (Some(old), Some(photo)) = (self.local_file(old), self.local_file(photo)) else { return false };
-        tokio::task::spawn_blocking(move || same_file(&old, &photo)).await.unwrap_or(false)
+        same_file(&old, &photo).await || same_bytes(&old, &photo).await
     }
 
     /// Whether `photo` is a file, and not an empty one.
@@ -158,18 +164,66 @@ impl Store {
     }
 
     /// Whether the trash of the system has the original `old` of `photo` already, `old` being only a
-    /// second name of it (`replace::leave`). A copy of it (a disk without hard links, FAT) goes there
-    /// too: twice there, never lost.
+    /// second name or a whole copy of it (`replace::leave`).
     async fn in_system_trash(&self, old: &str, photo: &str) -> bool {
         let (Some(old), Some(photo)) = (self.local_file(old), self.local_file(photo)) else { return false };
-        tokio::task::spawn_blocking(move || crate::replaced::trashed_from(&photo).iter().any(|held| same_file(&old, held))).await.unwrap_or(false)
+        for held in tokio::task::spawn_blocking(move || crate::replaced::trashed_from(&photo)).await.unwrap_or_default() {
+            if same_file(&old, &held).await || same_bytes(&old, &held).await {
+                return true;
+            }
+        }
+        false
     }
 }
 
 /// Whether `a` and `b` are surely two names of one file (`crypt::two_names`). Not said of links, whose file is another.
-fn same_file(a: &Path, b: &Path) -> bool {
-    let file = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
-    file(a) && file(b) && matches!((std::fs::File::open(a), std::fs::File::open(b)), (Ok(a), Ok(b)) if crate::crypt::two_names(&a, &b))
+async fn same_file(a: &Path, b: &Path) -> bool {
+    let (a, b) = (a.to_path_buf(), b.to_path_buf());
+    let same = move || {
+        let file = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
+        file(&a) && file(&b) && matches!((std::fs::File::open(&a), std::fs::File::open(&b)), (Ok(a), Ok(b)) if crate::crypt::two_names(&a, &b))
+    };
+    tokio::task::spawn_blocking(same).await.unwrap_or(false)
+}
+
+/// Whether the files `a` and `b`, read now, are the same to the last byte, so that one may go: never by
+/// their beginning, as a new version may begin with all of the original (a PDF with changes added at its
+/// end). What is read is told to the watch of the place: a large file of a share may take long.
+async fn same_bytes(a: &Path, b: &Path) -> bool {
+    let (a, b, read) = (a.to_path_buf(), b.to_path_buf(), Arc::new(AtomicU64::new(0)));
+    let told = read.clone();
+    let mut work = tokio::task::spawn_blocking(move || compared(&a, &b, &told));
+    loop {
+        tokio::select! {
+            same = &mut work => return matches!(same, Ok(Ok(true))),
+            () = tokio::time::sleep(Duration::from_millis(500)) => crate::place_watch::arrived(read.swap(0, Ordering::Relaxed)),
+        }
+    }
+}
+
+/// `same_bytes`, a piece at a time, `read` counting them; stopped once nobody waits for the answer
+/// (the folder left). Not said of links, of empty files, nor of files that changed meanwhile.
+fn compared(a: &Path, b: &Path, read: &Arc<AtomicU64>) -> std::io::Result<bool> {
+    let stamps = || -> std::io::Result<_> {
+        let (a, b) = (a.symlink_metadata()?, b.symlink_metadata()?);
+        Ok((a.is_file() && b.is_file() && a.len() == b.len()).then_some((a.len(), a.modified()?, b.modified()?)))
+    };
+    let Some(before) = stamps()?.filter(|s| s.0 > 0) else { return Ok(false) };
+    let mut files = [std::fs::File::open(a)?, std::fs::File::open(b)?];
+    let mut pieces = [vec![0; 1 << 20], vec![0; 1 << 20]];
+    let mut left = before.0;
+    while left > 0 {
+        let n = left.min(1 << 20) as usize;
+        for (file, piece) in files.iter_mut().zip(&mut pieces) {
+            file.read_exact(&mut piece[..n])?;
+        }
+        if pieces[0][..n] != pieces[1][..n] || Arc::strong_count(read) == 1 {
+            return Ok(false);
+        }
+        left -= n as u64;
+        read.fetch_add(2 * n as u64, Ordering::Relaxed);
+    }
+    Ok(stamps()? == Some(before))
 }
 
 #[cfg(test)]

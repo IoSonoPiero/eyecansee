@@ -8,7 +8,7 @@
 //! 2. nothing is replaced but by something whole;
 //! 3. a file cut short never has a real name;
 //! 4. what was left, a file or a folder, is found again, or tidied up; but the hidden piece of a
-//!    paste, which stays;
+//!    paste, or of a copy back of an Undo (Piero, 19/12), which stays;
 //! 5. files that are nothing without another (`Op::main`) are not there before that one is whole.
 //!
 //! With `EYECANSEE_KILLED_SAY` set each kill is said, with what it left: of a test that passes too.
@@ -22,6 +22,8 @@ use crate::source::Store;
 
 mod crypted;
 mod pasted;
+#[cfg(target_os = "linux")]
+mod restored;
 mod saved;
 #[cfg(target_os = "linux")]
 mod trace;
@@ -171,8 +173,9 @@ impl Op {
             // An original seen again next to the new file that took its name: "x (2).jpg" (D328).
             let second = opened && path.contains(" (2)") && before.get(&path.replace(" (2)", "")) == Some(content);
             let as_known = second || self.kept_in_doubt(path, now, before, opened) || before.get(path) == Some(content) || done.get(path) == Some(content);
-            // The trash takes the name with an empty file first, then renames the item onto it.
-            let taking = path.starts_with(IN_TRASH) && content.is_empty();
+            // The trash takes the name with an empty file first, then renames the item onto it. Not that
+            // of an original left by a save, sent there once opened again.
+            let taking = path.starts_with(IN_TRASH) && content.is_empty() && !path.contains(" (2)");
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
                 wrong.push(format!("{when}{path} is cut short under a real name ({} bytes)", content.len()));
             }
@@ -182,7 +185,8 @@ impl Op {
             wrong.extend(alone.map(|p| format!("{when}{p} is there without {main}")));
         }
         // A folder too: an empty one left hidden is found again as little as a file.
-        for path in now.keys().filter(|p| opened && hidden(p) && !crate::trash::is_paste(crate::source::name(p))) {
+        let stays = |p: &String| crate::trash::is_paste(crate::source::name(p)) || p.contains(".eyecansee-back");
+        for path in now.keys().filter(|p| opened && hidden(p) && !stays(p)) {
             wrong.push(format!("{when}{path} is left hidden"));
         }
         for (path, content) in before.iter().filter(|(p, _)| !p.ends_with('/')) {

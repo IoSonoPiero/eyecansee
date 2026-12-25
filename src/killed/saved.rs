@@ -43,6 +43,17 @@ fn save_with_the_original_to_the_system_trash() {
     Op::new("killed::saved::save_with_the_original_to_the_system_trash", photo, |dir| save(dir, Deletion::SystemTrash)).sent(options(Deletion::SystemTrash)).killed_at_each_moment();
 }
 
+/// The same on a disk without hard links (FAT), where the original waits as a copy.
+#[cfg(target_os = "linux")]
+#[test]
+fn save_with_the_original_to_the_system_trash_without_links() {
+    let work = |dir: &Path| {
+        crate::source::NO_LINKS.store(true, std::sync::atomic::Ordering::Relaxed);
+        save(dir, Deletion::SystemTrash);
+    };
+    Op::new("killed::saved::save_with_the_original_to_the_system_trash_without_links", photo, work).sent(options(Deletion::SystemTrash)).killed_at_each_moment();
+}
+
 #[test]
 fn save_with_the_original_deleted_for_good() {
     Op::new("killed::saved::save_with_the_original_deleted_for_good", photo, |dir| save(dir, Deletion::Permanent)).sent(options(Deletion::Permanent)).killed_at_each_moment();
