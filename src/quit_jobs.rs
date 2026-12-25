@@ -20,6 +20,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::crypt::Phase;
+use crate::save_dialogs::saving::same_place;
 
 /// Seconds after "Close EyeCanSee" before EyeCanSee closes anyway, an export or a Save as… not
 /// stopped (a server that no longer answers): as after an undo (`file_undo_app::CLOSE_AT_MOST`).
@@ -85,7 +86,9 @@ impl Job {
 /// A Save as… being written.
 #[derive(Debug, Default)]
 pub(crate) struct SaveAs {
-    /// The path asked for, as its answer gives it back (`Msg::Saved`).
+    /// Its place and the path asked for, as its answer gives them back (`Msg::Saved`): another place
+    /// may be writing the same path.
+    pub base: String,
     pub path: String,
     /// To a phone: waited for to its end, never stopped.
     pub phone: bool,
@@ -118,9 +121,9 @@ impl Quit {
         if by_user { self.updating.clone() } else { Arc::default() }
     }
 
-    /// The Save as… of `path` ended: `true` if "Close EyeCanSee" had stopped it.
-    pub(crate) fn saved(&mut self, path: &str) -> bool {
-        self.saves.iter().position(|s| s.path == path).is_some_and(|at| self.saves.remove(at).stop.raised())
+    /// The Save as… of `path` in the place `base` ended: `true` if "Close EyeCanSee" had stopped it.
+    pub(crate) fn saved(&mut self, base: &str, path: &str) -> bool {
+        self.saves.iter().position(|s| s.path == path && same_place(&s.base, base)).is_some_and(|at| self.saves.remove(at).stop.raised())
     }
 
     /// The question is open, or EyeCanSee closes once the jobs it waits for have ended.
@@ -314,6 +317,20 @@ impl App {
 }
 
 #[cfg(test)]
+impl App {
+    /// The Save as… page open, if any, writing `path` in the place open, made up: counted by hand,
+    /// nothing written. Its stop.
+    pub(crate) fn save_as_made_up(&mut self, path: &str, phone: bool) -> crate::save_stop::Stop {
+        let (base, stop) = (self.base.clone(), crate::save_stop::Stop::default());
+        if let Some(w) = &mut self.convert {
+            w.saving = Some((base.clone(), path.into()));
+        }
+        self.ending.quit_jobs.saves.push(SaveAs { base, path: path.into(), phone, stop: stop.clone() });
+        stop
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
@@ -448,7 +465,7 @@ mod tests {
         assert!(!sent.contains(&ViewportCommand::Close), "closed before the save stopped: {sent:?}");
         assert!(stop.raised(), "Close EyeCanSee did not stop the save");
         // Its answer, stopped: no error, and EyeCanSee closes.
-        h.app.tx.send(crate::loader::Msg::Saved(MADE_UP.into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
+        h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), MADE_UP.into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
         h.frame(Vec::new());
         assert!(h.app.convert.is_none() && h.app.error.is_none(), "the save stopped said as an error: {:?}", h.app.error);
         h.frame(Vec::new());
@@ -461,9 +478,7 @@ mod tests {
 
     /// A Save as… held by a slow place (`phone`: a phone), made up: counted by hand.
     fn made_up(h: &mut Harness, phone: bool) -> crate::save_stop::Stop {
-        let stop = crate::save_stop::Stop::default();
-        h.app.ending.quit_jobs.saves.push(SaveAs { path: MADE_UP.into(), phone, stop: stop.clone() });
-        stop
+        h.app.save_as_made_up(MADE_UP, phone)
     }
 
     /// Piero, 22/12 (P162): "Close EyeCanSee" during a Save as… to a slow server waited for the
@@ -483,8 +498,8 @@ mod tests {
             let picture = std::path::Path::new("/").join(h.app.files()[0].path.trim_start_matches('/'));
             let before = std::fs::read(&picture).unwrap();
             let (stop, data) = (crate::save_stop::Stop::default(), Arc::new(vec![7; 24 << 20]));
-            assert!(h.app.save_in_place(&h.ctx.clone(), store, file.into(), data, stop.clone()));
-            h.app.ending.quit_jobs.saves.push(SaveAs { path: file.into(), phone: false, stop });
+            assert!(h.app.save_in_place(&h.ctx.clone(), store, h.app.base.clone(), file.into(), data, stop.clone()));
+            h.app.ending.quit_jobs.saves.push(SaveAs { base: h.app.base.clone(), path: file.into(), phone: false, stop });
             let at = format!("/{file}");
             h.until(|_| seen.stored.lock().unwrap().get(&at).is_some_and(|d| !d.is_empty()), "the file on its way");
             assert!(!h.close() && h.app.ending.quit_jobs.asking, "{file}: the ✕ did not ask");
@@ -524,7 +539,7 @@ mod tests {
         assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
         let sent = close_eyecansee(&mut h);
         assert!(!sent.contains(&ViewportCommand::Close), "closed before the file was written: {sent:?}");
-        h.app.tx.send(crate::loader::Msg::Saved(MADE_UP.into(), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+        h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), MADE_UP.into(), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
         for _ in 0..3 {
             h.frame(Vec::new());
             assert!(!h.commands.contains(&ViewportCommand::Close), "closed after a Save as… that failed");

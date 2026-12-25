@@ -254,12 +254,12 @@ fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
     // A save under way, made up: counted by hand; its answer below, a failure, made up too.
     let path = format!("{}.made-up", h.app.editor.as_ref().unwrap().path);
-    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: path.clone(), ..Default::default() });
+    h.app.save_as_made_up(&path, false);
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
-    h.app.tx.send(crate::loader::Msg::Saved(path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+    h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
     for _ in 0..3 {
         h.frame(Vec::new());
         assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed after a Save as… that failed, the drawing lost");
@@ -293,13 +293,13 @@ fn slow_save_as_then_close(how: &str) {
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
     // A save held by a slow place, made up: counted by hand.
     h.clock = Some(1000.0);
-    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: "made-up.png".into(), phone: how == "phone", ..Default::default() });
+    h.app.save_as_made_up("made-up.png", how == "phone");
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
     if how == "stopped" {
-        h.app.tx.send(crate::loader::Msg::Saved("made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
+        h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), "made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
     } else {
         h.clock = Some(1000.0 + 41.0);
     }

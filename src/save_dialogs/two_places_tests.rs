@@ -325,3 +325,74 @@ fn nothing_of_a_place_left_is_shown() {
     h.app.on_held(&ctx, &b.base, PATH.into(), picture());
     assert!(h.app.held.is_some(), "not its own either");
 }
+
+/// Save as… of a.png shown, Save pressed: the page left writing, and the end of the file, held.
+#[track_caller]
+fn save_as(h: &mut Harness) -> Msg {
+    h.app.open_convert(Some(PATH.into()));
+    h.until(|a| a.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
+    let answers = held_answers(h);
+    let mut w = h.app.convert.take().unwrap();
+    let (to, name) = h.app.convert_dest(&w);
+    h.app.convert_save(&h.ctx.clone(), &mut w, &to, &name);
+    h.app.convert = Some(w);
+    let limit = crate::test_wait::limit(crate::test_wait::SECS);
+    loop {
+        match answers.recv_timeout(limit).expect("the end of Save as…") {
+            m @ Msg::Saved(..) => return m,
+            m => h.app.tx.send(m).unwrap(),
+        }
+    }
+}
+
+/// Two Save as… of the same path in two places, the page of the first closed (Esc) while it writes:
+/// the end of one, whichever comes first and however it goes, is not the other's. The ✕ still waits
+/// for that one, and its page, its error and the picture turned under it stay.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn two_save_as_end_each_its_own() {
+    if own_folder("save_dialogs::two_places_tests::two_save_as_end_each_its_own") {
+        return;
+    }
+    for case in ["first", "first-failed", "second"] {
+        let (mut h, [a, b]) = two(&format!("places-save-as-{case}"));
+        show(&mut h, &a);
+        let mut end_of_a = save_as(&mut h);
+        h.key(Key::Escape);
+        assert!(h.app.convert.is_none(), "{case}: the page of the first still open");
+        show(&mut h, &b);
+        turn(&mut h);
+        let end_of_b = save_as(&mut h);
+        let paths: Vec<_> = [&end_of_a, &end_of_b].map(|m| if let Msg::Saved(_, asked, Ok(_)) = m { asked.clone() } else { panic!("{case}: not written") }).into();
+        assert_eq!(paths[0], paths[1], "{case}: not the same path");
+        let waited = |h: &Harness| h.app.ending.quit_jobs.saves.iter().map(|s| s.base.clone()).collect::<Vec<_>>();
+        assert_eq!(waited(&h), [a.base.clone(), b.base.clone()], "{case}");
+        if case == "second" {
+            hear(&mut h, end_of_b);
+            assert_eq!(waited(&h), [a.base.as_str()], "{case}: the ✕ waits for the wrong one");
+            assert!(h.app.convert.is_none(), "{case}: its own page still open");
+            hear(&mut h, end_of_a);
+        } else {
+            if let ("first-failed", Msg::Saved(_, _, r)) = (case, &mut end_of_a) {
+                *r = Err(("error-detail", "made up".into()));
+            }
+            hear(&mut h, end_of_a);
+            assert_eq!(waited(&h), [b.base.as_str()], "{case}: the ✕ waits for the wrong one");
+            assert_eq!(h.app.error.take().is_some(), case == "first-failed", "{case}: the error");
+            let page = h.app.convert.as_ref().unwrap_or_else(|| panic!("{case}: the page of the second closed"));
+            assert!(page.saving.is_some() && page.error_shown().is_none(), "{case}: the page of the second changed");
+            assert!(h.app.viewing.is_some() && h.app.turn_unsaved(), "{case}: the viewer under it changed");
+            assert!(!h.close() && h.app.ending.quit_jobs.asking, "{case}: the ✕ does not wait for the second");
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            h.key(Key::Escape);
+            assert!(!h.app.ending.quit_jobs.asking && h.app.convert.is_some(), "{case}: Keep saving");
+            hear(&mut h, end_of_b);
+            assert!(h.app.convert.is_none(), "{case}: its own end not heard");
+        }
+        assert!(h.app.ending.quit_jobs.saves.is_empty() && h.app.error.is_none(), "{case}: {:?}", h.app.error);
+        let name = crate::source::name(&paths[0]);
+        assert!(a.world.wrote(name).is_some() && b.world.wrote(name).is_some(), "{case}: {name} not in both");
+    }
+}

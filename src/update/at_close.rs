@@ -233,7 +233,7 @@ mod tests {
             h.frame(Vec::new());
         }
         assert!(h.app.ending.at_close.then.is_some(), "the update lost while the file is written");
-        h.app.ending.quit_jobs.saved("made-up.png");
+        h.app.ending.quit_jobs.saved("", "made-up.png");
         h.frame(Vec::new());
         assert!(h.commands.contains(&ViewportCommand::Close), "no close once the file was written");
         assert!(h.close(), "the close held back");

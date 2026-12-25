@@ -111,8 +111,8 @@ pub enum Msg {
     /// The image encoded with the options of `generation`, and the encoded file decoded back with
     /// its halved copies (`None`: no decoder for that format in this build).
     Encoded(u64, Result<(Arc<Vec<u8>>, Option<crate::mipmap::Halved>), String>),
-    /// The converted image written: the path asked for, and the path written or an error.
-    Saved(String, Result<String, source::Error>),
+    /// A new file written (Save as…, Extract): its place, the path asked for, and the path written or an error.
+    Saved(String, String, Result<String, source::Error>),
     /// A 3D model saved in another 3D format: the new file's path, the model's, and what was
     /// read differently from the model (`Mesh::warnings`, #179); or the model's path and why not.
     Exported(Result<(String, String, Vec<&'static str>), (String, String)>),

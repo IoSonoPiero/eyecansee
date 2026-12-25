@@ -130,8 +130,8 @@ impl App {
                 Msg::EditWritten(asked, mark, over) => self.on_edit_written(asked, mark, over),
                 Msg::Held(base, path, halved) => self.on_held(ctx, &base, path, halved),
                 Msg::Encoded(generation, r) => self.convert_encoded(ctx, generation, r),
-                Msg::Saved(asked, r) if self.on_extracted(ctx, &asked, &r) => {}
-                Msg::Saved(asked, r) => self.convert_saved(&asked, r),
+                Msg::Saved(base, asked, r) if self.on_extracted(ctx, &base, &asked, &r) => {}
+                Msg::Saved(base, asked, r) => self.convert_saved(&base, &asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
                 Msg::Crypt(ended) => self.on_crypt(*ended),
                 Msg::OriginalsLeft(left) => self.crypt.left.found(left),

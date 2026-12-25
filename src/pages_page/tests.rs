@@ -198,7 +198,7 @@ fn an_extract_that_fails_calls_the_close_off() {
         let mut h = viewed(if failed { "pages-close-failed" } else { "pages-close-stopped" }, 3, 1);
         open(&mut h, Op::Extract);
         let (asked, stop) = ("made-up.tif".to_string(), Stop::default());
-        h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: asked.clone(), phone: false, stop: stop.clone() });
+        h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: h.app.base.clone(), path: asked.clone(), phone: false, stop: stop.clone() });
         h.app.page_choice.writing = Some(Writing { asked: asked.clone(), base: h.app.base.clone(), stop: stop.clone() });
         assert!(!h.close() && h.app.ending.quit_jobs.asking, "{id}: the ✕ during Extract did not ask");
         // The question on top of the window, then the button not highlighted: "Close EyeCanSee".
@@ -207,7 +207,11 @@ fn an_extract_that_fails_calls_the_close_off() {
         h.key(Key::Enter);
         h.frame(Vec::new());
         assert!(stop.raised() && !h.commands.contains(&CLOSE), "{id}: not stopped, or closed before the file ended");
-        h.app.tx.send(Msg::Saved(asked, Err((id, "made up".into())))).unwrap();
+        // The same path of another place is another file.
+        h.app.tx.send(Msg::Saved("sftp://elsewhere.invalid/".into(), asked.clone(), Ok(asked.clone()))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.page_choice.writing.is_some() && h.app.ending.quit_jobs.saves.len() == 1, "{id}: ended by the file of another place");
+        h.app.tx.send(Msg::Saved(h.app.base.clone(), asked, Err((id, "made up".into())))).unwrap();
         let closed = (0..3).any(|_| {
             h.frame(Vec::new());
             h.commands.contains(&CLOSE)

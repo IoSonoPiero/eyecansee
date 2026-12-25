@@ -164,7 +164,7 @@ fn past_the_limit_said_on_the_page() {
     assert!(why.contains("1 GB") && h.painted.iter().any(|(t, _)| t.contains(&why)), "{:?}", h.painted);
     press_save(&mut h);
     h.frame(Vec::new());
-    assert!(!h.app.convert.as_ref().unwrap().saving && !dir.join("a.pdf").exists());
+    assert!(h.app.convert.as_ref().unwrap().saving.is_none() && !dir.join("a.pdf").exists());
 }
 
 fn pdf_side() -> u32 {

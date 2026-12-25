@@ -63,8 +63,8 @@ pub(super) struct State {
     /// Said at the bottom of the page, until when (egui's clock).
     pub(super) said: Option<(String, f64)>,
     /// New files the page let go while still being written (`pdf_pages_on_x`): their end, when it
-    /// comes, is still of these.
-    let_go: Vec<String>,
+    /// comes, is still of these; the place and the path of each.
+    let_go: Vec<(String, String)>,
 }
 
 /// The place of a file. That of the page is taken when the page opens: a phone unplugged meanwhile
@@ -268,8 +268,8 @@ impl App {
         if let Step::Writing(job, _) = &self.pdf_pages.save.step
             && job.what != What::Save
         {
-            let to = job.to.path.clone();
-            log!("pdf pages: close while {to:?} is still written: the page lets it go");
+            let to = (job.to.base.clone(), job.to.path.clone());
+            log!("pdf pages: close while {:?} is still written: the page lets it go", to.1);
             self.pdf_pages.save.let_go.push(to);
             self.pdf_pages.save.step = Step::Idle;
         }
@@ -449,10 +449,10 @@ impl App {
         } else {
             let stop = Stop::default();
             log!("pdf pages: {:?} into {path:?}", job.what);
-            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: path.clone(), phone: matches!(store, Store::Mtp(_)), stop: stop.clone() });
+            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: base.clone(), path: path.clone(), phone: matches!(store, Store::Mtp(_)), stop: stop.clone() });
             self.rt.spawn(async move {
                 let r = crate::save_stop::write_free(&store, &path, made.bytes.into(), &stop).await;
-                let _ = tx.send(crate::loader::Msg::Saved(path, r));
+                let _ = tx.send(crate::loader::Msg::Saved(base, path, r));
                 ctx.request_repaint();
             });
         }
@@ -479,21 +479,21 @@ impl App {
         }
     }
 
-    /// The end of a new file, `asked` for: `true` when it was one of these. After Save as the page
+    /// The end of a new file, `asked` for in the place `base`: `true` when it was one of these. After Save as the page
     /// closes, and the new file is selected, or shown by the viewer; after Extract it stays.
-    pub(crate) fn on_pdf_saved(&mut self, ctx: &egui::Context, asked: &str, r: &Result<String, Error>) -> bool {
+    pub(crate) fn on_pdf_saved(&mut self, ctx: &egui::Context, base: &str, asked: &str, r: &Result<String, Error>) -> bool {
         // Let go: not the end of a Save as… open since then (`convert_saved`).
-        if let Some(at) = self.pdf_pages.save.let_go.iter().position(|to| to == asked) {
+        if let Some(at) = self.pdf_pages.save.let_go.iter().position(|(b, to)| to == asked && same_place(b, base)) {
             self.pdf_pages.save.let_go.remove(at);
-            self.ending.quit_jobs.saved(asked);
+            self.ending.quit_jobs.saved(base, asked);
             log!("pdf pages: {asked:?}, let go, ended: {:?}", r.as_ref().map_err(|e| e.0));
             return true;
         }
-        if !matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what != What::Save && job.to.path == asked) {
+        if !matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what != What::Save && job.to.path == asked && same_place(&job.to.base, base)) {
             return false;
         }
         let Step::Writing(job, _) = std::mem::take(&mut self.pdf_pages.save.step) else { return false };
-        self.ending.quit_jobs.saved(asked);
+        self.ending.quit_jobs.saved(base, asked);
         match r {
             Ok(path) => {
                 log!("pdf pages: saved {path:?}");
