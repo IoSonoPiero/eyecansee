@@ -195,6 +195,72 @@ fn the_stick_in_use() {
     says(&mut h, "Lake, closed folder", "its first folder");
 }
 
+/// A folder opened and left, twice: the item is said again on the way back, as one the reader has
+/// not seen (Orca says nothing of one it saw go), the grid where it is without a reader; in the
+/// same folder it stays the same one, read again too.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn back_from_a_folder() {
+    if own_folder("tab_order::reader_tests::back_from_a_folder") {
+        return;
+    }
+    let subs: Vec<String> = (0..60).map(|i| format!("sub{i:02}")).collect();
+    let mut wrong = Vec::new();
+    for view in [View::Grid, View::Details] {
+        let name = format!("reader-back-{view:?}");
+        for sub in &subs {
+            folder(&format!("{name}/{sub}"), &["d.png"]);
+        }
+        let dir = folder(&name, &["a.png"]);
+        // Where the name of the folder is painted at each step, without a reader and with it.
+        let places = [false, true].map(|reader| {
+            let mut h = opened(&dir, view);
+            if !reader {
+                h.ctx.disable_accesskit();
+            }
+            h.keep_painted = true;
+            let here = h.app.dir.clone();
+            h.key(Key::End);
+            h.key(Key::ArrowLeft);
+            let mut seen = Vec::new();
+            let mut places = Vec::new();
+            let mut settled = |h: &mut Harness, when: &str| {
+                // Longer than the grid scrolls.
+                (0..60).for_each(|_| h.frame(Vec::new()));
+                assert_eq!((h.app.cursor, h.app.selected), (true, 59), "{when}");
+                // Not the row of the tree, at the left.
+                places.push(h.painted.iter().filter(|(t, r)| t == "sub59" && r.left() > 245.0).map(|(_, r)| *r).collect::<Vec<_>>());
+                if reader {
+                    says(h, "sub59", when);
+                    seen.push(h.heard_id());
+                }
+            };
+            settled(&mut h, "before");
+            for _ in 0..2 {
+                h.app.relist(here.clone());
+                h.until(|a| !a.relisting.contains(&here), "the folder read again");
+                settled(&mut h, "read again");
+                h.key(Key::Enter);
+                h.until(|a| a.dir.ends_with("sub59/") && !a.files().is_empty(), "the folder opened");
+                h.key(Key::Backspace);
+                h.until(|a| a.dir == here && a.items() == 61, "back");
+                settled(&mut h, "back");
+            }
+            h.key(Key::ArrowRight);
+            assert_eq!(h.app.selected, 60, "the arrows do not go on from it");
+            if reader && !(seen[0] == seen[1] && seen[2] == seen[3] && seen[1] != seen[2] && seen[3] != seen[4] && seen[0] != seen[4]) {
+                wrong.push(format!("{view:?}: the same item back, or another in the same folder: {seen:?}"));
+            }
+            places
+        });
+        assert!(places[0].iter().all(|p| !p.is_empty()), "{view:?}: the folder not painted");
+        if places[0] != places[1] {
+            wrong.push(format!("{view:?}: the grid is not where it is without a reader: {places:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Under a window, the guide or a menu the item is not said; closed, it is again.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]

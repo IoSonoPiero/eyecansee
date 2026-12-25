@@ -17,6 +17,9 @@ struct Said {
     error_now: String,
     error: Line,
     viewer: Line,
+    /// The folder of the grid, and how many were opened until now (`cell`).
+    folder: Option<(String, String)>,
+    folders: u64,
     /// The file in the viewer (its path) and its zoom as the status bar writes it.
     seen: Option<(String, String)>,
 }
@@ -68,6 +71,16 @@ pub(crate) fn error(ctx: &egui::Context, text: &str) {
     with_said(ctx, |s| s.error_now = text.to_string());
 }
 
+/// The id of a cell or a row of the grid, `salt` its own. While a reader is there it is another each
+/// time a folder is opened: Orca keeps as gone the item it was on, and back in the folder said
+/// nothing of the same one, nor of what came next.
+pub(crate) fn cell(ui: &egui::Ui, salt: impl egui::AsIdSalt) -> egui::Id {
+    let mut folders = 0;
+    with_said(ui.ctx(), |s| folders = s.folders);
+    let id = ui.scope_id().with(salt);
+    if folders == 0 { id } else { id.with(folders) }
+}
+
 /// The drop-down lists among the widgets `ids`: the entry chosen after the name, in words where the
 /// value does not reach the reader (`OPEN_IN_WORDS`). One without a name stays without.
 pub(super) fn lists(ctx: &egui::Context, ids: &[egui::Id]) {
@@ -99,6 +112,11 @@ impl App {
             let name = if self.viewing.is_some() || self.show.is_some() { "EyeCanSee" } else { &self.title };
             ctx.accesskit_node_builder(egui::accesskit_root_id(), |window| window.set_label(name));
         }
+        with_said(ctx, |s| {
+            if s.folder.as_ref().is_none_or(|(base, dir)| (base, dir) != (&self.base, &self.dir)) {
+                (s.folder, s.folders) = (Some((self.base.clone(), self.dir.clone())), s.folders + 1);
+            }
+        });
     }
 
     /// Once everything is drawn: names, and what is new in this frame. In the slideshow nothing is

@@ -10,6 +10,7 @@ use crate::grid::{LINE, engine_sign, too_large_sign};
 use crate::grid::locked_sign;
 use crate::icons::{self, Icon};
 use crate::source;
+use crate::tab_order::said;
 use crate::{App, Focus};
 
 /// Under this side a thumbnail has no room for the signs over it: the least of the slider.
@@ -30,7 +31,7 @@ impl App {
         let parent = source::parent(&self.dir);
         let label = if parent.is_empty() { self.display(&parent) } else { self.item_name(&parent) };
         self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
-        let mut response = ui.interact(rect, ui.scope_id().with("cell-up"), Sense::click());
+        let mut response = ui.interact(rect, said::cell(ui, "cell-up"), Sense::click());
         crate::grid_list::said(&response, &name, self.up_selected && !self.cursor);
         self.reader_on_up(&response);
         if self.cell_tip(&response) {
@@ -75,7 +76,7 @@ impl App {
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection (#362).
         // Known by its path (`cell_clicks`).
-        let mut response = ui.interact(rect, ui.scope_id().with(("cell", &path)), Sense::click_and_drag());
+        let mut response = ui.interact(rect, said::cell(ui, ("cell", &path)), Sense::click_and_drag());
         let selected = self.is_selected(i, &path);
         crate::grid_list::said(&response, &name, selected);
         self.reader_on_item(&response, i);
@@ -175,12 +176,12 @@ impl App {
         let (cell, up_cell) = if columns.is_empty() { ("cell", "cell-up") } else { ("row", "row-up") };
         let at = |id| ui.interact(cell_rect(p), id, Sense::hover());
         if !self.cursor {
-            let r = at(ui.scope_id().with(up_cell));
+            let r = at(said::cell(ui, up_cell));
             crate::grid_list::said(&r, &self.i18n.t("menu-parent"), true);
             return self.reader_on(&r);
         }
         let Some((path, texts)) = self.item_texts(self.selected, ndirs) else { return };
-        let (r, name) = (at(ui.scope_id().with((cell, &path))), self.item_name(&path));
+        let (r, name) = (at(said::cell(ui, (cell, &path))), self.item_name(&path));
         crate::grid_list::said(&r, &texts.said(&name, columns), self.is_selected(self.selected, &path));
         if columns.is_empty() && self.selected < ndirs {
             self.folder_said(&r, &name);

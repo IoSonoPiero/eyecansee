@@ -178,7 +178,7 @@ impl App {
         let parent = source::parent(&self.dir);
         let label = if parent.is_empty() { self.display(&parent) } else { self.item_name(&parent) };
         self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
-        let mut response = ui.interact(rect, ui.scope_id().with("row-up"), Sense::click());
+        let mut response = ui.interact(rect, crate::tab_order::said::cell(ui, "row-up"), Sense::click());
         let name = self.i18n.t("menu-parent");
         let selected = self.up_selected && !self.cursor;
         said(&response, &name, selected);
@@ -214,7 +214,7 @@ impl App {
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection, as a cell (#362).
         // Known by its path, as a cell (`cell_clicks`).
-        let mut response = ui.interact(rect, ui.scope_id().with(("row", &path)), Sense::click_and_drag());
+        let mut response = ui.interact(rect, crate::tab_order::said::cell(ui, ("row", &path)), Sense::click_and_drag());
         if file.is_none() {
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }

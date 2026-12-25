@@ -408,6 +408,12 @@ impl Harness {
         self.heard_node()?.is_expanded()
     }
 
+    /// The node of `heard`, of an item the window says has the keyboard.
+    pub fn heard_id(&self) -> Option<egui::accesskit::NodeId> {
+        let told = self.told.as_ref()?;
+        told.nodes.iter().find(|(id, _)| *id == told.focus)?.1.active_descendant()
+    }
+
     fn heard_node(&self) -> Option<&egui::accesskit::Node> {
         let told = self.told.as_ref().expect("no accessibility tree");
         let node = |id| told.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
