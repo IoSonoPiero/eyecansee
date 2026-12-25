@@ -407,6 +407,8 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
     ui.radio_value(&mut s.window_start, WindowStart::Remember, t("opt-window-remember"));
     ui.add_space(6.0);
     language_rows(ui, &mut s.language, i18n, languages);
+    ui.add_space(6.0);
+    crate::double_click::row(ui, &mut s.double_click_ms, i18n);
     if shown.updates || shown.count {
         ui.add_space(6.0);
     }

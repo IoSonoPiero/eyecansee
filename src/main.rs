@@ -53,6 +53,7 @@ mod cad_units;
 mod cad_view;
 mod columns;
 mod component;
+mod double_click;
 mod download_fault;
 mod downloads;
 mod aside_back;
@@ -772,6 +773,7 @@ struct App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.raw_input(ctx, raw_input);
+        double_click::before_frame(ctx, raw_input, self.settings.double_click_ms);
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {

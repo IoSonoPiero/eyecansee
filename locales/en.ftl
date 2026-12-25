@@ -862,6 +862,10 @@ opt-window-maximized = Maximized
 opt-window-remember = Size it had when closed
 opt-language = Language
 opt-language-system = Same as the system
+# Options > General: a slider in seconds (#464). In the hint, the names of opt-double and opt-double-full.
+opt-double-time = Time for a double click:
+opt-double-time-hint = How long you have to make the second click. Raise it if your double clicks are not recognised. It applies everywhere in EyeCanSee.
+    With "Double click in the viewer" set to "Goes to full screen", a click on a video waits this long before it pauses or plays.
 opt-theme = Colours
 opt-theme-system = Same as the system
 opt-theme-light = Light

@@ -860,6 +860,10 @@ opt-window-maximized = Massimizzata
 opt-window-remember = Dimensione che aveva alla chiusura
 opt-language = Lingua
 opt-language-system = Come il sistema
+# Options > General: a slider in seconds (#464). In the hint, the names of opt-double and opt-double-full.
+opt-double-time = Tempo per il doppio clic:
+opt-double-time-hint = Quanto tempo hai per fare il secondo clic. Aumentalo se i tuoi doppi clic non vengono riconosciuti. Vale in tutto EyeCanSee.
+    Con "Doppio clic nel visore" impostato su "Va a schermo intero", un clic su un video aspetta questo tempo prima di mettere in pausa o riprodurre.
 opt-theme = Colori
 opt-theme-system = Come il sistema
 opt-theme-light = Chiari
