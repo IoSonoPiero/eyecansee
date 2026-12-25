@@ -6,7 +6,8 @@
 //!
 //! It stays hidden, as before, whenever something is not certain: a save on its way (of this window,
 //! of another one, of another computer on a server or a share), a photo empty or that may be cut, a
-//! paste's own original beside it, a trash that refuses. A trash that refuses never becomes a
+//! paste's own original still hidden beside it (until it is seen again, `aside_back`: D328), a trash
+//! that refuses. A trash that refuses never becomes a
 //! deletion for good.
 
 use std::collections::{BTreeMap, HashSet};

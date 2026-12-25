@@ -171,6 +171,7 @@ fn an_original_the_new_version_begins_with_is_kept() {
 
 /// The photo may be cut, is empty, or is no file; a paste's original waits beside it; it is being
 /// saved, by this window or another one: the original stays as it is, also where it would go for good.
+/// The paste's is seen again as "aside (2).jpg" (D328): at the next listing the save's goes as any.
 #[test]
 fn stays_when_the_photo_is_not_certain() {
     if own_folder("save_left::tests::stays_when_the_photo_is_not_certain") {
@@ -192,11 +193,12 @@ fn stays_when_the_photo_is_not_certain() {
         let kept = |n: &String| p.files().contains(&(n.clone(), "original".into()));
         assert_eq!(olds.iter().filter(|n| !kept(n)).collect::<Vec<_>>(), Vec::<&String>::new(), "{how:?}: gone");
         assert!(!p.dir.join(TRASH_DIR).exists());
-        // Done: those two go.
+        assert!(p.files().contains(&("aside (2).jpg".into(), "before".into())), "{how:?}: the paste's own original not seen again");
+        // Done: those two go, and the one the paste's was beside.
         drop(window);
         SAVING.lock().unwrap().remove("p/here.jpg");
         p.open();
-        assert_eq!(olds.iter().filter(|n| kept(n)).collect::<Vec<_>>(), [&olds[0], &olds[2], &olds[3]], "{how:?}");
+        assert_eq!(olds.iter().filter(|n| kept(n)).collect::<Vec<_>>(), [&olds[2], &olds[3]], "{how:?}");
         std::fs::remove_dir_all(&p.dir).unwrap();
         std::fs::create_dir_all(&p.dir).unwrap();
     }
