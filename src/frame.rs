@@ -54,7 +54,8 @@ impl App {
             }
         }
         self.receive(ctx);
-        self.forget_saves_done();
+        // Where an original left by a save cut short goes, as the Options say now.
+        crate::save_left::follow(&self.settings);
         self.leave_encrypted();
         self.poll_opening(ctx);
         self.poll_drive_moved(ctx);

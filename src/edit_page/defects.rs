@@ -175,7 +175,7 @@ fn audit_5_15_a_save_on_closing_while_the_last_save_is_sent() {
     h.until(|app| app.saving.is_empty() && app.editor.as_ref().is_some_and(|w| w.ready.is_none() && w.copy.done.is_some()), "the copy written");
     // The copy written is still being sent, as `kept::send` keeps it in `saving` until it is there.
     let copy = h.app.editor.as_ref().unwrap().copy.done.as_ref().unwrap().path.clone();
-    h.app.saving.insert(copy);
+    h.app.saving.begin(&h.app.base, copy);
     red_cover(&mut h);
     h.key(Key::Escape);
     h.frame(Vec::new());
@@ -532,7 +532,7 @@ fn the_tip_of_overwrite_off_has_no_stars() {
     editor(&mut h, "a.png", Tool::Select);
     red_cover(&mut h);
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     h.frame(Vec::new());
     // Every tip shown, as if the pointer rested on each widget.
     h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
@@ -566,7 +566,7 @@ fn overwrite_off_while_the_original_is_saved_says_why() {
     editor(&mut h, "a.png", Tool::Select);
     red_cover(&mut h);
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
     h.keep_painted = true;
     for lang in ["en", "it"] {

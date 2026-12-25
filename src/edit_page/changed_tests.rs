@@ -184,7 +184,7 @@ fn a_file_turned_by_the_grid() {
     }
     let (file, mut h) = editing("by-the-grid", "a.png");
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path.clone());
+    h.app.saving.begin(&h.app.base, path.clone());
     h.app.loader.as_ref().unwrap().replace(vec![path], crate::transform::Turn::default().then(crate::transform::Op::Cw), crate::source::Deletion::Permanent);
     h.until(|a| a.saving.is_empty(), "the turn saved");
     let now = std::fs::read(&file).unwrap();

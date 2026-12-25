@@ -235,7 +235,7 @@ fn each_way_to_save() {
     let turn = Turn::default().then(Op::Cw);
     let next = || rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
     let ended = || match next() {
-        Msg::Replaced(_, r) => r,
+        Msg::Replaced(.., r) => r,
         _ => panic!("another message"),
     };
     type Way<'a> = &'a dyn Fn(String) -> Result<(), source::Error>;

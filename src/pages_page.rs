@@ -160,7 +160,7 @@ impl App {
     /// The file of the window: the one the viewer has, else read, once no save of it is under way.
     fn read_for_pages(&mut self, ctx: &egui::Context, w: &mut Window) {
         let come = match &w.file {
-            File::Wait if self.saving.contains(&w.path) => return,
+            File::Wait if self.saving.has(&self.base, &w.path) => return,
             File::Wait => match self.frames.read.get(&w.path).filter(|s| matches!(***s, Sequence::Pages(_))) {
                 Some(seq) => Ok(seq.clone()),
                 None => {
@@ -278,12 +278,12 @@ impl App {
         log!("pages: {} removed from {:?}, {} left, {how:?}", gone.len(), w.path, keep.len());
         let (op, base, path, seq) = (loader.store(), self.base.clone(), w.path.clone(), seq.clone());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        self.saving.insert(path.clone());
+        self.saving.begin(&self.base, path.clone());
         self.note_original(&base, &path);
         self.frames.removing(&path, Some(gone));
         self.rt.spawn(async move {
             let r = pages_jobs::remove(&op, &base, &path, seq, keep, how).await;
-            let _ = tx.send(crate::loader::replaced(path, r));
+            let _ = tx.send(crate::loader::replaced(base, path, r));
             ctx.request_repaint();
         });
         true

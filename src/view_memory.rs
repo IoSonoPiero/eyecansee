@@ -498,7 +498,7 @@ impl App {
                 self.save_big = None;
                 if let Some(loader) = &self.loader {
                     loader.prepare(path.clone(), turn, self.page_on_screen(&path), self.pages_seen(&path), true);
-                    self.saving.insert(path.clone());
+                    self.saving.begin(&self.base, path.clone());
                     self.preparing = Some(path);
                 }
             }

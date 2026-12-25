@@ -66,6 +66,12 @@ impl State {
         }
     }
 
+    /// Another place opens, which may have the same paths: only the pages counted say of which place
+    /// they are.
+    pub(crate) fn place_left(&mut self) {
+        *self = State { pages: std::mem::take(&mut self.pages), ..State::default() };
+    }
+
     /// The pages `gone` are being taken out of `path` (`pages_page.rs`); `None`: they are still
     /// there, the file was not written.
     pub(crate) fn removing(&mut self, path: &str, gone: Option<Vec<usize>>) {

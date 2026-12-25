@@ -83,7 +83,7 @@ impl App {
             return;
         }
         let (saving, kept) = (&self.saving, &self.kept);
-        self.kept_start.open(|l| saving.contains(&l.note.path) || kept.iter().any(|k| k.file == l.file));
+        self.kept_start.open(|l| saving.has(&l.note.base, &l.note.path) || kept.iter().any(|k| k.file == l.file));
         ctx.request_repaint();
     }
 
@@ -192,7 +192,7 @@ impl App {
         let (tx, come) = std::sync::mpsc::channel();
         run.now = Some((left.clone(), come));
         // The window is not closed under it (`window_close`), and the status bar says it.
-        self.save_begins(&left.note.base, left.note.path.clone());
+        self.saving.begin(&left.note.base, left.note.path.clone());
         let ctx = ctx.clone();
         self.rt.spawn(async move {
             let _ = tx.send(start::go(root, left, way, rules).await);
@@ -214,11 +214,11 @@ impl App {
             match step {
                 Step::Ask(q) => {
                     self.kept_start.question = Some(q);
-                    self.saving.remove(&left.note.path);
+                    self.saving.end(&left.note.base, &left.note.path);
                 }
                 Step::Failed(e, broke) => {
                     log!("kept copy {:?}: not sent: {} {}", left.file, e.0, e.1);
-                    self.saving.remove(&left.note.path);
+                    self.saving.end(&left.note.base, &left.note.path);
                     run.failed.push((left, e, broke));
                 }
                 Step::Done(path, phone) => {
@@ -240,14 +240,14 @@ impl App {
     /// session it went through (#40).
     fn kept_start_there(&mut self, ctx: &egui::Context, left: &Left, path: String, phone: Option<source::Store>) {
         log!("kept copy {:?}: in its place, {path:?}", left.file);
-        self.saving.remove(&left.note.path);
-        if left.note.base != crate::address::without_password(&self.base) {
+        self.saving.end(&left.note.base, &left.note.path);
+        if !self.place_open(&left.note.base) {
             return;
         }
         if let Some(phone) = phone {
             self.on_renewed(self.base.clone(), phone);
         }
-        self.on_replaced(ctx, path, Ok(()));
+        self.on_replaced(ctx, &left.note.base, path, Ok(()));
     }
 
     /// All sent, or not: the message. One file alone that failed has the window of a save that

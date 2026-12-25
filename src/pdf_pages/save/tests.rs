@@ -1113,3 +1113,21 @@ fn a_pdf_too_large_for_the_memory_says_so_of_a_pdf() {
         assert!(said.contains("PDF") && said != i18n.t("pages-too-large"), "{lang}: {said}");
     }
 }
+
+/// A PDF of the same path saved in another place ("Try again" of one kept): the pages open here stay,
+/// with their changes.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_of_another_place_leaves_the_pages() {
+    if own("a_save_of_another_place_leaves_the_pages") {
+        return;
+    }
+    let (mut h, _) = opened("pages-elsewhere", &fake::file(3, None));
+    without_2(&mut h);
+    let (base, path) = (h.app.base.clone(), h.app.pdf_pages.page.as_ref().unwrap().path.clone());
+    for (at, open) in [("sftp://elsewhere.invalid/".to_string(), true), (base, false)] {
+        h.app.tx.send(Msg::Replaced(at, path.clone(), Ok(()))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.pdf_pages.page.is_some(), open);
+    }
+}

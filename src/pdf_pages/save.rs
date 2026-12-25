@@ -21,6 +21,7 @@ use crate::file_undo::Last;
 use crate::pdf::{Doc, NewPdf, OnDisk, Seen};
 use crate::save_back::pages::changed;
 use crate::save_dialogs::After;
+use crate::save_dialogs::saving::same_place;
 use crate::save_stop::Stop;
 use crate::source::{self, Error, Store};
 
@@ -399,7 +400,7 @@ impl App {
                 match e.split_once('\u{1}') {
                     Some((id, name)) if id == job.changed() => {
                         self.error = Some(self.i18n.save_failed(&(job.changed(), name.to_string())));
-                        self.pdf_pages_stale(job.path());
+                        self.pdf_pages_stale(&job.place.base, job.path());
                     }
                     _ => self.error = Some(self.i18n.t_args("save-failed", &[("detail", &self.i18n.load_error(&e))])),
                 }
@@ -407,11 +408,19 @@ impl App {
         }
     }
 
-    /// The file `path` is no longer the one of the page: the page closes, and the viewer reads it
-    /// again.
-    fn pdf_pages_stale(&mut self, path: &str) {
-        if self.pdf_pages.page.as_ref().is_some_and(|p| p.path == path) {
+    /// The page open is of the file `path` of the place `base`.
+    fn pdf_pages_of(&self, base: &str, path: &str) -> bool {
+        self.pdf_pages.page.as_ref().is_some_and(|p| p.path == path) && self.pdf_pages.save.place.as_ref().is_some_and(|p| same_place(&p.base, base))
+    }
+
+    /// The file `path` of the place `base` is no longer the one of the page: the page closes, and the
+    /// viewer reads it again, if it shows that place.
+    fn pdf_pages_stale(&mut self, base: &str, path: &str) {
+        if self.pdf_pages_of(base, path) {
             self.close_pdf_pages();
+        }
+        if !self.place_open(base) {
+            return;
         }
         self.pdf.docs.remove(path);
         if let Some(i) = self.files().iter().position(|f| f.path == path) {
@@ -428,13 +437,13 @@ impl App {
         if job.what == What::Save {
             let (how, slot) = (job.how(&self.settings), undo.clone());
             log!("pdf pages: save {path:?}, {how:?}");
-            self.saving.insert(path.clone());
+            self.saving.begin(&base, path.clone());
             self.note_original(&base, &path);
             self.rt.spawn(async move {
                 let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now).then_some(()).ok_or(work.changed()));
                 let r = crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await;
                 let r = r.map(|away| _ = slot.set(crate::file_undo::saved::last(&store, &base, &path, away)));
-                let _ = tx.send(crate::loader::replaced(path, r));
+                let _ = tx.send(crate::loader::replaced(base, path, r));
                 ctx.request_repaint();
             });
         } else {
@@ -450,9 +459,10 @@ impl App {
         self.pdf_pages.save.step = Step::Writing(job, undo);
     }
 
-    /// The end of a file saved over itself (`on_replaced`), also by "Try again" of one kept.
-    pub(crate) fn on_pdf_replaced(&mut self, ctx: &egui::Context, path: &str, r: &Result<(), Error>) {
-        let ours = matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what == What::Save && job.path() == path);
+    /// The end of the file `path` of the place `base` saved over itself (`on_replaced`), also by "Try
+    /// again" of one kept.
+    pub(crate) fn on_pdf_replaced(&mut self, ctx: &egui::Context, base: &str, path: &str, r: &Result<(), Error>) {
+        let ours = matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what == What::Save && job.path() == path && same_place(&job.place.base, base));
         if ours
             && let Step::Writing(job, undo) = std::mem::take(&mut self.pdf_pages.save.step)
             && r.is_ok()
@@ -463,9 +473,9 @@ impl App {
             let undo = matches!(self.files_undo.last, Last::Local(_));
             self.pdf_pages_done(ctx, if undo { "pdfpages-saved-undo" } else { "pdfpages-saved" }, source::name(path));
         }
-        let shown = self.pdf_pages.page.as_ref().is_some_and(|p| p.path == path);
+        let shown = self.pdf_pages_of(base, path);
         if (ours || shown) && (r.is_ok() || matches!(r, Err((id, _)) if [true, false].map(changed).contains(id))) {
-            self.pdf_pages_stale(path);
+            self.pdf_pages_stale(base, path);
         }
     }
 

@@ -221,15 +221,29 @@ fn late_confirmation_goes_to_no_other_page() {
     h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
     h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
     let w = h.app.editor.as_mut().unwrap();
-    let (path, prepared) = (w.path.clone(), w.ready.take().unwrap().0);
+    let (asked, prepared) = (w.asked, w.ready.take().unwrap().0);
     // Closed without saving, opened again on the same picture; the answer of the first comes now.
     h.app.editor = None;
     editor(&mut h, "a.png");
-    h.app.tx.send(crate::loader::Msg::EditPrepared(path, Ok(prepared))).unwrap();
+    h.app.tx.send(crate::loader::Msg::EditPrepared(asked, Ok(prepared))).unwrap();
     for _ in 0..5 {
         h.frame(Vec::new());
     }
     assert!(h.app.editor.as_ref().unwrap().ready.is_none(), "the confirmation of the page closed shown on the new one");
+    // Nor why it could not be made, nor what it wrote, to the new one being prepared or saved: its
+    // path may be the same in another place.
+    let w = h.app.editor.as_mut().unwrap();
+    let target = w.path.clone();
+    w.preparing = true;
+    w.overwritten.start(target.clone());
+    h.app.on_edit_prepared(asked, Err(("error-detail", "made up".into())));
+    h.app.on_edit_written(asked, super::Written::of(target.clone(), b"made up"), true);
+    assert!(h.app.editor.as_ref().is_some_and(|w| w.preparing) && h.app.error.is_none(), "the error of the page closed");
+    let now = h.app.editor.as_ref().unwrap();
+    assert_eq!(now.overwritten.sending.as_ref().map(|m| m.sha), Some([0; 32]), "what the page closed wrote");
+    // The end of a save of that path elsewhere is not the end of its own.
+    h.app.edit_saved("made-up://elsewhere/", &target, true);
+    assert!(h.app.editor.as_ref().is_some_and(|w| w.overwritten.done.is_none()), "ended by a save of another place");
 }
 
 /// RF: the photo turned in the viewer, the editor opened on it and something drawn, then `save`;

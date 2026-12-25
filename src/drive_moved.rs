@@ -305,7 +305,7 @@ pub(crate) mod tests {
                 }
                 None => {
                     // The end of a save takes it out of `saving` (`on_replaced`): here the test.
-                    h.app.saving.insert(format!("foto/{file}"));
+                    h.app.saving.begin(&h.app.base, format!("foto/{file}"));
                     loader.save(format!("foto/{file}"), Arc::new(std::fs::read(run.join(file)).unwrap()), Default::default());
                 }
             }

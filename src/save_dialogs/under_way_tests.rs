@@ -23,7 +23,7 @@ fn saving_a(name: &str) -> (PathBuf, Harness) {
     h.until(|a| a.files().len() == 2, "the files listed");
     (h.app.settings.local_permanent, h.app.watcher, h.keep_painted) = (false, None, true);
     let a = h.app.files()[0].path.clone();
-    h.app.saving.insert(a);
+    h.app.saving.begin(&h.app.base, a);
     (dir, h)
 }
 
@@ -94,7 +94,7 @@ fn the_viewer_says_a_save_of_the_grid() {
     h.app.leave_source();
     h.app.base = "made-up://elsewhere/".into();
     assert!(!said(&mut h), "another file, of another place");
-    assert!(!h.app.being_saved_in(&h.app.base, &a) && h.app.being_saved_in(&here, &a));
+    assert!(!h.app.saving.has(&h.app.base, &a) && h.app.saving.has(&here, &a));
     h.app.base = here;
     assert!(said(&mut h), "back in its place");
     // The picture is read again: the bar stays where it is meanwhile, the loader's answer held
@@ -107,7 +107,6 @@ fn the_viewer_says_a_save_of_the_grid() {
     h.until(|a| matches!(a.full.get(&0), Some(Ok(_))), "a.png read again");
     frames(&mut h);
     assert_eq!(place_of(&h, "1 / 2"), with, "the bar moved");
-    assert!(h.app.grid_save.elsewhere.is_empty());
 }
 
 /// A video too, over which the bar is the same.
@@ -125,7 +124,7 @@ fn the_viewer_says_it_of_a_video() {
     h.app.activate(0);
     assert!(!said(&mut h));
     let path = h.app.files()[0].path.clone();
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     assert!(said(&mut h), "{:?}", h.painted);
     h.app.saving.clear();
 }
@@ -225,7 +224,7 @@ fn left_out_of_many() {
     assert!(dir.join("a.png").exists() && !to.join("a.png").exists(), "a.png moved while it was saved");
     std::fs::copy(to.join("b.png"), dir.join("b.png")).unwrap();
     h.app.notice = None;
-    h.app.saving.extend(all.iter().cloned());
+    all.iter().for_each(|p| h.app.saving.begin(&h.app.base, p.clone()));
     h.app.ask_delete_paths(all, false, None);
     told(&mut h, "2", "a.png", "both");
     h.app.saving.clear();
@@ -248,7 +247,7 @@ fn nor_to_its_folder() {
     h.app.watcher = None;
     let path = |h: &Harness, p: &str| format!("{}{p}", h.app.dir);
     let a = path(&h, "album/deep/a.png");
-    h.app.saving.insert(a);
+    h.app.saving.begin(&h.app.base, a);
     let (album, other) = (path(&h, "album/"), path(&h, "album 2/"));
     h.app.ask_delete_paths(vec![album.clone()], false, None);
     told(&mut h, "1", "a.png", "delete");

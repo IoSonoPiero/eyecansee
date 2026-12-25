@@ -282,7 +282,7 @@ pub(crate) mod tests {
         let mut h = Harness::new(&folder("rotation-over-message", &["a.png"]));
         h.app.notice = Some(message("First message"));
         h.app.grid_save.batch_saved = Some((crate::transform::Op::Cw, 0, 0));
-        h.app.tx.send(Msg::Replaced(format!("{}a.png", h.app.dir), Err((crate::loader::SKIPPED, "a.png".into())))).unwrap();
+        h.app.tx.send(Msg::Replaced(h.app.base.clone(), format!("{}a.png", h.app.dir), Err((crate::loader::SKIPPED, "a.png".into())))).unwrap();
         h.frame(Vec::new());
         h.frame(Vec::new());
         assert_eq!(h.app.notice.as_ref().map(|n| n.title.as_str()), Some("First message"), "the end of the rotation replaced the message open");

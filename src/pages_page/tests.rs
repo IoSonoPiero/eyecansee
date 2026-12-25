@@ -237,11 +237,11 @@ fn a_turn_not_saved_first() {
     // While the file is being written the window waits: then it reads the new one.
     h.app.page_choice.close();
     let path = h.app.files()[0].path.clone();
-    h.app.saving.insert(path.clone());
+    h.app.saving.begin(&h.app.base, path.clone());
     h.app.run(&ctx, crate::actions::Act::Pages(Op::Extract, None));
     (0..5).for_each(|_| h.frame(Vec::new()));
     assert!(matches!(window(&h.app).file, File::Wait), "read while it is written");
-    h.app.saving.remove(&path);
+    h.app.saving.end(&h.app.base, &path);
     h.until(|a| window(a).pages().is_some(), "the file once saved");
     assert_eq!(chosen(&h), [1]);
 }

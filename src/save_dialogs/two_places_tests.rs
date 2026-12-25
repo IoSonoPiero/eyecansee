@@ -1,0 +1,294 @@
+//! Two places with the same paths, as two phones or two servers often have: a save on one says and
+//! changes nothing of the other. Two made-up SFTP servers (`sftp::tests::fake`), each with its own
+//! `up/a.png`; the end of a save comes to the app only when the test says.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use eframe::egui::{Key, Modifiers};
+
+use super::leave_tests::{held_answers, turned, viewed};
+use super::left_tests::Answers;
+use crate::audit_family_1::{Harness, enter, folder, own_folder};
+use crate::kept::{Kept, Send};
+use crate::loader::Msg;
+use crate::sftp::tests::fake::{self, World};
+use crate::source::{Deletion, Source, Store};
+use crate::transform::Op;
+
+const PATH: &str = "up/a.png";
+
+struct Place {
+    store: Store,
+    world: Arc<World>,
+    base: String,
+}
+
+impl Place {
+    /// The size of its a.png now.
+    fn size(&self) -> (u32, u32) {
+        let img = image::load_from_memory(&self.world.wrote("a.png").expect("no a.png there")).unwrap();
+        (img.width(), img.height())
+    }
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(w, h).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// The app, and the two servers, their a.png as wide as in the other tests.
+fn two(name: &str) -> (Harness, [Place; 2]) {
+    let mut h = Harness::new(&folder(name, &["b.png"]));
+    h.app.settings.local_permanent = false;
+    h.keep_painted = true;
+    let places = ["one", "two"].map(|name| {
+        let (server, world) = h.app.rt.block_on(fake::start(&[]));
+        world.trash.store(true, Ordering::SeqCst);
+        let store = Store::Sftp(server);
+        h.app.rt.block_on(crate::replace::write_new(&store, PATH, png(8, 6))).unwrap();
+        Place { store, world, base: format!("sftp://tester@{name}.invalid/") }
+    });
+    (h, places)
+}
+
+/// `place` opened, as from its row, and its a.png shown in the viewer.
+fn show(h: &mut Harness, place: &Place) {
+    let ctx = h.ctx.clone();
+    let source = Source { op: place.store.clone(), base: place.base.clone(), dir: "up/".into(), start: None, home: false };
+    h.app.opened(&ctx, &place.base, false, Ok(source));
+    h.until(|a| a.files().iter().any(|f| f.path == PATH), "a.png listed");
+    let i = h.app.files().iter().position(|f| f.path == PATH).unwrap();
+    h.app.activate(i);
+    h.until(|a| a.zoom_of == Some(i) && matches!(a.full.get(&i), Some(Ok(_))), "a.png shown");
+}
+
+/// Turned by hand: `Act::Transform` waits for a save of the same path of any place.
+fn turn(h: &mut Harness) {
+    h.app.turn = h.app.turn.then(Op::Cw);
+    h.frame(Vec::new());
+    assert!(h.app.turn_unsaved(), "not turned");
+}
+
+/// The answers given to the app but the ends of saves, those kept in `ends`, until `done`.
+#[track_caller]
+fn until(h: &mut Harness, answers: &Answers, ends: &mut Vec<Msg>, what: &str, done: impl Fn(&crate::App, &[Msg]) -> bool) {
+    let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+    while !done(&h.app, ends) {
+        wait.check(|| format!("{what}: saving {:?}, error {:?}, {} ends", h.app.saving, h.app.error, ends.len()));
+        for m in answers.try_iter() {
+            match m {
+                Msg::Replaced(..) | Msg::NotReplaced(_) => ends.push(m),
+                m => h.app.tx.send(m).unwrap(),
+            }
+        }
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Ctrl+S on a.png shown and turned, and Yes: written, its end held.
+#[track_caller]
+fn save(h: &mut Harness) -> Msg {
+    let answers = held_answers(h);
+    let mut ends = Vec::new();
+    h.key_with(Key::S, Modifiers::COMMAND);
+    until(h, &answers, &mut ends, "the question", |a, _| a.save_ready.is_some());
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    h.key(enter());
+    until(h, &answers, &mut ends, "written", |_, ends| ends.len() == 1);
+    let end = ends.pop().unwrap();
+    assert!(matches!(&end, Msg::Replaced(_, path, Ok(())) if path == PATH), "not written");
+    end
+}
+
+/// The end `m` of a save, heard by the app.
+fn hear(h: &mut Harness, m: Msg) {
+    h.app.tx.send(m).unwrap();
+    h.frame(Vec::new());
+}
+
+/// The changes of a.png shown are still to save, and leaving it asks.
+#[track_caller]
+fn still_to_save(h: &mut Harness) {
+    assert!(h.app.turn_unsaved(), "the turn gone");
+    h.app.close_viewer();
+    assert!(h.app.viewing.is_some() && h.app.after_turn.take().is_some(), "left without asking");
+}
+
+/// a.png of `place` turned, not sent there: kept on this computer, its window open.
+fn kept(h: &mut Harness, place: &Place) {
+    let file = crate::kept::dir().unwrap().join("a.png-made-up").join("a.png");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, png(6, 8)).unwrap();
+    let error = ("error-detail", "made up: the line dropped".into());
+    h.app.kept.push(Kept { store: Some(place.store.clone()), base: place.base.clone(), path: PATH.into(), file, how: Deletion::TrashFolder, send: Send::Replace, error, broke: Default::default(), still: None, seen: None, left: None });
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+}
+
+/// The end of a save of another place changes nothing of the file of that path here: its turn stays,
+/// and leaving asks. Said by the place alone: this one's own end takes the turn.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_end_of_a_save_elsewhere_leaves_the_turn() {
+    if own_folder("save_dialogs::two_places_tests::the_end_of_a_save_elsewhere_leaves_the_turn") {
+        return;
+    }
+    let (mut h, [a, b]) = two("places-end");
+    show(&mut h, &b);
+    turn(&mut h);
+    for r in [Ok(()), Err(("error-detail", "made up".to_string()))] {
+        hear(&mut h, Msg::Replaced(a.base.clone(), PATH.into(), r));
+        h.app.error = None;
+        still_to_save(&mut h);
+    }
+    hear(&mut h, Msg::Replaced(b.base.clone(), PATH.into(), Ok(())));
+    assert!(h.app.turn.is_none(), "its own end not heard");
+}
+
+/// "Try again" of a picture kept for a server, the same path of another one shown and turned: sent to
+/// its own, the turn here stays to save.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn try_again_leaves_the_turn_of_another_place() {
+    if own_folder("save_dialogs::two_places_tests::try_again_leaves_the_turn_of_another_place") {
+        return;
+    }
+    let (mut h, [a, b]) = two("places-again");
+    show(&mut h, &b);
+    turn(&mut h);
+    kept(&mut h, &a);
+    h.key(enter());
+    assert!(h.app.kept.is_empty(), "Try again not pressed");
+    h.until(|app| app.saving.is_empty(), "sent");
+    assert!(h.app.error.is_none(), "{:?}", h.app.error);
+    assert_eq!((a.size(), b.size()), ((6, 8), (8, 6)));
+    still_to_save(&mut h);
+}
+
+/// "Try again" for a server while the same path of another one is being saved: the end of the first
+/// does not let the second be deleted or renamed, nor EyeCanSee close under it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn try_again_while_another_place_saves() {
+    if own_folder("save_dialogs::two_places_tests::try_again_while_another_place_saves") {
+        return;
+    }
+    let (mut h, [a, b]) = two("places-both");
+    show(&mut h, &b);
+    turn(&mut h);
+    let end_of_b = save(&mut h);
+    let answers = held_answers(&mut h);
+    kept(&mut h, &a);
+    h.key(enter());
+    assert_eq!((h.app.kept.len(), h.app.saving.len()), (0, 2), "one of the two not counted");
+    let mut ends = Vec::new();
+    until(&mut h, &answers, &mut ends, "sent", |_, ends| ends.len() == 1);
+    hear(&mut h, ends.pop().unwrap());
+    assert!(h.app.saving.len() == 1 && h.app.saving.has(&b.base, PATH), "{:?}", h.app.saving);
+    h.app.ask_delete_paths(vec![PATH.into()], false, None);
+    assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.notice.take().is_some(), "deleted under its save");
+    h.app.ask_rename(Some(PATH.into()));
+    assert!(h.app.rename.is_none() && h.app.notice.take().is_some(), "renamed under its save");
+    hear(&mut h, end_of_b);
+    assert!(h.app.saving.is_empty() && h.app.turn.is_none() && h.app.error.is_none());
+    assert_eq!((a.size(), b.size()), ((6, 8), (6, 8)));
+}
+
+/// Two saves left, of the same path in two places, the second one written first: each ends its own.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn two_left_end_the_other_way_round() {
+    if own_folder("save_dialogs::two_places_tests::two_left_end_the_other_way_round") {
+        return;
+    }
+    let (mut h, [a, b]) = two("places-left");
+    show(&mut h, &a);
+    turn(&mut h);
+    let end_of_a = save(&mut h);
+    show(&mut h, &b);
+    turn(&mut h);
+    let end_of_b = save(&mut h);
+    show(&mut h, &a);
+    assert_eq!((h.app.left_saves.len(), h.app.saving.len()), (2, 2));
+    hear(&mut h, end_of_b);
+    assert!(h.app.saving.len() == 1 && h.app.saving.has(&a.base, PATH), "{:?}", h.app.saving);
+    assert!(h.app.left_saving(&a.base, PATH) && !h.app.left_saving(&b.base, PATH), "the other one ended");
+    hear(&mut h, end_of_a);
+    assert!(h.app.saving.is_empty() && h.app.left_saves.is_empty() && h.app.error.is_none());
+    assert_eq!((a.size(), b.size()), ((6, 8), (6, 8)));
+}
+
+/// Ctrl+S on a picture that is being saved already: said, never nothing; also while it is prepared.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_s_under_a_save_is_told() {
+    if own_folder("save_dialogs::two_places_tests::ctrl_s_under_a_save_is_told") {
+        return;
+    }
+    let (_, mut h) = turned("places-told");
+    let path = h.app.files()[0].path.clone();
+    let text = h.app.i18n.t_args("batch-busy", &[("n", "1"), ("name", "a\\.png")]);
+    let _answers = held_answers(&mut h);
+    for what in ["prepared", "written"] {
+        if what == "written" {
+            h.app.drop_saves_prepared();
+            h.app.ending.quit_dropped_turn = false;
+            h.app.saving.begin(&h.app.base, path.clone());
+        } else {
+            h.key_with(Key::S, Modifiers::COMMAND);
+            h.frame(Vec::new());
+            assert!(h.app.turn_leaving() && h.app.notice.is_none(), "not being prepared");
+        }
+        h.key_with(Key::S, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        assert!(h.app.notice.as_ref().is_some_and(|n| n.text == text), "{what}: not told");
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        h.key(Key::Escape);
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.notice.is_none() && viewed(&h).as_deref() == Some("a.png"), "{what}");
+    }
+    // The same path of another place is another file: nothing in the way.
+    h.app.saving.clear();
+    h.app.saving.begin("sftp://elsewhere.invalid/", path);
+    assert!(h.app.can_save(), "held by the save of another place");
+}
+
+/// The picture held after a save on a place is never drawn for the file of that path of another one,
+/// nor one that comes later from the editor of the first; nothing else known by path stays either.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn nothing_of_a_place_left_is_shown() {
+    if own_folder("save_dialogs::two_places_tests::nothing_of_a_place_left_is_shown") {
+        return;
+    }
+    let (mut h, [a, b]) = two("places-held");
+    show(&mut h, &a);
+    let turned = crate::transform::Turn::default().then(Op::Cw);
+    h.app.held = crate::held::shown(&h.app.full, h.app.viewing, PATH, turned);
+    assert!(h.app.held.is_some());
+    h.app.real_names.insert(PATH.into(), "a.jpg".into());
+    h.app.own_sizes.insert(PATH.into(), [80, 60]);
+    h.app.animated.insert(PATH.into());
+    h.app.motion.read.insert(PATH.into(), Arc::new(vec![0; 16]));
+    let ctx = h.ctx.clone();
+    let source = Source { op: b.store.clone(), base: b.base.clone(), dir: "up/".into(), start: None, home: false };
+    h.app.opened(&ctx, &b.base, false, Ok(source));
+    assert!(h.app.held.is_none(), "the picture of the first held for the second");
+    assert!(h.app.real_name(PATH) == PATH && h.app.own_sizes.is_empty() && !h.app.animated.contains(PATH) && h.app.motion.read.is_empty());
+    show(&mut h, &b);
+    let picture = || crate::mipmap::Halved::of(crate::decode::preview(&image::DynamicImage::new_rgb8(6, 8)));
+    hear(&mut h, Msg::Held(a.base.clone(), PATH.into(), picture()));
+    assert!(h.app.held.is_none(), "the picture of the editor of the first");
+    h.app.on_held(&ctx, &b.base, PATH.into(), picture());
+    assert!(h.app.held.is_some(), "not its own either");
+}

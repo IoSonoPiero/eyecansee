@@ -93,7 +93,7 @@ impl Loader {
                 Ok(false) => Err((changed(&path, tiff_file::is_paged(&made.data, source::name(&path))), None)),
                 Err(e) => Err((e, None)),
             };
-            let _ = tx.send(replaced(path, r));
+            let _ = tx.send(replaced(base, path, r));
             ctx.request_repaint();
         });
     }
@@ -134,7 +134,7 @@ impl Loader {
                     },
                     Err(e) => Err((e, None)),
                 };
-                let _ = tx.send(replaced(path, r));
+                let _ = tx.send(replaced(base.clone(), path, r));
                 ctx.request_repaint();
             }
         });
@@ -223,7 +223,7 @@ mod tests {
             std::fs::write(dir.join(name), b"another file").unwrap();
             let made = Made { data: Arc::new(data), lossy: false, seen: Some(Seen { stamp: None, sha: Some([0; 32]) }) };
             loader.replace_with(name.into(), made, source::Deletion::Permanent);
-            let Msg::Replaced(path, Err(e)) = rx.recv_timeout(crate::test_wait::limit(60)).unwrap() else { panic!("{name}: another message") };
+            let Msg::Replaced(_, path, Err(e)) = rx.recv_timeout(crate::test_wait::limit(60)).unwrap() else { panic!("{name}: another message") };
             assert_eq!((path.as_str(), e), (name, (id, name.to_string())));
             assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"another file", "{name}: written over");
         }

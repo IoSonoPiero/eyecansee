@@ -282,7 +282,7 @@ pub(crate) mod tests {
         }
         let mut h = Harness::new(&folder("end-limit", &["a.png"]));
         assert!(h.app.end_limit().is_some_and(|l| l.as_secs() <= 5));
-        h.app.saving.insert("a.png".into());
+        h.app.saving.begin(&h.app.base, "a.png");
         assert_eq!(h.app.end_limit(), None);
     }
 

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 
+use super::saving::same_place;
 use super::{After, Leaving, Notice, md};
 use crate::loader::{Loader, Made};
 use crate::{App, frames, recycle_bin, replace, source, transform};
@@ -62,7 +63,7 @@ enum State {
 
 impl Left {
     fn at(&self, base: &str, path: &str) -> bool {
-        self.base == base && self.path == path
+        self.path == path && same_place(&self.base, base)
     }
 
     /// Nothing of it is written yet, and something will be.
@@ -95,15 +96,15 @@ impl App {
         let state = match ready.or_else(|| self.save_big.take_if(|b| b.0 == l.path).map(|b| State::TooLarge(b.2))) {
             Some(_) if state.is_some() => return,
             Some(asked) => {
-                self.saving.insert(l.path.clone());
+                self.saving.begin(&self.base, l.path.clone());
                 asked
             }
             // Neither prepared nor written: it waits for FFmpeg.
-            None if !self.saving.contains(&l.path) => return,
+            None if !self.saving.has(&self.base, &l.path) => return,
             None => state.unwrap_or(if l.writing { State::Writing } else { State::Preparing }),
         };
         if matches!(state, State::Dropped) {
-            self.saving.remove(&l.path);
+            self.saving.end(&self.base, &l.path);
         }
         log!("left while it is saved: {:?}, then no more {:?}", l.path, l.after);
         self.left_saves.push(Left { loader: loader.for_saves(), base: self.base.clone(), path: l.path, told: l.told, of: l.of, state, asking: false });
@@ -158,21 +159,20 @@ impl App {
         }
     }
 
-    /// The write over `path` ended, or failed: `Some` if it was of a picture left, and whether of
-    /// the place open now.
-    pub(crate) fn left_written(&mut self, path: &str) -> Option<bool> {
-        let at = self.left_saves.iter().position(|l| matches!(l.state, State::Writing) && l.path == path)?;
-        Some(self.left_saves.remove(at).base == self.base)
+    /// The write over `path` of the place `base` ended, or failed: whether it was of a picture left.
+    pub(crate) fn left_written(&mut self, base: &str, path: &str) -> bool {
+        let at = self.left_saves.iter().position(|l| matches!(l.state, State::Writing) && l.at(base, path));
+        at.map(|at| self.left_saves.remove(at)).is_some()
     }
 
     fn drop_left(&mut self, at: usize) {
         let l = self.left_saves.remove(at);
-        self.saving.remove(&l.path);
+        self.saving.end(&l.base, &l.path);
     }
 
-    /// `path` is in `App::saving` for a picture left, of any place.
-    pub(crate) fn left_saving(&self, path: &str) -> bool {
-        self.left_saves.iter().any(|l| l.path == path && !matches!(l.state, State::Dropped))
+    /// The file `path` of the place `base` is in `App::saving` for a picture left.
+    pub(crate) fn left_saving(&self, base: &str, path: &str) -> bool {
+        self.left_saves.iter().any(|l| l.at(base, path) && !matches!(l.state, State::Dropped))
     }
 
     /// The save of `path`, left, has nothing written yet.
@@ -183,15 +183,19 @@ impl App {
     /// `path` is still being saved, left or shown, from the viewer or the grid: told, as from the
     /// grid, and `true`. A turn made meanwhile would go when the file is written. Not while the
     /// picture shown is only prepared (`turn_leaving`): turned again, it is not saved. The same path
-    /// of another place too: `App::saving` does not tell the two apart, and that turn would go
-    /// without a question.
+    /// being saved in another place too.
     pub(crate) fn told_being_saved(&mut self, path: &str) -> bool {
-        let busy = self.saving.contains(path) && !(self.turn_leaving() && self.viewed(path));
+        let busy = self.saving.has_anywhere(path) && !(self.turn_leaving() && self.viewed(path));
         if busy {
-            let text = self.i18n.t_args("batch-busy", &[("n", "1"), ("name", &md(source::name(path)))]);
-            self.tell_notice(Notice::new(self.i18n.t("save-title"), text));
+            self.tell_being_saved(path);
         }
         busy
+    }
+
+    /// "A save of … is still in progress."
+    pub(super) fn tell_being_saved(&mut self, path: &str) {
+        let text = self.i18n.t_args("batch-busy", &[("n", "1"), ("name", &md(source::name(path)))]);
+        self.tell_notice(Notice::new(self.i18n.t("save-title"), text));
     }
 
     /// The question about a picture left is open.
@@ -254,8 +258,9 @@ impl App {
         for at in (0..self.left_saves.len()).rev() {
             match self.left_saves[at].state {
                 State::Preparing => {
-                    self.saving.remove(&self.left_saves[at].path);
-                    self.left_saves[at].state = State::Dropped;
+                    let l = &mut self.left_saves[at];
+                    self.saving.end(&l.base, &l.path);
+                    l.state = State::Dropped;
                 }
                 State::Ready(_) | State::TooLarge(_) => self.drop_left(at),
                 State::Writing | State::Dropped => {}

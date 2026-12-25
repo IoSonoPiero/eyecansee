@@ -132,7 +132,7 @@ fn page_saved_stays_until_the_pages_are_read() {
     h.app.turn = cw();
     let pages = h.app.frames.read[&path].clone();
     h.app.held = crate::held::shown(&h.app.full, h.app.viewing, &path, h.app.turn);
-    h.app.on_replaced(&h.ctx.clone(), path.clone(), Ok(()));
+    h.app.on_replaced(&h.ctx.clone(), &h.app.base.clone(), path.clone(), Ok(()));
     let first = crate::mipmap::Picture::halved(&h.ctx, "first", crate::mipmap::Halved::of(pages.image(0).unwrap().as_ref().clone()));
     h.app.full.insert(0, Ok(first));
     h.app.frames.count(&h.app.base.clone(), &path, 4);

@@ -705,7 +705,7 @@ mod tests {
         h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.paused() && (p.position() - 4.5).abs() < 0.05), "paused at 4.5 s");
         // As after Save: the file replaced, opened again.
         let ctx = h.ctx.clone();
-        h.app.on_replaced(&ctx, path.clone(), Ok(()));
+        h.app.on_replaced(&ctx, &h.app.base.clone(), path.clone(), Ok(()));
         assert!(h.app.video.is_none(), "the old player stays");
         h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some(), "the video open again");
         // Waited for, `PLAYER_SECS` at most (a fixed half second failed under load); what was seen is said.
