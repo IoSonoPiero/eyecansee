@@ -10,6 +10,7 @@ use std::time::Instant;
 use crate::source::{Error, Store, name, parent};
 use crate::thumbcache;
 
+mod across;
 mod by_phone;
 #[cfg(test)]
 mod cancel_server;

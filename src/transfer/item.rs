@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::left_out::{Fail, make_folder, not_copied, not_to_come};
-use super::{Clip, Error, Names, Planned, Progress, Store, keep_thumbnail, name, parent, through_pc};
+use super::{Clip, Error, Names, Planned, Progress, Store, across, keep_thumbnail, name, parent, through_pc};
 use crate::thumbcache;
 
 /// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
@@ -44,7 +44,12 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): 
                 None if merging => there.has(to, &dest).await,
                 None => Some(*exists),
             };
-            if let Err(fail) = copy_file(&clip.op, &from, (to, &dest, existed), size, p).await {
+            let done = if across::here(clip, &from, (to, &dest), size, p) {
+                across::copy(to, &from, (&dest, existed), size, p).await
+            } else {
+                copy_file(&clip.op, &from, (to, &dest, existed), size, p).await
+            };
+            if let Err(fail) = done {
                 not_copied(&clip.op, &from, (to, &dest), fail, p).await?;
                 left(i, &from, size, was);
                 // A photo not copied: its sidecars stay with it, not copied either.
