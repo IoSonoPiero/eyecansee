@@ -10,6 +10,7 @@ use eframe::egui;
 use crate::mipmap::{Halved, Picture};
 use crate::batch::with_ext;
 use crate::encode::{Format, Options, Original};
+use crate::save_dialogs::saving::same_place;
 
 pub(crate) mod folder;
 mod format_ui;
@@ -48,7 +49,8 @@ pub struct Window {
     /// 100%: one image pixel per screen pixel, moved by dragging (`pan` = centre, in image pixels).
     actual: bool,
     pan: egui::Vec2,
-    saving: bool,
+    /// The new file being written: its place and its path. The end of another one is not this page's.
+    pub(crate) saving: Option<(String, String)>,
     error: Option<String>,
     /// A new image from the editor: no file yet, so no size on disk to show or compare with.
     unsaved: bool,
@@ -133,7 +135,7 @@ impl Window {
             split: 0.5,
             actual: false,
             pan: egui::Vec2::ZERO,
-            saving: false,
+            saving: None,
             error: None,
             unsaved: false,
             place: None,
@@ -163,6 +165,11 @@ impl Window {
     /// shown (not one being asked again).
     pub(crate) fn result_ready(&self) -> bool {
         matches!(self.result, Some(Ok(_))) && !self.busy && !self.grabbing && self.encoded_with == Some(self.options)
+    }
+
+    /// The new file being written is `path` of the place `base`.
+    fn writes(&self, base: &str, path: &str) -> bool {
+        self.saving.as_ref().is_some_and(|(b, p)| p == path && same_place(b, base))
     }
 
     /// The picture read, for the tests.
@@ -284,20 +291,24 @@ impl crate::App {
         w.result = Some(r.map(|(bytes, preview)| (bytes, preview.map(|p| Picture::halved(ctx, "convert-result", p)))));
     }
 
-    pub(crate) fn convert_saved(&mut self, asked: &str, r: Result<String, crate::source::Error>) {
-        let stopped = self.ending.quit_jobs.saved(asked);
+    /// The new file `asked` for in the place `base` was written, or not.
+    pub(crate) fn convert_saved(&mut self, base: &str, asked: &str, r: Result<String, crate::source::Error>) {
+        let stopped = self.ending.quit_jobs.saved(base, asked);
+        if !self.convert.as_ref().is_some_and(|w| w.writes(base, asked)) {
+            return self.saved_without_page(base, asked, stopped, r);
+        }
         match r {
             Ok(path) => {
                 log!("saved as {path:?}");
                 // From the editor, on a place the grid no longer shows, or into a folder of another
                 // device: nothing there to select or list again.
-                let here = self.convert.as_ref().is_none_or(|w| w.dest_base(&self.base) == self.base);
+                let here = self.place_open(base);
                 // A file the grid never lists (a PDF, in a build without the feature `pdf`) is nothing
                 // to select, or the viewer can go to: it says where the file is.
                 let listed = here && crate::decode::is_media(&path);
                 let w = self.convert.take();
                 let from_viewer = w.as_ref().is_some_and(|w| w.from_viewer);
-                let shown = w.as_ref().map_or_else(|| path.clone(), |w| crate::navigation::shown(w.dest_base(&self.base), &path));
+                let shown = crate::navigation::shown(base, &path);
                 // The page's picture of the new file: the viewer draws it until the file is read.
                 // Not of all the pages: the viewer opens them on the first, not on the one it was on.
                 let whole = w.as_ref().is_some_and(|w| w.at != Some(0) && self.convert_whole(w));
@@ -336,9 +347,32 @@ impl crate::App {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
                 self.save_as_failed();
                 if let Some(w) = &mut self.convert {
-                    w.saving = false;
+                    w.saving = None;
                     w.error = Some(self.i18n.error(id, &detail));
                 }
+            }
+        }
+    }
+
+    /// The end of a new file whose page was closed meanwhile (Esc): the page open now, of another file
+    /// and maybe of another place, stays as it is, with the editor and the viewer under it.
+    fn saved_without_page(&mut self, base: &str, asked: &str, stopped: bool, r: Result<String, crate::source::Error>) {
+        match r {
+            Ok(path) => {
+                log!("saved as {path:?}, its page closed");
+                if self.place_open(base) {
+                    self.relist(crate::source::parent(&path));
+                }
+            }
+            // EyeCanSee is closing: a page that writes nothing goes, as its own would (`convert_saved`).
+            Err((crate::save_stop::STOPPED, _)) if stopped => {
+                log!("save as {asked:?}: stopped by Close EyeCanSee, its page closed");
+                self.convert.take_if(|w| w.saving.is_none());
+            }
+            Err((id, detail)) => {
+                log!("{}", failed_line("save as: write", asked, id, &detail));
+                self.save_as_failed();
+                self.error = Some(self.i18n.save_failed(&(id, detail)));
             }
         }
     }
@@ -440,27 +474,27 @@ impl crate::App {
             w.error = Some(self.i18n.error(crate::fault::NAME_NOT_HERE, final_name));
             return;
         }
-        let (path, bytes) = (format!("{dir}{final_name}"), bytes.clone());
+        let (base, path, bytes) = (w.dest_base(&self.base).to_string(), format!("{dir}{final_name}"), bytes.clone());
         // A phone is given the whole file: never stopped (`quit_jobs`).
         let phone = matches!(to, Some(crate::source::Store::Mtp(_)));
         let stop = crate::save_stop::Stop::default();
         let sent = match (w.dest_store(), &self.loader) {
-            _ if let Some(to) = to.as_ref().filter(|_| self.convert_whole(w)) => self.save_all_pages(ctx, w, to.clone(), path.clone(), stop.clone()),
-            (Some(store), _) => self.save_in_place(ctx, store.clone(), path.clone(), bytes, stop.clone()),
+            _ if let Some(to) = to.as_ref().filter(|_| self.convert_whole(w)) => self.save_all_pages(ctx, w, (to.clone(), base.clone()), path.clone(), stop.clone()),
+            (Some(store), _) => self.save_in_place(ctx, store.clone(), base.clone(), path.clone(), bytes, stop.clone()),
             (None, Some(loader)) if self.convert_free(w, dir, final_name).is_some() => {
                 loader.save(path.clone(), bytes, stop.clone());
                 true
             }
             // Without the folder's names (a listing gone or in error) the name shown may be taken,
             // the original's even: written under a name free there, read again (audit 27/11 F.3).
-            (None, Some(loader)) => self.save_in_place(ctx, loader.store(), path.clone(), bytes, stop.clone()),
+            (None, Some(loader)) => self.save_in_place(ctx, loader.store(), base.clone(), path.clone(), bytes, stop.clone()),
             (None, None) => false,
         };
         if sent {
-            w.saving = true;
+            w.saving = Some((base.clone(), path.clone()));
             w.error = None;
             // Counted until written, the page closed or not: the ✕ asks meanwhile (LL3).
-            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path, phone, stop });
+            self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base, path, phone, stop });
         }
     }
 
@@ -488,13 +522,13 @@ impl crate::App {
     }
 
     /// Save as… from the editor, into a folder chosen, or with no good listing of its folder:
-    /// written there (`place`, `folder`), under a name free there: the grid may show another place,
+    /// written there (`place`, `folder`; `base`), under a name free there: the grid may show another place,
     /// whose names say nothing of that folder. `true`: sent.
-    pub(crate) fn save_in_place(&self, ctx: &egui::Context, store: crate::source::Store, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) -> bool {
+    pub(crate) fn save_in_place(&self, ctx: &egui::Context, store: crate::source::Store, base: String, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) -> bool {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.rt.spawn(async move {
             let r = crate::save_stop::write_free(&store, &path, data.to_vec(), &stop).await;
-            let _ = tx.send(crate::loader::Msg::Saved(path, r));
+            let _ = tx.send(crate::loader::Msg::Saved(base, path, r));
             ctx.request_repaint();
         });
         true
@@ -1248,7 +1282,7 @@ mod tests {
         let (to, name) = h.app.convert_dest(&w);
         assert_eq!(name, "Beach 12:30.jpg");
         h.app.convert_save_to(&h.ctx.clone(), &mut w, &to, &name, true);
-        assert!(!w.saving, "sent to be written");
+        assert!(w.saving.is_none(), "sent to be written");
         assert_eq!(w.error, Some(h.app.i18n.error(crate::fault::NAME_NOT_HERE, &name)));
         h.app.convert = Some(w);
         // Time for a write sent all the same to land, and close the page.
@@ -1461,9 +1495,9 @@ mod tests {
             for events in frames(Event::Text("p".into()), [Event::PointerMoved(at), button(true), button(false)]) {
                 h.frame(events);
             }
-            let saving = h.app.convert.as_ref().is_some_and(|w| w.saving);
+            let saving = h.app.convert.as_ref().is_some_and(|w| w.saving.is_some());
             assert_eq!(saving, written.is_some(), "{case}: Save");
-            h.until(|app| app.convert.as_ref().is_none_or(|w| !w.saving), "the file written");
+            h.until(|app| app.convert.as_ref().is_none_or(|w| w.saving.is_none()), "the file written");
             let mut names: Vec<String> = std::fs::read_dir(crate::audit_family_1::guard().join(&name)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
             names.sort();
             let mut wanted = vec!["Tramonto.jpg", "made-up.jpg"];

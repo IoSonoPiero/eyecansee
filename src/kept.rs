@@ -275,7 +275,7 @@ fn forget_broken(k: &Kept) {
 /// the save, which reads that folder again.
 pub(crate) fn retried(base: &str, path: String, renewed: Option<Store>, r: Result<(), (source::Error, Option<Box<Kept>>)>) -> Vec<crate::loader::Msg> {
     let renewed = renewed.filter(|_| r.is_ok()).map(|store| crate::loader::Msg::Renewed(base.to_string(), store));
-    renewed.into_iter().chain([crate::loader::replaced(path, r)]).collect()
+    renewed.into_iter().chain([crate::loader::replaced(base.to_string(), path, r)]).collect()
 }
 
 /// The text of the window of a kept image (Markdown): its name, the error said plainly, that the
@@ -334,9 +334,9 @@ impl App {
     /// A save that did not reach the phone or server, its image kept: the window, then the usual
     /// end of a save.
     pub(crate) fn on_not_replaced(&mut self, ctx: &egui::Context, kept: Box<Kept>) {
-        let (path, error) = (kept.path.clone(), kept.error.clone());
+        let (base, path, error) = (kept.base.clone(), kept.path.clone(), kept.error.clone());
         self.kept.push(*kept);
-        self.on_replaced(ctx, path, Err(error));
+        self.on_replaced(ctx, &base, path, Err(error));
     }
 
     /// The first kept image: what happened, where it is, and what can be done. A message as the
@@ -365,12 +365,13 @@ impl App {
             Some(Some(Choice::Retry)) => {
                 self.kept.remove(0);
                 if self.loader.is_some() {
-                    self.save_begins(&k.base, k.path.clone());
+                    self.saving.begin(&k.base, k.path.clone());
                 }
                 if let Some(loader) = &self.loader {
                     log!("save {:?}: again from {:?}", k.path, k.file);
-                    // The editor's copy: shown once it is there, as after a Save that went well.
-                    if matches!(k.send, Send::Create | Send::Again) {
+                    // The editor's copy: shown once it is there, as after a Save that went well; not
+                    // the file of that path of another place, open since.
+                    if matches!(k.send, Send::Create | Send::Again) && self.place_open(&k.base) {
                         self.select_after = Some(k.path.clone());
                     }
                     loader.replace_kept(k);
@@ -614,13 +615,13 @@ pub(crate) mod tests {
         let ok = retried("mtp://TESTPHONE0040/", "DCIM/a.jpg".into(), Some(phone.clone()), Ok(()));
         assert_eq!(ok.len(), 2, "the new session not handed to the window");
         assert!(matches!(&ok[0], Msg::Renewed(base, Store::Mtp(p)) if base == "mtp://TESTPHONE0040/" && matches!(&phone, Store::Mtp(q) if std::sync::Arc::ptr_eq(p, q))));
-        assert!(matches!(&ok[1], Msg::Replaced(path, Ok(())) if path == "DCIM/a.jpg"));
+        assert!(matches!(&ok[1], Msg::Replaced(base, path, Ok(())) if base == "mtp://TESTPHONE0040/" && path == "DCIM/a.jpg"));
         let file = PathBuf::from("/k/a.jpg-1f/a.jpg");
         let kept = Kept { store: None, base: "mtp://TESTPHONE0040/".into(), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-phone-disconnected", "x".into()), broke: Default::default(), still: None, seen: None, left: None };
         let failed = retried("mtp://TESTPHONE0040/", "DCIM/a.jpg".into(), Some(phone), Err((kept.error.clone(), Some(Box::new(kept)))));
         assert!(matches!(failed.as_slice(), [Msg::NotReplaced(_)]), "a Try again that failed handed its session");
         let server = retried("sftp://h/", "a.jpg".into(), None, Ok(()));
-        assert!(matches!(server.as_slice(), [Msg::Replaced(_, Ok(()))]));
+        assert!(matches!(server.as_slice(), [Msg::Replaced(base, _, Ok(()))] if base == "sftp://h/"));
     }
 
     /// Audit 2.29 (g): the copy of an image being sent is made also for a name Windows keeps for a

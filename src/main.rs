@@ -557,7 +557,7 @@ struct App {
     /// FFmpeg offered to save a turned video (`ffmpeg_ask`).
     ffmpeg_ask: Option<ffmpeg_ask::Ask>,
     /// Images being prepared or saved after a turn: not saved again until done (status bar).
-    saving: HashSet<String>,
+    saving: save_dialogs::saving::Saving,
     /// The image whose "Save" is being prepared, before the confirmation (status bar).
     preparing: Option<String>,
     /// What a "Save" on the grid left out or saved, shown once every save is done (`save_dialogs`).

@@ -7,6 +7,7 @@ use crate::navigation::Go;
 use crate::{App, BOLD, confirm, encode, source, transform};
 
 pub(crate) mod left;
+pub(crate) mod saving;
 mod under_way;
 
 /// What a "Save" on the grid left out or saved, for the message once every save is done: part
@@ -21,8 +22,6 @@ pub(crate) struct GridSave {
     pub(crate) not_turned: Vec<(String, source::Error)>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     pub(crate) batch_saved: Option<(transform::Op, usize, usize)>,
-    /// Of the paths in `App::saving`, from the viewer too, those of another place than the one open, and which.
-    pub(crate) elsewhere: std::collections::HashMap<String, String>,
 }
 
 /// What was asked while the image in the viewer had flips or turns not saved: done once the
@@ -79,13 +78,13 @@ impl App {
 
     /// The image in the viewer has flips or turns not saved, and not being saved.
     pub(crate) fn turn_unsaved(&self) -> bool {
-        self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.contains(&f.path))
+        self.turn_changed() && self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| !self.saving.has(&self.base, &f.path))
     }
 
     /// The image in the viewer is being saved, on leaving it or with Ctrl+S, and nothing is written
     /// yet: its file is still being prepared, or asked about.
     pub(crate) fn turn_leaving(&self) -> bool {
-        self.after_save.as_ref().is_some_and(|l| !l.writing && (self.saving.contains(&l.path) || self.save_asked(&l.path)) && self.viewed(&l.path))
+        self.after_save.as_ref().is_some_and(|l| !l.writing && (self.saving.has(&self.base, &l.path) || self.save_asked(&l.path)) && self.viewed(&l.path))
     }
 
     /// A question about the file prepared of `path` is open: "Save over the original", or the
@@ -203,7 +202,7 @@ impl App {
         }
         let Some(loader) = &self.loader else { return };
         // Images still being saved stay out: they would be turned twice.
-        let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.contains(p));
+        let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.holds(&self.base, p));
         // One folder: the reason, if any, is the same for all.
         let refused = paths.first().and_then(|p| loader.no_overwrite(p));
         let (ok, skipped): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| refused.is_none() && self.may_turn(p, op));
@@ -251,7 +250,7 @@ impl App {
         match confirm::yes_no(ctx, "batch-turn", confirm::Ask::warning(label.clone(), text), yes, !ok.is_empty(), no, keys, true) {
             Some(true) => {
                 log!("transform {op:?} on {} images, {how:?}", ok.len());
-                self.saving.extend(ok.iter().cloned());
+                ok.iter().for_each(|p| self.saving.begin(&self.base, p.clone()));
                 ok.iter().for_each(|p| self.note_original(&self.base, p));
                 loader.replace(ok, transform::Turn::default().then(op), how);
                 self.grid_save.batch_saved.get_or_insert((op, 0, 0));
@@ -312,7 +311,7 @@ impl App {
             && self.files().get(current).is_some_and(|f| {
                 self.loader.as_ref().is_some_and(|l| l.can_overwrite(&f.path))
                     && self.can_change(&f.path)
-                    && !self.saving.contains(&f.path)
+                    && !self.saving.holds(&self.base, &f.path)
                     && (encode::saves_back(self.real_name(&f.path)) || crate::video_turn::turned_by(&f.path, transform::Op::Cw))
                     && !source::in_trash(&f.path)
             })
@@ -352,6 +351,12 @@ impl App {
         }
         if !self.can_save() {
             self.forget_leaving();
+            // Being saved already: that is why, whatever else it is.
+            let shown = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
+            if let Some(path) = shown.filter(|p| self.turn_changed() && self.save_ready.is_none() && self.saving.holds(&self.base, p)) {
+                self.tell_being_saved(&path);
+                return;
+            }
             // Changed but not saveable over itself: say why and offer "Save as…".
             let text = if !self.turn_changed() || self.save_ready.is_some() {
                 None
@@ -382,7 +387,7 @@ impl App {
         let Some(loader) = &self.loader else { return };
         log!("prepare {path:?} {:?}", self.turn);
         loader.prepare(path.clone(), self.turn, self.page_on_screen(&path), self.pages_seen(&path), false);
-        self.saving.insert(path.clone());
+        self.saving.begin(&self.base, path.clone());
         self.preparing = Some(path);
     }
 
@@ -416,7 +421,7 @@ impl App {
                 }
                 // Saved on the way out of the image: what was asked once it is written.
                 self.after_save.iter_mut().filter(|l| l.path == path).for_each(|l| l.writing = true);
-                self.saving.insert(path);
+                self.saving.begin(&self.base, path);
                 self.save_ready = None;
             }
             Some(false) => (self.save_ready, self.after_save) = (None, None),
@@ -792,6 +797,8 @@ mod leave_tests;
 #[cfg(test)]
 mod left_tests;
 #[cfg(test)]
+mod two_places_tests;
+#[cfg(test)]
 mod under_way_tests;
 
 #[cfg(test)]
@@ -836,7 +843,7 @@ pub(crate) mod tests {
         h.until(|a| a.files().len() == 2, "both listed");
         h.keep_painted = true;
         let paths: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
-        h.app.saving.extend(paths.iter().cloned());
+        paths.iter().for_each(|p| h.app.saving.begin(&h.app.base, p.clone()));
         for (lang, all, said) in [("en", true, "A save of these 2 images is still in progress."), ("it", true, "Il salvataggio di queste 2 immagini è ancora in corso."), ("en", false, "A save of a.png is still in progress."), ("it", false, "Un salvataggio di a.png è ancora in corso.")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             h.app.focus = crate::Focus::Grid;

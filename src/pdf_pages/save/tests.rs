@@ -811,8 +811,8 @@ fn the_x_waits_for_the_file_being_written() {
 /// The end of a new file kept from the app, as a slow place keeps it: for the app the file is still
 /// being written, until the test hands an end over.
 struct Held {
-    /// The path asked for.
-    asked: String,
+    /// Its place and the path asked for.
+    asked: (String, String),
     /// Its true end: the file is written.
     end: Result<String, Error>,
     /// Whatever else was sent meanwhile is not lost.
@@ -833,7 +833,7 @@ fn held(h: &mut Harness, what: Ask) -> Held {
     h.app.tx = app;
     loop {
         match rest.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)).expect("the end of the new file") {
-            Msg::Saved(asked, end) => return Held { asked, end, _rest: rest },
+            Msg::Saved(base, asked, end) => return Held { asked: (base, asked), end, _rest: rest },
             other => h.app.tx.send(other).unwrap(),
         }
     }
@@ -889,7 +889,11 @@ fn the_x_while_a_new_file_is_written() {
         if end == End::Written {
             h.key(Key::Escape);
             assert!(!h.app.ending.quit_jobs.asking && as_it_was(&h), "{tag}: Keep saving");
-            h.app.tx.send(Msg::Saved(new.asked, new.end)).unwrap();
+            // The same path of another place is another file.
+            h.app.tx.send(Msg::Saved("sftp://elsewhere.invalid/".into(), new.asked.1.clone(), Ok(new.asked.1.clone()))).unwrap();
+            h.frame(Vec::new());
+            assert!(as_it_was(&h) && h.app.ending.quit_jobs.saves.len() == 1, "{tag}: ended by the file of another place");
+            h.app.tx.send(Msg::Saved(new.asked.0, new.asked.1, new.end)).unwrap();
             (0..3).for_each(|_| h.frame(Vec::new()));
             assert_eq!(names(file.parent().unwrap()).len(), 3, "{tag}");
             the_x_after_the_file(&mut h, &case);
@@ -929,7 +933,7 @@ fn the_x_after_the_file(h: &mut Harness, case: &Case) {
 }
 
 /// "Close EyeCanSee" to the question, then the end of the file `asked` for, as `case.end` has it.
-fn close_eyecansee(h: &mut Harness, case: &Case, asked: String) {
+fn close_eyecansee(h: &mut Harness, case: &Case, (base, asked): (String, String)) {
     let Case { tag, changed, to_grid, end, .. } = case;
     // The button not highlighted.
     h.key(Key::ArrowLeft);
@@ -939,9 +943,9 @@ fn close_eyecansee(h: &mut Harness, case: &Case, asked: String) {
     assert!(!h.close() && !h.app.ending.quit_jobs.asking, "{tag}: a ✕ while the file stops: closed, or asked again");
     let stopped = || Err((crate::save_stop::STOPPED, String::new()));
     match end {
-        End::Stopped => h.app.tx.send(Msg::Saved(asked.clone(), stopped())).unwrap(),
+        End::Stopped => h.app.tx.send(Msg::Saved(base.clone(), asked.clone(), stopped())).unwrap(),
         // Made up: an error of the write's own.
-        End::Failed => h.app.tx.send(Msg::Saved(asked.clone(), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap(),
+        End::Failed => h.app.tx.send(Msg::Saved(base.clone(), asked.clone(), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap(),
         // Past `quit_jobs::CLOSE_AT_MOST`.
         _ => h.clock = Some(1041.0),
     }
@@ -975,7 +979,11 @@ fn close_eyecansee(h: &mut Harness, case: &Case, asked: String) {
         h.app.close_pdf_pages();
         h.app.open_convert(h.app.files().iter().find(|f| f.path.ends_with("a.png")).map(|f| f.path.clone()));
         h.frame(Vec::new());
-        h.app.tx.send(Msg::Saved(asked, stopped())).unwrap();
+        // The same path of another place is another file.
+        h.app.tx.send(Msg::Saved("sftp://elsewhere.invalid/".into(), asked.clone(), Ok(asked.clone()))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.convert.is_some() && h.app.ending.quit_jobs.saves.len() == 1, "{tag}: the file let go ended by the file of another place");
+        h.app.tx.send(Msg::Saved(base, asked, stopped())).unwrap();
         (0..2).for_each(|_| h.frame(Vec::new()));
         assert!(h.app.convert.is_some() && h.app.ending.quit_jobs.saves.is_empty(), "{tag}: the end of the file let go");
         return;
@@ -1111,5 +1119,23 @@ fn a_pdf_too_large_for_the_memory_says_so_of_a_pdf() {
         let i18n = I18n::new(lang);
         let said = i18n.t(id);
         assert!(said.contains("PDF") && said != i18n.t("pages-too-large"), "{lang}: {said}");
+    }
+}
+
+/// A PDF of the same path saved in another place ("Try again" of one kept): the pages open here stay,
+/// with their changes.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_of_another_place_leaves_the_pages() {
+    if own("a_save_of_another_place_leaves_the_pages") {
+        return;
+    }
+    let (mut h, _) = opened("pages-elsewhere", &fake::file(3, None));
+    without_2(&mut h);
+    let (base, path) = (h.app.base.clone(), h.app.pdf_pages.page.as_ref().unwrap().path.clone());
+    for (at, open) in [("sftp://elsewhere.invalid/".to_string(), true), (base, false)] {
+        h.app.tx.send(Msg::Replaced(at, path.clone(), Ok(()))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.pdf_pages.page.is_some(), open);
     }
 }

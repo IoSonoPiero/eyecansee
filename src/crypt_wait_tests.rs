@@ -172,7 +172,7 @@ fn a_job_about_to_start() {
     let queued = h.app.i18n.t("tb-off-busy");
     type Set = fn(&mut crate::App, String);
     let states: [(&str, Set); 3] = [
-        ("being written", |app, a| _ = app.saving.insert(a)),
+        ("being written", |app, a| app.saving.begin(&app.base, a)),
         ("about to be asked", |app, a| app.batch_turn = Some((vec![a], Op::Cw))),
         ("a copy about to start", |app, _| app.paste_ask = Some(crate::file_dialogs::PasteAsk { dir: String::new(), conflicts: None, choices: Default::default(), all: false, dropped: None })),
     ];
@@ -183,7 +183,7 @@ fn a_job_about_to_start() {
         (h.app.batch_turn, h.app.paste_ask) = (None, None);
     }
     crate::crypt_app::tests::asked(&mut h, "a.png");
-    h.app.saving.insert(a.clone());
+    h.app.saving.begin(&h.app.base, a.clone());
     crate::crypt_app::tests::press(&mut h, "crypt-go-destroy");
     h.frame(Vec::new());
     assert!(h.app.crypt.job.is_none() && h.app.crypt.encrypt.is_some(), "started under a save");

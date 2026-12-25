@@ -81,7 +81,7 @@ impl App {
             save_ready: None,
             save_big: None,
             ffmpeg_ask: None,
-            saving: HashSet::new(),
+            saving: Default::default(),
             preparing: None,
             grid_save: Default::default(),
             held: None,

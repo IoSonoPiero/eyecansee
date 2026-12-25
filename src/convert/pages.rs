@@ -69,8 +69,8 @@ impl App {
     }
 
     /// Save pressed with all the pages: the original read again, its pages made one after the
-    /// other and written as the new file `path` of `to`, under a name free there. `true`: started.
-    pub(super) fn save_all_pages(&self, ctx: &egui::Context, w: &Window, to: Store, path: String, stop: Stop) -> bool {
+    /// other and written as the new file `path` of `to`, the place `base`, under a name free there. `true`: started.
+    pub(super) fn save_all_pages(&self, ctx: &egui::Context, w: &Window, (to, base): (Store, String), path: String, stop: Stop) -> bool {
         let Some(loader) = &self.loader else { return false };
         let (from, original) = (loader.store(), w.path.clone());
         let (options, shown, anyway) = (w.options, w.at.unwrap_or(0), crate::view_memory::anyway(&self.base, &w.path, false));
@@ -88,7 +88,7 @@ impl App {
                 Ok(data) => crate::save_stop::write_free(&to, &path, data, &stop).await,
                 Err(e) => Err(e),
             };
-            let _ = tx.send(crate::loader::Msg::Saved(path, r));
+            let _ = tx.send(crate::loader::Msg::Saved(base, path, r));
             ctx.request_repaint();
         });
         true

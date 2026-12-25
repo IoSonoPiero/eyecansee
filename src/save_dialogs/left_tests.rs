@@ -77,7 +77,7 @@ fn left_while_it_is_prepared() {
     // Written: left at once, as before.
     let (_, mut h) = turned("leave-wait-written");
     let path = h.app.files()[0].path.clone();
-    h.app.saving.insert(path.clone());
+    h.app.saving.begin(&h.app.base, path.clone());
     h.app.after_save = Some(h.app.leaving(After::Close, path, Deletion::SystemTrash));
     h.app.after_save.iter_mut().for_each(|l| l.writing = true);
     h.app.go(Go::Next);
@@ -386,36 +386,6 @@ fn another_place_under_it() {
     }
 }
 
-/// Another place open before the file is written, on a file of the same path: not turned until that
-/// save is over, and told, or the turn would go without a question (`App::saving` has the path only).
-#[test]
-#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn the_same_path_elsewhere_not_turned_until_it_is_saved() {
-    if own_folder("save_dialogs::left_tests::the_same_path_elsewhere_not_turned_until_it_is_saved") {
-        return;
-    }
-    let (dir, mut h, answers) = left_reading("left-same-path");
-    h.key(Key::Escape);
-    let ready = made(&answers);
-    h.app.base = "made-up://elsewhere/".into();
-    h.app.activate(0);
-    answered_until(&mut h, &answers, "the file there shown", |a| a.zoom_of == Some(0));
-    h.app.act = Some(Act::Transform(Op::Half, None));
-    h.frame(Vec::new());
-    h.frame(Vec::new());
-    let text = h.app.i18n.t_args("batch-busy", &[("n", "1"), ("name", "a\\.png")]);
-    assert!(viewed(&h).as_deref() == Some("a.png") && h.app.turn.is_none(), "turned");
-    assert!(h.app.notice.as_ref().is_some_and(|n| n.text == text), "not told");
-    h.key(Key::Escape);
-    h.app.tx.send(ready).unwrap();
-    saved_at_last(&mut h, &answers);
-    assert!(size(&dir.join("a.png")) == (6, 8), "not saved");
-    // Free again once that save is over.
-    h.app.act = Some(Act::Transform(Op::Half, None));
-    h.frame(Vec::new());
-    assert!(h.app.turn_unsaved(), "not turned once saved");
-}
-
 /// Gone back to while it is saved: a turn there would go with the file written, so it is told that
 /// the save is not over, and Ctrl+Z changes nothing. Once saved it turns as ever.
 #[test]
@@ -556,7 +526,7 @@ fn a_save_from_the_grid_meanwhile() {
     h.key(Key::Escape);
     let ready = made(&answers);
     let b = h.app.files()[1].path.clone();
-    h.app.saving.insert(b.clone());
+    h.app.saving.begin(&h.app.base, b.clone());
     h.app.grid_save.batch_saved = Some((Op::FlipH, 0, 0));
     let turn = crate::transform::Turn::default().then(Op::FlipH);
     h.app.loader.as_ref().unwrap().replace(vec![b], turn, Deletion::SystemTrash);

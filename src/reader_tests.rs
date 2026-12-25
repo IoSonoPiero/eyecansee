@@ -637,7 +637,7 @@ fn an_error_of_the_slideshow_is_said_as_it_ends() {
     let ctx = h.ctx.clone();
     let [a, b] = [0, 1].map(|i| h.app.files()[i].path.clone());
     let failed = |h: &mut Harness| {
-        h.app.on_replaced(&h.ctx.clone(), b.clone(), Err(("error-detail", "made-up server: no answer".into())));
+        h.app.on_replaced(&h.ctx.clone(), &h.app.base.clone(), b.clone(), Err(("error-detail", "made-up server: no answer".into())));
         h.app.error.clone().expect("no error of the Save")
     };
     for viewer in [false, true] {

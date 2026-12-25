@@ -12,41 +12,10 @@ use crate::transfer::{Choice, Clip, Dest};
 use crate::{App, source};
 
 impl App {
-    /// The file `path` of the place `base` is being saved. `App::saving` holds paths alone: those
-    /// of another place are told by `GridSave::elsewhere`.
-    pub(crate) fn being_saved_in(&self, base: &str, path: &str) -> bool {
-        let bare = crate::address::without_password;
-        self.saving.contains(path) && bare(self.grid_save.elsewhere.get(path).unwrap_or(&self.base)) == bare(base)
-    }
-
-    /// A save of `path` begins, of the place `base`, which may not be the one open.
-    pub(crate) fn save_begins(&mut self, base: &str, path: String) {
-        let bare = crate::address::without_password;
-        if bare(base) != bare(&self.base) {
-            self.grid_save.elsewhere.insert(path.clone(), base.to_string());
-        }
-        self.saving.insert(path);
-    }
-
-    /// Another place is about to open: the saves under way are of this one.
-    pub(crate) fn saves_stay_behind(&mut self) {
-        self.forget_saves_done();
-        for path in &self.saving {
-            self.grid_save.elsewhere.entry(path.clone()).or_insert_with(|| self.base.clone());
-        }
-    }
-
-    /// In every frame: the next save of a path is not taken for one of another place; and where an
-    /// original left by a save cut short goes, as the Options say now.
-    pub(crate) fn forget_saves_done(&mut self) {
-        crate::save_left::follow(&self.settings);
-        self.grid_save.elsewhere.retain(|path, _| self.saving.contains(path));
-    }
-
     /// In the status bar of the viewer: `path`, shown, is being saved, with the circle of the
     /// grid's bar, or has changes not saved.
     pub(crate) fn save_status(&self, ui: &mut egui::Ui, path: &str) {
-        let saving = self.being_saved_in(&self.base, path);
+        let saving = self.saving.has(&self.base, path);
         if !saving && !self.turn_changed() {
             return;
         }
@@ -65,8 +34,8 @@ impl App {
     /// (ending in "/"), a file in it at any depth.
     pub(crate) fn saves_in(&self, base: &str, path: &str) -> bool {
         match path.ends_with('/') {
-            true => self.saving.iter().any(|p| p.starts_with(path) && self.being_saved_in(base, p)),
-            false => self.being_saved_in(base, path),
+            true => self.saving.held_in(base).any(|p| p.starts_with(path)),
+            false => self.saving.holds(base, path),
         }
     }
 
@@ -88,8 +57,8 @@ impl App {
 
     /// The message of a photo still being saved, about the files in `busy` that are.
     fn tell_saves_under_way(&mut self, base: &str, busy: &[String]) {
-        let saved = |p: &&String| self.being_saved_in(base, p) && busy.iter().any(|b| b == *p || (b.ends_with('/') && p.starts_with(b.as_str())));
-        let mut files: Vec<&String> = self.saving.iter().filter(saved).collect();
+        let saved = |p: &&str| busy.iter().any(|b| b == *p || (b.ends_with('/') && p.starts_with(b.as_str())));
+        let mut files: Vec<&str> = self.saving.held_in(base).filter(saved).collect();
         files.sort();
         let name = files.first().map_or(String::new(), |p| md(source::name(p)));
         let text = self.i18n.t_args("batch-busy", &[("n", &files.len().to_string()), ("name", &name)]);
@@ -126,7 +95,7 @@ impl App {
     /// The item of the folder `dir` of `base` that `from` would replace, or merge into, if it is, or
     /// holds, a file being saved. With other capitals too, which some places take for one name.
     fn replaced_while_saved(&self, base: &str, dir: &str, from: &str) -> Option<String> {
-        self.saving.iter().filter(|p| self.being_saved_in(base, p)).find_map(|p| {
+        self.saving.held_in(base).find_map(|p| {
             let rest = p.strip_prefix(dir)?;
             let (first, folder) = rest.split_once('/').map_or((rest, ""), |(first, _)| (first, "/"));
             (from.ends_with('/') != folder.is_empty() && source::same_name(first, source::name(from))).then(|| format!("{dir}{first}{folder}"))

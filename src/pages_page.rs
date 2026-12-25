@@ -16,6 +16,7 @@ use crate::frames::{Pages, Sequence};
 use crate::i18n::I18n;
 use crate::loader::Msg;
 use crate::pages_jobs::{self, Choice, Op};
+use crate::save_dialogs::saving::same_place;
 use crate::save_dialogs::{After, md};
 use crate::save_stop::Stop;
 use crate::small_pages::{KEPT, Pictures, SIDE, Small};
@@ -160,7 +161,7 @@ impl App {
     /// The file of the window: the one the viewer has, else read, once no save of it is under way.
     fn read_for_pages(&mut self, ctx: &egui::Context, w: &mut Window) {
         let come = match &w.file {
-            File::Wait if self.saving.contains(&w.path) => return,
+            File::Wait if self.saving.holds(&self.base, &w.path) => return,
             File::Wait => match self.frames.read.get(&w.path).filter(|s| matches!(***s, Sequence::Pages(_))) {
                 Some(seq) => Ok(seq.clone()),
                 None => {
@@ -207,33 +208,33 @@ impl App {
         let asked = format!("{}{}", source::parent(&w.path), new_name(&self.i18n, &w.path, &keep));
         let (op, stop, tx, seq) = (loader.store(), Stop::default(), self.tx.clone(), seq.clone());
         log!("pages: {} of {:?} into {asked:?}", keep.len(), w.path);
-        self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: asked.clone(), phone: matches!(op, source::Store::Mtp(_)), stop: stop.clone() });
+        self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: self.base.clone(), path: asked.clone(), phone: matches!(op, source::Store::Mtp(_)), stop: stop.clone() });
         self.page_choice.writing = Some(Writing { asked: asked.clone(), base: self.base.clone(), stop: stop.clone() });
-        let ctx = ctx.clone();
+        let (ctx, base) = (ctx.clone(), self.base.clone());
         self.rt.spawn(async move {
             let r = pages_jobs::extract(&op, &asked, seq, keep, &stop).await;
-            let _ = tx.send(Msg::Saved(asked, r));
+            let _ = tx.send(Msg::Saved(base, asked, r));
             ctx.request_repaint();
         });
     }
 
-    /// The end of a file saved, `asked` for: `true` if it was that of Extract. In the grid the new
+    /// The end of a file saved, `asked` for in the place `base`: `true` if it was that of Extract. In the grid the new
     /// file is selected; the viewer stays on the original and the status bar says its name. Those of
     /// the pages of a PDF have their own.
-    pub(crate) fn on_extracted(&mut self, ctx: &egui::Context, asked: &str, r: &Result<String, Error>) -> bool {
+    pub(crate) fn on_extracted(&mut self, ctx: &egui::Context, base: &str, asked: &str, r: &Result<String, Error>) -> bool {
         #[cfg(feature = "pdf")]
-        if self.on_pdf_saved(ctx, asked, r) {
+        if self.on_pdf_saved(ctx, base, asked, r) {
             return true;
         }
-        let Some(job) = self.page_choice.writing.take_if(|j| j.asked == asked) else { return false };
-        self.ending.quit_jobs.saved(asked);
+        let Some(job) = self.page_choice.writing.take_if(|j| j.asked == asked && same_place(&j.base, base)) else { return false };
+        self.ending.quit_jobs.saved(base, asked);
         match r {
             Ok(path) => {
                 log!("pages: saved {path:?}");
                 self.page_choice.window = None;
                 self.status.status_note = Some(self.i18n.t_plain("pages-extracted", &[("name", source::name(path))]));
                 self.status.note_until = Some(ctx.input(|i| i.time) + 8.0);
-                if job.base == self.base {
+                if self.place_open(&job.base) {
                     if self.viewing.is_none() && source::parent(path) == self.dir {
                         self.select_after = Some(path.clone());
                     }
@@ -278,12 +279,12 @@ impl App {
         log!("pages: {} removed from {:?}, {} left, {how:?}", gone.len(), w.path, keep.len());
         let (op, base, path, seq) = (loader.store(), self.base.clone(), w.path.clone(), seq.clone());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        self.saving.insert(path.clone());
+        self.saving.begin(&self.base, path.clone());
         self.note_original(&base, &path);
         self.frames.removing(&path, Some(gone));
         self.rt.spawn(async move {
             let r = pages_jobs::remove(&op, &base, &path, seq, keep, how).await;
-            let _ = tx.send(crate::loader::replaced(path, r));
+            let _ = tx.send(crate::loader::replaced(base, path, r));
             ctx.request_repaint();
         });
         true

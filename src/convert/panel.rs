@@ -314,7 +314,7 @@ impl App {
                     ui.set_width(address);
                     folder::address_line(ui, shown);
                 });
-                w.browse |= ui.add_enabled(!w.saving, egui::Button::new(browse)).clicked();
+                w.browse |= ui.add_enabled(w.saving.is_none(), egui::Button::new(browse)).clicked();
             });
             let label = ui.label(name("convert-name"));
             ui.add(egui::TextEdit::singleline(&mut w.name).id_salt("save-as-name").desired_width(f32::INFINITY)).labelled_by(label.id);
@@ -354,14 +354,14 @@ impl App {
     /// Save and Cancel at the right end of `rect`: the one pressed. The sign of the work while saving
     /// goes before them, and moves neither.
     fn save_cancel(&self, ui: &mut egui::Ui, w: &Window, rect: Rect) -> Option<Press> {
-        let ready = w.result_ready() && !w.saving && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
+        let ready = w.result_ready() && w.saving.is_none() && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
         at(ui, rect, "buttons", |ui| {
             let (save, cancel) = (self.i18n.t("convert-save"), self.i18n.t("convert-cancel"));
             ui.horizontal(|ui| {
                 let (gap, pad, spinner) = (ui.spacing().item_spacing.x, ui.spacing().button_padding.x, ui.spacing().interact_size.y);
                 let before = rect.width() - wide(ui, &save) - wide(ui, &cancel) - 4.0 * pad - gap;
-                ui.add_space(before - if w.saving { spinner + gap } else { 0.0 });
-                if w.saving {
+                ui.add_space(before - if w.saving.is_some() { spinner + gap } else { 0.0 });
+                if w.saving.is_some() {
                     ui.add(egui::Spinner::new().size(spinner));
                 }
                 let mut press = None;
@@ -369,7 +369,7 @@ impl App {
                     press = Some(Press::Save);
                 }
                 // Not while the file is being written: it would be written all the same.
-                if ui.add_enabled(!w.saving, egui::Button::new(cancel)).clicked() {
+                if ui.add_enabled(w.saving.is_none(), egui::Button::new(cancel)).clicked() {
                     press = Some(Press::Cancel);
                 }
                 press

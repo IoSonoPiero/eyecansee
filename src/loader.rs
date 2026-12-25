@@ -371,10 +371,10 @@ impl Loader {
     /// free then (D17, `replace::write_beside`); the path written is in `Msg::Saved`. `stop` ends it,
     /// the file cut short removed (`save_stop`).
     pub fn save(&self, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) {
-        let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
+        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
             let r = crate::save_stop::write_beside(&op, &path, data.to_vec(), &stop).await;
-            let _ = tx.send(Msg::Saved(path, r));
+            let _ = tx.send(Msg::Saved(base, path, r));
             ctx.request_repaint();
         });
     }

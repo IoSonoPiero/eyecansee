@@ -175,7 +175,7 @@ fn audit_5_15_a_save_on_closing_while_the_last_save_is_sent() {
     h.until(|app| app.saving.is_empty() && app.editor.as_ref().is_some_and(|w| w.ready.is_none() && w.copy.done.is_some()), "the copy written");
     // The copy written is still being sent, as `kept::send` keeps it in `saving` until it is there.
     let copy = h.app.editor.as_ref().unwrap().copy.done.as_ref().unwrap().path.clone();
-    h.app.saving.insert(copy);
+    h.app.saving.begin(&h.app.base, copy);
     red_cover(&mut h);
     h.key(Key::Escape);
     h.frame(Vec::new());
@@ -254,12 +254,12 @@ fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
     // A save under way, made up: counted by hand; its answer below, a failure, made up too.
     let path = format!("{}.made-up", h.app.editor.as_ref().unwrap().path);
-    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: path.clone(), ..Default::default() });
+    h.app.save_as_made_up(&path, false);
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
-    h.app.tx.send(crate::loader::Msg::Saved(path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+    h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
     for _ in 0..3 {
         h.frame(Vec::new());
         assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed after a Save as… that failed, the drawing lost");
@@ -293,13 +293,13 @@ fn slow_save_as_then_close(how: &str) {
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
     // A save held by a slow place, made up: counted by hand.
     h.clock = Some(1000.0);
-    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: "made-up.png".into(), phone: how == "phone", ..Default::default() });
+    h.app.save_as_made_up("made-up.png", how == "phone");
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
     if how == "stopped" {
-        h.app.tx.send(crate::loader::Msg::Saved("made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
+        h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), "made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
     } else {
         h.clock = Some(1000.0 + 41.0);
     }
@@ -532,7 +532,7 @@ fn the_tip_of_overwrite_off_has_no_stars() {
     editor(&mut h, "a.png", Tool::Select);
     red_cover(&mut h);
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     h.frame(Vec::new());
     // Every tip shown, as if the pointer rested on each widget.
     h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
@@ -566,7 +566,7 @@ fn overwrite_off_while_the_original_is_saved_says_why() {
     editor(&mut h, "a.png", Tool::Select);
     red_cover(&mut h);
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
     h.keep_painted = true;
     for lang in ["en", "it"] {

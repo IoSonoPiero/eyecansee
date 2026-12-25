@@ -147,7 +147,7 @@ impl App {
     pub(super) fn editor_waits(&mut self, w: &mut Window) {
         let Some(loader) = self.loader.as_ref().filter(|_| w.waits) else { return };
         let tiff = self.page_count(&w.path).is_some() || Format::of_file(self.real_name(&w.path)) == Some(Format::Tiff);
-        if tiff && self.saving.contains(&w.path) {
+        if tiff && w.place.as_ref().is_some_and(|p| self.saving.has(&p.base, &w.path)) {
             return;
         }
         w.waits = false;

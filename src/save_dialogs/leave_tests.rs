@@ -380,7 +380,7 @@ fn a_turn_being_written_stays_with_its_file() {
     for close in [false, true] {
         let mut h = turned_in(&folder(if close { "leave-written-grid" } else { "leave-written-video" }, &["a.png", "b.mp4"]));
         let path = h.app.files()[0].path.clone();
-        h.app.saving.insert(path);
+        h.app.saving.begin(&h.app.base, path);
         if close {
             h.app.close_viewer();
             h.app.saving.clear();

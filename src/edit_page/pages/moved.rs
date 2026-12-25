@@ -247,7 +247,7 @@ fn opened_while_the_file_is_written() {
     for (n, (gone, left, page)) in [(vec![0], vec![1, 2, 3], 3), (vec![3], vec![0, 1, 2], 2)].into_iter().enumerate() {
         let (file, mut h) = on_page(&format!("moved-writing-{n}"), "scan.tif", &before, 3);
         let path = h.app.files()[0].path.clone();
-        h.app.saving.insert(path.clone());
+        h.app.saving.begin(&h.app.base, path.clone());
         h.app.frames.removing(&path, Some(gone));
         h.app.open_editor(None, Tool::Select);
         for _ in 0..20 {
@@ -256,7 +256,7 @@ fn opened_while_the_file_is_written() {
         }
         assert!(h.app.editor.as_ref().is_some_and(|w| !w.read()), "read before the file was written");
         std::fs::write(&file, kept(&left)).unwrap();
-        h.app.on_replaced(&h.ctx.clone(), path, Ok(()));
+        h.app.on_replaced(&h.ctx.clone(), &h.app.base.clone(), path, Ok(()));
         h.until(|a| a.editor.as_ref().is_some_and(|w| w.read()), "the page in the editor");
         assert_eq!(picture(&h), decoded(&before, page));
         h.frame(Vec::new());

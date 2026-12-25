@@ -188,8 +188,8 @@ impl App {
         self.page_choice.close();
         // Save chosen on leaving an image of the place left: it goes on there.
         self.leave_the_save();
-        self.saves_stay_behind();
         (self.save_ready, self.after_save, self.after_turn, self.ffmpeg_ask) = (None, None, None, None);
+        self.forget_by_path();
         if let Some(w) = self.duplicates.take() {
             w.stop();
         }
@@ -201,6 +201,18 @@ impl App {
         {
             w.place = Some(crate::edit_page::Place { store: loader.store(), base: self.base.clone() });
         }
+    }
+
+    /// What is known of the files of the place left by their path alone: the other place may have the
+    /// same paths, for other files.
+    fn forget_by_path(&mut self) {
+        (self.held, self.turn_saved_as, self.preparing, self.video_place) = (None, None, None, None);
+        (self.turn_steps, self.animated) = Default::default();
+        self.real_names.clear();
+        self.own_sizes.clear();
+        self.motion.read.clear();
+        (self.pano.view, self.pano.read) = Default::default();
+        self.frames.place_left();
     }
 
     pub(crate) fn maintain(&mut self) {
