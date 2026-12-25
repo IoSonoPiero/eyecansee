@@ -161,9 +161,7 @@ impl Op {
         for (path, content) in now.iter().filter(|(p, _)| !p.ends_with('/')) {
             // An original seen again next to the new file that took its name: "x (2).jpg" (D328).
             let second = opened && path.contains(" (2)") && before.get(&path.replace(" (2)", "")) == Some(content);
-            // An original in doubt goes to a trash also with the Options that delete for good (SALEDI).
-            let kept = opened && (path.starts_with(IN_TRASH) || path.contains(crate::source::TRASH_DIR)) && before.values().any(|c| c == content);
-            let as_known = second || kept || before.get(path) == Some(content) || done.get(path) == Some(content);
+            let as_known = second || before.get(path) == Some(content) || done.get(path) == Some(content);
             // The trash takes the name with an empty file first, then renames the item onto it.
             let taking = path.starts_with(IN_TRASH) && content.is_empty();
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
