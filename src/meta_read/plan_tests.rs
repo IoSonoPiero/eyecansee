@@ -56,6 +56,15 @@ fn rw2_sensor_to_the_end_and_its_preview() {
     assert_eq!(skipped("a.rw2", &bytes), [200 + jpeg.len()..5200, 10_000 + FIRST..40_000]);
 }
 
+/// The two tags of an RW2 in another RAW file (a Kodak DCR has 0x0118, the lowest sample value, 0):
+/// not where its sensor data starts, nor a preview. Only its strips are skipped.
+#[test]
+fn rw2_tags_of_another_raw_file() {
+    let dir = ifd(&[(0x002E, UNDEFINED, 5000, 200), (0x0111, LONG, 1, 20_000), (0x0117, LONG, 1, 10_000), (0x0118, LONG, 1, 0)], 0);
+    let bytes = file(40_000, &[(0, b"II*\0\x08\0\0\0"), (8, &dir), (200, &jpeg_start(100))]);
+    assert_eq!(skipped("a.dcr", &bytes), [20_000 + FIRST..30_000]);
+}
+
 /// Tiles one byte apart (padding to an even place) are one part; a directory of thousands of
 /// entries is not one; the "next" link of the EXIF directory is not followed.
 #[test]
