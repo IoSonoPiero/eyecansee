@@ -511,7 +511,7 @@ impl App {
             self.page_found_at(&target, p.at);
         }
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        self.saving.begin(&base, target.clone());
+        self.saving.begin_as(&base, target.clone(), p.send == Send::Create);
         // The file saved last (the copy, or the original overwritten) is what the grid
         // selects and the viewer shows once the editor is closed (issue #98); only if the
         // grid still shows that place.

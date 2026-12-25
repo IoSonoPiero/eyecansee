@@ -19,6 +19,8 @@ pub(crate) struct Hidden {
     pass_at: Option<f64>,
     /// A close held back, to give again until a frame is drawn.
     held: bool,
+    /// A save waited for has failed since the last frame drawn: a close waits for one, for it to be seen.
+    failed: bool,
 }
 
 impl App {
@@ -46,26 +48,31 @@ impl App {
     fn close_while_hidden(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let alone = self.ending.hidden.pass_at.is_some_and(|at| at != ctx.input(|i| i.time));
         if !alone {
-            self.ending.hidden.held = false;
+            (self.ending.hidden.held, self.ending.hidden.failed) = (false, false);
             return;
+        }
+        // "Close EyeCanSee" answered: it closes as soon as the file is saved, seen or not.
+        if let Some(now) = self.ending.hidden.pass_at
+            && self.end_the_wait_hidden(ctx, now)
+        {
+            log!("a save failed while the window is not shown: the window asked to come up");
+            self.ending.hidden.failed = true;
+            come_up(ctx, frame);
         }
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        // One held back too: what it waited for may have ended meanwhile.
+        if !self.close_would_ask() {
+            log!("close while the window is not shown: nothing to ask, closing");
+            self.ending.hidden.held = false;
+            return;
+        }
         if !self.ending.hidden.held {
-            if !self.close_would_ask() {
-                log!("close while the window is not shown: nothing to ask, closing");
-                return;
-            }
             log!("close while the window is not shown: held back, the window asked to come up");
             self.ending.hidden.held = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            #[cfg(target_os = "linux")]
-            crate::window_front::bring(ctx, frame, None);
+            come_up(ctx, frame);
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = frame;
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
     }
 
@@ -73,8 +80,18 @@ impl App {
     /// (the editor, Save as…, the pages of a PDF), a job under way. Wider than the questions: a
     /// close held back for nothing only shows the window, which then closes.
     fn close_would_ask(&self) -> bool {
-        self.holds_outside() || self.turn_unsaved() || self.transfer.is_some() || self.undoing_files() || self.batch.is_some() || !self.quit_jobs().is_empty()
+        self.holds_outside() || self.turn_unsaved() || self.transfer.is_some() || self.undoing_files() || self.batch.is_some() || self.jobs_would_ask() || self.ending.hidden.failed
     }
+}
+
+/// The window asked to come up, not shown.
+fn come_up(ctx: &egui::Context, frame: &eframe::Frame) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    #[cfg(target_os = "linux")]
+    crate::window_front::bring(ctx, frame, None);
+    #[cfg(not(target_os = "linux"))]
+    let _ = frame;
 }
 
 /// A real window, not shown, then closed.

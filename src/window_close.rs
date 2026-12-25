@@ -149,6 +149,19 @@ impl App {
         self.settings.close_to_grid && self.ending.quitting.is_none()
     }
 
+    /// The ✕ does not close EyeCanSee now, only the page in front: Save as… and the duplicates always,
+    /// the pages of a PDF, the editor and the viewer with "goes back to the grid" on. What is being
+    /// saved goes on. Not the second ✕ over a PDF being written, whose page waits for its end: it may
+    /// never come.
+    pub(crate) fn x_goes_back(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return self.step_back() && !self.pdf_pages_close_after();
+        }
+        let page = self.show.is_none() && (self.convert.is_some() || self.dup_page_shown());
+        self.ending.quitting.is_none() && page || self.on_close(false).step != Step::Quit
+    }
+
     /// EyeCanSee closes itself: at the end of a copy after "Close EyeCanSee" (CQ), after the
     /// editor or a turned image it waited for. egui gives the close back as a ✕ in the next frame,
     /// and that ✕ went one step back: over the viewer to the grid, EyeCanSee open (CQ2, Piero's
@@ -169,15 +182,21 @@ impl App {
         let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.pdf_pages_wait();
         let later = self.ending.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
         if later && !asked && !waiting {
-            log!("close: held back, EyeCanSee stays open");
-            self.ending.quitting = None;
-            if self.transfer.is_none() {
-                self.ending.quit_after_transfer = false;
-            }
-            self.files_undo.stay_open();
+            self.stays_open();
         }
         self.at_close_held_back();
         crate::theme::set_quitting(ctx, self.ending.quitting.is_some());
+    }
+
+    /// The close of `quit` held back: its mark dropped, and with it what would close EyeCanSee at the
+    /// end of the next copy or of the next undo.
+    pub(crate) fn stays_open(&mut self) {
+        log!("close: held back, EyeCanSee stays open");
+        self.ending.quitting = None;
+        if self.transfer.is_none() {
+            self.ending.quit_after_transfer = false;
+        }
+        self.files_undo.stay_open();
     }
 
     /// The ✕ over the pages of a PDF, held there; never without the PDFs.

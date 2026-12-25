@@ -254,8 +254,17 @@ impl App {
     /// How many files are being saved over themselves, from whatever page and in whatever place: those
     /// of `App::saving` but the ones a Save from the viewer only prepares (`quit_jobs`).
     pub(crate) fn saves_being_written(&self) -> usize {
+        self.being_written().count()
+    }
+
+    fn being_written(&self) -> impl Iterator<Item = (&str, &str)> {
         let shown = |base: &str, path: &str| self.turn_leaving() && self.place_open(base) && self.viewed(path);
-        self.saving.iter().filter(|(base, path)| !shown(base, path) && !self.left_saves.iter().any(|l| l.unwritten() && l.at(base, path))).count()
+        self.saving.iter().filter(move |(base, path)| !shown(base, path) && !self.left_saves.iter().any(|l| l.unwritten() && l.at(base, path)))
+    }
+
+    /// One of them goes over a file, which has an original: not the editor's copy under a new name.
+    pub(crate) fn save_over_a_file(&self) -> bool {
+        self.being_written().any(|(base, path)| !self.saving.is_new(base, path))
     }
 
     /// "Close EyeCanSee" while one is prepared: nothing of it is written, and the picture still

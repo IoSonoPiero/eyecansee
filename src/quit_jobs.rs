@@ -201,7 +201,7 @@ impl App {
     /// Which text the question to close anyway has.
     fn stuck_told(&self) -> &'static str {
         match self.saves_being_written() {
-            0 => "new",
+            _ if !self.save_over_a_file() => "new",
             1 => "one",
             _ => "many",
         }
@@ -236,43 +236,23 @@ impl App {
         // Nothing ends these: a phone or a share that no longer answers would keep EyeCanSee open.
         let no_limit = writing || q.to_a_phone();
         q.stuck &= q.answered.is_some() && no_limit;
-        // After "Close EyeCanSee" only the jobs that write are waited for (`Job::waited`): the others
-        // stop with EyeCanSee. A Save and a Save as… to a phone to their end, the rest
-        // `CLOSE_AT_MOST` at most.
-        if let Some(at) = q.answered {
-            let waited: Vec<Job> = jobs.iter().copied().filter(|j| j.waited()).collect();
-            let to_the_end = no_limit || jobs.contains(&Job::Destroy);
-            let late = ctx.input(|i| i.time) - at >= CLOSE_AT_MOST && !to_the_end;
-            if waited.is_empty() || late {
-                if waited.is_empty() {
-                    log!("close during a job: those that write have ended, closing now");
-                } else {
-                    log!("close during a job: {waited:?} not ended in {CLOSE_AT_MOST} s, closing all the same");
-                    // Its page would let the ✕ through over the editor's changes (`convert_saved`).
-                    if waited.contains(&Job::SaveAs) {
-                        self.convert = None;
-                    }
-                }
-                let q = &mut self.ending.quit_jobs;
-                q.answered = None;
-                self.close_after_jobs(ctx);
-                return false;
-            }
-            // Nothing else may ask for a frame until then. Past the limit it is the end of the job that
-            // asks for one.
-            let left = at + CLOSE_AT_MOST - ctx.input(|i| i.time);
-            if left > 0.0 {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
-            }
+        if self.end_the_wait(ctx, ctx.input(|i| i.time), &jobs) {
+            return false;
         }
+        let q = &mut self.ending.quit_jobs;
         if jobs.is_empty() {
             q.asking = false;
             return false;
         }
-        // Let go, but not over a save begun since.
-        if (q.let_go && (q.given_up || !writing)) || others || !ctx.input(|i| i.viewport().close_requested()) {
+        if self.jobs_let_go(&jobs) || others || !ctx.input(|i| i.viewport().close_requested()) {
             return false;
         }
+        // A file being saved over itself does not hold the ✕ that only closes a page (Piero's rule,
+        // D393): asked once EyeCanSee would close.
+        if jobs == [Job::Write] && !self.ending.quit_jobs.waits() && self.x_goes_back() {
+            return false;
+        }
+        let q = &mut self.ending.quit_jobs;
         if q.answered.is_none() {
             log!("close during a job: {jobs:?}, asking first");
             q.asking = true;
@@ -290,6 +270,62 @@ impl App {
             }
         });
         true
+    }
+
+    /// After "Close EyeCanSee" (`jobs` under way, `now` egui's clock): `true` once EyeCanSee closes.
+    /// Only the jobs that write are waited for (`Job::waited`): the others stop with EyeCanSee. A Save
+    /// and a Save as… to a phone to their end, the rest `CLOSE_AT_MOST` at most.
+    fn end_the_wait(&mut self, ctx: &egui::Context, now: f64, jobs: &[Job]) -> bool {
+        let q = &mut self.ending.quit_jobs;
+        let Some(at) = q.answered else { return false };
+        let waited: Vec<Job> = jobs.iter().copied().filter(|j| j.waited()).collect();
+        let to_the_end = q.to_a_phone() || jobs.contains(&Job::Write) || jobs.contains(&Job::Destroy);
+        if waited.is_empty() || now - at >= CLOSE_AT_MOST && !to_the_end {
+            if waited.is_empty() {
+                log!("close during a job: those that write have ended, closing now");
+            } else {
+                log!("close during a job: {waited:?} not ended in {CLOSE_AT_MOST} s, closing all the same");
+                // Its page would let the ✕ through over the editor's changes (`convert_saved`).
+                if waited.contains(&Job::SaveAs) {
+                    self.convert = None;
+                }
+            }
+            self.ending.quit_jobs.answered = None;
+            self.close_after_jobs(ctx);
+            return true;
+        }
+        // Nothing else may ask for a frame until then. Past the limit it is the end of the job that
+        // asks for one.
+        let left = at + CLOSE_AT_MOST - now;
+        if left > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+        false
+    }
+
+    /// The same with the window not shown, no frame drawn (`window_close::hidden`), `now` the clock of
+    /// this pass: what the jobs send back is read here, or EyeCanSee would close only once its window
+    /// is shown again. `true` when a save failed, and EyeCanSee stays open to say so.
+    pub(crate) fn end_the_wait_hidden(&mut self, ctx: &egui::Context, now: f64) -> bool {
+        if self.ending.quit_jobs.answered.is_none() {
+            return false;
+        }
+        self.receive(ctx);
+        let failed = self.ending.quit_jobs.answered.is_none();
+        self.end_the_wait(ctx, now, &self.quit_jobs());
+        failed
+    }
+
+    /// EyeCanSee closes itself over `jobs`, answered already: but not over a save begun since.
+    fn jobs_let_go(&self, jobs: &[Job]) -> bool {
+        let q = &self.ending.quit_jobs;
+        q.let_go && (q.given_up || !jobs.contains(&Job::Write))
+    }
+
+    /// The ✕ would ask here about the jobs under way.
+    pub(crate) fn jobs_would_ask(&self) -> bool {
+        let jobs = self.quit_jobs();
+        !jobs.is_empty() && !self.jobs_let_go(&jobs)
     }
 
     /// A Save as… (`convert_saved`) or a Save (`on_replaced`) failed: a close waiting for it after
@@ -358,7 +394,7 @@ impl App {
                 // The save of the picture shown would keep the mark of this close to its end, and what
                 // was to come after it (`quit_held_back`).
                 if !self.after_save.as_ref().is_some_and(|l| matches!(l.after, Some(crate::save_dialogs::After::Quit))) {
-                    self.ending.quitting = None;
+                    self.stays_open();
                 }
             }
             None => {}
