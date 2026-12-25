@@ -7,7 +7,7 @@ use crate::audit_family_1::{shift_events, tab_events};
 
 /// Where the keys are: the control that has the keyboard, and the place in the grid (its item) or
 /// in the panels.
-type At = (Option<egui::Id>, String);
+pub(crate) type At = (Option<egui::Id>, String);
 
 fn at(h: &Harness) -> At {
     let a = &h.app;
@@ -57,9 +57,9 @@ fn back(h: &mut Harness, shift: Shift, times: usize) -> Vec<At> {
 
 /// The round of Tab from where it closes, then Shift+Tab with Shift held, twice round, and pressed
 /// anew each time: the same controls the other way round, and Tab ahead again as before. The round
-/// has `least` controls at least.
+/// has `least` controls at least: it is given back.
 #[track_caller]
-pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) {
+pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) -> Vec<At> {
     h.ctx.enable_accesskit();
     let ahead = round_ahead(h, what);
     let names = h.names();
@@ -87,6 +87,7 @@ pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    ahead
 }
 
 #[test]
