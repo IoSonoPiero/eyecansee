@@ -75,7 +75,7 @@ What happens when you save:
 - If another program has changed the PDF in the meantime, nothing is saved, and a message says so.
 - In the grid, **Ctrl + Z** right after a **Save** brings the original back and sends the version saved to the trash. Only on this computer's disks, and only if the file has not been changed since.
 - On a phone or a server the original is deleted or goes to its trash folder, as chosen in the [Options](options.md). If the sending fails, the original there is unchanged and the new PDF is kept on this computer: a message says where, and lets you try again.
-- If the save never ends, click the ✕ again: **Keep waiting** (highlighted, **Esc** too) leaves everything as it is; **Close anyway** closes at once, and the changes not saved yet may be lost.
+- If you close EyeCanSee while the PDF is being written, it asks first: **Close EyeCanSee** closes once the file is saved, **Keep saving** (highlighted, **Esc** too) leaves everything as it is. If the save never ends, click the ✕ again: **Keep waiting** (highlighted, **Esc** too) leaves everything as it is; **Close anyway** closes at once, and the changes not saved yet may be lost.
 
 **What goes with a page left out**: its form fields and what was written in them, its comments and links, and the descriptions of its pictures for people who cannot see them. The new file usually no longer has them. A field that is also on a page you keep stays there with its value.
 
