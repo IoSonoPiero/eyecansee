@@ -75,6 +75,7 @@ Cosa succede quando salvi:
 - Se intanto un altro programma ha cambiato il PDF, non viene salvato niente, e un messaggio lo dice.
 - Nella griglia, **Ctrl + Z** subito dopo un **Salva** riporta l'originale e manda nel cestino la versione salvata. Solo sui dischi di questo computer, e solo se il file non è più stato cambiato.
 - Su un telefono o un server l'originale viene eliminato o va nella sua cartella cestino, come scelto nelle [Opzioni](options.md). Se l'invio non riesce, l'originale là è intatto e il PDF nuovo resta su questo computer: un messaggio dice dove, e permette di riprovare.
+- Se il salvataggio non finisce mai, fai di nuovo clic sulla ✕: **Continua ad aspettare** (evidenziato, anche **Esc**) lascia tutto com'è; **Chiudi lo stesso** chiude subito, e le modifiche non ancora salvate possono andare perse.
 
 **Cosa va via con una pagina lasciata fuori**: i suoi campi dei moduli e ciò che c'era scritto, i suoi commenti e collegamenti, e le descrizioni delle sue immagini per chi non può vederle. Di solito nel file nuovo non ci sono più. Un campo che sta anche su una pagina che tieni resta lì, col suo valore.
 

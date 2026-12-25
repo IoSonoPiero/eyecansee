@@ -736,11 +736,11 @@ quit-save-stuck-ask = { $to ->
         [new]
             { "**" }The save is not finished yet.**
 
-            If you close anyway, the new file **may be left incomplete**.
+            If you close anyway, the changes not saved yet **may be lost**, and the new file **may be left incomplete**.
        *[one]
             { "**" }The save is not finished yet.**
 
-            If you close anyway, the new file **may be left incomplete**. The original **is not lost**: if it is missing, open that folder again.
+            If you close anyway, the changes not saved yet **may be lost**, and the new file **may be left incomplete**. The original **is not lost**: if it is missing, open that folder again.
     }
 quit-save-stuck-no = Keep waiting
 quit-save-stuck-yes = Close anyway

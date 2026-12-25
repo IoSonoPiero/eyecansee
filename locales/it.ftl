@@ -734,11 +734,11 @@ quit-save-stuck-ask = { $to ->
         [new]
             { "**" }Il salvataggio non è ancora finito.**
 
-            Se chiudi lo stesso, il file nuovo **può restare a metà**.
+            Se chiudi lo stesso, le modifiche non ancora salvate **possono andare perse** e il file nuovo **può restare a metà**.
        *[one]
             { "**" }Il salvataggio non è ancora finito.**
 
-            Se chiudi lo stesso, il file nuovo **può restare a metà**. L'originale **non si perde**: se manca, riapri quella cartella.
+            Se chiudi lo stesso, le modifiche non ancora salvate **possono andare perse** e il file nuovo **può restare a metà**. L'originale **non si perde**: se manca, riapri quella cartella.
     }
 quit-save-stuck-no = Continua ad aspettare
 quit-save-stuck-yes = Chiudi lo stesso

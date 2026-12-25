@@ -503,6 +503,19 @@ fn closed_anyway_the_original_is_there() {
     }
 }
 
+/// What the question to close anyway says can go: the changes not saved yet, always; that the original
+/// is not lost, not where a new file is made.
+#[test]
+fn what_close_anyway_may_lose() {
+    for (lang, changes) in [("en", "the changes not saved yet **may be lost**"), ("it", "le modifiche non ancora salvate **possono andare perse**")] {
+        let i18n = crate::i18n::I18n::new(lang);
+        let [new, one, many] = ["new", "one", "many"].map(|to| i18n.t_args("quit-save-stuck-ask", &[("to", to)]));
+        assert!([&new, &one, &many].iter().all(|t| t.contains(changes)), "{lang}: {new} {one} {many}");
+        assert!(!new.contains("original") && one.contains("original") && many.contains("original"), "{lang}: {new} {one} {many}");
+        assert!(one.starts_with(new.trim_end()), "{lang}: {new} {one}");
+    }
+}
+
 /// The question to close anyway goes by itself: once the file is written, EyeCanSee closing, and
 /// when the save fails, EyeCanSee staying open.
 #[test]
