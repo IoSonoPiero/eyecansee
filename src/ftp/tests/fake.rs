@@ -108,6 +108,9 @@
 //! - for a name that ends with a space (23/12, `transfer::end_space`): `/end-space/`, listed with
 //!   MLSD as pyftpdlib (`DIALECTS`), and `/end-space-list/`, with LIST only, each with `foto.jpg `;
 //!   `/end-space-two/`, with MLSD too, with `foto.jpg` and `foto.jpg `, another photo;
+//! - for a paste cancelled over a file there (ANNSRV): `/annsrv/slow-up.jpg`, taken slowly as below,
+//!   and `held-up.jpg`: a file sent with that in its name is there from its start, and its bytes
+//!   are taken when the test says so (`Seen::steps`);
 //! - for a name a hidden item has already, which no listing shows (#459; `DOTLESS`):
 //!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
 //!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
@@ -163,7 +166,7 @@ use crate::ftp::Target;
 const LINKS: usize = 40;
 const PHOTO: &[u8] = b"not a jpeg";
 const HOSTILE: &[u8] = b"written by the server";
-pub(super) const UNO: &[u8] = b"the first photo, longer than the path of a link";
+pub const UNO: &[u8] = b"the first photo, longer than the path of a link";
 /// Another file with the name of one moved (MNT, #424).
 pub const ELSE: &[u8] = b"another file, already there";
 
@@ -619,6 +622,9 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "end-space-two", Kind::Dir),
     ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
     ("end-space-two", "foto.jpg ", Kind::File(UNO)),
+    ("", "annsrv", Kind::Dir),
+    ("annsrv", "slow-up.jpg", Kind::File(UNO)),
+    ("annsrv", "held-up.jpg", Kind::File(UNO)),
 ];
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).

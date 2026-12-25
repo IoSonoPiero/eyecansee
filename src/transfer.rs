@@ -12,6 +12,8 @@ use crate::thumbcache;
 
 mod by_phone;
 #[cfg(test)]
+mod cancel_server;
+#[cfg(test)]
 mod dated_phone;
 #[cfg(all(test, unix))]
 mod end_space;

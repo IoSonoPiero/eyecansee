@@ -182,6 +182,16 @@ pub struct World {
     pub untold: Mutex<HashSet<String>>,
     /// The dates of the files changed meanwhile, by path.
     pub dates: Mutex<HashMap<String, u32>>,
+    /// The writes and the deletions asked, done or not; and the SFTP sessions that are over.
+    pub writes: AtomicUsize,
+    pub removes: AtomicUsize,
+    pub over: AtomicUsize,
+    /// What a test does as the server gets a request that changes something, or the look at a name
+    /// before it, after so many others (ANNSRV).
+    pub at_request: Mutex<Option<(usize, Request)>>,
+    /// Only the first connection is let in; how many were not.
+    pub alone: std::sync::atomic::AtomicBool,
+    pub refused: AtomicUsize,
     /// The listings give every file its first date, whatever `stat` says.
     pub first_dates: std::sync::atomic::AtomicBool,
 }
@@ -192,6 +202,9 @@ pub async fn cut(server: &Server) {
         let _ = conn.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
     }
 }
+
+/// What a test does at a request (`World::at_request`).
+pub type Request = Box<dyn FnOnce() + Send>;
 
 /// How a rename in `/up/` goes.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -359,6 +372,16 @@ impl World {
         Ok(())
     }
 
+    /// A request for `World::at_request`.
+    fn asked_now(&self) {
+        let mut at = self.at_request.lock().unwrap();
+        match &mut *at {
+            Some((left @ 1.., _)) => *left -= 1,
+            Some(_) => at.take().unwrap().1(),
+            None => {}
+        }
+    }
+
     /// The names in `/up/`, sorted, files made there included.
     pub fn up(&self) -> Vec<String> {
         self.names("up")
@@ -415,6 +438,12 @@ struct Sftp {
     ssh: russh::server::Handle,
 }
 
+impl Drop for Sftp {
+    fn drop(&mut self) {
+        self.world.over.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 impl Sftp {
     /// The connection ends and the request is never answered (`drop-<n>-…`).
     async fn hang_up(&self) {
@@ -465,6 +494,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+        self.world.asked_now();
         if path.trim_end_matches('/') == NUMB {
             return Err(StatusCode::Failure);
         }
@@ -515,6 +545,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn open(&mut self, id: u32, filename: String, flags: OpenFlags, _attrs: FileAttributes) -> Result<Handle, StatusCode> {
+        self.world.asked_now();
         if flags.contains(OpenFlags::CREATE)
             && let Some(real) = self.world.make(&filename)
         {
@@ -536,6 +567,8 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
+        self.world.writes.fetch_add(1, Ordering::SeqCst);
+        self.world.asked_now();
         let handle = text(&handle);
         if handle.starts_with("/slow-") || (handle.starts_with("/up/") && handle.contains("held-")) {
             self.world.steps.take().await;
@@ -580,10 +613,13 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, StatusCode> {
+        self.world.asked_now();
         Ok(ok(id))
     }
 
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, StatusCode> {
+        self.world.removes.fetch_add(1, Ordering::SeqCst);
+        self.world.asked_now();
         if self.world.drop_now(&filename) {
             self.hang_up().await;
         }
@@ -593,6 +629,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, StatusCode> {
+        self.world.asked_now();
         self.world.rename(&oldpath, &newpath)?;
         let unanswered = std::mem::take(&mut *self.world.renames.lock().unwrap());
         if matches!(unanswered, Renames::Unanswered | Renames::Vanished) {
@@ -616,8 +653,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 }
 
-/// One SSH connection: any password is accepted, the only subsystem is "sftp".
+/// One SSH connection: any password is accepted (`World::alone`), the only subsystem is "sftp".
 struct Ssh {
+    first: bool,
     world: Arc<World>,
     channels: HashMap<ChannelId, Channel<Msg>>,
 }
@@ -626,6 +664,10 @@ impl russh::server::Handler for Ssh {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, _user: &str, _password: &str) -> Result<Auth, russh::Error> {
+        if !self.first && self.world.alone.load(Ordering::SeqCst) {
+            self.world.refused.fetch_add(1, Ordering::SeqCst);
+            return Ok(Auth::reject());
+        }
         Ok(Auth::Accept)
     }
 
@@ -655,8 +697,8 @@ impl russh::server::Server for Listener {
     type Handler = Ssh;
 
     fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Ssh {
-        self.0.connections.fetch_add(1, Ordering::SeqCst);
-        Ssh { world: self.0.clone(), channels: HashMap::new() }
+        let first = self.0.connections.fetch_add(1, Ordering::SeqCst) == 0;
+        Ssh { first, world: self.0.clone(), channels: HashMap::new() }
     }
 }
 
@@ -723,7 +765,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default() });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

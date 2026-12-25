@@ -240,6 +240,7 @@ mod phone_session;
 mod pano;
 mod pano_view;
 mod password_form;
+mod paste_stop;
 #[cfg(feature = "pdf")]
 mod pdf;
 #[cfg(feature = "pdf")]
