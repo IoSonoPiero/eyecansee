@@ -157,7 +157,7 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
     let enter_creates = !ui.ctx().egui_wants_keyboard_input() || ui.ctx().text_edit_focused();
     // The number field Enter left (`lost`): with Create greyed out it keeps the keys, as Rename's name.
     let lost = egui::Grid::new("new-image").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-        ui.label(t("new-size"));
+        let label = ui.label(t("new-size"));
         let shown = f.preset.map_or_else(|| t("new-custom"), |i| f.name(i18n, i));
         egui::ComboBox::from_id_salt("new-preset").width(260.0).selected_text(shown).show_list(ui, |ui| {
             for (i, &(_, w, h, unit)) in PRESETS.iter().enumerate() {
@@ -172,13 +172,15 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
             if r.clicked() {
                 f.preset = None;
             }
-        });
+        })
+        .response
+        .labelled_by(label.id);
         ui.end_row();
-        ui.label(t("new-width-height"));
-        let sizes = ui.horizontal(|ui| size_fields(ui, f, i18n)).inner;
+        let label = ui.label(t("new-width-height"));
+        let sizes = ui.horizontal(|ui| size_fields(ui, f, label.id, i18n)).inner;
         ui.end_row();
-        ui.label(t("new-dpi"));
-        let dpi = ui.add_enabled(f.unit != Unit::Px, crate::human::decimals(egui::DragValue::new(&mut f.dpi).range(10.0..=2400.0).suffix(format!(" {}", t("unit-dpi"))), i18n)).on_disabled_hover_text(t("new-dpi-off"));
+        let label = ui.label(t("new-dpi"));
+        let dpi = ui.add_enabled(f.unit != Unit::Px, crate::human::decimals(egui::DragValue::new(&mut f.dpi).range(10.0..=2400.0).suffix(format!(" {}", t("unit-dpi"))), i18n)).labelled_by(label.id).on_disabled_hover_text(t("new-dpi-off"));
         ui.end_row();
         ui.label(t("new-background"));
         ui.horizontal(|ui| background_choice(ui, f, i18n));
@@ -203,8 +205,8 @@ fn new_image_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer
     ui.horizontal(|ui| form_buttons(ui, if big { Err(too_big.as_str()) } else { Ok(()) }, enter_creates, i18n)).inner
 }
 
-/// The width and the height (their two fields are returned), the unit, Swap.
-fn size_fields(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> [egui::Response; 2] {
+/// The width and the height (their two fields are returned), the unit (`label`: the row's), Swap.
+fn size_fields(ui: &mut egui::Ui, f: &mut Form, label: egui::Id, i18n: &I18n) -> [egui::Response; 2] {
     let t = |id| i18n.t(id);
     // One's own size once a number or the unit changes.
     let unit = f.unit;
@@ -214,12 +216,15 @@ fn size_fields(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> [egui::Response;
         crate::human::decimals(egui::DragValue::new(v).range(0.1..=100_000.0).speed(speed), i18n)
     }
     let (w, _, h) = (ui.add(field(&mut f.w, speed, i18n)), ui.label("×"), ui.add(field(&mut f.h, speed, i18n)));
+    let (w, h) = (w.accessible_name(t("batch-size-width")), h.accessible_name(t("batch-size-height")));
     let edited = w.changed() || h.changed();
     egui::ComboBox::from_id_salt("new-unit").width(60.0).selected_text(t(f.unit.id())).show_list(ui, |ui| {
         for u in Unit::ALL {
             crate::confirm::choice(ui, &mut f.unit, u, t(u.id()));
         }
-    });
+    })
+    .response
+    .labelled_by(label);
     if edited || f.unit != unit {
         f.preset = None;
     }

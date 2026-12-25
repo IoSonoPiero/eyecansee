@@ -492,8 +492,8 @@ fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     ui.add_space(6.0);
     let max_zoom_hint = t("opt-max-zoom-hint");
     ui.horizontal(|ui| {
-        ui.label(t("opt-max-zoom")).on_hover_text(&max_zoom_hint);
-        ui.add(typed(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix(t("unit-percent")))).on_hover_text(&max_zoom_hint);
+        let label = ui.label(t("opt-max-zoom")).on_hover_text(&max_zoom_hint);
+        ui.add(typed(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix(t("unit-percent")))).labelled_by(label.id).on_hover_text(&max_zoom_hint);
     });
 }
 
@@ -556,8 +556,8 @@ fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mu
     ui.checkbox(&mut s.thumb_maintenance, t("opt-cache-maintenance")).on_hover_text(t("opt-cache-maintenance-hint"));
     ui.add_enabled_ui(s.thumb_maintenance, |ui| {
         ui.horizontal(|ui| {
-            ui.label(t("opt-cache-limit"));
-            ui.add(typed(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(format!(" {}", t("unit-mb")))));
+            let label = ui.label(t("opt-cache-limit"));
+            ui.add(typed(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(format!(" {}", t("unit-mb"))))).labelled_by(label.id);
         });
     });
     ui.add_space(6.0);
@@ -577,15 +577,17 @@ fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let hint = i18n.t("opt-copies-hint");
     let unit = |u| i18n.t(if u == Gb { "opt-unit-gb" } else { "opt-unit-mb" });
     ui.horizontal(|ui| {
-        ui.label(i18n.t("opt-copies-space")).on_hover_text(&hint);
+        let label = ui.label(i18n.t("opt-copies-space")).on_hover_text(&hint);
         let most = if s.copies_unit == Gb { 1_000 } else { 1_000_000 };
-        ui.add(typed(egui::DragValue::new(&mut s.copies_space).range(0..=most))).on_hover_text(&hint);
+        ui.add(typed(egui::DragValue::new(&mut s.copies_space).range(0..=most))).labelled_by(label.id).on_hover_text(&hint);
         let was = s.copies_unit;
         egui::ComboBox::from_id_salt("copies-unit").width(60.0).selected_text(unit(was)).show_list(ui, |ui| {
             for u in [Mb, Gb] {
                 ui.selectable_value(&mut s.copies_unit, u, unit(u));
             }
-        });
+        })
+        .response
+        .labelled_by(label.id);
         s.copies_space = match (was, s.copies_unit) {
             (Gb, Mb) => s.copies_space.saturating_mul(1024),
             (Mb, Gb) => s.copies_space.div_ceil(1024),

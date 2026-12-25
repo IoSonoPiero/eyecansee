@@ -103,7 +103,9 @@ fn format_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     egui::ComboBox::from_id_salt("batch-format").selected_text(label(f.format)).show_list(ui, |ui| {
         crate::confirm::choice(ui, &mut f.format, None, t("batch-same-format"));
         crate::convert::format_entries(ui, Format::listed(), |ui, format| _ = crate::convert::format_entry(ui, &mut f.format, Some(format), format, i18n));
-    });
+    })
+    .response
+    .accessible_name(t("convert-format"));
     match f.format {
         None => {
             ui.weak(t("batch-same-format-hint"));
@@ -251,7 +253,7 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     let off = |size: &Size| (f.videos && !size.for_videos()).then(|| t("batch-size-images-only"));
     let entries = f.sizes.iter().enumerate().map(|(i, size)| (i, t(size.label()), off(size))).collect();
     ui.horizontal(|ui| {
-        crate::confirm::list(ui, "batch-size", &mut f.size, entries);
+        crate::confirm::list(ui, "batch-size", &mut f.size, entries).accessible_name(t("batch-size"));
         size_fields(ui, &mut f.sizes[f.size], false, i18n);
     });
     if f.size == 0 {
@@ -269,27 +271,29 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
 
 /// The measures of `size`, to change: a percent, one side or a box, in pixels. Also in
 /// the Options, for the presets of Resize (`options`: what is typed counts on Enter or leaving
-/// the box, as in every box of the Options, `app_dialogs::typed`).
+/// the box, as in every box of the Options, `app_dialogs::typed`). For a screen reader a single
+/// measure has the name of its kind, those of a box are the width and the height.
 pub(crate) fn size_fields(ui: &mut egui::Ui, size: &mut Size, options: bool, i18n: &I18n) {
     fn field(d: egui::DragValue<'_>, options: bool) -> egui::DragValue<'_> {
         if options { crate::app_dialogs::typed(d) } else { d }
     }
-    let side = |ui: &mut egui::Ui, v: &mut u32| ui.add(field(egui::DragValue::new(v).range(1..=65535), options));
+    let side = |ui: &mut egui::Ui, v: &mut u32, name: &str| ui.add(field(egui::DragValue::new(v).range(1..=65535), options)).accessible_name(i18n.t(name));
+    let kind = size.label();
     // Only a box keeps the proportions.
     let unit = i18n.t(if matches!(size, Size::Fit(..)) { "batch-pixels" } else { "batch-px" });
     match size {
         Size::Same => {}
         Size::Percent(p) => {
-            ui.add(field(egui::DragValue::new(p).range(1..=1000).suffix(crate::human::suffix(i18n, "unit-percent")), options));
+            ui.add(field(egui::DragValue::new(p).range(1..=1000).suffix(crate::human::suffix(i18n, "unit-percent")), options)).accessible_name(i18n.t(kind));
         }
         Size::Long(n) | Size::Short(n) | Size::Width(n) | Size::Height(n) => {
-            side(ui, n);
+            side(ui, n, kind);
             ui.label(unit);
         }
         Size::Fit(w, h) | Size::Crop(w, h) | Size::Stretch(w, h) => {
-            side(ui, w);
+            side(ui, w, "batch-size-width");
             ui.label("×");
-            side(ui, h);
+            side(ui, h, "batch-size-height");
             ui.label(unit);
         }
     }
@@ -300,14 +304,14 @@ fn where_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     ui.radio_value(&mut f.place, Place::Next, t("batch-same-folder"));
     ui.horizontal(|ui| {
         ui.radio_value(&mut f.place, Place::Sub, t("batch-subfolder"));
-        ui.add_enabled(f.place == Place::Sub, egui::TextEdit::singleline(&mut f.sub_name).desired_width(200.0));
+        ui.add_enabled(f.place == Place::Sub, egui::TextEdit::singleline(&mut f.sub_name).desired_width(200.0)).accessible_name(t("batch-subfolder"));
     });
     ui.radio_value(&mut f.place, Place::Other, t("batch-other"));
     if f.place != Place::Other {
         return;
     }
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut f.other).desired_width(360.0));
+        ui.add(egui::TextEdit::singleline(&mut f.other).desired_width(360.0)).accessible_name(t("batch-other"));
         if ui.button(t("batch-browse")).clicked() {
             f.browse = true;
         }

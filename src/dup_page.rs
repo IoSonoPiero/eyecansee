@@ -305,7 +305,7 @@ impl App {
             return open;
         }
         ui.horizontal(|ui| {
-            ui.label(t("dup-order"));
+            let label = ui.label(t("dup-order"));
             let before = w.order;
             egui::ComboBox::from_id_salt("dup-order")
                 .selected_text(t(order_label(w.order)))
@@ -313,7 +313,9 @@ impl App {
                     for o in [Order::Date, Order::Name, Order::Path] {
                         crate::confirm::choice(ui, &mut w.order, o, t(order_label(o)));
                     }
-                });
+                })
+                .response
+                .labelled_by(label.id);
             if w.order != before {
                 groups.iter_mut().for_each(|g| g.sort(w.order));
             }

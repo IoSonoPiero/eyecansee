@@ -78,7 +78,7 @@ pub fn options_ui(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     egui::ScrollArea::vertical().max_height(200.0).show_follow(ui, |ui| {
         for (i, p) in list.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut p.name).id_salt(("preset-name", i)).desired_width(130.0).hint_text(t("opt-resize-name")));
+                ui.add(egui::TextEdit::singleline(&mut p.name).id_salt(("preset-name", i)).desired_width(130.0).hint_text(t("opt-resize-name"))).accessible_name(t("opt-resize-name"));
                 kind_combo(ui, &mut p.size, i, i18n);
                 crate::batch_page::size_fields(ui, &mut p.size, true, i18n);
                 if ui.add(crate::icons::small(ui, crate::icons::Line::Close)).on_hover_text(t("opt-resize-remove")).clicked() {
@@ -116,7 +116,9 @@ fn kind_combo(ui: &mut egui::Ui, size: &mut Size, i: usize, i18n: &I18n) {
                 *size = *kind;
             }
         }
-    });
+    })
+    .response
+    .accessible_name(i18n.t("batch-size"));
 }
 
 #[cfg(test)]
