@@ -381,8 +381,9 @@ fn back(from: &Path, to: &Path, u: &Undoing) -> Result<(), Option<Why>> {
     back_with(from, to, u, |a, b| std::fs::rename(a, b))
 }
 
-/// `back`, with `rename` (the tests give one that finds another disk).
-fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), Option<Why>> {
+/// `back`, with `rename`: a file from the trash is given one of its own (`replaced`), the tests one that
+/// finds another disk.
+pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), Option<Why>> {
     let failed = |e: std::io::Error| Some(Why::Failed(e.to_string()));
     if from.symlink_metadata().is_ok() {
         return Err(Some(Why::Taken));
@@ -392,6 +393,7 @@ fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Path, &Path) 
     }
     match rename(to, from) {
         Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(Some(Why::Taken)),
         Err(e) if e.kind() != std::io::ErrorKind::CrossesDevices => return Err(failed(e)),
         Err(_) => {}
     }

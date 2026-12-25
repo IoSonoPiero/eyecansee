@@ -178,12 +178,49 @@ pub fn bring_back(away: &Away, trash: &Trash) -> Result<(), Why> {
             }
             Ok(())
         }
-        Away::System { .. } => match ::trash::os_limited::restore_all([trash.find(away).ok_or(Why::Gone)?]) {
-            Ok(()) => Ok(()),
-            Err(::trash::Error::RestoreCollision { .. }) => Err(Why::Taken),
-            Err(e) => Err(Why::Failed(e.to_string())),
-        },
+        Away::System { place, .. } => restore(trash.find(away).ok_or(Why::Gone)?, place),
     }
+}
+
+/// Windows puts back what its Recycle Bin has.
+#[cfg(windows)]
+fn restore(item: ::trash::TrashItem, _: &Path) -> Result<(), Why> {
+    match ::trash::os_limited::restore_all([item]) {
+        Ok(()) => Ok(()),
+        Err(::trash::Error::RestoreCollision { .. }) => Err(Why::Taken),
+        Err(e) => Err(Why::Failed(e.to_string())),
+    }
+}
+
+/// Tests: the trash is on another disk than the place of its items.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) static OTHER_DISK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The file or folder `item` back at `place`, then its note gone. Not by the `trash` crate (5.4.2), which
+/// takes the place with an empty file and then renames the item onto it: killed between the two, an empty
+/// photo stayed there, the real one in the trash; so did it where the trash is on another disk, as the
+/// rename fails. Here the place is never had by something not whole (`file_undo::back_with`).
+#[cfg(not(windows))]
+fn restore(item: ::trash::TrashItem, place: &Path) -> Result<(), Why> {
+    let note = Path::new(&item.id);
+    let held = held_as(note).filter(|h| h.symlink_metadata().is_ok()).ok_or(Why::Gone)?;
+    let rename = |from: &Path, to: &Path| {
+        #[cfg(all(test, target_os = "linux"))]
+        if OTHER_DISK.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::CrossesDevices.into());
+        }
+        crate::source::rename_free(from, to)
+    };
+    // ponytail: a copy from another disk is not counted in the window of the undo, nor stopped by its
+    // Cancel: "stays in the trash, what replaced it left as it is" would not be true of it.
+    crate::file_undo::back_with(place, &held, &Default::default(), rename).map_err(|why| why.unwrap_or(Why::Failed(String::new())))?;
+    // Something still there (it changed as it was copied) can only be found by its note.
+    if held.symlink_metadata().is_err()
+        && let Err(e) = std::fs::remove_file(note)
+    {
+        log!("undo: {place:?} back from the trash, its note left there: {e}");
+    }
+    Ok(())
 }
 
 /// `bring_back`, off the async threads.
@@ -308,5 +345,45 @@ mod tests {
         std::fs::remove_file(dir.join(TRASH_DIR).join("x.jpg")).unwrap();
         assert_eq!(bring_back(&away, &none), Err(Why::Gone));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file, a folder and a link back from the trash of the system, also from another disk: whole, never
+    /// over an item there, and nothing of them left in the trash; one gone from it, its note still there
+    /// (closed by force as it came back): `Gone`, and nothing made in its place.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn back_from_the_trash_of_the_system() {
+        if crate::audit_family_1::own_folder("replaced::tests::back_from_the_trash_of_the_system") {
+            return;
+        }
+        let root = crate::audit_family_1::guard();
+        let (dir, trash) = (root.join("work"), root.join("data/Trash"));
+        let held = |d: &str| std::fs::read_dir(trash.join(d)).unwrap().count();
+        for other in [false, true] {
+            OTHER_DISK.store(other, std::sync::atomic::Ordering::Relaxed);
+            std::fs::create_dir_all(dir.join("folder/below")).unwrap();
+            std::fs::write(dir.join("folder/below/in.jpg"), b"in").unwrap();
+            std::fs::write(dir.join("x.jpg"), b"old").unwrap();
+            std::os::unix::fs::symlink("x.jpg", dir.join("link.jpg")).unwrap();
+            let away = ["folder", "link.jpg", "x.jpg"].map(|n| put_away(&dir.join(n), Deletion::SystemTrash).unwrap());
+            assert_eq!((held("files"), held("info"), std::fs::read_dir(&dir).unwrap().count()), (3, 3, 0));
+            let back = |a: &Away| bring_back(a, &Trash::read(std::iter::once(a)));
+            std::fs::write(dir.join("x.jpg"), b"another").unwrap();
+            assert_eq!(back(&away[2]), Err(Why::Taken));
+            assert_eq!((std::fs::read(dir.join("x.jpg")).unwrap(), held("files")), (b"another".to_vec(), 3));
+            std::fs::remove_file(dir.join("x.jpg")).unwrap();
+            // Its folder gone too: made again.
+            std::fs::remove_dir(&dir).unwrap();
+            assert_eq!(away.each_ref().map(back), [Ok(()), Ok(()), Ok(())], "another disk: {other}");
+            assert_eq!(std::fs::read(dir.join("folder/below/in.jpg")).unwrap(), b"in");
+            assert_eq!(std::fs::read_link(dir.join("link.jpg")).unwrap(), Path::new("x.jpg"));
+            assert_eq!(std::fs::read(dir.join("x.jpg")).unwrap(), b"old");
+            assert_eq!((held("files"), held("info"), std::fs::read_dir(&dir).unwrap().count()), (0, 0, 3), "another disk: {other}");
+            let gone = put_away(&dir.join("x.jpg"), Deletion::SystemTrash).unwrap();
+            std::fs::remove_file(trash.join("files/x.jpg")).unwrap();
+            assert_eq!((back(&gone), dir.join("x.jpg").exists()), (Err(Why::Gone), false));
+            std::fs::remove_file(trash.join("info/x.jpg.trashinfo")).unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }
