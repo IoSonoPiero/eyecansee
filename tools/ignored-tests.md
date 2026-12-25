@@ -48,7 +48,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 
 The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the big copies); the server is only a test account, given as `EYECANSEE_SFTP=sftp://<user>:<password>@<host>/<folder>/` and `EYECANSEE_FTP=ftp://…`, never written in a file.
 
-`tools/live-tests.sh` runs all of these the same way at the start of each cycle, and by group: `phone`, `sftp`, `ftp`, `gvfs`, `disks`, `killed` (none named: all). It takes the tests of this section by the variables a line names; one that a test can do without goes in brackets. What is missing is said "skipped: why", never passed; it ends with an error if a test failed.
+`tools/live-tests.sh` runs all of these the same way at the start of each cycle, and by group: `phone`, `sftp`, `ftp`, `gvfs`, `disks`, `killed` (none named: all). It takes the tests of this section by the variables a line names; one that a test can do without goes in brackets. What is missing is said "skipped: why", never passed; it ends with an error if a test failed. With `EYECANSEE_KILLED_SAY=1` a test of the group `killed` says each of its kills and what it left, not only those that left something wrong (`--nocapture`).
 
 - `mtp_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_copy_inside_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>

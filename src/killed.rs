@@ -7,8 +7,10 @@
 //! 1. nothing is gone from where it was unless it arrived whole;
 //! 2. nothing is replaced but by something whole;
 //! 3. a file cut short never has a real name;
-//! 4. what was left is found again, or tidied up; but the hidden piece of a paste, which stays.
+//! 4. what was left, a file or a folder, is found again, or tidied up; but the hidden piece of a
+//!    paste, which stays.
 //!
+//! With `EYECANSEE_KILLED_SAY` set each kill is said, with what it left: of a test that passes too.
 //! The originals of an encryption destroyed halfway: `crypt::tests::unfinished`.
 
 use std::collections::BTreeMap;
@@ -25,6 +27,8 @@ mod trace;
 
 /// The folder a process started to be killed works in.
 const DIR: &str = "EYECANSEE_KILLED_IN";
+/// Set, each kill is said with what it left (see the top).
+const SAY: &str = "EYECANSEE_KILLED_SAY";
 /// The trash of the system in the folder of this run (`own_folder`), and as `Tree` shows it.
 const TRASH: &str = "data/Trash/files";
 const IN_TRASH: &str = "(trash)/";
@@ -94,9 +98,14 @@ impl Op {
             open_again(&dir);
             let opened = tree(&dir);
             let bad: Vec<_> = self.look(&before, &done, &left, false).into_iter().chain(self.look(&before, &done, &opened, true)).collect();
+            let shown = |t: &Tree| t.iter().map(|(p, c)| format!("{p} ({})", c.len())).collect::<Vec<_>>().join(", ");
+            let said = format!("killed before {:?} (moment {stop}):\n  {}\n  there: {}\n  opened again: {}", whole.moments.get(*stop), bad.join("\n  "), shown(&left), shown(&opened));
+            // Each kill said, also of a test that passes: what was there, and after the start.
+            if std::env::var_os(SAY).is_some() {
+                println!("{}{said}", if ran.killed { "" } else { "not " });
+            }
             if !bad.is_empty() {
-                let shown = |t: &Tree| t.iter().map(|(p, c)| format!("{p} ({})", c.len())).collect::<Vec<_>>().join(", ");
-                wrong.push(format!("killed before {:?} (moment {stop}):\n  {}\n  there: {}\n  opened again: {}", whole.moments.get(*stop), bad.join("\n  "), shown(&left), shown(&opened)));
+                wrong.push(said);
             }
         }
         println!("{}: killed at {killed} of {} moments, {} changes in all", self.test, stops.len(), whole.moments.len());
@@ -144,9 +153,10 @@ impl Op {
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
                 wrong.push(format!("{when}{path} is cut short under a real name ({} bytes)", content.len()));
             }
-            if opened && hidden(path) && !crate::trash::is_paste(crate::source::name(path)) {
-                wrong.push(format!("{when}{path} is left hidden"));
-            }
+        }
+        // A folder too: an empty one left hidden is found again as little as a file.
+        for path in now.keys().filter(|p| opened && hidden(p) && !crate::trash::is_paste(crate::source::name(p))) {
+            wrong.push(format!("{when}{path} is left hidden"));
         }
         for (path, content) in before.iter().filter(|(p, _)| !p.ends_with('/')) {
             // Hidden is as good as gone, once EyeCanSee had its chance to show it.
