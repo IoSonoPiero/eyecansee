@@ -154,6 +154,15 @@ impl Op {
         ran
     }
 
+    /// On Windows, where the originals of the work go for good: whether `path` is one of them, whole, in
+    /// a trash, and the only one there. Killed between the new file in its place and the note that says
+    /// so (`save_lock::over`), its original is in doubt, and goes there (SALEDI).
+    fn kept_in_doubt(&self, path: &str, now: &Tree, before: &Tree, opened: bool) -> bool {
+        let trashed = |p: &str| !p.ends_with('/') && (p.starts_with(IN_TRASH) || p.contains(crate::source::TRASH_DIR));
+        let for_good = matches!(self.left, Some(crate::save_left::Goes::Into(crate::source::Deletion::Permanent)));
+        cfg!(windows) && opened && for_good && trashed(path) && now.keys().filter(|p| trashed(p)).count() == 1 && before.values().any(|c| Some(c) == now.get(path))
+    }
+
     /// What is wrong in `now`, after a kill; `opened`: once EyeCanSee has been opened again.
     fn look(&self, before: &Tree, done: &Tree, now: &Tree, opened: bool) -> Vec<String> {
         let mut wrong = Vec::new();
@@ -161,7 +170,7 @@ impl Op {
         for (path, content) in now.iter().filter(|(p, _)| !p.ends_with('/')) {
             // An original seen again next to the new file that took its name: "x (2).jpg" (D328).
             let second = opened && path.contains(" (2)") && before.get(&path.replace(" (2)", "")) == Some(content);
-            let as_known = second || before.get(path) == Some(content) || done.get(path) == Some(content);
+            let as_known = second || self.kept_in_doubt(path, now, before, opened) || before.get(path) == Some(content) || done.get(path) == Some(content);
             // The trash takes the name with an empty file first, then renames the item onto it.
             let taking = path.starts_with(IN_TRASH) && content.is_empty();
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
