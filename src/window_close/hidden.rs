@@ -19,7 +19,7 @@ pub(crate) struct Hidden {
     pass_at: Option<f64>,
     /// A close held back, to give again until a frame is drawn.
     held: bool,
-    /// A save waited for has failed since the last frame drawn: a close waits for one, for it to be seen.
+    /// A save waited for has failed since the last frame drawn: until one says so, a close is let go.
     failed: bool,
 }
 
@@ -62,6 +62,14 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        // Not given to the frame that says what failed: it would close, with the error seen for that
+        // frame alone. The next ✕ is as any other.
+        if self.ending.hidden.failed {
+            log!("close while the window is not shown: let go, a save that failed is still to be seen");
+            self.ending.hidden.held = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
         // One held back too: what it waited for may have ended meanwhile.
         if !self.close_would_ask() {
             log!("close while the window is not shown: nothing to ask, closing");
@@ -80,7 +88,7 @@ impl App {
     /// (the editor, Save as…, the pages of a PDF), a job under way. Wider than the questions: a
     /// close held back for nothing only shows the window, which then closes.
     fn close_would_ask(&self) -> bool {
-        self.holds_outside() || self.turn_unsaved() || self.transfer.is_some() || self.undoing_files() || self.batch.is_some() || self.jobs_would_ask() || self.ending.hidden.failed
+        self.holds_outside() || self.turn_unsaved() || self.transfer.is_some() || self.undoing_files() || self.batch.is_some() || self.jobs_would_ask()
     }
 }
 

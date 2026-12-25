@@ -440,7 +440,7 @@ fn the_window_not_shown() {
 
 /// "Close EyeCanSee", then the window no longer shown: it closes as soon as the photo is written, no
 /// frame drawn, whatever else was under way and stops with it. If the save fails it stays open and
-/// asks to be looked at, and a ✕ meanwhile does not close it before the error is seen.
+/// asks to be looked at; a ✕ meanwhile is let go, so that the error stays, and the next one closes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn the_save_ends_with_the_window_not_shown() {
@@ -495,8 +495,14 @@ fn the_save_ends_with_the_window_not_shown() {
         if how == "fails" {
             assert!(commands.contains(&ViewportCommand::Focus) && !commands.contains(&ViewportCommand::Close), "{commands:?}");
             assert!(!closes_now, "closed with the error not seen: {after:?}");
-            pass_drawn(&mut h, &mut frame, time + 0.2, false);
-            assert!(h.app.error.is_some() || h.app.notice.is_some(), "not said");
+            // Drawn at last: that ✕ is not given back, or the error would be seen for one frame.
+            for n in 2..5 {
+                let (after, closes_now) = pass_drawn(&mut h, &mut frame, time + 0.1 * f64::from(n), false);
+                assert!(!closes_now && !after.contains(&ViewportCommand::Close), "closed as the error came up: {after:?}");
+                assert!(h.app.error.is_some() || h.app.notice.is_some(), "not said");
+            }
+            let (after, closes_now) = pass_drawn(&mut h, &mut frame, time + 0.5, true);
+            assert!(closes_now, "the next ✕ held back: {after:?}");
         } else {
             assert!(commands.contains(&ViewportCommand::Close) && closes_now, "{how}: {commands:?}, then {after:?}");
             assert_eq!((size(&dir.join("a.png")), names(&dir)), ((6, 8), vec!["a.png".into(), "b.png".into()]), "{how}");
