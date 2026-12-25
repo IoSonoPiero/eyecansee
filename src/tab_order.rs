@@ -68,7 +68,46 @@ pub(crate) fn name_egui_controls(ctx: &egui::Context, i18n: &crate::i18n::I18n) 
     }
 }
 
+/// A screen reader (or another program that reads the window) is there: egui makes its tree.
+pub(crate) fn reader_asked(ctx: &egui::Context) -> bool {
+    ctx.viewport(|v| v.this_pass.accesskit_state.is_some())
+}
+
 impl App {
+    /// The item drawn in `r` is the one the arrows and Tab are on: said to a screen reader, which
+    /// heard nothing in the grid and in the left panel, where no control of egui has the keyboard.
+    /// egui then gives it to the window, and the window says which of its items has it: egui's own
+    /// keyboard does not move. The first one said in a frame stays: a folder on two rows of the
+    /// tree has the keys on the first (`tree_keys`). Nothing under a window, the guide or a menu
+    /// (not by `top_modal_layer`, which still has a window closed the frame before), nor when no
+    /// screen reader asked.
+    pub(crate) fn reader_on(&self, r: &egui::Response) {
+        let ctx = &r.ctx;
+        if !reader_asked(ctx) || !self.keys_free() || self.first_start.is_some() || self.help.open || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        ctx.accesskit_node_builder(egui::accesskit_root_id(), |window| {
+            if window.active_descendant().is_none() {
+                window.set_active_descendant(r.id.accesskit_id());
+            }
+        });
+    }
+
+    /// The folder `name` drawn in `r`: a screen reader says that it is one.
+    pub(crate) fn folder_said(&self, r: &egui::Response, name: &str) {
+        r.ctx.accesskit_node_builder(r.id, |node| node.set_label(format!("{name}, {}", self.i18n.t("column-folder"))));
+    }
+
+    /// The name of a row of the tree, `selected` when its folder is the one open.
+    pub(crate) fn tree_row_said(&self, r: &egui::Response, name: &str, folder: bool, selected: bool) {
+        if folder {
+            self.folder_said(r, name);
+        }
+        if selected && self.focus == Focus::Tree {
+            self.reader_on(r);
+        }
+    }
+
     /// The folders of the tree (of the computer, or of the open device), and where the open one
     /// is among them.
     fn tab_rows(&self) -> (Vec<String>, Option<usize>) {
@@ -200,6 +239,10 @@ fn step(from: Focus, back: bool, p: &Parts) -> Step {
         (Focus::Bookmarks(_), true) => Step::Grid,
     }
 }
+
+#[cfg(test)]
+#[path = "reader_tests.rs"]
+mod reader_tests;
 
 #[cfg(test)]
 mod tests {

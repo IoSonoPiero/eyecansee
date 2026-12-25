@@ -456,11 +456,12 @@ impl App {
     fn device_row(&mut self, ui: &mut Ui, i: usize, d: &Device, local: bool) {
         let icon = if d.phone { Icon::Phone } else { Icon::Disk };
         let label = d.name.clone();
-        let (rect, clicked) = if let Some(block) = &d.block {
+        let (r, clicked) = if let Some(block) = &d.block {
             // Not mounted: dimmed name, a click mounts it.
             let hint = self.i18n.t_args("device-mount-hint", &[("device", block)]);
             let r = leaf(ui, icon, egui::RichText::new(label).weak()).on_hover_text(hint);
-            (r.rect, r.clicked())
+            let clicked = r.clicked();
+            (r, clicked)
         } else if d.path == self.base {
             self.tree_node(ui, "device", String::new(), icon, &label, true)
         } else if local && d.path.starts_with('/') && self.dir.starts_with(d.path.trim_start_matches('/')) {
@@ -472,7 +473,8 @@ impl App {
             if !d.phone {
                 self.drop_zone(ui, r.rect, To::Address(d.path.clone()), &label);
             }
-            (r.rect, r.clicked())
+            let clicked = r.clicked();
+            (r, clicked)
         };
         // Only the place in use is a tree, open down to its folder; the others are closed, with
         // the folder last visited there under their name: a click goes back there (#314).
@@ -495,11 +497,12 @@ impl App {
         }
         if self.focus == Focus::Devices(i) {
             let stroke = ui.visuals().selection.stroke;
-            ui.painter().rect_stroke(rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
+            self.reader_on(&r);
             // Only when arriving from the keyboard: on every frame the mouse wheel
             // could not scroll away from the device.
             if std::mem::take(&mut self.scroll_to_device) {
-                ui.scroll_to_rect(rect, None);
+                ui.scroll_to_rect(r.rect, None);
             }
         }
     }
@@ -521,8 +524,8 @@ impl App {
 
     /// `salt` tells apart the same path shown in two blocks (devices and tree).
     /// `may_reveal`: this block may open by itself down to the current folder.
-    /// Returns the rectangle of the name and whether it was clicked.
-    pub(crate) fn tree_node(&mut self, ui: &mut Ui, salt: &str, dir: String, icon: Icon, label: &str, may_reveal: bool) -> (Rect, bool) {
+    /// Returns the name and whether it was clicked.
+    pub(crate) fn tree_node(&mut self, ui: &mut Ui, salt: &str, dir: String, icon: Icon, label: &str, may_reveal: bool) -> (egui::Response, bool) {
         let id = ui.make_persistent_id((salt, &dir));
         self.tree_rows.push((id, dir.clone()));
         let on_path = self.dir.starts_with(&dir);
@@ -539,7 +542,6 @@ impl App {
             state.set_open(true);
         }
         let mut clicked = false;
-        let mut rect = Rect::NOTHING;
         if in_computer(salt) {
             self.tree_scroll.tops.push(ui.cursor().top());
         }
@@ -552,7 +554,7 @@ impl App {
                 ui.visuals_mut().selection.bg_fill = selection_fill(ui, false);
             }
             let response = ui.selectable_label(selected, (icons::image(ui.ctx(), icon, TREE_ICON), label));
-            rect = response.rect;
+            let rect = response.rect;
             #[cfg(test)]
             DRAWN.with(|d| d.borrow_mut().push((dir.clone(), rect, response.id)));
             if reveal && selected {
@@ -575,12 +577,16 @@ impl App {
                     self.act = Some(a);
                 }
             });
+            response
         });
         let open = header.is_open();
-        let (triangle, ..) = header.body(|ui| self.tree_body(ui, salt, &dir, (on_path, selected), may_reveal));
+        let (triangle, name, _) = header.body(|ui| self.tree_body(ui, salt, &dir, (on_path, selected), may_reveal));
         // For a screen reader: the folder it opens and closes, and which it is now.
         triangle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, label));
         ui.ctx().accesskit_node_builder(triangle.id, |node| node.set_expanded(open));
+        let name = name.inner;
+        let rect = name.rect;
+        self.tree_row_said(&name, label, icon == Icon::Folder, selected);
         self.drop_zone(ui, rect, To::Here(dir.clone()), label);
         // A click on the name also opens the node (the arrows do not, see above); so does a drag
         // held on it for a moment (#362).
@@ -588,7 +594,7 @@ impl App {
             state.set_open(true);
             state.store(ui.ctx());
         }
-        (rect, clicked)
+        (name, clicked)
     }
 
     /// What is under the open node `dir` of the tree: its subfolders, or why they are not there.
@@ -619,7 +625,7 @@ impl App {
                         continue;
                     }
                     let at = ui.cursor().min;
-                    let (rect, _) = self.tree_node(ui, salt, child, Icon::Folder, &label, may_reveal);
+                    let rect = self.tree_node(ui, salt, child, Icon::Folder, &label, may_reveal).0.rect;
                     if size.is_none() && closed && closed_row(ui.ctx(), id) {
                         size = Some(RowSize { pitch: ui.cursor().top() - at.y, beside: rect.right() - at.x - name_width(ui, &label) });
                     }

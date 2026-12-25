@@ -89,6 +89,7 @@ impl App {
                     open = Some(p - up);
                 }
             }
+            self.reader_out_of_view(ui, first * cols..(last * cols).min(total), &cell_rect, (up, ndirs), &columns);
             // A drag from a cell outside its picture and name draws the rectangle too (#362).
             let down = ui.input(|i| i.pointer.primary_down());
             if !down {

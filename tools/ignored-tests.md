@@ -149,6 +149,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `audit_6_15_b_hit_time` (src/model_measure.rs): a measure: by name, in --release
 - `r6n_cost` (src/model_measure.rs): a measure: by name, in --release
 - `audit_6_15_c_grid_time` (src/cad_measure.rs): a measure: by name, in --release
+- `grid_frames_measure` (src/grid_list_tests.rs): a measure: the frames of a folder of 5000 files, with and without a screen reader, by name, in --release, --nocapture
 - `audit_d3_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `audit_d4_nodes_live` (src/model_3mf.rs): models of your own: EYECANSEE_MODELS
 - `audit_d6_work_live` (src/model.rs): models of your own: EYECANSEE_MODELS
