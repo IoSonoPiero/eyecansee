@@ -114,6 +114,47 @@ fn half_moved_a_photo_stopped_at_its_xmp_says_what_went() {
     told_right(&d, &files, &done);
 }
 
+/// D350: under what moved, how many files were only copied; with what is left, all the lines add up
+/// to the files of the move, looked for on the disk. Stopped by an error: 1 moved, 2 only copied, 4
+/// never there. At the third not whole: 1, 2, the three named, and 1 never tried (D347). Cancelled:
+/// no window, as before.
+#[test]
+fn half_moved_the_lines_of_the_message_add_up() {
+    let error = made("lines-error");
+    let stopped = stopped_at_the_video(&error, true);
+    let third = made("lines-third");
+    let to = format!("to/{GVFS}");
+    std::fs::create_dir_all(third.0.join(&to)).unwrap();
+    for f in ["f/b/2.mp4", "f/b/3.jpg", "f/b/4.jpg"] {
+        let file = third.0.join(&to).join(f);
+        let cut = file.clone();
+        LATE.lock().unwrap().push((file, Box::new(move || std::fs::OpenOptions::new().write(true).open(cut).unwrap().set_len(2).unwrap())));
+    }
+    let at_third = rt().block_on(pasted(third.store("from"), &third.store(&to), &PASTED, true, listed, || {}));
+    for (d, to, (_, r, p), named, untried) in [(&error, "to", &stopped, 0, 4), (&third, to.as_str(), &at_third, 3, 1)] {
+        let copied = FILES.iter().filter(|f| d.read(&format!("from/{f}")).is_some() && d.read(&format!("{to}/{f}")) == Some(content(f))).count();
+        assert_eq!((went(d, &FILES), copied, not_read(p).len(), untried), (1, 2, named, FILES.len() - 1 - 2 - named));
+        for (lang, top, only_copied, list) in [
+            ("en", "1 of 7 files moved to /made-up/ before it stopped.", "2 files not moved\nThey were copied, but the originals stayed where they were.", ["3 files not copied\n", "one more file was not moved."]),
+            ("it", "1 file su 7 spostati in /made-up/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", ["3 file non copiati\n", "un altro file non è stato spostato."]),
+        ] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let notice = crate::transfer_end::transfer_notice(&i18n, true, ["Made-up", "/made-up/"], r, p);
+            assert_eq!(notice.is_some(), named > 0, "a list only with files to name");
+            let text = notice.map_or_else(|| crate::transfer_end::quiet_copy(&i18n, true, ["Made-up", "/made-up/"], r, p).copy, |n| n.copy.unwrap());
+            println!("== {lang}\n{text}");
+            assert!(text.starts_with(&format!("{top}\n\n{only_copied}\n\n")), "{text}");
+            assert_eq!(text.matches(only_copied).count(), 1, "{text}");
+            assert_eq!(list.map(|l| text.contains(l)), [named > 0; 2], "{text}");
+        }
+    }
+    let d = made("lines-cancel");
+    let (_, r, p) = stopped_at_the_video(&d, false);
+    let i18n = crate::i18n::I18n::new("en");
+    assert!(crate::transfer_end::transfer_notice(&i18n, true, ["Made-up", "/made-up/"], &r, &p).is_none());
+    assert_eq!(crate::transfer_end::quiet_copy(&i18n, true, ["Made-up", "/made-up/"], &r, &p).copy, "1 of 7 files moved to /made-up/ before you cancelled.");
+}
+
 /// Every file once, whole: its original or, only if that went, its copy in `to`.
 fn all_there(d: &Folders, at: &str) {
     for f in FILES {
