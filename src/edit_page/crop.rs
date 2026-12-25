@@ -82,12 +82,14 @@ fn crop_controls(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
         Aspect::Custom => t("rc-custom"),
     };
     let before = (w.aspect, w.custom, w.swapped, w.follow);
-    ui.label(t("rc-crop"));
+    let crop = ui.label(t("rc-crop"));
     egui::ComboBox::from_id_salt("rc-aspect").selected_text(label(w.aspect)).show_list(ui, |ui| {
         for a in ASPECTS {
             crate::confirm::choice(ui, &mut w.aspect, a, label(a));
         }
-    });
+    })
+    .response
+    .labelled_by(crop.id);
     if w.aspect == Aspect::Custom {
         ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[0]).range(1.0..=100.0).speed(0.05), i18n));
         ui.label(":");
