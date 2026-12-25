@@ -554,11 +554,11 @@ fn the_mouse_stays_with_its_file() {
 }
 
 /// The time of a frame with 5000 files, in both views, with no screen reader and with one: the
-/// arrow held down from the middle of the folder.
+/// arrow held down from the middle of the folder. Twice, which also prints what the child says.
 #[test]
 #[ignore = "a measure: by name, in --release"]
 fn grid_frames_measure() {
-    if own_folder("grid_list::tests::grid_frames_measure") {
+    if crate::audit_family_1::own_folder_phases("grid_list::tests::grid_frames_measure", &[], &["first", "second"]) {
         return;
     }
     const N: usize = 5000;
