@@ -2009,6 +2009,8 @@ edit-head-filled = Filled head
 edit-head-open = Open head
 edit-head-double = Head at both ends
 edit-head-dot = Dot
+# The list of the fonts, for a screen reader only.
+edit-font = Font
 edit-font-default = Default
 edit-font-hint = Point at a font in the list to see the text in it; click one to choose it.
 edit-pick = Eyedropper: takes a colour from anywhere on the screen, with the system's picker (this button or Shift + I). The I key takes it from the image, drawings included

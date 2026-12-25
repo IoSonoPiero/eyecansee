@@ -60,6 +60,9 @@ fn the_bar_of_every_object_has_its_names() {
         w.doc.objects = vec![object(w, kind)];
         w.selected = Some(0);
         named(&mut h, &format!("editor, {kind:?} selected"));
+        // The list of the fonts has its own, not its hint.
+        let font = h.app.i18n.t("edit-font");
+        assert_eq!(h.names().values().any(|n| *n == font), matches!(kind, Text | Bubble), "{kind:?}: the list of the fonts");
     }
     for filter in crate::edit::filter::Filter::ALL {
         let w = editor(&mut h);

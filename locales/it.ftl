@@ -2017,6 +2017,8 @@ edit-head-filled = Punta piena
 edit-head-open = Punta aperta
 edit-head-double = Punta ai due capi
 edit-head-dot = Pallino
+# The list of the fonts, for a screen reader only.
+edit-font = Carattere
 edit-font-default = Predefinito
 edit-font-hint = Passa sopra un font nell'elenco per vederlo sul testo; scegline uno con un clic.
 edit-pick = Contagocce: prende un colore da qualsiasi punto dello schermo, con il selettore del sistema (questo pulsante o Maiusc + I). Il tasto I lo prende dall'immagine, disegni compresi

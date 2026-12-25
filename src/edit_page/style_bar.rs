@@ -345,7 +345,7 @@ fn font_choice(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
             }
         }
     });
-    r.response.on_hover_text(i18n.t("edit-font-hint"));
+    r.response.accessible_name(i18n.t("edit-font")).on_hover_text(i18n.t("edit-font-hint"));
     let set = |w: &mut Window, f: Option<String>| {
         if let Some(font) = w.doc.objects.get_mut(i).and_then(|o| o.shape.font_mut()) {
             *font = f;
