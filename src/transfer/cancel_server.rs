@@ -108,6 +108,16 @@ async fn held(how: How, op: &Store, world: &Arc<fake::World>, then: impl AsyncFn
     assert_eq!(std::fs::metadata(from.path(NAME)).unwrap().len(), 16 << 20, "{how:?}: the original");
 }
 
+/// Every session over: all that was sent has come.
+async fn over(op: Store, world: &fake::World) {
+    drop(op);
+    let wait = crate::test_wait::Wait::within(60);
+    while world.over.load(Ordering::SeqCst) < world.connections.load(Ordering::SeqCst) {
+        wait.check(|| "the sessions over".into());
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
 /// No piece goes to the server after Cancel, of those read before: only the ones on their way,
 /// `IN_FLIGHT` and the rest of a chunk (1 MiB, 32 pieces).
 #[test]
@@ -117,15 +127,49 @@ fn annsrv_no_piece_goes_after_cancel() {
             let (server, world) = fake::start(&[]).await;
             let op = Store::Sftp(server);
             held(how, &op, &world, async || world.steps.open()).await;
-            drop(op);
-            let wait = crate::test_wait::Wait::within(60);
-            // All that was sent has come: every session is over.
-            while world.over.load(Ordering::SeqCst) < world.connections.load(Ordering::SeqCst) {
-                wait.check(|| "the sessions over".into());
-                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-            }
+            over(op, &world).await;
             let writes = world.writes.load(Ordering::SeqCst);
             assert!(writes <= 16 + 32 + usize::from(how.over), "{how:?}: {writes} pieces");
+        }
+    });
+}
+
+/// The paste ends while the server still holds the first piece: the file goes on a new connection.
+#[test]
+fn annsrv_cancel_does_not_wait_for_the_pieces_on_their_way() {
+    rt().block_on(async {
+        for how in HOWS {
+            let (server, world) = fake::start(&[]).await;
+            let op = Store::Sftp(server);
+            held(how, &op, &world, async || ()).await;
+            assert!(world.steps.held(), "{how:?}: the first piece was given");
+            world.steps.open();
+            over(op, &world).await;
+            // Asked of the first connection too, it would have waited for its silence (20 s).
+            assert_eq!(world.removes.load(Ordering::SeqCst), 1, "{how:?}: deletions asked");
+        }
+    });
+}
+
+/// No second connection let in: the file goes on the first one, once the server goes on, and that
+/// one stays in use.
+#[test]
+fn annsrv_no_new_connection_and_nothing_is_left() {
+    rt().block_on(async {
+        for how in HOWS {
+            let (server, world) = fake::start(&[]).await;
+            let op = Store::Sftp(server);
+            world.alone.store(true, Ordering::SeqCst);
+            let refused = async || {
+                let wait = crate::test_wait::Wait::within(60);
+                while world.refused.load(Ordering::SeqCst) == 0 {
+                    wait.check(|| "a new connection refused".into());
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+                world.steps.open();
+            };
+            held(how, &op, &world, refused).await;
+            assert!(op.exists("up/a.jpg").await, "{how:?}: no connection in use");
         }
     });
 }

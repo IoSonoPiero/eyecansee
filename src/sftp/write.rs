@@ -121,12 +121,29 @@ impl Server {
             }
         };
         if r.is_err() {
+            if r.as_ref() == Err(&crate::paste_stop::CANCELLED) && self.delete_ahead(&f, path).await {
+                return r;
+            }
             drop(f);
             if let Err(left) = self.delete(path).await {
                 log!("write {path:?} stopped, what was written is left: {left:?}");
             }
         }
         r
+    }
+
+    /// `path`, half written in `f` and cancelled, deleted on a new connection: on the one of `f` the
+    /// request waits behind the pieces on their way, 20 s and more on a slow line (ANNSRV). Whether
+    /// it is gone; if not (no second connection let in, a file that gets its name only once closed,
+    /// or that is not deleted while open), the old connection is in use again, as if not tried.
+    async fn delete_ahead(&self, f: &Opened, path: &str) -> bool {
+        let old = self.conn.lock().await.take_if(|now| std::sync::Arc::ptr_eq(now, &f.conn));
+        let gone = self.delete(path).await;
+        if let (Err(e), Some(old)) = (&gone, old) {
+            log!("sftp: {path:?} cancelled, not deleted on a new connection ({e:?})");
+            *self.conn.lock().await = Some(old);
+        }
+        gone.is_ok()
     }
 }
 
