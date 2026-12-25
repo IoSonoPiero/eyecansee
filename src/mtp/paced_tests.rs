@@ -479,6 +479,31 @@ fn telupl_a_file_come_meanwhile_is_not_deleted() {
     }
 }
 
+/// CARFAN: a folder too far down for the phone's disk, its name a good one, is not asked for: a phone
+/// lists it for good, though it did not make it (`not_made` has each one asked for and refused). It
+/// is said not made, as before; one still within what the disk takes is made, and the empty file
+/// that asked is gone. The disk is that of this computer, whose paths end at 4096 bytes too.
+#[cfg(target_os = "linux")]
+#[test]
+fn carfan_a_folder_too_far_down_is_not_asked_for() {
+    let v = Virtual::new("carfan", redmi());
+    let (phone, rt) = (v.open(), rt());
+    let mut far = DCIM.to_string();
+    let on_disk = |path: &str| v.on_phone(path.strip_prefix(DCIM).unwrap());
+    // Room below it for a name of 20 bytes, not for one of 200.
+    while let left @ 1.. = (4096 - 100_usize).saturating_sub(on_disk(&far).as_os_str().len()) {
+        far += &format!("{}/", "d".repeat((left - 1).clamp(1, 200)));
+        rt.block_on(phone.create_dir(&far)).unwrap();
+    }
+    assert!(part::too_far(&far), "{} bytes: a shorter folder for the tests is needed", far.len());
+    let (made, refused) = (format!("{far}{}/", "m".repeat(20)), format!("{far}{}/", "r".repeat(200)));
+    assert_eq!(rt.block_on(phone.create_dir(&made)), Ok(()));
+    assert_eq!(rt.block_on(phone.create_dir(&refused)), Err((super::UNEXPLAINED, "r".repeat(200))));
+    assert!(phone.not_made.lock().unwrap().is_empty(), "the phone was asked for a folder it cannot make");
+    let there: Vec<_> = std::fs::read_dir(on_disk(&far)).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().into_string().unwrap(), e.path().is_dir())).collect();
+    assert_eq!(there, [("m".repeat(20), true)]);
+}
+
 /// A phone that does not rename gets the file in one piece, under its own name.
 #[test]
 fn mt62_a_phone_that_does_not_rename_gets_one_piece() {

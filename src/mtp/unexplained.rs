@@ -3,10 +3,13 @@
 //! goes on (`transfer::left_out`), as with a name refused before it is asked for
 //! (`Phone::takes_name`). GeneralError (0x2002) was seen for a name; for a full disk or a folder
 //! Android keeps for itself it is expected, not seen [Inference].
-//! A folder it did not make, a phone goes on listing until its next session (seen with a name it
-//! does not take, Redmi Note 9 Pro, 24/12): a second paste took it for one that is there, and asked
-//! whether to merge. It is kept in mind (`Phone::not_made`), and left out of the listings while
-//! nothing is in it.
+//! A folder it did not make, a phone goes on listing, empty: seen with a name it does not take
+//! (Redmi Note 9 Pro, 24/12) and with a path over what its disks take, there also in a new session
+//! of ours (25/12): until its file transfer starts again [Inference]. A second paste took it for one
+//! that is there, and asked whether to merge. So a folder that may be refused for either is not
+//! asked for before the phone has taken an empty file in its place (`Phone::create_dir`). One
+//! refused for another reason is kept in mind (`Phone::not_made`), and left out of the listings
+//! while nothing is in it, in this session only.
 
 use mtp_rs::mtp::{ObjectInfo, Storage};
 

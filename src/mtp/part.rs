@@ -111,6 +111,18 @@ pub(super) fn may_be_refused(name: &str) -> bool {
     name.len() > NAME_BYTES || name.ends_with(['.', ' ']) || name.chars().any(|c| c.is_control() || NOT_ON_CARDS.contains(c))
 }
 
+/// The longest path a phone is asked for a folder at without a look first (`too_far`), in bytes: the
+/// disks of Android take 4096, with what the phone puts before ours ("/storage/emulated/0/").
+const PATH_BYTES: usize = 3800;
+
+/// Whether the folder `path` may be too far down for the disks of a phone, whatever its name. Asked
+/// for one it cannot make, a phone goes on listing it, empty, until its file transfer starts again
+/// (Redmi Note 9 Pro, 25/12; that the length of the path is why is [Inference]): so it too is asked
+/// first with an empty file, which leaves nothing (`Phone::create_dir`).
+pub(super) fn too_far(path: &str) -> bool {
+    path.len() > PATH_BYTES
+}
+
 /// The process and the size of the whole file that the hidden name `name` tells, if it is exactly
 /// one that `Part::new` makes.
 fn told(name: &str) -> Option<(u32, u64)> {
