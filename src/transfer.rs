@@ -1123,6 +1123,7 @@ mod tests {
             put(&format!("{v}/{trash}/Moth.jpg"), b"moth");
         }
         put(&format!("two/C/Holiday/{trash}/Album/p.jpg"), b"p");
+        std::fs::create_dir_all(dir.join("two/E")).unwrap();
         put("two/B/Holiday/Sunset.jpg", b"sunset");
         put(&format!("two/D/Holiday/{trash}/Moth.jpg"), b"old moth");
         put(&format!("two/D/Holiday/{trash}/Album/q.jpg"), b"q");

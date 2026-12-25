@@ -23,6 +23,11 @@ fn lower(n: &str) -> String {
 impl Names {
     /// The names of `dir` of `to`, and whether it ignores capitals.
     pub(super) async fn read(to: &Store, dir: &str) -> Result<Names, Error> {
+        // On this computer a folder no longer there reads as an empty one (OpenDAL), and the first
+        // file written into it makes it again: said instead, before anything is written.
+        if matches!(to, Store::Dal(op) if op.info().scheme() == "fs") && !dir.is_empty() {
+            to.check_dir(dir).await?;
+        }
         let names = to.names(dir).await?;
         let folds = ignores_case(to, dir, &names).await;
         Ok(Names::new(names, folds))

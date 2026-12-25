@@ -755,6 +755,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// The folder with the border gone from the disk just before the button is let go on it: an error is
+    /// said, the picture stays where it is, and no folder is made in the place of the one gone.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_on_a_folder_gone() {
+        if own_folder("drag::tests::dropped_on_a_folder_gone") {
+            return;
+        }
+        let mut wrong = Vec::new();
+        // Moved, and copied (Ctrl).
+        for (name, mods) in [("drag-gone-move", Modifiers::NONE), ("drag-gone-copy", Modifiers::COMMAND)] {
+            let dir = folder(name, &["a.png"]);
+            std::fs::create_dir_all(dir.join("sub")).unwrap();
+            let mut h = Harness::new(&dir);
+            h.until(|a| a.files().len() == 1 && a.listing_dirs() == 1, "the folder with sub/ listed");
+            h.frame(Vec::new());
+            let c = cells(&h);
+            drag_to(&mut h, c[1].center(), c[0].center());
+            assert!(h.app.drag.now.is_some(), "the drag did not start");
+            std::fs::remove_dir(dir.join("sub")).unwrap();
+            h.frame(vec![Event::ModifiersChanged(mods), Event::PointerButton { pos: c[0].center(), button: PointerButton::Primary, pressed: false, modifiers: mods }]);
+            h.until(|a| a.transfer.is_none() && a.paste_ask.is_none(), "the drop over");
+            h.frame(Vec::new());
+            let (stays, made) = (dir.join("a.png").exists(), dir.join("sub").exists());
+            if h.app.error.as_ref().is_none_or(|e| !e.contains("sub")) || !stays || made {
+                wrong.push(format!("{name}: said {:?}, a.png stays {stays}, sub/ made again {made}", h.app.error));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// Another place opened while the drag is over a folder, in the very frame the button is let go:
     /// that folder is no longer there to drop into, and nothing is moved.
     #[test]
