@@ -215,6 +215,8 @@ libc = "0.2"
 # editor's eyedropper on the whole screen, the theme, printing, a notice. zbus 6 with its own runtime
 # (`default-rt`) and `Proxy` (`proxy`); the accessibility of egui (accesskit) still builds zbus 5.
 zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy"] }
+# SIGTERM, at the end of the desktop's session (mtp/let_go.rs).
+tokio = { version = "1.54.1", features = ["signal"] }
 # Whether the clipboard goes through X11, as arboard decides it (edit/clip_limit.rs); already built
 # for arboard, with the same (no) features.
 wl-clipboard-rs = "0.9.4"

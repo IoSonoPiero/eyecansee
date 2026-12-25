@@ -4,6 +4,8 @@
 //! A phone a file is being written to is left as it is: cut off there, it opens again, while the
 //! session closed between two windows of the file, and one more begun after it, left it answering
 //! nothing (Redmi Note 9 Pro, 25/12). What it had stays under its hidden name (`part`).
+//! At the end of the desktop's session, on Linux, SIGTERM comes instead of the ✕ (SESTEL): the phones
+//! are closed the same way, then the signal does what it always did.
 //! Not on Windows, where the WPD driver answers for the phone.
 
 use super::*;
@@ -15,12 +17,51 @@ impl Phone {
     /// The session of every phone open closed, at exit. Not after "Close EyeCanSee" with a phone
     /// at work (`leaving`), which closes at once.
     pub fn close_all(rt: &tokio::runtime::Runtime) {
-        let open: Vec<Arc<Phone>> = PHONES.lock().unwrap().iter().filter_map(|(_, p)| p.upgrade()).filter(|p| p.open.initialized()).collect();
+        rt.block_on(Phone::close_these(Phone::all_open()));
+    }
+
+    /// `close_all` when SIGTERM comes, on a task of `rt`; then the process ends by that signal, as
+    /// without this. A second one, or one after `rt` is gone, ends it at once.
+    #[cfg(target_os = "linux")]
+    pub fn close_all_at_term(rt: &tokio::runtime::Runtime) {
+        use tokio::signal::unix::{SignalKind, signal};
+        let _in = rt.enter();
+        let mut term = match signal(SignalKind::terminate()) {
+            Ok(term) => term,
+            Err(e) => return log!("SIGTERM not listened for: {e}"),
+        };
+        let usual = UsualTerm;
+        let told = async move {
+            term.recv().await;
+            drop(usual);
+            log!("SIGTERM: any phone open is closed, then the end");
+        };
+        let end = || {
+            // SAFETY: a signal to this thread, its action the system's own by now: the process ends.
+            unsafe { libc::raise(libc::SIGTERM) };
+        };
+        rt.spawn(Phone::closed_then(told, Phone::all_open, end));
+    }
+
+    /// Once `told`, the phones `open` closed, then `end`.
+    #[cfg(target_os = "linux")]
+    async fn closed_then(told: impl Future<Output = ()>, open: impl FnOnce() -> Vec<Arc<Phone>>, end: impl FnOnce()) {
+        told.await;
+        Phone::close_these(open()).await;
+        end();
+    }
+
+    fn all_open() -> Vec<Arc<Phone>> {
+        PHONES.lock().unwrap().iter().filter_map(|(_, p)| p.upgrade()).filter(|p| p.open.initialized()).collect()
+    }
+
+    /// The sessions of `open` closed, in `LIMIT` at most.
+    async fn close_these(open: Vec<Arc<Phone>>) {
         if open.is_empty() || leaving() {
             return;
         }
         let start = std::time::Instant::now();
-        let closed = rt.block_on(async { tokio::time::timeout(LIMIT, futures_util::future::join_all(open.iter().map(|p| p.close_session()))).await });
+        let closed = tokio::time::timeout(LIMIT, futures_util::future::join_all(open.iter().map(|p| p.close_session()))).await;
         log!("phones: {} in {:.2} s", if closed.is_ok() { "sessions closed" } else { "not all sessions closed, left" }, start.elapsed().as_secs_f32());
     }
 
@@ -37,6 +78,19 @@ impl Phone {
         if let Err(e) = device.clone().close().await {
             log!("phone: session not closed: {e}");
         }
+    }
+}
+
+/// Dropped, SIGTERM ends the process again: tokio leaves its own handler for ever, which with nobody
+/// listening does nothing.
+#[cfg(target_os = "linux")]
+struct UsualTerm;
+
+#[cfg(target_os = "linux")]
+impl Drop for UsualTerm {
+    fn drop(&mut self) {
+        // SAFETY: the system's own action for a signal, no function of ours.
+        unsafe { libc::signal(libc::SIGTERM, libc::SIG_DFL) };
     }
 }
 
@@ -87,6 +141,91 @@ mod tests {
         drop((store, rt));
         mtp_rs::virtual_device::unregister_virtual_device(location);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// SESTEL: the desktop's session ends. The signal comes, the phone is closed, and only then
+    /// the end of the process is asked. Before, it died there with the phone's session open.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn at_the_signal_the_phone_is_closed_then_the_end() {
+        let _one = busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-let-go-term-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (location, store) = crate::mtp::tests::virtual_phone(&root, "let-go-term");
+        let source::Store::Mtp(phone) = &store else { unreachable!() };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            phone.list("Internal storage/").await.unwrap();
+            let device = &phone.open.get().unwrap().0;
+            let (signal, told) = tokio::sync::oneshot::channel::<()>();
+            let ended = AtomicBool::new(false);
+            let end = || {
+                // Asked of the phone from another thread, as this one is the runtime's.
+                let here = tokio::runtime::Handle::current();
+                let open = std::thread::scope(|s| s.spawn(|| here.block_on(device.storages()).is_ok()).join().unwrap());
+                assert!(!open, "the end asked with the phone still open");
+                ended.store(true, Ordering::Relaxed);
+            };
+            let mut term = Box::pin(Phone::closed_then(async { drop(told.await) }, || vec![phone.clone()], end));
+            assert!(step(&mut term).await.is_pending());
+            assert!(device.storages().await.is_ok(), "closed before the signal");
+            signal.send(()).unwrap();
+            term.await;
+            assert!(ended.load(Ordering::Relaxed));
+        });
+        drop((store, rt));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A phone that does not answer (its turn never given back) holds the end for `LIMIT`, on
+    /// tokio's clock, which is stopped and goes on by itself when nothing else is left to do.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_phone_that_does_not_answer_holds_the_end_for_the_limit() {
+        let _one = busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-let-go-mute-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (location, store) = crate::mtp::tests::virtual_phone(&root, "let-go-mute");
+        let source::Store::Mtp(phone) = &store else { unreachable!() };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            phone.list("Internal storage/").await.unwrap();
+            let _held = phone.turn.lock().await;
+            tokio::time::pause();
+            let (start, mut ended) = (tokio::time::Instant::now(), None);
+            Phone::closed_then(async {}, || vec![phone.clone()], || ended = Some(start.elapsed())).await;
+            let ended = ended.expect("the end never asked");
+            assert!((LIMIT..LIMIT * 2).contains(&ended), "{ended:?}");
+        });
+        drop((store, rt));
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The signal itself, in a process of its own: with no phone it ends by SIGTERM as any program,
+    /// while EyeCanSee runs and after its runtime is gone (a slow end after the ✕).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_process_ends_by_the_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        const CHILD: &str = "EYECANSEE_LET_GO_CHILD";
+        if let Some(when) = std::env::var_os(CHILD) {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            Phone::close_all_at_term(&rt);
+            let _rt = (when == "running").then_some(rt);
+            // SAFETY: a signal to this process, which ends by it.
+            unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+            // Only a net: ended before.
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            std::process::exit(3);
+        }
+        let name = format!("{}::the_process_ends_by_the_signal", module_path!().split_once("::").unwrap().1);
+        for when in ["running", "gone"] {
+            let args = [name.as_str(), "--exact", "--test-threads=1"];
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args(args).env(CHILD, when).output().unwrap();
+            assert_eq!(out.status.signal(), Some(libc::SIGTERM), "{when}: {:?}", out.status);
+        }
     }
 
     const MIB: u64 = 1 << 20;
