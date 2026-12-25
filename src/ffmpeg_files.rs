@@ -572,20 +572,25 @@ mod tests {
         rt.block_on(async {
             put(&op, "clip-cancel.mp4", b"the video").await;
             let p = progress();
+            // All that is there, hidden names too.
+            let Store::Dal(there) = &out else { unreachable!() };
+            let sent = async || there.list("").await.unwrap().into_iter().map(|e| e.path().to_string()).filter(|p| p != "/").collect::<Vec<_>>();
             let input = Input::fetch(&op, "clip-cancel.mp4", (&out, ""), &p).await.unwrap();
             // ffmpeg failed: nothing sent, the temporary file removed.
             let mut output = Output::new(&out, "a.mkv".into(), "clip-cancel.mp4").unwrap();
             convert(&input, &output).unwrap();
             let r = send(&out, std::slice::from_mut(&mut output), &input.phases, Err(failed("clip-cancel.mp4", "no".into())), |e| failed("x", e)).await;
             assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
-            assert!(!output.file.exists() && !out.exists("a.mkv").await);
+            assert!(!output.file.exists());
+            assert_eq!(sent().await, Vec::<String>::new(), "FFmpeg failed");
             // Cancel before the upload: stopped, nothing half written there or here.
             let mut output = Output::new(&out, "b.mkv".into(), "clip-cancel.mp4").unwrap();
             convert(&input, &output).unwrap();
             p.cancel.store(true, Ordering::Relaxed);
             let r = send(&out, std::slice::from_mut(&mut output), &input.phases, Ok(()), |e| failed("clip-cancel.mp4", e)).await;
             assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
-            assert!(!output.file.exists() && !out.exists("b.mkv").await);
+            assert!(!output.file.exists());
+            assert_eq!(sent().await, Vec::<String>::new(), "cancelled");
             // Cancel during the download: the half copy removed.
             assert!(Input::fetch(&op, "clip-cancel.mp4", (&out, ""), &p).await.is_err());
             let copy = input.file.clone();

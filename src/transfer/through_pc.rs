@@ -364,6 +364,13 @@ mod tests {
         std::fs::read_dir(dir).unwrap().count()
     }
 
+    /// All that is in `dir`, hidden names too, sorted.
+    fn all_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
     /// The file on this computer goes when the copy ends, however it ends; one left by a copy of
     /// the app closed goes at the next start, and this copy's own at exit.
     #[test]
@@ -440,6 +447,7 @@ mod tests {
         let data: Vec<u8> = (0..300_001u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(from_dir.join("a.mp4"), &data).unwrap();
         std::fs::create_dir_all(to_dir.join("folder.mp4")).unwrap();
+        std::fs::write(to_dir.join("folder.mp4/theirs.txt"), b"made up").unwrap();
         let store = |d: &Path| Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&d.to_string_lossy())).unwrap());
         let (from, to) = (store(&from_dir), store(&to_dir));
         let size = data.len() as u64;
@@ -461,9 +469,12 @@ mod tests {
         assert_eq!(run("a.mp4", "b.mp4", false), ("copied", size));
         assert_eq!(std::fs::read(to_dir.join("b.mp4")).unwrap(), data);
         assert_eq!(run("a.mp4", "c.mp4", true), ("cancelled", 0));
-        assert!(!to_dir.join("c.mp4").exists());
+        assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "after Cancel");
         assert_eq!(run("missing.mp4", "d.mp4", false), ("source", 0));
+        assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "a source missing");
         assert_eq!(run("a.mp4", "folder.mp4", false), ("stopped", 0));
+        assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "a destination that cannot be written");
+        assert_eq!(all_in(&to_dir.join("folder.mp4")), ["theirs.txt"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -498,11 +509,11 @@ mod tests {
             let cut = file.clone();
             crate::source::arrived::LATE.lock().unwrap().push((file.clone(), Box::new(move || std::fs::OpenOptions::new().write(true).open(cut).unwrap().set_len(2).unwrap())));
             assert_eq!(copy(dest, there, 5), expected, "{dest}");
-            assert_eq!(file.exists(), there, "{dest}");
+            assert_eq!(all_in(&dir.join("to")), ["old.jpg"], "{dest}");
         }
         for (size, why) in [(3, crate::fault::FILE_GREW), (9, crate::fault::FILE_SHRANK)] {
             assert_eq!(copy("changed.jpg", false, size), (why, true));
-            assert!(!dir.join("to/changed.jpg").exists());
+            assert_eq!(all_in(&dir.join("to")), ["old.jpg"], "{why}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

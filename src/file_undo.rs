@@ -1049,7 +1049,10 @@ mod tests {
         let u = Undoing::default();
         u.cancel.store(true, Ordering::Relaxed);
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &u, other), Err(None));
-        assert!(!dir.join("c/sub").exists() && std::fs::read(dir.join("b/sub/z.bin")).unwrap().len() == 2 << 20);
+        // Under its hidden name either.
+        let back = || std::fs::read_dir(dir.join("c")).map_or(Vec::new(), |d| d.map(|f| f.unwrap().file_name()).collect());
+        assert_eq!(back(), Vec::<std::ffi::OsString>::new());
+        assert_eq!(std::fs::read(dir.join("b/sub/z.bin")).unwrap().len(), 2 << 20);
         // An error in the copy: the same, said.
         #[cfg(unix)]
         {
@@ -1057,7 +1060,8 @@ mod tests {
             std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o000)).unwrap();
             let r = back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other);
             assert!(matches!(r, Err(Some(Why::Failed(_)))), "{r:?}");
-            assert!(!dir.join("c/sub").exists() && dir.join("b/sub/z.bin").exists());
+            assert_eq!(back(), Vec::<std::ffi::OsString>::new());
+            assert!(dir.join("b/sub/z.bin").exists());
             std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
         }
         // Done: at its place whole, with its modification date, gone from where it was put.
