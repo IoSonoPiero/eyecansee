@@ -290,8 +290,8 @@ fn promised_for_all_the_items() {
     assert_eq!(least([Promise::Flash, Promise::Gone].into_iter()), Promise::Flash);
 }
 
-/// What was done to the originals in `dir`, in order, since the last time (`part::step`).
-fn steps(dir: &Path) -> Vec<&'static str> {
+/// What was done on this thread to the originals in `dir`, in order, since the last time (`part::step`).
+pub(super) fn steps(dir: &Path) -> Vec<&'static str> {
     let all = part::STEPS.take();
     all.into_iter().filter(|(what, path)| *what != "folder on the disk" || path == dir).map(|(what, _)| what).collect()
 }
@@ -336,9 +336,9 @@ fn a_folder_that_fails_costs_the_original_nothing() {
     assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "{done:?}");
     assert!(std::fs::read(&src).unwrap() == b"made up" && tree_names(&d.at("in")) == ["a"]);
     let ok = checked(std::slice::from_ref(&src), &d.at("cannot.age"));
-    let mut open = std::fs::File::open(&src).unwrap();
+    steps(&d.at("in"));
     part::NOT_SURE.set(true);
     let done = destroy_with(ok, &Progress::default(), |_| OVER);
     part::NOT_SURE.set(false);
-    assert!(done.left.is_empty() && !src.exists() && held(&mut open) != b"made up", "{done:?}");
+    assert!(done.left.is_empty() && !src.exists() && steps(&d.at("in")).contains(&"written over"), "{done:?}");
 }

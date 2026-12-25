@@ -5,7 +5,9 @@ use super::*;
 use crate::crypt::{Remaining, keep};
 use crate::crypt::originals::{self, Cut, Promise, destroy_with};
 use crate::crypt::{disk, unfinished};
+#[cfg(unix)]
 use super::destroy::held;
+use super::destroy::steps;
 
 /// `items` encrypted into `wanted`, and the program closed by force while it deletes the first
 /// original: the hidden path that has now, and the only note of it, moved from the data into the
@@ -425,15 +427,24 @@ fn written_over_at_the_next_start_too() {
         let data = bytes(100_000);
         let all = [d.put("in/a.jpg", &data), d.put("in/b.jpg", &data)];
         let (hidden, note) = cut(&d, &all, "two.zip.age", over);
+        // Kept open, what was in them can be read once they are gone; on Windows their names would stay too.
+        #[cfg(unix)]
         let mut open = [&hidden, &all[1]].map(|path| std::fs::File::open(path).unwrap());
+        #[cfg(unix)]
         assert!(open.iter_mut().all(|file| held(file) == data), "{kind}: not whole before");
-        let left = tidy_in(&d.at("notes"));
+        let written_over = || steps(&d.at("in")).contains(&"written over");
+        written_over();
+        let mut left = Vec::new();
+        unfinished::finish(&note, &mut left);
         assert!(!hidden.exists() && paths(&left) == all[1..], "{kind}: {left:?}");
+        assert_eq!(written_over(), over, "{kind}: the one cut short");
         assert_eq!(left[0].delete(), Ok(()), "{kind}");
+        assert_eq!(written_over(), over, "{kind}: the one not reached");
         assert!(tree_names(&d.at("in")).is_empty() && !note.exists(), "{kind}");
-        for (file, what) in open.iter_mut().zip(["the one cut short", "the one not reached"]) {
+        #[cfg(unix)]
+        for file in &mut open {
             let now = held(file);
-            assert!(now.len() == data.len() && (now != data) == over, "{kind}: {what} written over: {}", now != data);
+            assert!(now.len() == data.len() && (now != data) == over, "{kind}: written over: {}", now != data);
         }
     }
 }
