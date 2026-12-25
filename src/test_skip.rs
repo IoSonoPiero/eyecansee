@@ -54,6 +54,19 @@ pub(crate) fn as_a_user() {
     }
 }
 
+/// The largest file this process may write.
+#[cfg(target_os = "linux")]
+pub(crate) fn limit(bytes: u64) {
+    let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: a valid struct, alive for both calls; the signal is only ignored.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut now), 0);
+        now.rlim_cur = bytes.min(now.rlim_max);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &now), 0);
+    }
+}
+
 /// `line` on the screen, in one write: straight to the error output, which libtest does not capture
 /// (it does `println!` and `eprintln!`, and shows them only if the test fails).
 pub(crate) fn say(line: &str) {

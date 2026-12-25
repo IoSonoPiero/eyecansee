@@ -440,7 +440,7 @@ fn checked(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
 /// `file` copied to `to` on this computer under the hidden name of a "Save" next to it, renamed at
 /// the end: a copy that fails (a full disk) leaves nothing, and a file it replaces stays as it was
 /// (#90). In a folder where no file can be made, a file `to` that can be written is written in
-/// place, as up to 0.75.0 (`replace::closed_folder`).
+/// place, and has its bytes back at a failure (`replace::over`, SOSCHI).
 fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
     let mut from = std::fs::File::open(file)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -449,8 +449,7 @@ fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
         Ok(f) => f,
         Err(e) if crate::replace::closed_folder(&e) && std::fs::OpenOptions::new().write(true).open(to).is_ok() => {
             log!("copy {file:?} to {to:?}: no hidden file next to it ({e}), written in place");
-            let mut out = std::fs::OpenOptions::new().write(true).truncate(true).open(to)?;
-            return std::io::copy(&mut from, &mut out).and_then(|_| out.sync_all());
+            return crate::replace::over(file, to).map_err(|((_, detail), _)| std::io::Error::other(detail));
         }
         Err(e) => return Err(e),
     };
@@ -911,6 +910,42 @@ pub(crate) mod tests {
             assert_eq!(op.check_dir(dir).await.unwrap_err().0, source::NOT_FOUND);
             println!("{url}: all done, {dir} deleted");
         }
+    }
+
+    /// SOSCHI (Piero, 25/12): a kept image saved over the file of a folder where no file can be made,
+    /// and refused half way (the largest file this process may write is longer than the one there,
+    /// shorter than the new one): that one is as it was, and the image is still kept.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn soschi_a_kept_image_leaves_the_file_of_a_closed_folder() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if crate::audit_family_1::own_folder("kept::tests::soschi_a_kept_image_leaves_the_file_of_a_closed_folder") {
+            return;
+        }
+        crate::test_skip::as_a_user();
+        let dir = crate::audit_family_1::folder("kept-closed", &[]);
+        let (root, closed) = (dir.join("kept"), dir.join("closed"));
+        std::fs::create_dir_all(root.join("1")).unwrap();
+        std::fs::create_dir_all(&closed).unwrap();
+        let (kept, to) = (root.join("1/a.jpg"), closed.join("a.jpg"));
+        std::fs::write(&kept, vec![7; 4 << 20]).unwrap();
+        let theirs: Vec<u8> = (0..1u32 << 18).flat_map(u32::to_le_bytes).collect();
+        std::fs::write(&to, &theirs).unwrap();
+        let mode = |m| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let is = || std::fs::metadata(&to).map(|m| (m.ino(), m.mode(), m.modified().unwrap())).unwrap();
+        let before = is();
+        crate::test_skip::limit(2 << 20);
+        let r = moved_out(&root, &kept, &to);
+        crate::test_skip::limit(libc::RLIM_INFINITY);
+        let now = std::fs::read(&to).unwrap();
+        assert!(now == theirs, "the file there has {} bytes, not its {}: {r:?}", now.len(), theirs.len());
+        assert_eq!((is(), kept.exists(), crate::transfer::staged_here()), (before, true, 0));
+        let e = r.unwrap_err().to_string();
+        assert_eq!(crate::fault::recognise(&e), Some((crate::fault::Kind::TooLarge, Some("a.jpg".into()))), "{e}");
+        moved_out(&root, &kept, &to).unwrap();
+        assert_eq!((std::fs::read(&to).unwrap(), kept.exists()), (vec![7; 4 << 20], false));
+        mode(0o755);
     }
 
     /// "Save a copy" of a kept image: it replaces a file through a hidden name; a copy that fails

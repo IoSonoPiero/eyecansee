@@ -1,17 +1,21 @@
-//! A file replaced in place: in a folder where no file can be made (no permission, as a folder of
-//! mode 555) whose file can be written, no hidden file can wait next to it (`local`). The new file
-//! waits on this computer instead, in the cache folder (`transfer::Held`), and the one there is
-//! touched only once it is whole: up to 0.79.0 the new bytes went straight into it, and Cancel, an
-//! original that could not be read to its end or a full disk left it cut under its name (SOSCHI,
-//! Piero, 25/12). The bytes of before wait there too, and go back if the new ones are refused.
+//! A file replaced in place. In a folder where no file can be made (no permission, as a folder of
+//! mode 555) whose file can be written, no hidden file can wait next to it (`local`): the new file
+//! waits on this computer instead, in the cache folder (`transfer::Held`). One with more names
+//! (hard links) is replaced so everywhere, the new file waiting next to it (`names`).
 //!
-//! It stays the same file, with its owner, permissions and other names (hard links). One that can
-//! be written but not read is refused: nothing could give it back. What nothing gives back is a
-//! file being written as the program is closed by force, the power goes or its disk is unplugged.
+//! The one there is touched only once the new one is whole: up to 0.79.0 the new bytes went
+//! straight into it, and Cancel, an original that could not be read to its end or a full disk left
+//! it cut under its name (SOSCHI, Piero, 25/12). The bytes of before wait in the cache folder too,
+//! and go back if the new ones are refused.
+//!
+//! It stays the same file, with its owner, permissions and other names. One that can be written
+//! but not read is refused: nothing could give it back. What nothing gives back is a file being
+//! written as the program is closed by force, the power goes or its disk is unplugged; with more
+//! names the new one is still there, whole (`Store::recover`).
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::Seek;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::Chunks;
 use super::local::{at, fill};
@@ -19,35 +23,67 @@ use crate::paste_stop::Cancel;
 use crate::source::{self, Error};
 use crate::transfer::Held;
 
+/// The hidden file that a replace of `real` needs next to it: an error under its name says, of a
+/// full disk, that a second copy needs room there (`fault::recognise`).
+fn hidden(real: &Path) -> PathBuf {
+    let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    real.with_file_name(source::save_names(&own).0)
+}
+
 /// The file of `chunks`, of `size` bytes, written into `real` in place. `cancel` is heeded until it
 /// is whole on this computer, not while it takes the place of the other.
 pub(super) fn write(real: &Path, (size, chunks, cancel): (u64, &mut Chunks, &Cancel)) -> Result<(), Error> {
-    let before = real.metadata().map_err(at(real, "stat"))?;
-    // Under the name of the hidden file it stands for: with no room, the error says that a replace
-    // needs it for a second copy (`fault::recognise`).
-    let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let hidden = real.with_file_name(source::save_names(&own).0);
+    let old = real.metadata().map_err(at(real, "stat"))?.len();
+    let hidden = hidden(real);
     let here = at(&hidden, "write");
-    let mut new = Held::new(size.saturating_add(before.len())).map_err(&here)?;
+    let mut new = Held::new(size.saturating_add(old)).map_err(&here)?;
     fill(&mut new.file, &new.path, (chunks, cancel), &here)?;
-    let mut old = Held::new(before.len()).map_err(&here)?;
-    std::io::copy(&mut File::open(real).map_err(at(real, "open"))?, &mut old.file).map_err(&here)?;
-    let mut f = OpenOptions::new().write(true).open(real).map_err(at(real, "open"))?;
-    let placed = put(&new, &mut f);
+    over(&new.path, real).map_err(|(e, _)| e)
+}
+
+/// The file `new`, whole, written into `real` in place. An error says too whether `real` is as it
+/// was: not when the bytes of before were refused as well.
+pub(crate) fn over(new: &Path, real: &Path) -> Result<(), (Error, bool)> {
+    let (before, old, mut f) = ready(real).map_err(|e| (e, true))?;
+    let placed = put(new, &mut f);
     #[cfg(test)]
     let placed = placed.and_then(|()| tests::refused(real));
     placed.map_err(|e| {
         // The room past its old end first, which the disk may need to take the old bytes again.
-        let back = f.set_len(before.len()).and_then(|()| put(&old, &mut f)).and_then(|()| f.set_modified(before.modified()?));
+        let back = f.set_len(before.len()).and_then(|()| put(&old.path, &mut f)).and_then(|()| f.set_modified(before.modified()?));
         log!("replace {real:?} in place: {e}; as it was again: {back:?}");
-        at(real, "write")(e)
+        (at(real, "write")(e), back.is_ok())
     })
 }
 
-/// All of `from` in `to`, up to the disk. Not emptied first: the room its bytes have stays its own.
-fn put(from: &Held, to: &mut File) -> std::io::Result<()> {
+/// `real` as it is, its bytes held on this computer, and itself open to be written.
+fn ready(real: &Path) -> Result<(Metadata, Held, File), Error> {
+    let mut from = File::open(real).map_err(at(real, "open"))?;
+    let before = from.metadata().map_err(at(real, "stat"))?;
+    let hidden = hidden(real);
+    let here = at(&hidden, "write");
+    let mut old = Held::new(before.len()).map_err(&here)?;
+    std::io::copy(&mut from, &mut old.file).map_err(&here)?;
+    let f = OpenOptions::new().write(true).open(real).map_err(at(real, "open"))?;
+    Ok((before, old, f))
+}
+
+/// `over` for a file with more names, its new one whole next to it as `whole`, which goes after;
+/// with the bytes of before not back, it takes the name `real`.
+pub(super) fn names(whole: &Path, real: &Path) -> Result<(), Error> {
+    let r = over(whole, real);
+    let done = if matches!(r, Err((_, false))) { std::fs::rename(whole, real) } else { std::fs::remove_file(whole) };
+    if let Err(e) = done {
+        log!("replace {real:?}: {whole:?} left: {e}");
+    }
+    r.map_err(|(e, _)| e)
+}
+
+/// All of the file `from` in `to`, up to the disk. Not emptied first: the room its bytes have stays
+/// its own.
+fn put(from: &Path, to: &mut File) -> std::io::Result<()> {
     to.rewind()?;
-    let size = std::io::copy(&mut File::open(&from.path)?, to)?;
+    let size = std::io::copy(&mut File::open(from)?, to)?;
     to.set_len(size)?;
     to.sync_all()
 }
@@ -102,6 +138,31 @@ mod tests {
             assert_eq!(std::fs::read(&real).unwrap(), data);
             assert_eq!(crate::transfer::staged_here(), 0);
         }
+    }
+
+    /// A file with two names (hard links), in a folder where files can be made: refused, both have
+    /// what they had, and nothing hidden is left.
+    #[test]
+    fn soschi_a_file_with_two_names_is_back() {
+        if own_folder("replace::in_place::tests::soschi_a_file_with_two_names_is_back") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("in-place-names", &[]);
+        let names = [dir.join("a.jpg"), dir.join("b.jpg")];
+        std::fs::write(&names[0], b"theirs, made up").unwrap();
+        std::fs::hard_link(&names[0], &names[1]).unwrap();
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let both = || names.each_ref().map(|n| String::from_utf8(std::fs::read(n).unwrap()).unwrap());
+        let write = |data: &[u8]| rt.block_on(super::super::write_whole(&op, "a.jpg", data.to_vec()));
+        FULL.lock().unwrap().push(names[0].clone());
+        let e = write(b"ours").unwrap_err();
+        assert_eq!(both(), ["theirs, made up"; 2]);
+        assert_eq!(recognise(&e.1), Some((Kind::NoSpace, Some("a.jpg".into()))), "{e:?}");
+        assert_eq!((std::fs::read_dir(&dir).unwrap().count(), crate::transfer::staged_here()), (2, 0));
+        FULL.lock().unwrap().clear();
+        write(b"ours").unwrap();
+        assert_eq!(both(), ["ours"; 2]);
     }
 
     /// No room on this computer for the new file and the one there: refused before anything is

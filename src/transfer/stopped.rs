@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::sftp::tests::fake;
+#[cfg(target_os = "linux")]
+use crate::test_skip::limit;
 
 /// What stops the paste, once half a file is there.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,19 +220,6 @@ fn d16d_stopped_here_live() {
     stopped_here(512 << 20, false);
 }
 
-/// The largest file this process may write.
-#[cfg(target_os = "linux")]
-fn limit(bytes: u64) {
-    let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: a valid struct, alive for both calls; the signal is only ignored.
-    unsafe {
-        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-        assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut now), 0);
-        now.rlim_cur = bytes.min(now.rlim_max);
-        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &now), 0);
-    }
-}
-
 /// A write refused halfway, by a limit on the size of the files of this process (a process of its
 /// own): the system's own error, as that of a full disk (`d16d_a_full_disk_live`).
 #[cfg(target_os = "linux")]
@@ -327,7 +316,7 @@ fn stopped_closed(dir: &Path, stop: Stop, how: How, size: u64, begin: fn()) {
     std::fs::remove_dir_all(&from).unwrap();
 }
 
-/// Cancel half way, and an original that cannot be read to its end.
+/// Cancel half way.
 #[cfg(unix)]
 #[test]
 fn soschi_a_paste_stopped_leaves_the_file_of_a_closed_folder() {
@@ -338,6 +327,20 @@ fn soschi_a_paste_stopped_leaves_the_file_of_a_closed_folder() {
     let dir = temp("closed");
     for how in [Replace, MoveReplace] {
         stopped_closed(&dir, Stop::Cancel, how, 3 << 20, || {});
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An original that cannot be read to its end.
+#[cfg(unix)]
+#[test]
+fn soschi_an_original_cut_short_leaves_the_file_of_a_closed_folder() {
+    if crate::audit_family_1::own_folder("transfer::stopped::soschi_an_original_cut_short_leaves_the_file_of_a_closed_folder") {
+        return;
+    }
+    crate::test_skip::as_a_user();
+    let dir = temp("closed");
+    for how in [Replace, MoveReplace] {
         stopped_closed(&dir, Stop::Read, how, 3 << 20, || {});
     }
     std::fs::remove_dir_all(&dir).unwrap();

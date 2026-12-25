@@ -17,10 +17,9 @@
 //! - a file with more than one name (hard links), which a rename would split: the new file is
 //!   written whole under the hidden name first, renamed ".name.eyecansee-inplace" once whole,
 //!   then copied into the old file in place, so every name sees the new content; it is deleted
-//!   only when the copy is finished. Only that local copy can still fail halfway (a full disk), as
-//!   every write did before 0.76.0; then the new file takes the name on its own, whole. If the app
-//!   is closed during the copy, `Store::recover` finds the ".eyecansee-inplace" file whole and
-//!   makes the copy again.
+//!   only when the copy is finished. If that fails halfway (a full disk), the old bytes go back
+//!   (`in_place`). If the app is closed during the copy, `Store::recover` finds the
+//!   ".eyecansee-inplace" file whole and makes the copy again.
 //!
 //! A folder where no file can be made (no permission, as a folder of mode 555) whose file can be
 //! written: the hidden file cannot be there, and the new content is written into the file in
@@ -120,18 +119,21 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         Some(Ok(a)) => Some(a),
         None => None,
     };
-    let placed = if shared {
+    if shared {
         // Under its own name the new file is known whole: a copy cut short is made again.
         let whole = real.with_file_name(crate::trash::in_place_name(&own));
-        std::fs::rename(&temp, &whole).and_then(|()| copy_in_place(&whole, real))
-    } else if gone.is_some() {
+        if let Err(e) = std::fs::rename(&temp, &whole) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(at(real, "replace")(e));
+        }
+        return super::in_place::names(&whole, real).map(|()| None);
+    }
+    let placed = if gone.is_some() {
         std::fs::rename(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real)))
     } else {
         put_over(&temp, real)
     };
     if placed.is_err() {
-        // Only the file still under ".eyecansee-new"; one left as ".eyecansee-inplace" is whole
-        // and its copy failed: `Store::recover` makes it again.
         let _ = std::fs::remove_file(&temp);
         if let Some(a) = &gone {
             crate::replaced::back_now(a);
@@ -332,10 +334,10 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The whole new file `temp` copied into `real` in place, so that every name of `real` sees it;
-/// `temp` deleted only after (also by `Store::recover`, when a copy was cut short). If the copy
-/// fails halfway, `temp` takes the name instead: the new content is under it whole, and the other
-/// names keep the part copied.
+/// The whole new file `temp` copied into `real` in place again by `Store::recover`, a copy cut
+/// short, so that every name of `real` sees it; `temp` deleted only after. If this one fails too,
+/// `temp` takes the name instead: the new content is under it whole, and the other names keep the
+/// part copied (what they had was gone with the first copy).
 pub(crate) fn copy_in_place(temp: &Path, real: &Path) -> std::io::Result<()> {
     let copied = (|| {
         let mut from = File::open(temp)?;
