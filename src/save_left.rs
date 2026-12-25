@@ -143,10 +143,10 @@ impl Store {
     }
 }
 
-/// Whether `a` and `b` are two names of one file. Not said of links, whose file is another.
+/// Whether `a` and `b` are surely two names of one file (`crypt::two_names`). Not said of links, whose file is another.
 fn same_file(a: &Path, b: &Path) -> bool {
     let file = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
-    file(a) && file(b) && std::fs::File::open(b).is_ok_and(|f| crate::crypt::is_at(&f, a))
+    file(a) && file(b) && matches!((std::fs::File::open(a), std::fs::File::open(b)), (Ok(a), Ok(b)) if crate::crypt::two_names(&a, &b))
 }
 
 #[cfg(test)]

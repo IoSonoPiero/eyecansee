@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub(crate) use aged::SecretString;
 #[cfg(all(test, not(windows)))]
 pub(crate) use disk::MOUNTS;
-pub(crate) use disk::{is_at, mounted_in};
+pub(crate) use disk::{mounted_in, two_names};
+#[cfg(all(test, unix))]
+pub(crate) use disk::NUMBER;
 pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise_of};
 
 mod aged;

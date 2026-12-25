@@ -144,6 +144,46 @@ fn a_second_name_of_the_photo_only_goes() {
     }
 }
 
+/// A drive of the network that gives every file the same number, or none: a photo and an original as
+/// long and as old are not taken for one file. With a name more each, it is the number that is not
+/// believed; and so for one there in the trash of the system.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_original_on_a_drive_that_numbers_no_file_is_kept() {
+    if own_folder("save_left::tests::an_original_on_a_drive_that_numbers_no_file_is_kept") {
+        return;
+    }
+    let p = Place::new();
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let put = |more: bool| {
+        p.put(&[("a.jpg", "saved!!!"), (".a.jpg.eyecansee-old", "original")]);
+        for (i, n) in ["a.jpg", ".a.jpg.eyecansee-old"].into_iter().enumerate() {
+            let file = p.dir.join(n);
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(then).unwrap();
+            if more {
+                std::fs::hard_link(&file, guard().join(format!("more-{i}"))).unwrap();
+            }
+        }
+    };
+    set(Goes::Into(Deletion::TrashFolder));
+    for (number, more) in [(7, false), (0, true)] {
+        *crate::crypt::NUMBER.lock().unwrap() = Some(number);
+        put(more);
+        p.open();
+        p.has(&[(".EyeCanSee-trash/a.jpg", "original"), ("a.jpg", "saved!!!")], &format!("number {number}"));
+        std::fs::remove_file(p.dir.join(TRASH_DIR).join("a.jpg")).unwrap();
+    }
+    *crate::crypt::NUMBER.lock().unwrap() = Some(7);
+    std::fs::remove_file(p.dir.join("a.jpg")).unwrap();
+    p.put(&[("a.jpg", "another!")]);
+    std::fs::File::options().write(true).open(p.dir.join("a.jpg")).unwrap().set_modified(then).unwrap();
+    ::trash::delete(p.dir.join("a.jpg")).unwrap();
+    put(false);
+    set(as_set(false));
+    p.open();
+    assert_eq!(in_the_trash(), [("a (2).jpg".to_string(), "original".to_string()), ("a.jpg".to_string(), "another!".to_string())]);
+}
+
 /// A PDF saved by adding at its end begins with all of the original: the hidden original is no copy
 /// of it, whatever is beside it, and is never deleted for that.
 #[test]

@@ -137,6 +137,10 @@ pub(super) fn lasting(file: &File) -> Option<(u64, u64)> {
 /// on FAT too.
 #[cfg(unix)]
 fn place(file: &File) -> std::io::Result<(u64, u64)> {
+    #[cfg(test)]
+    if let Some(number) = *NUMBER.lock().unwrap() {
+        return Ok((1, number));
+    }
     let meta = file.metadata()?;
     Ok((std::os::unix::fs::MetadataExt::dev(&meta), std::os::unix::fs::MetadataExt::ino(&meta)))
 }
@@ -161,6 +165,21 @@ pub(crate) fn is_at(file: &File, path: &Path) -> bool {
         how.open(path).and_then(|f| place(&f))
     };
     matches!((place(file), there), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Tests: the number a disk gives to every file.
+#[cfg(all(test, unix))]
+pub(crate) static NUMBER: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+
+/// Whether the files open as `a` and `b` are surely one, by two of its names, so that one name may go
+/// and nothing with it. Not by the number of the file alone, which some drives of the network give
+/// the same to every file: each must have two names at least, and the same length and date.
+pub(crate) fn two_names(a: &File, b: &File) -> bool {
+    let seen = |f: &File| -> std::io::Result<_> {
+        let meta = f.metadata()?;
+        Ok((place(f)?, names(f)?, meta.len(), meta.modified()?))
+    };
+    matches!((seen(a), seen(b)), (Ok(a), Ok(b)) if a == b && a.0.1 != 0 && a.1 >= 2)
 }
 
 /// How many names the file open as `file` has.
