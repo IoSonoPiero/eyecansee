@@ -399,6 +399,43 @@ fn mt62_a_listing_looked_at_late_does_not_bring_old_names_back() {
     assert_eq!((std::fs::read(v.on_phone("a.jpg")).ok().as_deref(), v.names()), (Some(&b"second"[..]), vec!["a.jpg".to_string()]));
 }
 
+/// The walk of a folder (what a copy of it reads first) answered before this app deletes a file
+/// there, and looked at after, does not bring the file's name back among those remembered. Its
+/// names were put there as the answer was looked at, after the phone's turn was let go and, for
+/// those after a folder, after everything below it was walked: a file deleted or renamed
+/// meanwhile was "there" again for the next call about it.
+#[test]
+fn a_walk_looked_at_late_does_not_bring_old_names_back() {
+    let v = Virtual::new("walk-late", redmi());
+    std::fs::write(v.on_phone("a.jpg"), b"made up").unwrap();
+    let (phone, rt) = (v.open(), rt());
+    let path = format!("{DCIM}a.jpg");
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ended = over.clone();
+    let _late = Late::until(move || ended.load(Ordering::Relaxed));
+    let p = crate::transfer::Progress::default();
+    let (walked, deleted) = rt.block_on(async {
+        let deleting = async {
+            // Once the walk has the folder's answer (or has failed).
+            while p.found.load(Ordering::Relaxed) == 0 && !over.load(Ordering::Relaxed) {
+                tokio::task::yield_now().await;
+            }
+            let deleted = phone.delete(&path).await;
+            over.store(true, Ordering::Relaxed);
+            deleted
+        };
+        let walking = async {
+            let walked = phone.walk(DCIM, &p).await;
+            over.store(true, Ordering::Relaxed);
+            walked
+        };
+        tokio::join!(walking, deleting)
+    });
+    assert_eq!((walked.map(|found| found.len()), deleted), (Ok(1), Ok(())), "(walked, deleted meanwhile)");
+    assert!(!phone.known(&path), "the name of the file deleted is remembered again");
+    assert_eq!(v.names(), [""; 0]);
+}
+
 /// A phone that does not rename gets the file in one piece, under its own name.
 #[test]
 fn mt62_a_phone_that_does_not_rename_gets_one_piece() {
@@ -488,7 +525,7 @@ fn mt62_a_name_the_phone_may_refuse_is_not_sent_first() {
 /// A folder's name the phone may refuse is asked before the folder is (24/12): refused, it is said
 /// as a file's name, and nothing is there; taken, the folder is made, nothing left of the asking.
 /// The names of `mt62_a_name_the_phone_may_refuse_is_not_sent_first`, each refused by one system.
-/// One that only ends with a dot is a folder of its own beside the one without it.
+/// One that ends with a dot is refused, whatever else is there (D322).
 #[test]
 fn a_folder_name_the_phone_may_refuse_is_asked_first() {
     let v = Virtual::new("folder-names", redmi());
@@ -502,8 +539,8 @@ fn a_folder_name_the_phone_may_refuse_is_asked_first() {
     assert!(v.on_phone(&taken).is_dir());
     assert_eq!(v.names(), std::slice::from_ref(&taken));
     if cfg!(not(windows)) {
-        assert_eq!((made("album"), made("album.")), (Ok(()), Ok(())));
-        assert_eq!(v.names(), ["album".to_string(), "album.".into(), taken]);
+        assert_eq!((made("album"), made("album.")), (Ok(()), Err((super::NAME_REFUSED, "album.".to_string()))));
+        assert_eq!(v.names(), ["album".to_string(), taken]);
     }
 }
 

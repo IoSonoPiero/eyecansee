@@ -19,3 +19,16 @@ pub(super) fn copied(from: &Store, src: &str, to: &Store, dest: &str, p: &Progre
 pub(super) fn item(clip: &Clip, to: &Store, (src, dest, _, _): &Planned, p: &Progress) -> bool {
     copied(&clip.op, src, to, dest, p)
 }
+
+/// Whether the item `path`, pasted as `rel` (its path below the folder pasted, or its own name),
+/// may go to `to`: not to a phone when its name, or a folder's on its way, ends with a dot or a
+/// blank (`mtp::ends_badly`, D322). Left out as the names above are, a folder with all it holds:
+/// nothing of it is asked of the phone, and in a move its original stays.
+pub(super) fn for_a_phone(to: &Store, path: &str, rel: &str, p: &Progress) -> bool {
+    if !matches!(to, Store::Mtp(_)) || !rel.trim_end_matches('/').split('/').any(crate::mtp::ends_badly) {
+        return true;
+    }
+    log!("paste: {path:?} left out: a phone is not given a name that ends with a dot or a blank");
+    p.refused.lock().unwrap().push(path.to_string());
+    false
+}

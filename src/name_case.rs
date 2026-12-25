@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
-use crate::file_dialogs::name_problem_id;
+use crate::file_dialogs::name_problem_in;
 use crate::source::{self, Store};
 use crate::App;
 
@@ -107,8 +107,8 @@ impl App {
         let folds = self.names.folds.of(&self.base, dir);
         // With the filter on, what it hides too (audit 6/12 F.1).
         let taken = self.names_of(dir).and_then(|l| taken(l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| source::name(p)), name, old, folds));
-        let windows = self.loader.as_ref().is_some_and(|l| source::windows_folder(cfg!(windows), &l.store()));
-        name_problem_id(windows, folds, name, taken.is_some()).map(|id| self.i18n.t(id))
+        let store = self.loader.as_ref().map(|l| l.store());
+        name_problem_in(store.as_ref(), folds, name, taken.is_some()).map(|id| self.i18n.t(id))
     }
 
     /// Asks the place whether `dir` tells capitals apart, once per window (`Folds::ask`; `fresh`:

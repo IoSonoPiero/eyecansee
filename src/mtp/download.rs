@@ -66,10 +66,17 @@ impl Phone {
             }
             download.window = Some(turn);
         }
-        let chunk = {
+        let mut chunk = {
             let _waiting = Waiting::start(&self.serial, "next_chunk", &download.path);
             download.file.next_chunk().await
         };
+        #[cfg(test)]
+        if let Some(e) = super::turn::pulled(&self.serial) {
+            chunk = Some(Err(e));
+        }
+        if let Some(Err(e)) = &mut chunk {
+            self.heard("next_chunk", &download.path, e).await;
+        }
         if !download.file.holds_session() {
             download.window = None;
         }

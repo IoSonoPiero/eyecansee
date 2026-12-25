@@ -269,7 +269,7 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let mut gone = Vec::new();
     let mut clip = clip.clone();
     let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
-    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p));
+    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, src, name(src), p));
     let r = crate::aside_back::folders_once(paste(&clip, to, to_base, to_dir, choices, p, &mut gone)).await;
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
@@ -532,7 +532,7 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
     let mut list = vec![(src.to_string(), dest.to_string(), 0)];
     let mut trashes = HashMap::new();
     for (path, size) in below {
-        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) {
+        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, &path, &path[src.len()..], p) {
             continue;
         }
         let Some(rel) = place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await else {

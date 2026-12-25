@@ -371,3 +371,59 @@ fn c1_copy_left_removed_live() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(r.is_ok(), "{r:?}");
 }
+
+/// The phone unplugged between the question of a name (`Phone::takes_name`, an empty file of
+/// that name) and its deletion: the empty file stayed, and the next copy of the file answered
+/// "already exists". It is written down and removed when the phone is seen again, only while it
+/// is empty: a file put at that name since stays, and nothing is said of either. The name of a
+/// folder (`create_dir`) is asked so too, and written down as the file it left there. On Unix: the
+/// virtual phone of Windows, a folder of NTFS, takes no "?" in a name, and a name that cannot
+/// be refused is not asked. In a process of its own (`TEST_FILE`). Every name is made up.
+#[cfg(unix)]
+#[test]
+fn an_empty_file_left_by_a_name_asked_goes_when_the_phone_is_seen_again() {
+    if crate::audit_family_1::own_folder("mtp::left::tests::an_empty_file_left_by_a_name_asked_goes_when_the_phone_is_seen_again") {
+        return;
+    }
+    let phone_files = Virtual::new("asked-left", &[("phone/DCIM/a.jpg", 10)]);
+    let file = phone_files.root.join(FILE_NAME);
+    *TEST_FILE.lock().unwrap() = Some(file.clone());
+    let (first, second, folder) = ("Internal storage/DCIM/what?.mp4", "Internal storage/DCIM/who?.mp4", "Internal storage/DCIM/when?");
+    let on_disk = |path: &str| phone_files.root.join("phone").join(path.strip_prefix("Internal storage/").unwrap());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    // The phone goes as soon as it has taken the empty file: its next call fails.
+    let serial = phone_files.serial.clone();
+    super::super::part::HELD.with(|held| {
+        *held.borrow_mut() = Some(Box::new(move |at| {
+            if at.contains('?') {
+                assert!(mtp_rs::virtual_device::force_operation_wedge(&serial));
+            }
+            false
+        }));
+    });
+    let phone = Phone::new(&phone_files.serial);
+    let data = || futures_util::stream::iter([Ok(bytes::Bytes::from_static(b"made up"))]);
+    let sent = [rt.block_on(phone.upload(first, 7, None, data())), rt.block_on(phone.upload(second, 7, None, data())), rt.block_on(phone.create_dir(&format!("{folder}/")))];
+    super::super::part::HELD.with(|held| *held.borrow_mut() = None);
+    let written: Vec<String> = read(&file).into_iter().map(|l| l.copy).collect();
+    let left = [first, second, folder].map(|path| std::fs::metadata(on_disk(path)).map(|m| m.len()).ok());
+    drop(phone);
+    // Someone's file at the second name meanwhile; then the phone seen again.
+    std::fs::write(on_disk(second), b"someone's").unwrap();
+    mtp_rs::virtual_device::rescan_virtual_device(&phone_files.serial);
+    let phone = Phone::new(&phone_files.serial);
+    let tidied = rt.block_on(phone.tidy_in(&file, now()));
+    // A copy to the name freed goes.
+    let again = rt.block_on(phone.upload(first, 7, None, data()));
+    drop(phone);
+    drop(rt);
+    *TEST_FILE.lock().unwrap() = None;
+    assert!(sent.iter().all(Result::is_err), "{sent:?}");
+    assert_eq!(written, [first, second, folder], "written down");
+    assert_eq!(left, [Some(0); 3], "the empty files left");
+    assert_eq!(tidied, (Vec::new(), false), "(said, kept)");
+    assert_eq!(std::fs::read(on_disk(second)).ok().as_deref(), Some(&b"someone's"[..]), "a file with bytes stays");
+    assert!(!on_disk(folder).exists(), "left by a folder's name");
+    assert_eq!(read(&file), Vec::new(), "no record left");
+    assert_eq!((again, std::fs::read(on_disk(first)).ok().as_deref()), (Ok(()), Some(&b"made up"[..])), "the name is free again");
+}

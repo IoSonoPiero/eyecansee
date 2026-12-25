@@ -21,7 +21,7 @@ pub(super) fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String>
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 52] = [
+pub(crate) const TOLD: [(&str, &str); 54] = [
     (crate::encode::pdf::TOO_LARGE, ""),
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
@@ -78,6 +78,9 @@ pub(crate) const TOLD: [(&str, &str); 52] = [
     ("edit-pick-no-colour", ""),
     ("edit-pick-not-here", ""),
     ("mount-not-allowed", ""),
+    // A phone gone or answering no more, for a file of a job (`Kind::Phone`).
+    (crate::mtp::DISCONNECTED, ""),
+    ("error-phone-timeout", ""),
 ];
 
 /// Ours that are sentences of their own, said on the line under the sentence they explain

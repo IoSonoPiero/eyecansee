@@ -1,6 +1,6 @@
 //! The hidden names of a phone (`part`, MT62) on a real one: a file copied in windows, a name the
-//! phone refuses, two saves one after the other, a rest found again. Every name and byte is made
-//! up. Not run by `cargo test` (`#[ignore]`), each by its name, the phone not mounted by the
+//! phone refuses, two saves one after the other, a rest found again; and a name with a dot at its
+//! end next to the one without it (D319). Every name and byte is made up. Not run by `cargo test` (`#[ignore]`), each by its name, the phone not mounted by the
 //! desktop:
 //!
 //! `EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>] cargo test mt62_part_left_live -- --ignored --nocapture`
@@ -131,8 +131,10 @@ fn copied(at: &At) {
 /// for, and nothing is left; taken (the virtual phone, a folder of Linux, takes the "?"), the file
 /// is there whole. After each a file with an ordinary name goes: refused with the bytes of the
 /// file on their way, a Redmi Note 9 Pro answered nothing more (24/12). Then a name with a dot at
-/// its end, which a memory card writes over the file named without it: "already exists", and
-/// the file there stays as it was.
+/// its end, which a memory card writes over the file named without it: refused too (`dotted`),
+/// and the file there stays as it was. Then an empty file of each name refused, which is its own
+/// question: refused the same way, nothing left; and in a session of its own nothing of those
+/// names is listed, and an ordinary file goes.
 fn refused(at: &At) {
     let serial = at.serial.as_str();
     in_a_folder(at, "refused", |dir| {
@@ -158,9 +160,37 @@ fn refused(at: &At) {
             assert_eq!(there.iter().filter(|n| n.starts_with("ordinary")).count(), 2, "an ordinary name after them refused");
             let dotted = phone.upload(&format!("{dir}ordinary.mp4."), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
             println!("ordinary.mp4.: {dotted:?}");
-            assert_eq!(dotted, Err(("error-exists", "ordinary.mp4".to_string())), "a dot at the end, next to the name without it");
+            assert_eq!(dotted, Err((NAME_REFUSED, "ordinary.mp4.".to_string())), "a dot at the end, next to the name without it");
             assert_eq!(phone.size(&format!("{dir}ordinary.mp4")).await, Ok(BIG), "written over by the name with a dot");
             assert_eq!(names(phone, dir).await, there, "after the name with a dot");
+            // An empty file: the question of the name is the file itself (D315). With the name
+            // too long, where it was refused above; then with a character the phone does not
+            // write, which the virtual phone of Unix, a folder of this computer, takes.
+            if !there.contains(&long) {
+                let empty = phone.upload(&format!("{dir}{long}"), 0, None, futures_util::stream::empty()).await;
+                assert_eq!(empty, Err((NAME_REFUSED, long.clone())), "an empty file of a name too long");
+                assert_eq!(names(phone, dir).await, there, "after the empty file of a name too long");
+            }
+            let empty = phone.upload(&format!("{dir}empty?.mp4"), 0, None, futures_util::stream::empty()).await;
+            println!("empty?.mp4, no bytes: {empty:?}");
+            if at.real || cfg!(windows) {
+                assert_eq!(empty, Err((NAME_REFUSED, "empty?.mp4".to_string())), "an empty file of a name refused");
+            } else {
+                assert_eq!(empty, Ok(()));
+                there.push("empty?.mp4".to_string());
+                there.sort();
+            }
+            assert_eq!(names(phone, dir).await, there, "after the empty file");
+        });
+        // As EyeCanSee opened anew: nothing of the names refused is listed, and the phone answers.
+        session(serial, async |phone| {
+            let mut there = names(phone, dir).await;
+            assert!(!there.iter().any(|n| (at.real || cfg!(windows)) && n.contains('?')), "{there:?}");
+            let sent = phone.upload(&format!("{dir}after.mp4"), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
+            assert_eq!((sent, phone.size(&format!("{dir}after.mp4")).await), (Ok(()), Ok(7)), "(sent, its size) an ordinary file after them");
+            there.push("after.mp4".to_string());
+            there.sort();
+            assert_eq!(names(phone, dir).await, there);
         });
     });
 }
@@ -219,6 +249,217 @@ fn left(at: &At) {
     });
 }
 
+/// `path`, an item of the phone, renamed `name` by the phone itself, not asked whether it may.
+async fn renamed_raw(phone: &Phone, path: &str, name: &str) {
+    let (storage, handle) = phone.locate(path).await.unwrap();
+    phone.queued("rename", path, storage.rename(handle.unwrap(), name)).await.unwrap();
+}
+
+/// D322: no item of a phone is given a name that ends with a dot or a blank, by a rename, a move
+/// or a copy inside the phone, a new folder or a new file, empty too (`NAME_REFUSED`), next to
+/// an item named without them or not: the phone is not asked, and everything stays as it was. A
+/// memory card drops them, and the item was written over the one there: a file renamed
+/// "photo.jpg." replaced "photo.jpg" (Redmi Note 9 Pro, FAT32 card, 24/12).
+/// Items that have such a name already, which a phone's own storage holds (made here by the
+/// phone itself, `renamed_raw`), are still read, saved over next to the one named without the
+/// dot (on a real phone: the virtual one takes no ".." inside a name, and a save's hidden name
+/// has it), renamed to a good name, sent to the trash and deleted; and an item under a hidden
+/// name of ours takes such a name, as a save's does, a hidden file of someone else does not. Not on a memory card, nor on the virtual phone of
+/// Windows, a folder of NTFS: they hold no such name.
+fn dotted(at: &At) {
+    let serial = at.serial.as_str();
+    let files = [("photo.jpg", "first"), ("Capitals.jpg", "second"), ("x.jpg", "third"), ("album/in.jpg", "fourth"), ("other/in.jpg", "fifth"), ("sub/photo.jpg", "sixth")];
+    let keeps = (at.real && at.storage == 0) || (!at.real && cfg!(unix));
+    in_a_folder(at, "dotted", |dir| {
+        let p = |name: &str| format!("{dir}{name}");
+        let read = async |phone: &Phone, name: &str| phone.read(&p(name)).await.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let open = || Store::Mtp(Arc::new(Phone::new(serial)));
+        fn refused<T>(name: &str) -> Result<T, Error> {
+            Err((NAME_REFUSED, name.to_string()))
+        }
+        let op = open();
+        let Store::Mtp(phone) = &op else { unreachable!() };
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for folder in ["album/", "other/", "sub/"] {
+                op.create_dir(&p(folder)).await.unwrap();
+            }
+            for (name, data) in files {
+                crate::replace::write_whole(&op, &p(name), data.into()).await.unwrap();
+            }
+            for new in ["photo.jpg.", "photo.jpg ", "photo.jpg..", "photo.jpg. .", "capitals.jpg.", "alone.jpg.", "alone.jpg "] {
+                assert_eq!(op.rename(&p("x.jpg"), new).await, refused(new), "x.jpg renamed {new:?}");
+                assert_eq!(crate::replace::write_whole(&op, &p(new), b"new".to_vec()).await, refused(new), "a new file {new:?}");
+                assert_eq!(crate::replace::write_whole(&op, &p(new), Vec::new()).await, refused(new), "a new empty file {new:?}");
+            }
+            for new in ["album.", "alone.", "alone "] {
+                assert_eq!(op.rename(&p("other/"), new).await, refused(new), "a folder renamed {new:?}");
+                assert_eq!(op.create_dir(&format!("{}/", p(new))).await, refused(new), "a new folder {new:?}");
+            }
+            assert_eq!(op.move_into(&p("x.jpg"), &p("sub/"), "photo.jpg.").await, refused("photo.jpg."), "moved next to it");
+            // Renamed in its own folder first, moved then: refused before that.
+            assert_eq!(op.move_into(&p("x.jpg"), &p("album/"), "photo.jpg.").await, refused("photo.jpg."), "moved away from it");
+            assert_eq!(phone.copy_inside(&p("x.jpg"), &p("sub/photo.jpg."), &AtomicBool::new(false)).await, refused("photo.jpg."), "copied");
+        });
+        drop(op);
+        // As the phone tells it anew: what this app remembers of the folder is not asked.
+        session(serial, async |phone| {
+            assert_eq!(names(phone, dir).await, ["Capitals.jpg", "album", "other", "photo.jpg", "sub", "x.jpg"]);
+            for (name, data) in files {
+                assert_eq!(read(phone, name).await.as_deref(), Ok(data), "{name}");
+            }
+            if keeps {
+                for (from, to) in [("x.jpg", "x.jpg."), ("Capitals.jpg", "Capitals.jpg."), ("other/", "other."), ("album/in.jpg", "in.jpg.")] {
+                    renamed_raw(phone, &p(from), to).await;
+                }
+            }
+        });
+        if !keeps {
+            return;
+        }
+        let op = open();
+        let Store::Mtp(phone) = &op else { unreachable!() };
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            assert_eq!(names(phone, dir).await, ["Capitals.jpg.", "album", "other.", "photo.jpg", "sub", "x.jpg."], "renamed by the phone");
+            assert_eq!(read(phone, "other./in.jpg").await.as_deref(), Ok("fifth"), "read in a folder named so");
+            // The one named without the dot, next to it.
+            crate::replace::write_whole(&op, &p("x.jpg"), b"seventh".to_vec()).await.unwrap();
+            assert_eq!(read(phone, "x.jpg.").await.as_deref(), Ok("third"), "read");
+            let saved = if at.real { "saved" } else { "third" };
+            if at.real {
+                assert_eq!(crate::replace::replace(&op, &p("x.jpg."), saved.into(), Deletion::Permanent).await, Ok(()), "saved over");
+            }
+            assert_eq!((read(phone, "x.jpg.").await.as_deref(), read(phone, "x.jpg").await.as_deref()), (Ok(saved), Ok("seventh")), "(saved, the one without the dot)");
+            // A hidden file of someone else is no exception; a hidden name of ours (a made-up
+            // step of a rename) is.
+            crate::replace::write_whole(&op, &p(".hidden"), b"ninth".to_vec()).await.unwrap();
+            assert_eq!(op.rename(&p(".hidden"), "photo.jpg.").await, Err((NAME_REFUSED, "photo.jpg.".to_string())), "from a hidden file");
+            assert_eq!(op.rename(&p(".hidden"), ".eyecansee-rename-1-2").await, Ok(p(".eyecansee-rename-1-2")));
+            assert_eq!(op.rename(&p(".eyecansee-rename-1-2"), "photo.jpg.").await, Ok(p("photo.jpg.")), "from a hidden name of ours, next to the one without the dot");
+            assert_eq!((read(phone, "photo.jpg.").await.as_deref(), read(phone, "photo.jpg").await.as_deref()), (Ok("ninth"), Ok("first")));
+            assert_eq!(op.rename(&p("x.jpg."), "y.jpg").await, Ok(p("y.jpg")), "renamed to a good name");
+            assert_eq!(op.rename(&p("other./"), "others").await, Ok(p("others/")), "a folder renamed to a good name");
+            crate::replace::write_whole(&op, &p("Capitals.jpg"), b"eighth".to_vec()).await.unwrap();
+            assert_eq!(op.delete(&p("Capitals.jpg."), Deletion::TrashFolder).await, Ok(()), "to the trash, from next to the one without the dot");
+            assert_eq!(names(phone, &p(&format!("{TRASH_DIR}/"))).await, ["Capitals.jpg."], "the trash");
+            assert_eq!(op.delete(&p("album/in.jpg."), Deletion::Permanent).await, Ok(()), "deleted");
+            assert_eq!(names(phone, &p("album/")).await, [""; 0]);
+            assert_eq!(names(phone, dir).await, [TRASH_DIR, "Capitals.jpg", "album", "others", "photo.jpg", "photo.jpg.", "sub", "x.jpg", "y.jpg"]);
+            assert_eq!((read(phone, "y.jpg").await.as_deref(), read(phone, "others/in.jpg").await.as_deref(), read(phone, "Capitals.jpg").await.as_deref()), (Ok(saved), Ok("fifth"), Ok("eighth")));
+        });
+    });
+}
+
+/// P267 (Piero, 24/12): a big file written to the phone, then one read from it, when the phone
+/// leaves the USB devices, as with the cable pulled. No hand needed: once 64 MiB went the phone's
+/// "File transfer" is switched off by adb, and on again once the copy ended (USB debugging on, `adb`
+/// installed; left to the phone itself, "on again" never came: its shell ends with the USB link).
+/// The copy ends saying that the phone was unplugged, or that it answers no more, never with the
+/// words of the USB library ("I/O error: hardware fault or protocol violation" in the window, that
+/// day); so does everything asked in the same session after it. Once the phone answers again, a
+/// session of its own reads the folder and writes to it.
+fn unplugged(at: &At) {
+    const SIZE: u64 = 1024 * MIB;
+    const READ: u64 = 512 * MIB;
+    let serial = at.serial.as_str();
+    in_a_folder(at, "unplugged", |dir| {
+        let (big, there) = (format!("{dir}big.mp4"), format!("{dir}there.mp4"));
+        let bytes = |size| made(size, Arc::new(Mutex::new(Context::new(&SHA256))), std::time::Instant::now());
+        let written = session(serial, async |phone| {
+            phone.upload(&there, READ, None, Box::pin(bytes(READ))).await.unwrap();
+            let handed = AtomicUsize::new(0);
+            let data = bytes(SIZE).inspect(|_| {
+                if handed.fetch_add(1, Ordering::Relaxed) == 64 {
+                    transfer_off(serial);
+                }
+            });
+            let cut = phone.upload(&big, SIZE, None, Box::pin(data)).await;
+            (cut, asked_after(phone, dir, &there).await)
+        });
+        println!("written: {written:?}");
+        let back = transfer_on(serial);
+        let read = session(serial, async |phone| {
+            let (mut file, mut got) = (phone.download(&there).await?, 0);
+            let cut = loop {
+                match phone.next_chunk(&mut file).await {
+                    Some(Ok(chunk)) => {
+                        if got < 64 * MIB && got + chunk.len() as u64 >= 64 * MIB {
+                            transfer_off(serial);
+                        }
+                        got += chunk.len() as u64;
+                    }
+                    Some(Err(e)) => break Err(e),
+                    None => break Ok(()),
+                }
+            };
+            drop(file);
+            println!("{got} bytes read of {READ}");
+            Ok::<_, Error>((cut, asked_after(phone, dir, &there).await))
+        });
+        println!("read: {read:?}");
+        // Until the phone answers again nothing is checked: the folder is deleted at the end
+        // whatever comes of the checks.
+        let back = [back, transfer_on(serial)];
+        assert_eq!(back, [true; 2], "the phone came back (after the write, after the read)");
+        for (what, (cut, after)) in [("written", written), ("read", read.expect("the file is there"))] {
+            for (what, r) in std::iter::once((what, cut)).chain(after) {
+                let (id, detail) = r.expect_err(what);
+                assert!(matches!(id, super::DISCONNECTED | "error-phone-timeout"), "{what}, said with the library's words: {id}: {detail}");
+            }
+        }
+        session(serial, async |phone| {
+            println!("in the folder after it: {:?}", names(phone, dir).await);
+            let sent = phone.upload(&format!("{dir}after.mp4"), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
+            assert_eq!((sent, phone.size(&format!("{dir}after.mp4")).await), (Ok(()), Ok(7)), "(sent, its size) a file after the phone came back");
+        });
+    });
+}
+
+/// The phone's "File transfer" switched off by adb: to the computer it is unplugged. Not waited
+/// for: the copy goes on meanwhile, and is cut with bytes on their way, as by the cable.
+fn transfer_off(serial: &str) {
+    let serial = serial.to_string();
+    std::thread::spawn(move || println!("file transfer switched off by adb: {:?}", adb(&serial, &["shell", "svc", "usb", "setFunctions"])));
+}
+
+/// On again: whether the phone answers after it. Asked every second, for two minutes at most.
+fn transfer_on(serial: &str) -> bool {
+    println!("file transfer switched on again by adb: {:?}", adb(serial, &["wait-for-device", "shell", "svc", "usb", "setFunctions", "mtp"]));
+    let back = (0..120).find(|_| {
+        let answers = session(serial, async |phone| phone.list("").await).is_ok();
+        if !answers {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        answers
+    });
+    println!("the phone answers again: after {back:?} s");
+    back.is_some()
+}
+
+fn adb(serial: &str, ask: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    std::process::Command::new("adb").args(["-s", serial]).args(ask).status()
+}
+
+/// What each call of a session says once the phone went: `there`, a file of `dir`, is known to it.
+async fn asked_after(phone: &Phone, dir: &str, there: &str) -> Vec<(&'static str, Result<(), Error>)> {
+    vec![
+        ("list", phone.list(dir).await.map(drop)),
+        ("thumbnail", phone.thumbnail(there).await.map(drop)),
+        ("details", phone.read_range(there, 0, 4096).await.map(drop)),
+        ("size", phone.size(there).await.map(drop)),
+        ("rename", phone.rename(there, "renamed.mp4").await),
+        ("move", phone.move_into(there, &crate::source::parent(dir.trim_end_matches('/')), "moved.mp4").await),
+        ("new folder", phone.create_dir(&format!("{dir}new/")).await),
+        ("copy inside", phone.copy_inside(there, &format!("{dir}copy.mp4"), &AtomicBool::new(false)).await),
+        ("delete", phone.delete(there).await),
+    ]
+}
+
+#[test]
+#[ignore = "needs the phone with USB debugging on and adb, EYECANSEE_MTP=<serial>: its file transfer goes off and on again"]
+fn p267_unplugged_during_a_copy_live() {
+    unplugged(&At::real());
+}
+
 #[test]
 #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
 fn mt62_part_left_live() {
@@ -243,11 +484,17 @@ fn mt62_copied_live() {
     copied(&At::real());
 }
 
+#[test]
+#[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
+fn d319_name_with_a_dot_live() {
+    dotted(&At::real());
+}
+
 /// The checks above hold on mtp-rs's virtual phone, so what fails on a real one is the phone's.
 #[test]
 fn mt62_live_checks_on_the_virtual_phone() {
     let v = Virtual::new("live", redmi());
-    for check in [left, saved_twice, refused, copied] {
+    for check in [left, saved_twice, refused, copied, dotted] {
         check(&At { serial: v.serial.clone(), storage: 0, under: "DCIM/".into(), real: false });
     }
     assert!(v.names().is_empty(), "left on the phone: {:?}", v.names());

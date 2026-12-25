@@ -57,7 +57,7 @@ mod whole;
 pub(crate) use across::alone_limit;
 #[cfg(test)]
 pub(crate) use {cache::{READ, REFUSED}, unexplained::LISTED_ONLY};
-pub(crate) use {across::unanswering, refused::NAME_REFUSED, unexplained::UNEXPLAINED};
+pub(crate) use {across::unanswering, refused::{NAME_REFUSED, ends_badly, typed_badly}, unexplained::UNEXPLAINED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 #[cfg(test)]
@@ -65,6 +65,7 @@ pub(crate) use busy::{TESTS, copying_for_tests};
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
 pub use left::{Tidied, at_exit};
+pub(crate) use turn::in_words;
 
 /// Device storages with the name shown as a folder.
 type Storages = Vec<(String, Arc<Storage>)>;
@@ -175,8 +176,9 @@ fn error(e: mtp_rs::Error) -> Error {
         // hold 254 UTF-16 units, an emoji counts as two.
         mtp_rs::Error::NameTooLong { units } => return ("error-name-too-long", units.to_string()),
         // mtp-rs 0.40: an upload the phone took whole but never answered, which 0.38 gave as
-        // `Timeout`: said as before.
-        mtp_rs::Error::Timeout | mtp_rs::Error::NoAnswerAfterData => "error-phone-timeout",
+        // `Timeout`: said as before. `NoAnswer`: also a fault of the link with the phone still
+        // listed (`Phone::heard`).
+        mtp_rs::Error::Timeout | mtp_rs::Error::NoAnswerAfterData | mtp_rs::Error::NoAnswer => "error-phone-timeout",
         // The phone answered DeviceBusy: Windows Photos importing from it (POCO X7 Pro, 2026-11-08).
         mtp_rs::Error::Busy => "error-phone-busy",
         // The storage is full, or the file is too big for it: the phone says the same for both
@@ -531,7 +533,7 @@ impl Phone {
 
     /// Never onto a name already in the folder (MTP has no replace: Android refuses it, other
     /// devices [Unverified]): `error-exists`. The folder is listed for it only the first time
-    /// (`taken`).
+    /// (`taken`). Not to a name that ends with a dot or a blank (`named`).
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
@@ -539,6 +541,7 @@ impl Phone {
         if self.taken(&to).await? || self.taken(&format!("{to}/")).await? {
             return Err(("error-exists", to));
         }
+        self.named(&to, Some(path)).await?;
         // Only once the name is free: a rename refused keeps the record of a copy left there
         // (audit 6/12 T.5).
         left::taken(&self.serial, &to);
@@ -568,7 +571,8 @@ impl Phone {
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (`transfer::place`),
-    /// folders before what they contain: path and size (folders end in "/").
+    /// folders before what they contain: path and size (folders end in "/"). The names of each
+    /// folder are remembered inside the phone's turn (`children`), as a listing's.
     pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
@@ -581,10 +585,11 @@ impl Phone {
         let objects = self.queued("walk", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         p.found.fetch_add(objects.len(), Ordering::Relaxed);
         self.read_whole(dir, t.elapsed());
+        #[cfg(test)]
+        part::answered(dir).await;
         let mut found = Vec::new();
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
-            self.handles.lock().unwrap().insert(path.clone(), o.handle);
             if o.is_folder() {
                 found.push((path.clone(), 0));
                 found.extend(Box::pin(self.walk(&path, p)).await?);
@@ -632,15 +637,17 @@ impl Phone {
         events::settle(&self.own, &self.complete, &self.added);
     }
 
-    /// Creates a folder whose parent exists; nothing if it is already there.
+    /// Creates a folder whose parent exists; nothing if it is already there. Not one whose name ends
+    /// with a dot or a blank (`named`).
     pub async fn create_dir(&self, dir: &str) -> Result<(), Error> {
         if self.taken(dir).await? {
             return Ok(());
         }
+        self.named(dir, None).await?;
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
         // Refused, a folder stays in the phone's listings until its next session (24/12), so its name
-        // is asked first, as a file's. Not for a dot or a blank at its end alone: never refused.
-        if part::may_be_refused(source::name(dir).trim_end_matches(['.', ' '])) {
+        // is asked first, as a file's.
+        if part::may_be_refused(source::name(dir)) {
             self.takes_name((&storage, parent), dir).await?;
         }
         let made = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await;
@@ -678,6 +685,7 @@ impl Phone {
             let _saving = crate::save_lock::saving_on_phone(self, dest);
             return self.copy_over(path, dest, cancel).await;
         }
+        self.named(dest, Some(path)).await?;
         let dir = source::parent(dest);
         if !self.clash(path, &dir).await? {
             let h = self.copy_object(path, &dir, cancel).await?;

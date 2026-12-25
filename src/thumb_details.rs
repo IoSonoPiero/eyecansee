@@ -93,8 +93,10 @@ impl Info {
         serde_json::to_string(self).unwrap_or_default()
     }
 
+    /// `None` also for a size of 0 pixels, kept for a video whose size was not found (0.79.0 and
+    /// before, `mpv::decoded_size`): never read, so it is read again.
     pub fn from_json(s: &str) -> Option<Info> {
-        serde_json::from_str(s).ok()
+        serde_json::from_str(s).ok().filter(|i: &Info| !i.pixels.is_some_and(|p| p.contains(&0)))
     }
 }
 
@@ -300,6 +302,10 @@ mod tests {
         // A cache row of another version (fields more or fewer) still reads.
         assert_eq!(Info::from_json(r#"{"pixels":[3,2],"later":1}"#).unwrap().pixels, Some([3, 2]));
         assert_eq!(Info::from_json("{}"), Some(Info::default()));
+        // A video's size kept as 0 × 0 (0.79.0, Piero, 24/12): as never read, so it is read again;
+        // one with no size is kept.
+        assert_eq!(Info::from_json(r#"{"pixels":[0,0],"duration":"0:02"}"#), None);
+        assert_eq!(Info::from_json(r#"{"pixels":null,"duration":"0:02"}"#).map(|i| i.pixels), Some(None));
     }
 
     #[test]

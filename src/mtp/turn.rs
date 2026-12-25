@@ -43,11 +43,111 @@ pub fn deaf(base: &str) -> Option<(String, String)> {
 /// The phone's turn, held (`queued_kept`).
 pub(super) type Turn<'a> = tokio::sync::MutexGuard<'a, ()>;
 
+/// How long the system is waited for to take the phone off its list after a call failed as a
+/// pulled cable does (`Phone::heard`): it does so a moment after the transfer in flight fails.
+const UNPLUG: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20 } else { 2000 });
+
+/// The phones (serials) waited for so and still listed after it: their next failures are not
+/// waited for again until a call of theirs ends without one. A folder of thumbnails each waiting
+/// would hold the phone's turn for minutes.
+static WAITED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What a call of the phone ended with: its failure, if it has one (`Phone::heard`).
+pub(super) trait Answer {
+    fn failure(&mut self) -> Option<&mut mtp_rs::Error> {
+        None
+    }
+}
+
+impl<T> Answer for Result<T, mtp_rs::Error> {
+    fn failure(&mut self) -> Option<&mut mtp_rs::Error> {
+        self.as_mut().err()
+    }
+}
+
+impl<T> Answer for Result<T, mtp_rs::UploadError> {
+    fn failure(&mut self) -> Option<&mut mtp_rs::Error> {
+        self.as_mut().err().map(|e| &mut e.source)
+    }
+}
+
+impl<T> Answer for Option<T> {}
+
+impl Answer for () {}
+
+/// The id of a phone gone, or answering no more, from mtp-rs's words for it alone: an error that
+/// travelled as text (a thumbnail, a file of a job, a model exported) lost the id `error` gave it,
+/// and "device disconnected" was shown as it is (`fault::recognise`).
+pub(crate) fn in_words(text: &str) -> Option<&'static str> {
+    use mtp_rs::Error::{Disconnected, NoAnswer, NoAnswerAfterData, Other, Timeout};
+    let text = text.strip_prefix(crate::thumb_queue::NOT_TRIED).unwrap_or(text);
+    let windows = text.strip_prefix("device error: ").map(|detail| Other { detail: detail.to_string() });
+    let said = [Disconnected, Timeout, NoAnswer, NoAnswerAfterData].into_iter().chain(windows).find(|e| e.to_string() == text)?;
+    Some(error(said).0).filter(|id| *id != "error-detail")
+}
+
+/// In the tests: the phones (serials) whose link fails at every chunk, read or written, as with the
+/// cable pulled: mtp-rs's virtual phone has no such fault.
+#[cfg(test)]
+pub(super) static PULLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What the USB library says of a transfer cut so, for a phone in `PULLED`.
+#[cfg(test)]
+pub(super) fn pulled(serial: &str) -> Option<mtp_rs::Error> {
+    let pulled = PULLED.lock().unwrap().iter().any(|s| s == serial);
+    pulled.then(|| mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() })
+}
+
 impl Phone {
+    /// A call that failed for the USB link itself, not by an answer of the phone (`Io`: a transfer
+    /// nusb gives up for a fault or a stall, said in English): the phone unplugged
+    /// (`Disconnected`) when it is no longer among the devices, else one that answers no more
+    /// (`NoAnswer`; not `Timeout`, which a copy inside the phone takes for one still being made,
+    /// `still_at_it`). The cable pulled during a copy showed "I/O error: hardware fault or
+    /// protocol violation" in the window (Redmi Note 9 Pro, Piero, 24/12): that text goes to the
+    /// log. Not while the phone is opened, which takes no turn: there it says the phone is not
+    /// ready (`not_ready`).
+    pub(super) async fn heard(&self, what: &str, path: &str, e: &mut mtp_rs::Error) {
+        if !matches!(e, mtp_rs::Error::Io { .. }) {
+            return;
+        }
+        let gone = self.unplugged().await;
+        log!("phone {}: {what} {path}: ERROR {e}; the phone is {}", self.serial, if gone { "no longer listed: unplugged" } else { "still listed" });
+        *e = if gone { mtp_rs::Error::Disconnected } else { mtp_rs::Error::NoAnswer };
+    }
+
+    /// Whether the phone is no longer among the USB devices, asked after a call failed (`heard`).
+    /// Still listed, its leaving is waited for: the system's own notice, for `UNPLUG` at most,
+    /// once (`WAITED`). A list that cannot be read is not an answer: not unplugged.
+    async fn unplugged(&self) -> bool {
+        use futures_util::StreamExt;
+        let mine = |d: &mtp_rs::mtp::MtpDeviceInfo| d.serial_number.as_deref() == Some(self.serial.as_str());
+        let listed = || MtpDevice::list_devices().map_or(true, |all| all.iter().any(mine));
+        if !listed() {
+            return true;
+        }
+        {
+            let mut waited = WAITED.lock().unwrap();
+            if waited.contains(&self.serial) {
+                return false;
+            }
+            waited.push(self.serial.clone());
+        }
+        let Ok(mut watch) = mtp_rs::mtp::DeviceWatchBuilder::new().settle_delay(std::time::Duration::ZERO).watch() else { return false };
+        let left = async {
+            while let Some(event) = watch.next().await {
+                if matches!(&event, mtp_rs::mtp::HotplugEvent::Left(d) if mine(d)) {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(UNPLUG, left).await.is_ok() || !listed()
+    }
+
     /// Runs one mtp-rs call in its turn (see `turn`). A call that waits or runs for more than
     /// 2 s goes in the log with `what` and `path`: the phone takes one call at a time, and a
     /// slow one holds every other one back.
-    pub(super) async fn queued<T>(&self, what: &str, path: &str, call: impl std::future::Future<Output = T>) -> T {
+    pub(super) async fn queued<T: Answer>(&self, what: &str, path: &str, call: impl std::future::Future<Output = T>) -> T {
         self.queued_kept(what, path, call).await.0
     }
 
@@ -55,15 +155,19 @@ impl Phone {
     /// call waiting meanwhile. A copy or a move given up while the phone still works (by Windows
     /// near 30 s, `still_at_it`) hands it to `finished_by_phone`: let go in between, a listing
     /// asked meanwhile went first to the phone, which answers nothing until done, and failed.
-    pub(super) async fn queued_kept<T>(&self, what: &str, path: &str, call: impl std::future::Future<Output = T>) -> (T, Turn<'_>) {
+    pub(super) async fn queued_kept<T: Answer>(&self, what: &str, path: &str, call: impl std::future::Future<Output = T>) -> (T, Turn<'_>) {
         let t = std::time::Instant::now();
         let turn = self.turn.lock().await;
         let waited = t.elapsed();
-        let r = {
+        let mut r = {
             let _waiting = Waiting::start(&self.serial, what, path);
             call.await
         };
         let took = t.elapsed() - waited;
+        match r.failure() {
+            Some(e) => self.heard(what, path, e).await,
+            None => WAITED.lock().unwrap().retain(|s| *s != self.serial),
+        }
         let mut last = LAST.lock().unwrap();
         if waited + took > std::time::Duration::from_secs(2) {
             // The call before this one: a stall came after a delete every time so far (2026-10-28).
@@ -96,7 +200,7 @@ mod tests {
             let (p, o) = (phone.clone(), order.clone());
             let (give_up, given_up) = tokio::sync::oneshot::channel::<()>();
             let mut copy = Box::pin(async move {
-                let (_, turn) = p.queued_kept("copy", "a", given_up).await;
+                let (_, turn) = p.queued_kept("copy", "a", async { drop(given_up.await) }).await;
                 o.lock().unwrap().push("copy given up");
                 // What `finished_by_phone` does with the turn: waits, nothing else in between. The
                 // listing is polled each time.
@@ -114,6 +218,82 @@ mod tests {
             tokio::join!(copy, listing);
             assert_eq!(*order.lock().unwrap(), ["copy given up", "copy done by the phone", "listing"]);
         });
+    }
+
+    /// P267 (Piero, 24/12): the cable pulled during a copy was said in the window with nusb's own
+    /// words, "I/O error: hardware fault or protocol violation". A call in the phone's turn that
+    /// fails so says a phone that answers no more while it is still listed, an unplugged one
+    /// once it is not, neither with those words; while the phone is opened it still says "not
+    /// ready". mtp-rs's virtual phone has no fault of the link: the failure is made here.
+    #[test]
+    fn a_fault_of_the_link_is_not_said_in_its_own_words() {
+        let fault = || mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() };
+        let root = std::env::temp_dir().join(format!("eyecansee-p267-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (location, store) = crate::mtp::tests::virtual_phone(&root, "p267");
+        let crate::source::Store::Mtp(phone) = &store else { unreachable!() };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let failed = || rt.block_on(phone.queued("list", "DCIM/", async { Err::<(), _>(fault()) })).unwrap_err();
+        let listed = failed();
+        mtp_rs::virtual_device::unregister_virtual_device(location);
+        let _ = std::fs::remove_dir_all(&root);
+        let unplugged = failed();
+        assert!(matches!(listed, mtp_rs::Error::NoAnswer), "still listed: {listed}");
+        assert!(matches!(unplugged, mtp_rs::Error::Disconnected), "no longer listed: {unplugged}");
+        let said = [error(listed), error(unplugged)];
+        assert_eq!(said.each_ref().map(|e| e.0), ["error-phone-timeout", DISCONNECTED]);
+        assert_eq!(not_ready(error(fault())).0, "error-not-ready", "while the phone is opened");
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for (id, detail) in &said {
+                let text = i18n.error(id, detail);
+                // Neither nusb's words nor mtp-rs's ("device disconnected", "… didn't answer in time").
+                assert!(!["I/O", "fault", "answer in time", "device"].iter().any(|raw| text.contains(raw)), "{lang}: {text}");
+            }
+        }
+    }
+
+    /// P267: the cable pulled while a file is read from the phone, or written to it: the chunk that
+    /// fails with nusb's words (`PULLED`) ends the copy as "the phone was disconnected", as
+    /// "answers no more" while the phone is still listed. A file that ends before its size is not
+    /// the phone's fault, and is not said as one.
+    #[test]
+    fn a_copy_cut_by_the_cable_says_so() {
+        use futures_util::stream;
+        let root = std::env::temp_dir().join(format!("eyecansee-p267-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.mp4"), b"made up").unwrap();
+        let (location, store) = crate::mtp::tests::virtual_phone(&root, "p267-copy");
+        let crate::source::Store::Mtp(phone) = &store else { unreachable!() };
+        let pull = |on: bool| {
+            let mut pulled = PULLED.lock().unwrap();
+            pulled.retain(|s| *s != phone.serial);
+            if on {
+                pulled.push(phone.serial.clone());
+            }
+        };
+        let (path, new) = ("Internal storage/a.mp4", "Internal storage/b.mp4");
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let short = phone.upload(new, 9, None, Box::pin(stream::iter([Ok("made up".into())]))).await.unwrap_err();
+            assert_eq!(short.0, "error-detail", "a file cut short: {short:?}");
+            let mut read = phone.download(path).await.unwrap();
+            pull(true);
+            let listed = [phone.next_chunk(&mut read).await.unwrap().unwrap_err(), phone.upload(new, 7, None, Box::pin(stream::iter([Ok("made up".into())]))).await.unwrap_err()];
+            assert_eq!(listed.map(|e| e.0), ["error-phone-timeout"; 2], "still listed (read, written)");
+            pull(false);
+            drop(read);
+            let mut read = phone.download(path).await.unwrap();
+            // The cable goes while the file is on its way: the upload has begun.
+            let data = stream::once(async {
+                pull(true);
+                mtp_rs::virtual_device::unregister_virtual_device(location);
+                Ok("made up".into())
+            });
+            let gone = [phone.upload(new, 7, None, Box::pin(data)).await.unwrap_err(), phone.next_chunk(&mut read).await.unwrap().unwrap_err()];
+            assert_eq!(gone.map(|e| e.0), [DISCONNECTED; 2], "unplugged (written, read)");
+        });
+        pull(false);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// DF: two phones writing a big file each. One `DEAF` for all the phones named the other

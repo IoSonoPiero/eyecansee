@@ -473,12 +473,12 @@ transfer-links-why = I collegamenti a cartelle non vengono copiati in due casi: 
 transfer-links-why-moved = I collegamenti a cartelle restano dov'erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
-    Accorcialo e riprova; non è stato copiato niente.
-error-phone-name-refused = Il telefono non accetta il nome **"{ $detail }"**: è troppo lungo, oppure ha un carattere che un telefono non può scrivere, come ? o :.
-    Cambia il nome e riprova; non è stato copiato niente.
+    Accorcialo e riprova; sul telefono non è stato scritto niente.
+error-phone-name-refused = Il telefono non accetta il nome **"{ $detail }"**: è troppo lungo, finisce con un punto o uno spazio, oppure ha un carattere che un telefono non può scrivere, come ? o :.
+    Cambia il nome e riprova; sul telefono non è stato scritto niente.
 name-refused-heading = { $n ->
-    [one] 1 file non copiato per il nome
-   *[other] { $n } file non copiati per il nome
+    [one] 1 elemento non copiato per il nome
+   *[other] { $n } elementi non copiati per il nome
 }
 name-refused-why = { $n ->
     [one] Il suo nome non si può usare: è rimasto dov'era.
