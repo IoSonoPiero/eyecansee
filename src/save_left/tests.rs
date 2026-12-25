@@ -284,7 +284,7 @@ fn stays_when_the_photo_is_not_certain() {
         p.put(&[("cut.jpg", "the new"), (".cut.jpg.eyecansee-inplace", "the new content")]);
         let here = crate::save_lock::saving(&p.op, vec!["p/here.jpg".into()]);
         // Another window is told by its lock alone.
-        let window = crate::save_lock::take(&p.dir.join("window.jpg")).unwrap();
+        let window = crate::save_lock::take(&p.op.local_file("p/window.jpg").unwrap()).unwrap();
         p.over("aside.jpg", &olds[0]);
         p.open();
         let kept = |n: &String| p.files().contains(&(n.clone(), "original".into()));
@@ -356,7 +356,7 @@ fn what_a_move_put_aside_waits_for_the_move() {
     p.put(&taken);
     p.put(&asides);
     let here = crate::save_lock::saving(&p.op, vec!["p/here.jpg".into(), "p/album".into()]);
-    let window = crate::save_lock::take(&p.dir.join("window.jpg")).unwrap();
+    let window = crate::save_lock::take(&p.op.local_file("p/window.jpg").unwrap()).unwrap();
     let read = |n: &str| std::fs::read_to_string(p.dir.join(n)).unwrap_or_default();
     p.open();
     assert_eq!(asides.map(|(n, _)| read(n)), ["aside"; 3], "on their way");

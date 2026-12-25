@@ -607,7 +607,8 @@ mod tests {
             }
         };
         for (dest, there, expected) in [("new.jpg", false, (NOT_WHOLE, true)), ("old.jpg", true, (NOT_WHOLE, false))] {
-            let file = dir.join("to").join(dest);
+            // As the store writes its path (on Windows with "\\?\" before it).
+            let file = to.local_file(dest).unwrap();
             let cut = file.clone();
             crate::source::arrived::LATE.lock().unwrap().push((file.clone(), Box::new(move || std::fs::OpenOptions::new().write(true).open(cut).unwrap().set_len(2).unwrap())));
             assert_eq!(copy(dest, there, 5), expected, "{dest}");

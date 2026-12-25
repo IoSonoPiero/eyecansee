@@ -116,7 +116,8 @@ pub(crate) mod tests {
     use crate::audit_family_1::own_folder;
     use crate::fault::{Kind, recognise};
 
-    /// The files whose disk is full once all the new bytes are written: as `sync_all` says it.
+    /// The files whose disk is full once all the new bytes are written: as `sync_all` says it. Each as
+    /// the store writes its path (`Store::local_file`: on Windows with "\\?\" before it).
     static FULL: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
     /// The error of a full disk, as the system gives it.
@@ -186,7 +187,7 @@ pub(crate) mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let both = || names.each_ref().map(|n| String::from_utf8(std::fs::read(n).unwrap()).unwrap());
         let write = |data: &[u8]| rt.block_on(super::super::write_whole(&op, "a.jpg", data.to_vec()));
-        FULL.lock().unwrap().push(names[0].clone());
+        FULL.lock().unwrap().push(op.local_file("a.jpg").unwrap());
         let e = write(b"ours").unwrap_err();
         assert_eq!(both(), ["theirs, made up"; 2]);
         assert_eq!(recognise(&e.1), Some((Kind::NoSpace, Some("a.jpg".into()))), "{e:?}");
@@ -275,7 +276,7 @@ pub(crate) mod tests {
         std::fs::write(&real, b"theirs, made up").unwrap();
         std::fs::hard_link(&real, dir.join("b.jpg")).unwrap();
         let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
-        unplug(&real);
+        unplug(&op.local_file("a.jpg").unwrap());
         let e = tokio::runtime::Runtime::new().unwrap().block_on(super::super::write_whole(&op, "a.jpg", b"ours".to_vec())).unwrap_err();
         assert_eq!(told(&e, &real).1, "theirs, made up");
         assert_eq!(std::fs::read(&real).unwrap(), b"ours");
