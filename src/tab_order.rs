@@ -32,6 +32,42 @@ pub(crate) fn pass_on(r: &egui::Response) {
     }
 }
 
+/// The controls egui draws itself, by the English name it gives them in every language, and the
+/// text that names them.
+const EGUI_NAMES: [(&str, &str); 3] = [("Close window", "notice-close"), ("Color", "new-colour"), ("Resize panel", "panel-resize")];
+
+/// Once everything is drawn, the names a screen reader has of egui's own controls: in the language
+/// of the program (`EGUI_NAMES`), and the rows after the first of a link on more than one, stops of
+/// Tab of their own that egui leaves without a name, the link's.
+pub(crate) fn name_egui_controls(ctx: &egui::Context, i18n: &crate::i18n::I18n) {
+    use egui::accesskit::Role;
+    let layers: Vec<Vec<(egui::Id, bool)>> = ctx.viewport(|v| {
+        let asked = v.this_pass.accesskit_state.is_some();
+        let layers = v.this_pass.widgets.layers().filter(|_| asked);
+        layers.map(|(_, w)| w.iter().map(|w| (w.id, w.sense.is_focusable())).collect()).collect()
+    });
+    for layer in layers {
+        // The link just before, when nothing else is drawn between.
+        let mut link: Option<String> = None;
+        for (id, stop) in layer {
+            let before = link.take();
+            if !stop {
+                continue;
+            }
+            link = ctx.accesskit_node_builder(id, |node| {
+                if let Some((_, text)) = EGUI_NAMES.iter().find(|(name, _)| node.label() == Some(name)) {
+                    node.set_label(i18n.t(text));
+                }
+                if let Some(name) = before.filter(|_| node.role() == Role::Unknown && node.label().is_none()) {
+                    node.set_role(Role::Link);
+                    node.set_label(name);
+                }
+                node.label().filter(|_| node.role() == Role::Link).map(str::to_string)
+            }).flatten();
+        }
+    }
+}
+
 impl App {
     /// The folders of the tree (of the computer, or of the open device), and where the open one
     /// is among them.

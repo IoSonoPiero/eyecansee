@@ -199,8 +199,9 @@ impl App {
     pub(crate) fn grid_background(&mut self, ui: &mut Ui) -> (bool, bool, bool) {
         // Right click on the empty space: the actions of the whole folder. The cells come later
         // and are on top, so they keep their own menu.
-        // Dragged, it draws a rectangle that selects the cells it touches.
-        let background = ui.interact(ui.max_rect(), ui.scope_id().with("grid-background"), Sense::click_and_drag());
+        // Dragged, it draws a rectangle that selects the cells it touches. For the mouse only: Tab
+        // does not stop on it.
+        let background = ui.interact(ui.max_rect(), ui.scope_id().with("grid-background"), Sense::CLICK | Sense::DRAG);
         let band = (background.drag_started(), background.dragged(), crate::input_hook::at_move(ui.ctx()).command);
         // Given up (Esc), from the edge of a cell too, whose drag is not of the background: let go, it
         // ends once it has marked what it touches (`drag_band`).

@@ -405,11 +405,11 @@ impl App {
         let mut done = false;
         let width = ui.available_width() - 100.0;
         egui::Grid::new("bm-edit").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-            ui.label(t("bm-name-hint"));
-            let name = ui.add(egui::TextEdit::singleline(&mut b.name).desired_width(width));
+            let label = ui.label(t("bm-name-hint"));
+            let name = ui.add(egui::TextEdit::singleline(&mut b.name).desired_width(width)).labelled_by(label.id);
             ui.end_row();
-            ui.label(t("bm-address"));
-            let address = ui.add(egui::TextEdit::singleline(&mut b.address).desired_width(width));
+            let label = ui.label(t("bm-address"));
+            let address = ui.add(egui::TextEdit::singleline(&mut b.address).desired_width(width)).labelled_by(label.id);
             ui.end_row();
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             done = enter && (name.lost_focus() || address.lost_focus());
@@ -428,6 +428,23 @@ pub(crate) fn menu_button(ui: &egui::Ui) -> egui::Button<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bookmark being changed in Bookmarks > Configure: Tab goes through its two fields and
+    /// Done, each with its name for a screen reader.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn tab_goes_through_the_fields_of_a_bookmark() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::tab_goes_through_the_fields_of_a_bookmark") {
+            return;
+        }
+        let mut h = Harness::new(&folder("bookmark-fields", &["a.png"]));
+        h.app.settings.bookmarks = vec![Bookmark { name: "x".into(), address: "/".into() }];
+        (h.app.bookmarks.configuring, h.app.bookmarks.editing) = (true, Some(0));
+        h.frame(Vec::new());
+        crate::window_keys::both_ways(&mut h, "Bookmarks, one being changed", 4);
+        assert_eq!(h.app.bookmarks.editing, Some(0), "the fields closed");
+    }
 
     /// A share opened at its root shows `\\nas-prova\foto\` (Windows 11, 9/12; it showed
     /// `\\nas-prova\foto`): a bookmark saved before, without the "\" at the end, written with "/"

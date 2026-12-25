@@ -521,6 +521,8 @@ impl App {
             .collapsible(false);
         // Tab with nothing focused goes into it, and stays inside it, not to the grid (#311).
         let todo = crate::app_dialogs::in_ring(ctx, layer, || window.show(ctx, |ui| draw(ui, &mut self.help, &view))).and_then(|r| r.inner.flatten());
+        // The bar to drag it by is a stop of Tab egui gives no name: the window's.
+        ctx.accesskit_node_builder(id.with("__title_click"), |node| node.set_label(view.title));
         // Kept while nothing has the keyboard (the first Esc takes it away, the second must still
         // reach the guide); a click anywhere, or the keyboard elsewhere, ends it.
         match ctx.memory(|m| m.focused()) {
@@ -676,7 +678,7 @@ fn search_field(ui: &mut egui::Ui, g: &mut Guide, v: &View, todo: &mut Option<Do
         let typed = std::mem::take(&mut g.typed);
         let held = !typed.is_empty();
         ui.input_mut(|i| i.events.extend(typed));
-        let field = ui.add(egui::TextEdit::singleline(&mut g.query).hint_text(&v.hint).desired_width(f32::INFINITY));
+        let field = ui.add(egui::TextEdit::singleline(&mut g.query).hint_text(&v.hint).desired_width(f32::INFINITY)).accessible_name(&v.hint);
         if held {
             ui.input_mut(|i| i.events.retain(|e| !is_typed(e)));
         }

@@ -679,9 +679,10 @@ pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (S
     let mut answer = esc.then_some(false);
     egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
         ui.set_width(420.0);
-        crate::theme::title(ui, title);
+        crate::theme::title(ui, title.clone());
         ui.add_space(4.0);
         let mut out = egui::TextEdit::singleline(name).desired_width(f32::INFINITY).show(ui);
+        ui.ctx().accesskit_node_builder(out.response.id, |node| node.set_label(title));
         if let Some(end) = select {
             out.response.request_focus();
             let range = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(end));

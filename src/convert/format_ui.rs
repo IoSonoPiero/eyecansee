@@ -313,11 +313,12 @@ pub(crate) fn meta_choice(ui: &mut egui::Ui, keep: &mut Keep, i18n: &I18n) -> eg
                     crate::confirm::choice(ui, keep, k, i18n.t(k.label()));
                 }
             });
+            let list = list.response.accessible_name(name.as_str());
             under = ui.available_width() < wide + ui.spacing().item_spacing.x;
             if !under {
                 ui.label(name.as_str()).on_hover_text(i18n.t("meta-keep-hint"));
             }
-            list.response
+            list
         })
         .inner;
     if under {

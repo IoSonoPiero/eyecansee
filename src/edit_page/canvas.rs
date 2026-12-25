@@ -47,6 +47,8 @@ impl View {
 /// The image, the objects and the crop or the selection, and the mouse on them.
 pub(super) fn canvas(ui: &mut egui::Ui, w: &mut Window, tex: &Picture, size: Vec2) {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    // For a screen reader, as in the viewer (`App::name_shown`): Tab reaches it.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, crate::source::name(&w.path)));
     let (iw, ih) = w.size();
     let crop_tool = w.tool == Tool::Crop;
     let (at, k) = w.view.unwrap_or_else(|| {

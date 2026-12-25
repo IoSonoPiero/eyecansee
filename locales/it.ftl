@@ -924,6 +924,8 @@ opt-copies-empty-confirm = { $n ->
 meta-title = Metadati
 meta-collapse = Comprimi il pannello
 meta-expand = Espandi il pannello
+# For screen readers only: the edge of a panel, dragged to make it wider or narrower.
+panel-resize = Ridimensiona il pannello
 meta-file = File
 meta-file-name = Nome
 meta-file-size = Dimensione
@@ -2033,6 +2035,8 @@ edit-head-filled = Punta piena
 edit-head-open = Punta aperta
 edit-head-double = Punta ai due capi
 edit-head-dot = Pallino
+# The list of the fonts, for a screen reader only.
+edit-font = Carattere
 edit-font-default = Predefinito
 edit-font-hint = Passa sopra un font nell'elenco per vederlo sul testo; scegline uno con un clic.
 edit-pick = Contagocce: prende un colore da qualsiasi punto dello schermo, con il selettore del sistema (questo pulsante o Maiusc + I). Il tasto I lo prende dall'immagine, disegni compresi

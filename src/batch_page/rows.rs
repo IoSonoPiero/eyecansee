@@ -103,7 +103,9 @@ fn format_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     egui::ComboBox::from_id_salt("batch-format").selected_text(label(f.format)).show_list(ui, |ui| {
         crate::confirm::choice(ui, &mut f.format, None, t("batch-same-format"));
         crate::convert::format_entries(ui, Format::listed(), |ui, format| _ = crate::convert::format_entry(ui, &mut f.format, Some(format), format, i18n));
-    });
+    })
+    .response
+    .accessible_name(t("convert-format"));
     match f.format {
         None => {
             ui.weak(t("batch-same-format-hint"));
@@ -169,14 +171,16 @@ fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
             }
             Entry::Kept(d, label) => _ = crate::confirm::choice(ui, &mut f.kept, Some(d), label),
         });
-    });
+    })
+    .response
+    .accessible_name(t("convert-format"));
     if let Some(kept) = f.kept {
         ui.weak(t(if kept == Drawn::Svg { "drawing-svg-hint" } else { "drawing-cad-hint" }));
         return;
     }
     ui.horizontal(|ui| {
-        ui.label(t("drawing-side"));
-        ui.add(egui::DragValue::new(&mut f.side).range(MIN_SIDE..=MAX_SIDE));
+        let label = ui.label(t("drawing-side"));
+        ui.add(egui::DragValue::new(&mut f.side).range(MIN_SIDE..=MAX_SIDE)).labelled_by(label.id);
         ui.label(t("drawing-pixels"));
     });
     ui.weak(t("drawing-side-hint"));
@@ -251,7 +255,7 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     let off = |size: &Size| (f.videos && !size.for_videos()).then(|| t("batch-size-images-only"));
     let entries = f.sizes.iter().enumerate().map(|(i, size)| (i, t(size.label()), off(size))).collect();
     ui.horizontal(|ui| {
-        crate::confirm::list(ui, "batch-size", &mut f.size, entries);
+        crate::confirm::list(ui, "batch-size", &mut f.size, entries).accessible_name(t("batch-size"));
         size_fields(ui, &mut f.sizes[f.size], false, i18n);
     });
     if f.size == 0 {
@@ -269,27 +273,29 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
 
 /// The measures of `size`, to change: a percent, one side or a box, in pixels. Also in
 /// the Options, for the presets of Resize (`options`: what is typed counts on Enter or leaving
-/// the box, as in every box of the Options, `app_dialogs::typed`).
+/// the box, as in every box of the Options, `app_dialogs::typed`). For a screen reader a single
+/// measure has the name of its kind, those of a box are the width and the height.
 pub(crate) fn size_fields(ui: &mut egui::Ui, size: &mut Size, options: bool, i18n: &I18n) {
     fn field(d: egui::DragValue<'_>, options: bool) -> egui::DragValue<'_> {
         if options { crate::app_dialogs::typed(d) } else { d }
     }
-    let side = |ui: &mut egui::Ui, v: &mut u32| ui.add(field(egui::DragValue::new(v).range(1..=65535), options));
+    let side = |ui: &mut egui::Ui, v: &mut u32, name: &str| ui.add(field(egui::DragValue::new(v).range(1..=65535), options)).accessible_name(i18n.t(name));
+    let kind = size.label();
     // Only a box keeps the proportions.
     let unit = i18n.t(if matches!(size, Size::Fit(..)) { "batch-pixels" } else { "batch-px" });
     match size {
         Size::Same => {}
         Size::Percent(p) => {
-            ui.add(field(egui::DragValue::new(p).range(1..=1000).suffix(crate::human::suffix(i18n, "unit-percent")), options));
+            ui.add(field(egui::DragValue::new(p).range(1..=1000).suffix(crate::human::suffix(i18n, "unit-percent")), options)).accessible_name(i18n.t(kind));
         }
         Size::Long(n) | Size::Short(n) | Size::Width(n) | Size::Height(n) => {
-            side(ui, n);
+            side(ui, n, kind);
             ui.label(unit);
         }
         Size::Fit(w, h) | Size::Crop(w, h) | Size::Stretch(w, h) => {
-            side(ui, w);
+            side(ui, w, "batch-size-width");
             ui.label("×");
-            side(ui, h);
+            side(ui, h, "batch-size-height");
             ui.label(unit);
         }
     }
@@ -300,14 +306,14 @@ fn where_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     ui.radio_value(&mut f.place, Place::Next, t("batch-same-folder"));
     ui.horizontal(|ui| {
         ui.radio_value(&mut f.place, Place::Sub, t("batch-subfolder"));
-        ui.add_enabled(f.place == Place::Sub, egui::TextEdit::singleline(&mut f.sub_name).desired_width(200.0));
+        ui.add_enabled(f.place == Place::Sub, egui::TextEdit::singleline(&mut f.sub_name).desired_width(200.0)).accessible_name(t("batch-subfolder"));
     });
     ui.radio_value(&mut f.place, Place::Other, t("batch-other"));
     if f.place != Place::Other {
         return;
     }
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut f.other).desired_width(360.0));
+        ui.add(egui::TextEdit::singleline(&mut f.other).desired_width(360.0)).accessible_name(t("batch-other"));
         if ui.button(t("batch-browse")).clicked() {
             f.browse = true;
         }
@@ -591,5 +597,36 @@ mod tests {
         let names = |entries: Vec<Entry>| entries.into_iter().map(Entry::label).collect::<Vec<_>>();
         assert_eq!(names(usual), ["JPEG", "PNG", "WebP", "AVIF", "HEIC", "TIFF"]);
         assert_eq!(names(others), ["BMP", "DWG", "DXF", "Farbfeld", "GIF", "ICO", "OpenEXR", "PNM", "QOI", "Radiance HDR", "SVG", "TGA"]);
+    }
+
+    /// Convert… with each of its choices that show other fields, and Export drawing: every control
+    /// has a name for a screen reader; Tab goes through those of the drawing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn every_control_has_a_name() {
+        if own_folder("batch_page::rows::tests::every_control_has_a_name") {
+            return;
+        }
+        let on = || crate::window_keys::modal("batch-ask");
+        let mut h = window("batch-names", 800.0, |f| f.turn_open = true);
+        for i in 0..Size::KINDS.len() {
+            form(&mut h).size = i;
+            frames(&mut h);
+            crate::window_keys::controls_named(&mut h, &format!("Convert, {:?}", Size::KINDS[i]), on(), 8);
+        }
+        for format in [Format::Jpeg, Format::Pdf, Format::Avif, Format::Tiff] {
+            let f = form(&mut h);
+            (f.format, f.one_pdf, f.place) = (Some(format), true, Place::Other);
+            frames(&mut h);
+            crate::window_keys::controls_named(&mut h, &format!("Convert, {format:?} in another folder"), on(), 8);
+        }
+        let mut h = crate::viewer_keys_tests::showing("batch-drawing-names", "c.dxf");
+        h.app.open_drawings(None);
+        frames(&mut h);
+        assert!(h.app.batch.is_some() && form(&mut h).drawing, "Export drawing did not open");
+        crate::window_keys::tab_goes_through(&mut h, on(), |a| a.batch.is_some(), 6, true);
+        form(&mut h).kept = Some(Drawn::Svg);
+        frames(&mut h);
+        crate::window_keys::controls_named(&mut h, "Export drawing, SVG", on(), 4);
     }
 }

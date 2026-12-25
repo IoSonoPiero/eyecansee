@@ -21,6 +21,9 @@ pub(crate) struct Texts {
     /// How long the password lasts, under the field; in its place `wrong`, in red.
     pub(crate) note: String,
     pub(crate) wrong: Option<String>,
+    /// What a screen reader calls the field and the eye.
+    pub(crate) field: String,
+    pub(crate) eye: String,
     pub(crate) open: String,
     pub(crate) cancel: String,
 }
@@ -71,7 +74,7 @@ pub(crate) fn draw(ctx: &egui::Context, id: &str, texts: &Texts, field: Field, k
         }
         ask_look::words(ui, &texts.text, false, false);
         ui.add_space(12.0);
-        password_row(ui, field.typed, field.shown, field.focus, field.busy, None);
+        password_row(ui, field.typed, field.shown, field.focus, field.busy, (&texts.field, &texts.eye), false);
         ui.add_space(4.0);
         let under = match &texts.wrong {
             Some(w) => egui::RichText::new(w).size(NOTE).color(crate::theme::danger(ui.visuals())),
@@ -96,19 +99,20 @@ pub(crate) fn draw(ctx: &egui::Context, id: &str, texts: &Texts, field: Field, k
     said
 }
 
-/// The field, as wide as the window, with the eye at its right (`eye`: what it says on hover).
-pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bool, focus: &mut bool, busy: bool, eye: Option<&str>) {
+/// The field, as wide as the window, with the eye at its right; `field` and `eye`: their names for
+/// a screen reader, the eye's also said on hover with `tip`.
+pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bool, focus: &mut bool, busy: bool, (field, eye): (&str, &str), tip: bool) {
     let size = egui::vec2(ui.available_width(), FIELD);
     ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let mut r = ui.add(icons::toggle(ui, *shown, Line::Eye));
-        if let Some(says) = eye {
-            r = r.on_hover_text(says);
+        let mut r = ui.add(icons::toggle(ui, *shown, Line::Eye)).accessible_name(eye);
+        if tip {
+            r = r.on_hover_text(eye);
         }
         if r.clicked() {
             *shown = !*shown;
         }
         let edit = egui::TextEdit::singleline(typed).password(!*shown).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0));
-        let field = secret_field(ui, !busy, edit);
+        let field = secret_field(ui, !busy, edit).accessible_name(field);
         // Asked again until the field has it: not in the pass that only measures a new window,
         // where the field is disabled, nor taken by the ← or → that showed a PDF (egui moves the
         // keyboard that way at the end of the frame, to a button of the toolbar under the window).
@@ -166,7 +170,7 @@ mod tests {
         const TYPED: &str = "made-up test password";
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::fonts());
-        let texts = Texts { title: "T".into(), name: None, text: "t".into(), note: "n".into(), wrong: None, open: "O".into(), cancel: "C".into() };
+        let texts = Texts { title: "T".into(), name: None, text: "t".into(), note: "n".into(), wrong: None, field: "F".into(), eye: "E".into(), open: "O".into(), cancel: "C".into() };
         let mut time = 0.0;
         for id in ["pdf-password", "unlock", "decrypt"] {
             let (mut typed, mut shown, mut focus) = (String::new(), false, true);

@@ -527,8 +527,8 @@ fn paint_passage(p: &egui::Painter, rect: Rect, from: Option<(&Picture, bool)>, 
 pub fn options_ui(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let t = |id| i18n.t(id);
     ui.horizontal(|ui| {
-        ui.label(t("opt-show-secs"));
-        ui.add(crate::app_dialogs::typed(egui::DragValue::new(&mut s.slideshow_secs).range(1.0..=600.0).speed(0.2).fixed_decimals(0).suffix(format!(" {}", t("unit-seconds")))));
+        let label = ui.label(t("opt-show-secs"));
+        ui.add(crate::app_dialogs::typed(egui::DragValue::new(&mut s.slideshow_secs).range(1.0..=600.0).speed(0.2).fixed_decimals(0).suffix(format!(" {}", t("unit-seconds"))))).labelled_by(label.id);
     });
     ui.add_space(6.0);
     ui.label(t("opt-show-fade"));

@@ -926,6 +926,8 @@ opt-copies-empty-confirm = { $n ->
 meta-title = Metadata
 meta-collapse = Collapse the panel
 meta-expand = Expand the panel
+# For screen readers only: the edge of a panel, dragged to make it wider or narrower.
+panel-resize = Resize the panel
 meta-file = File
 meta-file-name = Name
 meta-file-size = Size
@@ -2025,6 +2027,8 @@ edit-head-filled = Filled head
 edit-head-open = Open head
 edit-head-double = Head at both ends
 edit-head-dot = Dot
+# The list of the fonts, for a screen reader only.
+edit-font = Font
 edit-font-default = Default
 edit-font-hint = Point at a font in the list to see the text in it; click one to choose it.
 edit-pick = Eyedropper: takes a colour from anywhere on the screen, with the system's picker (this button or Shift + I). The I key takes it from the image, drawings included

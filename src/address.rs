@@ -212,11 +212,11 @@ impl AddressForm {
 
 /// A row of the grid: label and one-line field.
 fn field(ui: &mut egui::Ui, label: String, text: &mut String, hint: String, password: bool) -> egui::Response {
-    ui.label(label);
+    let label = ui.label(label);
     let edit = egui::TextEdit::singleline(text).hint_text(hint).password(password).desired_width(300.0);
     let response = if password { crate::password_form::secret_field(ui, true, edit) } else { ui.add(edit) };
     ui.end_row();
-    response
+    response.labelled_by(label.id)
 }
 
 impl App {
@@ -240,7 +240,7 @@ impl App {
                 crate::error_bar::inline(ui, why);
                 ui.add_space(6.0);
             }
-            let url = ui.add(egui::TextEdit::singleline(&mut f.url).hint_text(t("tb-address-hint")).desired_width(f32::INFINITY));
+            let url = ui.add(egui::TextEdit::singleline(&mut f.url).hint_text(t("tb-address-hint")).desired_width(f32::INFINITY)).accessible_name(t("bm-address"));
             if f.first {
                 url.request_focus();
                 f.first = false;
@@ -330,12 +330,14 @@ impl App {
             let host_hint = f.host.clone();
             field(ui, t("addr-name"), &mut f.name, host_hint, false);
         }
-        ui.label(t("addr-protocol"));
+        let label = ui.label(t("addr-protocol"));
         egui::ComboBox::from_id_salt("addr-scheme").selected_text(SCHEMES[f.scheme].to_uppercase()).show_list(ui, |ui| {
             for (i, s) in SCHEMES.iter().enumerate() {
                 crate::confirm::choice(ui, &mut f.scheme, i, s.to_uppercase());
             }
-        });
+        })
+        .response
+        .labelled_by(label.id);
         ui.end_row();
         field(ui, t("addr-host"), &mut f.host, String::new(), false);
         let sftp = SCHEMES[f.scheme] == "sftp";
@@ -348,9 +350,9 @@ impl App {
         }
         field(ui, t("addr-folder"), &mut f.folder, "/".to_string(), false);
         if saved && sftp {
-            ui.label(t("addr-key"));
+            let label = ui.label(t("addr-key"));
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut f.key_file).hint_text(t("addr-key-hint")).desired_width(210.0));
+                ui.add(egui::TextEdit::singleline(&mut f.key_file).hint_text(t("addr-key-hint")).desired_width(210.0)).labelled_by(label.id);
                 if ui.button(t("batch-browse")).clicked() {
                     self.pick_key(ui.ctx(), f.key_pick.clone());
                 }

@@ -142,24 +142,24 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
     ui.label(t("resize-now"));
     ui.label(i18n.t_args("resize-pixels", &[("w", &f.from.0.to_string()), ("h", &f.from.1.to_string())]));
     ui.end_row();
-    ui.label(t("resize-size"));
+    let new = ui.label(t("resize-size"));
     ui.horizontal(|ui| {
         if f.percent {
             let (mut pw, mut ph) = f.percents();
-            if ui.add(egui::DragValue::new(&mut pw).range(1..=MAX_PERCENT).suffix(crate::human::suffix(i18n, "unit-percent"))).changed() {
+            if ui.add(egui::DragValue::new(&mut pw).range(1..=MAX_PERCENT).suffix(crate::human::suffix(i18n, "unit-percent"))).accessible_name(t("batch-size-width")).changed() {
                 f.set_percent(true, pw);
             }
             ui.label("×");
-            if ui.add(egui::DragValue::new(&mut ph).range(1..=MAX_PERCENT).suffix(crate::human::suffix(i18n, "unit-percent"))).changed() {
+            if ui.add(egui::DragValue::new(&mut ph).range(1..=MAX_PERCENT).suffix(crate::human::suffix(i18n, "unit-percent"))).accessible_name(t("batch-size-height")).changed() {
                 f.set_percent(false, ph);
             }
         } else {
             let (mut w, mut h) = f.size;
-            if ui.add(egui::DragValue::new(&mut w).range(1..=MAX_SIDE)).changed() {
+            if ui.add(egui::DragValue::new(&mut w).range(1..=MAX_SIDE)).accessible_name(t("batch-size-width")).changed() {
                 f.set_width(w);
             }
             ui.label("×");
-            if ui.add(egui::DragValue::new(&mut h).range(1..=MAX_SIDE)).changed() {
+            if ui.add(egui::DragValue::new(&mut h).range(1..=MAX_SIDE)).accessible_name(t("batch-size-height")).changed() {
                 f.set_height(h);
             }
         }
@@ -168,7 +168,9 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
             for percent in [false, true] {
                 crate::confirm::choice(ui, &mut f.percent, percent, unit(percent));
             }
-        });
+        })
+        .response
+        .labelled_by(new.id);
     });
     ui.end_row();
     ui.label("");
@@ -178,7 +180,7 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
         f.lock(locked);
     }
     ui.end_row();
-    ui.label(t("batch-filter"));
+    let label = ui.label(t("batch-filter"));
     let shown = f.filter();
     egui::ComboBox::from_id_salt("resize-filter").width(220.0).selected_text(t(shown.label())).show_list(ui, |ui| {
         for filter in Filter::ALL {
@@ -188,7 +190,9 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
                 f.chosen = Some(filter);
             }
         }
-    });
+    })
+    .response
+    .labelled_by(label.id);
     ui.end_row();
 }
 

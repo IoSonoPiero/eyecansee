@@ -217,7 +217,7 @@ impl App {
         }
         ui.add_space(8.0);
         ui.label(t("crypt-password"));
-        crate::password_form::password_row(ui, &mut w.first, &mut w.shown, &mut w.focus, false, Some(&t("crypt-show")));
+        crate::password_form::password_row(ui, &mut w.first, &mut w.shown, &mut w.focus, false, (&t("crypt-password"), &t("crypt-show")), true);
         if !w.first.is_empty() {
             let score = servers::vault::strength(&w.first);
             // The word beside the bar: on its colour it could not be read in the light theme.
