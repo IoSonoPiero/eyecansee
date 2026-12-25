@@ -182,13 +182,16 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     let failed = failed.iter().map(|(path, e)| failing(from, path, i18n.brief(e.0, &e.1).unwrap_or_default(), e));
     let done = Done::of(p, cut);
     let why = done.why.filter(|_| r.is_err() || done.kept == 0).and_then(|e| crate::ftp::stopped::kept(i18n, e));
+    // Stopped by files that did not arrive whole, one after the other: those not even tried (D347).
+    let untried = Some(p.never_tried.load(Ordering::Relaxed)).filter(|n| *n > 0);
+    let untried = untried.map(|n| i18n.t_args(if cut { "move-stopped-not-whole" } else { "copy-stopped-not-whole" }, &[("n", &n.to_string())]));
     let parts = vec![
         Part::of(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, named(&links)),
         Part::of(i18n, "name-refused-heading", "name-refused-why", named(&names)),
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
         // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
-        Part::of(i18n, if cut && done.kept == 0 { "move-failed-heading" } else { "copy-failed-heading" }, "copy-failed-why", failed.collect()),
+        Part::of(i18n, if cut && done.kept == 0 { "move-failed-heading" } else { "copy-failed-heading" }, "copy-failed-why", failed.collect()).because(untried),
         Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).

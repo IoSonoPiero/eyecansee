@@ -161,6 +161,53 @@ fn gvc_the_message_names_the_three() {
     }
 }
 
+/// What the message at the end of the paste `done` says, and what its Copy takes, without marks.
+fn message(lang: &str, cut: bool, (_, r, p): &Done) -> [String; 2] {
+    let n = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new(lang), cut, ["Made-up", "/made-up/"], r, p).unwrap();
+    [crate::save_dialogs::plain(&n.text), n.copy.unwrap()]
+}
+
+/// D347: stopped at the third, the message ends with how many files were not even tried; nothing
+/// of it when there is none.
+#[test]
+fn gvc_the_message_counts_the_files_never_tried() {
+    for (lang, cut, one, two) in [
+        ("en", false, "The copy stopped after three files in a row did not arrive whole: one more file was not copied.", "The copy stopped after three files in a row did not arrive whole: 2 more files were not copied."),
+        ("en", true, "The move stopped after three files in a row did not arrive whole: one more file was not moved.", "The move stopped after three files in a row did not arrive whole: 2 more files were not moved."),
+        ("it", false, "La copia si è fermata dopo tre file di fila non arrivati interi: un altro file non è stato copiato.", "La copia si è fermata dopo tre file di fila non arrivati interi: altri 2 file non sono stati copiati."),
+        ("it", true, "Lo spostamento si è fermato dopo tre file di fila non arrivati interi: un altro file non è stato spostato.", "Lo spostamento si è fermato dopo tre file di fila non arrivati interi: altri 2 file non sono stati spostati."),
+    ] {
+        let stayed = if lang == "en" { "The originals stayed where they were." } else { "Gli originali sono rimasti dov'erano." };
+        for folder in [false, true] {
+            for (bad, last) in [([1, 2, 3], format!("{stayed}\n{two}")), ([2, 3, 4], format!("{stayed}\n{one}")), ([3, 4, 5], stayed.to_string())] {
+                six(&format!("rest-{lang}-{}", bad[0]), cut, folder, &bad, |_, done, _| {
+                    for text in message(lang, cut, &done) {
+                        assert!(text.ends_with(&format!("\n\n{last}")), "{last}\nnot at the end of\n{text}");
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// D347: two in a row, then the connection gone: stopped for that, and nothing is said of three.
+#[test]
+fn gvc_the_message_of_another_stop_says_nothing_of_three() {
+    let d = Folders::new("gvc-other-stop");
+    let to = format!("to/{GVFS}");
+    let mount = d.0.join(&to);
+    std::fs::create_dir_all(&mount).unwrap();
+    let names = ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.jpg"];
+    names.iter().for_each(|n| d.write(&format!("from/{n}"), b"photo"));
+    ["0.jpg", "1.jpg"].iter().for_each(|n| late(mount.join(n), 2));
+    LATE.lock().unwrap().push((mount.join("2.jpg"), Box::new(move || std::fs::remove_dir_all(mount).unwrap())));
+    let done = rt().block_on(pasted(d.store("from"), &d.store(&to), &names, false, listed, || {}));
+    assert_eq!((&done.1, not_read(&done.2).len()), (&Err((NOT_WHOLE, "2.jpg".to_string())), 2));
+    for text in message("en", false, &done) {
+        assert!(text.ends_with("\n\nThe originals stayed where they were."), "{text}");
+    }
+}
+
 /// The folder of arrival gone with its connection: the paste stops there, with no list.
 #[test]
 fn gvc_the_connection_gone_stops_the_paste_into_gvfs() {

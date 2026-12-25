@@ -65,6 +65,10 @@ pub struct Progress {
     /// The last files, one after the other, that did not arrive whole (`not_whole::left_out`; among
     /// `failed`): one that arrives starts the count again.
     pub cut_in_a_row: AtomicUsize,
+    /// The files left to copy, not those a rename moves; and how many were left when files that did
+    /// not arrive whole, one after the other, stopped the paste: never tried (D347).
+    pub to_come: AtomicUsize,
+    pub never_tried: AtomicUsize,
     /// Items answered Skip, their name already there (`skips`): said at the end (#356).
     pub skipped: AtomicUsize,
     /// Folders a move took whole, as a change of place (`renames`): among the files in the copy

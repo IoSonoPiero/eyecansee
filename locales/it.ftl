@@ -506,6 +506,15 @@ copy-failed-why = { $n ->
     [one] L'originale è rimasto dov'era.
    *[other] Gli originali sono rimasti dov'erano.
 }
+# Dopo, quando tre file di fila non arrivati interi hanno fermato tutto: quelli nemmeno tentati.
+copy-stopped-not-whole = { $n ->
+    [one] La copia si è fermata dopo tre file di fila non arrivati interi: un altro file non è stato copiato.
+   *[other] La copia si è fermata dopo tre file di fila non arrivati interi: altri { $n } file non sono stati copiati.
+}
+move-stopped-not-whole = { $n ->
+    [one] Lo spostamento si è fermato dopo tre file di fila non arrivati interi: un altro file non è stato spostato.
+   *[other] Lo spostamento si è fermato dopo tre file di fila non arrivati interi: altri { $n } file non sono stati spostati.
+}
 list-more = { $n ->
     [one] e un altro
    *[other] e altri { $n }

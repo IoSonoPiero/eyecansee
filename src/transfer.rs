@@ -350,6 +350,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let files = || lists.iter().zip(&copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/'));
     // Added to the renames counted above, if any.
     p.files_total.fetch_add(files().count(), Ordering::Relaxed);
+    p.to_come.store(files().count(), Ordering::Relaxed);
     p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
     *p.looked.lock().unwrap() = (looked + start.elapsed()).as_secs_f64();
     let _ = p.started.set(Instant::now());
@@ -480,6 +481,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 return Err(("error-cancelled", String::new()));
             }
             *p.current.lock().unwrap() = name(&from).to_string();
+            p.to_come.fetch_sub(usize::from(i < photos), Ordering::Relaxed);
             // Whether a file is already where it goes: a file pasted over one, or one of a
             // folder that merges into another; in a new folder nothing is there.
             let existed = match i.checked_sub(photos) {
