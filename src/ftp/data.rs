@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use suppaftp::{FtpError, Status};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::{Stream, WAIT};
+use super::{Stream, WAIT, waited};
+use crate::source::Error;
 
 /// A data connection, plain or TLS.
 pub(super) trait DataIo: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -76,6 +77,29 @@ pub(super) async fn resync(s: &mut Stream) -> Result<(), FtpError> {
     Err(FtpError::BadResponse)
 }
 
+/// The chunks of a copy sent, all of them, or up to what ended them, returned: an error of theirs,
+/// or Cancel (`paste_stop`), heeded at once, in the middle of a chunk and before those already read.
+pub(super) async fn send_chunks(d: &mut Data, chunks: &mut crate::source::ChunksIn) -> Result<Option<Error>, FtpError> {
+    loop {
+        let chunk = tokio::select! {
+            biased;
+            () = crate::paste_stop::wait() => return Ok(Some(crate::paste_stop::CANCELLED)),
+            chunk = chunks.recv() => chunk,
+        };
+        let chunk = match chunk {
+            None => return Ok(None),
+            Some(Err(e)) => return Ok(Some(("error-detail", e.to_string()))),
+            Some(Ok(chunk)) => chunk,
+        };
+        tokio::select! {
+            biased;
+            () = crate::paste_stop::wait() => return Ok(Some(crate::paste_stop::CANCELLED)),
+            sent = waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }) => sent?,
+        }
+        crate::place_watch::arrived(chunk.len() as u64);
+    }
+}
+
 /// The end of a transfer: the data connection closed (`writing`: flushed and shut first), then
 /// the server's "transfer complete".
 pub(super) async fn close_data(s: &mut Stream, mut data: Data, writing: bool) -> Result<(), FtpError> {
@@ -116,4 +140,32 @@ pub(super) fn pasv_port(answer: &str) -> Option<u16> {
     let inside = answer.split_once('(')?.1.split_once(')')?.0;
     let n: Vec<u8> = inside.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
     (n.len() == 6).then(|| u16::from_be_bytes([n[4], n[5]]))
+}
+
+/// Cancel ends an upload in the middle of a chunk the server does not take, and the chunks already
+/// read do not go (ANNSRV).
+#[cfg(test)]
+#[tokio::test]
+async fn annsrv_no_chunk_goes_after_cancel() {
+    let (here, mut server) = tokio::io::duplex(64 << 10);
+    let mut d: Data = Box::new(here);
+    let (tx, mut chunks) = tokio::sync::mpsc::channel(4);
+    for _ in 0..4 {
+        tx.try_send(Ok(vec![7; 1 << 20].into())).unwrap();
+    }
+    drop(tx);
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let sending = crate::paste_stop::heeded(&cancel, send_chunks(&mut d, &mut chunks));
+    let press = async {
+        // Taken by the server: the first chunk is under way, and stops there.
+        server.read_exact(&mut [0; 1 << 10]).await.unwrap();
+        cancel.store(true, Ordering::Relaxed);
+    };
+    let (sent, ()) = tokio::join!(sending, press);
+    assert_eq!(sent.unwrap(), Some(crate::paste_stop::CANCELLED));
+    drop(d);
+    let mut rest = Vec::new();
+    server.read_to_end(&mut rest).await.unwrap();
+    assert!(rest.len() <= 64 << 10, "{} bytes more", rest.len());
+    assert_eq!(chunks.len(), 3, "chunks not sent");
 }

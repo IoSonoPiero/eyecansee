@@ -130,7 +130,7 @@ pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&St
         // Cancel while the phone copies inside one storage: the phone ends the file, then the copy
         // it made goes and the paste stops there (`by_phone::undone`, #354).
         let never = AtomicBool::new(false);
-        let cancel = if p.by_phone.undone(src, dest) { &p.cancel } else { &never };
+        let cancel: &AtomicBool = if p.by_phone.undone(src, dest) { &p.cancel } else { &never };
         if existed == Some(false) {
             a.still_free(dest).await.map_err(Fail::Stop)?;
         }
@@ -149,14 +149,15 @@ pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&St
     // the end of the file being copied, which stays.
     let to_phone = matches!(to, Store::Mtp(_));
     let never = AtomicBool::new(false);
-    let cancel = if to_phone { &never } else { &p.cancel };
+    let cancel: &AtomicBool = if to_phone { &never } else { &p.cancel };
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let writing = writing_guard(to, dest);
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
     // A phone takes the date only with the file, never after it (`keep_date`).
     let dated = if to_phone { local_date(from, src).await } else { None };
-    let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)).await;
+    let write = crate::paste_stop::heeded(&p.cancel, crate::replace::write_replacing(to, dest, size, rx, existed, away, dated));
+    let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, cancel), write).await;
     let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
     if read.is_ok() && write.is_ok() {
         keep_date(from, src, to, dest).await;

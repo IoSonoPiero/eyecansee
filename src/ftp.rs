@@ -15,7 +15,7 @@ use bytes::Bytes;
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::types::FileType;
 use suppaftp::{FtpError, Mode, Status};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::source::grown::{Span, grew};
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
@@ -25,7 +25,7 @@ mod listing;
 mod spaces;
 pub(crate) mod stopped;
 mod tls;
-use data::{Data, abort, close_data, open_data, resync};
+use data::{Data, abort, close_data, open_data, resync, send_chunks};
 #[cfg(test)]
 use data::{epsv_port, pasv_port};
 use listing::{Dots, Item};
@@ -635,22 +635,14 @@ impl Server {
                 let mut d = waited(open_data(&mut c.s, self.tls.as_ref(), &self.target.host, format!("STOR {}", abs(path)), 0, &accepted)).await?;
                 once(&began)?;
                 crate::save_stop::opened(path);
-                while let Some(chunk) = chunks.recv().await {
-                    match chunk {
-                        Ok(chunk) => {
-                            waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }).await?;
-                            crate::place_watch::arrived(chunk.len() as u64);
-                        }
-                        Err(e) => {
-                            *source.lock().unwrap() = Some(("error-detail", e.to_string()));
-                            // The transfer ended here, its answer read: the connection stays in step.
-                            if let Err(e) = waited(close_data(&mut c.s, d, true)).await {
-                                log!("ftp: closing the upload of {path} cut short: {e}");
-                                c.ok = false;
-                            }
-                            return Ok(());
-                        }
+                if let Some(e) = send_chunks(&mut d, &mut chunks).await? {
+                    *source.lock().unwrap() = Some(e);
+                    // The transfer ended here, its answer read: the connection stays in step.
+                    if let Err(e) = waited(close_data(&mut c.s, d, true)).await {
+                        log!("ftp: closing the upload of {path} cut short: {e}");
+                        c.ok = false;
                     }
+                    return Ok(());
                 }
                 waited(close_data(&mut c.s, d, true)).await.inspect_err(|e| {
                     let no = matches!(e, FtpError::UnexpectedResponse(r) if [Status::FileUnavailable, Status::BadFilename].contains(&r.status));

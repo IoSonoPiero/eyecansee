@@ -100,6 +100,7 @@ impl Server {
                     Err(e) => break Some(e),
                 },
                 Err(Ok(e)) => break Some(error(e, path)),
+                Err(Err(_)) if crate::paste_stop::asked() => break Some(crate::paste_stop::CANCELLED),
                 Err(Err(e)) => break Some(("error-detail", e.to_string())),
             }
         };
@@ -165,7 +166,8 @@ impl Pending {
 
 /// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, about
 /// `IN_FLIGHT` sent and not yet confirmed: the next chunk goes out while the server confirms the
-/// previous one. Errors: the server's, or the one that ended the chunks.
+/// previous one. Errors: the server's, or the one that ended the chunks. Cancel (`paste_stop`) ends
+/// it at once: no piece goes after it, not even one read before; once all are confirmed it is late.
 async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, w: &mut Pending) -> Result<(), Result<SftpError, std::io::Error>> {
     use futures_util::StreamExt;
     let mut sent = futures_util::stream::FuturesUnordered::new();
@@ -174,6 +176,9 @@ async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io:
     }
     let mut ended = false;
     while !ended || !sent.is_empty() {
+        if crate::paste_stop::asked() {
+            return Err(Err(std::io::ErrorKind::Interrupted.into()));
+        }
         tokio::select! {
             biased;
             Some((at, r)) = sent.next(), if !sent.is_empty() => {
@@ -190,6 +195,8 @@ async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io:
                     }
                 }
             },
+            // Seen above.
+            () = crate::paste_stop::wait() => {}
         }
     }
     Ok(())

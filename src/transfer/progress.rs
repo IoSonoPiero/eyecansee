@@ -2,7 +2,7 @@
 //! was left out, and the phase the copy box shows.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use super::Staging;
@@ -39,7 +39,8 @@ pub struct Progress {
     pub begun: OnceLock<Instant>,
     /// Name of the file being copied.
     pub current: Mutex<String>,
-    pub cancel: AtomicBool,
+    /// Shared with who writes on a server (`paste_stop`).
+    pub cancel: Arc<AtomicBool>,
     /// The speed of the last seconds, as the UI shows it.
     pub recent: Mutex<Recent>,
     /// Items of a phone or a server left out because of their name (`allowed`), as found: a
