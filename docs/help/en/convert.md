@@ -99,6 +99,8 @@ A box at the bottom right shows how many files are done, a bar and the file bein
 
 If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep converting** (highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: the files already finished stay, no file is left half written, and EyeCanSee closes as soon as the work has stopped. While it makes a single PDF of all the images, the PDF is not made. For videos see [Converting videos](convert-video.md).
 
+The new file gets its name only once it is complete. If EyeCanSee is forced to close before that, only a hidden file is left, with `.eyecansee-paste-` in its name (see [Copying and moving](copy-move.md)).
+
 At the end a summary, titled with the command and with the warning triangle when something was left out, says:
 
 - with **All in a single PDF**, how many images are in it, how many pages it has when they are more (a TIFF with several pages), its name and where it is, or why it was not made;

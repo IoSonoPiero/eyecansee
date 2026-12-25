@@ -45,6 +45,8 @@ If you opened the page from the viewer, the viewer then shows the new file, alre
 
 If you close EyeCanSee (the window's ✕) while the file is being written, it asks first, and the page stays open. **Keep saving** (highlighted, **Esc** too) leaves everything as it is. **Close EyeCanSee** cancels the save and closes: the file cut short is removed from the folder or the server it was going to, and the original stays as it is. If the server does not answer, EyeCanSee closes all the same, within 40 seconds, and the file cut short may stay there. A phone, instead, must be given the whole file: there EyeCanSee closes as soon as it is saved. If the page was opened from the editor, the editor then asks what to do with the changes not saved.
 
+The new file gets its name only once it is complete. If EyeCanSee is forced to close before that, only a hidden file is left, with `.eyecansee-paste-` in its name (see [Copying and moving](copy-move.md)).
+
 ## Formats and options
 
 | Format | Options |
