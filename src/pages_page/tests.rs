@@ -430,3 +430,33 @@ fn shift_click_in_a_slow_frame() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The file is being saved already when Remove is answered yes: nothing is written, it is told, and
+/// the window stays, to go on once that save ended.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_save_of_a_file_at_a_time() {
+    if own_folder("pages_page::tests::one_save_of_a_file_at_a_time") {
+        return;
+    }
+    let mut h = viewed("pages-held", 3, 1);
+    let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+    let yes = h.app.i18n.t_args("pages-remove-yes", &[("n", "1")]);
+    let answer = |h: &mut Harness| {
+        h.key(Key::Enter);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(window(&h.app).asking, "no question");
+        click(h, &yes);
+    };
+    open(&mut h, Op::Remove);
+    h.app.saving.begin(&base, path.clone());
+    answer(&mut h);
+    assert!(h.app.page_choice.open() && !window(&h.app).asking && h.app.notice.take().is_some(), "not told, or the window closed");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.app.saving.len() == 1 && greys("pages-held", "scan.tif") == [10, 20, 30], "written under the other save");
+    h.app.saving.end(&base, &path);
+    answer(&mut h);
+    assert!(!h.app.page_choice.open(), "yes did not close the window");
+    h.until(|a| a.saving.is_empty(), "the page removed");
+    assert_eq!(greys("pages-held", "scan.tif"), [10, 30]);
+}
