@@ -375,14 +375,15 @@ fn same_item(a: &Path, b: &Path) -> bool {
     matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-/// Sets a file's modification date, opening it only to write its attributes (read-only files
-/// too: on Linux the owner may set the dates of a file opened for reading).
+/// Sets the modification date of a file or a folder, opening it only to write its attributes
+/// (read-only files too: on Linux the owner may set the dates of a file opened for reading).
 pub(crate) fn set_modified(path: &Path, t: std::time::SystemTime) -> std::io::Result<()> {
     #[cfg(windows)]
     let f = {
         use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
-        std::fs::OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).open(path)?
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES};
+        // A folder opens only with a flag of its own.
+        std::fs::OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)?
     };
     #[cfg(not(windows))]
     let f = std::fs::File::open(path)?;

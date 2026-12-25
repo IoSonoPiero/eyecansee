@@ -213,7 +213,8 @@ fn restore(item: ::trash::TrashItem, place: &Path) -> Result<(), Why> {
     };
     // ponytail: a copy from another disk is not counted in the window of the undo, nor stopped by its
     // Cancel: "stays in the trash, what replaced it left as it is" would not be true of it.
-    crate::file_undo::back_with(place, &held, &Default::default(), rename).map_err(|why| why.unwrap_or(Why::Failed(String::new())))?;
+    let u = crate::file_undo::Undoing { own: true, ..Default::default() };
+    crate::file_undo::back_with(place, &held, &u, rename).map_err(|why| why.unwrap_or(Why::Failed(String::new())))?;
     // Something still there (it changed as it was copied) can only be found by its note.
     if held.symlink_metadata().is_err()
         && let Err(e) = std::fs::remove_file(note)
@@ -364,6 +365,11 @@ mod tests {
             std::fs::create_dir_all(dir.join("folder/below")).unwrap();
             std::fs::write(dir.join("folder/below/in.jpg"), b"in").unwrap();
             std::fs::write(dir.join("x.jpg"), b"old").unwrap();
+            // PERANN (25/12): not those of a new one.
+            let private = |n: &str, mode| std::fs::set_permissions(dir.join(n), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+            private("x.jpg", 0o600);
+            private("folder", 0o700);
+            let mode = |n: &str| std::os::unix::fs::PermissionsExt::mode(&dir.join(n).metadata().unwrap().permissions()) & 0o777;
             std::os::unix::fs::symlink("x.jpg", dir.join("link.jpg")).unwrap();
             let away = ["folder", "link.jpg", "x.jpg"].map(|n| put_away(&dir.join(n), Deletion::SystemTrash).unwrap());
             assert_eq!((held("files"), held("info"), std::fs::read_dir(&dir).unwrap().count()), (3, 3, 0));
@@ -376,6 +382,7 @@ mod tests {
             std::fs::remove_dir(&dir).unwrap();
             assert_eq!(away.each_ref().map(back), [Ok(()), Ok(()), Ok(())], "another disk: {other}");
             assert_eq!(std::fs::read(dir.join("folder/below/in.jpg")).unwrap(), b"in");
+            assert_eq!((mode("x.jpg"), mode("folder")), (0o600, 0o700), "another disk: {other}");
             assert_eq!(std::fs::read_link(dir.join("link.jpg")).unwrap(), Path::new("x.jpg"));
             assert_eq!(std::fs::read(dir.join("x.jpg")).unwrap(), b"old");
             assert_eq!((held("files"), held("info"), std::fs::read_dir(&dir).unwrap().count()), (0, 0, 3), "another disk: {other}");
