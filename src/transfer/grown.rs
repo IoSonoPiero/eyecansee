@@ -15,6 +15,8 @@ use crate::sftp::tests::fake;
 mod before_going;
 mod before_going_live;
 #[cfg(unix)]
+mod halfway;
+#[cfg(unix)]
 mod not_whole;
 
 const GREW: &str = "error-file-grew";

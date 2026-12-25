@@ -76,7 +76,7 @@ pub struct Progress {
     pub folders_moved: AtomicUsize,
     /// Files a move copied without moving them: their folder stays whole, with an item below it
     /// left out for its name (`left_below`), or the original could not go, or the move stopped
-    /// before it went (`originals::delete`); said as copied at the end (audit F.8 of 27/11).
+    /// before it went (`only_copied`, `originals::delete`); said as copied at the end (audit F.8 of 27/11).
     pub kept: AtomicUsize,
     /// The files a move copied, with the bytes that arrived: one no longer of that size when its
     /// original would go stays (`originals::remove_file`, SPG; `last_look`).
@@ -121,6 +121,14 @@ impl Progress {
     /// The folder `to` made by a merge for `from` (`file_undo::Did::Dir`).
     pub(super) fn made_dir(&self, from: &str, to: &str) {
         self.did.lock().unwrap().push(crate::file_undo::Did::Dir { from: from.to_string(), to: to.to_string() });
+    }
+
+    /// The files copied of an item of the plan, `before` it so many, when its originals all stay: a
+    /// move (`cut`) stopped half way through a folder said those moved.
+    pub(super) fn only_copied(&self, cut: bool, before: usize) {
+        if cut {
+            self.kept.fetch_add(self.files.load(Ordering::Relaxed) - before, Ordering::Relaxed);
+        }
     }
 
     /// The originals of the folder `from` left where they are by a move that copied it

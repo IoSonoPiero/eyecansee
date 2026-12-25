@@ -360,9 +360,11 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let mut leaving = synced::Leaving::new(originals::Sides::new(&sides_of, &copies));
     for (item, list) in copies.iter().zip(lists) {
         let size = list.iter().map(|(_, _, size)| size).sum();
+        let before = p.files.load(Ordering::Relaxed);
         let copied = match copy_item(clip, to, item, list, &mut there, p).await {
             Ok(copied) => copied,
             Err(e) => {
+                p.only_copied(clip.cut, before);
                 // Stopped or failed: the originals of the files before it go all the same.
                 let left = leaving.leave(clip, to, p, gone).await;
                 log!("paste stopped at {:?}, the originals before it: {left:?}", item.0);
@@ -385,7 +387,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
         let photo_failed = !src.is_empty() && !src.ends_with('/') && !copied.contains(src);
         if clip.cut && left_below(src, p) {
             p.stayed(src);
-            p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
+            p.only_copied(true, before);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {
             leaving.add(item, copied, size);
