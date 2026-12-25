@@ -43,9 +43,13 @@ pub(crate) async fn write_whole(op: &Store, path: &str, data: Vec<u8>) -> Result
 /// answer is "already exists" (D17, 16/12; Q42 for a paste). As a paste, it has its name only
 /// once whole, where that can be done (`write_replacing`).
 pub(crate) async fn write_new(op: &Store, path: &str, data: Vec<u8>) -> Result<(), source::Error> {
-    let size = data.len() as u64;
+    write_new_from(op, path, data.len() as u64, whole(data)).await
+}
+
+/// `write_new` of `size` bytes from `chunks`.
+async fn write_new_from(op: &Store, path: &str, size: u64, chunks: Chunks) -> Result<(), source::Error> {
     // Apart, for the stack: a debug build keeps every future waited for on it.
-    Box::pin(write_replacing(op, path, size, whole(data), Some(false), None, None)).await?;
+    Box::pin(write_replacing(op, path, size, chunks, Some(false), None, None)).await?;
     on_disk(op, path).await;
     Ok(())
 }
@@ -70,10 +74,16 @@ pub(crate) const BESIDE_TRIES: usize = 4;
 /// `write_new` as `path`, or, taken meanwhile, under the first name free there then (read
 /// again), as Save as… names a file whose name is taken: the path written returned.
 pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Result<String, source::Error> {
+    let data = bytes::Bytes::from(data);
+    write_beside_from(op, path, data.len() as u64, || whole(data.clone())).await
+}
+
+/// `write_beside` of `size` bytes from the chunks `chunks` gives anew for each name tried.
+pub(crate) async fn write_beside_from(op: &Store, path: &str, size: u64, chunks: impl Fn() -> Chunks) -> Result<String, source::Error> {
     let (dir, wanted) = (source::parent(path), source::name(path).to_string());
     let mut path = path.to_string();
     for _ in 1..BESIDE_TRIES {
-        match write_new(op, &path, data.clone()).await {
+        match write_new_from(op, &path, size, chunks()).await {
             Err(("error-exists", _)) => {
                 let taken = op.names(&dir).await?;
                 path = format!("{dir}{}", op.free_name(&taken, &wanted));
@@ -81,7 +91,7 @@ pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Resul
             r => return r.map(|()| path),
         }
     }
-    write_new(op, &path, data).await.map(|()| path)
+    write_new_from(op, &path, size, chunks()).await.map(|()| path)
 }
 
 /// The chunks of `data`, all of it in one.

@@ -169,11 +169,12 @@ impl Paged {
         Ok((job.named(name, resized), data, left))
     }
 
-    /// How far the work on the pages is, told to `p` before each; `false` once cancelled.
-    pub(super) fn step(&self, p: &Arc<Progress>) -> impl Fn(usize) -> bool + use<> {
+    /// How far the work on the pages is, of the `share` of the bar (thousandths) it has, told to `p`
+    /// before each; `false` once cancelled.
+    pub(super) fn step(&self, p: &Arc<Progress>, share: usize) -> impl Fn(usize) -> bool + use<> {
         let (count, p) = (self.pages.list.len(), p.clone());
         move |n| {
-            p.part.store((n * 1000 / count) as u32, Ordering::Relaxed);
+            p.part.store((n * share / count) as u32, Ordering::Relaxed);
             !p.cancel.load(Ordering::Relaxed)
         }
     }
@@ -194,11 +195,11 @@ pub(super) async fn run(paged: Paged, job: &Arc<Job>, p: &Arc<Progress>, (out, d
     let paged = Arc::new(paged);
     let (count, before) = (paged.pages.list.len(), paged.bytes.len() as u64);
     if Paged::one_file(job) {
-        let (this, j, step) = (paged.clone(), job.clone(), paged.step(p));
+        let (this, j, step) = (paged.clone(), job.clone(), paged.step(p, 500));
         let work = move || if j.format == Some(Format::Pdf) { this.pdf_of(&j, step) } else { this.tiff_of(&j, step) };
         let (name, data, left) = blocking(p, &paged.name, work).await?;
-        saved_picture(p, (out, dest, taken), &paged.name, (name, data, before, left)).await;
-        return Ok(());
+        // The other half of the bar is the writing.
+        return saved_picture(p, 1000, (out, dest, taken), &paged.name, (name, data, before, left)).await.map(drop);
     }
     let (mut saved, mut failed, mut stopped, mut written) = (0, Vec::new(), false, true);
     for n in 0..count {
@@ -214,12 +215,16 @@ pub(super) async fn run(paged: Paged, job: &Arc<Job>, p: &Arc<Progress>, (out, d
             Ok((new_name, data, left)) => {
                 // The size of the original once.
                 let before = if saved == 0 { before } else { 0 };
-                if !saved_picture(p, (out, dest, taken), &name, (new_name, data, before, left)).await {
+                let end = ((n + 1) * 1000 / count) as u32;
+                match saved_picture(p, end, (out, dest, taken), &name, (new_name, data, before, left)).await {
+                    Ok(true) => saved += 1,
                     // Not written, and said: the others would fail the same (a full disk).
-                    written = false;
+                    Ok(false) => written = false,
+                    Err(_) => stopped = true,
+                }
+                if stopped || !written {
                     break;
                 }
-                saved += 1;
             }
             Err(_) if p.cancel.load(Ordering::Relaxed) => {
                 stopped = true;
