@@ -16,6 +16,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use mtp_rs::mtp::NewObjectInfo;
+
 use super::*;
 
 /// The folder of the test, at the top of the card.

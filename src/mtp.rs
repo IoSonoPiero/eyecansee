@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
-use mtp_rs::mtp::{MtpDevice, NewObjectInfo, ObjectHandle, Storage};
+use mtp_rs::mtp::{MtpDevice, ObjectHandle, Storage};
 use tokio::sync::OnceCell;
 
 use crate::source::{self, Error, Listing, NOT_FOUND};
