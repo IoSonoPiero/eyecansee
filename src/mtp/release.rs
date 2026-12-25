@@ -31,14 +31,22 @@ pub fn allow_kiod() {
     KIOD_ALLOWED.store(true, Ordering::Relaxed);
 }
 
+/// The phone opened after what a closed program left in its USB pipe is read (`leftover`); also
+/// after gvfs is terminated, which may have been reading from it.
+#[cfg(not(windows))]
+async fn open_emptied(serial: &str) -> Result<MtpDevice, mtp_rs::Error> {
+    leftover::empty(serial).await;
+    MtpDevice::open_by_serial(serial).await
+}
+
 #[cfg(not(windows))]
 pub(super) async fn open(serial: &str) -> Result<MtpDevice, Error> {
-    match MtpDevice::open_by_serial(serial).await {
+    match open_emptied(serial).await {
         Err(e) if e.is_exclusive_access() => match release_from_desktop(serial) {
             Release::Done => {
                 log!("phone {serial} released from the desktop");
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                MtpDevice::open_by_serial(serial).await.map_err(|e| match e.is_exclusive_access() && flatpak_kde() {
+                open_emptied(serial).await.map_err(|e| match e.is_exclusive_access() && flatpak_kde() {
                     // kiod6 quit, but KDE took the phone back (Dolphin open on it): the user is asked again.
                     true => {
                         KIOD_ALLOWED.store(false, Ordering::Relaxed);

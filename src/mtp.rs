@@ -32,6 +32,8 @@ mod download;
 mod events;
 mod gone;
 mod left;
+#[cfg(not(windows))]
+mod leftover;
 mod paced;
 #[cfg(test)]
 mod paced_tests;

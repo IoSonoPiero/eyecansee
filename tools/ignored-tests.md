@@ -65,6 +65,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `long_name_saved_over_live` (src/transfer/not_made_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>] (Linux: Save over a name of 250 characters)
 - `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `c1b_close_eyecansee_live` (src/mtp/left/closing.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Linux: a copy inside the phone left by Close EyeCanSee)
+- `mute_after_a_cut_read_live` (src/mtp/leftover.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG=<path of a file of 64 MB or more> (not on Windows: a process killed while it reads that file, then the phone must list within 20 s)
 - `dt_pasted_on_a_phone_live` (src/transfer/dated_phone.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `spb_phone_live` (src/transfer/grown/before_going_live.rs): needs the phone, EYECANSEE_MTP=<serial>, and adb: moves inside the phone, and from the phone with a file that grows once copied
 - `mt42_cancel_to_phone_live` (src/transfer/mt42_live.rs): needs the phone, EYECANSEE_MTP=<serial> MT42_SIZE=<bytes>
