@@ -60,6 +60,9 @@ fn with_id((id, detail): crate::source::Error) -> String {
 /// its requests still waiting stop at once (`load_full`).
 static GENERATION: std::sync::LazyLock<Arc<AtomicU64>> = std::sync::LazyLock::new(Arc::default);
 
+/// How many pictures are read together for the viewer (`Loader::load_full`).
+const FULL_AT_ONCE: usize = 2;
+
 #[cfg(test)]
 thread_local! {
     /// The folders whose reading started from this thread (`Loader::list`), answered or not: the
@@ -105,7 +108,7 @@ impl Loader {
             tx,
             ctx,
             generation: GENERATION.clone(),
-            full: Arc::new(Semaphore::new(2)),
+            full: Arc::new(Semaphore::new(FULL_AT_ONCE)),
             queue: Arc::default(),
             wake: Arc::default(),
             restoring: Arc::default(),
@@ -374,6 +377,12 @@ impl Loader {
             let _ = tx.send(Msg::Saved(path, r));
             ctx.request_repaint();
         });
+    }
+
+    /// Whether no picture is being read for the viewer: all that `load_full` sends of one was sent.
+    #[cfg(test)]
+    pub fn full_ended(&self) -> bool {
+        self.full.available_permits() == FULL_AT_ONCE
     }
 
     /// Full-resolution image for the viewer. A picture too large for the memory is not decoded
