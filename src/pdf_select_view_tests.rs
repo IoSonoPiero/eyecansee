@@ -90,6 +90,29 @@ fn open_pdf(h: &mut Harness, i: usize) -> String {
     path
 }
 
+/// The text selected goes to where the button is let go, also when the last move of the drag comes in
+/// one frame with it and the pointer goes on: the selection stopped at the move before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn selected_to_where_it_is_let_go_in_a_slow_frame() {
+    if own_folder_with("pdf_select_view::tests::selected_to_where_it_is_let_go_in_a_slow_frame", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("pdf-select-slow", &[]);
+    std::fs::write(dir.join("a.pdf"), fake::file(3, None)).unwrap();
+    let mut h = Harness::new(&dir);
+    let a = open_pdf(&mut h, 0);
+    let [from, near, to, past] = [0, 5, 15, 18].map(|i| on_char(&h.app, &a, 0, i, i != 0));
+    for e in [Event::PointerMoved(from), button(from, true), Event::PointerMoved(near)] {
+        h.frame(vec![e]);
+    }
+    assert_eq!(selected(&h.app, &a).as_deref(), Some("Page 1"));
+    h.frame(vec![Event::PointerMoved(to), button(to, false), Event::PointerMoved(past)]);
+    h.frame(Vec::new());
+    assert_eq!(selected(&h.app, &a).as_deref(), Some("Page 1 of a fake"));
+    assert!(!h.app.pdf.docs[&a].select.dragging, "the drag goes on");
+}
+
 /// PDF22 (#425), Piero's choices of 7/12: dragging over the text selects it, Ctrl+C copies it (not
 /// the file) and says so; Esc takes the selection away and leaves the viewer open; a double click
 /// on a word selects it, a word broken by a hyphen at the end of a line whole, and does not go
