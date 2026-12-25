@@ -65,6 +65,12 @@ pub(crate) fn file_system(dir: &Path) -> Option<String> {
     if let Some(kind) = pretend::kind(dir) {
         return Some(kind);
     }
+    volume_says(dir).map(|(kind, _)| kind)
+}
+
+/// The file system of the volume that holds `dir`, as `file_system` gives it, and its serial number.
+#[cfg(windows)]
+fn volume_says(dir: &Path) -> Option<(String, u32)> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
     let whole = std::path::absolute(folder(dir)).ok()?;
@@ -74,15 +80,38 @@ pub(crate) fn file_system(dir: &Path) -> Option<String> {
     let wide: Vec<u16> = whole.as_os_str().encode_wide().chain([0]).collect();
     // Never longer than the path; Windows refuses one shorter, even for "C:\\".
     let mut root = vec![0u16; wide.len().max(512)];
-    let mut name = [0u16; 64];
+    let (mut name, mut serial) = ([0u16; 64], 0);
     // SAFETY: wide strings ending in a zero, alive for the calls; each buffer is written within the
     // length given (in characters); the values not wanted are null.
     let ok = unsafe {
         GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) != 0
-            && GetVolumeInformationW(root.as_ptr(), std::ptr::null_mut(), 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), name.as_mut_ptr(), name.len() as u32) != 0
+            && GetVolumeInformationW(root.as_ptr(), std::ptr::null_mut(), 0, &mut serial, std::ptr::null_mut(), std::ptr::null_mut(), name.as_mut_ptr(), name.len() as u32) != 0
     };
     let len = name.iter().position(|&c| c == 0)?;
-    ok.then(|| String::from_utf16_lossy(&name[..len]).to_ascii_lowercase())
+    ok.then(|| (String::from_utf16_lossy(&name[..len]).to_ascii_lowercase(), serial))
+}
+
+/// What tells the disk that holds `dir` from any other, FAT too, wherever and whenever it is connected:
+/// the UUID of its file system, which udev knows; on Windows the serial number of the volume. Not the
+/// number that the system gives it, another each time, or that of the disk connected there before.
+/// `None`: not known (in memory, ZFS, some disks of other programs).
+pub(super) fn volume(dir: &Path) -> Option<String> {
+    #[cfg(test)]
+    if let Some(id) = pretend::volume(dir) {
+        return id;
+    }
+    #[cfg(windows)]
+    {
+        volume_says(dir).filter(|(_, serial)| *serial != 0).map(|(_, serial)| format!("{serial:08x}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let real = folder(dir).canonicalize().ok()?;
+        let mounts = std::fs::read_to_string("/proc/self/mounts").ok()?;
+        let device = Path::new(&crate::devices::unescape_mount(crate::devices::disk_of(&mounts, &real.to_string_lossy())?)).canonicalize().ok()?;
+        let known = std::fs::read_dir("/dev/disk/by-uuid").ok()?.flatten().find(|link| link.path().canonicalize().is_ok_and(|to| to == device))?;
+        Some(known.file_name().to_string_lossy().into_owned())
+    }
 }
 
 /// What tells the file open as `file` from any other, and one written again from itself: disk, number,
@@ -338,6 +367,18 @@ pub(crate) mod pretend {
         DISKS.lock().unwrap().push((dir.to_path_buf(), kind, 0));
     }
 
+    /// What `volume` is to answer, the last said.
+    static VOLUMES: Mutex<Vec<(PathBuf, Option<String>)>> = Mutex::new(Vec::new());
+
+    /// `dir`, a real path, is on the disk `id` from now on; `None`: on one not known.
+    pub(crate) fn connect(dir: &Path, id: Option<&str>) {
+        VOLUMES.lock().unwrap().push((dir.to_path_buf(), id.map(str::to_string)));
+    }
+
+    pub(super) fn volume(dir: &Path) -> Option<Option<String>> {
+        VOLUMES.lock().unwrap().iter().rev().find(|(at, _)| dir.starts_with(at)).map(|(_, id)| id.clone())
+    }
+
     pub(super) fn kind(dir: &Path) -> Option<String> {
         let mut disks = DISKS.lock().unwrap();
         let disk = disks.iter_mut().find(|d| dir.starts_with(&d.0))?;
@@ -370,6 +411,16 @@ mod tests {
         assert!(is_fat(Some("vfat")) && is_fat(Some("fat32")) && is_fat(Some("fat")));
         assert!(!is_fat(Some("exfat")) && !is_fat(Some("ntfs")) && !is_fat(None));
         assert!(file_system(&std::env::temp_dir()).is_some_and(|k| !k.is_empty()));
+    }
+
+    /// The same for all that is on a disk; nothing for a folder that is on none.
+    #[test]
+    fn a_disk_known_by_its_own_identity() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let id = volume(&dir);
+        assert!(!cfg!(windows) || id.is_some());
+        assert_eq!(id, volume(&dir));
+        assert_eq!((volume(Path::new("/proc")).filter(|_| cfg!(target_os = "linux")), volume(&dir.join("made up, not there")).filter(|_| cfg!(unix))), (None, None));
     }
 
     /// 4 GiB less a byte is the largest file of FAT; the others, and a disk not known, take any.

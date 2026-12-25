@@ -67,9 +67,9 @@ fn kept_when_anything_is_in_doubt() {
         std::fs::write(note, how(text.split('\0').map(String::from).collect()).join("\0")).unwrap();
     };
     // Of a note with one file: start, encrypted file, size, SHA-256, count, path, size, identity,
-    // date, name, end.
+    // date, name, disk, end.
     let field = |n: usize, to: &'static str| move |mut f: Vec<String>| {
-        assert_eq!(f.len(), 11, "{f:?}");
+        assert_eq!(f.len(), 12, "{f:?}");
         f[n] = to.into();
         f
     };
@@ -340,7 +340,7 @@ fn the_note_waits_for_the_others() {
     said[4] = "2";
     let end = said.len() - 1;
     let away = away.to_str().unwrap();
-    said.splice(end..end, [away, "3", "", "", ""]);
+    said.splice(end..end, [away, "3", "", "", "", ""]);
     std::fs::write(&note, said.join("\0")).unwrap();
     let asked = tidy_in(&d.at("notes"));
     assert_eq!(asked.iter().map(|l| &l.path).collect::<Vec<_>>(), [&left.path]);
@@ -502,4 +502,63 @@ fn looked_at_or_opened_the_same() {
         std::os::unix::fs::symlink(&file, d.at("link")).unwrap();
         assert!(list::peek(&d.at("link")).is_err());
     }
+}
+
+/// Another disk at the path of theirs, empty or with files of the same names, sizes and dates: nothing
+/// is deleted nor asked there, and the note waits, as it is, for its own. The note does not say which
+/// disk that is. The identities are made up.
+#[test]
+fn the_note_waits_for_its_own_disk() {
+    let d = Dir::new("own-disk");
+    let at = d.at("in");
+    disk::pretend::connect(&at, Some("made-up disk one"));
+    let (hidden, others, note) = five(&d);
+    let text = std::fs::read_to_string(&note).unwrap();
+    assert!(!text.contains("made-up disk"), "{text:?}");
+    let dates = others.iter().map(|p| p.metadata().unwrap().modified().unwrap()).collect::<Vec<_>>();
+    std::fs::rename(&at, d.at("unplugged")).unwrap();
+    std::fs::create_dir(&at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk two"));
+    for full in [false, true] {
+        if full {
+            for (n, (path, date)) in others.iter().zip(&dates).enumerate() {
+                std::fs::write(path, format!("made-up photo {}", n + 1)).unwrap();
+                std::fs::File::options().write(true).open(path).unwrap().set_modified(*date).unwrap();
+            }
+        }
+        let left = tidy_in(&d.at("notes"));
+        assert!(left.is_empty(), "full {full}: {left:?}");
+        assert_eq!(std::fs::read_to_string(&note).ok().as_ref(), Some(&text), "full {full}: the note");
+    }
+    std::fs::rename(&at, d.at("two")).unwrap();
+    std::fs::rename(d.at("unplugged"), &at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk one"));
+    let left = tidy_in(&d.at("notes"));
+    assert!(!hidden.exists() && paths(&left) == others, "{left:?}");
+    // Changed again between the question and the answer, the file there or not.
+    std::fs::rename(&at, d.at("unplugged")).unwrap();
+    std::fs::rename(d.at("two"), &at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk two"));
+    std::fs::remove_file(&others[1]).unwrap();
+    assert!(left[..2].iter().all(|l| matches!(l.delete(), Err(crate::crypt::Left::Refused(_)))));
+    assert!(others[0].exists());
+    std::fs::rename(&at, d.at("two")).unwrap();
+    std::fs::rename(d.at("unplugged"), &at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk one"));
+    assert_eq!(paths(&tidy_in(&d.at("notes"))), others);
+}
+
+/// A disk that does not say which it is: nothing of theirs there, only the encrypted file, there and
+/// whole, tells that they are gone and not somewhere else.
+#[test]
+fn on_a_disk_not_known_the_encrypted_file_tells() {
+    let d = Dir::new("unknown-disk");
+    disk::pretend::connect(&d.0, None);
+    let (hidden, others, note) = five(&d);
+    others.iter().chain([&hidden]).for_each(|p| std::fs::remove_file(p).unwrap());
+    let (sealed, away) = (d.at("five.zip.age"), d.at("away.age"));
+    std::fs::rename(&sealed, &away).unwrap();
+    assert!(tidy_in(&d.at("notes")).is_empty() && note.exists(), "forgotten");
+    std::fs::rename(&away, &sealed).unwrap();
+    assert!(tidy_in(&d.at("notes")).is_empty() && !note.exists(), "never forgotten");
 }

@@ -15,7 +15,7 @@ const HIDDEN: [&str; 2] = [".0123456789abcdef", ".fedcba9876543210"];
 fn cut_short(dir: &Path, files: &[&str], sealed: bool) -> PathBuf {
     let named = files.iter().map(|f| {
         std::fs::write(dir.join(f), CONTENT).unwrap();
-        format!("{}\0{}\0\0\0\0", dir.join(f).display(), CONTENT.len())
+        format!("{}\0{}\0\0\0\0\0", dir.join(f).display(), CONTENT.len())
     });
     note_of(dir, files[0], &named.collect::<Vec<_>>(), sealed)
 }
@@ -26,7 +26,7 @@ fn not_reached(dir: &Path, files: &[PathBuf]) -> PathBuf {
         std::fs::write(file, CONTENT).unwrap();
         let at = file.metadata().unwrap().modified().unwrap().duration_since(std::time::SystemTime::UNIX_EPOCH).unwrap().as_nanos();
         let name = sum(&[sum(SEALED).as_bytes(), file.file_name().unwrap().as_encoded_bytes()].concat());
-        format!("{}\0{}\0\0{at}\0{name}\0", dir.join(format!(".{n:016x}")).display(), CONTENT.len())
+        format!("{}\0{}\0\0{at}\0{name}\0\0", dir.join(format!(".{n:016x}")).display(), CONTENT.len())
     });
     note_of(dir, "own", &named.collect::<Vec<_>>(), true)
 }
@@ -47,7 +47,7 @@ fn note_of(dir: &Path, name: &str, files: &[String], sealed: bool) -> PathBuf {
     let notes = crate::component::dir().unwrap().with_file_name("originals");
     std::fs::create_dir_all(&notes).unwrap();
     let note = notes.join(format!("{}.originals", name.trim_start_matches('.')));
-    std::fs::write(&note, format!("EyeCanSee originals 3\0{}\0{}\0{}\0{}\0{}end", age.display(), SEALED.len(), sum(SEALED), files.len(), files.concat())).unwrap();
+    std::fs::write(&note, format!("EyeCanSee originals 4\0{}\0{}\0{}\0{}\0{}end", age.display(), SEALED.len(), sum(SEALED), files.len(), files.concat())).unwrap();
     note
 }
 
