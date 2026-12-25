@@ -3,6 +3,7 @@
 //! come as the window gives them: Shift is a key of its own, held or let go between two presses.
 
 use super::*;
+use crate::audit_family_1::{shift_events, tab_events};
 
 /// Where the keys are: the control that has the keyboard, and the place in the grid (its item) or
 /// in the panels.
@@ -12,6 +13,199 @@ fn at(h: &Harness) -> At {
     let a = &h.app;
     let item = if a.focus == crate::Focus::Grid { format!(" {:?}", a.cursor.then_some(a.selected)) } else { String::new() };
     (h.ctx.memory(|m| m.focused()), format!("{:?}{item}", a.focus))
+}
+
+/// Tab pressed until the keys are where they have been already: the round, from there.
+#[track_caller]
+fn round_ahead(h: &mut Harness, what: &str) -> Vec<At> {
+    let mut seen: Vec<At> = Vec::new();
+    loop {
+        h.tab(false);
+        let now = at(h);
+        if let Some(first) = seen.iter().position(|s| *s == now) {
+            seen.drain(..first);
+            return seen;
+        }
+        seen.push(now);
+        assert!(seen.len() < 400, "{what}: Tab never comes back where it has been");
+    }
+}
+
+/// How Shift goes with the presses of Tab going back.
+#[derive(Clone, Copy, Debug)]
+enum Shift {
+    /// Down before the first press, let go after the last.
+    Held,
+    /// Pressed and let go at every press.
+    EachTime,
+}
+
+fn back(h: &mut Harness, shift: Shift, times: usize) -> Vec<At> {
+    let mut seen = Vec::new();
+    for i in 0..times {
+        if i == 0 || matches!(shift, Shift::EachTime) {
+            h.shift(true);
+        }
+        h.tab(true);
+        if i + 1 == times || matches!(shift, Shift::EachTime) {
+            h.shift(false);
+        }
+        seen.push(at(h));
+    }
+    seen
+}
+
+/// The round of Tab from where it closes, then Shift+Tab with Shift held, twice round, and pressed
+/// anew each time: the same controls the other way round, and Tab ahead again as before. The round
+/// has `least` controls at least.
+#[track_caller]
+pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) {
+    h.ctx.enable_accesskit();
+    let ahead = round_ahead(h, what);
+    let names = h.names();
+    let named = |round: &[At]| {
+        let name = |a: &At| a.0.map_or_else(|| format!("nothing ({})", a.1), |id| names.get(&id.accesskit_id()).cloned().unwrap_or_else(|| format!("{id:?}")));
+        round.iter().map(name).collect::<Vec<_>>().join(" | ")
+    };
+    println!("ROUND {what}: {} stops\n  ahead: {}", ahead.len(), named(&ahead));
+    assert!(ahead.len() >= least, "{what}: Tab goes through {} controls, not {least}: {}", ahead.len(), named(&ahead));
+    let mut wrong = Vec::new();
+    for shift in [Shift::Held, Shift::EachTime] {
+        let times = ahead.len() * if matches!(shift, Shift::Held) { 2 } else { 1 };
+        let reversed: Vec<At> = ahead[1..].iter().rev().chain(&ahead[..1]).cycle().take(times).cloned().collect();
+        let gone = back(h, shift, times);
+        println!("  back, Shift {shift:?}: {}", named(&gone));
+        if gone != reversed {
+            wrong.push(format!("{what}: Shift+Tab, Shift {shift:?}, does not go back through the round of Tab\n  ahead {}\n  back  {}\n  not   {}", named(&ahead), named(&gone), named(&reversed)));
+        }
+        // From the start of the round again, wherever Shift+Tab went.
+        let again = round_ahead(h, what);
+        let from = again.iter().position(|a| *a == ahead[0]);
+        assert!(from.is_some_and(|n| again.len() == ahead.len() && again[n..].iter().chain(&again[..n]).eq(&ahead)), "{what}: Tab ahead goes another way now: {}", named(&again));
+        for _ in 0..from.unwrap_or(0) {
+            h.tab(false);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn in_the_viewer() {
+    if own_folder("window_keys::round::in_the_viewer") {
+        return;
+    }
+    let mut h = on_grid("round-viewer");
+    h.app.activate(1);
+    h.until(|a| a.zoom_of == Some(1), "b.png shown");
+    both_ways(&mut h, "viewer, a picture", 5);
+    // A copy under way: its box is drawn over the viewer, and its Cancel is in the round.
+    let p = std::sync::Arc::new(crate::transfer::Progress::default());
+    h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+    // A window new on screen is measured first, with its buttons off.
+    (0..10).for_each(|_| h.frame(Vec::new()));
+    assert_eq!(crate::box_keys::controls(&h.ctx).len(), 1, "the Cancel of the copy not drawn");
+    both_ways(&mut h, "viewer, with the box of a copy", 5);
+}
+
+/// A 3D model and a drawing in the viewer, with their own bars; then Measure on.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn in_the_viewer_of_models_and_drawings() {
+    if own_folder("window_keys::round::in_the_viewer_of_models_and_drawings") {
+        return;
+    }
+    for name in ["a.obj", "c.dxf"] {
+        let mut h = crate::viewer_keys_tests::showing(&format!("round-{name}"), name);
+        both_ways(&mut h, &format!("viewer, {name}"), 5);
+        h.key(Key::M);
+        h.frame(Vec::new());
+        assert!(h.app.model.measure.on, "M did not start Measure");
+        both_ways(&mut h, &format!("viewer, {name} measured"), 5);
+    }
+}
+
+/// The controls of the window under the menus, in the order they are drawn: the round of Tab once
+/// one of them has the keyboard.
+fn controls(h: &Harness) -> Vec<egui::Id> {
+    let menus = h.ctx.data(|d| d.get_temp::<Option<egui::Rect>>(egui::Id::unique("menu-bar-rect"))).flatten().expect("no menu bar");
+    let ids = |w: &[egui::WidgetRect]| w.iter().filter(|w| w.enabled && w.sense.is_focusable() && !menus.contains_rect(w.rect)).map(|w| w.id).collect::<Vec<_>>();
+    h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Background).flat_map(|(_, w)| ids(w)).collect())
+}
+
+/// Where the round closes, from its first control: Shift+Tab goes to the last one and the one
+/// before, Tab comes back. The whole round is not walked here: the folders of the tree are those
+/// of this computer, and may change meanwhile.
+#[track_caller]
+fn ends_meet(h: &mut Harness, what: &str) {
+    for shift in [Shift::Held, Shift::EachTime] {
+        let all = controls(h);
+        let (first, n) = (all[0], all.len());
+        h.ctx.memory_mut(|m| m.request_focus(first));
+        h.frame(Vec::new());
+        let gone: Vec<_> = back(h, shift, 2).into_iter().map(|a| a.0).collect();
+        assert_eq!(gone, [Some(all[n - 1]), Some(all[n - 2])], "{what}: Shift+Tab, Shift {shift:?}, from the first control {first:?}, not to the last ones");
+        for to in [all[n - 1], first, all[1]] {
+            h.tab(false);
+            assert_eq!(at(h).0, Some(to), "{what}: Tab, after Shift {shift:?}");
+        }
+    }
+}
+
+/// The grid: the round of its items and of the panels (`App::tab`), and the one of the bars when
+/// one of their controls has the keyboard, as after a click in the address bar.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn in_the_grid() {
+    if own_folder("window_keys::round::in_the_grid") {
+        return;
+    }
+    let mut h = on_grid("round-grid");
+    let here = h.app.dir.clone();
+    h.until(|a| a.tree_rows.iter().any(|(_, d)| *d == here), "the open folder in the tree");
+    both_ways(&mut h, "grid", 4);
+    ends_meet(&mut h, "grid, the bars");
+    h.blur();
+    h.key_with(Key::I, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    ends_meet(&mut h, "grid, the bars and the filter");
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn in_the_editor() {
+    if own_folder("window_keys::round::in_the_editor") {
+        return;
+    }
+    let mut h = in_editor("round-editor");
+    use crate::edit_page::Tool;
+    for tool in [Tool::Select, Tool::Crop] {
+        let a = h.app.files()[0].path.clone();
+        h.app.editor = None;
+        h.app.open_editor(Some(a), tool);
+        h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor's picture read");
+        both_ways(&mut h, &format!("editor, {}", if tool == Tool::Crop { "Crop" } else { "Select" }), 5);
+    }
+}
+
+/// The tip of the day and Server manager.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn in_the_tip_and_the_server_manager() {
+    if own_folder("window_keys::round::in_the_tip_and_the_server_manager") {
+        return;
+    }
+    let mut h = on_grid("round-tip");
+    h.frame(Vec::new());
+    h.app.tip_show(2);
+    h.frame(Vec::new());
+    both_ways(&mut h, "tip of the day", 5);
+    assert!(h.app.tip.is_some(), "the tip closed");
+    let mut h = on_grid("round-servers");
+    h.app.server_manager = Some(crate::address::AddressForm::manager_on(None));
+    h.frame(Vec::new());
+    both_ways(&mut h, "Server manager", 3);
+    assert!(h.app.server_manager.is_some(), "Server manager closed");
 }
 
 /// In the viewer a button reached with Tab keeps the keyboard when Shift, Ctrl, Alt or the Windows
@@ -63,6 +257,43 @@ fn copy_and_cut_with_a_button_focused() {
             h.until(|a| a.clip.is_some(), "Ctrl + X marked the file");
         } else {
             h.until(|a| a.copy_image.own.is_some(), "Ctrl + C copied the image");
+        }
+    }
+}
+
+/// Shift+Tab from the first control of the viewer goes to the last one, whenever Shift is let go:
+/// in the frame of Tab itself, or some frames later. egui moves the keyboard back a frame after
+/// the press, and the menus asked then whether Shift was still down.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_let_go_early_or_late() {
+    if own_folder("window_keys::round::shift_let_go_early_or_late") {
+        return;
+    }
+    let mut h = on_grid("round-let-go");
+    h.app.activate(1);
+    h.until(|a| a.zoom_of == Some(1), "b.png shown");
+    let all = controls(&h);
+    let last = *all.last().unwrap();
+    for after in [None, Some(0), Some(1), Some(2), Some(5)] {
+        h.ctx.memory_mut(|m| m.request_focus(all[0]));
+        h.frame(Vec::new());
+        let mut events = shift_events(true);
+        events.extend(tab_events(true));
+        match after {
+            None => {
+                events.extend(shift_events(false));
+                h.frame(events);
+            }
+            Some(n) => {
+                h.frame(events);
+                (0..n).for_each(|_| h.frame(Vec::new()));
+                h.shift(false);
+            }
+        }
+        for frame in 0..5 {
+            h.frame(Vec::new());
+            assert_eq!(at(&h).0, Some(last), "Shift let go {after:?} frames after Tab, {frame} frames later");
         }
     }
 }

@@ -360,12 +360,28 @@ impl Harness {
         self.frame(vec![ev(true), ev(false)]);
     }
 
-    /// Tab pressed and let go in frames of their own, Shift down meanwhile or not.
+    /// Shift pressed (`down`) or let go, alone in its frame, as the window gives it: the key
+    /// itself, then the modifiers held.
+    pub fn shift(&mut self, down: bool) {
+        self.frame(shift_events(down));
+    }
+
+    /// Tab pressed and let go in frames of their own, Shift down meanwhile or not (`shift` before it).
     pub fn tab(&mut self, shift: bool) {
         let [press, release] = tab_events(shift);
         self.frame(vec![press]);
         self.frame(vec![release]);
         self.frame(Vec::new());
+    }
+
+    /// The controls on screen by id, as a screen reader names them (`Context::enable_accesskit`
+    /// first): what each is called, or its kind.
+    pub fn names(&mut self) -> std::collections::HashMap<egui::accesskit::NodeId, String> {
+        self.frame(Vec::new());
+        let nodes = self.told.take().expect("no accessibility tree").nodes;
+        let own = |n: &egui::accesskit::Node| n.label().or(n.value()).map(str::to_string);
+        let by: std::collections::HashMap<_, _> = nodes.iter().map(|(id, n)| (*id, own(n))).collect();
+        nodes.iter().map(|(id, n)| (*id, own(n).or_else(|| by.get(n.labelled_by().first()?)?.clone()).unwrap_or_else(|| format!("{:?}", n.role())))).collect()
     }
 
     /// Nothing has the keyboard, as after a click on the body of a window.
@@ -395,6 +411,13 @@ impl Harness {
         self.frame(vec![button(false)]);
         self.frame(Vec::new());
     }
+}
+
+/// Shift pressed (`down`) or let go, as `Harness::shift` gives it.
+pub(crate) fn shift_events(down: bool) -> Vec<egui::Event> {
+    let modifiers = |on: bool| if on { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+    let key = egui::Event::Key { key: egui::Key::ShiftLeft, physical_key: Some(egui::Key::ShiftLeft), pressed: down, repeat: false, modifiers: modifiers(!down) };
+    vec![key, egui::Event::ModifiersChanged(modifiers(down))]
 }
 
 /// Tab pressed, then let go, with Shift down or not.

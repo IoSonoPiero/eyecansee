@@ -7,7 +7,7 @@ use crate::audit_family_1::{Harness, folder, own_folder};
 
 /// The viewer open on `name` in a folder of this run with a picture, a small 3D model (one
 /// triangle, OBJ) and a drawing (one line, DXF).
-fn showing(dir: &str, name: &str) -> Harness {
+pub(crate) fn showing(dir: &str, name: &str) -> Harness {
     let dir = folder(dir, &["b.png"]);
     std::fs::write(dir.join("a.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
     let line = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n0\nENDSEC\n0\nEOF\n";

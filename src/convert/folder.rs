@@ -301,6 +301,7 @@ mod tests {
         }
         assert!(seen.len() >= 3, "Tab went through {} controls", seen.len());
         assert!(picker(&h.app).is_some(), "the chooser closed");
+        crate::window_keys::both_ways(&mut h, "folder chooser of Save as", 4);
         // Up from where Tab left it, then down again: the arrows move between its controls.
         let before = focused(&h);
         h.key(Key::ArrowUp);

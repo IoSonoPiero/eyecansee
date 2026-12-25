@@ -851,6 +851,30 @@ mod tests {
         assert_eq!(muted, h.app.settings.video_mute, "the player's sound as the icon says");
     }
 
+    /// Shift+Tab goes back through the bars of a video as Tab goes through them (`window_keys`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn shift_tab_goes_back_through_the_bars() {
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if own_folder("video::tests::shift_tab_goes_back_through_the_bars") {
+            return;
+        }
+        let dir = folder("tab-video", &["z.png"]);
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join("clip.mp4")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.settings.video_mute = true;
+        let path = h.app.files()[0].path.clone();
+        h.app.activate(0);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.position() > 0.0), "the video playing");
+        h.key(eframe::egui::Key::Space);
+        h.frame(Vec::new());
+        crate::window_keys::both_ways(&mut h, "viewer, a video", 5);
+    }
+
     /// RF: a video turned in the viewer and saved over itself (Ctrl+S): frame by frame until the
     /// video opened again is drawn, it is never drawn as before its turn (wide). Skipped without
     /// libmpv or ffmpeg, which writes the turn.

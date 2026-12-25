@@ -207,6 +207,34 @@ fn done_once_download_is_pressed() {
     assert_eq!(window(here).close_text(), "first-start-done");
 }
 
+/// Shift+Tab goes back through the pages of the first start, and the question on closing, as Tab
+/// goes through them (`window_keys`).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_tab_goes_back_through_the_pages() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    if own_folder("first_start_ui::tests::shift_tab_goes_back_through_the_pages") {
+        return;
+    }
+    let mut h = Harness::new(&folder("first-start-tab", &["a.png"]));
+    if crate::component::addons().is_empty() {
+        return;
+    }
+    let rows = || crate::component::addons().into_iter().map(|a| (a, Have::Missing, true)).collect::<Vec<_>>();
+    for page in [0, 1] {
+        h.app.first_start = Some(at_page(pages(&[Page::Welcome, Page::Addons], &rows()), page, rows()));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        crate::window_keys::both_ways(&mut h, &format!("first start, page {}", page + 1), 3);
+        assert_eq!(h.app.first_start.as_ref().map(|o| o.page), Some(page), "the page left");
+    }
+    h.key(egui::Key::Escape);
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    assert!(h.app.first_start.as_ref().is_some_and(Open::asking), "Esc with a card ticked asks");
+    crate::window_keys::both_ways(&mut h, "first start, the question on closing", 3);
+}
+
 /// SF (Piero, 6/12): on the last page of the first start, with nothing ticked, the button is
 /// Skip, highlighted: Enter closes the window and the first tip shows at once, as Done did.
 /// Skip on the first page closes it too, without the tip (it comes the next day).

@@ -408,6 +408,7 @@ mod tests {
         let mut h = Harness::new(&folder("new-image-round", &["a.png"]));
         h.app.new_image = Some(Form::new());
         focus_stays_in_window(&mut h);
+        crate::window_keys::both_ways(&mut h, "New image", 4);
         assert!(h.app.new_image.is_some() && h.app.editor.is_none(), "the window closed");
     }
 

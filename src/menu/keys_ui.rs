@@ -310,8 +310,13 @@ fn lit(bar: &Bar, drawn: &[Noted]) -> [Option<(Id, usize)>; 2] {
     [menu.zip(bar.nav.lit), sub.zip(bar.nav.sub.flatten())]
 }
 
-/// At the start of the bar: its menus' entries are noted from here.
+/// At the start of the bar: its menus' entries are noted from here, and Shift+Tab passes over the
+/// menus (`menu::skip_tab`).
 pub(crate) fn start(ctx: &egui::Context) {
+    if !egui::Popup::is_any_open(ctx) {
+        let buttons = ctx.data(|d| d.get_temp::<Bar>(bar_id())).unwrap_or_default().buttons;
+        crate::tab_order::pass_back(ctx, |id| buttons.iter().any(|b| b.0 == id));
+    }
     let pass = ctx.cumulative_pass_nr();
     with_drawn(ctx, |d| {
         d.drawing = true;

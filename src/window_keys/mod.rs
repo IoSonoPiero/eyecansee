@@ -14,6 +14,8 @@ mod jobs;
 mod pages;
 mod round;
 
+pub(crate) use round::both_ways;
+
 /// Where the keyboard is: the widget and its layer.
 fn focused(h: &Harness) -> Option<(egui::Id, egui::LayerId)> {
     let id = h.ctx.memory(|m| m.focused())?;
@@ -44,12 +46,14 @@ fn under(a: &App) -> String {
 /// opens, or after a click on its body): Tab gives the keyboard to one of its controls and goes on
 /// through `least` of them at least, Shift+Tab the same the other way; then, from a control that
 /// is not a text field, the arrows move the keyboard (`arrows`: the window has two such controls
-/// or more). A copy (Ctrl+C) with nothing focused copies nothing of the grid under it. The window
-/// stays open and nothing under it moves.
+/// or more), and Shift+Tab goes back through the round of Tab (`both_ways`). A copy (Ctrl+C) with
+/// nothing focused copies nothing of the grid under it. The window stays open and nothing under
+/// it moves.
 #[track_caller]
 pub(crate) fn tab_goes_through(h: &mut Harness, on: impl Fn(egui::LayerId) -> bool, open: impl Fn(&App) -> bool, least: usize, arrows: bool) {
     let before = under(&h.app);
     tab_and_arrows(h, on, &open, least, arrows);
+    both_ways(h, &std::panic::Location::caller().to_string(), least);
     h.blur();
     h.frame(vec![egui::Event::Copy]);
     h.frame(Vec::new());
