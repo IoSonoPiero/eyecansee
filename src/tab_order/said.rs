@@ -10,6 +10,8 @@ use crate::App;
 /// What was told, from frame to frame (egui's memory).
 #[derive(Clone, Default)]
 struct Said {
+    /// A tree was told before this frame's.
+    begun: bool,
     /// Of this frame: the entry of the menus lit, and the text of the error bar.
     lit: Option<egui::Id>,
     error_now: String,
@@ -67,17 +69,30 @@ pub(crate) fn error(ctx: &egui::Context, text: &str) {
 }
 
 impl App {
+    /// The name of the window for a screen reader, on Linux (on Windows it has it from the window
+    /// itself): the title, but in the viewer and the slideshow the program alone, as Orca says each new
+    /// name: the file is said already. Before anything is drawn: it changes in the frame in which the item of
+    /// the grid is no longer the one the keys are on, not in the one before.
+    pub(crate) fn name_window(&self, ctx: &egui::Context) {
+        if cfg!(target_os = "linux") {
+            let name = if self.viewing.is_some() || self.show.is_some() { "EyeCanSee" } else { &self.title };
+            ctx.accesskit_node_builder(egui::accesskit_root_id(), |window| window.set_label(name));
+        }
+    }
+
     /// Once everything is drawn: names, and what is new in this frame. In the slideshow nothing is
     /// said.
     pub(crate) fn tell_reader(&self, ctx: &egui::Context) {
         super::name_egui_controls(ctx, &self.i18n);
-        // On Windows a reader has the name of the window from the window itself.
-        #[cfg(target_os = "linux")]
-        ctx.accesskit_node_builder(egui::accesskit_root_id(), |window| window.set_label(self.title.as_str()));
         if !super::reader_asked(ctx) {
             return;
         }
-        let mut said: Said = ctx.data_mut(|d| d.remove_temp(said_id())).unwrap_or_default();
+        // Of the first tree a reader says nothing: what is there already comes with the next frame.
+        let Some(mut said) = ctx.data_mut(|d| d.remove_temp::<Said>(said_id()).filter(|s| s.begun)) else {
+            ctx.data_mut(|d| d.insert_temp(said_id(), Said { begun: true, ..Said::default() }));
+            ctx.request_repaint();
+            return;
+        };
         if let Some(entry) = said.lit.take() {
             // Told by the control that has the keyboard, or by the window, as in `reader_on`.
             let has = ctx.memory(|m| m.focused()).filter(|id| ctx.has_accesskit_node(*id));

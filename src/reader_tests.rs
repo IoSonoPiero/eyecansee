@@ -402,7 +402,7 @@ fn the_file_and_the_zoom_of_the_viewer() {
 }
 
 /// An error in the bar is said whole when it comes, once, and again when it comes back; not in a
-/// slideshow. On Linux the window has its title as its name.
+/// slideshow. On Linux the window has its title as its name, in the viewer "EyeCanSee".
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn an_error_of_the_bar_and_the_name_of_the_window() {
@@ -415,7 +415,9 @@ fn an_error_of_the_bar_and_the_name_of_the_window() {
     std::fs::write(dir.join("b.png"), b"not a picture, made up for the test").unwrap();
     let mut h = opened(&dir, View::Grid);
     let named = |h: &Harness, when: &str, wrong: &mut Vec<String>| {
-        let want = cfg!(target_os = "linux").then_some(h.app.title.as_str());
+        // The title in the grid; in the viewer, which says the file by itself, the program alone.
+        let name = if h.app.viewing.is_some() || h.app.show.is_some() { "EyeCanSee" } else { h.app.title.as_str() };
+        let want = cfg!(target_os = "linux").then_some(name);
         if h.window_named() != want {
             wrong.push(format!("{when}: the window is {:?}, not {want:?}", h.window_named()));
         }
@@ -425,6 +427,7 @@ fn an_error_of_the_bar_and_the_name_of_the_window() {
     h.until(|a| a.zoom_of == Some(0), "the picture shown");
     told(&mut h, &["a.png"], "opened", &mut wrong);
     named(&h, "the viewer", &mut wrong);
+    assert!(h.app.title.starts_with("a.png (1 of 3)"), "{}", h.app.title);
     for back in [Key::ArrowLeft, Key::ArrowRight] {
         // Read ahead: its error comes with it, and has its name.
         h.until(|a| a.full.contains_key(&1), "the damaged file read ahead");
@@ -443,12 +446,16 @@ fn an_error_of_the_bar_and_the_name_of_the_window() {
         }
     }
     h.app.close_viewer();
+    told(&mut h, &[], "back to the grid", &mut wrong);
+    named(&h, "back to the grid", &mut wrong);
+    assert!(h.app.title.contains("reader-error"), "{}", h.app.title);
     let ctx = h.ctx.clone();
     let path = h.app.files()[0].path.clone();
     h.app.start_show(&ctx, Some(path));
     h.app.error = Some("Made-up error: of the slideshow.".into());
     told(&mut h, &[], "an error in the slideshow", &mut wrong);
     assert!(h.app.show.is_some() && h.app.error.is_some());
+    named(&h, "the slideshow", &mut wrong);
     h.app.show = None;
     h.app.error = Some("Made-up error: after the slideshow.".into());
     told(&mut h, &["Made-up error: after the slideshow."], "an error in the grid", &mut wrong);
