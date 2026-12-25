@@ -137,7 +137,9 @@
 //! does. A link leads nowhere once what it leads to is gone or renamed. A file sent (STOR) is kept
 //! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path.
 //! One named `slow-up…` is taken 16 KiB every 50 ms, there from its start; `mute-up…` the same up to
-//! 64 KiB, then the server never answers again (`Seen::mute`). It has no MLSD (as vsftpd) but in `GO` and in
+//! 64 KiB, then the server never answers again (`Seen::mute`). STOR of a name with `refused-` and a
+//! code is refused with it, with `late-` and a code only once the bytes are taken, and with
+//! `unanswered` closes the connection (ALTFIL). It has no MLSD (as vsftpd) but in `GO` and in
 //! the folders of `DIALECTS`: the client falls back to LIST, whose Unix lines describe the links.
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.

@@ -1,6 +1,8 @@
 //! The data connection of a transfer or a listing: opened after PASV or EPSV, in the order
 //! servers follow, and closed with the server's answer.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use suppaftp::{FtpError, Status};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -16,13 +18,18 @@ pub(super) type Data = Box<dyn DataIo>;
 /// the REST and sends the file from the start) and the TLS of the data connection before the
 /// answer (a Storage Box answers "no such file" and never starts TLS: 30 s waiting). Here PASV or
 /// EPSV, data connection, REST, then the command and its TLS together, stopping at the first error.
-pub(super) async fn open_data(s: &mut Stream, tls: Option<&tokio_rustls::TlsConnector>, host: &str, cmd: String, offset: u64) -> Result<Data, FtpError> {
+/// `accepted`: set once the server says yes to `cmd`, whatever becomes of the connection after.
+pub(super) async fn open_data(s: &mut Stream, tls: Option<&tokio_rustls::TlsConnector>, host: &str, cmd: String, offset: u64, accepted: &AtomicBool) -> Result<Data, FtpError> {
     let at = data_address(s).await?;
     let tcp = tokio::net::TcpStream::connect(at).await.map_err(FtpError::ConnectionError)?;
     if offset > 0 {
         s.custom_command(format!("REST {offset}"), &[Status::RequestFilePending]).await?;
     }
-    let answer = s.custom_command(cmd, &[Status::AboutToSend, Status::AlreadyOpen]);
+    let answer = async {
+        s.custom_command(cmd, &[Status::AboutToSend, Status::AlreadyOpen]).await?;
+        accepted.store(true, Ordering::Relaxed);
+        Ok(())
+    };
     let Some(tls) = tls else {
         answer.await?;
         return Ok(Box::new(tcp));
