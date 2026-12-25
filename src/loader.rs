@@ -1374,6 +1374,42 @@ mod tests {
         println!("thumbnail {loaded:?}, {:.2} s after the places were given back", given.elapsed().as_secs_f64());
     }
 
+    /// Shift + F5 on a slow disk: the grid reads the old thumbnail from the cache before the cache's
+    /// writer takes it away, and it comes after the message that it is gone (`Msg::Forgotten`), both
+    /// before the next frame. It stayed on the screen, and was not made again. The old one is 5x5,
+    /// the one made from the file 8x6.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_thumbnail_read_before_it_was_forgotten_does_not_stay() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("loader::tests::a_thumbnail_read_before_it_was_forgotten_does_not_stay") {
+            return;
+        }
+        let shown = |a: &crate::App| a.thumbs.get(&0).map(|t| t.as_ref().map(|t| t.texture_at(1.0).resolution()).map_err(|e| e.to_string()));
+        let at_rest = |a: &crate::App| a.loader.as_ref().unwrap().queue.lock().unwrap().at_rest();
+        let mut h = Harness::new(&folder("late-old-thumbnail", &["a.png"]));
+        h.until(|a| shown(a).is_some() && thumbcache::stats().0 == 1, "the thumbnail shown and in the cache");
+        assert_eq!(shown(&h.app), Some(Ok([8, 6])));
+        thumbcache::save(&h.app.base, &h.app.files()[0].clone(), &image::DynamicImage::new_rgb8(5, 5));
+        let held = thumbcache::Held::new();
+        let ((read, old_read), (go, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        *crate::thumb_queue::tests::AFTER_READ.lock().unwrap() = Some(Box::new(move || {
+            let _ = read.send(());
+            let _ = wait.recv();
+        }));
+        let ctx = h.ctx.clone();
+        h.app.redo_all_thumbs(&ctx);
+        h.until(|_| old_read.try_recv().is_ok(), "the old thumbnail read from the cache");
+        // Taken away and said, then the old one goes on; no frame until everything is sent.
+        drop(held);
+        assert!(thumbcache::written(crate::test_wait::limit(crate::test_wait::SECS)), "the cache's writer done");
+        assert_eq!(thumbcache::stats().0, 0, "the old thumbnail still in the cache");
+        drop(go);
+        crate::test_wait::Wait::new().until("the thumbnail sent", || at_rest(&h.app));
+        h.until(|a| shown(a).is_some() && at_rest(a), "a thumbnail shown, no other asked");
+        assert_eq!(shown(&h.app), Some(Ok([8, 6])), "the old thumbnail stayed");
+    }
+
     /// The viewer asks for a SLOW place while a folder's slow videos wait for one: it is not put
     /// behind all of them. One worker of the folder waits for a place, the others for a new
     /// queue; the viewer gets the next place but one.

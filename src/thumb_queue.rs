@@ -204,11 +204,18 @@ pub(crate) async fn thumb_worker(
         let start = std::time::Instant::now();
         log!("thumbnail {index} {:?}: started, {} bytes", file.path, file.size);
         // From the cache at once: a thumbnail already made never waits for a SLOW place.
+        let kept = send_cached(&base, &file, |img| {
+            queue.lock().unwrap().previewed(generation, index);
+            log!("thumbnail {index} {:?}: from the cache, in {:.2} s", file.path, start.elapsed().as_secs_f64());
+            send(generation, index, Ok(img))
+        });
+        match kept.await {
+            Some(true) => continue,
+            Some(false) => return, // window closed
+            None => {}
+        }
         // Then a preview inside the video: it never needs a SLOW place either.
-        let (found, how) = match cached(&base, &file).await {
-            None if decode::is_played(&file.path) => (preview(&op, &base, &file).await, "the preview inside the video"),
-            found => (found, "from the cache"),
-        };
+        let found = if decode::is_played(&file.path) { preview(&op, &base, &file).await } else { None };
         // A slow video leaves `previewing` when it waits for its turn (`wait_slow`).
         let slow = found.is_none() && slow_video(&op, &file.path);
         if !slow {
@@ -216,7 +223,7 @@ pub(crate) async fn thumb_worker(
         }
         let sent = match found {
             Some(img) => {
-                log!("thumbnail {index} {:?}: {how}, in {:.2} s", file.path, start.elapsed().as_secs_f64());
+                log!("thumbnail {index} {:?}: the preview inside the video, in {:.2} s", file.path, start.elapsed().as_secs_f64());
                 send(generation, index, Ok(img))
             }
             // Made after the pictures still queued: a phone video is copied whole first (8.8 s for
@@ -474,16 +481,35 @@ pub(crate) async fn video_info(op: &Store, base: &str, file: &File) -> Option<cr
 async fn cached(base: &str, file: &File) -> Option<ColorImage> {
     let (base, file) = (base.to_string(), file.clone());
     tokio::task::spawn_blocking(move || {
-        thumbcache::load(&base, &file).or_else(|| {
+        let found = thumbcache::load(&base, &file).or_else(|| {
             let data = thumbcache::take(&file.path, file.size)?;
             thumbcache::save_data(&base, &file, data.clone());
             image::load_from_memory(&data).ok()
-        })
+        });
+        #[cfg(test)]
+        if found.is_some() {
+            let then = tests::AFTER_READ.lock().unwrap().take();
+            then.into_iter().for_each(|f| f());
+        }
+        found
     })
     .await
     .ok()
     .flatten()
     .map(decode::to_color_image)
+}
+
+/// The thumbnail of `file` in the cache given to `send`, and what `send` said; `None` if there is
+/// none. One read just before it was taken from the cache (Shift + F5, a photo saved) and sent
+/// after `Msg::Forgotten` stayed on the screen: read again if any was forgotten meanwhile.
+async fn send_cached(base: &str, file: &File, send: impl Fn(ColorImage) -> bool) -> Option<bool> {
+    loop {
+        let before = thumbcache::forgets();
+        let img = cached(base, file).await?;
+        if let Some(sent) = thumbcache::unless_forgotten(before, || send(img)) {
+            return Some(sent);
+        }
+    }
 }
 
 /// Is the queue still the one of `generation` (same folder, source open)?
@@ -802,6 +828,10 @@ mod td3_phone;
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    /// What the next thumbnail read from the cache does before it goes on, once: a test in a process
+    /// of its own (`own_folder`) holds it there.
+    pub(crate) static AFTER_READ: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
 
     /// The files the thumbnails of a test (its own `base`) hold in memory, by their listed size:
     /// after every change, the bytes and the files held at that moment.
