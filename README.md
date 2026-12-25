@@ -20,6 +20,7 @@ It is under active development. This page lists only what works now: new feature
 - No import and no database: you open a folder and the photos are there.
 - Folders, disks, SFTP and FTP servers and Android phones are browsed the same way.
 - Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
+- Small to download: the video engine, FFmpeg, the CAD engine, the PDF engine and, on Windows, the less common formats are add-ons, downloaded only if you need them.
 - Photo and video conversion, on the graphics card when it can.
 - An image editor to annotate images and cover private data, also on phones and servers.
 - By default, Delete goes to a trash on every device, and a copy or a save that fails is made to leave nothing half-written.
