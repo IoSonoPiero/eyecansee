@@ -329,6 +329,10 @@ fn d16d_stopped_server_live() {
                     println!("{how:?}, {stop:?}, connection dropped {cut}: nothing left");
                 }
             }
+            // The other program's file goes over the same connection: with 96 MB going up before it,
+            // it waited behind them, up to the silence that gives a connection up (25/12). Here the
+            // copy waits half way instead.
+            let place = Place { size: 3 << 20, waits: true, ..place };
             for how in [Copy, MoveFolder] {
                 stopped(&place, Stop::Taken, how).await;
                 println!("{how:?}, name taken, connection dropped {cut}: nothing left");
