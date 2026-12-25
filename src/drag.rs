@@ -247,9 +247,15 @@ impl App {
     /// or the button let go elsewhere), or still going on, with what a drop would do beside it.
     pub(crate) fn drag_end(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.drag.now.take() else { return self.drag_out_pointer(ctx) };
-        let (mut pos, mut released, mut down, esc, mods) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
+        // Let go and pressed again in a slow frame: the drag ended where it was first let go.
+        let (let_go, pointer, held, esc, mut mods) = ctx.input(|i| (crate::input_hook::drag_let_go(i), i.pointer.interact_pos(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
+        let (mut pos, mut released, mut down) = (let_go.map(|(at, _)| at).or(pointer), let_go.is_some(), held && let_go.is_none());
         // Handed to the system and back over the window (#382): the compositor says where and when.
         let guided = self.drag_guided(ctx);
+        // The drop of the system is no button let go in this pass.
+        if let (None, Some((_, at_drop))) = (&guided, let_go) {
+            mods = at_drop;
+        }
         match guided {
             Some(crate::drag_out::Guide::Wait) => {
                 self.drag.now = Some(d);
@@ -534,6 +540,61 @@ pub(crate) mod tests {
             (0..40).for_each(|_| h.frame(Vec::new()));
         }
         assert!(wrong.is_empty(), "not a.png and b.png: {wrong:#?}");
+    }
+
+    /// The items dropped go into the folder under the pointer when the button is let go: not into the
+    /// one of the frame before, nor into the one the pointer has gone on to when a slow frame ends.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_where_the_button_is_let_go() {
+        if own_folder("drag::tests::dropped_where_the_button_is_let_go") {
+            return;
+        }
+        let dir = folder("drag-slow", &["a.png", "b.png", "c.png", "d.png", "e.png"]);
+        for sub in ["one", "two"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 5 && a.listing_dirs() == 2, "the folder with one/ and two/ listed");
+        h.frame(Vec::new());
+        // Every picture on the disk, and the folder it is in.
+        let on_disk = || {
+            let mut all = Vec::new();
+            for sub in ["", "one", "two"] {
+                all.extend(std::fs::read_dir(dir.join(sub)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".png")).map(|n| format!("{sub}/{n}")));
+            }
+            all.sort_unstable();
+            all
+        };
+        let c = cells(&h);
+        let (one, two) = (c[0].center(), c[1].center());
+        let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+        let let_go = button(two, PointerButton::Primary, false);
+        // Let go over two/, and a click on one/ in the same frame.
+        let and_click = |b| vec![vec![Event::PointerMoved(two), button(two, PointerButton::Primary, false), Event::PointerMoved(one), button(one, b, true), button(one, b, false)]];
+        let mut wrong = Vec::new();
+        for (what, name, frames, wanted) in [
+            ("a frame for each event", "a.png", vec![vec![Event::PointerMoved(two)], vec![let_go.clone()], vec![Event::PointerMoved(one)]], ["/b.png", "/c.png", "/d.png", "/e.png", "two/a.png"]),
+            ("over two/ and let go in one frame", "b.png", vec![vec![Event::PointerMoved(two), let_go.clone()]], ["/c.png", "/d.png", "/e.png", "two/a.png", "two/b.png"]),
+            ("let go over two/, then over one/ in the same frame", "c.png", vec![vec![Event::PointerMoved(two), let_go, Event::PointerMoved(one)]], ["/d.png", "/e.png", "two/a.png", "two/b.png", "two/c.png"]),
+            ("let go over two/, then a click on one/ in the same frame", "d.png", and_click(PointerButton::Primary), ["/e.png", "two/a.png", "two/b.png", "two/c.png", "two/d.png"]),
+            // The last: it leaves a menu open.
+            ("let go over two/, then a right click on one/ in the same frame", "e.png", and_click(PointerButton::Secondary), ["two/a.png", "two/b.png", "two/c.png", "two/d.png", "two/e.png"]),
+        ] {
+            let i = 2 + h.app.files().iter().position(|f| f.path.ends_with(name)).unwrap();
+            let at = cells(&h)[i].center();
+            drag_to(&mut h, at, one);
+            assert!(h.app.drag.now.is_some(), "{what}: {name} not dragged");
+            frames.into_iter().for_each(|events| h.frame(events));
+            let left = h.app.files().len();
+            h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && !dir.join(name).exists() && a.files().len() < left, "the picture moved");
+            let got = on_disk();
+            if got != wanted {
+                wrong.push(format!("{what}: {got:?}, not {wanted:?}"));
+            }
+            (0..40).for_each(|_| h.frame(Vec::new()));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// #362, between places: photos of a server dragged onto a folder of this computer in the left
