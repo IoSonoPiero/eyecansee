@@ -234,8 +234,11 @@ pub(crate) type ChunksIn = tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>;
 /// (Windows does not delete an open file). The error of a full disk often comes only when the file
 /// is closed: tokio writes in the background, the closing flushes (#90). Under gvfs not even then:
 /// what was written is asked for (`arrived::whole`).
+/// Only what this write made is deleted: where the name could not be opened, what is there (a
+/// folder) is someone else's. OpenDAL opens it at the first bytes or at the closing, not before.
 async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
     let _permit = gvfs_permit(op, path).await;
+    let mut made = false;
     let r = async {
         let mut writer = dal::writer(op, path).await?;
         crate::save_stop::opened(path);
@@ -246,7 +249,9 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                 Ok(c) => {
                     let n = c.len();
                     wrote += n as u64;
-                    match writer.write(c).await {
+                    let sent = writer.write(c).await;
+                    made |= sent.is_ok() && n > 0;
+                    match sent {
                         // Worded as OpenDAL's own errors (`fault::recognise`).
                         Ok(()) => steps.wrote_by_path(n).await.map_err(|e| ("error-detail", format!("write, context: {{ path: {path} }} => {e}"))),
                         Err(e) => Err(dal_error(e)),
@@ -255,19 +260,35 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                 Err(e) => Err(("error-detail", e.to_string())),
             };
             if let Err(e) = written {
-                let _ = writer.abort().await;
+                made |= is_open(&mut writer).await;
                 return Err(e);
             }
         }
-        writer.close().await.map_err(dal_error)?;
+        if let Err(e) = writer.close().await {
+            made |= is_open(&mut writer).await;
+            return Err(dal_error(e));
+        }
+        made = true;
         arrived::whole(op, path, wrote).await
     }
     .await;
     if let Err(e) = &r {
-        let gone = dal::delete(op, path).await;
-        log!("write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
+        // Never a folder that took the name meanwhile: `delete` removes an empty one.
+        if made && !matches!(dal::is_folder(op, path).await, Ok(true)) {
+            let gone = dal::delete(op, path).await;
+            log!("write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
+        } else {
+            log!("write {path:?} failed ({e:?}), nothing of it was made");
+        }
     }
     r
+}
+
+/// Whether a write that failed has its file open, the write given up. On a disk OpenDAL gives up
+/// nothing, "unsupported", once the file is open; one that is not, it tries to open again, so that
+/// the empty file that held the name (`transfer::claim`) counts as made here, and goes.
+async fn is_open(writer: &mut opendal::Writer) -> bool {
+    matches!(writer.abort().await, Err(e) if e.kind() == opendal::ErrorKind::Unsupported)
 }
 
 #[derive(Clone)]
@@ -558,6 +579,34 @@ mod tests {
         assert_eq!((exact, exact_left.as_deref()), (Ok(()), Some(&b"12345"[..])));
         assert!(over.is_err(), "saved over with fewer bytes: {over:?}");
         assert_eq!(old.as_deref(), Some(&b"the original"[..]));
+    }
+
+    /// After an error only what the write made is deleted: an empty folder under that name stays
+    /// (a deletion by name takes it), whether the write fails at the bytes, at the closing of an
+    /// empty file or before any byte came. The empty file that held the name
+    /// (`transfer::claim`) goes, also when nothing was ever written in it.
+    #[test]
+    fn a_failed_write_deletes_only_what_it_made() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-made-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.jpg")).unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let broken = || {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tx.try_send(Err(std::io::Error::other("the reader stopped"))).unwrap();
+            rx
+        };
+        let folder = [("bytes", 5, chunks_of(b"12345")), ("closing", 0, chunks_of(b"")), ("no bytes", 5, broken())].map(|(what, size, chunks)| {
+            let r = rt.block_on(op.write_chunks("folder.jpg", size, chunks));
+            (what, r.is_err(), dir.join("folder.jpg").is_dir())
+        });
+        crate::transfer::claim(&op, "held.jpg").unwrap();
+        let held = rt.block_on(op.write_chunks("held.jpg", 5, broken()));
+        let left = dir.join("held.jpg").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(folder, [("bytes", true, true), ("closing", true, true), ("no bytes", true, true)], "(failed, the folder still there)");
+        assert!(held.is_err() && !left, "{held:?}, the file that held the name left: {left}");
     }
 
     /// Audit F.11 (27/11): a phone gives a file's size in 32 bits, and one that does not tell the

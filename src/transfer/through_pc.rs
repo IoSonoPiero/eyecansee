@@ -447,7 +447,6 @@ mod tests {
         let data: Vec<u8> = (0..300_001u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(from_dir.join("a.mp4"), &data).unwrap();
         std::fs::create_dir_all(to_dir.join("folder.mp4")).unwrap();
-        std::fs::write(to_dir.join("folder.mp4/theirs.txt"), b"made up").unwrap();
         let store = |d: &Path| Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&d.to_string_lossy())).unwrap());
         let (from, to) = (store(&from_dir), store(&to_dir));
         let size = data.len() as u64;
@@ -474,7 +473,6 @@ mod tests {
         assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "a source missing");
         assert_eq!(run("a.mp4", "folder.mp4", false), ("stopped", 0));
         assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "a destination that cannot be written");
-        assert_eq!(all_in(&to_dir.join("folder.mp4")), ["theirs.txt"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
