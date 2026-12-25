@@ -11,19 +11,19 @@ use crate::update::STALLED;
 
 /// No network, no name server, no way to the server.
 pub(crate) const NO_CONNECTION: &str = "download-no-connection";
-/// The server did not answer in time, or answered with an error (a status code).
+/// The server did not answer in time, or answered with an error of its own (a 5xx code).
 pub(crate) const NO_ANSWER: &str = "download-no-answer";
 /// The file arrived, but not as it should be: another SHA-256, larger than expected, an archive
 /// that does not unpack, the program missing from it (componenti 14: four ways of saying it).
 pub(crate) const DAMAGED: &str = "download-damaged";
-/// Anything else, a file that is not on the server (404) too: the server did answer (D359).
+/// Anything else, a request the server refused (a 4xx code) too: it did answer (D359, D360).
 pub(crate) const TRY_LATER: &str = "download-try-later";
 
 /// The words for a request that failed, by the kind of the error.
 pub(crate) fn request_id(e: &ureq::Error) -> &'static str {
     match e {
         ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => NO_CONNECTION,
-        ureq::Error::StatusCode(404) => TRY_LATER,
+        ureq::Error::StatusCode(400..=499) => TRY_LATER,
         ureq::Error::Timeout(_) | ureq::Error::StatusCode(_) => NO_ANSWER,
         _ => TRY_LATER,
     }
@@ -103,23 +103,26 @@ mod tests {
     /// A made-up address.
     const ASKED: &str = "https://downloads.invalid/made-up.gz";
 
-    /// D359: a file that is not on the server (404) said "the server is not answering", though it
-    /// had answered. Now "try again later", and the log has the code and the address asked.
+    /// D359, D360: a file that is not on the server (404), or any other request it refuses (403, too
+    /// many of them), said "the server is not answering", though it had answered. Now "try again
+    /// later", and the log has the code and the address asked.
     #[test]
-    fn a_file_not_on_the_server_is_not_a_server_that_does_not_answer() {
+    fn a_request_refused_is_not_a_server_that_does_not_answer() {
         use crate::audit_family_1::own_folder_with;
         let log = std::env::temp_dir().join(format!("eyecansee-download-404-{}.log", std::process::id()));
-        if own_folder_with("download_fault::tests::a_file_not_on_the_server_is_not_a_server_that_does_not_answer", &[("EYECANSEE_LOG", log.as_os_str())]) {
+        if own_folder_with("download_fault::tests::a_request_refused_is_not_a_server_that_does_not_answer", &[("EYECANSEE_LOG", log.as_os_str())]) {
             let _ = std::fs::remove_file(&log);
             return;
         }
-        let e = ureq::Error::StatusCode(404);
-        assert_eq!((request_id(&e), read_id(&e.into_io())), (TRY_LATER, TRY_LATER));
-        let said = request("component cad", ASKED, &ureq::Error::StatusCode(404));
-        let shown = |lang: &str| crate::update::error_detail(&I18n::new(lang), &said);
-        assert_eq!((shown("it").as_str(), shown("en").as_str()), ("riprova più tardi.", "try again later."));
-        let log = std::fs::read_to_string(std::env::var_os("EYECANSEE_LOG").unwrap()).unwrap();
-        assert!(log.lines().any(|l| l.contains("404") && l.contains(ASKED)), "{log}");
+        for code in [404, 403, 400, 429, 499] {
+            let e = ureq::Error::StatusCode(code);
+            assert_eq!((request_id(&e), read_id(&e.into_io())), (TRY_LATER, TRY_LATER), "{code}");
+            let said = request("component cad", ASKED, &ureq::Error::StatusCode(code));
+            let shown = |lang: &str| crate::update::error_detail(&I18n::new(lang), &said);
+            assert_eq!((shown("it").as_str(), shown("en").as_str()), ("riprova più tardi.", "try again later."), "{code}");
+            let log = std::fs::read_to_string(std::env::var_os("EYECANSEE_LOG").unwrap()).unwrap();
+            assert!(log.lines().any(|l| l.contains(&code.to_string()) && l.contains(ASKED)), "{code}: {log}");
+        }
     }
 
     /// CAE: the words chosen by the kind of the error, never by its text.
