@@ -173,8 +173,9 @@ impl Op {
             // An original seen again next to the new file that took its name: "x (2).jpg" (D328).
             let second = opened && path.contains(" (2)") && before.get(&path.replace(" (2)", "")) == Some(content);
             let as_known = second || self.kept_in_doubt(path, now, before, opened) || before.get(path) == Some(content) || done.get(path) == Some(content);
-            // The trash takes the name with an empty file first, then renames the item onto it.
-            let taking = path.starts_with(IN_TRASH) && content.is_empty();
+            // The trash takes the name with an empty file first, then renames the item onto it. Not that
+            // of an original left by a save, sent there once opened again.
+            let taking = path.starts_with(IN_TRASH) && content.is_empty() && !path.contains(" (2)");
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
                 wrong.push(format!("{when}{path} is cut short under a real name ({} bytes)", content.len()));
             }
