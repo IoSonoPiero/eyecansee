@@ -908,6 +908,8 @@ opt-copies-empty-confirm = { $n ->
 meta-title = Metadata
 meta-collapse = Collapse the panel
 meta-expand = Expand the panel
+# For screen readers only: the edge of a panel, dragged to make it wider or narrower.
+panel-resize = Resize the panel
 meta-file = File
 meta-file-name = Name
 meta-file-size = Size

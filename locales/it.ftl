@@ -906,6 +906,8 @@ opt-copies-empty-confirm = { $n ->
 meta-title = Metadati
 meta-collapse = Comprimi il pannello
 meta-expand = Espandi il pannello
+# For screen readers only: the edge of a panel, dragged to make it wider or narrower.
+panel-resize = Ridimensiona il pannello
 meta-file = File
 meta-file-name = Nome
 meta-file-size = Dimensione

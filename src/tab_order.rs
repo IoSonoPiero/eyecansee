@@ -34,7 +34,7 @@ pub(crate) fn pass_on(r: &egui::Response) {
 
 /// The controls egui draws itself, by the English name it gives them in every language, and the
 /// text that names them.
-const EGUI_NAMES: [(&str, &str); 2] = [("Close window", "notice-close"), ("Color", "new-colour")];
+const EGUI_NAMES: [(&str, &str); 3] = [("Close window", "notice-close"), ("Color", "new-colour"), ("Resize panel", "panel-resize")];
 
 /// Once everything is drawn, the names a screen reader has of egui's own controls: in the language
 /// of the program (`EGUI_NAMES`), and the rows after the first of a link on more than one, stops of

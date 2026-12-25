@@ -163,7 +163,7 @@ fn eguis_own_controls_in_italian() {
     let mut h = on_grid("round-italian-guide");
     h.key(Key::F1);
     assert!(h.app.help.open, "F1 did not open the guide");
-    in_italian(&mut h, "guide", &["Chiudi", "Guida"]);
+    in_italian(&mut h, "guide", &["Chiudi", "Guida", "Ridimensiona il pannello"]);
     let mut h = on_grid("round-italian-new");
     h.app.new_image = Some(crate::new_image::Form::new());
     in_italian(&mut h, "New image", &["Colore"]);
@@ -182,7 +182,7 @@ fn in_italian(h: &mut Harness, what: &str, wanted: &[&str]) {
     for name in wanted {
         assert!(said.contains(name), "{what}: no stop called {name}: {said:?}");
     }
-    let english: Vec<_> = said.iter().filter(|n| ["Close window", "Color"].contains(n)).collect();
+    let english: Vec<_> = said.iter().filter(|n| ["Close window", "Color", "Resize panel"].contains(n)).collect();
     assert!(english.is_empty(), "{what}: in English: {english:?}");
 }
 
