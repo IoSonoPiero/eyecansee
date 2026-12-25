@@ -6,7 +6,7 @@ use eframe::egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerBu
 
 use super::super::showing;
 use super::{CTRL, NONE, SHIFT, check, first, grid, no_video, on_video};
-use crate::audit_family_1::{Harness, folder, own_folder};
+use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
 use crate::drag::tests::{cells, drag_to, marked};
 
 const ALT: Modifiers = Modifiers::ALT;
@@ -189,6 +189,11 @@ fn wheel_on_a_section() {
     check(&mut h, cases, |h| h.app.model.view = start, notches);
 }
 
+/// The timeline of the video shown: the widest control dragged at the foot of the window.
+fn timeline(h: &Harness) -> (eframe::egui::Id, eframe::egui::Rect) {
+    h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag() && w.rect.height() < 40.0 && w.rect.center().y > 600.0).max_by(|a, b| a.rect.width().total_cmp(&b.rect.width())).map(|w| (w.id, w.rect))).expect("no timeline")
+}
+
 /// Dragged, the timeline of a video goes to the time under the pointer; with Shift it goes on from
 /// there, ten times slower (#165). Shift pressed at the end of a slow frame lost where the pointer
 /// went in it.
@@ -200,8 +205,7 @@ fn drag_on_the_timeline() {
     }
     let mut h = on_video("slow-timeline");
     (0..3).for_each(|_| h.frame(Vec::new()));
-    // The widest control dragged at the foot of the window.
-    let bar = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag() && w.rect.height() < 40.0 && w.rect.center().y > 600.0).max_by(|a, b| a.rect.width().total_cmp(&b.rect.width())).map(|w| (w.id, w.rect))).expect("no timeline");
+    let bar = timeline(&h);
     let at = |part: f32| Pos2::new(bar.1.left() + bar.1.width() * part, bar.1.center().y);
     // The time the bar goes to.
     let target = |h: &Harness| h.ctx.data(|d| d.get_temp::<Option<f64>>(bar.0.with("target"))).flatten();
@@ -218,4 +222,43 @@ fn drag_on_the_timeline() {
     let [quick, slow] = &mut got;
     assert!((2.0..3.5).contains(quick), "with the program keeping up: {quick} s of 4");
     assert!((*quick - *slow).abs() < 0.05, "in a slow frame {slow} s, not {quick}");
+}
+
+/// Let go with Shift still held, the timeline stays at the time of the slow drag: it went to the one
+/// under the pointer, also when the program keeps up. Without Shift it goes to the one under the
+/// pointer when the button is let go, not to where the pointer goes on to.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn timeline_let_go_with_shift() {
+    if no_video() || own_folder("viewer_keys_tests::slow_frame::mouse::timeline_let_go_with_shift") {
+        return;
+    }
+    let mut h = on_video("slow-timeline-end");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let bar = timeline(&h).1;
+    let at = |part: f32| Pos2::new(bar.left() + bar.width() * part, bar.center().y);
+    let path = h.app.files()[0].path.clone();
+    // The end of the drag, `m` held: then the pointer goes on.
+    let end = |m| vec![vec![Event::PointerMoved(at(0.7)), button(at(0.7), false, m), held(NONE), Event::PointerMoved(at(0.9))]];
+    let mut wrong = Vec::new();
+    // Of 4 seconds: from 0.3 of the bar a tenth of the way to 0.7, or all of it.
+    for (what, m, last, wanted) in [
+        ("Shift, a frame for each event", SHIFT, quick(end(SHIFT)), 1.36),
+        ("Shift, in a slow frame", SHIFT, end(SHIFT), 1.36),
+        ("a frame for each event", NONE, quick(end(NONE)), 2.8),
+        ("in a slow frame", NONE, end(NONE), 2.8),
+    ] {
+        // Back at the start, where the only keyframe is: the drag stays there until it is let go.
+        h.app.player_of(&path).unwrap().seek(0.0, true);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| !p.seeking() && p.position() < 0.05), "the video at its start");
+        let start = vec![vec![Event::PointerMoved(at(0.2))], vec![button(at(0.2), true, NONE)], vec![Event::PointerMoved(at(0.3))], vec![held(m)]];
+        start.into_iter().chain(last).for_each(|events| h.frame(events));
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| !p.seeking() && p.position() > 0.5), "the video where the timeline was let go");
+        let got = h.app.player_of(&path).unwrap().position();
+        // Ten frames a second; the ends of the bar are a little in.
+        if (got - wanted).abs() > 0.2 {
+            wrong.push(format!("{what}: at {got} s, not {wanted}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

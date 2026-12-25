@@ -271,17 +271,25 @@ fn timeline(ui: &mut egui::Ui, player: &mpv::Player, (pos, length): (f64, f64), 
     // With Shift held while dragging, the time moves FINE times slower than the pointer, from
     // where it was when Shift was pressed (#165).
     let fine_id = r.id.with("fine");
-    let pointer = r.interact_pointer_pos().map(|p| p.x);
+    let pointer = crate::input_hook::dragged_to(ui, &r).map(|p| p.x);
     // As it was while the pointer moved: pressed after that in a slow frame, it starts from there in
     // the next one.
     let fine_drag = crate::input_hook::at_move(ui.ctx()).shift;
     if r.dragged() && fine_drag != ui.input(|i| i.modifiers.shift) {
         ui.ctx().request_repaint();
     }
-    if r.dragged() && fine_drag && let Some(x) = pointer {
-        let anchor = ui.data(|d| d.get_temp::<(f32, f64)>(fine_id)).unwrap_or((x, target.unwrap_or(pos)));
+    // Let go with Shift still held, it stays where the slow drag has come.
+    let anchor = ui.data(|d| d.get_temp::<(f32, f64)>(fine_id));
+    let fine_end = r.drag_stopped() && anchor.is_some() && ui.input(crate::input_hook::at_release).shift;
+    if (r.dragged() && fine_drag || fine_end) && let Some(x) = pointer {
+        let anchor = anchor.unwrap_or((x, target.unwrap_or(pos)));
         at = fine(anchor, x, track.span(), length);
-        ui.data_mut(|d| d.insert_temp(fine_id, anchor));
+        ui.data_mut(|d| {
+            d.insert_temp(fine_id, anchor);
+            if fine_end {
+                d.remove::<(f32, f64)>(fine_id);
+            }
+        });
     } else {
         ui.data_mut(|d| d.remove::<(f32, f64)>(fine_id));
         // A click or a drag goes to the time shown under the pointer, worked out the same way
