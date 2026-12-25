@@ -8,11 +8,15 @@
 //!
 //! The exchange: the start sends the address and a line end; the copy answers `wait` while its
 //! window is not made yet (then the start waits longer), then `ok` once the window took it, `no`
-//! if it did not in time, `again` if the copy is closing or busy (the start tries again), `own`
-//! if the window has the editor or Save as open (#130): the start opens the file in a window of
-//! its own, next to it. A copy of 0.77.0 or before closes without a word once it read the address:
-//! taken, as then. A start of 0.78.0 or before takes `own` for `again`, and after its tries opens
-//! its own window all the same.
+//! if it did not in time, `again` if the copy is closing (the start tries again for a second or
+//! so), `full` if it serves `AT_ONCE` starts already (the start tries again for as long as after
+//! `wait`), `own` if the window has the editor or Save as open (#130): the start opens the file in
+//! a window of its own, next to it. The connection ending without an `ok` is never "taken" (D348):
+//! that copy is gone, and the start becomes the copy, or opens its own window.
+//!
+//! Other versions: a copy of 0.77.0 or before closes without a word once it read the address, and
+//! opens it too. One of 0.78.0 or 0.79.0 says `again` also when it is full; a start of those takes
+//! `full` for `again`, and one of 0.78.0 also `own`: after its tries it opens its own window.
 //!
 //! Linux: after the address the start sends a second line, `activation <token>`, with the token the
 //! program that started it gave (`XDG_ACTIVATION_TOKEN`, empty if none): on Wayland the copy's
@@ -62,13 +66,15 @@ const NEXT: Duration = Duration::from_millis(300);
 const ACTIVATION: &str = "activation";
 /// The longest token taken: compositors give a few dozen characters.
 const TOKEN_LONGEST: usize = 4096;
-/// Connections served at once; more are told `again`.
+/// Connections served at once; more are told `full`.
 const AT_ONCE: usize = 64;
 /// Hand-over and listening tried in turn: the name can be taken between the two, or a copy
 /// closing lets it go.
 const ATTEMPTS: usize = 10;
 /// Before trying again after `again`.
 const PAUSE: Duration = Duration::from_millis(100);
+/// Between two rounds on a name taken that nobody listens on yet.
+const SOON: Duration = Duration::from_millis(10);
 /// How long the copy waits for its window less than the start waits for the answer, so its `no`
 /// arrives in time.
 const MARGIN: Duration = Duration::from_millis(500);
@@ -90,6 +96,7 @@ const WAIT: &str = "wait";
 const OK: &str = "ok";
 const NO: &str = "no";
 const AGAIN: &str = "again";
+const FULL: &str = "full";
 const OWN: &str = "own";
 
 /// One name per user: abstract sockets and named pipes are visible to every user of the computer.
@@ -181,16 +188,43 @@ fn start_within(socket: &str, address: &str, token: Option<&str>, times: Times) 
         log!("single instance: an address with a line end, not handed over");
         return listen_within(socket, times).map_or(Start::NextTo, Start::Listening);
     }
-    for attempt in 1..=ATTEMPTS {
-        match hand_over_within(socket, address, token, times) {
+    start_by(socket, address, token, times, || listen_within(socket, times))
+}
+
+/// The rounds of `start_within`: the address handed over, or else the name made by `listen` (a
+/// test's own, to see each round).
+fn start_by(socket: &str, address: &str, token: Option<&str>, times: Times, mut listen: impl FnMut() -> std::io::Result<Inbox>) -> Start {
+    // Since when the name is seen taken with nobody listening on it.
+    let mut held: Option<Instant> = None;
+    // Since when the copy serves all the starts it can.
+    let mut full: Option<Instant> = None;
+    let mut attempt = 1;
+    while attempt <= ATTEMPTS {
+        let handover = hand_over_within(socket, address, token, times);
+        match handover {
             Handover::Done => return Start::HandedOver,
             Handover::Silent | Handover::Foreign | Handover::Own => return Start::NextTo,
-            Handover::Again => std::thread::sleep(PAUSE),
+            Handover::Again | Handover::Full | Handover::Gone => std::thread::sleep(PAUSE),
             Handover::Nobody => {}
         }
-        match listen_within(socket, times) {
+        match listen() {
             Ok(inbox) => return Start::Listening(inbox),
-            Err(e) => log!("single instance: {e} (attempt {attempt})"),
+            // Still running: a copy of 0.77.0 or before, which has the address. Not given it again.
+            Err(_) if handover == Handover::Gone => return Start::NextTo,
+            // Linux: another start took the name (`bind`) and does not listen on it yet (`listen`).
+            // Not counted, for as long as a copy has to answer; the first time tried again at once.
+            Err(e) if handover == Handover::Nobody && e.kind() == std::io::ErrorKind::AddrInUse && held.is_none_or(|h| h.elapsed() < times.answer) => {
+                if held.is_some() {
+                    std::thread::sleep(SOON);
+                }
+                held.get_or_insert_with(Instant::now);
+            }
+            // Not counted either, for as long as a copy has to make its window.
+            Err(_) if handover == Handover::Full && full.get_or_insert_with(Instant::now).elapsed() < times.starting => {}
+            Err(e) => {
+                log!("single instance: {e} (attempt {attempt})");
+                attempt += 1;
+            }
         }
     }
     Start::NextTo
@@ -202,8 +236,12 @@ enum Handover {
     Done,
     /// Nobody listens: this start may become the copy.
     Nobody,
-    /// The copy is closing, or busy: try again.
+    /// The copy is closing, or was gone after its `wait`: try again.
     Again,
+    /// The copy serves `AT_ONCE` starts already: try again, for longer.
+    Full,
+    /// The connection ended without a word: the copy is gone, or is one of 0.77.0 or before (D348).
+    Gone,
     /// No answer in time (#192): the window of that copy does not work.
     Silent,
     /// The name is another user's, or its user could not be read: nothing is sent to it.
@@ -281,24 +319,34 @@ fn deliver(socket: &str, message: &str, late: &AtomicBool, tx: &Sender<Step>) {
     if late.load(Ordering::SeqCst) {
         return;
     }
-    if (&conn).write_all(message.as_bytes()).is_err() {
-        return end(Handover::Again);
-    }
-    for line in BufReader::new((&conn).take(LONGEST)).lines() {
+    end(exchange(&conn, message, tx));
+}
+
+/// The message written on `conn`, and the answer. Also when it cannot be written: a copy that is
+/// full or closing answers at once and closes, maybe before the start writes.
+fn exchange(mut conn: &Stream, message: &str, tx: &Sender<Step>) -> Handover {
+    let sent = conn.write_all(message.as_bytes()).is_ok();
+    let mut waiting = false;
+    for line in BufReader::new(conn.take(LONGEST)).lines() {
         match line.as_deref() {
-            Ok(WAIT) => drop(tx.send(Step::Wait)),
-            Ok(OK) => return end(Handover::Done),
-            Ok(NO) => return end(Handover::Silent),
+            Ok(WAIT) => {
+                waiting = true;
+                drop(tx.send(Step::Wait));
+            }
+            Ok(OK) => return Handover::Done,
+            Ok(NO) => return Handover::Silent,
             Ok(OWN) => {
                 log!("single instance: the window is editing, a window of its own");
-                return end(Handover::Own);
+                return Handover::Own;
             }
+            Ok(FULL) => return Handover::Full,
             // `again`, or the connection broken.
-            _ => return end(Handover::Again),
+            _ => return Handover::Again,
         }
     }
-    // Closed without a word: a copy of 0.77.0 or before, which took it as it read it.
-    end(Handover::Done);
+    // Ended without an answer: nobody said that the window took it.
+    log!("single instance: the connection ended without an answer");
+    if waiting || !sent { Handover::Again } else { Handover::Gone }
 }
 
 /// An address handed over, with the activation token of its start, and where the window says
@@ -440,7 +488,7 @@ fn accept_all(listener: &Listener, tx: &Sender<Handed>, shared: &Arc<Shared>) {
         errors = 0;
         if shared.busy.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
             shared.busy.fetch_sub(1, Ordering::SeqCst);
-            say(&conn, AGAIN);
+            say(&conn, FULL);
             continue;
         }
         let (tx, shared) = (tx.clone(), Arc::clone(shared));
@@ -451,10 +499,10 @@ fn accept_all(listener: &Listener, tx: &Sender<Handed>, shared: &Arc<Shared>) {
     }
 }
 
-/// Closing: the starts already connected are told `again` (left waiting, they would take the
-/// close for a copy of 0.77.0 that took the address), so that they try again once the name is free.
-/// Linux: also those still waiting to be accepted. Not on Windows, where a nonblocking `accept`
-/// is not tried: a start that connected in that instant reads the close as taken [Unverified].
+/// Closing: the starts already connected are told `again` (a close without a word would be
+/// `Handover::Gone`), so that they try again once the name is free. Linux: also those still waiting
+/// to be accepted. Not on Windows, where a nonblocking `accept` is not tried: a start that
+/// connected in that instant reads the close as `Gone` [Unverified].
 fn let_go(listener: &Listener, first: Option<Stream>) {
     first.iter().for_each(|conn| say(conn, AGAIN));
     #[cfg(unix)]
@@ -1062,20 +1110,179 @@ mod tests {
         assert!(next_to && took >= Duration::from_secs(1), "{next_to} {took:?}");
     }
 
-    /// A copy of 0.77.0 or before reads the address and closes without a word: handed over, as
-    /// then. The line of the token after it (#368) does not end up in the address.
+    /// Linux: the name is taken by one call (`bind`) and listened on by the next (`listen`). A start
+    /// that finds a copy held between the two (here for more than `ATTEMPTS` rounds) waits for it,
+    /// and hands its address over: it opened a second window.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn a_copy_of_before_takes_it() {
+    fn a_name_taken_and_not_listened_on_yet() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::net::UnixListener;
+
+        let socket = test_socket("bound");
+        // `bind` alone: the standard library and `interprocess` always listen at once too.
+        // SAFETY: no pointers; the descriptor is checked, and owned once.
+        let bound = unsafe {
+            let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+            assert!(fd >= 0);
+            OwnedFd::from_raw_fd(fd)
+        };
+        // SAFETY: all zeros is a valid `sockaddr_un`.
+        let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        // An abstract name: after a 0.
+        for (to, from) in addr.sun_path[1..].iter_mut().zip(socket.bytes()) {
+            *to = from as libc::c_char;
+        }
+        let len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + 1 + socket.len()) as libc::socklen_t;
+        // SAFETY: the descriptor is open; `addr` is valid for reads of `len` bytes.
+        assert_eq!(unsafe { libc::bind(bound.as_raw_fd(), (&raw const addr).cast(), len) }, 0);
+        let mut bound = Some(UnixListener::from(bound));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut rounds = 0;
+        let start = super::start_by(&socket, "/bound", None, TIMES, || {
+            rounds += 1;
+            let taken = super::listen_on(&socket);
+            assert!(taken.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse), "round {rounds}: the name is not taken");
+            if rounds == super::ATTEMPTS + 1 {
+                let copy = bound.take().unwrap();
+                // SAFETY: the descriptor is open; no pointers.
+                assert_eq!(unsafe { libc::listen(copy.as_raw_fd(), 8) }, 0);
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let conn = interprocess::local_socket::Listener::UdSocket(copy.into()).accept().unwrap();
+                    let _ = tx.send(super::read_address(&conn));
+                    super::say(&conn, super::OK);
+                });
+            }
+            taken
+        });
+        assert!(matches!(start, Start::HandedOver), "a second window, after {rounds} rounds");
+        assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Ok(Some("/bound".to_string())));
+    }
+
+    /// How a start ends with a copy that reads its address, says `words` and is gone (closed by
+    /// force), its name let go.
+    fn start_on_a_copy_gone(tag: &str, words: &'static [&'static str]) -> Start {
+        let socket = test_socket(tag);
+        let copy = interprocess::local_socket::ListenerOptions::new().name(super::ns_name(&socket).unwrap()).create_sync().unwrap();
+        std::thread::spawn(move || {
+            let conn = copy.accept().unwrap();
+            drop(copy);
+            assert_eq!(super::read_address(&conn).as_deref(), Some("/gone"));
+            words.iter().for_each(|word| super::say(&conn, word));
+        });
+        super::start_on(&socket, "/gone", None)
+    }
+
+    /// A copy closed by force after it said `wait`: its window never took the address. The start
+    /// read the end of the connection as "taken", and the file did not open.
+    #[test]
+    fn a_copy_gone_after_wait_does_not_lose_the_address() {
+        assert!(matches!(start_on_a_copy_gone("gone-wait", &[super::WAIT]), Start::Listening(_)));
+    }
+
+    /// D348: a copy gone without a word once it read the address (closed by force, or closing before
+    /// it could answer): the same.
+    #[test]
+    fn a_copy_gone_without_a_word_does_not_lose_the_address() {
+        assert!(matches!(start_on_a_copy_gone("gone-mute", &[]), Start::Listening(_)));
+    }
+
+    /// D348: a copy of 0.77.0 or before, still running, takes the address and closes without a word: it
+    /// cannot be told from one that is gone, so the start opens its own window. It does not hand
+    /// the address over again and again meanwhile: that copy would open it each time.
+    #[test]
+    fn a_copy_of_before_is_asked_once() {
         let socket = test_socket("old");
         let old = interprocess::local_socket::ListenerOptions::new().name(super::ns_name(&socket).unwrap()).create_sync().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for conn in old.incoming().take(1).flatten() {
-                let _ = tx.send(super::read_address(&conn));
+            // Until a connection with no address: the test's own, at its end.
+            for address in old.incoming().flatten().map_while(|conn| super::read_address(&conn)) {
+                let _ = tx.send(address);
             }
         });
-        assert_eq!(super::hand_over_within(&socket, "/old", Some("token-1"), TIMES), Handover::Done);
-        assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Ok(Some("/old".to_string())));
+        // The line of the token after it (#368) does not end up in the address.
+        assert!(matches!(super::start_on(&socket, "/old", Some("token-1")), Start::NextTo));
+        drop(Stream::connect(super::ns_name(&socket).unwrap()).unwrap());
+        assert_eq!(rx.iter().collect::<Vec<_>>(), ["/old"]);
+    }
+
+    /// A copy with `AT_ONCE` starts waiting for its window (many files opened at once from a file
+    /// manager): the next ones wait too, more than `ATTEMPTS` rounds; they opened a window each.
+    #[test]
+    fn a_start_beyond_those_served_at_once_waits() {
+        use std::sync::atomic::Ordering;
+        let socket = test_socket("many");
+        let inbox = super::listen_on(&socket).unwrap();
+        inbox.shared.busy.store(super::AT_ONCE, Ordering::SeqCst);
+        let shared = std::sync::Arc::clone(&inbox.shared);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut rounds = 0;
+            let start = super::start_by(&socket, "/many", None, TIMES, || {
+                rounds += 1;
+                if rounds == super::ATTEMPTS + 1 {
+                    shared.busy.store(0, Ordering::SeqCst);
+                }
+                super::listen_on(&socket)
+            });
+            let _ = tx.send(matches!(start, Start::HandedOver));
+        });
+        let (mut got, wait) = (Vec::new(), Wait::new());
+        let handed = loop {
+            got.extend(inbox.take(false));
+            if let Ok(handed) = rx.try_recv() {
+                break Some(handed);
+            }
+            if wait.over() {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!((handed, got), (Some(true), vec![("/many".to_string(), None)]));
+    }
+
+    /// How many rounds a start does on a copy that always answers `word`, and that it then opens its
+    /// own window.
+    fn rounds_on(tag: &str, word: &'static str, times: Times) -> usize {
+        let socket = test_socket(tag);
+        let copy = interprocess::local_socket::ListenerOptions::new().name(super::ns_name(&socket).unwrap()).create_sync().unwrap();
+        // Until the test's process ends.
+        std::thread::spawn(move || copy.incoming().flatten().for_each(|conn| super::say(&conn, word)));
+        let mut rounds = 0;
+        let start = super::start_by(&socket, "/x", None, times, || {
+            rounds += 1;
+            assert!(rounds <= 2 * super::ATTEMPTS, "{word}: no end");
+            super::listen_on(&socket)
+        });
+        assert!(matches!(start, Start::NextTo), "{word}");
+        rounds
+    }
+
+    /// Only a copy that is full is waited for as long as `Times::starting` (here 600 s): one that is
+    /// closing is not, so that EyeCanSee closed and opened again at once does not keep one waiting.
+    /// Past that time a full one is not waited for either.
+    #[test]
+    fn a_copy_closing_is_not_waited_for_as_a_full_one() {
+        assert_eq!(rounds_on("again", super::AGAIN, TIMES), super::ATTEMPTS);
+        assert_eq!(rounds_on("full", super::FULL, Times { starting: Duration::ZERO, ..TIMES }), super::ATTEMPTS);
+    }
+
+    /// A copy that answers and closes before the start has written: its word is read all the same.
+    #[test]
+    fn an_answer_before_the_address_is_read() {
+        for (word, end) in [(super::FULL, Handover::Full), (super::AGAIN, Handover::Again)] {
+            let socket = test_socket(&format!("early-{word}"));
+            let copy = interprocess::local_socket::ListenerOptions::new().name(super::ns_name(&socket).unwrap()).create_sync().unwrap();
+            let start = Stream::connect(super::ns_name(&socket).unwrap()).unwrap();
+            let conn = copy.accept().unwrap();
+            super::say(&conn, word);
+            drop(conn);
+            let (tx, _rx) = std::sync::mpsc::channel();
+            assert_eq!(super::exchange(&start, "/early\n", &tx), end);
+        }
     }
 
     /// A copy of 0.78.0 answers `ok` once its window took the address, and closes reading only
