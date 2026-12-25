@@ -11,10 +11,10 @@ use crate::settings::{AfterSave, Graphics, RemoteDelete, Settings, SmoothFilter,
 /// two sizes) and the space between the column of tabs and the page.
 const PAGE: f32 = 572.0;
 const GAP: f32 = 14.0;
-/// Its height, the column of the tabs' (taller than the longest tab, General, since Diagnostics
-/// came, #189), the same for every tab: changing tab does not resize the window. 357 points, a row
-/// more with the PDFs' tab.
-pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + if cfg!(feature = "pdf") { crate::options_tabs::ONE_MORE } else { 0.0 };
+/// Its height, that of the column with the PDFs' tab (also without the `pdf` feature: the longest
+/// tab, General, needs it since the time of a double click came, #464), the same for every tab:
+/// changing tab does not resize the window.
+pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + crate::options_tabs::ONE_MORE;
 
 /// What the window of Check for updates says; `warning`: the check failed (the triangle).
 pub(crate) struct UpdateNote {
@@ -776,7 +776,7 @@ mod tests {
     }
 
     /// #357: the Thumbnails tab, with the copies of the files from phones and servers under the
-    /// thumbnail cache, and the PDF tab (PST) fit the window (357 points high, for every tab) in both languages, with
+    /// thumbnail cache, and the PDF tab (PST) fit the window (as high for every tab) in both languages, with
     /// either Empty asking: its controls are inside, and the window as large as with General.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
