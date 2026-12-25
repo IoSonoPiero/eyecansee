@@ -137,6 +137,9 @@ pub(super) async fn size(clip: &Clip, path: &str, p: &Progress) -> Result<u64, E
 /// forgotten where the server, asked for the first file, says another one. It dates a file in two
 /// ways, and every original would be told changed: their sizes are left to tell.
 pub(super) async fn dates_agree(clip: &Clip, lists: &[super::List], p: &Progress) {
+    if !clip.cut {
+        return;
+    }
     let first = {
         let dates = p.last.dates.lock().unwrap();
         let mut folders = lists.iter().filter(|l| l.first().is_some_and(|(s, _, _)| s.ends_with('/'))).flatten();

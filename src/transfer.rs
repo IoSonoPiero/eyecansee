@@ -344,9 +344,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
 
     let start = Instant::now();
     let lists = lists_after(clip, (to, to_base), &copies, sure, !stops, p).await?;
-    if clip.cut {
-        last_look::dates_agree(clip, &lists, p).await;
-    }
+    last_look::dates_agree(clip, &lists, p).await;
     // Counted as the files chosen: a photo with its sidecars is one.
     let files = || lists.iter().zip(&copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/'));
     // Added to the renames counted above, if any.

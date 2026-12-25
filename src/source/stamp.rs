@@ -27,18 +27,14 @@ impl Store {
     }
 
     /// `size` before a file is copied to be moved, with its date (Unix seconds) where a server gives
-    /// one to the second: SFTP in the same answer, FTP with MLST, which has both. A small one is
-    /// asked its SIZE too: it may be a link, and MLST may give the size of that.
+    /// one to the second: SFTP in the same answer, FTP with MLST, asked beside SIZE (of a link MLST
+    /// may give another size). One after the other, a move of small files took a fifth longer.
     pub(crate) async fn size_dated(&self, path: &str) -> Result<(u64, Option<i64>), Error> {
         match self {
             Store::Sftp(_) => self.stamp(path).await.map(|s| (s.size.unwrap_or(0), s.modified.parse().ok())),
             Store::Ftp(server) => {
-                let facts = crate::place_watch::watched(self.place(path), server.facts(path)).await?;
-                let size = match &facts {
-                    Some((size, _)) if *size > crate::ftp::LINK_SIZE => *size,
-                    _ => self.size(path).await?,
-                };
-                Ok((size, facts.and_then(|(_, date)| mlst_seconds(&date))))
+                let (size, facts) = tokio::join!(self.size(path), server.facts(path));
+                Ok((size?, facts.ok().flatten().and_then(|(_, date)| mlst_seconds(&date))))
             }
             _ => Ok((self.size(path).await?, None)),
         }

@@ -183,8 +183,8 @@ fn spd_a_server_with_two_dates_for_a_file_is_told_by_the_sizes() {
     });
 }
 
-/// On an FTP server: with MLST, a folder and files chosen one by one, one so small that it may be a
-/// link and one that cannot; without MLST only the size tells, and it goes (D336).
+/// On an FTP server: with MLST, a folder and files chosen one by one, so small that they may be
+/// links and larger; without MLST only the size tells, and it goes (D336).
 #[test]
 fn spd_a_file_of_the_same_size_changed_stays_on_ftp() {
     for (whole, long, dated) in [(true, 5, true), (false, 5, true), (true, 5000, true), (false, 5000, true), (false, 5, false), (false, 5000, false)] {

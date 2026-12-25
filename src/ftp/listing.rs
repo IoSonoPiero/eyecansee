@@ -27,7 +27,7 @@ use super::spaces::{self, Front};
 
 /// A file of MLSD up to this size may be a link (the length of a path, at most `PATH_MAX` on
 /// Linux): then the folder is listed again with LIST (`may_hide_links`).
-pub(crate) const LINK_SIZE: u64 = 4096;
+pub(super) const LINK_SIZE: u64 = 4096;
 
 /// An item of a folder, "." and ".." left out.
 #[derive(Clone, Debug, PartialEq)]

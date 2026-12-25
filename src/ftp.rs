@@ -317,7 +317,6 @@ macro_rules! with {
 // After `with!`, which they use.
 mod stamp;
 mod tree;
-pub(crate) use listing::LINK_SIZE;
 pub(crate) use tree::FileTold;
 
 impl Server {
