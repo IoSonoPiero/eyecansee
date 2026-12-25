@@ -4,12 +4,13 @@
 use super::*;
 use crate::crypt::{Remaining, keep};
 use crate::crypt::originals::{self, Cut, Promise, destroy_with};
-use crate::crypt::unfinished;
+use crate::crypt::{disk, unfinished};
+use super::destroy::held;
 
 /// `items` encrypted into `wanted`, and the program closed by force while it deletes the first
 /// original: the hidden path that has now, and the only note of it, moved from the data into the
 /// folder "notes" of `d`.
-fn cut(d: &Dir, items: &[PathBuf], wanted: &str, over: bool) -> (PathBuf, PathBuf) {
+pub(super) fn cut(d: &Dir, items: &[PathBuf], wanted: &str, over: bool) -> (PathBuf, PathBuf) {
     cut_at(Cut::Hidden, d, items, wanted, over)
 }
 
@@ -412,4 +413,45 @@ fn a_note_that_says_little() {
     let checked = lock(std::slice::from_ref(&src), &d.at("b.age")).unwrap().checked.unwrap();
     destroy_with(checked, &Progress::default(), |_| (false, Promise::Gone));
     assert!(!src.exists() && notes_with(&d.0).is_empty(), "a note left by a job that ended");
+}
+
+/// Whole under its hidden name, and those not reached that the user has deleted: written over before
+/// they go, as the job would have, where that helps; elsewhere only deleted.
+#[test]
+fn written_over_at_the_next_start_too() {
+    for (kind, over) in [("ext4", true), ("btrfs", false)] {
+        let d = Dir::new(&format!("over-later-{kind}"));
+        disk::pretend::mount(&d.0, kind);
+        let data = bytes(100_000);
+        let all = [d.put("in/a.jpg", &data), d.put("in/b.jpg", &data)];
+        let (hidden, note) = cut(&d, &all, "two.zip.age", over);
+        let mut open = [&hidden, &all[1]].map(|path| std::fs::File::open(path).unwrap());
+        assert!(open.iter_mut().all(|file| held(file) == data), "{kind}: not whole before");
+        let left = tidy_in(&d.at("notes"));
+        assert!(!hidden.exists() && paths(&left) == all[1..], "{kind}: {left:?}");
+        assert_eq!(left[0].delete(), Ok(()), "{kind}");
+        assert!(tree_names(&d.at("in")).is_empty() && !note.exists(), "{kind}");
+        for (file, what) in open.iter_mut().zip(["the one cut short", "the one not reached"]) {
+            let now = held(file);
+            assert!(now.len() == data.len() && (now != data) == over, "{kind}: {what} written over: {}", now != data);
+        }
+    }
+}
+
+/// One not reached that the user has deleted, and that is cut short too: it has the hidden name of the
+/// note by then, not its own, and the next start ends it.
+#[test]
+fn one_deleted_as_asked_and_cut_short_is_ended_too() {
+    let d = Dir::new("asked-cut");
+    disk::pretend::mount(&d.0, "ext4");
+    let (_, others, note) = five(&d);
+    let left = tidy_in(&d.at("notes"));
+    originals::CUT.set(Some(Cut::WrittenOver));
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| left[0].delete()));
+    originals::CUT.set(None);
+    assert!(ended.is_err(), "not cut short");
+    let there = tree_names(&d.at("in"));
+    assert!(!others[0].exists() && there.len() == 4 && there.iter().any(|n| originals::is_hidden(n)), "{there:?}");
+    assert_eq!(paths(&tidy_in(&d.at("notes"))), others[1..]);
+    assert!(tree_names(&d.at("in")).len() == 3 && note.exists());
 }

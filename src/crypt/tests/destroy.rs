@@ -12,7 +12,7 @@ fn checked(items: &[PathBuf], wanted: &Path) -> Checked {
 }
 
 /// What an open file holds now, its name gone or not.
-fn held(file: &mut std::fs::File) -> Vec<u8> {
+pub(super) fn held(file: &mut std::fs::File) -> Vec<u8> {
     let mut data = Vec::new();
     file.rewind().unwrap();
     file.read_to_end(&mut data).unwrap();

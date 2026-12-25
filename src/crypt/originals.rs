@@ -179,13 +179,32 @@ fn refused(e: std::io::Error) -> Left {
 /// says so) and deleted. In this order: cut short at any point, it is whole under its own name, or
 /// under one that the next start finds in the note and deletes (`unfinished`). A large one takes long
 /// to write over, and one half written over under its own name would be there for good, untold.
-fn file(one: &Original, hidden: &Path, (over, promise): (bool, Promise), seen: &mut HashMap<Stamp, Stamp>, p: &Progress) -> Result<Promise, Left> {
+fn file(one: &Original, hidden: &Path, way: (bool, Promise), seen: &mut HashMap<Stamp, Stamp>, p: &Progress) -> Result<Promise, Left> {
     let expected = seen.get(&one.stamp).unwrap_or(&one.stamp).clone();
-    if !one.path.symlink_metadata().map_err(refused)?.is_file() {
+    let (promise, after) = under(hidden, &one.path, &expected, way, p)?;
+    if let Some(after) = after {
+        seen.insert(one.stamp.clone(), after);
+    }
+    Ok(promise)
+}
+
+/// An original that a start finds at `path`, as `stamp` says (`unfinished`): destroyed as `file` does,
+/// under the name `hidden`, which it can have already; gone from the disk too when this returns, as
+/// far as that can be asked.
+pub(super) fn left_over(path: &Path, stamp: &Stamp, hidden: &Path) -> Result<(), Left> {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    under(hidden, path, stamp, way_of(dir), &Progress::default())?;
+    let _ = part::folder_on_disk(dir);
+    Ok(())
+}
+
+/// The work of `file` on what is at `path`, only if it is as `expected`; how it is once deleted.
+fn under(hidden: &Path, path: &Path, expected: &Stamp, (over, promise): (bool, Promise), p: &Progress) -> Result<(Promise, Option<Stamp>), Left> {
+    if !path.symlink_metadata().map_err(refused)?.is_file() {
         return Err(Left::Changed);
     }
-    let same = |stamp: &Stamp| if *stamp == expected { Ok(()) } else { Err(Left::Changed) };
-    let (file, stamp) = list::open(&one.path).map_err(refused)?;
+    let same = |stamp: &Stamp| if stamp == expected { Ok(()) } else { Err(Left::Changed) };
+    let (file, stamp) = list::open(path).map_err(refused)?;
     same(&stamp)?;
     // Written over, the file would be lost under its other name too, which nobody chose.
     let (over, promise) = if disk::names(&file).map_err(refused)? > 1 {
@@ -198,22 +217,21 @@ fn file(one: &Original, hidden: &Path, (over, promise): (bool, Promise), seen: &
     };
     // Windows: opened again to delete it, which nobody else may have it open for.
     drop(file);
-    let (mut file, stamp) = list::open_as(&one.path, &mut to_destroy(over)).map_err(refused)?;
+    let (mut file, stamp) = list::open_as(path, &mut to_destroy(over)).map_err(refused)?;
     same(&stamp)?;
-    hide(&one.path, hidden, &file)?;
+    if path != hidden {
+        hide(path, hidden, &file)?;
+    }
     #[cfg(test)]
     assert!(CUT.get() != Some(Cut::Hidden), "cut short by the test");
     let written = if over { write_over(&mut file, stamp.len, p).map_err(refused) } else { p.moved(usize::try_from(stamp.len).unwrap_or(usize::MAX)); Ok(()) };
     #[cfg(test)]
     assert!(CUT.get() != Some(Cut::WrittenOver), "cut short by the test");
-    written.and_then(|()| remove(hidden, &file)).map_err(|left| match show(&one.path, hidden, &file, left) {
+    written.and_then(|()| remove(hidden, &file)).map_err(|left| match show(path, hidden, &file, left) {
         Left::Refused(why) if over => Left::Ruined(why),
         left => left,
     })?;
-    if let Ok(after) = Stamp::of(&file) {
-        seen.insert(one.stamp.clone(), after);
-    }
-    Ok(promise)
+    Ok((promise, Stamp::of(&file).ok()))
 }
 
 /// How the file is opened: to write in it without emptying it (`over`), and, on Windows, to delete
@@ -273,7 +291,7 @@ thread_local! {
 
 /// Deletes the file open as `file`, now at `path` under a name of `hidden`; another one is left.
 #[cfg(unix)]
-pub(super) fn remove(path: &Path, file: &File) -> Result<(), Left> {
+fn remove(path: &Path, file: &File) -> Result<(), Left> {
     if !disk::is_at(file, path) {
         return Err(Left::Changed);
     }
@@ -282,7 +300,7 @@ pub(super) fn remove(path: &Path, file: &File) -> Result<(), Left> {
 
 /// Deletes the file open as `file` (`to_destroy`), whatever is now at its path.
 #[cfg(windows)]
-pub(super) fn remove(_: &Path, file: &File) -> Result<(), Left> {
+fn remove(_: &Path, file: &File) -> Result<(), Left> {
     dispose(file).map_err(refused)
 }
 
@@ -311,8 +329,11 @@ pub(super) fn hide(_: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
 }
 
 /// Its own name, `path`, given back to what is at `hidden`, not deleted for `left`; refused too, that
-/// says where it is.
+/// says where it is. One found under `hidden` (`left_over`) stays there.
 fn show(path: &Path, hidden: &Path, file: &File, left: Left) -> Left {
+    if path == hidden {
+        return left;
+    }
     #[cfg(unix)]
     let _ = file;
     #[cfg(unix)]

@@ -5,8 +5,8 @@
 //! disk; the note goes with the last one deleted or at Cancel, and what is left of it is followed at
 //! the next start, away from the window (`part::tidy`).
 //!
-//! The next start asks nobody about the one under a hidden name, so it deletes it only when nothing is
-//! in doubt: the note is one of ours, and whole; the file is the one written down, by its size and by
+//! The next start asks nobody about the one under a hidden name, which can be whole, so it writes it
+//! over and deletes it, as the job would have, only when nothing is in doubt: the note is one of ours, and whole; the file is the one written down, by its size and by
 //! what tells it from any other on its disk; and the encrypted file is there, and whole. If one of
 //! these is missing the file stays as it is, the log says why, and the note waits for another start; the
 //! user is told, and asked (`Remaining`, `crypt_left`). Those under their own names are only asked
@@ -22,7 +22,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -314,9 +313,9 @@ pub(crate) fn keep(files: &[Remaining]) {
 }
 
 impl One {
-    /// Deleted, if it is the file written down and the encrypted one, `sealed`, is whole.
+    /// Destroyed, if it is the file written down and the encrypted one, `sealed`, is whole.
     fn delete(&self, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> Result<(), String> {
-        let (file, stamp): (File, Stamp) = list::open_as(&self.path, &mut originals::to_destroy(false)).map_err(|e| e.to_string())?;
+        let (file, stamp) = list::open(&self.path).map_err(|e| e.to_string())?;
         if stamp.len != self.len {
             return Err("its size is another".into());
         }
@@ -328,7 +327,9 @@ impl One {
         if !list::open(&path).is_ok_and(|(_, now)| now == whole) {
             return Err(format!("the encrypted file {path:?} is not as it was"));
         }
-        originals::remove(&self.path, &file).map_err(|left| format!("{left:?}"))
+        // Windows: opened again to be written over, which nobody else may have it open for.
+        drop(file);
+        originals::left_over(&self.path, &stamp, &self.path).map_err(|left| format!("{left:?}"))
     }
 
     /// What to ask about it, not deleted and at `path`, its hidden name or its own; `None`, and the log
@@ -371,11 +372,12 @@ impl Remaining {
         self.path != self.hidden
     }
 
-    /// Deleted for good, as the user asked, if it is still the file asked about, and its encrypted
-    /// file, when there was one, is as it was; then its note, if nothing else of it is left.
+    /// Destroyed, as the user asked, if it is still the file asked about, and its encrypted file, when
+    /// there was one, is as it was; then its note, if nothing else of it is left. Cut short too, it has
+    /// the hidden name of the note, where the next start finds it.
     pub(crate) fn delete(&self) -> Result<(), Left> {
         if !part::gone(&self.path) {
-            let (file, stamp) = list::open_as(&self.path, &mut originals::to_destroy(false)).map_err(|e| Left::Refused(e.to_string()))?;
+            let (file, stamp) = list::open(&self.path).map_err(|e| Left::Refused(e.to_string()))?;
             if stamp.len != self.len || self.stamp.as_ref().is_some_and(|found| *found != stamp) {
                 return Err(Left::Changed);
             }
@@ -384,10 +386,9 @@ impl Remaining {
             {
                 return Err(Left::NoCopy);
             }
-            originals::remove(&self.path, &file)?;
             drop(file);
+            originals::left_over(&self.path, &stamp, &self.hidden)?;
             log!("crypt: {:?}, an original of a destruction cut short, deleted as asked", self.path);
-            let _ = part::folder_on_disk(self.path.parent().unwrap_or(Path::new("")));
         }
         settle(&self.note, |one| one.path != self.hidden);
         Ok(())
