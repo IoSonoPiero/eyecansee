@@ -141,6 +141,8 @@ fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// `source::folder_on_disk`, for the names given here.
 pub(super) fn folder_on_disk(dir: &Path) -> Result<bool, Error> {
     #[cfg(test)]
+    step("folder on the disk", dir);
+    #[cfg(test)]
     if NOT_SURE.get() {
         return Ok(false);
     }
@@ -151,8 +153,16 @@ pub(super) fn folder_on_disk(dir: &Path) -> Result<bool, Error> {
     crate::source::folder_on_disk(dir).map_err(Error::Write)
 }
 
+/// Tests: `what` was done to `path`.
+#[cfg(test)]
+pub(super) fn step(what: &'static str, path: &Path) {
+    STEPS.with_borrow_mut(|s| s.push((what, path.into())));
+}
+
 #[cfg(test)]
 thread_local! {
+    /// What was done on this thread, in order (`step`).
+    pub(super) static STEPS: std::cell::RefCell<Vec<(&'static str, PathBuf)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The disk is one that cannot write the names of a folder when asked (`folder_on_disk`).
     pub(super) static NOT_SURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The folder that fails when asked.

@@ -177,7 +177,8 @@ fn refused(e: std::io::Error) -> Left {
 
 /// The file `one` given the name `hidden`, that says nothing, written over (when the first of the way
 /// says so) and deleted. In this order: cut short at any point, it is whole under its own name, or
-/// under one that the next start finds in the note and deletes (`unfinished`). A large one takes long
+/// under one that the next start finds in the note and deletes (`unfinished`); the power gone, too, as
+/// the new name is on the disk before the first byte is written over. A large one takes long
 /// to write over, and one half written over under its own name would be there for good, untold.
 fn file(one: &Original, hidden: &Path, way: (bool, Promise), seen: &mut HashMap<Stamp, Stamp>, p: &Progress) -> Result<Promise, Left> {
     let expected = seen.get(&one.stamp).unwrap_or(&one.stamp).clone();
@@ -221,6 +222,11 @@ fn under(hidden: &Path, path: &Path, expected: &Stamp, (over, promise): (bool, P
     same(&stamp)?;
     if path != hidden {
         hide(path, hidden, &file)?;
+        #[cfg(test)]
+        part::step("named", hidden);
+    }
+    if over {
+        name_on_disk(hidden, &file).map_err(|left| show(path, hidden, &file, left))?;
     }
     #[cfg(test)]
     assert!(CUT.get() != Some(Cut::Hidden), "cut short by the test");
@@ -247,9 +253,22 @@ pub(super) fn to_destroy(over: bool) -> std::fs::OpenOptions {
     how
 }
 
+/// The new name `hidden` of `file` written to the disk: a power cut could give its own back to a file
+/// written over, which would look whole. A folder that cannot be asked (Windows, some disks of other
+/// programs) is no obstacle: the file is, which takes its name along on the disks that keep a journal.
+fn name_on_disk(hidden: &Path, file: &File) -> Result<(), Left> {
+    let sure = part::folder_on_disk(hidden.parent().unwrap_or(Path::new(""))).map_err(|e| match e {
+        super::Error::Write(e) => refused(e),
+        e => Left::Refused(format!("{e:?}")),
+    })?;
+    if sure { Ok(()) } else { file.sync_all().map_err(refused) }
+}
+
 /// The first `len` bytes of `file` written over with random ones, once, and on the disk before this
 /// returns: deleted earlier, the system would never write them.
 fn write_over(file: &mut File, len: u64, p: &Progress) -> std::io::Result<()> {
+    #[cfg(test)]
+    part::step("written over", Path::new(""));
     let random = SystemRandom::new();
     let mut buf = vec![0; 1 << 20];
     let mut todo = len;

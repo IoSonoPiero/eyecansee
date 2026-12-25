@@ -289,3 +289,56 @@ fn promised_for_all_the_items() {
     }
     assert_eq!(least([Promise::Flash, Promise::Gone].into_iter()), Promise::Flash);
 }
+
+/// What was done to the originals in `dir`, in order, since the last time (`part::step`).
+fn steps(dir: &Path) -> Vec<&'static str> {
+    let all = part::STEPS.take();
+    all.into_iter().filter(|(what, path)| *what != "folder on the disk" || path == dir).map(|(what, _)| what).collect()
+}
+
+/// The hidden name is on the disk before a byte is written over, in the job and at the next start: a
+/// power cut then never gives a ruined file its own name back. Where nothing is written over, nobody
+/// waits for that.
+#[test]
+fn the_name_is_on_the_disk_before_it_is_written_over() {
+    const EACH: [&str; 3] = ["named", "folder on the disk", "written over"];
+    let d = Dir::new("order");
+    disk::pretend::mount(&d.0, "ext4");
+    let dir = d.at("in");
+    let two = |name: &str| checked(&[d.put("in/a", b"made up a"), d.put("in/b", b"made up b")], &d.at(name));
+    let ok = two("over.zip.age");
+    steps(&dir);
+    assert!(destroy_with(ok, &Progress::default(), |_| OVER).left.is_empty());
+    // The last one: those deleted, before the note goes.
+    assert_eq!(steps(&dir), [&EACH[..], &EACH, &EACH[1..2]].concat());
+    let ok = two("only deleted.zip.age");
+    steps(&dir);
+    assert!(destroy_with(ok, &Progress::default(), |_| (false, Promise::Gone)).left.is_empty());
+    assert_eq!(steps(&dir), ["named", "named", "folder on the disk"]);
+    // Cut short as it had its name: whether that is on the disk is not known at the next start.
+    let (hidden, note) = super::unfinished::cut(&d, &[d.put("in/a", b"made up a")], "cut.age", true);
+    steps(&dir);
+    crate::crypt::unfinished::finish(&note, &mut Vec::new());
+    assert!(!hidden.exists() && !note.exists());
+    assert_eq!(steps(&dir)[..2], EACH[1..]);
+}
+
+/// A folder that fails as its names are written: the original stays whole, with its own name, and is
+/// told. One that cannot be asked, as those of some disks: written over all the same.
+#[test]
+fn a_folder_that_fails_costs_the_original_nothing() {
+    let d = Dir::new("order-fails");
+    let src = d.put("in/a", b"made up");
+    let ok = checked(std::slice::from_ref(&src), &d.at("fails.age"));
+    part::FAILS.set(Some(d.at("in")));
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    part::FAILS.set(None);
+    assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "{done:?}");
+    assert!(std::fs::read(&src).unwrap() == b"made up" && tree_names(&d.at("in")) == ["a"]);
+    let ok = checked(std::slice::from_ref(&src), &d.at("cannot.age"));
+    let mut open = std::fs::File::open(&src).unwrap();
+    part::NOT_SURE.set(true);
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    part::NOT_SURE.set(false);
+    assert!(done.left.is_empty() && !src.exists() && held(&mut open) != b"made up", "{done:?}");
+}
