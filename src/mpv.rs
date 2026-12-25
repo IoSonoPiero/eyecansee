@@ -446,7 +446,8 @@ pub(crate) fn still_with(input: Input, side: u32, more: &[(&str, &str)]) -> Resu
     })
 }
 
-/// What the file says about itself, read without decoding (container and tracks).
+/// What the file says about itself (container and tracks), read without decoding but for a size
+/// the tracks do not say (`decoded_size`).
 #[derive(Debug, Default)]
 pub struct Info {
     /// Container tags found among `TAGS` (key as written there, value).
@@ -478,7 +479,8 @@ pub const TAGS: &[&str] = &[
     "encoder",
 ];
 
-/// The tags and tracks of a video; no frame is decoded.
+/// The tags and tracks of a video; no frame is decoded, but for a size they do not say
+/// (`decoded_size`).
 pub fn info(input: Input) -> Result<Info, String> {
     // Silent, not without audio: an audio file with "aid=no" has nothing to open (2026-10-30).
     // autoload-files=no: as in `still`.

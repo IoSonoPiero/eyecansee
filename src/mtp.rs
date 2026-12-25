@@ -62,6 +62,7 @@ pub(crate) use busy::{TESTS, copying_for_tests};
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
 pub use left::{Tidied, at_exit};
+pub(crate) use turn::in_words;
 
 /// Device storages with the name shown as a folder.
 type Storages = Vec<(String, Arc<Storage>)>;

@@ -280,11 +280,13 @@ impl Phone {
             }
             let r = {
                 let _waiting = Waiting::start(&self.serial, "upload", path);
-                upload.write_chunk(chunk).await
+                upload.write_chunk(chunk).await.map_err(|e| (e.source, e.partial))
             };
+            #[cfg(test)]
+            let r = turn::pulled(&self.serial).map_or(r, |e| Err((e, None)));
             if let Err(mut e) = r {
-                self.heard("upload", path, &mut e.source).await;
-                return Err((e.source, e.partial));
+                self.heard("upload", path, &mut e.0).await;
+                return Err(e);
             }
             if !upload.holds_session() && window.take().is_some() {
                 windows += 1;
@@ -294,15 +296,18 @@ impl Phone {
         if window.is_none() {
             window = Some(self.turn.lock().await);
         }
+        // Fewer bytes than the file has: mtp-rs's `Io` is then of `data`, not of the link.
+        let whole = upload.bytes_written() == upload.size();
         let mut r = {
             let _waiting = Waiting::start(&self.serial, "upload", path);
-            upload.finish().await
+            upload.finish().await.map_err(|e| (e.source, e.partial))
         };
-        if let Err(e) = &mut r {
-            self.heard("upload", path, &mut e.source).await;
+        if let Err(e) = &mut r
+            && whole
+        {
+            self.heard("upload", path, &mut e.0).await;
         }
         drop(window);
-        let r = r.map_err(|e| (e.source, e.partial));
         if let Some(h) = r.as_ref().ok().copied().or(r.as_ref().err().and_then(|e| e.1)) {
             self.own.mark(h);
         }

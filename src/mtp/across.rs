@@ -248,8 +248,9 @@ impl Phone {
             let t = std::time::Instant::now();
             let found = match to.list_objects(parent).await {
                 Ok(objects) => objects.into_iter().map(|o| (o.filename, o.size, o.handle)).collect::<Vec<_>>(),
-                // The phone is still copying: this reading was given up too.
-                Err(e) => {
+                // The phone is still copying: this reading was given up too. Or it was unplugged.
+                Err(mut e) => {
+                    self.heard(what, path, &mut e).await;
                     log!("phone {}: {what} {path}: destination not read ({e}) in {:.1} s, at {:.0} s", self.serial, t.elapsed().as_secs_f32(), at.as_secs_f32());
                     return Err(e);
                 }

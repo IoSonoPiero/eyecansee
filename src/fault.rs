@@ -92,7 +92,7 @@ fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 51] = [
+pub(crate) const TOLD: [(&str, &str); 53] = [
     (crate::encode::pdf::TOO_LARGE, ""),
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
@@ -148,6 +148,9 @@ pub(crate) const TOLD: [(&str, &str); 51] = [
     ("edit-pick-no-colour", ""),
     ("edit-pick-not-here", ""),
     ("mount-not-allowed", ""),
+    // A phone gone or answering no more, for a file of a job (`Kind::Phone`).
+    (crate::mtp::DISCONNECTED, ""),
+    ("error-phone-timeout", ""),
 ];
 
 /// Ours that are sentences of their own, said on the line under the sentence they explain
@@ -216,6 +219,9 @@ pub(crate) enum Kind {
     Exists,
     InUse,
     BadName,
+    /// A phone gone or answering no more, with the id that says it, whole also where a few words
+    /// go (`mtp::in_words`).
+    Phone(&'static str),
 }
 
 impl Kind {
@@ -231,6 +237,7 @@ impl Kind {
             Kind::Exists => "fault-exists",
             Kind::InUse => "fault-in-use",
             Kind::BadName => "fault-bad-name",
+            Kind::Phone(id) => id,
         }
     }
 
@@ -246,6 +253,7 @@ impl Kind {
             Kind::Exists => "fault-exists-brief",
             Kind::InUse => "fault-in-use-brief",
             Kind::BadName => "fault-bad-name-brief",
+            Kind::Phone(id) => id,
         }
     }
 
@@ -284,6 +292,9 @@ impl Kind {
 /// A full disk while writing the hidden files of a replace (`source::save_names`) says why a
 /// file that fits on the disk did not (#90).
 pub(crate) fn recognise(text: &str) -> Option<(Kind, Option<String>)> {
+    if let Some(id) = crate::mtp::in_words(text) {
+        return Some((Kind::Phone(id), None));
+    }
     let mut kind = os_code(text).and_then(of_code).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
     let path = context_path(text);
     let own = path.as_deref().map(source::name).unwrap_or_default();
@@ -489,10 +500,10 @@ fn under((sentence, apart): (String, Option<String>)) -> String {
 
 impl I18n {
     /// An error that travelled as text, as the user reads it: ours (`said`) in their language,
-    /// any other text as it is.
+    /// a phone's too (`mtp::in_words`), any other text as it is.
     pub(crate) fn told(&self, e: &str) -> String {
         let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
-        let Some(&(_, key)) = TOLD.iter().find(|(k, _)| *k == id) else { return e.to_string() };
+        let Some(&(_, key)) = TOLD.iter().find(|(k, _)| *k == id) else { return crate::mtp::in_words(e).map_or_else(|| e.to_string(), |id| self.t(id)) };
         match key {
             "" => self.t(id),
             "size" => self.t_args(id, &[(key, &value.parse().map_or_else(|_| value.to_string(), |n| crate::human::size(self, n)))]),
@@ -671,7 +682,7 @@ impl I18n {
         if let Some(text) = crate::model_limit::said(self, id, detail, true).or_else(|| crate::occt_engine::said(self, id, detail, true)) {
             return Some(text);
         }
-        recognise(detail).map(|(kind, _)| self.t(&format!("{}-brief", kind.id())))
+        recognise(detail).map(|(kind, _)| self.t(kind.brief_id()))
     }
 
     /// `brief`, of a failed load as the loader gives it (`load_error`).
@@ -741,7 +752,7 @@ impl I18n {
     fn told_brief(&self, e: &str) -> String {
         let said = self.told(e);
         match recognise(e) {
-            Some((kind, _)) if said == e => self.t(&format!("{}-brief", kind.id())),
+            Some((kind, _)) if said == e => self.t(kind.brief_id()),
             _ => said,
         }
     }
@@ -776,7 +787,8 @@ impl I18n {
     fn alone(&self, id: &str, detail: &str, bold: bool) -> String {
         log_alone(id, detail);
         let text = if bold { self.t(id) } else { self.t_plain(id, &[]) };
-        match self.said_plainly(detail, bold) {
+        // Not the phone's own words again: the sentence says them, or they add nothing to it.
+        match self.said_plainly(detail, bold).filter(|_| crate::mtp::in_words(detail).is_none()) {
             Some(why) => format!("{text}\n({why})"),
             None => text,
         }
@@ -1225,6 +1237,41 @@ mod tests {
                 assert!(text.contains("\"a.png\"") && text.contains(&size) && !text.contains(id) && !text.contains("1048576"), "{lang} {id}: {text}");
                 assert!(i18n.error_md(id, "a.png\u{1}1048576").contains(&size), "{lang} {id}");
             }
+        }
+    }
+
+    /// P267 (Piero, 24/12): an error of a phone that travelled as text (a thumbnail, a file of a job,
+    /// a model exported, a video turned) lost its id, and mtp-rs's words were shown as they are,
+    /// "device disconnected". Wherever such a text is shown it is said as the phone unplugged, or as
+    /// one that answers no more, in both languages.
+    #[test]
+    fn p267_a_phone_gone_is_never_said_in_the_words_of_its_library() {
+        use mtp_rs::Error as E;
+        let aborted = || E::Other { detail: "HRESULT 0x800703e3: made up".into() };
+        let all = [(E::Disconnected, true), (aborted(), true), (E::Timeout, false), (E::NoAnswer, false), (E::NoAnswerAfterData, false)];
+        for (e, unplugged) in all {
+            let raw = e.to_string();
+            let words = match unplugged {
+                true => ["The phone was disconnected.", "Il telefono è stato scollegato."],
+                false => ["The phone stopped answering: it may have been disconnected or locked.", "Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato."],
+            };
+            for (lang, words) in ["en", "it"].into_iter().zip(words) {
+                let i18n = I18n::new(lang);
+                assert_eq!(i18n.error("error-detail", &raw), words);
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md("error-detail", &raw)), words);
+                assert_eq!(i18n.told(&raw), words);
+                assert_eq!(i18n.load_error(&format!("{}{raw}", crate::thumb_queue::NOT_TRIED)), words);
+                assert_eq!(i18n.brief("error-detail", &raw).as_deref(), Some(words));
+                let (id, detail) = job_failed("a.mp4", &raw);
+                assert_eq!(i18n.error(id, &detail), i18n.t_args(id, &[("detail", &format!("a.mp4: {words}"))]));
+                for text in [i18n.cannot_load("a.jpg", &raw), under(i18n.not_opened("a.jpg", &raw)), i18n.told_in("error-mount", &raw), i18n.told_plainly("convert-error", &raw, "convert-error-other")] {
+                    assert!(text.contains(words) && !text.contains(&raw), "{lang}: {text}");
+                }
+            }
+        }
+        // Another error of the phone, and one that only names those words, stay as they are.
+        for other in ["device error: GeneralError", "a.jpg: operation timed out", "device disconnected.jpg"] {
+            assert_eq!(recognise(other), None);
         }
     }
 

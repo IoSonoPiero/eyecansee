@@ -349,48 +349,109 @@ fn dotted(at: &At) {
     });
 }
 
-/// P267 (Piero, 24/12): a big file written to the phone when it leaves the USB devices, as with
-/// the cable pulled. No hand needed: once 64 MiB were handed over the phone's "File transfer" is
-/// switched off by adb, and on again once the copy ended (USB debugging on, `adb` installed;
-/// left to the phone itself, "on again" never came: its shell ends with the USB link). The copy
-/// ends saying that the phone was unplugged, or that it answers no more, never with the words of
-/// the USB library ("I/O error: hardware fault or protocol violation" in the window, that day).
-/// Once the phone answers again, a session of its own reads the folder and writes to it.
+/// P267 (Piero, 24/12): a big file written to the phone, then one read from it, when the phone
+/// leaves the USB devices, as with the cable pulled. No hand needed: once 64 MiB went the phone's
+/// "File transfer" is switched off by adb, and on again once the copy ended (USB debugging on, `adb`
+/// installed; left to the phone itself, "on again" never came: its shell ends with the USB link).
+/// The copy ends saying that the phone was unplugged, or that it answers no more, never with the
+/// words of the USB library ("I/O error: hardware fault or protocol violation" in the window, that
+/// day); so does everything asked in the same session after it. Once the phone answers again, a
+/// session of its own reads the folder and writes to it.
 fn unplugged(at: &At) {
     const SIZE: u64 = 1024 * MIB;
+    const READ: u64 = 512 * MIB;
     let serial = at.serial.as_str();
-    let adb = |ask: &[&str]| std::process::Command::new("adb").args(["-s", serial]).args(ask).status();
     in_a_folder(at, "unplugged", |dir| {
-        let cut = session(serial, async |phone| {
+        let (big, there) = (format!("{dir}big.mp4"), format!("{dir}there.mp4"));
+        let bytes = |size| made(size, Arc::new(Mutex::new(Context::new(&SHA256))), std::time::Instant::now());
+        let written = session(serial, async |phone| {
+            phone.upload(&there, READ, None, Box::pin(bytes(READ))).await.unwrap();
             let handed = AtomicUsize::new(0);
-            let data = made(SIZE, Arc::new(Mutex::new(Context::new(&SHA256))), std::time::Instant::now()).inspect(|_| {
+            let data = bytes(SIZE).inspect(|_| {
                 if handed.fetch_add(1, Ordering::Relaxed) == 64 {
-                    println!("file transfer switched off by adb: {:?}", adb(&["shell", "svc", "usb", "setFunctions"]));
+                    transfer_off(serial);
                 }
             });
-            phone.upload(&format!("{dir}big.mp4"), SIZE, None, Box::pin(data)).await
+            let cut = phone.upload(&big, SIZE, None, Box::pin(data)).await;
+            (cut, asked_after(phone, dir, &there).await)
         });
-        println!("the copy cut: {cut:?}");
-        println!("file transfer switched on again by adb: {:?}", adb(&["wait-for-device", "shell", "svc", "usb", "setFunctions", "mtp"]));
+        println!("written: {written:?}");
+        let back = transfer_on(serial);
+        let read = session(serial, async |phone| {
+            let (mut file, mut got) = (phone.download(&there).await?, 0);
+            let cut = loop {
+                match phone.next_chunk(&mut file).await {
+                    Some(Ok(chunk)) => {
+                        if got < 64 * MIB && got + chunk.len() as u64 >= 64 * MIB {
+                            transfer_off(serial);
+                        }
+                        got += chunk.len() as u64;
+                    }
+                    Some(Err(e)) => break Err(e),
+                    None => break Ok(()),
+                }
+            };
+            drop(file);
+            println!("{got} bytes read of {READ}");
+            Ok::<_, Error>((cut, asked_after(phone, dir, &there).await))
+        });
+        println!("read: {read:?}");
         // Until the phone answers again nothing is checked: the folder is deleted at the end
-        // whatever comes of the checks. Asked every second, for two minutes at most.
-        let back = (0..120).find(|_| {
-            let answers = session(serial, async |phone| phone.list("").await).is_ok();
-            if !answers {
-                std::thread::sleep(Duration::from_secs(1));
+        // whatever comes of the checks.
+        let back = [back, transfer_on(serial)];
+        assert_eq!(back, [true; 2], "the phone came back (after the write, after the read)");
+        for (what, (cut, after)) in [("written", written), ("read", read.expect("the file is there"))] {
+            for (what, r) in std::iter::once((what, cut)).chain(after) {
+                let (id, detail) = r.expect_err(what);
+                assert!(matches!(id, super::DISCONNECTED | "error-phone-timeout"), "{what}, said with the library's words: {id}: {detail}");
             }
-            answers
-        });
-        println!("the phone answers again: after {back:?} s");
-        let (id, detail) = cut.expect_err("the phone left while the file was written");
-        assert!(matches!(id, super::DISCONNECTED | "error-phone-timeout"), "said with the library's words: {id}: {detail}");
-        assert!(back.is_some(), "the phone did not come back");
+        }
         session(serial, async |phone| {
             println!("in the folder after it: {:?}", names(phone, dir).await);
             let sent = phone.upload(&format!("{dir}after.mp4"), 7, None, futures_util::stream::iter([Ok("made up".into())])).await;
             assert_eq!((sent, phone.size(&format!("{dir}after.mp4")).await), (Ok(()), Ok(7)), "(sent, its size) a file after the phone came back");
         });
     });
+}
+
+/// The phone's "File transfer" switched off by adb: to the computer it is unplugged. Not waited
+/// for: the copy goes on meanwhile, and is cut with bytes on their way, as by the cable.
+fn transfer_off(serial: &str) {
+    let serial = serial.to_string();
+    std::thread::spawn(move || println!("file transfer switched off by adb: {:?}", adb(&serial, &["shell", "svc", "usb", "setFunctions"])));
+}
+
+/// On again: whether the phone answers after it. Asked every second, for two minutes at most.
+fn transfer_on(serial: &str) -> bool {
+    println!("file transfer switched on again by adb: {:?}", adb(serial, &["wait-for-device", "shell", "svc", "usb", "setFunctions", "mtp"]));
+    let back = (0..120).find(|_| {
+        let answers = session(serial, async |phone| phone.list("").await).is_ok();
+        if !answers {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        answers
+    });
+    println!("the phone answers again: after {back:?} s");
+    back.is_some()
+}
+
+fn adb(serial: &str, ask: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    std::process::Command::new("adb").args(["-s", serial]).args(ask).status()
+}
+
+/// What each call of a session says once the phone went: `there`, a file of `dir`, is known to it.
+async fn asked_after(phone: &Phone, dir: &str, there: &str) -> Vec<(&'static str, Result<(), Error>)> {
+    vec![
+        ("list", phone.list(dir).await.map(drop)),
+        ("thumbnail", phone.thumbnail(there).await.map(drop)),
+        ("details", phone.read_range(there, 0, 4096).await.map(drop)),
+        ("size", phone.size(there).await.map(drop)),
+        ("rename", phone.rename(there, "renamed.mp4").await),
+        ("move", phone.move_into(there, &crate::source::parent(dir.trim_end_matches('/')), "moved.mp4").await),
+        ("new folder", phone.create_dir(&format!("{dir}new/")).await),
+        ("copy inside", phone.copy_inside(there, &format!("{dir}copy.mp4"), &AtomicBool::new(false)).await),
+        ("delete", phone.delete(there).await),
+    ]
 }
 
 #[test]
