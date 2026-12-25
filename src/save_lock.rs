@@ -187,6 +187,13 @@ pub(crate) fn saving_now(op: &Store, path: &str) -> bool {
     saves().now.contains(&key(op, path))
 }
 
+/// Whether this window is saving something of `phone` over itself.
+#[cfg(not(windows))]
+pub(crate) fn saving_there(phone: &crate::mtp::Phone) -> bool {
+    let place = phone_place(phone);
+    saves().now.iter().any(|(at, _)| *at == place)
+}
+
 /// The names of the items of `dir` of `op` this window is saving.
 pub(crate) fn names_in(op: &Store, dir: &str) -> Vec<String> {
     saves().now.iter().filter(|k| is_in(op, dir, k)).map(|k| own_name(k).to_string()).collect()

@@ -150,6 +150,7 @@ impl App {
     /// What the viewer is to hold: the pictures around the one shown, or nothing once it is closed.
     pub(crate) fn hold_for_viewer(&mut self) {
         match self.viewing {
+            Some(_) if self.closing_itself() => {}
             Some(current) => self.prefetch_full(current),
             None => self.beside_pictures_go(),
         }

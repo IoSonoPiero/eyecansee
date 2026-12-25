@@ -45,32 +45,59 @@ pub(super) struct Ways {
     /// The files on their way to it: with one, EyeCanSee closing leaves the session as it is
     /// (`let_go.rs`).
     sending: AtomicUsize,
+    /// The files being written, each until it has its name, or what it left is gone.
+    writing: AtomicUsize,
+    /// "Close anyway": the files on their way stop (`stops`), and no other begins.
+    stop: AtomicBool,
 }
 
+/// Asked by `let_go.rs`, which Windows does not have.
+#[cfg(not(windows))]
 impl Ways {
-    /// Asked by `let_go.rs`, which Windows does not have.
-    #[cfg(not(windows))]
     pub(super) fn sending(&self) -> bool {
         self.sending.load(Ordering::Relaxed) > 0
     }
-}
 
-/// A file on its way to the phone (`Ways::sending`), from before the phone is told of it until
-/// its last byte, however that ends.
-struct Sending<'a>(&'a Ways);
+    pub(super) fn writing(&self) -> bool {
+        self.writing.load(Ordering::SeqCst) > 0
+    }
 
-impl<'a> Sending<'a> {
-    fn start(ways: &'a Ways) -> Self {
-        ways.sending.fetch_add(1, Ordering::Relaxed);
-        Sending(ways)
+    pub(super) fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
     }
 }
 
-impl Drop for Sending<'_> {
+impl Ways {
+    pub(super) fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Whether `upload` stops here: between two windows, or anywhere in a file that goes in one piece.
+    fn stops(&self, upload: &FileUpload) -> bool {
+        self.stopped() && !(upload.is_windowed() && upload.holds_session())
+    }
+}
+
+/// One more in a count of `Ways` while it lives, however that ends: `sending`, from before the
+/// phone is told of a file until its last byte; `writing`, to the end of `send_whole`.
+struct Counted<'a>(&'a AtomicUsize);
+
+impl<'a> Counted<'a> {
+    fn start(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Counted(count)
+    }
+}
+
+impl Drop for Counted<'_> {
     fn drop(&mut self) {
-        self.0.sending.fetch_sub(1, Ordering::Relaxed);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
+
+/// The bytes given to mtp-rs at a time: its windows are of whole MiB, so each ends with a piece,
+/// also those of a save, which comes in one chunk.
+const PIECE: usize = 1 << 20;
 
 /// An upload that failed: what went wrong, and the object it left on the phone.
 pub(super) type Failed = (mtp_rs::Error, Option<ObjectHandle>);
@@ -131,7 +158,10 @@ impl Phone {
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
-        let sending = Sending::start(&self.ways);
+        let (_writing, sending) = (Counted::start(&self.ways.writing), Counted::start(&self.ways.sending));
+        if self.ways.stopped() {
+            return Err(error(mtp_rs::Error::Cancelled));
+        }
         // Refused with the bytes of the file on their way, Android answers nothing more; an empty
         // file is asked too, for the refusal to tell the name.
         if part::asked_first(path) {
@@ -343,14 +373,8 @@ impl Phone {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
                 Err(e) => {
-                    // Cut short (Cancel, a source that failed): what the phone took stays, named.
-                    let _window = match window.take() {
-                        Some(w) => w,
-                        None => self.take_turn().await,
-                    };
-                    let partial = upload.cancel().await;
                     let cause = if e.kind() == std::io::ErrorKind::Interrupted { mtp_rs::Error::Cancelled } else { mtp_rs::Error::Io { message: e.to_string() } };
-                    return Err((cause, partial));
+                    return Err(self.cut(upload, window, cause).await);
                 }
             };
             if window.is_none() {
@@ -359,13 +383,17 @@ impl Phone {
             }
             let r = {
                 let _waiting = Waiting::start(&self.serial, "upload", path);
-                upload.write_chunk(chunk).await.map_err(|e| (e.source, e.partial))
+                self.hand(&mut upload, path, chunk).await
             };
             #[cfg(test)]
             let r = turn::pulled(&self.serial).map_or(r, |e| Err((e, None)));
-            if let Err(mut e) = r {
-                self.heard("upload", path, &mut e.0).await;
-                return Err(e);
+            match r {
+                Ok(true) => {}
+                Ok(false) => return Err(self.cut(upload, window, mtp_rs::Error::Cancelled).await),
+                Err(mut e) => {
+                    self.heard("upload", path, &mut e.0).await;
+                    return Err(e);
+                }
             }
             if !upload.holds_session() && window.take().is_some() {
                 windows += 1;
@@ -391,6 +419,36 @@ impl Phone {
             self.own.mark(h);
         }
         r
+    }
+
+    /// `chunk` given to `upload` a piece at a time: `false` when it stops before the end of it
+    /// (`Ways::stops`).
+    async fn hand(&self, upload: &mut FileUpload, path: &str, mut chunk: Bytes) -> Result<bool, Failed> {
+        loop {
+            #[cfg(test)]
+            if upload.bytes_written() > 0 && !upload.holds_session() {
+                crate::replace::seen::meanwhile::run(&format!("between windows {path}"));
+            }
+            if self.ways.stops(upload) {
+                log!("phone {}: upload of {path}: stopped at {} bytes, EyeCanSee is closing", self.serial, upload.bytes_written());
+                return Ok(false);
+            }
+            let piece = chunk.split_to(chunk.len().min(PIECE));
+            upload.write_chunk(piece).await.map_err(|e| (e.source, e.partial))?;
+            if chunk.is_empty() {
+                return Ok(true);
+            }
+        }
+    }
+
+    /// `upload` cut short for `cause` (a source that failed, EyeCanSee closing), in the turn `window`
+    /// or in one of its own: what the phone took stays, named.
+    async fn cut(&self, upload: FileUpload, window: Option<turn::Turn<'_>>, cause: mtp_rs::Error) -> Failed {
+        let _window = match window {
+            Some(w) => w,
+            None => self.take_turn().await,
+        };
+        (cause, upload.cancel().await)
     }
 }
 

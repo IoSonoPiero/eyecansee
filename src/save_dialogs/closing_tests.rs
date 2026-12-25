@@ -440,7 +440,7 @@ fn the_window_not_shown() {
 
 /// "Close EyeCanSee", then the window no longer shown: it closes as soon as the photo is written, no
 /// frame drawn, whatever else was under way and stops with it. If the save fails it stays open and
-/// asks to be looked at, and a ✕ meanwhile does not close it before the error is seen.
+/// asks to be looked at; a ✕ meanwhile is let go, so that the error stays, and the next one closes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn the_save_ends_with_the_window_not_shown() {
@@ -495,8 +495,14 @@ fn the_save_ends_with_the_window_not_shown() {
         if how == "fails" {
             assert!(commands.contains(&ViewportCommand::Focus) && !commands.contains(&ViewportCommand::Close), "{commands:?}");
             assert!(!closes_now, "closed with the error not seen: {after:?}");
-            pass_drawn(&mut h, &mut frame, time + 0.2, false);
-            assert!(h.app.error.is_some() || h.app.notice.is_some(), "not said");
+            // Drawn at last: that ✕ is not given back, or the error would be seen for one frame.
+            for n in 2..5 {
+                let (after, closes_now) = pass_drawn(&mut h, &mut frame, time + 0.1 * f64::from(n), false);
+                assert!(!closes_now && !after.contains(&ViewportCommand::Close), "closed as the error came up: {after:?}");
+                assert!(h.app.error.is_some() || h.app.notice.is_some(), "not said");
+            }
+            let (after, closes_now) = pass_drawn(&mut h, &mut frame, time + 0.5, true);
+            assert!(closes_now, "the next ✕ held back: {after:?}");
         } else {
             assert!(commands.contains(&ViewportCommand::Close) && closes_now, "{how}: {commands:?}, then {after:?}");
             assert_eq!((size(&dir.join("a.png")), names(&dir)), ((6, 8), vec!["a.png".into(), "b.png".into()]), "{how}");
@@ -726,4 +732,132 @@ fn a_save_as_to_a_phone_closed_anyway() {
     h.key(Key::Enter);
     goes(&mut h);
     assert!(!stop.raised(), "a save to a phone stopped");
+}
+
+/// A phone made of the folder "phone" of `root`, `picture` in it as DCIM/a.png: its serial number, made
+/// up (of no phone), and what to unregister it by.
+#[cfg(not(windows))]
+fn virtual_phone(root: &Path, how: &str, picture: &image::RgbImage) -> (String, u64) {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+    let dcim = root.join("phone/DCIM");
+    std::fs::create_dir_all(&dcim).unwrap();
+    picture.save(dcim.join("a.png")).unwrap();
+    let serial = format!("eyecansee-test-closing-{how}-{}", std::process::id());
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+    let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    (serial, register_virtual_device(&config).location_id)
+}
+
+/// "Close anyway" over a big file on its way to a phone (TELCHIU), a Save and a Save as…: EyeCanSee was
+/// gone at once, half a file there and the session open, and GNOME opening the phone next reset it. The
+/// file stops between two windows, what the phone had of it goes, then the session is closed. The
+/// original is as it was; the turned photo stays on this computer, offered at the next start, and
+/// nothing is said. On mtp-rs's virtual phone, made of folders of this computer.
+#[cfg(not(windows))]
+#[test]
+fn closed_anyway_the_phone_is_let_go() {
+    use mtp_rs::virtual_device::unregister_virtual_device;
+    if own_folder("save_dialogs::closing_tests::closed_anyway_the_phone_is_let_go") {
+        return;
+    }
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Noise, so that its PNG is longer than the first window of a file (8 MiB).
+    let noise = |x: u32, y: u32| (x.wrapping_mul(2_654_435_761).wrapping_add(y.wrapping_mul(40_503)).wrapping_mul(x ^ y | 1) >> 13) as u8;
+    let picture = image::RgbImage::from_fn(2400, 1600, |x, y| image::Rgb([noise(x, y), noise(y, x), noise(x + 7, y + 3)]));
+    for how in ["save-as", "save"] {
+        let root = folder(&format!("closing-phone-{how}"), &[]);
+        let (serial, device) = virtual_phone(&root, how, &picture);
+        let dcim = root.join("phone/DCIM");
+        let before = bytes(&dcim.join("a.png"));
+        let mut h = super::leave_tests::turned_there(Harness::open(&format!("mtp://{serial}/Internal storage/DCIM/")));
+        let (path, store) = (h.app.files()[0].path.clone(), h.app.loader.as_ref().unwrap().store());
+        let crate::source::Store::Mtp(phone) = &store else { panic!("not the phone") };
+        let write = if how == "save" {
+            let write = held(&format!("between windows {}", crate::source::save_names(&path).0));
+            h.app.ask_save();
+            h.until(|a| a.save_ready.is_some(), "the question");
+            frames(&mut h);
+            h.key(enter());
+            write
+        } else {
+            let new = "Internal storage/DCIM/new.png";
+            let (write, stop) = (held(&format!("between windows {new}")), crate::save_stop::Stop::default());
+            h.app.loader.as_ref().unwrap().save(new.into(), std::sync::Arc::new(before.clone()), stop.clone());
+            h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: h.app.base.clone(), path: new.into(), phone: true, stop });
+            // Its turn is no part of this: not asked about.
+            h.app.turn = Default::default();
+            write
+        };
+        h.until(|_| write.begun(), "the first window written");
+        assert_eq!(names(&dcim).len(), 2, "{how}: {:?}", names(&dcim));
+        press_close_anyway(&mut h);
+        goes(&mut h);
+        // The phone goes on once EyeCanSee, ending, has asked it to stop, or has ended.
+        let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let goes_on = std::thread::spawn({
+            let (phone, ended) = (phone.clone(), ended.clone());
+            move || {
+                while !phone.asked_to_stop() && !ended.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                write.go();
+            }
+        });
+        h.app.at_exit();
+        let (left, open) = (names(&dcim), h.app.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(60), phone.session_open()).await }));
+        ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        goes_on.join().unwrap();
+        assert_eq!(left, ["a.png"], "{how}: a piece left on the phone, or the file saved");
+        assert_eq!(open, Ok(false), "{how}: the session is still open");
+        assert!(bytes(&dcim.join("a.png")) == before, "{how}: the original touched");
+        assert!(h.app.error.is_none() && h.app.notice.is_none(), "{how}: something said: {:?}", h.app.error);
+        assert_eq!(crate::kept::start::State::at_start().to_come(), how == "save", "{how}: the photo kept, offered at the next start");
+        drop((h, store));
+        unregister_virtual_device(device);
+    }
+}
+
+/// "Close EyeCanSee" over a photo of a phone being saved: once it is saved nothing more is read of the
+/// phone, neither its new picture for the viewer nor its thumbnail for the grid. Of a big photo (189 MB
+/// on a Redmi Note 9 Pro, 25/12) that read held the phone past the limit, and its session was never
+/// closed. On mtp-rs's virtual phone, made of folders of this computer.
+#[cfg(not(windows))]
+#[test]
+fn nothing_read_of_the_phone_once_closing() {
+    use mtp_rs::virtual_device::unregister_virtual_device;
+    if own_folder("save_dialogs::closing_tests::nothing_read_of_the_phone_once_closing") {
+        return;
+    }
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for how in ["shown", "left"] {
+        let root = folder(&format!("closing-read-{how}"), &[]);
+        let (serial, device) = virtual_phone(&root, how, &image::RgbImage::new(8, 6));
+        let mut h = super::leave_tests::turned_there(Harness::open(&format!("mtp://{serial}/Internal storage/DCIM/")));
+        let write = save_shown(&mut h);
+        if how == "left" {
+            h.key(Key::Escape);
+        }
+        h.app.settings.close_to_grid = false;
+        assert!(!h.close(), "{how}: closed with the photo half written");
+        close_eyecansee(&mut h, "phone", 1);
+        h.until(|a| a.pending.is_empty(), "nothing being read");
+        write.go();
+        let wait = crate::test_wait::Wait::new();
+        while !closing(&h) {
+            wait.check(|| format!("{how}: not closing: saving {:?}, error {:?}", h.app.saving, h.app.error));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.frame(Vec::new());
+            assert!(h.app.pending.is_empty(), "{how}: the picture read again as EyeCanSee closes");
+        }
+        // The folder read again comes just then: neither the picture nor the thumbnails are asked for.
+        let dir = h.app.dir.clone();
+        let Some(Ok(listing)) = h.app.listings.get(&dir) else { panic!("{how}: not listed") };
+        let again = listing.clone();
+        h.app.swap_listing(&dir, again);
+        assert!(h.close(), "{how}: the close held back");
+        assert!(h.app.pending.is_empty(), "{how}: the picture read again in the last frame");
+        assert!(h.app.thumb_state.thumb_queue_key.is_none(), "{how}: the thumbnails asked for again");
+        drop(h);
+        unregister_virtual_device(device);
+    }
 }
