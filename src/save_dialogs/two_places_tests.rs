@@ -9,6 +9,7 @@ use eframe::egui::{Key, Modifiers};
 
 use super::leave_tests::{held_answers, turned, viewed};
 use super::left_tests::Answers;
+use crate::actions::Act;
 use crate::audit_family_1::{Harness, enter, folder, own_folder};
 use crate::kept::{Kept, Send};
 use crate::loader::Msg;
@@ -64,11 +65,12 @@ fn show(h: &mut Harness, place: &Place) {
     h.until(|a| a.zoom_of == Some(i) && matches!(a.full.get(&i), Some(Ok(_))), "a.png shown");
 }
 
-/// Turned by hand: `Act::Transform` waits for a save of the same path of any place.
+/// Turned, as Ctrl+R does.
+#[track_caller]
 fn turn(h: &mut Harness) {
-    h.app.turn = h.app.turn.then(Op::Cw);
+    h.app.act = Some(Act::Transform(Op::Cw, None));
     h.frame(Vec::new());
-    assert!(h.app.turn_unsaved(), "not turned");
+    assert!(h.app.turn_unsaved() && h.app.notice.is_none(), "not turned");
 }
 
 /// The answers given to the app but the ends of saves, those kept in `ends`, until `done`.
@@ -149,6 +151,37 @@ fn the_end_of_a_save_elsewhere_leaves_the_turn() {
     }
     hear(&mut h, Msg::Replaced(b.base.clone(), PATH.into(), Ok(())));
     assert!(h.app.turn.is_none(), "its own end not heard");
+}
+
+/// While a server saves a.png, the one of the same path of another server is turned and saved as ever:
+/// the end of the first takes neither the turn nor the question, and each is written to its own.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn turned_and_saved_while_another_place_saves() {
+    if own_folder("save_dialogs::two_places_tests::turned_and_saved_while_another_place_saves") {
+        return;
+    }
+    let (mut h, [a, b]) = two("places-turned");
+    show(&mut h, &a);
+    turn(&mut h);
+    let end_of_a = save(&mut h);
+    show(&mut h, &b);
+    turn(&mut h);
+    let answers = held_answers(&mut h);
+    let mut ends = Vec::new();
+    h.key_with(Key::S, Modifiers::COMMAND);
+    until(&mut h, &answers, &mut ends, "the question", |a, _| a.save_ready.is_some());
+    hear(&mut h, end_of_a);
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    assert!(h.app.save_ready.is_some() && h.app.turn_unsaved() && h.app.saving.is_empty(), "the question or the turn gone");
+    assert_eq!((a.size(), b.size()), ((6, 8), (8, 6)));
+    h.key(enter());
+    until(&mut h, &answers, &mut ends, "written", |_, ends| ends.len() == 1);
+    hear(&mut h, ends.pop().unwrap());
+    assert!(h.app.saving.is_empty() && h.app.turn.is_none() && h.app.error.is_none());
+    assert_eq!((a.size(), b.size()), ((6, 8), (6, 8)));
 }
 
 /// "Try again" of a picture kept for a server, the same path of another one shown and turned: sent to

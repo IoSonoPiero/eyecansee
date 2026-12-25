@@ -29,11 +29,6 @@ impl Saving {
         !self.0.is_empty() && self.0.contains(&(without_password(base), path.to_string()))
     }
 
-    /// The file `path` of any place.
-    pub(crate) fn has_anywhere(&self, path: &str) -> bool {
-        self.0.iter().any(|(_, p)| p == path)
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

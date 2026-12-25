@@ -183,9 +183,9 @@ impl App {
     /// `path` is still being saved, left or shown, from the viewer or the grid: told, as from the
     /// grid, and `true`. A turn made meanwhile would go when the file is written. Not while the
     /// picture shown is only prepared (`turn_leaving`): turned again, it is not saved. The same path
-    /// being saved in another place too.
+    /// of another place is another file.
     pub(crate) fn told_being_saved(&mut self, path: &str) -> bool {
-        let busy = self.saving.has_anywhere(path) && !(self.turn_leaving() && self.viewed(path));
+        let busy = self.saving.has(&self.base, path) && !(self.turn_leaving() && self.viewed(path));
         if busy {
             self.tell_being_saved(path);
         }
