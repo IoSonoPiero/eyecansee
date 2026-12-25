@@ -53,6 +53,8 @@ pub(crate) mod turn;
 #[cfg(test)]
 mod two_phones;
 mod undo;
+#[cfg(test)]
+pub(crate) use undo::NOT_MOVED;
 mod unexplained;
 mod unseen;
 mod wait;

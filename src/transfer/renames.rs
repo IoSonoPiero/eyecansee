@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use super::{Clip, Planned, Progress, keep_thumbnail, through_pc};
+use super::{Clip, Planned, Progress, across, keep_thumbnail, last_look, through_pc};
 use crate::replaced::Renamed;
 use crate::source::{Deletion, Error, Store, aside_name, name};
 use crate::thumbcache;
@@ -16,21 +16,22 @@ pub(super) fn renamed(clip: &Clip, same: bool, e: &Planned) -> bool {
 }
 
 /// The items of a paste on the same device that a move makes as renames (`renamed_on_device`),
-/// counted in the window as files and bytes (their sizes asked only on a phone, where between its
-/// storages each one is done by the phone and can take minutes, `mtp::across`); the folder they go
+/// counted in the window as files and bytes (their sizes asked only on a phone, whose files change
+/// storage through this computer, `across`, or by the phone itself, `mtp::across`); the folder they go
 /// to is read again after each, so what arrived shows (Piero, 25/11: it showed only at the end).
 /// What is left to copy. Every check that can stop the move was made before (`super::checked`).
 pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool), plan: Vec<Planned>, p: &Progress, gone: &mut Vec<String>) -> Result<Vec<Planned>, Error> {
     let mut copies = Vec::new();
     let renamed = |e: &Planned| renamed(clip, same, e);
     let phone = matches!(to, Store::Mtp(_));
-    // All the sizes first, so the total is right from the start (it grew file by file). A big
-    // file to the phone's other storage is copied through this computer and then deleted
-    // (`through_pc`), decided here, before anything is renamed or put aside.
+    // All the sizes first, so the total is right from the start (it grew file by file). A file to
+    // the phone's other storage is copied through this computer and then deleted (`across`, a big
+    // one `through_pc`), decided here, before anything is renamed or put aside.
     let mut sizes = Vec::new();
     for e in &plan {
-        let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { clip.op.size(&e.0).await.unwrap_or(0) } else { 0 };
-        sizes.push((renamed(e) && !(phone && through_pc::by_computer(size, &e.0, &e.1, None))).then_some(size));
+        let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { last_look::size(clip, &e.0, to, p).await.unwrap_or(0) } else { 0 };
+        let copied = phone && (through_pc::by_computer(size, &e.0, &e.1, None) || across::loses_its_date(&e.0, &e.1, p));
+        sizes.push((renamed(e) && !copied).then_some(size));
     }
     if sizes.iter().any(Option::is_some) {
         p.files_total.store(sizes.iter().flatten().count(), Ordering::Relaxed);
@@ -108,7 +109,7 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
 /// (`source::aside_name`) and is deleted only once `src` has its name; a rename that fails gives
 /// it its name back (TFD, Piero, 16/12: it was deleted first, and lost when the rename failed).
 /// With whether an item is at `dest` now, for the copy of what the rename did not move.
-async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
+pub(super) async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
     if !there || (to.local_file(dest).is_some() && !to.gvfs(dest)) {
         return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there));
     }

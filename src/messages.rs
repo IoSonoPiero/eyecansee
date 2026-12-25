@@ -531,7 +531,8 @@ impl App {
             // that got something new while it moved (#194), or that holds a file not read (L17 of
             // 2026-11-21): the folders that hold them are read again, not shown as cached.
             let failed = p.failed.lock().unwrap().iter().map(|(f, _)| f.clone()).collect::<Vec<_>>();
-            let links = if cut { [p.links_skipped.lock().unwrap().clone(), p.left.lock().unwrap().clone(), failed].concat() } else { Vec::new() };
+            // The files a phone moved one by one left a folder that may have stayed.
+            let links = if cut { [p.links_skipped.lock().unwrap().clone(), p.left.lock().unwrap().clone(), p.in_place.lock().unwrap().iter().cloned().collect(), failed].concat() } else { Vec::new() };
             self.reread_left(ctx, p.tops.get().map_or("", |[from, _]| from), &dir, &links);
             // (The destination, and a folder inside it, are read again just below.)
             if !open.starts_with(&dir) && links.iter().any(|l| l.starts_with(open.as_str())) {

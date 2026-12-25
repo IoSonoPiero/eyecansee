@@ -18,7 +18,7 @@ use crate::source::{Conflict, Deletion, TRASH_DIR};
 #[cfg(target_os = "linux")]
 mod saves;
 
-/// The copy's work: "restore", "long", "long-early", "paste", "paste-raw", "phone" or "move", where (`open`) and the folder there.
+/// The copy's work: "restore", "long", "long-early", "paste", "paste-raw", "phone", "merge" or "move", where (`open`) and the folder there ("merge": the phone's serial).
 const JOB: &str = "EYECANSEE_TEST_CUT_JOB";
 const WHERE: &str = "EYECANSEE_TEST_CUT_WHERE";
 const FOLDER: &str = "EYECANSEE_TEST_CUT_FOLDER";
@@ -37,6 +37,11 @@ pub(crate) fn in_place() {
 thread_local! {
     /// Run before each rename, move and deletion a job of this thread makes.
     static STEP: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `step` run before each of those of this thread from now on; `None`: nothing more.
+pub(crate) fn at_each_step(step: Option<Box<dyn FnMut()>>) {
+    STEP.set(step);
 }
 
 pub(crate) fn before_a_step() {
@@ -88,6 +93,7 @@ fn cut_halfway_job() {
             "paste" => drop(crate::replace::write_file(&op, &format!("{dir}x.jpg"), 6, crate::replace::whole(b"pasted".to_vec()), Some(true)).await),
             "paste-raw" => drop(crate::replace::write_file(&op, &format!("{dir}r.CR2"), 3, crate::replace::whole(b"raw".to_vec()), Some(true)).await),
             "phone" => println!("moved: {:?}", move_on_a_phone(&place).await),
+            "merge" => println!("moved: {:?}", moved(&Phone::with(&place, dir), "from/album/").await),
             _ => {
                 let from = format!("{dir}from/r.CR2");
                 let clip = crate::transfer::Clip { op: op.clone(), base: "made-up://".into(), paths: vec![from.clone()], cut: true, text: String::new() };
@@ -103,9 +109,13 @@ fn cut_halfway_job() {
 /// `from/r.CR2` and its sidecar, if any, moved with Replace onto those of `to/`, folders of a phone
 /// (mtp-rs's virtual one, with a made-up serial) whose storage is the folder `root` of this computer.
 async fn move_on_a_phone(root: &str) -> Result<(), Error> {
-    let phone = Phone::new(root);
+    moved(&Phone::new(root), "from/r.CR2").await
+}
+
+/// `path` of `phone` moved into its `to/`, with Replace.
+async fn moved(phone: &Phone, path: &str) -> Result<(), Error> {
     let (op, base) = (&phone.op, &phone.base);
-    let from = "Internal storage/from/r.CR2".to_string();
+    let from = format!("Internal storage/{path}");
     let clip = crate::transfer::Clip { op: op.clone(), base: base.clone(), paths: vec![from.clone()], cut: true, text: String::new() };
     let replace = [(from, crate::transfer::Choice::Replace)].into();
     crate::transfer::run(&clip, op, base, "Internal storage/to/", &replace, &crate::transfer::Progress::default()).await.1
@@ -322,6 +332,25 @@ fn a_move_on_a_phone_cut_halfway_takes_the_sidecar_along() {
         assert_eq!(rt.block_on(move_on_a_phone(&root.to_string_lossy())), Ok(()));
         assert_eq!(rt.block_on(files(&op, "to/")), ["r.CR2 = raw", xmp], "{tag}");
     }
+}
+
+/// D380: a folder merged into the one there, inside one storage, closed by force between a photo put
+/// aside and its deletion: the next listing of that folder on the phone shows it again with its
+/// sidecar, beside the new one, and what had not gone is still where it was.
+#[test]
+fn sposd_a_merge_on_a_phone_cut_halfway_loses_nothing() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = runtime();
+    let there = [("to/album/r.CR2", "raw there"), ("to/album/r.CR2.xmp", "xmp there"), ("from/album/r.CR2", "raw"), ("from/album/r.CR2.xmp", "xmp")];
+    let (root, op) = disk("merge", &there);
+    // The same phone for the window killed and for this one.
+    let (place, serial) = (root.to_string_lossy(), format!("eyecansee-test-aside-back-merge-{}", std::process::id()));
+    Cut::start("merge", &place, &serial).kill();
+    assert_eq!(rt.block_on(files(&op, "to/album/")), REPLACED[..3], "not closed where it should be");
+    let phone = Phone::with(&place, serial);
+    assert_eq!(listed(&rt, &phone.op, "Internal storage/to/album/"), SEEN[..3]);
+    assert_eq!(rt.block_on(files(&op, "to/album/")), SEEN[..3], "on the phone's disk");
+    assert_eq!(rt.block_on(files(&op, "from/album/")), ["r.CR2.xmp = xmp"]);
 }
 
 /// XMPINT: a photo pasted on a server that does not rename over a file.

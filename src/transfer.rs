@@ -10,6 +10,7 @@ use std::time::Instant;
 use crate::source::{Error, Store, name, parent};
 use crate::thumbcache;
 
+mod across;
 mod by_phone;
 #[cfg(test)]
 mod cancel_server;
@@ -376,7 +377,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let mut leaving = synced::Leaving::new(originals::Sides::new(&sides_of, &copies));
     for (item, list) in copies.iter().zip(lists) {
         let size = list.iter().map(|(_, _, size)| size).sum();
-        let before = p.files.load(Ordering::Relaxed);
+        let before = p.copied();
         let copied = match copy_item(clip, to, item, list, &mut there, p).await {
             Ok(copied) => copied,
             Err(e) => {
