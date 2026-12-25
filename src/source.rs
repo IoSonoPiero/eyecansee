@@ -251,6 +251,7 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
         let mut steps = crate::stick::Steps::new(local_path(op, path));
         while let Some(chunk) = chunks.recv().await {
             let written = match chunk {
+                _ if crate::paste_stop::asked() => Err(crate::paste_stop::CANCELLED),
                 Ok(c) => {
                     let n = c.len();
                     wrote += n as u64;
@@ -271,6 +272,9 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                 return Err(e);
             }
         }
+        // In the tests: Cancel once the last piece is written.
+        #[cfg(test)]
+        crate::paste_stop::asked();
         if let Err(e) = writer.close().await {
             made = made || held && is_open(&mut writer).await;
             return Err(dal_error(e));

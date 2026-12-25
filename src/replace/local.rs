@@ -30,6 +30,7 @@ use std::fs::{File, Metadata, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::paste_stop::Cancel;
 use crate::replaced::Away;
 use crate::source::{self, Error, Store};
 
@@ -42,7 +43,8 @@ pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, chunks: Ch
     // `Store::recover` leaves the hidden file alone, also next to the file a link leads to.
     let saving: Vec<String> = [Some(path.to_string()), store_path(op, &real)].into_iter().flatten().collect();
     let saving = crate::save_lock::saving(op, saving);
-    let r = tokio::task::spawn_blocking(move || replace(&file, &real, chunks, away)).await;
+    let cancel = crate::paste_stop::here();
+    let r = tokio::task::spawn_blocking(move || replace(&file, &real, (chunks, cancel), away)).await;
     drop(saving);
     r.map_err(|e| ("error-detail", e.to_string()))?
 }
@@ -80,14 +82,14 @@ pub(super) fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> 
 /// The work of `write_over`, in a thread where waiting on the disk is fine. `file` is the path
 /// asked for, `real` the file it leads to. A file reached through a link, one with more than one
 /// name, or one written in place is not sent `away`: it is replaced as before (#377).
-fn replace(file: &Path, real: &Path, mut chunks: Chunks, away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+fn replace(file: &Path, real: &Path, (mut chunks, cancel): (Chunks, Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
     let original = match OpenOptions::new().write(true).open(real) {
         Ok(f) => f,
         // Gone since it was seen, or a link that leads nowhere: a new file, written through the
         // link as before (the file it names is made).
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let f = new_file(file, false).map_err(at(file, "write"))?;
-            return write_new(f, file, &mut chunks, None).map(|()| None);
+            return write_new(f, file, (&mut chunks, &cancel), None).map(|()| None);
         }
         Err(e) => return Err(at(real, "open")(e)),
     };
@@ -105,7 +107,7 @@ fn replace(file: &Path, real: &Path, mut chunks: Chunks, away: Option<source::De
         }
         Err(e) => return Err(at(&temp, "write")(e)),
     };
-    write_new(f, &temp, &mut chunks, (!shared).then_some((real, &meta)))?;
+    write_new(f, &temp, (&mut chunks, &cancel), (!shared).then_some((real, &meta)))?;
     // The new file whole: the one it replaces goes to the trash, then the new one takes its name.
     let away = away.filter(|_| !shared && real == file);
     // Windows: what is not content of the old file, kept for the new one (`ReplaceFileW` did it).
@@ -140,10 +142,10 @@ fn replace(file: &Path, real: &Path, mut chunks: Chunks, away: Option<source::De
 
 /// The file of `chunks` written into `f`, just made as `to`, flushed to the disk (as OpenDAL's
 /// writer did: a full disk or a network share that fails says so here at the latest) and, with
-/// `like`, given what the file it replaces has (`keep`). Deleted at any failure.
-fn write_new(mut f: File, to: &Path, chunks: &mut Chunks, like: Option<(&Path, &Metadata)>) -> Result<(), Error> {
+/// `like`, given what the file it replaces has (`keep`). Deleted at any failure, and by `cancel`.
+fn write_new(mut f: File, to: &Path, (chunks, cancel): (&mut Chunks, &Cancel), like: Option<(&Path, &Metadata)>) -> Result<(), Error> {
     let disk = at(to, "write");
-    let r = fill(&mut f, to, chunks, &disk).and_then(|()| {
+    let r = fill(&mut f, to, (chunks, Some(cancel)), &disk).and_then(|()| {
         if let Some((real, meta)) = like {
             keep(&f, real, meta);
         }
@@ -156,14 +158,20 @@ fn write_new(mut f: File, to: &Path, chunks: &mut Chunks, like: Option<(&Path, &
     r
 }
 
-/// The chunks written into `f`, the file `to`.
-fn fill(f: &mut File, to: &Path, chunks: &mut Chunks, disk: &impl Fn(std::io::Error) -> Error) -> Result<(), Error> {
+/// The chunks written into `f`, the file `to`, up to `cancel`: heeded before each.
+fn fill(f: &mut File, to: &Path, (chunks, cancel): (&mut Chunks, Option<&Cancel>), disk: &impl Fn(std::io::Error) -> Error) -> Result<(), Error> {
     let mut steps = crate::stick::Steps::new(to.to_path_buf());
     while let Some(chunk) = chunks.blocking_recv() {
+        if cancel.is_some_and(Cancel::asked) {
+            return Err(crate::paste_stop::CANCELLED);
+        }
         let chunk = chunk.map_err(|e| ("error-detail", e.to_string()))?;
         f.write_all(&chunk).map_err(disk)?;
         steps.wrote(f, chunk.len()).map_err(disk)?;
     }
+    // In the tests: Cancel once the last piece is written.
+    #[cfg(test)]
+    cancel.map(Cancel::asked);
     Ok(())
 }
 
@@ -174,11 +182,12 @@ pub(crate) fn closed_folder(e: &std::io::Error) -> bool {
 }
 
 /// The file of `chunks` written into `real` in place, as up to 0.75.0: a write that fails halfway
-/// leaves it cut, and it is not deleted (in its folder it could not be, either).
+/// leaves it cut, and it is not deleted (in its folder it could not be, either). So Cancel is not
+/// heeded here: what is already read goes on, and a small file arrives whole.
 fn write_in_place(real: &Path, chunks: &mut Chunks) -> Result<(), Error> {
     let disk = at(real, "write");
     let mut f = OpenOptions::new().write(true).truncate(true).open(real).map_err(&disk)?;
-    fill(&mut f, real, chunks, &disk)?;
+    fill(&mut f, real, (chunks, None), &disk)?;
     f.sync_all().map_err(&disk)
 }
 
@@ -538,6 +547,11 @@ mod tests {
         rt.block_on(write_whole(&op, "closed/a.jpg", b"new".to_vec())).unwrap();
         assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
         assert_eq!(std::fs::metadata(closed.join("a.jpg")).unwrap().ino(), ino, "written in place");
+        // A paste cancelled there with all of the file read: it arrives, or the old one would be cut.
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let over = crate::replace::write_replacing(&op, "closed/a.jpg", 5, crate::replace::whole(b"newer".to_vec()), Some(true), None, None);
+        rt.block_on(crate::paste_stop::heeded(&cancel, over)).unwrap();
+        assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"newer");
         let e = rt.block_on(write_whole(&op, "closed/b.jpg", b"new".to_vec())).unwrap_err();
         assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("b.jpg".into()))), "{e:?}");
         assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");
