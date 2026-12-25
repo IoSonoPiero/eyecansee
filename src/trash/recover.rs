@@ -1,0 +1,242 @@
+//! What a "Save", a paste or a move cut short left hidden, tidied up at the listing of its folder
+//! (`Store::recover`), and how long what may be another computer's is left alone. Split from
+//! `trash.rs` on 2026-12-25.
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use super::names::{hidden_there, inner};
+use super::{ASIDE, Deletion, INPLACE, MOVING, NEW, OLD, SAVING};
+use crate::source::{local_path, name, parent, Error, File, Store};
+
+/// How long the new file of a save on a server must stay as it is, same size and same date,
+/// before it is taken for the rest of a save cut short (audit 2.29 (h)).
+const QUIET: Duration = Duration::from_secs(5 * 60);
+
+/// The new files of saves seen on servers (`Store::quiet`): server and path, size and date, and
+/// when this process first saw them so.
+static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BTreeMap::new());
+
+/// Originals of a move, a save or a paste this process may have left under their hidden name
+/// (`Store::left_aside`), by server and path (`Store::aside_key`), each with the key of its
+/// folder and its path (a folder's ending in "/"): theirs is no other computer's move on its way,
+/// so `Store::quiet` answers at once for them, and the next listing of their folder gives the
+/// name back instead of one 5 minutes later (`QUIET`). Each is forgotten as soon as a listing of
+/// its folder does not show it and, asked itself, it is not there either (`Store::unlisted_aside`:
+/// its name given back, or the rename never made): remembered for ever, the original of another
+/// computer's move with that name would have been given its name back at once, halfway through.
+static LEFT_ASIDE: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeMap::new());
+
+/// Whether `file` (`key`: its server and path) was seen with the same size and date at least
+/// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
+/// since, is remembered from `now`. Its date is never compared with this computer's clock: it is
+/// the server's, which may be off, and LIST gives it in the server's time zone, to the minute.
+pub(crate) fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: &str, file: &File, now: Instant) -> bool {
+    let quiet = match seen.get(key) {
+        Some((size, modified, since)) if *size == file.size && *modified == file.modified => now.saturating_duration_since(*since) >= QUIET,
+        _ => {
+            seen.insert(key.to_string(), (file.size, file.modified.clone(), now));
+            false
+        }
+    };
+    // What was seen a day ago and not again: a file gone, or a folder not opened since.
+    seen.retain(|k, (_, _, since)| k == key || now.saturating_duration_since(*since) < 24 * Duration::from_secs(3600));
+    quiet
+}
+
+impl Store {
+    /// Files left by a "Save" or a paste cut short (the app closed, the phone unplugged): a new
+    /// file goes, it may be incomplete; an original whose name is free takes it back. An original
+    /// next to its new version goes where a deletion would: the save had worked (`original_left`,
+    /// SALKILL). A new file alone, its name free and no original waiting, is
+    /// whole: on a phone the original is deleted before the new file is renamed (`replace::
+    /// put_in_place`), and only that rename was missing; it takes the name. A new file that was
+    /// being copied into its image in place (hard links) is whole, and the image may be cut: the
+    /// copy is made again, or the new file takes the name if it is free. A file a paste put aside
+    /// (`aside_name`) is an original too, and the one that gets the name back before an older
+    /// original a save left; next to its new version it is seen under a free name (`asides_back`,
+    /// D328). So is the original a move put aside (`moving_name`, audit F.7 of
+    /// 27/11), a file or a folder, which gets its name back when it is free. Whether it touched
+    /// anything: only then is the folder worth listing again (audit 2.24).
+    pub(crate) async fn recover(&self, dir: &str, leftovers: &[File]) -> bool {
+        self.recover_at(dir, leftovers, Instant::now()).await
+    }
+
+    /// `recover`, `now` by this computer's clock. On a server a new file may be another
+    /// computer's save on its way (`SAVING` holds only this process's): it is touched only once
+    /// it has stayed as it is for a while (`settled`), audit 2.29 (h).
+    pub(crate) async fn recover_at(&self, dir: &str, leftovers: &[File], now: Instant) -> bool {
+        // What a Restore with Replace of this process left aside (D320).
+        let settled = crate::restore_over::settle(self, dir).await;
+        let Ok(names) = self.names(dir).await else { return settled };
+        let (mut touched, mut asides) = (settled, Vec::new());
+        for file in leftovers {
+            let (path, own) = (&file.path, name(&file.path));
+            if settled && !names.contains(own) {
+                continue;
+            }
+            if own.ends_with(ASIDE) {
+                // Gone since the listing: its job is over. FTP may not list it (`unlisted_aside`).
+                if (names.contains(own) || matches!(self, Store::Ftp(_))) && let Some(original) = self.owner(dir, own, &names) {
+                    asides.push((original, file));
+                }
+                continue;
+            }
+            // An original a move put aside on a server may be another computer's move on its way.
+            if (own.ends_with(NEW) || own.ends_with(MOVING)) && !self.quiet(file, now) {
+                log!("recover {path:?}: a server's new file or original put aside, still changing or seen for the first time: left");
+                continue;
+            }
+            let Some(original) = self.owner(dir, own, &names) else {
+                // A cut name whose image is not there: a new file goes, an original stays hidden. On a
+                // phone the new file stays too: its original is deleted before it has the name.
+                if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) {
+                    let r = self.delete(path, Deletion::Permanent).await;
+                    log!("recover {path:?}, its image unknown: {r:?}");
+                    touched = true;
+                }
+                continue;
+            };
+            let original = original.as_str();
+            if SAVING.lock().unwrap().contains(&format!("{dir}{original}")) {
+                continue;
+            }
+            // Another window's save (#130, audit 8/12 F.1).
+            if crate::save_lock::being_saved_at(self, &format!("{dir}{original}")) {
+                log!("recover {path:?}: its image is being saved in another window: left");
+                continue;
+            }
+            // A file a paste put aside is the newer original: it takes the name before a save's.
+            let there = |end| hidden_there(&names, original, end).is_some();
+            let aside = there(ASIDE);
+            let waiting = aside || there(OLD);
+            let r = if own.ends_with(INPLACE) && names.contains(original) {
+                self.copy_again(path, &format!("{dir}{original}")).await
+            } else if own.ends_with(INPLACE) {
+                self.rename(path, original).await.map(|_| ())
+            } else if own.ends_with(NEW) && !waiting && !names.contains(original) {
+                self.rename(path, original).await.map(|_| ())
+            } else if own.ends_with(NEW) {
+                if Box::pin(self.save_in_doubt(dir, original, &names)).await {
+                    log!("recover {path:?}: its original there too, next to a photo that may be another: left");
+                    continue;
+                }
+                self.delete(path, Deletion::Permanent).await
+            } else if !names.contains(original) && !(aside && own.ends_with(OLD)) {
+                self.rename(path, original).await.map(|_| ())
+            } else if own.ends_with(OLD) && names.contains(original) {
+                let Some(r) = Box::pin(self.original_left(dir, original, file, &names, now)).await else { continue };
+                r
+            } else {
+                continue;
+            };
+            log!("recover {path:?}: {r:?}");
+            touched = true;
+        }
+        // Last: a new file or a save's original beside them is told by their hidden names.
+        let back = !asides.is_empty() && self.asides_back(dir, asides, &names, now).await;
+        touched || back
+    }
+
+    /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a
+    /// paste (`save_names`, `aside_name`; #459), that may not have its name back: remembered for
+    /// `quiet` and `unlisted_aside` (`LEFT_ASIDE`).
+    pub(crate) fn left_aside(&self, path: &str) {
+        if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
+            log!("aside: {path:?} may be left hidden, its name given back at the next listing");
+            LEFT_ASIDE.lock().unwrap().insert(key, (folder, path.to_string()));
+        }
+    }
+
+    /// Whether the original at `path` is remembered as `left_aside` (for the tests).
+    #[cfg(test)]
+    pub(crate) fn left_aside_remembered(&self, path: &str) -> bool {
+        self.aside_key(path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k))
+    }
+
+    /// A listing of `dir` read, with its hidden files `leftovers`: the originals `left_aside` in
+    /// it that it does not show are not hidden there (any longer), and are forgotten. The caller
+    /// adds those still there first (`unlisted_aside`).
+    pub(crate) fn seen_aside(&self, dir: &str, leftovers: &[File]) {
+        if LEFT_ASIDE.lock().unwrap().is_empty() {
+            return;
+        }
+        let Some(folder) = self.aside_key(dir) else { return };
+        let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
+        LEFT_ASIDE.lock().unwrap().retain(|key, (f, _)| *f != folder || shown.contains(key));
+    }
+
+    /// The originals `left_aside` in `dir` that its listing (`leftovers`, its hidden files) does
+    /// not show, still there under their hidden name, each asked itself (`Store::there`): an FTP
+    /// server may leave the hidden names out of its listings (vsftpd, `force_dot_files` off by
+    /// default: D14 of 16/12), and such an original was forgotten and stayed hidden for good. For
+    /// `recover`, which gives them their name back. Nothing to ask while none is remembered.
+    pub(crate) async fn unlisted_aside(&self, dir: &str, leftovers: &[File]) -> Vec<File> {
+        let Some(folder) = self.aside_key(dir).filter(|_| !LEFT_ASIDE.lock().unwrap().is_empty()) else { return Vec::new() };
+        let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
+        let asked: Vec<String> = LEFT_ASIDE.lock().unwrap().iter().filter(|(key, (f, _))| *f == folder && !shown.contains(*key)).map(|(_, (_, path))| path.clone()).collect();
+        let mut there = Vec::new();
+        for path in asked {
+            if self.there(&path).await {
+                log!("move: {path:?} left aside, not listed but there");
+                there.push(File { path, size: 0, modified: String::new() });
+            }
+        }
+        there
+    }
+
+    /// What `LEFT_ASIDE` remembers the item at `path` by: its `shared_key`, a folder's without its
+    /// last "/".
+    pub(crate) fn aside_key(&self, path: &str) -> Option<String> {
+        let file = File { path: path.trim_end_matches('/').to_string(), size: 0, modified: String::new() };
+        self.shared_key(&file, crate::devices::on_network)
+    }
+
+    /// Whether a save's new file `file` may be touched: at once where only this computer writes
+    /// (a disk, a phone), on a server or a share of the network once it has stayed as it is
+    /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
+    pub(crate) fn quiet(&self, file: &File, now: Instant) -> bool {
+        let Some(key) = self.shared_key(file, crate::devices::on_network) else { return true };
+        if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
+            return true;
+        }
+        let mut seen = SEEN_NEW.lock().unwrap();
+        let quiet = settled(&mut seen, &key, file, now);
+        if quiet {
+            seen.remove(&key);
+        }
+        quiet
+    }
+
+    /// What a save's new file `file` is remembered by (`quiet`) where other computers may write
+    /// too: its server and its path, or its path on a share of the network mounted as a folder or
+    /// a drive (`network`, audit F.10 of 27/11). `None` where only this computer writes (a disk,
+    /// a phone).
+    pub(super) fn shared_key(&self, file: &File, network: impl Fn(&std::path::Path) -> bool) -> Option<String> {
+        // The server by its address, not by its connection: one dropped when the folder is left
+        // and made anew when it is opened again is the same server.
+        let server = match self {
+            Store::Ftp(s) => s.place(),
+            Store::Sftp(s) => s.place(),
+            Store::Dal(_) => {
+                let local = self.local_file(&file.path)?;
+                return network(&local).then(|| format!("file {}", local.display()));
+            }
+            Store::Mtp(_) => return None,
+        };
+        Some(format!("{server} {}", file.path))
+    }
+
+    /// The whole new file `from`, left by a copy in place cut short, copied into `to` again. Only
+    /// a local file is copied in place; on any other store it is left as it is.
+    async fn copy_again(&self, from: &str, to: &str) -> Result<(), Error> {
+        let detail = |e: &dyn std::fmt::Display| ("error-detail", e.to_string());
+        let Store::Dal(op) = self else { return Err(detail(&"not a local file, left")) };
+        if op.info().scheme() != "fs" {
+            return Err(detail(&"not a local file, left"));
+        }
+        let (from, to) = (local_path(op, from), local_path(op, to));
+        tokio::task::spawn_blocking(move || crate::replace::copy_in_place(&from, &to)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
+    }
+}
