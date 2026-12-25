@@ -134,7 +134,7 @@ async fn sent(root: &Path, store: &Store, left: &Left, way: Option<Way>, rules: 
         }
     };
     let path = match way {
-        Way::Over(how) => crate::replace::replace_checked(store, &path, data, how).await.map(|()| path)?,
+        Way::Over(how) => super::until_in_place(Some(root), Some(&left.file), crate::replace::replace_checked(store, &path, data, how)).await.map(|()| path)?,
         Way::New(to) => new(store, &to, data).await.map(|()| to)?,
     };
     forget_in(root, &left.file);

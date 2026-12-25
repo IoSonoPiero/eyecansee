@@ -495,6 +495,12 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
     Ok(())
 }
 
+tokio::task_local! {
+    /// Done by `swap` as soon as the new file has its name and nothing can take it back: the copy of
+    /// it on this computer goes (`kept::until_in_place`).
+    pub(crate) static IN_PLACE: Box<dyn Fn() + Send + Sync>;
+}
+
 /// The new file written by `write` (given its hidden name) and put in the place of the original,
 /// which goes as `how` says. With `reread` (`read_again`) the new file is read again before the
 /// original is touched, and with its `still` the answer is where the original went. With `seen`, and
@@ -545,17 +551,24 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
         undo(op, path, &new, &old).await;
         return Err(e);
     }
+    let back_if_refused = strict && how == source::Deletion::TrashFolder;
+    if !back_if_refused {
+        let _ = IN_PLACE.try_with(|done| done());
+    }
     let held = watch.as_ref().map(went::Watch::held);
     if how == source::Deletion::Permanent {
         saving.over(op, path, &old).await;
     }
     #[cfg(test)]
-    crate::aside_back::tests::in_place();
+    {
+        crate::aside_back::tests::in_place();
+        seen::meanwhile::run(&format!("in place {path}"));
+    }
     // The new image is in place: if the original cannot go, it stays hidden until the next start
     // or the next save (`save_left`), or (`strict`) everything goes back as it was.
     if let Err(e) = put_away(op, &old, own, how).await {
         log!("save {path:?}: original kept as {old:?}: {e:?}");
-        if strict && how == source::Deletion::TrashFolder {
+        if back_if_refused {
             back(op, path, &new, &old).await;
             return Err(trash_failed(e));
         }

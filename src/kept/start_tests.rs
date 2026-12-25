@@ -109,6 +109,28 @@ fn as_it_was_it_is_sent() {
     }
 }
 
+/// EyeCanSee ends once the version has the name of the original: it is not offered again at the start
+/// after, except where the sending could still be taken back (the original to the trash).
+#[test]
+fn in_place_it_is_offered_no_more() {
+    let place = Place::new("in-place");
+    let root = place.dir.join("edits");
+    for (name, send, stays) in [("made-up-again.jpg", Send::Again, 0), ("made-up-over.jpg", Send::Replace, 1)] {
+        place.put(name, "old");
+        let folder = root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        Note { path: format!("p/{name}"), ..note(Original::Unknown, send) }.write(&folder).unwrap();
+        std::fs::write(folder.join(name), "edited").unwrap();
+        let left = Left::of(&folder).unwrap();
+        let how = if send == Send::Again { Deletion::Permanent } else { Deletion::TrashFolder };
+        let ((tx, rx), at) = (std::sync::mpsc::channel(), root.clone());
+        crate::replace::seen::meanwhile::once(&format!("in place p/{name}"), move || tx.send(super::super::note::left_in(&at).len()).unwrap());
+        place.send(&left, Some(Way::Over(how))).unwrap().unwrap();
+        assert_eq!((rx.try_recv(), place.get(name).as_deref()), (Ok(stays), Some("edited")), "{send:?}");
+        assert!(super::super::note::left_in(&root).is_empty(), "{send:?}: still kept once sent");
+    }
+}
+
 /// The original read by the save, then changed by another program without changing its size, the
 /// folder listed again, and the connection gone before the save could see it: the note says what
 /// was read, not what was listed, so the next start asks (audit 24/12, F.1). Nothing listed, as
