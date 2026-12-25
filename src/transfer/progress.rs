@@ -89,6 +89,8 @@ pub struct Progress {
     /// The files a move copied, with the bytes that arrived: one no longer of that size when its
     /// original would go stays (`originals::remove_file`, SPG; `last_look`).
     pub last: super::last_look::Last,
+    /// The dates of the files of a phone or a server, for their copies.
+    pub(crate) dates: super::dates::Dates,
     /// Why, on FTP: the first folder of the move that could not be told from a link
     /// (`originals::Links::on_ftp`, `ftp::stopped`); said under their count (NOMSP).
     pub kept_why: OnceLock<Error>,

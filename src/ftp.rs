@@ -93,6 +93,8 @@ pub struct Server {
     no_mlst: AtomicBool,
     /// The links the listings showed, to folders and to files (`is_known_link`).
     links: Mutex<HashSet<String>>,
+    /// The dates in the last folders listed (`listed_date`).
+    dates: Mutex<stamp::Dates>,
     /// Its greeting names a server whose LIST writes every link as one (`tree::lists_links`).
     lists_links: AtomicBool,
 }
@@ -330,7 +332,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), lists_links: AtomicBool::new(false) });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false) });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -477,12 +479,14 @@ impl Server {
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
         let (mut listing, mut links) = (Listing::default(), Vec::new());
-        for f in self.entries(dir).await? {
+        let items = self.entries(dir).await?;
+        self.saw_dates(dir, &items);
+        for f in items {
             let at = format!("{dir}{}", f.name);
             let is_dir = self.entry_is_dir(&at, &f).await;
             let size = if is_dir { f.size } else { self.file_size(&at, &f).await };
             let path = format!("{at}{}", if is_dir { "/" } else { "" });
-            let modified = f.modified.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_default();
+            let modified = f.seconds().map(|s| s.to_string()).unwrap_or_default();
             if f.link {
                 links.push(path.clone());
             }
@@ -531,7 +535,9 @@ impl Server {
     }
 
     pub async fn names(&self, dir: &str) -> Result<HashSet<String>, Error> {
-        Ok(self.entries(dir).await?.into_iter().map(|f| f.name).collect())
+        let items = self.entries(dir).await?;
+        self.saw_dates(dir, &items);
+        Ok(items.into_iter().map(|f| f.name).collect())
     }
 
     /// `names`, each with whether it is a folder (`Store::entries`); a link is followed.

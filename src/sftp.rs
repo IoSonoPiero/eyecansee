@@ -445,7 +445,10 @@ impl Server {
                     found.push((format!("{path}/"), 0));
                     todo.push(format!("{path}/"));
                 } else {
-                    real.mtime.into_iter().for_each(|date| p.last.dated(&path, date.into()));
+                    if let Some(date) = real.mtime {
+                        p.last.dated(&path, date.into());
+                        p.dates.saw(&path, &date.to_string());
+                    }
                     found.push((path, real.size.unwrap_or(0)));
                 }
                 p.found.fetch_add(1, Ordering::Relaxed);

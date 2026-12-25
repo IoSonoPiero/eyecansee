@@ -61,6 +61,13 @@ pub(super) struct Item {
     pub front: Option<Front>,
 }
 
+impl Item {
+    /// Its date in Unix seconds; 0 where the listing gives none.
+    pub(super) fn seconds(&self) -> Option<i64> {
+        self.modified.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64)
+    }
+}
+
 impl From<File> for Item {
     fn from(f: File) -> Self {
         Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false, listed: false, sure: false, written: None, front: None }

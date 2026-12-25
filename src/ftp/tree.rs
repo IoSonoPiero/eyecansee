@@ -424,9 +424,13 @@ impl Server {
                         todo.push((format!("{path}/"), Some(dots.here.clone())));
                     }
                 } else {
-                    // Of MLSD alone, as MLST has it: LIST gives the minute or the day.
-                    let date = f.modified.duration_since(std::time::UNIX_EPOCH).ok().filter(|_| f.sized && !f.link);
-                    date.into_iter().for_each(|date| p.last.dated(&path, date.as_secs() as i64));
+                    if let Some(date) = f.seconds() {
+                        p.dates.saw(&path, &date.to_string());
+                        // Of MLSD alone, as MLST has it: LIST gives the minute or the day.
+                        if f.sized && !f.link {
+                            p.last.dated(&path, date);
+                        }
+                    }
                     match self.whole_size(&path, f).await {
                         Ok(size) => found.push((path, size)),
                         Err(e) if e.0 == SILENT => return Err(e),
