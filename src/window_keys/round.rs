@@ -3,11 +3,18 @@
 //! come as the window gives them: Shift is a key of its own, held or let go between two presses.
 
 use super::*;
-use crate::audit_family_1::{Order, modifier_events, tab_events};
+use crate::audit_family_1::{Order, modifier_events, own_folder_with, tab_events};
 
 /// Where the keys are: the control that has the keyboard, and the place in the grid (its item) or
 /// in the panels.
 pub(crate) type At = (Option<egui::Id>, String);
+
+/// Every stop of `stops` has a name for a screen reader; the ones without are all told at once.
+#[track_caller]
+fn all_named(h: &mut Harness, what: &str, stops: &[egui::Id]) {
+    let nameless = h.nameless(stops);
+    assert!(nameless.is_empty(), "{what}: {} stops of Tab without a name for a screen reader:\n  {}", nameless.len(), nameless.join("\n  "));
+}
 
 fn at(h: &Harness) -> At {
     let a = &h.app;
@@ -61,7 +68,7 @@ const SHIFTS: [(Shift, Order); 3] = [(Shift::Held, Order::Linux), (Shift::EachTi
 
 /// The round of Tab from where it closes, then Shift+Tab with Shift held, twice round, and pressed
 /// anew each time, once round (as Windows gives it, three controls only) (`SHIFTS`): the same controls the other way round, and Tab ahead again as before. The round
-/// has `least` controls at least: it is given back.
+/// has `least` controls at least, each with a name for a screen reader (`all_named`): it is given back.
 #[track_caller]
 pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) -> Vec<At> {
     h.ctx.enable_accesskit();
@@ -72,6 +79,8 @@ pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) -> Vec<At> {
         round.iter().map(name).collect::<Vec<_>>().join(" | ")
     };
     println!("ROUND {what}: {} stops\n  ahead: {}", ahead.len(), named(&ahead));
+    let stops: Vec<_> = ahead.iter().filter_map(|a| a.0).collect();
+    all_named(h, what, &stops);
     assert!(ahead.len() >= least, "{what}: Tab goes through {} controls, not {least}: {}", ahead.len(), named(&ahead));
     let mut wrong = Vec::new();
     for (shift, order) in SHIFTS {
@@ -142,6 +151,41 @@ pub(crate) fn file_named(h: &mut Harness, name: &str) {
     assert!(called.iter().all(|n| !["Unknown", "Slider", "ScrollBar"].contains(&n.as_str())), "{name}: a control without a name: {called:?}");
 }
 
+/// egui names its own controls in English whatever the language, and leaves a link on two rows
+/// with a stop without a name (`tab_order::name_egui_controls`): in Italian each stop of the
+/// windows that have them is said in Italian.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn eguis_own_controls_in_italian() {
+    if own_folder_with("window_keys::round::eguis_own_controls_in_italian", &[("EYECANSEE_LANG", std::ffi::OsStr::new("it"))]) {
+        return;
+    }
+    let mut h = on_grid("round-italian-guide");
+    h.key(Key::F1);
+    assert!(h.app.help.open, "F1 did not open the guide");
+    in_italian(&mut h, "guide", &["Chiudi", "Guida"]);
+    let mut h = on_grid("round-italian-new");
+    h.app.new_image = Some(crate::new_image::Form::new());
+    in_italian(&mut h, "New image", &["Colore"]);
+}
+
+/// The stops of the round of Tab in the window just opened: `wanted` among their names, none of
+/// egui's own in English.
+#[track_caller]
+fn in_italian(h: &mut Harness, what: &str, wanted: &[&str]) {
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    h.ctx.enable_accesskit();
+    let stops: Vec<_> = round_ahead(h, what).into_iter().filter_map(|a| a.0).collect();
+    all_named(h, what, &stops);
+    let names = h.names();
+    let said: Vec<_> = stops.iter().filter_map(|id| names.get(&id.accesskit_id()).map(String::as_str)).collect();
+    for name in wanted {
+        assert!(said.contains(name), "{what}: no stop called {name}: {said:?}");
+    }
+    let english: Vec<_> = said.iter().filter(|n| ["Close window", "Color"].contains(n)).collect();
+    assert!(english.is_empty(), "{what}: in English: {english:?}");
+}
+
 /// A 3D model and a drawing in the viewer, with their own bars; then Measure on.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -172,6 +216,9 @@ fn controls(h: &Harness) -> Vec<egui::Id> {
 /// of this computer, and may change meanwhile.
 #[track_caller]
 fn ends_meet(h: &mut Harness, what: &str) {
+    h.ctx.enable_accesskit();
+    h.frame(Vec::new());
+    all_named(h, what, &controls(h));
     for (shift, order) in SHIFTS {
         let all = controls(h);
         let (first, n) = (all[0], all.len());

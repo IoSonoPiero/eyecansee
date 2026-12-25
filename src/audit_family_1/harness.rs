@@ -383,6 +383,25 @@ impl Harness {
         nodes.iter().map(|(id, n)| (*id, own(n).or_else(|| by.get(n.labelled_by().first()?)?.clone()).unwrap_or_else(|| format!("{:?}", n.role())))).collect()
     }
 
+    /// Those of the controls `ids` a screen reader has no name for (`Context::enable_accesskit`
+    /// first), each with its kind, its place, what it holds and its hint, which are no names: a
+    /// field would be called by what is typed in it, a slider by its number.
+    pub fn nameless(&mut self, ids: &[egui::Id]) -> Vec<String> {
+        self.frame(Vec::new());
+        let nodes: std::collections::HashMap<_, _> = self.told.take().expect("no accessibility tree").nodes.into_iter().collect();
+        let own = |n: &egui::accesskit::Node| {
+            let name = if n.role() == egui::accesskit::Role::Label { n.value() } else { n.label() };
+            name.is_some_and(|l| !l.trim().is_empty())
+        };
+        let named = |n: &egui::accesskit::Node| own(n) || n.labelled_by().iter().any(|by| nodes.get(by).is_some_and(own));
+        let said = |id: &egui::Id| match nodes.get(&id.accesskit_id()) {
+            Some(n) if named(n) => None,
+            Some(n) => Some(format!("{:?} {id:?} at {:?}, value {:?}, hint {:?}", n.role(), self.ctx.read_response(*id).map(|r| r.rect), n.value(), n.placeholder())),
+            None => Some(format!("not told {id:?}")),
+        };
+        ids.iter().filter_map(said).collect()
+    }
+
     /// Nothing has the keyboard, as after a click on the body of a window.
     pub fn blur(&mut self) {
         self.ctx.memory_mut(|m| {
