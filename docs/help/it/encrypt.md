@@ -27,7 +27,7 @@ Un riquadro in basso a destra mostra l'avanzamento.
 
 - **Annulla** durante una cifratura o una decifratura la ferma: nessun file nuovo resta a metà. Gli originali, o il file cifrato che stavi aprendo, restano come sono.
 - **Annulla** durante la distruzione degli originali si ferma dopo il file in corso. Quelli già distrutti non tornano: sono nel file cifrato. Gli altri restano come sono.
-- Se la distruzione si interrompe e un originale resta sul disco, EyeCanSee te lo dice al prossimo avvio e ti chiede se eliminarlo. Lo stesso vale per gli originali a cui non era ancora arrivato.
+- Se la distruzione si interrompe, al prossimo avvio EyeCanSee finisce di distruggere il file a cui stava lavorando, senza chiedere, se il file cifrato c'è ed è integro. Se non può, ti dice che l'originale è rimasto e ti chiede se eliminarlo. Chiede anche per gli originali a cui non era ancora arrivato.
 
 Se intanto chiudi EyeCanSee (la ✕ della finestra), prima te lo chiede. **Continua la cifratura** (**Continua la distruzione** mentre distrugge gli originali, **Continua la decifratura** durante una decifratura; evidenziato, anche con **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo ferma come fa **Annulla**, ed EyeCanSee si chiude appena il lavoro si è fermato.
 

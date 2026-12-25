@@ -27,7 +27,7 @@ A box at the bottom right shows the progress.
 
 - **Cancel** during an encryption or a decryption stops it: no new file is left half written. The originals, or the encrypted file you were opening, stay as they are.
 - **Cancel** while the originals are being destroyed stops after the current file. Those already destroyed do not come back: they are in the encrypted file. The others stay as they are.
-- If the destruction is interrupted and an original stays on the disk, EyeCanSee tells you at the next start and asks whether to delete it. The same goes for the originals it had not reached yet.
+- If the destruction is interrupted, at the next start EyeCanSee finishes destroying the file it was working on, without asking, if the encrypted file is there and whole. If it cannot, it tells you that the original is still there and asks whether to delete it. It also asks about the originals it had not reached yet.
 
 If you close EyeCanSee (the window's ✕) meanwhile, it asks first. **Keep encrypting** (**Keep destroying** while the originals are being destroyed, **Keep decrypting** during a decryption; highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it as **Cancel** does, and EyeCanSee closes as soon as the work has stopped.
 
