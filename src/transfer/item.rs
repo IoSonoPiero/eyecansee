@@ -117,6 +117,7 @@ pub(super) fn writing_guard(to: &Store, dest: &str) -> Option<crate::batch::Writ
 /// already there (`replace::write_file`): a copy that fails leaves nothing, and a file it was
 /// replacing as it was (#90).
 pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
+    super::fat::fits(to, dest, size, p)?;
     // Inside the same phone: copied by the phone itself. Through the computer the upload would
     // hold the phone while waiting for the download of the same file from it.
     if let (Store::Mtp(a), Store::Mtp(b)) = (from, to)

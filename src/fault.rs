@@ -37,6 +37,19 @@ pub(crate) const REPLACED_TRASH: &str = "error-replaced-trash";
 /// the system's own refusal of a name (`Kind::BadName`).
 pub(crate) const NAME_NOT_HERE: &str = "fault-bad-name";
 
+/// A file not copied because the disk of arrival (FAT) holds none so large, with the name: told
+/// before the copy (`transfer::fat`), as the system's own refusal after 4 GB (`Kind::TooLarge`).
+pub(crate) const TOO_LARGE_HERE: &str = "fault-too-large";
+
+/// The refusals told before the system gives them, sent with the name alone.
+fn foreseen(id: &str) -> Option<Kind> {
+    match id {
+        NAME_NOT_HERE => Some(Kind::BadName),
+        TOO_LARGE_HERE => Some(Kind::TooLarge),
+        _ => None,
+    }
+}
+
 /// A transfer whose connection was lost once its data had started moving (`ftp::once`): not
 /// tried again, the chunks sent are gone. Sent as "name\u{1}", said with the name, as `SERVER_CUT`.
 pub(crate) const TRANSFER_LOST: &str = "error-transfer-lost";
@@ -459,8 +472,8 @@ impl I18n {
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| id == NOT_OPENED) {
             return self.not_opened(name, raw).0;
         }
-        if id == NAME_NOT_HERE {
-            return self.fault(Kind::BadName, Some(detail));
+        if let Some(kind) = foreseen(id) {
+            return self.fault(kind, Some(detail));
         }
         // What stopped a deletion on FTP, with its name (NOMSP).
         if let Some(text) = crate::ftp::stopped::said(self, id, detail, false) {
@@ -565,8 +578,8 @@ impl I18n {
         if detail == crate::decode::MAGICK_MISSING {
             return Some(self.t("magick-missing-brief"));
         }
-        if id == NAME_NOT_HERE {
-            return Some(self.t("fault-bad-name-brief"));
+        if let Some(kind) = foreseen(id) {
+            return Some(self.t(kind.brief_id()));
         }
         if let Some(text) = crate::model_limit::said(self, id, detail, true).or_else(|| crate::occt_engine::said(self, id, detail, true)) {
             return Some(text);
@@ -591,7 +604,7 @@ impl I18n {
         if ALONE.contains(&id) {
             return self.alone(id, detail, true);
         }
-        if id == NAME_NOT_HERE {
+        if foreseen(id).is_some() {
             return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
         }
         if let Some(text) = crate::ftp::stopped::said(self, id, detail, true) {
@@ -815,6 +828,20 @@ mod tests {
             assert_eq!(i18n.error(NAME_NOT_HERE, "Beach 12:30.png"), i18n.error("error-detail", refused), "{lang}");
             assert_eq!(i18n.error_md(NAME_NOT_HERE, "Beach 12:30.png"), i18n.error_md("error-detail", refused), "{lang}");
             assert_eq!(i18n.brief(NAME_NOT_HERE, "Beach 12:30.png"), i18n.brief("error-detail", refused), "{lang}");
+        }
+    }
+
+    /// A file too large for a FAT disk, told before the copy, is said as the system's own refusal
+    /// after 4 GB (EFBIG; the codes of Windows are others).
+    #[cfg(unix)]
+    #[test]
+    fn too_large_told_before_said_as_the_systems_refusal() {
+        let refused = "Unexpected (permanent) at write, context: { service: fs, path: out/made up.mp4 } => File too large (os error 27)";
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            assert_eq!(i18n.error(TOO_LARGE_HERE, "made up.mp4"), i18n.error("error-detail", refused), "{lang}");
+            assert_eq!(i18n.error_md(TOO_LARGE_HERE, "made up.mp4"), i18n.error_md("error-detail", refused), "{lang}");
+            assert_eq!(i18n.brief(TOO_LARGE_HERE, "made up.mp4"), i18n.brief("error-detail", refused), "{lang}");
         }
     }
 

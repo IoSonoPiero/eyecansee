@@ -87,6 +87,9 @@ pub(super) async fn not_copied(op: &Store, from: &str, (to, dest): (&Store, &str
         // The trash refused the file it would replace (#377).
         Fail::Stop(e) if e.0 == crate::fault::REPLACED_TRASH => p.not_replaced.lock().unwrap().push((from.to_string(), dest.to_string(), e)),
         Fail::Stop(e) if left_to_say((from, dest), &e, p) => {}
+        // Told before a byte (`fat::fits`): the other files are copied; alone, the copy stops, as when
+        // the disk refused it.
+        Fail::Stop(e) if e.0 == crate::fault::TOO_LARGE_HERE && p.files_total.load(Ordering::Relaxed) > 1 => p.failed.lock().unwrap().push((from.to_string(), e)),
         // Not all there once written.
         Fail::Stop(e) if e.0 == crate::source::arrived::NOT_WHOLE => super::not_whole::left_out(from, (to, dest), e, p).await?,
         Fail::Stop(e) => return Err(e),

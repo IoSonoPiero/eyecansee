@@ -410,6 +410,11 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     // meanwhile stays, audit of 16/12, D15) and the item stays where it was put.
     let was = stamp(to).unwrap_or(Stamp(Vec::new()));
     u.size.fetch_add(was.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).sum(), Ordering::Relaxed);
+    // Back on a FAT disk, a file too large for it: refused now, in the system's words, not after 4 GB.
+    let most = was.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).max().unwrap_or(0);
+    if from.parent().is_some_and(|dir| !crate::crypt::holds(crate::crypt::file_system(dir).as_deref(), most)) {
+        return Err(failed(std::io::Error::from_raw_os_error(if cfg!(windows) { 223 } else { 27 })));
+    }
     // One left by a close that did not wait, or another window's copy back on its way, is not touched.
     let hidden = (0..).map(|n| crate::trash::back_name(from, n)).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
     let mut made = Vec::new();
@@ -1230,6 +1235,23 @@ mod tests {
         println!("{report:?}; photo.jpg back: {back:?}; new.jpg, arrived meanwhile: {new:?}; photo.jpg still there: {}", far.join("sub/photo.jpg").exists());
         let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&far));
         assert_eq!((back.as_deref(), new.as_deref()), (Some("moved, made up"), Some("theirs, made up")));
+    }
+
+    /// A moved file of 4 GiB (sparse) going back to a disk that is FAT now: refused before a byte
+    /// is written, nothing made there, the file stays where it was put. Made-up names.
+    #[test]
+    fn too_large_for_fat_refused_before_the_copy_back() {
+        let dir = folder("fat").canonicalize().unwrap();
+        let (from, to) = (dir.join("fat/big.mp4"), dir.join("b/big.mp4"));
+        std::fs::File::create(&to).unwrap().set_len(4 << 30).unwrap();
+        crate::crypt::pretend::mount(&dir.join("fat"), "vfat");
+        let u = Undoing::default();
+        let r = back_with(&from, &to, &u, |_, _| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices)));
+        let (there, left, written) = (to.exists(), std::fs::read_dir(dir.join("fat")).unwrap().count(), u.bytes.load(Ordering::Relaxed));
+        let _ = std::fs::remove_dir_all(&dir);
+        let Err(Some(Why::Failed(why))) = r else { panic!("{r:?}") };
+        assert!(matches!(crate::fault::recognise(&why), Some((crate::fault::Kind::TooLarge, _))), "{why}");
+        assert_eq!((there, left, written), (true, 0, 0));
     }
 
     /// D15 (audit of 16/12): another program makes an item with the item's name at its place

@@ -50,6 +50,9 @@ pub struct Progress {
     /// copy (`place`), each once: a message at the end names them (CTN). A folder of the user
     /// with that name cannot be told from a trash, so it is left out too.
     pub trash_left: Mutex<Vec<String>>,
+    /// The file system of the disk of arrival (`crypt::file_system`), asked once, at the first
+    /// file FAT would not hold (`fat::fits`).
+    pub disk: OnceLock<Option<String>>,
     /// The items of the plan made in the folder of arrival, by their names there, in the order
     /// made: the UI selects the last one (#323). Not what is copied below a folder.
     pub made: Mutex<Vec<String>>,

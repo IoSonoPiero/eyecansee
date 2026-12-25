@@ -16,6 +16,7 @@ mod dated_phone;
 #[cfg(all(test, unix))]
 mod end_space;
 mod exact;
+mod fat;
 #[cfg(test)]
 mod free_taken;
 #[cfg(test)]

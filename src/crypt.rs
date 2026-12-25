@@ -34,6 +34,9 @@ mod tests;
 mod unfinished;
 mod verify;
 
+pub(crate) use disk::{FAT_MOST, file_system, holds};
+#[cfg(test)]
+pub(crate) use disk::pretend;
 pub(crate) use part::{Part, tidy, tidying};
 pub(crate) use unfinished::{Remaining, keep};
 pub(crate) use verify::Checked;

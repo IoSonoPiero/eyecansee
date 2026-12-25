@@ -9,7 +9,7 @@ use super::Error;
 /// Left free beyond the new file.
 const MARGIN: u64 = 16 << 20;
 /// FAT keeps the size of a file in 32 bits.
-const FAT_MOST: u64 = u32::MAX as u64;
+pub(crate) const FAT_MOST: u64 = u32::MAX as u64;
 
 /// Whether the disk of `dir` has room for `size` bytes more; not known counts as yes.
 pub(super) fn room(dir: &Path, size: u64) -> Result<(), Error> {
@@ -27,7 +27,13 @@ fn fits(free: Option<u64>, size: u64) -> Result<(), Error> {
 /// Whether the disk of `dir` takes a file of `size` bytes: asked before starting, not found out
 /// after 4 GB.
 pub(super) fn file_fits(dir: &Path, size: u64) -> Result<(), Error> {
-    if size > FAT_MOST && is_fat(file_system(dir).as_deref()) { Err(Error::TooLargeForDisk) } else { Ok(()) }
+    if holds(file_system(dir).as_deref(), size) { Ok(()) } else { Err(Error::TooLargeForDisk) }
+}
+
+/// Whether a file system, `kind` as `file_system` gives it, takes a file of `size` bytes: all but
+/// FAT do, and one not known is tried.
+pub(crate) fn holds(kind: Option<&str>, size: u64) -> bool {
+    size <= FAT_MOST || !is_fat(kind)
 }
 
 fn is_fat(kind: Option<&str>) -> bool {
@@ -43,14 +49,22 @@ fn folder(dir: &Path) -> &Path {
 /// Linux, "ntfs", "fat32" on Windows. `None` when it does not say, and, on Windows, for a place on the
 /// network: it says "ntfs" too, whatever the disk of the other computer is (Linux says "cifs", "nfs4").
 #[cfg(not(windows))]
-pub(super) fn file_system(dir: &Path) -> Option<String> {
+pub(crate) fn file_system(dir: &Path) -> Option<String> {
+    #[cfg(test)]
+    if let Some(kind) = pretend::kind(dir) {
+        return Some(kind);
+    }
     let real = folder(dir).canonicalize().ok()?;
     let mounts = std::fs::read_to_string("/proc/self/mounts").ok()?;
     crate::devices::mount_kind(&mounts, &real.to_string_lossy()).map(str::to_ascii_lowercase)
 }
 
 #[cfg(windows)]
-pub(super) fn file_system(dir: &Path) -> Option<String> {
+pub(crate) fn file_system(dir: &Path) -> Option<String> {
+    #[cfg(test)]
+    if let Some(kind) = pretend::kind(dir) {
+        return Some(kind);
+    }
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
     let whole = std::path::absolute(folder(dir)).ok()?;
@@ -310,6 +324,33 @@ pub(crate) fn mounted_in<'a>(_: impl Iterator<Item = &'a Path>) -> Vec<(PathBuf,
     Vec::new()
 }
 
+/// Folders the tests give a file system of their own.
+#[cfg(test)]
+pub(crate) mod pretend {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Each folder, its file system, and how many times it was asked.
+    static DISKS: Mutex<Vec<(PathBuf, &str, usize)>> = Mutex::new(Vec::new());
+
+    /// `dir`, a real path, is on a disk of `kind` from now on.
+    pub(crate) fn mount(dir: &Path, kind: &'static str) {
+        DISKS.lock().unwrap().push((dir.to_path_buf(), kind, 0));
+    }
+
+    pub(super) fn kind(dir: &Path) -> Option<String> {
+        let mut disks = DISKS.lock().unwrap();
+        let disk = disks.iter_mut().find(|d| dir.starts_with(&d.0))?;
+        disk.2 += 1;
+        Some(disk.1.to_string())
+    }
+
+    /// How many times the file system of `dir` was asked.
+    pub(crate) fn asked(dir: &Path) -> usize {
+        DISKS.lock().unwrap().iter().find(|d| d.0 == dir).map_or(0, |d| d.2)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +370,16 @@ mod tests {
         assert!(is_fat(Some("vfat")) && is_fat(Some("fat32")) && is_fat(Some("fat")));
         assert!(!is_fat(Some("exfat")) && !is_fat(Some("ntfs")) && !is_fat(None));
         assert!(file_system(&std::env::temp_dir()).is_some_and(|k| !k.is_empty()));
+    }
+
+    /// 4 GiB less a byte is the largest file of FAT; the others, and a disk not known, take any.
+    #[test]
+    fn four_gib_not_on_fat() {
+        let gib4 = 4u64 << 30;
+        for fat in ["vfat", "msdos", "fat", "fat32"] {
+            assert!(holds(Some(fat), gib4 - 1) && !holds(Some(fat), gib4), "{fat}");
+        }
+        assert!([Some("exfat"), Some("ntfs"), Some("fuseblk"), None].into_iter().all(|kind| holds(kind, gib4)));
     }
 
     #[cfg(target_os = "linux")]
