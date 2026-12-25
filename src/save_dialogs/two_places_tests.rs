@@ -396,3 +396,78 @@ fn two_save_as_end_each_its_own() {
         assert!(a.world.wrote(name).is_some() && b.world.wrote(name).is_some(), "{case}: {name} not in both");
     }
 }
+
+/// Two addresses that may lead to one file hold a second save of it back, and only that: each save
+/// still ends by its own address. Servers, phones and disks made up.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_file_by_two_addresses_is_held_back() {
+    if own_folder("save_dialogs::two_places_tests::one_file_by_two_addresses_is_held_back") {
+        return;
+    }
+    let mut h = Harness::new(&folder("places-addresses", &["b.png"]));
+    let one = "sftp://tester@one.invalid/";
+    for (first, second, held) in [
+        (one, "ftps://tester@one.invalid/", true),
+        ("ftp://one.invalid/", one, true),
+        (one, "sftp://tester@ONE.invalid/", true),
+        (one, "sftp://tester@one.invalid:22/", true),
+        // Another account may see the same folders, or others: held back all the same.
+        (one, "sftp://other@one.invalid/", true),
+        (r"Z:\", r"\\made-up\photos\", true),
+        (r"\\made-up\photos\", r"\\MADE-UP\Photos\", true),
+        (one, "sftp://tester@two.invalid/", false),
+        (one, "/", false),
+        ("mtp://made-up-1/", "mtp://made-up-2/", false),
+        ("mtp://one.invalid/", one, false),
+        (r"Y:\", r"Z:\", false),
+        (r"\\made-up\photos\", r"\\made-up\films\", false),
+    ] {
+        h.app.saving.clear();
+        h.app.saving.begin(first, PATH);
+        h.app.base = second.into();
+        assert_eq!(h.app.told_being_saved(PATH), held, "{first} {second}: turned");
+        assert_eq!(h.app.notice.take().is_some(), held, "{first} {second}: told");
+        assert_eq!((h.app.saves_in(second, PATH), h.app.saves_in(second, "up/")), (held, held), "{first} {second}: deleted, renamed or moved");
+        assert!(!h.app.told_being_saved("up/b.png") && !h.app.saves_in(second, "down/"), "{first} {second}: another file");
+        h.app.saving.end(second, PATH);
+        assert!(h.app.saving.has(first, PATH) && !h.app.saving.has(second, PATH), "{first} {second}: ended by the other address");
+    }
+}
+
+/// a.png being saved, and the same server opened by another address: there it is neither turned nor
+/// saved, and it is told; once the save ended it is, as ever.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn saved_once_through_two_addresses() {
+    if own_folder("save_dialogs::two_places_tests::saved_once_through_two_addresses") {
+        return;
+    }
+    let (mut h, [a, _]) = two("places-one-server");
+    let other = Place { store: a.store.clone(), world: a.world.clone(), base: "sftp://tester@ONE.invalid:22/".into() };
+    show(&mut h, &a);
+    turn(&mut h);
+    let end_of_a = save(&mut h);
+    show(&mut h, &other);
+    h.app.act = Some(Act::Transform(Op::Cw, None));
+    h.frame(Vec::new());
+    assert!(!h.app.turn_unsaved() && h.app.notice.take().is_some(), "turned under the save of the other address");
+    // The message is gone, and the keys are the viewer's again.
+    let closed = |h: &mut Harness| (0..3).for_each(|_| h.frame(Vec::new()));
+    closed(&mut h);
+    // Turned already when that save began: Ctrl+S waits for it, and the turn stays to save.
+    h.app.turn = crate::transform::Turn::default().then(Op::Cw);
+    h.key_with(Key::S, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert_eq!(h.app.saving.len(), 1, "saved twice at once");
+    assert!(h.app.notice.take().is_some(), "not told");
+    assert!(h.app.turn_unsaved(), "the turn gone");
+    closed(&mut h);
+    hear(&mut h, end_of_a);
+    assert!(h.app.saving.is_empty());
+    still_to_save(&mut h);
+    let end = save(&mut h);
+    hear(&mut h, end);
+    assert!(h.app.saving.is_empty() && h.app.turn.is_none() && h.app.error.is_none(), "{:?}", h.app.error);
+    assert_eq!(a.size(), (8, 6), "not turned twice");
+}

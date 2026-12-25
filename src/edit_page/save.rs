@@ -245,7 +245,7 @@ impl App {
     pub(super) fn why_not_overwrite(&self, w: &Window) -> Option<String> {
         // The original still being saved (a turn saved from the viewer, sent to a phone or a
         // server): that is the reason, not its format (#376).
-        let saving = w.place.as_ref().is_some_and(|p| self.saving.has(&p.base, &w.path));
+        let saving = w.place.as_ref().is_some_and(|p| self.saving.holds(&p.base, &w.path));
         let busy = || saving.then(|| self.i18n.t_args("edit-overwrite-busy", &[("name", &crate::save_dialogs::md(source::name(&w.path)))]));
         self.why_never_overwrite(w).or_else(busy)
     }

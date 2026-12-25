@@ -11,6 +11,25 @@ pub(crate) fn same_place(a: &str, b: &str) -> bool {
     a == b || without_password(a) == without_password(b)
 }
 
+/// `a` and `b` may lead to the same files: the same place, or one server or network share by two
+/// addresses. Only to hold a second save of a file back (both would write the same hidden file):
+/// the end of a save goes by `same_place`. Two accounts of one server are held back too.
+fn may_be_same_place(a: &str, b: &str) -> bool {
+    // ponytail: a server's name against its number, and two drive letters of one share, are not
+    // seen; a letter counts as any share. The identity of the server or of the volume would tell.
+    let server = |base: &str| {
+        let url = url::Url::parse(base).ok().filter(|u| matches!(u.scheme(), "ftp" | "ftps" | "sftp"))?;
+        url.host_str().map(str::to_ascii_lowercase)
+    };
+    let share = |base: &str| base.starts_with(r"\\");
+    let letter = |base: &str| matches!(base.as_bytes(), [l, b':', ..] if l.is_ascii_alphabetic());
+    same_place(a, b)
+        || server(a).is_some_and(|host| server(b) == Some(host))
+        || (share(a) && letter(b))
+        || (letter(a) && share(b))
+        || (share(a) && a.eq_ignore_ascii_case(b))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Saving(HashSet<(String, String)>);
 
@@ -29,6 +48,12 @@ impl Saving {
         !self.0.is_empty() && self.0.contains(&(without_password(base), path.to_string()))
     }
 
+    /// `path` of the place `base` is held back: it, or what may be the same file by another address,
+    /// is being saved.
+    pub(crate) fn holds(&self, base: &str, path: &str) -> bool {
+        self.iter().any(|(b, p)| p == path && may_be_same_place(b, base))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -42,10 +67,9 @@ impl Saving {
         self.0.iter().map(|(base, path)| (base.as_str(), path.as_str()))
     }
 
-    /// The paths of those of the place `base`.
-    pub(crate) fn of(&self, base: &str) -> impl Iterator<Item = &str> {
-        let base = without_password(base);
-        self.iter().filter(move |(b, _)| *b == base).map(|(_, path)| path)
+    /// The paths held back in the place `base` (`holds`).
+    pub(crate) fn held_in(&self, base: &str) -> impl Iterator<Item = &str> {
+        self.iter().filter(move |(b, _)| may_be_same_place(b, base)).map(|(_, path)| path)
     }
 
     #[cfg(test)]

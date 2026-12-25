@@ -979,6 +979,10 @@ fn close_eyecansee(h: &mut Harness, case: &Case, (base, asked): (String, String)
         h.app.close_pdf_pages();
         h.app.open_convert(h.app.files().iter().find(|f| f.path.ends_with("a.png")).map(|f| f.path.clone()));
         h.frame(Vec::new());
+        // The same path of another place is another file.
+        h.app.tx.send(Msg::Saved("sftp://elsewhere.invalid/".into(), asked.clone(), Ok(asked.clone()))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.convert.is_some() && h.app.ending.quit_jobs.saves.len() == 1, "{tag}: the file let go ended by the file of another place");
         h.app.tx.send(Msg::Saved(base, asked, stopped())).unwrap();
         (0..2).for_each(|_| h.frame(Vec::new()));
         assert!(h.app.convert.is_some() && h.app.ending.quit_jobs.saves.is_empty(), "{tag}: the end of the file let go");

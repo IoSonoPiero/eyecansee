@@ -34,8 +34,8 @@ impl App {
     /// (ending in "/"), a file in it at any depth.
     pub(crate) fn saves_in(&self, base: &str, path: &str) -> bool {
         match path.ends_with('/') {
-            true => self.saving.of(base).any(|p| p.starts_with(path)),
-            false => self.saving.has(base, path),
+            true => self.saving.held_in(base).any(|p| p.starts_with(path)),
+            false => self.saving.holds(base, path),
         }
     }
 
@@ -58,7 +58,7 @@ impl App {
     /// The message of a photo still being saved, about the files in `busy` that are.
     fn tell_saves_under_way(&mut self, base: &str, busy: &[String]) {
         let saved = |p: &&str| busy.iter().any(|b| b == *p || (b.ends_with('/') && p.starts_with(b.as_str())));
-        let mut files: Vec<&str> = self.saving.of(base).filter(saved).collect();
+        let mut files: Vec<&str> = self.saving.held_in(base).filter(saved).collect();
         files.sort();
         let name = files.first().map_or(String::new(), |p| md(source::name(p)));
         let text = self.i18n.t_args("batch-busy", &[("n", &files.len().to_string()), ("name", &name)]);
@@ -95,7 +95,7 @@ impl App {
     /// The item of the folder `dir` of `base` that `from` would replace, or merge into, if it is, or
     /// holds, a file being saved. With other capitals too, which some places take for one name.
     fn replaced_while_saved(&self, base: &str, dir: &str, from: &str) -> Option<String> {
-        self.saving.of(base).find_map(|p| {
+        self.saving.held_in(base).find_map(|p| {
             let rest = p.strip_prefix(dir)?;
             let (first, folder) = rest.split_once('/').map_or((rest, ""), |(first, _)| (first, "/"));
             (from.ends_with('/') != folder.is_empty() && source::same_name(first, source::name(from))).then(|| format!("{dir}{first}{folder}"))

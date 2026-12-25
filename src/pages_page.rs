@@ -161,7 +161,7 @@ impl App {
     /// The file of the window: the one the viewer has, else read, once no save of it is under way.
     fn read_for_pages(&mut self, ctx: &egui::Context, w: &mut Window) {
         let come = match &w.file {
-            File::Wait if self.saving.has(&self.base, &w.path) => return,
+            File::Wait if self.saving.holds(&self.base, &w.path) => return,
             File::Wait => match self.frames.read.get(&w.path).filter(|s| matches!(***s, Sequence::Pages(_))) {
                 Some(seq) => Ok(seq.clone()),
                 None => {

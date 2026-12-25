@@ -202,7 +202,7 @@ impl App {
         }
         let Some(loader) = &self.loader else { return };
         // Images still being saved stay out: they would be turned twice.
-        let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.has(&self.base, p));
+        let (busy, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.saving.holds(&self.base, p));
         // One folder: the reason, if any, is the same for all.
         let refused = paths.first().and_then(|p| loader.no_overwrite(p));
         let (ok, skipped): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| refused.is_none() && self.may_turn(p, op));
@@ -311,7 +311,7 @@ impl App {
             && self.files().get(current).is_some_and(|f| {
                 self.loader.as_ref().is_some_and(|l| l.can_overwrite(&f.path))
                     && self.can_change(&f.path)
-                    && !self.saving.has(&self.base, &f.path)
+                    && !self.saving.holds(&self.base, &f.path)
                     && (encode::saves_back(self.real_name(&f.path)) || crate::video_turn::turned_by(&f.path, transform::Op::Cw))
                     && !source::in_trash(&f.path)
             })
@@ -353,7 +353,7 @@ impl App {
             self.forget_leaving();
             // Being saved already: that is why, whatever else it is.
             let shown = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
-            if let Some(path) = shown.filter(|p| self.turn_changed() && self.save_ready.is_none() && self.saving.has(&self.base, p)) {
+            if let Some(path) = shown.filter(|p| self.turn_changed() && self.save_ready.is_none() && self.saving.holds(&self.base, p)) {
                 self.tell_being_saved(&path);
                 return;
             }
