@@ -191,7 +191,7 @@ impl App {
         log!("kept copy {:?}: to {:?} {:?}, {way:?}", left.file, crate::address::without_password(&left.note.base), left.note.path);
         let (tx, come) = std::sync::mpsc::channel();
         run.now = Some((left.clone(), come));
-        // The window is not closed under it (`window_close`), and the status bar says it.
+        // The window is not closed under it (`quit_jobs`), and the status bar says it.
         self.saving.begin(&left.note.base, left.note.path.clone());
         let ctx = ctx.clone();
         self.rt.spawn(async move {
@@ -215,11 +215,14 @@ impl App {
                 Step::Ask(q) => {
                     self.kept_start.question = Some(q);
                     self.saving.end(&left.note.base, &left.note.path);
+                    // Not sent yet: a close waiting for it is called off, for the question to be read.
+                    self.a_save_failed();
                 }
                 Step::Failed(e, broke) => {
                     log!("kept copy {:?}: not sent: {} {}", left.file, e.0, e.1);
                     self.saving.end(&left.note.base, &left.note.path);
                     run.failed.push((left, e, broke));
+                    self.a_save_failed();
                 }
                 Step::Done(path, phone) => {
                     run.done.push((source::name(&path).to_string(), left.on_phone()));

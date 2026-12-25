@@ -237,7 +237,7 @@ pub(crate) struct State {
     /// Found at the start, until the grid is in front for the first time.
     pub(super) waiting: Vec<PathBuf>,
     /// Those of the window: open while there is one.
-    pub(super) rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
     /// Delete… asked about these.
     pub(super) deleting: Option<Vec<Left>>,
     /// To be sent once the master password of the servers is given.

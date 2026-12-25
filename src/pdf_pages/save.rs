@@ -251,11 +251,9 @@ impl App {
     }
 
     /// The window's ✕ over the page: `true` when it is held here. Changes not saved are asked about
-    /// first; a new file being made is given up, as by its Cancel, for nothing was written; one
-    /// being written over the original is waited for, then what the ✕ asked is done: a second ✕
-    /// closes EyeCanSee, which waits for it by itself (`Drop for App`). While Save as or Extract
-    /// writes its new file the ✕ is not this page's: `quit_jobs` asks about it first, as for every
-    /// Save as… (`close_during_jobs`).
+    /// first; a new file being made is given up, as by its Cancel, for nothing was written. While a
+    /// file is written, over the original or a new one, the ✕ is not this page's: `quit_jobs` asks
+    /// about it first, as for every save (`close_during_jobs`).
     pub(crate) fn pdf_pages_on_x(&mut self, ctx: &egui::Context) -> bool {
         if !self.pdf_pages_shown() || self.pdf_pages.save.dropped {
             return false;
@@ -273,13 +271,11 @@ impl App {
             self.pdf_pages.save.let_go.push(to);
             self.pdf_pages.save.step = Step::Idle;
         }
-        if let Step::Writing(job, _) = &mut self.pdf_pages.save.step {
-            if job.then.is_some() && !step_back {
-                return false;
-            }
-            log!("pdf pages: close while {:?} is written: after it", job.to.path);
-            job.then = Some(after);
-        } else if self.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()) {
+        // Over one still written over the original: the close of "Close anyway".
+        if matches!(self.pdf_pages.save.step, Step::Writing(..)) {
+            return false;
+        }
+        if self.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()) {
             log!("pdf pages: close with changes not saved: asking first");
             self.pdf_pages.save.step = Step::Leaving(after);
         } else if step_back {
@@ -526,7 +522,7 @@ impl App {
                 log!("pdf pages: {asked:?}: ERROR {id} {detail}");
                 // After "Close EyeCanSee" (a file a phone is given whole): it stays open, the
                 // error to be read, as after any Save as… that failed.
-                self.save_as_failed();
+                self.a_save_failed();
                 self.error = Some(self.i18n.save_failed(&(id, detail.clone())));
             }
         }

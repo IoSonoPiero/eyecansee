@@ -707,6 +707,16 @@ quit-save-as-ask = { $to ->
             { "**" }Un salvataggio è ancora in corso.**
 
             Se chiudi adesso, EyeCanSee **si chiude appena il file è salvato**.
+        [many]
+            { "**" }Il salvataggio di { $n } file è ancora in corso.**
+
+            Se chiudi adesso, EyeCanSee **si chiude appena sono tutti salvati**.
+        [mixed]
+            { "**" }Alcuni salvataggi sono ancora in corso.**
+
+            Se chiudi adesso:
+            - quelli che stanno già scrivendo sull'originale **vengono finiti**, poi EyeCanSee si chiude
+            - gli altri **vengono annullati**, e i loro originali **restano come sono**
        *[other]
             { "**" }Un salvataggio è ancora in corso.**
 
@@ -715,6 +725,23 @@ quit-save-as-ask = { $to ->
             - il file a metà **viene tolto**
     }
 quit-save-as-no = Continua il salvataggio
+# La ✕ della finestra un'altra volta, mentre EyeCanSee aspetta quel salvataggio.
+quit-save-stuck-ask = { $to ->
+        [many]
+            { "**" }I salvataggi non sono ancora finiti.**
+
+            Se chiudi lo stesso, le modifiche non ancora salvate **possono andare perse** e un file nuovo **può restare a metà**. Gli originali **non si perdono**: se ne manca uno, riapri quella cartella.
+        [new]
+            { "**" }Il salvataggio non è ancora finito.**
+
+            Se chiudi lo stesso, il file nuovo **può restare a metà**.
+       *[one]
+            { "**" }Il salvataggio non è ancora finito.**
+
+            Se chiudi lo stesso, il file nuovo **può restare a metà**. L'originale **non si perde**: se manca, riapri quella cartella.
+    }
+quit-save-stuck-no = Continua ad aspettare
+quit-save-stuck-yes = Chiudi lo stesso
 quit-delete-ask = **Un'eliminazione è ancora in corso.**
 
     Se chiudi adesso, l'eliminazione **viene interrotta**:

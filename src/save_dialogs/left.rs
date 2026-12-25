@@ -3,7 +3,7 @@
 //! left at once, and the save goes on by itself, over its own file, also with another place open.
 //! What still has to be asked (the new file loses quality, the original would be deleted for good,
 //! too large for the memory) is asked where the user is by then; the ✕ of EyeCanSee asks first
-//! (`quit_jobs::Job::Save`).
+//! (`quit_jobs::Job::Save`), and waits for one being written (`Job::Write`).
 
 use std::sync::Arc;
 
@@ -251,7 +251,15 @@ impl App {
         self.turn_leaving() || self.left_saves.iter().any(Left::unwritten)
     }
 
-    /// "Close EyeCanSee" during it: nothing is written, and the picture still shown is not asked
+    /// How many files are being saved over themselves, from whatever page and in whatever place: those
+    /// of `App::saving` but the ones a Save from the viewer only prepares (`quit_jobs`).
+    pub(crate) fn saves_being_written(&self) -> usize {
+        let shown = |base: &str, path: &str| self.turn_leaving() && self.place_open(base) && self.viewed(path);
+        self.saving.iter().filter(|(base, path)| !shown(base, path) && !self.left_saves.iter().any(|l| l.unwritten() && l.at(base, path))).count()
+    }
+
+    /// "Close EyeCanSee" while one is prepared: nothing of it is written, and the picture still
+    /// shown is not asked
     /// about again.
     pub(crate) fn drop_saves_prepared(&mut self) {
         if self.turn_leaving() {

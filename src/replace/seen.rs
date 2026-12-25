@@ -92,7 +92,35 @@ pub(crate) mod meanwhile {
         TODO.lock().unwrap_or_else(PoisonError::into_inner).push((path.to_string(), Box::new(f)));
     }
 
-    pub(in crate::replace) fn run(path: &str) {
+    /// The next save of `path` stops half way, until the test lets it go.
+    pub(crate) struct Held {
+        begun: std::sync::mpsc::Receiver<()>,
+        go: std::sync::mpsc::Sender<()>,
+    }
+
+    impl Held {
+        /// The save has come half way: once, `true`.
+        pub(crate) fn begun(&self) -> bool {
+            self.begun.try_recv().is_ok()
+        }
+
+        pub(crate) fn go(&self) {
+            self.go.send(()).unwrap();
+        }
+    }
+
+    /// As `once`: half way it waits for `Held::go` (a limit as a net, and none once `Held` is gone).
+    pub(crate) fn held(path: &str) -> Held {
+        let ((tx, begun), (go, rx)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        once(path, move || {
+            let _ = tx.send(());
+            // The runtime's other tasks go on.
+            let _ = tokio::task::block_in_place(|| rx.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)));
+        });
+        Held { begun, go }
+    }
+
+    pub(crate) fn run(path: &str) {
         let mut todo = TODO.lock().unwrap_or_else(PoisonError::into_inner);
         let found = todo.iter().position(|(p, _)| p == path).map(|n| todo.remove(n).1);
         drop(todo);

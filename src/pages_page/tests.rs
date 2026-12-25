@@ -460,3 +460,29 @@ fn one_save_of_a_file_at_a_time() {
     h.until(|a| a.saving.is_empty(), "the page removed");
     assert_eq!(greys("pages-held", "scan.tif"), [10, 30]);
 }
+
+/// "Close anyway" while a page is taken out: the document is there, whole, when opened again.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_the_document_is_there() {
+    use crate::audit_family_1::{own_folder_phases, phase};
+    use crate::save_dialogs::closing_tests::{left_half_written, opened_again};
+    if own_folder_phases("pages_page::tests::closed_anyway_the_document_is_there", &[], &["close", "open"]) {
+        return;
+    }
+    let file = guard().join("pages-anyway").join("scan.tif");
+    if phase() == "open" {
+        assert!(opened_again(&file) == scan(3), "not the document of before");
+        return;
+    }
+    let mut h = viewed("pages-anyway", 3, 1);
+    h.app.settings.local_permanent = true;
+    let write = crate::replace::seen::meanwhile::held(&h.app.files()[0].path);
+    open(&mut h, Op::Remove);
+    h.key(Key::Enter);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let yes = h.app.i18n.t_args("pages-remove-yes", &[("n", "1")]);
+    click(&mut h, &yes);
+    h.until(|_| write.begun(), "the document being written");
+    left_half_written(h, write, &file);
+}

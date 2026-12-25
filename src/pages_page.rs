@@ -246,7 +246,7 @@ impl App {
                 log!("pages: {asked:?}: ERROR {id} {detail}");
                 // After "Close EyeCanSee": it stays open, the error to be read, as after any Save as…
                 // that failed.
-                self.save_as_failed();
+                self.a_save_failed();
                 let text = self.i18n.save_failed(&(id, detail.clone()));
                 match &mut self.page_choice.window {
                     Some(w) => w.error = Some(text),

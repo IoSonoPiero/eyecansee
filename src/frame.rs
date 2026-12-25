@@ -33,7 +33,9 @@ impl App {
         let converting = self.close_during_convert(ctx);
         // And during the other long jobs, once those have asked (`quit_jobs`, LL3 and LL4).
         let others = converting || self.transfer.is_some() || self.undoing_files();
-        let jobs = self.close_during_jobs(ctx, others);
+        // After "Close EyeCanSee" to the phone at work alone nothing of the copy holds the ✕: the
+        // other jobs ask, or a file being saved elsewhere was cut off.
+        let jobs = self.close_during_jobs(ctx, others && self.ending.quit_phone.confirmed.is_none());
         // The editor closed after the ✕ with the option off: EyeCanSee now.
         self.quit_after_editor(ctx);
         // The ✕ (`window_close`): over the editor the page takes it (`edit_page`); in the viewer
@@ -379,9 +381,10 @@ impl App {
     }
 }
 
-/// Closing EyeCanSee: a save under way is waited for; anything else in the background (the
-/// decoding of a large image, the neighbours read ahead, thumbnails) gets half a second, then is
-/// left: the runtime waited for every one of them, and the window stayed frozen for seconds on
+/// Closing EyeCanSee: what is in the background (the decoding of a large image, the neighbours
+/// read ahead, thumbnails) gets half a second, then is left. No save is waited for here: the ✕ has
+/// waited for it before, with the window open (`quit_jobs::Job::Write`). The runtime waited for
+/// every one of them, and the window stayed frozen for seconds on
 /// Windows after a 45-megapixel HEIC. The video players closing on threads of their own (#276)
 /// end first, 2 s at most: mpv's threads cut off by the end of the process crashed it (a test's
 /// own process, 15 times in 20, 22/11).
@@ -390,9 +393,7 @@ impl Drop for crate::App {
         log!("quitting");
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
-        if self.saving.is_empty()
-            && let Ok(small) = tokio::runtime::Builder::new_current_thread().build()
-        {
+        if let Ok(small) = tokio::runtime::Builder::new_current_thread().build() {
             std::mem::replace(&mut self.rt, small).shutdown_timeout(std::time::Duration::from_millis(500));
         }
     }

@@ -345,7 +345,7 @@ impl crate::App {
             }
             Err((id, detail)) => {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
-                self.save_as_failed();
+                self.a_save_failed();
                 if let Some(w) = &mut self.convert {
                     w.saving = None;
                     w.error = Some(self.i18n.error(id, &detail));
@@ -371,7 +371,7 @@ impl crate::App {
             }
             Err((id, detail)) => {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
-                self.save_as_failed();
+                self.a_save_failed();
                 self.error = Some(self.i18n.save_failed(&(id, detail)));
             }
         }

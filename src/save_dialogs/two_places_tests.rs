@@ -495,3 +495,71 @@ fn try_again_waits_for_a_save_of_the_file() {
     h.until(|app| app.kept.is_empty() && app.saving.is_empty(), "sent");
     assert_eq!(a.size(), (6, 8));
 }
+
+/// "Close anyway" with a photo half sent to a server: the original there is as it was, and the
+/// next start offers the photo turned, kept on this computer (`kept::start`).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_the_photo_is_offered_again() {
+    use crate::audit_family_1::{guard, own_folder_phases, phase};
+    if own_folder_phases("save_dialogs::two_places_tests::closed_anyway_the_photo_is_offered_again", &[], &["close", "open"]) {
+        return;
+    }
+    if phase() == "open" {
+        let mut h = Harness::new(&guard().join("places-anyway"));
+        h.until(|a| a.kept_start_asking(), "the photo not sent offered");
+        let left = &h.app.kept_start.rows[0].left;
+        assert_eq!((h.app.kept_start.rows.len(), left.note.path.as_str(), image::image_dimensions(&left.file).unwrap()), (1, PATH, (6, 8)));
+        return;
+    }
+    let (mut h, [a, _]) = two("places-anyway");
+    show(&mut h, &a);
+    turn(&mut h);
+    let write = crate::replace::seen::meanwhile::held(PATH);
+    h.key_with(Key::S, Modifiers::COMMAND);
+    h.until(|a| a.save_ready.is_some(), "the question");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    h.key(enter());
+    h.until(|_| write.begun(), "being sent");
+    super::closing_tests::close_anyway(&mut h);
+    drop(h);
+    assert_eq!(a.size(), (8, 6), "the original touched");
+    std::mem::forget(write);
+}
+
+/// The same with a drawing of the editor, Overwrite half sent.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_the_drawing_is_offered_again() {
+    use crate::audit_family_1::{guard, own_folder_phases, phase};
+    use crate::edit::doc::{Area, Obj, Pt, Shape, Style};
+    if own_folder_phases("save_dialogs::two_places_tests::closed_anyway_the_drawing_is_offered_again", &[], &["close", "open"]) {
+        return;
+    }
+    if phase() == "open" {
+        let mut h = Harness::new(&guard().join("places-drawn"));
+        h.until(|a| a.kept_start_asking(), "the drawing not sent offered");
+        let left = &h.app.kept_start.rows[0].left;
+        let drawn = image::open(&left.file).unwrap().to_rgb8();
+        assert_eq!((h.app.kept_start.rows.len(), left.note.path.as_str(), drawn.get_pixel(4, 3).0), (1, PATH, [255, 0, 0]));
+        return;
+    }
+    let (mut h, [a, _]) = two("places-drawn");
+    show(&mut h, &a);
+    h.app.settings.edit_main_overwrite = true;
+    h.app.open_editor(Some(PATH.into()), crate::edit_page::Tool::Select);
+    h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the picture in the editor");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let area = Area { centre: Pt::new(0.0, 0.0), w: 8.0, h: 6.0, rot: 0.0 };
+    h.app.editor.as_mut().unwrap().doc.objects.push(Obj { shape: Shape::Cover(area), style: Style { color: [255, 0, 0], ..Style::default() } });
+    let write = crate::replace::seen::meanwhile::held(PATH);
+    h.key_with(Key::S, Modifiers::COMMAND);
+    h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::asking), "the confirmation");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    h.key(enter());
+    h.until(|_| write.begun(), "being sent");
+    super::closing_tests::close_anyway(&mut h);
+    drop(h);
+    assert_eq!(a.size(), (8, 6), "the original touched");
+    std::mem::forget(write);
+}
