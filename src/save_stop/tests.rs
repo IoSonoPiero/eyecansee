@@ -120,3 +120,42 @@ fn only_the_file_of_the_save_is_removed() {
     assert_eq!(seen.stored.lock().unwrap().get("/loop/a (2).jpg").map(Vec::as_slice), Some(&b"ours"[..]), "a file saved whole removed");
     assert!(seen.deles.lock().unwrap().is_empty(), "deleted: {:?}", seen.deles.lock().unwrap());
 }
+
+/// ALTFIL, 25/12: under gvfs a name is only asked, nothing holds it. Someone else's item that takes it
+/// before the file is really opened (here a pipe, whose opening waits for a reader) is not deleted
+/// by a save stopped right then; nor is a file emptied and deleted by a write whose source failed
+/// before its first bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn under_gvfs_only_a_file_really_opened_is_removed() {
+    let dir = std::env::temp_dir().join(format!("eyecansee-save-gvfs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mount = dir.join("gvfs/made-up:host=nobody");
+    std::fs::create_dir_all(&mount).unwrap();
+    std::fs::write(mount.join("theirs.png"), b"theirs").unwrap();
+    let disk = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&mount.to_string_lossy())).unwrap());
+    assert!(disk.gvfs("new.png"));
+    let (stop, pipe, again) = (Stop::default(), mount.join("new.png"), dir.join("same pipe"));
+    let (raising, theirs, link) = (stop.clone(), pipe.clone(), again.clone());
+    crate::source::arrived::LATE.lock().unwrap().push((pipe.join("opening"), Box::new(move || {
+        assert!(std::process::Command::new("mkfifo").arg(&theirs).status().unwrap().success());
+        std::fs::hard_link(&theirs, &link).unwrap();
+        raising.raise();
+    })));
+    let (rt, limit) = (rt(), crate::test_wait::limit(60));
+    let saved = rt.block_on(async { tokio::time::timeout(limit, write_beside(&disk, "new.png", b"ours".to_vec(), &stop)).await }).expect("the save goes on once stopped");
+    let pipe_there = pipe.exists();
+    // Lets the opening end, by its other name. Open both ways, which waits for nobody: the save may
+    // have been let go before it asked for the opening, and no writer would ever come.
+    let _reader = std::fs::File::options().read(true).write(true).open(&again).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    tx.try_send(Err(std::io::Error::other("the reader stopped"))).unwrap();
+    let copied = rt.block_on(async { tokio::time::timeout(limit, disk.write_chunks("theirs.png", 4, rx)).await }).expect("the write ends");
+    rt.shutdown_timeout(limit);
+    let theirs = std::fs::read(mount.join("theirs.png")).ok();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, Err(stopped()));
+    assert!(pipe_there, "the item that took the name was deleted");
+    assert!(copied.is_err());
+    assert_eq!(theirs.as_deref(), Some(&b"theirs"[..]), "the file there was emptied or deleted");
+}

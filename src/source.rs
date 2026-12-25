@@ -235,13 +235,16 @@ pub(crate) type ChunksIn = tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>;
 /// is closed: tokio writes in the background, the closing flushes (#90). Under gvfs not even then:
 /// what was written is asked for (`arrived::whole`).
 /// Only what this write made is deleted: where the name could not be opened, what is there (a
-/// folder) is someone else's. OpenDAL opens it at the first bytes or at the closing, not before.
+/// folder) is someone else's. OpenDAL opens it at the first bytes or at the closing, not before:
+/// a save stopped is told of the file only then (`save_stop::opened`), as under gvfs nothing holds
+/// the name meanwhile (ALTFIL).
 async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
     let _permit = gvfs_permit(op, path).await;
-    let mut made = false;
+    let (mut made, held) = (false, !fs_gvfs(op, path));
     let r = async {
+        #[cfg(test)]
+        arrived::late(&local_path(op, path).join("opening"));
         let mut writer = dal::writer(op, path).await?;
-        crate::save_stop::opened(path);
         let mut wrote = 0;
         let mut steps = crate::stick::Steps::new(local_path(op, path));
         while let Some(chunk) = chunks.recv().await {
@@ -250,7 +253,9 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                     let n = c.len();
                     wrote += n as u64;
                     let sent = writer.write(c).await;
-                    made |= sent.is_ok() && n > 0;
+                    if sent.is_ok() && n > 0 && !std::mem::replace(&mut made, true) {
+                        crate::save_stop::opened(path);
+                    }
                     match sent {
                         // Worded as OpenDAL's own errors (`fault::recognise`).
                         Ok(()) => steps.wrote_by_path(n).await.map_err(|e| ("error-detail", format!("write, context: {{ path: {path} }} => {e}"))),
@@ -260,12 +265,12 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                 Err(e) => Err(("error-detail", e.to_string())),
             };
             if let Err(e) = written {
-                made |= is_open(&mut writer).await;
+                made = made || held && is_open(&mut writer).await;
                 return Err(e);
             }
         }
         if let Err(e) = writer.close().await {
-            made |= is_open(&mut writer).await;
+            made = made || held && is_open(&mut writer).await;
             return Err(dal_error(e));
         }
         made = true;
@@ -286,7 +291,8 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
 
 /// Whether a write that failed has its file open, the write given up. On a disk OpenDAL gives up
 /// nothing, "unsupported", once the file is open; one that is not, it tries to open again, so that
-/// the empty file that held the name (`transfer::claim`) counts as made here, and goes.
+/// the empty file that held the name (`transfer::claim`) counts as made here, and goes. Not to be
+/// asked where nothing holds the name (gvfs): it would empty the file of someone else.
 async fn is_open(writer: &mut opendal::Writer) -> bool {
     matches!(writer.abort().await, Err(e) if e.kind() == opendal::ErrorKind::Unsupported)
 }
