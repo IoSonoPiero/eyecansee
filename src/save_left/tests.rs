@@ -68,11 +68,13 @@ fn as_set(local_permanent: bool) -> Goes {
     Goes::AsSet { local_permanent, remote: RemoteDelete::default() }
 }
 
-/// The items of the trash of the system, by the name each goes back to, with their content.
+/// The items of the trash of the system, by the name each goes back to, with their content: the test's
+/// own trash, as the list has those of every disk there (a photo in the trash of a USB stick, 25/12).
 #[cfg(target_os = "linux")]
 fn in_the_trash() -> Vec<(String, String)> {
+    let own = std::env::var("XDG_DATA_HOME").unwrap();
     let held = |i: &::trash::TrashItem| std::fs::read_to_string(Path::new(&i.id).parent().unwrap().with_file_name("files").join(Path::new(&i.id).file_stem().unwrap())).unwrap();
-    let mut all: Vec<_> = ::trash::os_limited::list().unwrap().iter().map(|i| (i.original_path().file_name().unwrap().to_string_lossy().into_owned(), held(i))).collect();
+    let mut all: Vec<_> = ::trash::os_limited::list().unwrap().iter().filter(|i| Path::new(&i.id).starts_with(&own)).map(|i| (i.original_path().file_name().unwrap().to_string_lossy().into_owned(), held(i))).collect();
     all.sort();
     all
 }
