@@ -36,7 +36,7 @@ pub(super) struct Couples {
     /// Of a folder that merges into one of the same storage: its files are moved there one by one
     /// (`file`), the originals gone as each arrives.
     in_place: bool,
-    /// The photos of each sidecar of that folder.
+    /// The photos of each sidecar of a folder, merged or not, to the same storage or the other.
     photos: HashMap<String, Vec<String>>,
 }
 
@@ -45,7 +45,7 @@ pub(super) struct Couples {
 pub(super) struct Way {
     /// Moved by the phone, its original gone at once.
     in_place: bool,
-    /// A sidecar whose photo went before it: Cancel waits for it.
+    /// A sidecar whose photo went, or was copied, before it: Cancel waits for it.
     pub(super) follows: bool,
 }
 
@@ -54,7 +54,7 @@ impl Couples {
     pub(super) fn new(clip: &Clip, to: &Store, (src, dest, exists, _): &Planned, list: List) -> (Self, List) {
         let inside = clip.cut && same_phone(clip, to);
         let in_place = inside && *exists && src.ends_with('/') && storage(src) == storage(dest);
-        let (list, photos) = if in_place { after_their_photos(list) } else { (list, HashMap::new()) };
+        let (list, photos) = if inside && src.ends_with('/') { after_their_photos(list) } else { (list, HashMap::new()) };
         (Couples { inside, in_place, photos }, list)
     }
 
@@ -62,7 +62,9 @@ impl Couples {
     /// photo of the plan. `None`: it stays with its photo.
     pub(super) fn way(&self, src: &str, side: bool, p: &Progress) -> Option<Way> {
         if !self.in_place {
-            return Some(Way { in_place: false, follows: side && self.inside });
+            // UNICOP: in a folder, once all its photos are copied.
+            let copied = |photos: &Vec<String>| photos.iter().all(|photo| p.last.size(photo).is_some());
+            return Some(Way { in_place: false, follows: side && self.inside || self.photos.get(src).is_some_and(copied) });
         }
         if is_sidecar(src) && photo_stayed(src, p) {
             return None;
