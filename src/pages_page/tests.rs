@@ -416,10 +416,13 @@ fn shift_click_in_a_slow_frame() {
                 }
             }
         }
-        // The click left the pointer on the box; the keyboard goes there for Space.
-        let id = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.is_focusable() && w.sense.senses_click() && w.rect.contains(at)).last().map(|w| w.id)).expect("no box under the pointer");
+        // The click left the pointer on the box; the keyboard goes there for Space. In the layer of the
+        // window: the picture of the viewer is under it, and egui gives its layers in no order.
+        let layer = eframe::egui::LayerId::new(eframe::egui::Order::Foreground, eframe::egui::Id::unique(ID));
+        let id = h.ctx.viewport(|v| v.prev_pass.widgets.get_layer(layer).filter(|w| w.sense.is_focusable() && w.sense.senses_click() && w.rect.contains(at)).last().map(|w| w.id)).expect("no box under the pointer");
         h.ctx.memory_mut(|m| m.request_focus(id));
         h.frame(Vec::new());
+        assert!(h.ctx.memory(|m| m.has_focus(id)), "the box did not keep the keyboard");
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

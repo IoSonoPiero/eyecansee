@@ -1063,7 +1063,8 @@ mod tests {
         h.app.options = true;
         h.frame(Vec::new());
         h.frame(Vec::new());
-        let first = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == eframe::egui::Order::Middle).find_map(|(_, w)| w.iter().find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id)));
+        let window = h.ctx.top_layer_id().expect("no window");
+        let first = h.ctx.viewport(|v| v.prev_pass.widgets.get_layer(window).find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id));
         for focus in [None, first] {
             crate::audit_family_1::keys_stay_over_viewer(&mut h, |a| a.options, focus);
         }

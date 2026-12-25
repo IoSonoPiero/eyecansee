@@ -509,7 +509,8 @@ pub(crate) fn focus_stays_in_window(h: &mut Harness) {
     }
     // Options opens with nothing focused: a click on its first control.
     if h.ctx.memory(|m| m.focused()).is_none() {
-        let first = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Middle).find_map(|(_, w)| w.iter().find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id)));
+        let window = h.ctx.top_layer_id().expect("no window");
+        let first = h.ctx.viewport(|v| v.prev_pass.widgets.get_layer(window).find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id));
         h.ctx.memory_mut(|m| m.request_focus(first.unwrap()));
         h.frame(Vec::new());
     }
