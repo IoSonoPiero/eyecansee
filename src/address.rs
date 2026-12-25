@@ -166,14 +166,15 @@ impl AddressForm {
     }
 
     /// What "Save and open" writes: the fields, or the whole address typed when it is a server's
-    /// (its password as typed). `None` for a local folder or another kind of address.
+    /// (read as `address` does, its password as typed). `None` for a local folder or another kind
+    /// of address.
     pub(crate) fn to_keep(&self) -> Option<Saved> {
-        let url = self.url.trim();
-        if url.is_empty() {
+        if self.url.trim().is_empty() {
             return self.saved();
         }
-        let password = url::Url::parse(url).ok()?.password().map(|p| percent_decode_str(p).decode_utf8_lossy().into_owned()).unwrap_or_default();
-        Self { password, ..Self::for_password(url)? }.saved()
+        let url = crate::navigation::typed_address(&self.url);
+        let password = url::Url::parse(&url).ok()?.password().map(|p| percent_decode_str(p).decode_utf8_lossy().into_owned()).unwrap_or_default();
+        Self { password, ..Self::for_password(&url)? }.saved()
     }
 
     /// Save: the chosen server changed, or a new one added; then the file written and the fields
@@ -589,6 +590,10 @@ mod tests {
         let whole = |url: &str| super::AddressForm { url: url.into(), host: "ignored".into(), ..Default::default() }.to_keep();
         let s = whole(" ftp://me%40home:p%3Aw@nas.lan/Foto/ ").unwrap();
         assert_eq!((s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.password.as_str(), s.folder.as_str()), ("ftp", "nas.lan", None, "me@home", "p:w", "/Foto/"));
+        // In quotes, as `address` opens it: the same server; quotes in its password stay.
+        assert_eq!(whole(r#" "ftp://me%40home:p%3Aw@nas.lan/Foto/" "#), Some(s));
+        assert_eq!(whole(r#""ftp://me:%22pw%22@nas.lan/""#).map(|s| s.password), Some(r#""pw""#.into()));
+        assert_eq!(whole(r#""""#), None);
         // A local folder, a phone, a picture: nothing to save.
         for a in ["/home/me/Foto/", "C:\\Foto", "mtp://X/", "~/beach.jpg"] {
             assert_eq!(whole(a), None, "{a}");
