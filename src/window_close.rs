@@ -151,11 +151,12 @@ impl App {
 
     /// The ✕ does not close EyeCanSee now, only the page in front: Save as… and the duplicates always,
     /// the pages of a PDF, the editor and the viewer with "goes back to the grid" on. What is being
-    /// saved goes on.
+    /// saved goes on. Not the second ✕ over a PDF being written, whose page waits for its end: it may
+    /// never come.
     pub(crate) fn x_goes_back(&self) -> bool {
         #[cfg(feature = "pdf")]
         if self.pdf_pages_shown() {
-            return self.step_back();
+            return self.step_back() && !self.pdf_pages_close_after();
         }
         let page = self.show.is_none() && (self.convert.is_some() || self.dup_page_shown());
         self.ending.quitting.is_none() && page || self.on_close(false).step != Step::Quit

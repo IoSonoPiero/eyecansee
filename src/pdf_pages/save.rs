@@ -250,6 +250,12 @@ impl App {
             }
     }
 
+    /// The file is being written over the original, and the page closes after it: a ✕ came already, or
+    /// Save was chosen on leaving.
+    pub(crate) fn pdf_pages_close_after(&self) -> bool {
+        matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what == What::Save && job.then.is_some())
+    }
+
     /// The window's ✕ over the page: `true` when it is held here. Changes not saved are asked about
     /// first; a new file being made is given up, as by its Cancel, for nothing was written. Over
     /// the original being written the page closes after it, when the ✕ goes back to the grid;

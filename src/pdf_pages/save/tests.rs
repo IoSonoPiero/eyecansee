@@ -843,6 +843,41 @@ fn the_x_back_to_the_grid_after_the_file_being_written() {
     assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
 }
 
+/// The ✕ again there, the file still not written: the page waits for an end that may never come, so
+/// it asks about closing EyeCanSee, and the ✕ after "Close EyeCanSee" offers to close anyway.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_second_x_over_the_file_being_written_asks() {
+    if own("the_second_x_over_the_file_being_written_asks") {
+        return;
+    }
+    let before = fake::file(4, None);
+    let (mut h, file) = opened("pages-x-twice", &before);
+    let write = crate::replace::seen::meanwhile::held(&h.app.pdf_pages.page.as_ref().unwrap().path);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    h.until(|_| write.begun(), "the file being written");
+    assert!(!h.close() && !h.app.ending.quit_jobs.asking, "the first ✕ asked, or closed");
+    for keep in [true, false] {
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "the second ✕ did not ask");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(drawn(&h).contains("closes once the file is saved"), "{}", drawn(&h));
+        if !keep {
+            h.key(Key::ArrowLeft);
+        }
+        h.key(if keep { Key::Escape } else { Key::Enter });
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(!h.app.ending.quit_jobs.asking && h.app.pdf_pages_shown() && !h.commands.contains(&CLOSE), "keep {keep}");
+    }
+    assert!(!h.close() && h.app.ending.quit_jobs.stuck, "the ✕ after Close EyeCanSee did not offer to close anyway");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    h.key(Key::Escape);
+    write.go();
+    assert!(closes(&mut h), "EyeCanSee stays open after the save");
+    assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
+}
+
 /// The end of a new file kept from the app, as a slow place keeps it: for the app the file is still
 /// being written, until the test hands an end over.
 struct Held {
