@@ -31,6 +31,7 @@ mod merge94_live;
 mod mt42_live;
 mod names;
 pub(crate) use names::folds;
+mod not_whole;
 #[cfg(test)]
 mod on_stick;
 mod originals;
@@ -487,7 +488,7 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 None => Some(*exists),
             };
             match copy_file(&clip.op, &from, (to, &dest, existed), size, p).await {
-                Ok(()) => {}
+                Ok(()) => p.cut_in_a_row.store(0, Ordering::Relaxed),
                 // The trash refused the file it would replace (#377): left out, said at the end.
                 Err(Fail::Stop(e)) if e.0 == crate::fault::REPLACED_TRASH => {
                     p.not_replaced.lock().unwrap().push((from.clone(), dest.clone(), e));
@@ -500,6 +501,14 @@ async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, l
                 Err(Fail::Stop(e)) if name_refused(&e) => {
                     log!("paste: {from:?} left out, the phone does not take its name: {e:?}");
                     p.refused.lock().unwrap().push(from.clone());
+                    if i < photos && !sides.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+                // Not all there once written: left out, said at the end.
+                Err(Fail::Stop(e)) if e.0 == crate::source::arrived::NOT_WHOLE => {
+                    not_whole::left_out(&from, (to, &dest), e, p).await?;
                     if i < photos && !sides.is_empty() {
                         break;
                     }

@@ -15,7 +15,8 @@ use bytes::Bytes;
 use tokio::sync::mpsc::{Receiver, Sender};
 
 use super::{Fail, Progress};
-use crate::source::{Error, Store, name};
+use crate::source::arrived::NOT_WHOLE;
+use crate::source::{Deletion, Error, Store, name};
 
 /// From this size a file goes through the computer: smaller ones the phone copies in a few seconds,
 /// well within the 30 s mtp-rs waits for its answer.
@@ -214,7 +215,7 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     let unused = AtomicU64::new(0);
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
-    let (read, first, write) = tokio::join!(from.send_chunks(src, size, tx, &unused, &p.cancel), counted(rx, relay, &p.done, false), staged.store.write_chunks(&staged.name, size, chunks));
+    let (read, first, write) = tokio::join!(from.send_whole(src, size, tx, &unused, &p.cancel), counted(rx, relay, &p.done, false), staged.store.write_chunks(&staged.name, size, chunks));
     let undo = |n: u64| p.done.fetch_sub(n, Ordering::Relaxed);
     if let Err(e) = super::outcome(read, write, &p.cancel) {
         undo(first);
@@ -227,13 +228,22 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
     let (read, second, write) = tokio::join!(staged.store.send_chunks(&staged.name, size, tx, &unused, &never), counted(rx, relay, &p.done, true), crate::replace::write_file(to, dest, size, chunks, existed));
     drop(staged);
+    #[cfg(test)]
+    if let Some(file) = to.local_file(dest) {
+        crate::source::arrived::late(&file);
+    }
     let whole = match super::outcome(read, write, &never) {
-        Ok(()) => to.size(dest).await.map_err(Fail::Stop).and_then(|s| if s == size { Ok(()) } else { Err(Fail::Stop(("error-copy-not-whole", shown.to_string()))) }),
+        Ok(()) => to.size(dest).await.map_err(Fail::Stop).and_then(|s| if s == size { Ok(()) } else { Err(Fail::Stop((NOT_WHOLE, shown.to_string()))) }),
         Err(e) => Err(e),
     };
     if let Err(e) = whole {
         log!("paste: {src:?} not written whole: {:?}", match &e { Fail::Stop(e) | Fail::Source(e) => e });
         undo(first + second);
+        // A new file cut there never stays under its name; of one replaced nothing better is there.
+        if existed == Some(false) && matches!(&e, Fail::Stop(e) if e.0 == NOT_WHOLE) {
+            let gone = to.delete(dest, Deletion::Permanent).await;
+            log!("paste: {dest:?} deleted: {gone:?}");
+        }
         return Err(e);
     }
     log!("paste: {src:?} through this computer in {:.1} s", t.elapsed().as_secs_f32());
@@ -429,6 +439,46 @@ mod tests {
         assert!(!to_dir.join("c.mp4").exists());
         assert_eq!(run("missing.mp4", "d.mp4", false), ("source", 0));
         assert_eq!(run("a.mp4", "folder.mp4", false), ("stopped", 0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// GVFSCO, 25/12: a copy that is not all there once written is deleted when its name was free,
+    /// and the paste goes on without the file; one that replaced a file stays, and stops the paste
+    /// as before. A file whose size is no longer the one read before is told as not read.
+    #[test]
+    fn gvc_a_copy_not_whole_and_a_file_that_changed() {
+        let dir = own_dir("not-whole");
+        let store = |d: &str| {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.join(d).to_string_lossy())).unwrap())
+        };
+        let (from, to) = (store("from"), store("to"));
+        std::fs::create_dir_all(dir.join("stage")).unwrap();
+        std::fs::write(dir.join("from/a.jpg"), b"photo").unwrap();
+        std::fs::write(dir.join("to/old.jpg"), b"the old one").unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // Why, and whether the paste goes on without it.
+        let copy = |dest: &str, there: bool, size: u64| {
+            let p = Progress::default();
+            let r = rt.block_on(copy_via(&dir.join("stage"), &from, "a.jpg", (&to, dest, Some(there)), size, &p));
+            assert_eq!((files_in(&dir.join("stage")), p.done.load(Ordering::Relaxed)), (0, 0), "{dest}");
+            let Err(fail) = r else { panic!("{dest}: copied") };
+            match fail {
+                Fail::Source(e) => (e.0, true),
+                Fail::Stop(e) => (e.0, rt.block_on(super::super::not_whole::left_out("a.jpg", (&to, dest), e, &p)).is_ok()),
+            }
+        };
+        for (dest, there, expected) in [("new.jpg", false, (NOT_WHOLE, true)), ("old.jpg", true, (NOT_WHOLE, false))] {
+            let file = dir.join("to").join(dest);
+            let cut = file.clone();
+            crate::source::arrived::LATE.lock().unwrap().push((file.clone(), Box::new(move || std::fs::OpenOptions::new().write(true).open(cut).unwrap().set_len(2).unwrap())));
+            assert_eq!(copy(dest, there, 5), expected, "{dest}");
+            assert_eq!(file.exists(), there, "{dest}");
+        }
+        for (size, why) in [(3, crate::fault::FILE_GREW), (9, crate::fault::FILE_SHRANK)] {
+            assert_eq!(copy("changed.jpg", false, size), (why, true));
+            assert!(!dir.join("to/changed.jpg").exists());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

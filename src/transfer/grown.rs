@@ -14,6 +14,8 @@ use crate::sftp::tests::fake;
 
 mod before_going;
 mod before_going_live;
+#[cfg(unix)]
+mod not_whole;
 
 const GREW: &str = "error-file-grew";
 /// Two chunks and more: `source::HALF_WAY` holds the copy after the second.
@@ -291,14 +293,14 @@ fn spv_a_copy_cut_after_its_end_under_gvfs() {
             Some(n) => std::fs::OpenOptions::new().write(true).open(file).unwrap().set_len(n).unwrap(),
             None => std::fs::remove_file(file).unwrap(),
         };
-        *crate::source::arrived::LATE.lock().unwrap() = Some((to.clone(), Box::new(late)));
-        let (gone, r, _) = rt().block_on(pasted(d.store("from"), &d.store(there), &[name], true, listed, || {}));
-        assert!(crate::source::arrived::LATE.lock().unwrap().is_none(), "{name}: not looked at once closed");
+        crate::source::arrived::LATE.lock().unwrap().push((to.clone(), Box::new(late)));
+        let (gone, r, p) = rt().block_on(pasted(d.store("from"), &d.store(there), &[name], true, listed, || {}));
+        assert!(!crate::source::arrived::LATE.lock().unwrap().iter().any(|(late, _)| *late == to), "{name}: not looked at once closed");
         if name == "whole.jpg" {
             assert_eq!((r, gone, d.read(&from)), (Ok(()), vec![name.to_string()], None));
             continue;
         }
-        assert_eq!((r, gone.len()), (Err(("error-copy-not-whole", name.to_string())), 0));
+        assert_eq!((r, not_read(&p), gone.len()), (Ok(()), vec![(name.to_string(), crate::source::arrived::NOT_WHOLE)], 0));
         assert_eq!(d.text(&from).as_deref(), Some("photo"), "{name}: the original went");
         assert!(!to.exists(), "{name}: cut there");
     }

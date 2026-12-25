@@ -8,7 +8,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use super::{Chunks, Error, NO_TRUE_SIZE, Store, name, parent};
-use crate::fault::{FILE_GREW, LONGER_THAN_SAID};
+use crate::fault::{FILE_GREW, FILE_SHRANK, LONGER_THAN_SAID};
 
 /// What of a file a server is asked (`Server::send`): from `from` to `size`, its size as known.
 #[derive(Clone, Copy)]
@@ -27,6 +27,17 @@ pub(crate) fn grew(path: &str) -> Error {
 /// Whether a phone that begins to send a file of `now` bytes, listed as `size`, has more of it.
 pub(super) fn more(now: u64, size: u64) -> bool {
     size != NO_TRUE_SIZE && now > size
+}
+
+/// Whether it has less of it than that: sent as if whole, it was found cut only by who wrote it, and
+/// the paste stopped there (GVFSCO, 25/12).
+pub(super) fn less(now: u64, size: u64) -> bool {
+    now != NO_TRUE_SIZE && size != NO_TRUE_SIZE && now < size
+}
+
+/// The file `path` holds less than the size read before.
+pub(super) fn shrank(path: &str) -> Error {
+    (FILE_SHRANK, format!("{}\u{1}", name(path)))
 }
 
 impl Store {

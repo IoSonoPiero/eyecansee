@@ -57,11 +57,14 @@ pub struct Progress {
     /// files are to go, and how many went. 0 when not removing: the copy goes on, or it ended.
     pub removing: AtomicUsize,
     pub removed: AtomicUsize,
-    /// Files whose source could not be read, with why, as found: left out, the rest copied, a
+    /// Files whose source could not be read, or that did not arrive whole, with why, as found: left out, the rest copied, a
     /// message at the end names them, and a move keeps them where they were (L17 of 2026-11-21:
     /// a link a server listed as a file stopped the copy, and the files after it were never
     /// copied, with only the error to say so).
     pub failed: Mutex<Vec<(String, Error)>>,
+    /// The last files, one after the other, that did not arrive whole (`not_whole::left_out`; among
+    /// `failed`): one that arrives starts the count again.
+    pub cut_in_a_row: AtomicUsize,
     /// Items answered Skip, their name already there (`skips`): said at the end (#356).
     pub skipped: AtomicUsize,
     /// Folders a move took whole, as a change of place (`renames`): among the files in the copy
