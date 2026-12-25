@@ -222,8 +222,6 @@ fn under(hidden: &Path, path: &Path, expected: &Stamp, (over, promise): (bool, P
     same(&stamp)?;
     if path != hidden {
         hide(path, hidden, &file)?;
-        #[cfg(test)]
-        part::step("named", hidden);
     }
     if over {
         name_on_disk(hidden, &file).map_err(|left| show(path, hidden, &file, left))?;
@@ -306,6 +304,8 @@ pub(super) enum Cut {
 #[cfg(test)]
 thread_local! {
     pub(super) static CUT: std::cell::Cell<Option<Cut>> = const { std::cell::Cell::new(None) };
+    /// The disk refuses the hidden names.
+    pub(super) static NO_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Deletes the file open as `file`, now at `path` under a name of `hidden`; another one is left.
@@ -328,12 +328,11 @@ fn remove(_: &Path, file: &File) -> Result<(), Left> {
 /// given its own back.
 #[cfg(unix)]
 pub(super) fn hide(path: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
-    crate::source::rename_free(path, hidden).map_err(refused)?;
+    named(hidden, || crate::source::rename_free(path, hidden))?;
     if disk::is_at(file, hidden) { Ok(()) } else { Err(show(path, hidden, file, Left::Changed)) }
 }
 
-/// Gives the open `file`, whatever is now at `path`, the name `hidden`, that says nothing: refused by some
-/// disks, it keeps its own.
+/// Gives the open `file`, whatever is now at `path`, the name `hidden`, that says nothing.
 #[cfg(windows)]
 pub(super) fn hide(_: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
     use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
@@ -341,10 +340,21 @@ pub(super) fn hide(_: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
     if file.metadata().map_err(refused)?.permissions().readonly() {
         return Err(refused(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32)));
     }
-    if let Err(e) = give_name(file, hidden) {
-        log!("crypt: a file deleted under its own name: {e}");
+    named(hidden, || give_name(file, hidden))
+}
+
+/// The name `hidden` given by `give`. A disk, or a folder, that refuses it keeps the file whole, and it
+/// is told: written over under its own name and cut short there, it would be there for good, untold.
+fn named(hidden: &Path, give: impl FnOnce() -> std::io::Result<()>) -> Result<(), Left> {
+    #[cfg(test)]
+    if NO_NAME.get() {
+        return Err(Left::Refused("made up".into()));
     }
-    Ok(())
+    #[cfg(test)]
+    part::step("named", hidden);
+    #[cfg(not(test))]
+    let _ = hidden;
+    give().map_err(refused)
 }
 
 /// Its own name, `path`, given back to what is at `hidden`, not deleted for `left`; refused too, that
@@ -357,9 +367,8 @@ fn show(path: &Path, hidden: &Path, file: &File, left: Left) -> Left {
     let _ = file;
     #[cfg(unix)]
     let shown = part::rename(hidden, path).map(|_| ());
-    // Never given the other name, it has its own.
     #[cfg(windows)]
-    let shown = if disk::is_at(file, path) { Ok(()) } else { give_name(file, path) };
+    let shown = give_name(file, path);
     let Err(e) = shown else { return left };
     log!("crypt: an original is now {hidden:?}: {e:?}");
     match left {

@@ -342,3 +342,21 @@ fn a_folder_that_fails_costs_the_original_nothing() {
     part::NOT_SURE.set(false);
     assert!(done.left.is_empty() && !src.exists() && steps(&d.at("in")).contains(&"written over"), "{done:?}");
 }
+
+/// A disk, or a folder, that refuses the hidden name (Windows: `crypt_name_refused_live`): the original
+/// is not touched, and is told.
+#[test]
+fn without_a_hidden_name_the_original_stays() {
+    let d = Dir::new("no-name");
+    let src = d.put("in/a", b"made up");
+    for over in [true, false] {
+        let ok = checked(std::slice::from_ref(&src), &d.at(&format!("{over}.age")));
+        steps(&d.at("in"));
+        originals::NO_NAME.set(true);
+        let done = destroy_with(ok, &Progress::default(), |_| (over, Promise::Gone));
+        originals::NO_NAME.set(false);
+        assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "over {over}: {done:?}");
+        assert!(!steps(&d.at("in")).contains(&"written over") && tree_names(&d.at("in")) == ["a"]);
+        assert_eq!(std::fs::read(&src).unwrap(), b"made up");
+    }
+}
