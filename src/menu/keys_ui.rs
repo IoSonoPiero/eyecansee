@@ -578,11 +578,11 @@ mod tests {
             h.app.options = false;
             h.frame(Vec::new());
         }
-        // The lists are found by what the reader says of them: the name, then the entry chosen. That of
-        // the unit, in Thumbnails, stays open once Enter chooses in it (as in 0.79.0), and is only opened.
-        for (tab, name, ways) in [(OptTab::Thumbnails, "opt-copies-space", &[false][..]), (OptTab::Resize, "batch-size", &[false, true])] {
+        // The lists are found by what the reader says of them: the name, then the entry chosen, the last
+        // of its list for the unit (GB) in Thumbnails.
+        for (tab, name, other) in [(OptTab::Thumbnails, "opt-copies-space", Key::ArrowUp), (OptTab::Resize, "batch-size", Key::ArrowDown)] {
             let name = format!("{}, ", h.app.i18n.t(name).trim_end_matches(':'));
-            for &choose in ways {
+            for choose in [false, true] {
                 options_from_the_keys(&mut h);
                 h.app.options_tab = tab;
                 h.frame(Vec::new());
@@ -597,7 +597,7 @@ mod tests {
                 press(&mut h, Key::Space);
                 assert!(open(&h), "{tab:?}: Space did not open the list");
                 if choose {
-                    press(&mut h, Key::ArrowDown);
+                    press(&mut h, other);
                     press(&mut h, Key::Enter);
                     let now = on(&h);
                     if open(&h) || now.is_none() || now.as_ref() == Some(&before) {

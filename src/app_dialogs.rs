@@ -585,7 +585,7 @@ fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
         let was = s.copies_unit;
         egui::ComboBox::from_id_salt("copies-unit").width(60.0).selected_text(unit(was)).show_list(ui, |ui| {
             for u in [Mb, Gb] {
-                ui.selectable_value(&mut s.copies_unit, u, unit(u));
+                crate::confirm::choice(ui, &mut s.copies_unit, u, unit(u));
             }
         })
         .response
