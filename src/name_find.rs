@@ -329,7 +329,8 @@ impl App {
             }
             return;
         }
-        let plain = |i: &mut egui::InputState, key| i.modifiers.is_none() && i.consume_key(Modifiers::NONE, key);
+        // With Shift, Ctrl or Alt at the press they are the grid's.
+        let plain = |i: &mut egui::InputState, key| crate::viewer::presses(i, key).any(|m| m.is_none()) && i.consume_key(Modifiers::NONE, key);
         let (down, up, back, esc, enter) =
             ctx.input_mut(|i| (plain(i, Key::ArrowDown), plain(i, Key::ArrowUp), plain(i, Key::Backspace), plain(i, Key::Escape), i.key_pressed(Key::Enter)));
         if down || up {

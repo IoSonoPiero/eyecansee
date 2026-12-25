@@ -259,10 +259,10 @@ impl App {
         }
         let Some(path) = self.files().get(current).map(|f| f.path.clone()) else { return };
         let Some(count) = self.model.cad.drawings.get(&path).map(|d| d.sheets.len() + 1).filter(|&n| n > 1) else { return };
-        let (next, back) = ctx.input(|i| (i.key_pressed(egui::Key::L) && !i.modifiers.command && !i.modifiers.shift, i.key_pressed(egui::Key::L) && i.modifiers.shift));
-        if next || back {
+        // Shift as it was at the press (`presses`); the presses with Ctrl are taken above.
+        if let Some(held) = ctx.input(|i| crate::viewer::presses(i, egui::Key::L).next()) {
             let i = self.cad_sheet(&path);
-            self.model.cad.sheet = (path, if next { (i + 1) % count } else { (i + count - 1) % count });
+            self.model.cad.sheet = (path, if held.shift { (i + count - 1) % count } else { (i + 1) % count });
             self.zoom = None;
         }
     }

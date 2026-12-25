@@ -461,7 +461,7 @@ fn page(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, n: usize, rect: egui::Re
     let under = egui::Rect::from_min_max(egui::pos2(rect.left(), place.bottom() + 2.0), rect.max);
     let picture = ui.interact(under, check.id.with("picture"), egui::Sense::CLICK);
     if check.clicked() || picture.clicked() {
-        w.choice.click(n, ui.input(|i| i.modifiers.shift));
+        w.choice.click(n, ui.input(crate::input_hook::at_click).shift);
     }
     let painter = ui.painter_at(under);
     let (visuals, chosen) = (ui.visuals(), w.choice.has(n));

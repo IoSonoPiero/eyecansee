@@ -339,6 +339,39 @@ fn only_the_pages_in_sight_are_drawn() {
     assert!(h.large_pictures().contains(&(id, true, [1, 0])), "not anticlockwise: {:?}", h.large_pictures());
 }
 
+/// CTRLAL: Shift + click ticks up to there by Shift as it was at the click, not when a slow frame ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_click_in_a_slow_frame() {
+    if own("shift_click_in_a_slow_frame") {
+        return;
+    }
+    let mut h = opened("pages-slow-click", &fake::file(5, None));
+    let (first, to) = (at(&mut h, 1), at(&mut h, 3));
+    let (none, shift) = (Modifiers::NONE, Modifiers::SHIFT);
+    let mut wrong = Vec::new();
+    for (m, after, wanted) in [(shift, none, vec![1, 2, 3]), (none, shift, vec![1, 3])] {
+        for apart in [true, false] {
+            h.app.pdf_pages.page.as_mut().unwrap().choice.all(false);
+            h.click(first);
+            let button = |pressed| Event::PointerButton { pos: to, button: PointerButton::Primary, pressed, modifiers: m };
+            let events = [Event::ModifiersChanged(m), button(true), button(false), Event::ModifiersChanged(after)];
+            h.frame(vec![Event::PointerMoved(to)]);
+            match apart {
+                true => events.into_iter().for_each(|e| h.frame(vec![e])),
+                false => h.frame(events.to_vec()),
+            }
+            h.frame(vec![Event::ModifiersChanged(none)]);
+            h.frame(Vec::new());
+            let got = state(&h).1;
+            if got != wanted {
+                wrong.push(format!("held {m:?}, after it {after:?}, a frame for each event {apart}: {got:?}, not {wanted:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A click ticks, with Shift up to there; a page dragged goes where the line is, alone when it is not
 /// ticked, with the others when it is; Esc while dragging leaves all as it was and the page open.
 #[test]

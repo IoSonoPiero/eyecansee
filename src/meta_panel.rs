@@ -140,9 +140,9 @@ impl App {
         let top = ui.max_rect().top() - ui.spacing().item_spacing.y;
         let edge = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 4.0..=top + 4.0);
         let drag = ui.interact(edge, egui::Id::unique("meta-resize"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
-        if drag.dragged() {
+        if let Some(d) = crate::input_hook::drag_moved(ui, &drag) {
             let window = ui.ctx().content_rect().height();
-            let size = self.meta_size(ui.ctx()) - drag.drag_delta().y;
+            let size = self.meta_size(ui.ctx()) - d.y;
             self.settings.meta_size = size.clamp(META_MIN.min(window / 2.0), window / 2.0) / window;
         }
         if drag.drag_stopped() {
@@ -642,6 +642,33 @@ mod bar_tests;
 
 #[cfg(test)]
 mod tests {
+    /// The panel dragged by its top edge is as high as where the button is let go, also when the last
+    /// move comes in one frame with it and the pointer goes on: that move was lost.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn height_let_go_in_a_slow_frame() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::{Event, Id, Modifiers, PointerButton, vec2};
+        if own_folder("meta_panel::tests::height_let_go_in_a_slow_frame") {
+            return;
+        }
+        let mut h = Harness::new(&folder("meta-slow", &["a.png"]));
+        h.app.show_meta(crate::meta::Group::File, true);
+        (h.app.settings.meta_collapsed, h.app.settings.meta_size) = (false, 0.25);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        let start = h.app.meta_size(&h.ctx);
+        let at = h.ctx.read_response(Id::unique("meta-resize")).expect("no edge of the panel").rect.center();
+        let up = |by: f32| at - vec2(0.0, by);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for e in [Event::PointerMoved(at), button(at, true), Event::PointerMoved(up(20.0))] {
+            h.frame(vec![e]);
+        }
+        h.frame(vec![Event::PointerMoved(up(50.0)), button(up(50.0), false), Event::PointerMoved(up(90.0))]);
+        h.frame(Vec::new());
+        let now = h.app.meta_size(&h.ctx);
+        assert!((now - start - 50.0).abs() < 0.5, "from {start} to {now}, not 50 more");
+    }
+
     /// Audit 4.16: the units of the frames a second come from the language files, the text as
     /// before; a value saved with its unit by an earlier version is shown the same.
     #[test]

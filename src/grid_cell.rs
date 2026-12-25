@@ -285,7 +285,7 @@ impl App {
         if response.clicked() {
             let before = self.grid_shown.clicked.replace(path.clone());
             opened = response.double_clicked() && before.as_ref() == Some(path);
-            let mods = ui.input(|i| i.modifiers);
+            let mods = ui.input(crate::input_hook::at_release);
             if mods.shift {
                 self.mark_range(i);
             } else if mods.command {

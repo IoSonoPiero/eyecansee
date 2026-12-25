@@ -30,6 +30,7 @@ impl App {
         crate::system_theme::fill(ctx, raw_input);
         #[cfg(feature = "shots")]
         self.shots_input(raw_input);
+        note_move(ctx, &raw_input.events);
         // The clipboard read to write it again after taking items out of the copy: no paste (#384).
         self.clipboard_read_for_take_out(ctx, raw_input);
         // A paste of text, or of the image copied in the viewer (#430: the files copied still paste).
@@ -67,8 +68,8 @@ impl App {
         }
         // Copy, cut and paste reach the app as events, not keys. On Windows Shift+Del is a cut
         // for egui: here it is the deletion for good, as everywhere else in EyeCanSee.
-        let mods = ctx.input(|i| i.modifiers);
-        let shift_del = cfg!(windows) && mods.shift && !mods.command;
+        // Shift as it was at the press: `mods` is that of the frame before, and follows the events.
+        let mut mods = ctx.input(|i| i.modifiers);
         // In the editor Ctrl+C copies the object selected, or the result (with Selection, that part),
         // Ctrl+X cuts the part, Ctrl+V pastes the object or the part, or an image copied in another
         // program; no files are cut or pasted there.
@@ -95,6 +96,7 @@ impl App {
             *act = Some(Act::PasteNow(paste_to.clone()));
         }
         raw_input.events.retain(|e| {
+            let shift_del = shift_del(e, &mut mods, cfg!(windows));
             *act = match e {
                 egui::Event::Copy if selected => return true,
                 egui::Event::Copy if pdf => return false,
@@ -129,9 +131,130 @@ impl App {
     }
 }
 
+/// The buttons of the mouse let go in this pass, in order: which, where, and with what held.
+fn all_let_go(i: &egui::InputState) -> impl DoubleEndedIterator<Item = (egui::PointerButton, egui::Pos2, egui::Modifiers)> {
+    i.events.iter().filter_map(|e| if let egui::Event::PointerButton { pos, button, pressed: false, modifiers } = e { Some((*button, *pos, *modifiers)) } else { None })
+}
+
+/// The last button of the mouse let go in this pass: where, and with what held.
+fn let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Modifiers)> {
+    all_let_go(i).next_back().map(|(_, at, held)| (at, held))
+}
+
+/// Where a drag of the left button under way was let go in this pass, and with what held: the first
+/// time it was. A click after it in the same slow frame, of any button, is no part of the drag.
+pub(crate) fn drag_let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Modifiers)> {
+    all_let_go(i).find(|(b, ..)| *b == egui::PointerButton::Primary).map(|(_, at, held)| (at, held))
+}
+
+/// How far a drag of `response` went in this pass; `None` without one. As `Response::drag_delta`,
+/// which says nothing of the pass a drag ends in: its last move may come in it, up to where the
+/// first button was let go (there egui ends a drag).
+pub(crate) fn drag_moved(ui: &egui::Ui, response: &egui::Response) -> Option<egui::Vec2> {
+    if response.dragged() {
+        return Some(response.drag_delta());
+    }
+    if !response.drag_stopped() {
+        return None;
+    }
+    ui.input(|i| {
+        let (_, at, _) = all_let_go(i).next()?;
+        let (to, moved) = (i.pointer.latest_pos()?, i.pointer.delta());
+        // Back into the window in this pass: from where is not known, and egui says it did not move.
+        (moved != egui::Vec2::ZERO).then(|| at - (to - moved))
+    })
+}
+
+/// Where the pointer went in this pass in a drag of the left button, move by move, up to where it was
+/// first let go: a slow frame brings many moves at once, and may go on after the drag.
+pub(crate) fn drag_path(i: &egui::InputState) -> Vec<egui::Pos2> {
+    let (mut path, mut pressed_here) = (Vec::new(), false);
+    for e in &i.events {
+        match e {
+            egui::Event::PointerMoved(at) => path.push(*at),
+            egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, .. } => {
+                path.clear();
+                pressed_here = true;
+            }
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, .. } => {
+                path.push(*pos);
+                // Pressed in this pass too: a click, and the drag may come after it.
+                if !pressed_here {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    path
+}
+
+/// `Response::interact_pointer_pos`, where a button of the mouse was let go in this pass: at the end
+/// of a slow frame (`PointerState::interact_pos`) the pointer may have gone on to somewhere else.
+pub(crate) fn dragged_to(ui: &egui::Ui, response: &egui::Response) -> Option<egui::Pos2> {
+    response.interact_pointer_pos().map(|p| ui.input(let_go).map_or(p, |(at, _)| at))
+}
+
+/// Ctrl, Shift and Alt as they were when a button of the mouse was let go in this pass (a click, a
+/// drop, the end of a drag); with none let go, as they are now. At the end of a slow frame
+/// (`InputState::modifiers`) they may be up already, or down for what comes next.
+pub(crate) fn at_release(i: &egui::InputState) -> egui::Modifiers {
+    let_go(i).map_or(i.modifiers, |(_, held)| held)
+}
+
+/// Where a drag of `response` is, and Ctrl, Shift and Alt with it: let go in this pass, as then, at
+/// the first button let go (there egui ends a drag). A click after it in the same slow frame is not
+/// of the drag; without a drag that ends, `dragged_to` and `at_release`.
+pub(crate) fn drag_at(ui: &egui::Ui, response: &egui::Response) -> Option<(egui::Pos2, egui::Modifiers)> {
+    let ended = if response.drag_stopped() { ui.input(|i| all_let_go(i).next()) } else { None };
+    match ended {
+        Some((_, at, held)) => Some((at, held)),
+        None => dragged_to(ui, response).map(|at| (at, ui.input(at_release))),
+    }
+}
+
+/// `at_release` for a control that Space and Enter click too.
+pub(crate) fn at_click(i: &egui::InputState) -> egui::Modifiers {
+    [Key::Space, Key::Enter].into_iter().find_map(|k| crate::viewer::presses(i, k).last()).unwrap_or_else(|| at_release(i))
+}
+
+const AT_MOVE: &str = "held at the last move of the pointer";
+
+/// Before the pass: what was held at the last move of the pointer among `events`, for `at_move`. The
+/// move does not say it: the events before it do, from what was held in the pass before.
+fn note_move(ctx: &egui::Context, events: &[egui::Event]) {
+    let (mut held, mut moved, mut ended) = (ctx.input(|i| i.modifiers), None, false);
+    for e in events {
+        match e {
+            egui::Event::ModifiersChanged(m) => held = *m,
+            // Once the button is let go the pointer moves for nothing.
+            egui::Event::PointerButton { pressed, .. } => ended = !pressed,
+            egui::Event::PointerMoved(_) if !ended => moved = Some(held),
+            _ => {}
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(AT_MOVE), moved));
+}
+
+/// Ctrl, Shift and Alt as they were at the last move of the pointer in this pass; when it did not
+/// move, as they are now. For a drag that goes on by what the pointer moved.
+pub(crate) fn at_move(ctx: &egui::Context) -> egui::Modifiers {
+    let moved = ctx.data(|d| d.get_temp::<Option<egui::Modifiers>>(egui::Id::unique(AT_MOVE))).flatten();
+    moved.unwrap_or_else(|| ctx.input(|i| i.modifiers))
+}
+
+/// Whether `e` is the cut of Shift + Del (`clip_keys`), with `mods` as the events before it left
+/// them, and after it as it leaves them.
+fn shift_del(e: &egui::Event, mods: &mut egui::Modifiers, windows: bool) -> bool {
+    if let egui::Event::ModifiersChanged(m) = e {
+        *mods = *m;
+    }
+    windows && matches!(e, egui::Event::Cut) && mods.shift && !mods.command
+}
+
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Event;
+    use eframe::egui::{Event, Modifiers};
 
     use crate::audit_family_1::{Harness, folder, own_folder};
 
@@ -151,5 +274,32 @@ mod tests {
         assert!(h.app.clip.is_none() && h.copied.is_none(), "Ctrl+C copied the file: {:?}, the clipboard {:?}", h.app.clip.as_ref().map(|c| &c.paths), h.copied);
         h.frame(vec![Event::Cut]);
         assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && c.cut), "Ctrl+X did not cut b.png");
+    }
+
+    /// CTRLAL: on Windows Shift + Del comes as a cut. In a slow frame, with Shift down and up again
+    /// in it, it cut the files; and Ctrl + X right after Shift was let go asked to delete them for good.
+    #[test]
+    fn shift_del_is_known_in_a_slow_frame() {
+        let changed = Event::ModifiersChanged;
+        let (none, shift, ctrl) = (Modifiers::NONE, Modifiers::SHIFT, Modifiers::COMMAND);
+        let mut wrong = Vec::new();
+        // What was held when the frame started, its events, and whether its cut is Shift + Del.
+        for (what, before, events, wanted) in [
+            ("Shift + Del, a frame each", shift, vec![Event::Cut], true),
+            ("Shift + Del, all in one frame", none, vec![changed(shift), Event::Cut, changed(none)], true),
+            ("Ctrl + X, a frame each", ctrl, vec![Event::Cut], false),
+            ("Ctrl + X, all in one frame", none, vec![changed(ctrl), Event::Cut, changed(none)], false),
+            ("Shift let go, then Ctrl + X", shift, vec![changed(none), changed(ctrl), Event::Cut], false),
+            ("Ctrl + X, then Shift down", ctrl, vec![Event::Cut, changed(none), changed(shift)], false),
+        ] {
+            for windows in [true, false] {
+                let mut mods = before;
+                let got = events.iter().any(|e| super::shift_del(e, &mut mods, windows));
+                if got != (wanted && windows) {
+                    wrong.push(format!("{what}, windows {windows}: {got}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

@@ -8,6 +8,7 @@ use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Vec2};
 use super::canvas::{View, handle, knob, outside, wheel};
 use super::{Follow, GRAB, Grab, Window};
 use crate::edit::turn::{SNAP, normal};
+use crate::input_hook::drag_at;
 use crate::rotate::{self, Crop};
 
 /// How far from a corner of the crop, outside it, the pointer turns the image: points of the
@@ -172,6 +173,10 @@ pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, vi
     {
         w.drag = Some((grab(w, view, rect, p), w.doc.crop, (view.at, view.k), p));
     }
+    // Before the end of the drag: its last move may come in one frame with the button let go.
+    if let Some((p, held)) = drag_at(ui, response) {
+        dragged(w, view, p, held.shift);
+    }
     if response.drag_stopped() {
         // The line drawn becomes level (or upright), and Straighten turns itself off.
         if let (Some((Grab::Line, .., from)), Some(to)) = (w.drag, w.line_end.take()) {
@@ -179,10 +184,6 @@ pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, vi
             w.straighten = false;
         }
         w.drag = None;
-    }
-    if let Some(p) = response.interact_pointer_pos() {
-        let snap = ui.input(|i| i.modifiers.shift);
-        dragged(w, view, p, snap);
     }
     if response.hovered() {
         wheel(ui, w, view, rect, true);

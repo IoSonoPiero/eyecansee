@@ -198,6 +198,36 @@ fn at_full_size_both_images_move_under_the_line() {
     assert_eq!(page(&mut h).pan, pan);
 }
 
+/// At 100% the picture dragged stops where the button is let go, also when its last move comes in one
+/// frame with that and the pointer goes on: that move was lost.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn dragged_to_where_it_is_let_go_in_a_slow_frame() {
+    if own_folder("convert::split::tests::dragged_to_where_it_is_let_go_in_a_slow_frame") {
+        return;
+    }
+    let mut h = opened("split-slow", (1000.0, 500.0), "en");
+    page(&mut h).actual = true;
+    still(&mut h);
+    let from = preview(&h).min + vec2(60.0, 120.0);
+    let (start, to) = (page(&mut h).pan, from - vec2(50.0, 30.0));
+    let [quick, slow] = [true, false].map(|apart| {
+        page(&mut h).pan = start;
+        for e in [Event::PointerMoved(from), button(from, true), Event::PointerMoved(from.lerp(to, 0.4))] {
+            h.frame(vec![e]);
+        }
+        let last = vec![Event::PointerMoved(to), button(to, false), Event::PointerMoved(from)];
+        match apart {
+            true => last.into_iter().for_each(|e| h.frame(vec![e])),
+            false => h.frame(last),
+        }
+        h.frame(Vec::new());
+        page(&mut h).pan
+    });
+    assert!((quick - start - vec2(50.0, 30.0)).length() < 0.1, "a frame for each event: from {start:?} to {quick:?}");
+    assert!((slow - quick).length() < 0.1, "in a slow frame to {slow:?}, not {quick:?}");
+}
+
 /// Of a format without a preview, and of a file that cannot be made, the original whole, without the
 /// line; the first says that it can be saved all the same.
 #[test]

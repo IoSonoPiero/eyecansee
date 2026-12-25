@@ -15,7 +15,7 @@ use crate::render_gpu::Gpu;
 pub(crate) mod background;
 
 /// Radians a second while an arrow is held, radians a dragged point.
-const TURN_SPEED: f32 = 1.6;
+pub(crate) const TURN_SPEED: f32 = 1.6;
 const DRAG_TURN: f32 = 0.008;
 /// Long side of the screenshot at least this, whatever the window.
 const SHOT_SIDE: f32 = 1920.0;
@@ -125,7 +125,10 @@ impl App {
             self.section_keys(ctx, mesh.z_up);
         }
         let (dx, dy, zoom, reset) = ctx.input(|i| {
-            let held = |k| if i.key_down(k) && !i.modifiers.command { 1.0 } else { 0.0 };
+            // Pressed without Ctrl and let go, or Ctrl down after it, within a slow frame: that press
+            // still turns the model, as in the frames of a tap.
+            let tapped = |k: Key| i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if *key == k && !modifiers.command));
+            let held = |k| if (i.key_down(k) && !i.modifiers.command) || tapped(k) { 1.0 } else { 0.0 };
             // The real time since the last frame: a frame the system skips makes a longer step, not a slower turn.
             // Not at the press: the frame before may be long ago (nothing to draw), and the model jumped.
             let arrows = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
@@ -240,23 +243,26 @@ impl App {
     /// Dragging turns the model (with Shift or the middle button it moves it), the wheel zooms.
     fn model_mouse(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let short = response.rect.width().min(response.rect.height()).max(1.0);
-        let d = response.drag_delta();
-        let shift = ui.input(|i| i.modifiers.shift);
-        if response.dragged_by(egui::PointerButton::Middle) || (shift && response.dragged_by(egui::PointerButton::Primary)) {
-            self.model.view.pan[0] += d.x / short;
-            self.model.view.pan[1] += d.y / short;
-        } else if response.dragged_by(egui::PointerButton::Primary) {
-            self.model.view.turn(d.x * DRAG_TURN, d.y * DRAG_TURN);
+        if let Some(d) = crate::input_hook::drag_moved(ui, response) {
+            let shift = crate::input_hook::at_move(ui.ctx()).shift;
+            let by = |button| response.dragged_by(button) || response.drag_stopped_by(button);
+            if by(egui::PointerButton::Middle) || (shift && by(egui::PointerButton::Primary)) {
+                self.model.view.pan[0] += d.x / short;
+                self.model.view.pan[1] += d.y / short;
+            } else if by(egui::PointerButton::Primary) {
+                self.model.view.turn(d.x * DRAG_TURN, d.y * DRAG_TURN);
+            }
         }
         if response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
-        // Alt and the wheel move a section's plane instead.
-        if !self.section_wheel(ui, response.hovered()) && response.hovered() {
+        if response.hovered() {
+            // Alt and the wheel move a section's plane instead.
+            let cut = self.section_wheel(ui);
             let f = ui.input(|i| {
                 i.events.iter().fold(1.0, |f, e| match e {
-                    egui::Event::MouseWheel { unit, delta, .. } => f * 1.15f32.powf(crate::viewer::notches(*unit, *delta)),
-                    egui::Event::Zoom(z) => f * z,
+                    egui::Event::MouseWheel { unit, delta, modifiers, .. } if !(cut && modifiers.alt) => f * 1.15f32.powf(crate::viewer::notches(*unit, *delta)),
+                    egui::Event::Zoom(z) if !(cut && i.modifiers.alt) => f * z,
                     _ => f,
                 })
             });

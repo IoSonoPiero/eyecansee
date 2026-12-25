@@ -67,12 +67,17 @@ pub(crate) struct Drag {
     /// The pointer left the window in this frame (X11, #448: over a window that covers this one
     /// its positions stay inside).
     pub(crate) gone: bool,
+    /// The frames drawn since it started, up to two: in the first `seen` may lack the folders laid out
+    /// before the cell dragged.
+    frames: u8,
+    /// The place open when `seen` was laid out (`App::base`).
+    place: String,
 }
 
 impl Drag {
     pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
         REAL.with(|r| r.borrow_mut().clear());
-        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false, gone: false }
+        Drag { paths, place: base.clone(), base, frames: 0, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false, gone: false }
     }
 }
 
@@ -235,7 +240,8 @@ impl App {
     /// During a drag, the area of `ui` scrolls near its top and bottom edges. Called once its
     /// rows are laid out (`edge_step`).
     pub(crate) fn drag_scroll(&self, ui: &Ui) {
-        if self.drag.now.is_some()
+        // Not in the frame it starts in: its places to drop may not all be known (`drop_target`).
+        if self.drag.now.as_ref().is_some_and(|d| d.frames > 0)
             && let Some(at) = ui.ctx().pointer_interact_pos()
             && ui.clip_rect().contains(at)
         {
@@ -247,11 +253,19 @@ impl App {
     /// or the button let go elsewhere), or still going on, with what a drop would do beside it.
     pub(crate) fn drag_end(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.drag.now.take() else { return self.drag_out_pointer(ctx) };
-        let (mut pos, mut released, mut down, esc, mods) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
+        // Let go and pressed again in a slow frame: the drag ended where it was first let go.
+        let (let_go, pointer, held, esc, mut mods) = ctx.input(|i| (crate::input_hook::drag_let_go(i), i.pointer.interact_pos(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.modifiers));
+        let (mut pos, mut released, mut down) = (let_go.map(|(at, _)| at).or(pointer), let_go.is_some(), held && let_go.is_none());
         // Handed to the system and back over the window (#382): the compositor says where and when.
         let guided = self.drag_guided(ctx);
+        // The drop of the system is no button let go in this pass.
+        if let (None, Some((_, at_drop))) = (&guided, let_go) {
+            mods = at_drop;
+        }
         match guided {
             Some(crate::drag_out::Guide::Wait) => {
+                // Those seen when it was let go stay.
+                d.zones.clear();
                 self.drag.now = Some(d);
                 return;
             }
@@ -267,8 +281,7 @@ impl App {
             crate::drag_out::Out::Handed => return,
             out => out == crate::drag_out::Out::Refused,
         };
-        d.seen = std::mem::take(&mut d.zones);
-        let over = pos.and_then(|p| d.seen.iter().rev().find(|(r, _)| r.contains(p))).cloned();
+        let over = self.drop_target(&mut d, pos, released);
         let plan = over.as_ref().map(|(_, t)| self.plan(ctx, &mut d, t, mods.command, mods.shift));
         if released {
             match plan {
@@ -309,6 +322,27 @@ impl App {
         self.drag_label(ctx, pos, d.paths.len(), said);
         self.drag.now = Some(d);
         ctx.request_repaint();
+    }
+
+    /// The folder at `pos` for the drag `d`, and where it is. `released`: let go there in this frame.
+    /// What counts then is what was on the screen, the folders as the frame before laid them out: this
+    /// one is not seen yet, and near an edge it has scrolled, another folder under the pointer than
+    /// the one with the border.
+    fn drop_target(&self, d: &mut Drag, pos: Option<Pos2>, released: bool) -> Option<(Rect, Target)> {
+        let now = std::mem::take(&mut d.zones);
+        let before = std::mem::replace(&mut d.seen, now);
+        let at = |zones: &[(Rect, Target)]| pos.and_then(|p| zones.iter().rev().find(|(r, _)| r.contains(p))).cloned();
+        let over = match released {
+            false => at(&d.seen),
+            // Another place opened in this frame: the folder seen is not of this one.
+            true if d.place != self.base => None,
+            true => at(&before).or_else(|| if d.frames < 2 { at(&d.seen) } else { None }),
+        };
+        d.frames = (d.frames + 1).min(2);
+        if d.place != self.base {
+            d.place.clone_from(&self.base);
+        }
+        over
     }
 
     /// Beside the pointer: how many items, and what letting go here would do.
@@ -485,6 +519,295 @@ pub(crate) mod tests {
         h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && dir.join("sub/b.png").exists(), "b.png copied into sub/");
         assert!(dir.join("b.png").exists(), "b.png was moved, not copied");
         assert!(h.app.clip.is_none(), "the drag went through the clipboard");
+    }
+
+    /// The names of what is marked in the grid, in order.
+    pub(crate) fn marked(h: &Harness) -> Vec<String> {
+        let mut names: Vec<String> = h.app.marked.iter().map(|p| crate::source::name(p).to_string()).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The rectangle drawn from the edge of a cell marks what it touches where the button is let go,
+    /// also when the program is slow. It marked nothing when it was let go in the frame after the one
+    /// it starts in, and its last move was lost when it came in one frame with the button let go.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn rectangle_let_go_in_a_slow_frame() {
+        if own_folder("drag::tests::rectangle_let_go_in_a_slow_frame") {
+            return;
+        }
+        let mut h = Harness::new(&folder("drag-short", &["a.png", "b.png", "c.png"]));
+        h.until(|a| a.files().len() == 3, "the three pictures listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        let (from, to) = (c[0].left_center() + vec2(2.0, 0.0), c[1].center());
+        let moved = Event::PointerMoved;
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        // Past egui's threshold.
+        let near = from + vec2(12.0, 0.0);
+        let mut wrong = Vec::new();
+        for (what, frames) in [
+            ("a frame for each event", vec![vec![moved(near)], vec![moved(to)], vec![button(to, false)]]),
+            ("drawn in one frame, let go in the next", vec![vec![moved(near), moved(to)], vec![button(to, false)]]),
+            ("the last move and the button let go in one frame", vec![vec![moved(near)], vec![moved(to), button(to, false)]]),
+            ("the pointer gone on in the frame the button is let go", vec![vec![moved(near)], vec![moved(to), button(to, false), moved(c[2].center())]]),
+            ("the button pressed again in the frame it is let go", vec![vec![moved(near)], vec![moved(to), button(to, false), moved(c[2].center()), button(c[2].center(), true)]]),
+        ] {
+            h.app.marked.clear();
+            h.frame(vec![moved(from)]);
+            h.frame(vec![button(from, true)]);
+            frames.into_iter().for_each(|events| h.frame(events));
+            h.frame(Vec::new());
+            let got = marked(&h);
+            if got != ["a.png", "b.png"] || h.app.band.is_some() {
+                wrong.push(format!("{what}: {got:?}, the rectangle goes on: {}", h.app.band.is_some()));
+            }
+            // The press of the last case, over: long before the next one, or it is a double click.
+            h.frame(vec![button(c[2].center(), false)]);
+            (0..40).for_each(|_| h.frame(Vec::new()));
+        }
+        assert!(wrong.is_empty(), "not a.png and b.png: {wrong:#?}");
+    }
+
+    /// Esc gives up the rectangle, drawn from the edge of a cell as from the empty space: the pointer
+    /// goes on and marks nothing more. From the edge of a cell it went on.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn esc_gives_up_the_rectangle() {
+        if own_folder("drag::tests::esc_gives_up_the_rectangle") {
+            return;
+        }
+        let mut h = Harness::new(&folder("drag-esc", &["a.png", "b.png", "c.png"]));
+        h.until(|a| a.files().len() == 3, "the three pictures listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        let empty = Pos2::new(c[0].left() + 2.0, c[0].bottom() + 60.0);
+        let got = [empty, c[0].left_center() + vec2(2.0, 0.0)].map(|from| {
+            h.app.marked.clear();
+            drag_to(&mut h, from, c[1].center());
+            assert!(h.app.band.is_some() && marked(&h) == ["a.png", "b.png"], "no rectangle from {from:?}: {:?}", marked(&h));
+            h.key(eframe::egui::Key::Escape);
+            let at_esc = (marked(&h), h.app.band.is_some());
+            h.frame(vec![Event::PointerMoved(c[2].center())]);
+            h.frame(vec![Event::PointerButton { pos: c[2].center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+            let end = marked(&h);
+            (0..40).for_each(|_| h.frame(Vec::new()));
+            (at_esc, end)
+        });
+        assert_eq!(got[0], ((got[0].1.clone(), false), got[0].1.clone()), "from the empty space Esc does not give it up");
+        assert_eq!(got[1], got[0], "from the edge of a cell, not as from the empty space");
+    }
+
+    /// The items dropped go into the folder under the pointer when the button is let go: not into the
+    /// one of the frame before, nor into the one the pointer has gone on to when a slow frame ends.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_where_the_button_is_let_go() {
+        if own_folder("drag::tests::dropped_where_the_button_is_let_go") {
+            return;
+        }
+        let dir = folder("drag-slow", &["a.png", "b.png", "c.png", "d.png", "e.png"]);
+        for sub in ["one", "two"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 5 && a.listing_dirs() == 2, "the folder with one/ and two/ listed");
+        h.frame(Vec::new());
+        // Every picture on the disk, and the folder it is in.
+        let on_disk = || {
+            let mut all = Vec::new();
+            for sub in ["", "one", "two"] {
+                all.extend(std::fs::read_dir(dir.join(sub)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".png")).map(|n| format!("{sub}/{n}")));
+            }
+            all.sort_unstable();
+            all
+        };
+        let c = cells(&h);
+        let (one, two) = (c[0].center(), c[1].center());
+        let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+        let let_go = button(two, PointerButton::Primary, false);
+        // Let go over two/, and a click on one/ in the same frame.
+        let and_click = |b| vec![vec![Event::PointerMoved(two), button(two, PointerButton::Primary, false), Event::PointerMoved(one), button(one, b, true), button(one, b, false)]];
+        let mut wrong = Vec::new();
+        for (what, name, frames, wanted) in [
+            ("a frame for each event", "a.png", vec![vec![Event::PointerMoved(two)], vec![let_go.clone()], vec![Event::PointerMoved(one)]], ["/b.png", "/c.png", "/d.png", "/e.png", "two/a.png"]),
+            ("over two/ and let go in one frame", "b.png", vec![vec![Event::PointerMoved(two), let_go.clone()]], ["/c.png", "/d.png", "/e.png", "two/a.png", "two/b.png"]),
+            ("let go over two/, then over one/ in the same frame", "c.png", vec![vec![Event::PointerMoved(two), let_go, Event::PointerMoved(one)]], ["/d.png", "/e.png", "two/a.png", "two/b.png", "two/c.png"]),
+            ("let go over two/, then a click on one/ in the same frame", "d.png", and_click(PointerButton::Primary), ["/e.png", "two/a.png", "two/b.png", "two/c.png", "two/d.png"]),
+            // The last: it leaves a menu open.
+            ("let go over two/, then a right click on one/ in the same frame", "e.png", and_click(PointerButton::Secondary), ["two/a.png", "two/b.png", "two/c.png", "two/d.png", "two/e.png"]),
+        ] {
+            let i = 2 + h.app.files().iter().position(|f| f.path.ends_with(name)).unwrap();
+            let at = cells(&h)[i].center();
+            drag_to(&mut h, at, one);
+            assert!(h.app.drag.now.is_some(), "{what}: {name} not dragged");
+            frames.into_iter().for_each(|events| h.frame(events));
+            let left = h.app.files().len();
+            h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && !dir.join(name).exists() && a.files().len() < left, "the picture moved");
+            let got = on_disk();
+            if got != wanted {
+                wrong.push(format!("{what}: {got:?}, not {wanted:?}"));
+            }
+            (0..40).for_each(|_| h.frame(Vec::new()));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Let go in the frame after the one the drag starts in, on a folder drawn before the picture: the
+    /// places to drop of the first frame were not all there yet.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_in_the_second_frame() {
+        if own_folder("drag::tests::dropped_in_the_second_frame") {
+            return;
+        }
+        let dir = folder("drag-second", &["a.png", "b.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 2 && a.listing_dirs() == 1, "the folder with sub/ listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        let (from, sub) = (c[1].center(), c[0].center());
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(from + vec2(12.0, 12.0))]] {
+            h.frame(events);
+        }
+        let d = h.app.drag.now.as_ref().expect("the drag did not start");
+        assert!(d.seen.iter().all(|(r, _)| !r.contains(sub)), "sub/ a place to drop already: the test proves nothing");
+        h.frame(vec![Event::PointerMoved(sub), button(sub, false)]);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && a.files().len() == 1, "a.png moved");
+        assert!(dir.join("sub/a.png").exists() && dir.join("b.png").exists());
+    }
+
+    /// A picture dragged to the top edge of a grid of folders, which scrolls under the pointer, and let
+    /// go in the frame that brings another folder there: it goes into the one with the border around it.
+    /// `system`: the drag was brought back over the window, and the system ends it (`drag_out`).
+    fn dropped_while_it_scrolls(system: bool) {
+        let dir = folder("drag-scroll", &["a.png"]);
+        for n in 0..60 {
+            std::fs::create_dir_all(dir.join(format!("sub{n:02}"))).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 1 && a.listing_dirs() == 60, "the folder listed");
+        // The picture is the last item, at the end of the grid.
+        h.app.focus = crate::Focus::Grid;
+        h.key(eframe::egui::Key::End);
+        (0..40).for_each(|_| h.frame(Vec::new()));
+        let (from, grid) = (cells(&h).last().unwrap().center(), h.app.grid_rect.unwrap());
+        let edge = Pos2::new(grid.left() + 60.0, grid.top() + 10.0);
+        if system {
+            h.app.drag.out_test = Some(Vec::new());
+            drag_to(&mut h, from, from + vec2(40.0, 0.0));
+            assert!(h.app.drag.now.is_some(), "the drag did not start");
+            h.frame(vec![Event::PointerMoved(Pos2::new(1300.0, 300.0))]);
+            assert!(h.app.drag.now.is_none() && h.app.drag.handed.is_some(), "not handed to the system");
+            h.frame(Vec::new());
+            h.app.drag.out_events.push(crate::drag_out::Back::Over(edge.x, edge.y));
+            h.frame(Vec::new());
+        } else {
+            drag_to(&mut h, from, edge);
+        }
+        // The folder with the border: its name, and the top of its cell.
+        let under = |h: &Harness| {
+            let d = h.app.drag.now.as_ref().expect("the drag is over");
+            d.seen.iter().rev().find(|(r, _)| r.contains(edge)).map(|(r, t)| (t.label.clone(), r.top())).expect("no folder under the pointer")
+        };
+        // Until the next frame brings the folder above under the pointer.
+        let (mut last, mut frames) = (under(&h), 0);
+        loop {
+            h.frame(Vec::new());
+            let before = std::mem::replace(&mut last, under(&h));
+            let step = last.1 - before.1;
+            if last.0 == before.0 && step > 0.0 && last.1 + step > edge.y {
+                break;
+            }
+            frames += 1;
+            assert!(frames < 1000, "the grid does not scroll: {last:?}");
+        }
+        if system {
+            h.app.drag.out_events.push(crate::drag_out::Back::Dropped);
+            h.frame(Vec::new());
+        } else {
+            h.frame(vec![Event::PointerButton { pos: edge, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        }
+        h.until(|a| a.drag.now.is_none() && a.transfer.is_none() && a.paste_ask.is_none() && !dir.join("a.png").exists(), "the picture moved");
+        let into: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap()).filter(|e| e.path().join("a.png").exists()).map(|e| e.file_name().into_string().unwrap()).collect();
+        assert_eq!(into, [last.0.trim_end_matches('/')], "not into the folder with the border");
+    }
+
+    /// Near the edge the grid scrolls under the pointer: the items dropped went into the folder that
+    /// the frame being drawn brought there, not into the one with the border around it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_on_the_folder_with_the_border_while_it_scrolls() {
+        if !own_folder("drag::tests::dropped_on_the_folder_with_the_border_while_it_scrolls") {
+            dropped_while_it_scrolls(false);
+        }
+    }
+
+    /// The same for a drag gone out of the window and back, which the system ends (#382).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_by_the_system_while_it_scrolls() {
+        if !own_folder("drag::tests::dropped_by_the_system_while_it_scrolls") {
+            dropped_while_it_scrolls(true);
+        }
+    }
+
+    /// The folder with the border gone from the disk just before the button is let go on it: an error is
+    /// said, the picture stays where it is, and no folder is made in the place of the one gone.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_on_a_folder_gone() {
+        if own_folder("drag::tests::dropped_on_a_folder_gone") {
+            return;
+        }
+        let mut wrong = Vec::new();
+        // Moved, and copied (Ctrl).
+        for (name, mods) in [("drag-gone-move", Modifiers::NONE), ("drag-gone-copy", Modifiers::COMMAND)] {
+            let dir = folder(name, &["a.png"]);
+            std::fs::create_dir_all(dir.join("sub")).unwrap();
+            let mut h = Harness::new(&dir);
+            h.until(|a| a.files().len() == 1 && a.listing_dirs() == 1, "the folder with sub/ listed");
+            h.frame(Vec::new());
+            let c = cells(&h);
+            drag_to(&mut h, c[1].center(), c[0].center());
+            assert!(h.app.drag.now.is_some(), "the drag did not start");
+            std::fs::remove_dir(dir.join("sub")).unwrap();
+            h.frame(vec![Event::ModifiersChanged(mods), Event::PointerButton { pos: c[0].center(), button: PointerButton::Primary, pressed: false, modifiers: mods }]);
+            h.until(|a| a.transfer.is_none() && a.paste_ask.is_none(), "the drop over");
+            h.frame(Vec::new());
+            let (stays, made) = (dir.join("a.png").exists(), dir.join("sub").exists());
+            if h.app.error.as_ref().is_none_or(|e| !e.contains("sub")) || !stays || made {
+                wrong.push(format!("{name}: said {:?}, a.png stays {stays}, sub/ made again {made}", h.app.error));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Another place opened while the drag is over a folder, in the very frame the button is let go:
+    /// that folder is no longer there to drop into, and nothing is moved.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn no_drop_when_the_place_changes() {
+        if own_folder("drag::tests::no_drop_when_the_place_changes") {
+            return;
+        }
+        let dir = folder("drag-place", &["a.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 1 && a.listing_dirs() == 1, "the folder with sub/ listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        drag_to(&mut h, c[1].center(), c[0].center());
+        assert!(h.app.drag.now.as_ref().is_some_and(|d| d.seen.iter().any(|(r, _)| r.contains(c[0].center()))), "not over sub/");
+        // A made-up server.
+        let base = std::mem::replace(&mut h.app.base, "ftp://made-up.invalid/".into());
+        h.frame(vec![Event::PointerButton { pos: c[0].center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        assert!(h.app.drag.now.is_none() && h.app.transfer.is_none() && h.app.paste_ask.is_none(), "dropped into a folder of another place");
+        h.app.base = base;
+        assert!(dir.join("a.png").exists());
     }
 
     /// #362, between places: photos of a server dragged onto a folder of this computer in the left
