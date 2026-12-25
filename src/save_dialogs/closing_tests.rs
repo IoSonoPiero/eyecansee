@@ -25,7 +25,7 @@ fn writing(name: &str) -> (PathBuf, Harness, Held) {
 }
 
 /// Ctrl+S on the picture shown, turned, and Save: being written, held half way.
-fn save_shown(h: &mut Harness) -> Held {
+pub(crate) fn save_shown(h: &mut Harness) -> Held {
     let write = held(&h.app.files()[h.app.viewing.unwrap()].path);
     h.app.ask_save();
     h.until(|a| a.save_ready.is_some(), "the question");
@@ -373,6 +373,88 @@ fn the_window_not_shown() {
     assert_eq!(size(&dir.join("a.png")), (6, 8));
 }
 
+/// "Close EyeCanSee", then the window no longer shown: it closes as soon as the photo is written, no
+/// frame drawn, whatever else was under way and stops with it. If the save fails it stays open and
+/// asks to be looked at, and a ✕ meanwhile does not close it before the error is seen.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_save_ends_with_the_window_not_shown() {
+    use crate::window_close::hidden::tests::{pass_drawn, pass_not_drawn};
+    if own_folder("save_dialogs::closing_tests::the_save_ends_with_the_window_not_shown") {
+        return;
+    }
+    for how in ["left", "shown", "deleting", "fails"] {
+        let (dir, mut h, write) = writing(&format!("closing-unseen-{how}"));
+        (h.app.watcher, h.app.settings.close_to_grid) = (None, false);
+        if how != "shown" {
+            h.key(Key::Escape);
+        }
+        h.clock = Some(1000.0);
+        assert!(!h.close());
+        close_eyecansee(&mut h, "phone", 1);
+        if how == "deleting" {
+            h.app.deleting.left = 1;
+        }
+        let mut frame = eframe::Frame::_new_kittest();
+        // Made-up times, later than any frame of the harness.
+        let mut time = 1001.0;
+        for _ in 0..3 {
+            time += 0.1;
+            let (commands, _) = pass_not_drawn(&mut h, &mut frame, time, false);
+            assert!(commands.is_empty(), "{how}: {commands:?} with the photo half written");
+        }
+        if how == "fails" {
+            changed_meanwhile(&dir.join("a.png"));
+        }
+        write.go();
+        let wait = crate::test_wait::Wait::new();
+        let commands = loop {
+            wait.check(|| format!("{how}: nothing done, the window not shown: saving {:?}", h.app.saving));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            time += 0.1;
+            let (commands, _) = pass_not_drawn(&mut h, &mut frame, time, false);
+            if !commands.is_empty() {
+                break commands;
+            }
+        };
+        assert!(h.app.saving.is_empty(), "{how}: {commands:?} with {:?} still saved", h.app.saving);
+        let (after, closes_now) = pass_not_drawn(&mut h, &mut frame, time + 0.1, true);
+        if how == "fails" {
+            assert!(commands.contains(&ViewportCommand::Focus) && !commands.contains(&ViewportCommand::Close), "{commands:?}");
+            assert!(!closes_now, "closed with the error not seen: {after:?}");
+            pass_drawn(&mut h, &mut frame, time + 0.2, false);
+            assert!(h.app.error.is_some() || h.app.notice.is_some(), "not said");
+        } else {
+            assert!(commands.contains(&ViewportCommand::Close) && closes_now, "{how}: {commands:?}, then {after:?}");
+            assert_eq!((size(&dir.join("a.png")), names(&dir)), ((6, 8), vec!["a.png".into(), "b.png".into()]), "{how}");
+        }
+    }
+}
+
+/// The window not shown, and a Save as… stopped that does not end: closed at the limit all the same.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_limit_with_the_window_not_shown() {
+    use crate::window_close::hidden::tests::pass_not_drawn;
+    if own_folder("save_dialogs::closing_tests::the_limit_with_the_window_not_shown") {
+        return;
+    }
+    let mut h = Harness::new(&folder("closing-unseen-late", &["a.png"]));
+    h.keep_painted = true;
+    let stop = h.app.save_as_made_up("made-up.jpg", false);
+    h.clock = Some(1000.0);
+    assert!(!h.close());
+    close_eyecansee(&mut h, "other", 0);
+    assert!(stop.raised());
+    let mut frame = eframe::Frame::_new_kittest();
+    let (commands, _) = pass_not_drawn(&mut h, &mut frame, 1039.0, false);
+    assert!(commands.is_empty(), "before the limit: {commands:?}");
+    let (commands, _) = pass_not_drawn(&mut h, &mut frame, 1041.0, false);
+    assert!(commands.contains(&ViewportCommand::Close), "still open past the limit: {commands:?}");
+    let (commands, closes_now) = pass_not_drawn(&mut h, &mut frame, 1041.1, true);
+    assert!(closes_now, "{commands:?}");
+}
+
 /// Every other save over a file, wherever it goes and whoever began it (the pages of a TIFF, the editor
 /// closed meanwhile, "Try again" of a photo kept): it is in `App::saving`, and it is waited for.
 #[test]
@@ -436,8 +518,9 @@ pub(crate) fn goes(h: &mut Harness) {
 fn asks_again(h: &mut Harness) {
     assert!(!h.close() && h.app.ending.quit_jobs.stuck, "the ✕ while it waits: closed, or nothing asked");
     frames(h);
-    // The original only where there is one: a Save as… goes over no file.
-    let to = ["new", "one", "many"][h.app.saving.len().min(2)];
+    // The original only where there is one: a Save as… goes over no file, nor does the editor's new copy.
+    let made_new = |(base, path): (&str, &str)| base == "/" && !Path::new(&format!("/{path}")).exists();
+    let to = if h.app.saving.iter().all(made_new) { "new" } else { ["one", "many"][usize::from(h.app.saving.len() > 1)] };
     let says = plain(&h.app.i18n.t_args("quit-save-stuck-ask", &[("to", to)]));
     assert!(says.lines().filter(|l| !l.is_empty()).all(|l| h.visible(l)) && h.app.asking(), "{says}: {:?}", h.painted);
 }

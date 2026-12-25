@@ -169,15 +169,21 @@ impl App {
         let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.pdf_pages_wait();
         let later = self.ending.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
         if later && !asked && !waiting {
-            log!("close: held back, EyeCanSee stays open");
-            self.ending.quitting = None;
-            if self.transfer.is_none() {
-                self.ending.quit_after_transfer = false;
-            }
-            self.files_undo.stay_open();
+            self.stays_open();
         }
         self.at_close_held_back();
         crate::theme::set_quitting(ctx, self.ending.quitting.is_some());
+    }
+
+    /// The close of `quit` held back: its mark dropped, and with it what would close EyeCanSee at the
+    /// end of the next copy or of the next undo.
+    pub(crate) fn stays_open(&mut self) {
+        log!("close: held back, EyeCanSee stays open");
+        self.ending.quitting = None;
+        if self.transfer.is_none() {
+            self.ending.quit_after_transfer = false;
+        }
+        self.files_undo.stay_open();
     }
 
     /// The ✕ over the pages of a PDF, held there; never without the PDFs.

@@ -310,6 +310,40 @@ fn closed_anyway_the_original_is_there() {
     left_half_written(h, write, &file);
 }
 
+/// "Close anyway" while the editor's copy is written: under a new name there is no original to speak
+/// of; an update of the copy goes over the one before (D390).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_new_copy_closed_anyway_names_no_original() {
+    use crate::replace::seen::meanwhile::{Held, held};
+    if crate::audit_family_1::own_folder("edit_page::save::audit::a_new_copy_closed_anyway_names_no_original") {
+        return;
+    }
+    let save = |h: &mut Harness, x: f32| -> Held {
+        h.app.editor.as_mut().unwrap().doc.objects.push(cover(x, [255, 0, 0]));
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+        let write = held(&h.app.editor.as_ref().unwrap().ready.as_ref().unwrap().0.target);
+        h.key(enter());
+        h.until(|_| write.begun(), "the copy being written");
+        write
+    };
+    for again in [false, true] {
+        let mut h = Harness::new(&folder(&format!("edit-copy-anyway-{again}"), &["a.png"]));
+        editor(&mut h, "a.png");
+        let mut write = save(&mut h, -2.0);
+        if again {
+            write.go();
+            h.until(|app| app.saving.is_empty(), "the copy written");
+            write = save(&mut h, 2.0);
+        }
+        assert_eq!(h.app.saving.len(), 1);
+        // What the question says is looked at there.
+        crate::save_dialogs::closing_tests::press_close_anyway(&mut h);
+        write.go();
+    }
+}
+
 /// The editor on a.png of the folder `name`, a cover drawn, Overwrite being written, held half way.
 fn overwriting(name: &str) -> (Harness, crate::replace::seen::meanwhile::Held) {
     let mut h = Harness::new(&folder(name, &["a.png"]));

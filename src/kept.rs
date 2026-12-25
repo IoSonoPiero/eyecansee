@@ -187,6 +187,8 @@ async fn create(store: &Store, path: &str, data: Vec<u8>) -> Result<(), source::
     if store.names(&source::parent(path)).await?.contains(source::name(path)) {
         return Err(("error-exists", source::name(path).to_string()));
     }
+    #[cfg(test)]
+    crate::replace::seen::meanwhile::run(path);
     // Asked again where it goes as it is written: an item that took the name since, or one
     // with other capitals where they do not count, is not written over (D17).
     crate::replace::write_new(store, path, data).await
@@ -382,7 +384,7 @@ impl App {
             Some(Some(Choice::Retry)) => {
                 self.kept.remove(0);
                 if self.loader.is_some() {
-                    self.saving.begin(&k.base, k.path.clone());
+                    self.saving.begin_as(&k.base, k.path.clone(), k.send == Send::Create);
                 }
                 if let Some(loader) = &self.loader {
                     log!("save {:?}: again from {:?}", k.path, k.file);

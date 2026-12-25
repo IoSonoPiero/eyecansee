@@ -690,6 +690,42 @@ pub(crate) mod tests {
         assert!(h.app.files_undo.quit.is_none(), "after Cancel the next undo would close EyeCanSee at its end");
     }
 
+    /// The same, held back by "Keep saving": a photo of the viewer still being written once the undo has
+    /// stopped. EyeCanSee stays open, and the next undo does not close it at its end, nor is it cut short.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn keep_saving_after_an_undo_keeps_eyecansee_open() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::keep_saving_after_an_undo_keeps_eyecansee_open") {
+            return;
+        }
+        let undoing = |h: &mut crate::audit_family_1::Harness| {
+            let Last::Local(rec) = record(true) else { unreachable!() };
+            let u = Arc::new(Undoing { total: 1, ..Default::default() });
+            h.app.files_undo.running = Some(Running { u: u.clone(), rec, since: 0.0 });
+            u
+        };
+        let closing = |h: &crate::audit_family_1::Harness| h.commands.contains(&egui::ViewportCommand::Close);
+        let mut h = crate::audit_family_1::turned_middle("quit-undo-saving");
+        let write = crate::save_dialogs::closing_tests::save_shown(&mut h);
+        let u = undoing(&mut h);
+        assert!(close_and_answer(&mut h), "the ✕ during the undo");
+        let _ = u.report.set(Report::default());
+        h.frame(Vec::new());
+        assert!(closing(&h), "no close at the end of the undo");
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "not asked about the photo being written");
+        h.frame(Vec::new());
+        h.key(Key::Escape);
+        assert!(!h.app.ending.quit_jobs.asking && h.app.saving.len() == 1, "Keep saving");
+        assert!(h.app.files_undo.quit.is_none(), "after Keep saving the next undo would close EyeCanSee at its end");
+        let next = undoing(&mut h);
+        h.frame(Vec::new());
+        let _ = next.report.set(Report::default());
+        h.frame(Vec::new());
+        assert!(!h.app.undoing_files() && !closing(&h), "the next undo closed EyeCanSee");
+        write.go();
+        h.until(|a| a.saving.is_empty(), "the photo written");
+    }
+
     /// D16 (audit of 16/12): the ✕ during an undo that never stops (a network folder that no
     /// longer answers holds its reading in the system, and Cancel is never looked at) kept the
     /// window open for ever: every ✕ cancelled again and waited. It closes `CLOSE_AT_MOST` after
