@@ -486,14 +486,15 @@ impl App {
 }
 
 /// A combo box whose list follows the keyboard (`follow_focus`): `show_list` in place of egui's
-/// `show_ui`, in every combo box of the app.
+/// `show_ui`, in every combo box of the app. An entry chosen with the keyboard gives it back to the
+/// list: it was on nothing, and Tab went on from the start of the window.
 pub(crate) trait FollowList {
     fn show_list<R>(self, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<Option<R>>;
 }
 
 impl FollowList for egui::ComboBox<'_> {
     fn show_list<R>(self, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<Option<R>> {
-        self.show_ui(ui, |ui| {
+        let list = self.show_ui(ui, |ui| {
             // Just opened: no frame of this list right before this one (`choice`).
             let (seen, now) = (egui::Id::unique(LIST_ID).with(ui.layer_id()), ui.ctx().cumulative_frame_nr());
             let fresh = ui.data(|d| d.get_temp::<u64>(seen)).is_none_or(|f| f.saturating_add(1) < now);
@@ -504,7 +505,11 @@ impl FollowList for egui::ComboBox<'_> {
             let r = contents(ui);
             follow_focus(ui);
             r
-        })
+        });
+        if ui.data_mut(|d| d.remove_temp::<()>(egui::Id::unique(LIST_CHOSEN))).is_some() {
+            ui.memory_mut(|m| m.request_focus(list.response.id));
+        }
+        list
     }
 }
 
@@ -526,6 +531,9 @@ impl FollowArea for egui::ScrollArea {
 
 /// The list of `show_list` drawn now: its layer, and whether it has just opened.
 const LIST_ID: &str = "list-open";
+
+/// An entry of the list drawn now was just chosen with the keyboard (`list_entry`).
+const LIST_CHOSEN: &str = "list-chosen";
 
 /// An entry of a drop-down list opened with `show_list`, as `selectable_value` (#311, Piero,
 /// 24/11): the list opens with the keyboard on the entry chosen, so the arrows go on from it and
@@ -568,6 +576,9 @@ pub(crate) fn list_entry(ui: &egui::Ui, r: &egui::Response, selected: bool) {
     }
     if r.clicked() {
         ui.close();
+        if !r.clicked_by(egui::PointerButton::Primary) {
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique(LIST_CHOSEN), ()));
+        }
     }
 }
 
@@ -748,18 +759,27 @@ mod tests {
     }
 
     /// #311 (Piero, 24/11): a drop-down list opened from the keyboard starts on the entry chosen,
-    /// not on the first; the arrows go on from there; Enter chooses the entry and closes the list.
+    /// not on the first; the arrows go on from there; Enter chooses the entry and closes the list,
+    /// which has the keyboard again, and Tab goes on from it; chosen with the mouse it has not.
     #[test]
     fn a_list_opens_on_its_choice_and_enter_closes_it() {
         let ctx = egui::Context::default();
         let mut chosen = 6usize;
+        // The list, the button after it, and the entry 3 while the list is open.
+        let drawn = std::cell::Cell::new((egui::Id::NULL, egui::Id::NULL, egui::Rect::NOTHING));
         let draw = |ui: &mut egui::Ui, chosen: &mut usize| {
-            egui::ComboBox::from_id_salt("list-test").selected_text(chosen.to_string()).show_list(ui, |ui| {
+            let mut third = egui::Rect::NOTHING;
+            let list = egui::ComboBox::from_id_salt("list-test").selected_text(chosen.to_string()).show_list(ui, |ui| {
                 for i in 0..10 {
-                    choice(ui, chosen, i, format!("entry {i}"));
+                    let r = choice(ui, chosen, i, format!("entry {i}"));
+                    if i == 3 {
+                        third = r.rect;
+                    }
                 }
             });
+            drawn.set((list.response.id, ui.button("after").id, third));
         };
+        let focused = || ctx.memory(|m| m.focused());
         let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         let frame = |ctx: &egui::Context, events, chosen: &mut usize| crate::addons_ui::tests::frame(ctx, events, |ui| draw(ui, chosen));
         frame(&ctx, Vec::new(), &mut chosen);
@@ -775,6 +795,23 @@ mod tests {
         frame(&ctx, Vec::new(), &mut chosen);
         assert_eq!(chosen, 7, "the arrow did not go on from the entry chosen (6), or Enter did not choose");
         assert!(!egui::Popup::is_any_open(&ctx), "Enter chose but left the list open");
+        assert_eq!(focused(), Some(drawn.get().0), "the list has not the keyboard again");
+        frame(&ctx, vec![key(egui::Key::Space)], &mut chosen);
+        frame(&ctx, Vec::new(), &mut chosen);
+        frame(&ctx, Vec::new(), &mut chosen);
+        assert!(egui::Popup::is_any_open(&ctx), "Space did not open the list again");
+        let at = drawn.get().2.center();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], Vec::new()] {
+            frame(&ctx, events, &mut chosen);
+        }
+        assert_eq!((chosen, egui::Popup::is_any_open(&ctx)), (3, false), "the click did not choose");
+        assert_ne!(focused(), Some(drawn.get().0), "the keyboard went to the list after a click");
+        ctx.memory_mut(|m| m.request_focus(drawn.get().0));
+        frame(&ctx, Vec::new(), &mut chosen);
+        frame(&ctx, vec![key(egui::Key::Tab)], &mut chosen);
+        frame(&ctx, Vec::new(), &mut chosen);
+        assert_eq!(focused(), Some(drawn.get().1), "Tab does not go on from the list");
     }
 
     /// Audit 27/11 A.4 (#177): the question of Save in the viewer on a picture too large for the
