@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::batch::Progress;
-use crate::source::Store;
+use crate::source::{ChunksIn, Store};
 
 /// Local files ffmpeg is writing right now: the folder watcher ignores their changes and the
 /// listing leaves them out, so no thumbnail is tried on a file half written (it was tried every
@@ -164,6 +164,27 @@ pub(crate) async fn upload_as(out: &Store, to: &str, file: &std::path::Path, new
     });
     let _ = reader.await;
     r
+}
+
+/// `data`, a picture made in memory, 1 MB at a time, as `upload` sends a file: Cancel (`p`) is an
+/// error between two, and the bar goes `from` `to` (thousandths) as they are taken.
+pub(crate) fn pieces(data: bytes::Bytes, p: &Arc<Progress>, (from, to): (u32, u32)) -> ChunksIn {
+    const PIECE: usize = 1 << 20;
+    let ((tx, rx), p) = (tokio::sync::mpsc::channel(1), p.clone());
+    tokio::spawn(async move {
+        for at in (0..data.len()).step_by(PIECE) {
+            if p.cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(Err(stopped())).await;
+                return;
+            }
+            // Before it is handed over: after the last one the bar may be the next picture's.
+            p.part.store(from + (u64::from(to - from) * at as u64 / data.len() as u64) as u32, Ordering::Relaxed);
+            if tx.send(Ok(data.slice(at..(at + PIECE).min(data.len())))).await.is_err() {
+                return;
+            }
+        }
+    });
+    rx
 }
 
 #[cfg(test)]

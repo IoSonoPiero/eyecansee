@@ -95,7 +95,7 @@ La finestra ricorda le scelte che confermi finché EyeCanSee resta aperto. **Ann
 
 ## Mentre lavora
 
-Un riquadro in basso a destra mostra quanti file sono pronti, una barra e il file in lavorazione, con **Annulla**. Intanto puoi continuare a usare EyeCanSee. Con Annulla il lavoro si ferma dopo l'immagine in corso.
+Un riquadro in basso a destra mostra quanti file sono pronti, una barra e il file in lavorazione, con **Annulla**. Intanto puoi continuare a usare EyeCanSee. Annulla ferma il lavoro appena può: l'immagine in corso non viene salvata, quelle già fatte restano. Su un telefono, prima finisce l'immagine che sta inviando.
 
 Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Continua la conversione** (evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: i file già finiti restano, nessun file resta a metà, ed EyeCanSee si chiude appena il lavoro si è fermato. Mentre fa un solo PDF di tutte le immagini, il PDF non viene creato. Per i video vedi [Convertire i video](convert-video.md).
 

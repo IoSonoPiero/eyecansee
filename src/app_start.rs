@@ -98,7 +98,7 @@ pub(crate) fn run() -> eframe::Result {
             if fit_window {
                 window_place::place(cc);
             }
-            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox);
+            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox).with_term();
             app.maximize_at_start();
             Ok(Box::new(app))
         }),
@@ -113,6 +113,15 @@ pub(crate) fn run() -> eframe::Result {
         crate::process_end::now(0);
     }
     result
+}
+
+impl App {
+    /// On Linux, SIGTERM (the desktop's session ends) lets the phones go before it ends the process.
+    fn with_term(self) -> Self {
+        #[cfg(target_os = "linux")]
+        crate::mtp::Phone::close_all_at_term(&self.rt);
+        self
+    }
 }
 
 #[cfg(test)]

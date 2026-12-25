@@ -13,7 +13,7 @@
 //! under a hidden name (`part`) until it is whole; a phone that does not rename gets it in one
 //! piece under its own name.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 use futures_util::{Stream, StreamExt};
 use mtp_rs::mtp::{FileUpload, NewObjectInfo, ObjectHandle, Storage, UploadPacing};
@@ -42,6 +42,32 @@ pub(super) struct Ways {
     windows: [AtomicBool; 2],
     /// The phone refused to rename: every file in one piece, under its own name.
     no_rename: AtomicBool,
+    /// The files on their way to it: with one, EyeCanSee closing leaves the session as it is
+    /// (`let_go.rs`).
+    sending: AtomicUsize,
+}
+
+impl Ways {
+    pub(super) fn sending(&self) -> bool {
+        self.sending.load(Ordering::Relaxed) > 0
+    }
+}
+
+/// A file on its way to the phone (`Ways::sending`), from before the phone is told of it until
+/// its last byte, however that ends.
+struct Sending<'a>(&'a Ways);
+
+impl<'a> Sending<'a> {
+    fn start(ways: &'a Ways) -> Self {
+        ways.sending.fetch_add(1, Ordering::Relaxed);
+        Sending(ways)
+    }
+}
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        self.0.sending.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// An upload that failed: what went wrong, and the object it left on the phone.
@@ -103,6 +129,7 @@ impl Phone {
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
+        let sending = Sending::start(&self.ways);
         // Refused with the bytes of the file on their way, Android answers nothing more; an empty
         // file is asked too, for the refusal to tell the name.
         if part::may_be_refused(&info.filename) {
@@ -112,6 +139,7 @@ impl Phone {
             Ok((upload, part)) => self.feed(upload, path, data).await.map(|h| (h, part)),
             Err(e) => Err(e),
         };
+        drop(sending);
         let (h, part) = match sent {
             Ok(sent) => sent,
             Err((cause, partial)) => return Err(self.not_uploaded(storage, path, cause, partial).await),
@@ -316,7 +344,7 @@ impl Phone {
                     // Cut short (Cancel, a source that failed): what the phone took stays, named.
                     let _window = match window.take() {
                         Some(w) => w,
-                        None => self.turn.lock().await,
+                        None => self.take_turn().await,
                     };
                     let partial = upload.cancel().await;
                     let cause = if e.kind() == std::io::ErrorKind::Interrupted { mtp_rs::Error::Cancelled } else { mtp_rs::Error::Io { message: e.to_string() } };
@@ -324,7 +352,7 @@ impl Phone {
                 }
             };
             if window.is_none() {
-                window = Some(self.turn.lock().await);
+                window = Some(self.take_turn().await);
                 opened = (std::time::Instant::now(), upload.bytes_written());
             }
             let r = {
@@ -343,7 +371,7 @@ impl Phone {
             }
         }
         if window.is_none() {
-            window = Some(self.turn.lock().await);
+            window = Some(self.take_turn().await);
         }
         // Fewer bytes than the file has: mtp-rs's `Io` is then of `data`, not of the link.
         let whole = upload.bytes_written() == upload.size();

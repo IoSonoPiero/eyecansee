@@ -95,7 +95,7 @@ The window remembers the choices you confirm until EyeCanSee is closed. **Cancel
 
 ## While it works
 
-A box at the bottom right shows how many files are done, a bar and the file being worked on, with **Cancel**. You can go on using EyeCanSee meanwhile. Cancel stops after the current image.
+A box at the bottom right shows how many files are done, a bar and the file being worked on, with **Cancel**. You can go on using EyeCanSee meanwhile. Cancel stops as soon as it can: the image being converted is not saved, those already done stay. On a phone, the image being sent is finished first.
 
 If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep converting** (highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: the files already finished stay, no file is left half written, and EyeCanSee closes as soon as the work has stopped. While it makes a single PDF of all the images, the PDF is not made. For videos see [Converting videos](convert-video.md).
 

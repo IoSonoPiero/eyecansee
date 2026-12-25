@@ -21,6 +21,8 @@ mod made_dir;
 pub(crate) mod pages;
 pub(crate) mod pdf;
 mod videos;
+#[cfg(test)]
+mod on_stick;
 
 use videos::video;
 
@@ -448,14 +450,14 @@ fn ext(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// How the job is going, read by the window; `cancel` stops it after the image under way, and
-/// a video or audio file between two pieces of its download or upload (#74).
+/// How the job is going, read by the window; `cancel` stops it between two files, and the one under
+/// way between two pieces of its download or upload (#74, CONFOT).
 #[derive(Default)]
 pub struct Progress {
     pub done: AtomicUsize,
     pub total: AtomicUsize,
     pub current: Mutex<String>,
-    /// How far the video under way is, in thousandths.
+    /// How far the file under way is, in thousandths.
     pub part: AtomicU32,
     pub cancel: AtomicBool,
     /// Paths of the new files.
@@ -642,18 +644,31 @@ fn meta_too_large(name: &str, left: LeftOut) -> Option<(&'static str, String)> {
 }
 
 /// The picture `name` made by the job (new name, content, size of the original, what a JPEG
-/// left out) written into `dest` of `out` under a name not `taken`, and counted in `p`; `false` when
-/// it could not be, said in `p` too.
-async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut HashSet<String>), name: &str, (new_name, data, before, left): (String, Vec<u8>, u64, LeftOut)) -> bool {
+/// left out) written into `dest` of `out` under a name not `taken`, and counted in `p`, its bar up to
+/// `end` meanwhile; `false` when it could not be, said in `p` too. `Err`: cancelled, nothing left of
+/// it (CONFOT: on a slow stick a large picture went on for long, the bar still).
+async fn saved_picture(p: &Arc<Progress>, end: u32, (out, dest, taken): (&Store, &str, &mut HashSet<String>), name: &str, (new_name, data, before, left): (String, Vec<u8>, u64, LeftOut)) -> Result<bool, source::Error> {
+    let stopped = || (crate::save_stop::STOPPED, String::new());
+    if p.cancel.load(Ordering::Relaxed) {
+        return Err(stopped());
+    }
     let new_name = out.free_name(taken, &new_name);
     if let Err(e) = p.fits(&new_name) {
         p.failed.lock().unwrap().push(e);
-        return false;
+        return Ok(false);
     }
-    let after = data.len() as u64;
+    let (path, after, from) = (format!("{dest}{new_name}"), data.len() as u64, p.part.load(Ordering::Relaxed));
     // A name taken since the names were read, at the start (by another program or computer): not
     // written over, the picture goes under the first name free then (D17).
-    match crate::replace::write_beside(out, &format!("{dest}{new_name}"), data).await {
+    let written = match out {
+        // Given the whole file always, as `save_stop::write_beside`.
+        Store::Mtp(_) => crate::replace::write_beside(out, &path, data).await,
+        _ => {
+            let data = bytes::Bytes::from(data);
+            crate::replace::write_beside_from(out, &path, after, || crate::batch_files::pieces(data.clone(), p, (from, end))).await
+        }
+    };
+    match written {
         Ok(to) => {
             taken.insert(source::name(&to).to_string());
             p.sized(Some(before), Some(after));
@@ -663,11 +678,12 @@ async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut Has
             if left.pictures {
                 p.frames_only.lock().unwrap().push(name.to_string());
             }
-            true
+            Ok(true)
         }
+        Err(_) if p.cancel.load(Ordering::Relaxed) => Err(stopped()),
         Err(e) => {
             p.failed.lock().unwrap().push(e);
-            false
+            Ok(false)
         }
     }
 }
@@ -742,8 +758,7 @@ async fn picture(op: &Store, path: &str, name: String, job: &Arc<Job>, p: &Arc<P
     };
     let n = name.clone();
     let (new_name, data, left) = away(op, path, job, p, move |j, sibling| convert_with(&bytes, &n, j, sibling, sidecar.as_deref())).await?;
-    saved_picture(p, to, &name, (new_name, data, before, left)).await;
-    Ok(())
+    saved_picture(p, 1000, to, &name, (new_name, data, before, left)).await.map(drop)
 }
 
 #[cfg(test)]
@@ -762,9 +777,9 @@ mod tests {
         // The names read at the start: none. Then "a.png" made by another program.
         let mut taken = std::collections::HashSet::new();
         std::fs::write(dir.join("a.png"), b"made after the start").unwrap();
-        let p = super::Progress::default();
+        let p = super::Arc::new(Progress::default());
         let made = ("a.png".to_string(), b"converted".to_vec(), 9, Default::default());
-        tokio::runtime::Runtime::new().unwrap().block_on(super::saved_picture(&p, (&out, "", &mut taken), "a.jpg", made));
+        tokio::runtime::Runtime::new().unwrap().block_on(super::saved_picture(&p, 1000, (&out, "", &mut taken), "a.jpg", made)).unwrap();
         let read = |n: &str| std::fs::read(dir.join(n)).ok();
         let (there, beside) = (read("a.png"), read("a (2).png"));
         let (saved, failed) = (p.saved.lock().unwrap().clone(), p.failed.lock().unwrap().clone());

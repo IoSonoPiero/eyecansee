@@ -88,7 +88,7 @@ impl One {
         let made = match read {
             Ok(paged) => away(op, path, job, p, move |j, _| {
                 let (mut pages, mut weight) = (Vec::new(), 0);
-                let (left, _) = paged.for_pdf(j, paged.step(&q), |page| {
+                let (left, _) = paged.for_pdf(j, paged.step(&q, 1000), |page| {
                     weight += page.len();
                     pages.push(page);
                     if weight > room { Err((TOO_LARGE, n.clone())) } else { Ok(()) }
