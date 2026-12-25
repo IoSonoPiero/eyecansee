@@ -1024,6 +1024,9 @@ sort-asc = Ordine crescente
 column-resolution = Risoluzione
 # The type of a folder, in the column Type.
 column-folder = Cartella
+# A folder or a disk of the tree, after its name, for screen readers only.
+tree-row-open = cartella aperta
+tree-row-closed = cartella chiusa
 
 menu-delete = Elimina…
 key-delete = Canc

@@ -96,7 +96,7 @@ fn the_row_of_the_panel() {
     h.until(|a| a.tree_rows.iter().any(|(_, d)| *d == here), "the open folder in the tree");
     h.key(Key::End);
     says(&mut h, "c.png", "the last item");
-    let rows = ["Made up, Folder", "Faraway, Folder", "STICK ONE", "STICK TWO", "media (nas)", "photos (nas)", "reader-panel, Folder"];
+    let rows = ["Made up, Folder", "Faraway, Folder", "STICK ONE", "STICK TWO", "media (nas)", "photos (nas)", "reader-panel"];
     for want in rows {
         h.key(Key::Tab);
         says(&mut h, want, "Tab");
@@ -114,19 +114,20 @@ fn the_row_of_the_panel() {
     }
     // The tree: open, its first folder, the one after, back, up.
     h.app.focus = Focus::Tree;
-    says(&mut h, "reader-panel, Folder", "in the tree");
+    says(&mut h, "reader-panel", "in the tree");
     let open = |a: &crate::App| a.tree_rows.iter().any(|(_, d)| *d == format!("{here}Sea/"));
     if !open(&h.app) {
         h.key(Key::ArrowRight);
         h.until(open, "the folder open in the tree");
     }
-    for (key, want) in [(Key::ArrowRight, "Lake, Folder"), (Key::ArrowDown, "Sea, Folder"), (Key::ArrowUp, "Lake, Folder"), (Key::ArrowUp, "reader-panel, Folder")] {
+    for (key, want) in [(Key::ArrowRight, "Lake, closed folder"), (Key::ArrowDown, "Sea, closed folder"), (Key::ArrowUp, "Lake, closed folder"), (Key::ArrowUp, "reader-panel, open folder")] {
         h.key(key);
         says(&mut h, want, &format!("{key:?} in the tree"));
     }
 }
 
-/// A row of the tree says whether it is open, after → and ← too, and so does a stick in use; an
+/// A row of the tree says whether it is open, after → and ← too, and so does a stick in use, as a
+/// state and in words (`tab_order::OPEN_IN_WORDS`), in English and in Italian; an
 /// item of the grid and a stick not in use, which do not open there, say nothing of it.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -134,38 +135,43 @@ fn a_folder_opened_and_closed() {
     if own_folder("tab_order::reader_tests::a_folder_opened_and_closed") {
         return;
     }
-    let mut h = on_folder("reader-open", View::Grid);
-    let here = h.app.dir.clone();
-    let stick = |name: &str, path: String| Device { name: name.into(), path, phone: false, serial: None, block: None, internal: false };
-    h.until(|a| a.tree_rows.iter().any(|(_, d)| *d == here), "the open folder in the tree");
-    h.key(Key::ArrowRight);
-    says(&mut h, "Lake, Folder", "in the grid");
-    assert_eq!(h.heard_open(), None, "an item of the grid");
     let mut wrong = Vec::new();
-    for (from, name) in [(Focus::Tree, "reader-open, Folder"), (Focus::Devices(1), "STICK")] {
-        if from != Focus::Tree {
-            h.app.devices = vec![stick("OTHER", "/media/made-up/OTHER/".into()), stick("STICK", format!("/{here}"))];
-            h.app.focus = Focus::Devices(0);
-            says(&mut h, "OTHER", "a stick not in use");
-            assert_eq!(h.heard_open(), None, "a stick not in use");
-        }
-        h.app.focus = from;
-        says(&mut h, name, "before the arrows");
-        // ← on a folder closed goes to the one above: only when it is open.
-        let is_open = |h: &Harness| {
-            let (id, _) = h.app.tree_rows.iter().find(|(_, d)| *d == here).unwrap();
-            egui::collapsing_header::CollapsingState::load(&h.ctx, *id).is_some_and(|s| s.is_open())
-        };
-        if is_open(&h) {
-            h.key(Key::ArrowLeft);
-        }
-        for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight] {
-            h.key(key);
-            says(&mut h, name, &format!("{key:?}"));
-            let open = key == Key::ArrowRight;
-            assert_eq!(is_open(&h), open, "{name}, {key:?}");
-            if h.heard_open() != Some(open) {
-                wrong.push(format!("{name}, {key:?}: said open {:?}", h.heard_open()));
+    for (lang, open_said, closed_said) in [("en", "open folder", "closed folder"), ("it", "cartella aperta", "cartella chiusa")] {
+        let folder = format!("reader-open-{lang}");
+        let mut h = on_folder(&folder, View::Grid);
+        h.app.i18n = crate::i18n::I18n::new(lang);
+        let here = h.app.dir.clone();
+        let stick = |name: &str, path: String| Device { name: name.into(), path, phone: false, serial: None, block: None, internal: false };
+        h.until(|a| a.tree_rows.iter().any(|(_, d)| *d == here), "the open folder in the tree");
+        h.key(Key::ArrowRight);
+        says(&mut h, "Lake", "in the grid");
+        assert_eq!(h.heard_open(), None, "an item of the grid");
+        for (from, name) in [(Focus::Tree, folder.as_str()), (Focus::Devices(1), "STICK")] {
+            if from != Focus::Tree {
+                h.app.devices = vec![stick("OTHER", "/media/made-up/OTHER/".into()), stick("STICK", format!("/{here}"))];
+                h.app.focus = Focus::Devices(0);
+                says(&mut h, "OTHER", "a stick not in use");
+                assert_eq!((h.heard_open(), h.heard().as_deref()), (None, Some("OTHER")), "a stick not in use");
+            }
+            h.app.focus = from;
+            says(&mut h, name, "before the arrows");
+            // ← on a folder closed goes to the one above: only when it is open.
+            let is_open = |h: &Harness| {
+                let (id, _) = h.app.tree_rows.iter().find(|(_, d)| *d == here).unwrap();
+                egui::collapsing_header::CollapsingState::load(&h.ctx, *id).is_some_and(|s| s.is_open())
+            };
+            if is_open(&h) {
+                h.key(Key::ArrowLeft);
+            }
+            for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight] {
+                h.key(key);
+                says(&mut h, name, &format!("{key:?}"));
+                let open = key == Key::ArrowRight;
+                assert_eq!(is_open(&h), open, "{name}, {key:?}");
+                let want = format!("{name}, {}", if open { open_said } else { closed_said });
+                if h.heard_open() != Some(open) || h.heard().as_ref() != Some(&want) {
+                    wrong.push(format!("{want}, {key:?}: said {:?}, open {:?}", h.heard(), h.heard_open()));
+                }
             }
         }
     }
@@ -186,7 +192,7 @@ fn the_stick_in_use() {
     h.app.focus = Focus::Devices(0);
     says(&mut h, "STICK", "the stick");
     h.key(Key::ArrowDown);
-    says(&mut h, "Lake, Folder", "its first folder");
+    says(&mut h, "Lake, closed folder", "its first folder");
 }
 
 /// Under a window, the guide or a menu the item is not said; closed, it is again.

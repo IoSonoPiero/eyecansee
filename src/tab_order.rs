@@ -68,6 +68,10 @@ pub(crate) fn name_egui_controls(ctx: &egui::Context, i18n: &crate::i18n::I18n) 
     }
 }
 
+/// Where a screen reader hears only in words whether a row of the tree is open: AccessKit does not
+/// give the state on to it on Linux (accesskit_atspi_common 0.21); it does on Windows.
+const OPEN_IN_WORDS: bool = cfg!(target_os = "linux");
+
 /// A screen reader (or another program that reads the window) is there: egui makes its tree.
 pub(crate) fn reader_asked(ctx: &egui::Context) -> bool {
     ctx.viewport(|v| v.this_pass.accesskit_state.is_some())
@@ -95,15 +99,22 @@ impl App {
 
     /// The folder `name` drawn in `r`: a screen reader says that it is one.
     pub(crate) fn folder_said(&self, r: &egui::Response, name: &str) {
-        r.ctx.accesskit_node_builder(r.id, |node| node.set_label(format!("{name}, {}", self.i18n.t("column-folder"))));
+        self.kind_said(r, name, "column-folder");
+    }
+
+    /// What `r` is (`kind`, a text), after its `name`, for a screen reader.
+    fn kind_said(&self, r: &egui::Response, name: &str, kind: &str) {
+        r.ctx.accesskit_node_builder(r.id, |node| node.set_label(format!("{name}, {}", self.i18n.t(kind))));
     }
 
     /// The name of a row of the tree, `selected` when its folder is the one in use, `open` when the
-    /// folders in it are shown (→ and ←): told as a state, which AccessKit gives on to the reader
-    /// on Windows only (nothing of it in accesskit_atspi_common 0.21, for Linux).
+    /// folders in it are shown (→ and ←): told as a state, and in words where the state does not
+    /// reach the reader (`OPEN_IN_WORDS`), of a disk too.
     pub(crate) fn tree_row_said(&self, r: &egui::Response, name: &str, folder: bool, (selected, open): (bool, bool)) {
         r.ctx.accesskit_node_builder(r.id, |node| node.set_expanded(open));
-        if folder {
+        if OPEN_IN_WORDS {
+            self.kind_said(r, name, if open { "tree-row-open" } else { "tree-row-closed" });
+        } else if folder {
             self.folder_said(r, name);
         }
         if selected && self.focus == Focus::Tree {
