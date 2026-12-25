@@ -309,24 +309,38 @@ mod tests {
         assert!(shown.pixels() == before.pixels(), "drawn otherwise");
     }
 
-    /// DS2N: no SVG of the system is drawn smaller: each within `LAYERS_MOST` at 2048 px, so drawn
-    /// as before. Only where there are system SVGs (`/usr/share`), so not by default.
+    /// The system SVGs known to ask for more than `LAYERS_MOST` at 2048 px, by the end of their path:
+    /// rightly drawn smaller. In Fedora 45, an icon with 27 masks, at 1819 px (25/12).
+    const KNOWN_BEYOND: [&str; 1] = ["/Adwaita/symbolic/legacy/preferences-desktop-appearance-symbolic.svg"];
+
+    /// DS2N: no SVG of the system is drawn smaller but those that do ask for more than the limit
+    /// (`KNOWN_BEYOND`): each within `LAYERS_MOST` at 2048 px, so drawn as before. Only where there
+    /// are system SVGs (`/usr/share`), so not by default.
     #[test]
     #[ignore = "reads the SVGs of the system, /usr/share: a long check, by hand"]
     fn ds2n_system_svgs_within_the_limit() {
         let out = std::process::Command::new("find").args(["/usr/share", "-name", "*.svg", "-type", "f", "-size", "-20M"]).output().unwrap();
-        let (mut read, mut largest) = (0, Layers::default());
+        let (mut read, mut largest, mut smaller) = (0, Layers::default(), Vec::new());
         for path in String::from_utf8_lossy(&out.stdout).lines() {
             let Ok(tree) = std::fs::read(path).map_err(|_| ()).and_then(|b| super::super::svg_tree(&b, usvg_options()).map_err(|_| ())) else { continue };
             let size = tree.size();
             let scale = crate::decode::SVG_SIDE / size.width().max(size.height());
-            assert_eq!(super::fit(&tree, scale, super::LAYERS_MOST), scale, "{path}: drawn smaller");
             let canvas = [(size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32];
             let taken = super::layers(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), canvas);
-            largest = Layers { held: largest.held.max(taken.held), all: largest.all.max(taken.all) };
+            let beyond = taken.held > super::LAYERS_MOST.held || taken.all > super::LAYERS_MOST.all;
+            let drawn = super::fit(&tree, scale, super::LAYERS_MOST);
+            assert_eq!(drawn < scale, beyond, "{path}: drawn at {drawn} of {scale}, {} MiB at once, {} MiB in all", taken.held >> 20, taken.all >> 20);
             read += 1;
+            if beyond {
+                println!("{path}: {} px, {} MiB at once, {} MiB in all", (size.width().max(size.height()) * drawn).round(), taken.held >> 20, taken.all >> 20);
+                smaller.push(path.to_string());
+                continue;
+            }
+            largest = Layers { held: largest.held.max(taken.held), all: largest.all.max(taken.all) };
         }
-        println!("{read} system SVGs, at most {} MiB at once, {} MiB in all", largest.held >> 20, largest.all >> 20);
+        println!("{read} system SVGs, the others at most {} MiB at once, {} MiB in all", largest.held >> 20, largest.all >> 20);
+        smaller.retain(|path| !KNOWN_BEYOND.iter().any(|known| path.ends_with(known)));
+        assert!(smaller.is_empty(), "drawn smaller, not known to be beyond the limit: {smaller:?}");
     }
 
     /// DS2N: every SVG of the system (`/usr/share`) as `decode` gives it now against drawn as
