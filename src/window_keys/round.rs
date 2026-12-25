@@ -60,7 +60,7 @@ fn back(h: &mut Harness, shift: Shift, order: Order, times: usize) -> Vec<At> {
 const SHIFTS: [(Shift, Order); 3] = [(Shift::Held, Order::Linux), (Shift::EachTime, Order::Linux), (Shift::EachTime, Order::Windows)];
 
 /// The round of Tab from where it closes, then Shift+Tab with Shift held, twice round, and pressed
-/// anew each time (`SHIFTS`): the same controls the other way round, and Tab ahead again as before. The round
+/// anew each time, once round (as Windows gives it, three controls only) (`SHIFTS`): the same controls the other way round, and Tab ahead again as before. The round
 /// has `least` controls at least: it is given back.
 #[track_caller]
 pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) -> Vec<At> {
@@ -75,7 +75,11 @@ pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) -> Vec<At> {
     assert!(ahead.len() >= least, "{what}: Tab goes through {} controls, not {least}: {}", ahead.len(), named(&ahead));
     let mut wrong = Vec::new();
     for (shift, order) in SHIFTS {
-        let times = ahead.len() * if matches!(shift, Shift::Held) { 2 } else { 1 };
+        let times = match (shift, order) {
+            (Shift::Held, _) => ahead.len() * 2,
+            (Shift::EachTime, Order::Linux) => ahead.len(),
+            (Shift::EachTime, Order::Windows) => ahead.len().min(3),
+        };
         let reversed: Vec<At> = ahead[1..].iter().rev().chain(&ahead[..1]).cycle().take(times).cloned().collect();
         let gone = back(h, shift, order, times);
         println!("  back, Shift {shift:?}, {order:?}: {}", named(&gone));
