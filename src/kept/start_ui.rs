@@ -230,6 +230,10 @@ impl App {
         if self.kept_start.question.is_some() {
             return;
         }
+        // Its file is being saved by something else: after that.
+        if self.kept_start.run.as_ref().and_then(|run| run.queue.front()).is_some_and(|l| self.saving.holds(&l.note.base, &l.note.path)) {
+            return;
+        }
         match self.kept_start.run.as_mut().and_then(|run| run.queue.pop_front()) {
             Some(next) => self.kept_start_go(ctx, next, None),
             None => self.kept_start_ended(),

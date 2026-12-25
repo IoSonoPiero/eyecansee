@@ -339,8 +339,12 @@ impl App {
 
     /// What was asked begins: Save as with its window, the others with the engine.
     pub(super) fn pdf_pages_start(&mut self, ctx: &egui::Context, what: What, then: Option<After>) {
+        let Some(mut to) = self.pdf_pages.save.place.clone() else { return };
+        // Not after the engine's work, if it is known already.
+        if what == What::Save && self.told_held(&to.base, &to.path) {
+            return;
+        }
         let (Some(page), Some(place)) = (&self.pdf_pages.page, &self.pdf_pages.save.place) else { return };
-        let mut to = place.clone();
         match what {
             What::SaveAs => return self.pdf_pages_ask_name(then),
             What::Extract => to.path = format!("{}{}", source::parent(&place.path), self.pdf_pages_new_name(page, what, &page.choice.pages(true))),
@@ -434,6 +438,10 @@ impl App {
     pub(super) fn pdf_pages_write(&mut self, ctx: &egui::Context, job: Box<Job>, made: Made) {
         let (tx, ctx, undo, work) = (self.tx.clone(), ctx.clone(), Arc::new(OnceLock::new()), job.clone());
         let Place { path, base, store } = job.to.clone();
+        // Begun since the question: the page stays with its changes.
+        if job.what == What::Save && self.told_held(&base, &path) {
+            return;
+        }
         if job.what == What::Save {
             let (how, slot) = (job.how(&self.settings), undo.clone());
             log!("pdf pages: save {path:?}, {how:?}");

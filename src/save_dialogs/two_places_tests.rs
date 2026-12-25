@@ -471,3 +471,27 @@ fn saved_once_through_two_addresses() {
     assert!(h.app.saving.is_empty() && h.app.turn.is_none() && h.app.error.is_none(), "{:?}", h.app.error);
     assert_eq!(a.size(), (8, 6), "not turned twice");
 }
+
+/// "Try again" while the same file is being saved already: told, and the version kept stays with its
+/// window, to be sent once that save ended.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn try_again_waits_for_a_save_of_the_file() {
+    if own_folder("save_dialogs::two_places_tests::try_again_waits_for_a_save_of_the_file") {
+        return;
+    }
+    let (mut h, [a, _]) = two("places-again-held");
+    show(&mut h, &a);
+    kept(&mut h, &a);
+    h.app.saving.begin(&a.base, PATH);
+    h.key(enter());
+    assert_eq!((h.app.kept.len(), h.app.notice.take().is_some()), (1, true), "sent under the other save, or not told");
+    for _ in 0..3 {
+        h.frame(Vec::new());
+    }
+    assert_eq!((h.app.saving.len(), a.size()), (1, (8, 6)));
+    h.app.saving.end(&a.base, PATH);
+    h.key(enter());
+    h.until(|app| app.kept.is_empty() && app.saving.is_empty(), "sent");
+    assert_eq!(a.size(), (6, 8));
+}

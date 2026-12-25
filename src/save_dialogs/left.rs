@@ -185,11 +185,17 @@ impl App {
     /// picture shown is only prepared (`turn_leaving`): turned again, it is not saved. The same path
     /// of another place is another file, unless its address may lead to this one (`Saving::holds`).
     pub(crate) fn told_being_saved(&mut self, path: &str) -> bool {
-        let busy = self.saving.holds(&self.base, path) && !(self.turn_leaving() && self.viewed(path));
-        if busy {
+        !(self.turn_leaving() && self.viewed(path)) && self.told_held(&self.base.clone(), path)
+    }
+
+    /// The file `path` of the place `base` is being saved already (`Saving::holds`): told, and `true`.
+    /// Asked before anything else is written over it: both would write the same hidden file.
+    pub(crate) fn told_held(&mut self, base: &str, path: &str) -> bool {
+        let held = self.saving.holds(base, path);
+        if held {
             self.tell_being_saved(path);
         }
-        busy
+        held
     }
 
     /// "A save of … is still in progress."

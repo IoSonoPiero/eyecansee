@@ -358,6 +358,7 @@ impl App {
             }
         });
         match answer {
+            Some(Some(Choice::Retry)) if self.told_held(&k.base, &k.path) => {}
             Some(Some(Choice::Retry)) if k.left.is_some() => {
                 forget_broken(&k);
                 self.kept_start_send(ctx, k.left.into_iter().map(|l| *l).collect());

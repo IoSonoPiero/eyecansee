@@ -405,6 +405,31 @@ fn several_files_saved() {
     assert!(!b.exists() && plain(&h).contains("b (edited).png"), "{}", plain(&h));
 }
 
+/// The original is being saved already: its version waits for that save, and goes after it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_save_of_a_file_at_a_time() {
+    if own_folder("kept::start::tests::one_save_of_a_file_at_a_time") {
+        return;
+    }
+    let dir = folder("kept-held", &["a.png"]);
+    let store = source::open(&format!("{}/", dir.display())).unwrap();
+    let listing = tokio::runtime::Runtime::new().unwrap().block_on(store.op.list(&store.dir)).unwrap();
+    let file = kept(&dir, "a.png", seen(listing.files[0].size, &listing.files[0].modified), "edited a");
+    let before = std::fs::read(dir.join("a.png")).unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.kept_start_asking(), "the window");
+    let Note { base, path, .. } = h.app.kept_start.rows[0].left.note.clone();
+    h.app.saving.begin(&base, path.clone());
+    press(&mut h, 0);
+    assert!(h.app.kept_start.run.as_ref().is_some_and(|run| run.now.is_none() && run.queue.len() == 1), "sent under the other save");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.app.saving.has(&base, &path) && std::fs::read(dir.join("a.png")).unwrap() == before);
+    h.app.saving.end(&base, &path);
+    h.until(|a| a.notice.is_some(), "saved");
+    assert!(std::fs::read(dir.join("a.png")).unwrap() == b"edited a" && !file.exists() && h.app.saving.is_empty());
+}
+
 fn plain(h: &Harness) -> String {
     h.app.notice.as_ref().map(|n| crate::save_dialogs::plain(&n.text)).unwrap_or_default()
 }

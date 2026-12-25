@@ -261,6 +261,7 @@ impl App {
     /// when it was answered yes: the file is written as by Save (`on_replaced` tells its end).
     fn ask_remove(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
         let (Some(loader), File::Here(seq)) = (&self.loader, &w.file) else { return false };
+        let op = loader.store();
         let how = loader.deletion(&w.path, self.settings.local_permanent, self.settings.remote_delete, crate::recycle_bin::Check::Keep);
         let (gone, keep) = (w.choice.pages(true), w.choice.pages(false));
         let text = remove_text(&self.i18n, &w.path, &gone, keep.len(), how);
@@ -276,8 +277,12 @@ impl App {
             }
             None => return false,
         }
+        if self.told_held(&self.base.clone(), &w.path) {
+            w.asking = false;
+            return false;
+        }
         log!("pages: {} removed from {:?}, {} left, {how:?}", gone.len(), w.path, keep.len());
-        let (op, base, path, seq) = (loader.store(), self.base.clone(), w.path.clone(), seq.clone());
+        let (base, path, seq) = (self.base.clone(), w.path.clone(), seq.clone());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.saving.begin(&self.base, path.clone());
         self.note_original(&base, &path);

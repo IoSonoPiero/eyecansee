@@ -1122,6 +1122,57 @@ fn a_pdf_too_large_for_the_memory_says_so_of_a_pdf() {
     }
 }
 
+/// The PDF is being saved already, by "Try again" of a version kept: its pages do not open, and Save,
+/// pressed, chosen on leaving, or answered yes to just then, writes nothing and says why. The changes
+/// stay, to save once the other save ended.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_save_of_a_file_at_a_time() {
+    if own("one_save_of_a_file_at_a_time") {
+        return;
+    }
+    let before = fake::file(3, None);
+    let (mut h, file) = opened("pages-held", &before);
+    let (base, path) = (h.app.base.clone(), h.app.pdf_pages.page.as_ref().unwrap().path.clone());
+    let text = h.app.i18n.t_args("batch-busy", &[("n", "1"), ("name", "doc\\.pdf")]);
+    let told = |h: &mut Harness, what: &str| {
+        assert_eq!(h.app.notice.take().map(|n| n.text).as_ref(), Some(&text), "{what}: not told");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(matches!(step(&h.app), Step::Idle) && h.app.saving.len() == 1 && std::fs::read(&file).unwrap() == before, "{what}: saved twice at once");
+    };
+    h.app.saving.begin(&base, path.clone());
+    let changed = |h: &Harness| h.app.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed());
+    without_2(&mut h);
+    h.app.pdf_pages_ask(Ask::Save);
+    h.frame(Vec::new());
+    told(&mut h, "Save");
+    let ctx = h.ctx.clone();
+    h.app.pdf_pages_start(&ctx, What::Save, Some(After::Close));
+    told(&mut h, "Save on leaving");
+    assert!(changed(&h), "the changes gone");
+    h.app.saving.end(&base, &path);
+    ask(&mut h, Ask::Save);
+    h.app.saving.begin(&base, path.clone());
+    h.key(Key::Enter);
+    told(&mut h, "the yes");
+    assert!(changed(&h), "the changes gone");
+    // Save as writes another file: not held.
+    save_as(&mut h);
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    h.app.close_pdf_pages();
+    h.app.open_pdf_pages(&ctx, Some(path.clone()));
+    assert!(h.app.pdf_pages.opening.is_none(), "opened under its save");
+    told(&mut h, "Edit pages");
+    h.app.saving.end(&base, &path);
+    open(&mut h);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    ended(&mut h);
+    assert_eq!(plan(&file).as_deref(), Some("0 2"));
+}
+
 /// A PDF of the same path saved in another place ("Try again" of one kept): the pages open here stay,
 /// with their changes.
 #[test]

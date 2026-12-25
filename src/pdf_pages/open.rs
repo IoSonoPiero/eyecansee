@@ -78,7 +78,11 @@ impl App {
         if self.pdf_pages_off(path.clone()).is_some() || self.pdf_pages_shown() {
             return;
         }
-        let (Some(path), Some(loader)) = (self.files_chosen(path).pop(), &self.loader) else { return };
+        let Some(path) = self.files_chosen(path).pop() else { return };
+        if self.told_held(&self.base.clone(), &path) {
+            return;
+        }
+        let Some(loader) = &self.loader else { return };
         let open = self.pdf.docs.get(&path).filter(|_| self.viewing.is_some());
         let (doc, shown) = (open.map(|o| o.doc.clone()), open.map(|o| o.shown));
         log!("pdf pages: {path:?}, page shown {shown:?}, {}", if doc.is_some() { "the viewer's" } else { "to read" });
