@@ -103,11 +103,12 @@ impl AddressForm {
         })
     }
 
-    /// The address to open: the one typed whole, otherwise built from the parts (user and
-    /// password escaped). `None`: nothing to open yet, or a port that is not a number.
+    /// The address to open: the one typed whole, read as in the address bar (`typed_address`),
+    /// otherwise built from the parts (user and password escaped). `None`: nothing to open yet, or
+    /// a port that is not a number.
     pub(crate) fn address(&self) -> Option<String> {
         if !self.url.trim().is_empty() {
-            return Some(self.url.trim().to_string());
+            return Some(crate::navigation::typed_address(&self.url)).filter(|a| !a.is_empty());
         }
         let host = self.host.trim();
         if host.is_empty() {
@@ -474,6 +475,51 @@ mod tests {
         }
         let whole = super::AddressForm { url: " C:\\Foto ".into(), host: "ignored".into(), ..Default::default() };
         assert_eq!(whole.address(), Some("C:\\Foto".into()));
+    }
+
+    /// The address typed whole is read as in the address bar: `~`, quotes around it, a drive alone.
+    #[test]
+    fn whole_address_as_in_the_bar() {
+        let form = |url: &str| super::AddressForm { url: url.into(), host: "ignored.invalid".into(), ..Default::default() };
+        let home = std::env::home_dir().unwrap();
+        let there = |sub: &str| Some(home.join(sub).to_string_lossy().into_owned());
+        assert_eq!(form(" ~/Pictures/a.jpg ").address(), there("Pictures/a.jpg"));
+        assert_eq!(form("~").address(), there(""));
+        assert_eq!(form(r#""~/a b""#).address(), there("a b"));
+        assert_eq!(form(r#" "C:\Photos\" "#).address(), Some(r"C:\Photos\".into()));
+        assert_eq!(form("d:").address(), Some(if cfg!(windows) { r"d:\" } else { "d:" }.into()));
+        // Folders of this computer: nothing for "Save and open".
+        for a in ["~", "~/Pictures", r#""~/a b""#, "d:", r#""C:\Photos\""#] {
+            assert_eq!(form(a).to_keep(), None, "{a}");
+        }
+        // A server and its password as typed, `~` and quotes in them too.
+        for a in ["sftp://me:~p%22w@nas.invalid/~/a/", "ftp://nas.invalid/~", "~other/a"] {
+            assert_eq!(form(a).address().as_deref(), Some(a));
+        }
+        // Quotes with nothing in them: nothing to open, nor the server of the fields greyed out.
+        assert_eq!(form(r#""""#).address(), None);
+    }
+
+    /// The window itself: `~/…` typed, Enter opens that folder of the home folder.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_of_the_home_folder_opens() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let home = std::env::temp_dir().join(format!("ecs-address-home-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("Made up")).unwrap();
+        if own_folder_with("address::tests::a_folder_of_the_home_folder_opens", &[("HOME", home.as_os_str())]) {
+            let _ = std::fs::remove_dir_all(&home);
+            return;
+        }
+        let a = folder("address-home", &["a.png"]);
+        std::fs::copy(a.join("a.png"), std::env::home_dir().unwrap().join("Made up/h.png")).unwrap();
+        let mut h = Harness::new(&a);
+        h.app.open_address = Some(super::AddressForm { url: "~/Made up".into(), ..super::AddressForm::new() });
+        h.frame(Vec::new());
+        h.key(eframe::egui::Key::Enter);
+        h.until(|app| app.error.is_some() || app.files().first().is_some_and(|f| f.path.ends_with("h.png")), "the folder opens");
+        assert_eq!(h.app.error, None);
+        assert!(h.app.open_address.is_none() && !crate::settings::config_path("servers.json").unwrap().exists());
     }
 
     #[test]

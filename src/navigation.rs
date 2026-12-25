@@ -550,7 +550,9 @@ pub(crate) fn step(at: usize, n: usize, to: Go, wrap: bool) -> usize {
     }
 }
 
-/// An address typed or pasted in the bar: spaces around it go, and so do quotes around all of it,
+/// An address typed or pasted in the bar, or in another field that takes one (Open address, the
+/// other folder of Convert…, a bookmark, a server's key file).
+/// Spaces around it go, and so do quotes around all of it,
 /// as Windows' "Copy as path" puts them (`"C:\Photos\"`). On Windows a drive alone (`C:`) is its
 /// root, as in Explorer, not the drive's current folder (the app's working folder, often System32).
 /// `~` at the start is the home folder, as in a terminal and in the file managers' address bars.

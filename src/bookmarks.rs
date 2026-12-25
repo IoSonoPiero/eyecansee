@@ -338,7 +338,7 @@ impl App {
         self.bookmarks.editing = editing;
         if close {
             for b in &mut self.settings.bookmarks {
-                b.address = crate::address::without_password(b.address.trim());
+                b.address = crate::address::without_password(&crate::navigation::typed_address(&b.address));
             }
             self.bookmarks.configuring = false;
             self.bookmarks.editing = None;
@@ -541,6 +541,26 @@ mod tests {
         assert_eq!(missing("mtp://ABCD1234EFGH/Internal storage/", &[]), Some("bm-missing-phone"));
         assert_eq!(missing("sftp://me@nas.lan/srv/", &[]), None);
         assert_eq!(missing("ftp://nas.lan/Photos/", &[]), None);
+    }
+
+    /// An address changed in Configure… is read as in the address bar, and kept as the bar shows it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_address_changed_as_in_the_bar() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::an_address_changed_as_in_the_bar") {
+            return;
+        }
+        let mut h = Harness::new(&folder("bookmark-home", &["a.png"]));
+        let typed = ["~/Made up", r#" "/made up/a" "#, "sftp://me:made-up@nas.invalid/~/a/"];
+        h.app.settings.bookmarks = typed.map(|a| Bookmark { name: String::new(), address: a.into() }).to_vec();
+        h.app.bookmarks.configuring = true;
+        h.frame(Vec::new());
+        h.key(egui::Key::Escape);
+        assert!(!h.app.bookmarks.configuring);
+        let home = std::env::home_dir().unwrap().join("Made up");
+        let kept: Vec<_> = h.app.settings.bookmarks.iter().map(|b| b.address.as_str()).collect();
+        assert_eq!(kept, [&*home.to_string_lossy(), "/made up/a", "sftp://me:***@nas.invalid/~/a/"]);
     }
 
     /// Settings written before bookmarks existed read with none; bookmarks are written and read back.
