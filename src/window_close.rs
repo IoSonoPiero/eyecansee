@@ -236,6 +236,11 @@ impl App {
         // The player first, so that mpv lets its files go before the copies are removed.
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
+        // After the player, which may be reading from one. A save or a copy under way needs its phone.
+        #[cfg(not(windows))]
+        if self.saving.is_empty() && self.transfer.is_none() {
+            crate::mtp::Phone::close_all(&self.rt);
+        }
         // Out of libheif before the process closes it; its FFmpeg is killed within 0.1 s.
         crate::heic_write::stop_probe(std::time::Duration::from_secs(1));
         crate::video_read::forget_copies();

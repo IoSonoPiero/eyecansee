@@ -59,7 +59,7 @@ impl Phone {
     /// The next chunk (up to 64 KB) of a `download`.
     pub async fn next_chunk<'a>(&'a self, download: &mut Download<'a>) -> Option<Result<Bytes, Error>> {
         if download.window.is_none() {
-            let turn = self.turn.lock().await;
+            let turn = self.take_turn().await;
             // Deleted since the last window (`gone`): the next one, if any, is not asked.
             if download.file.bytes_received() < download.file.size() && self.dead(&download.path, download.handle) {
                 return Some(Err(error(self.not_asked("next_chunk", &download.path))));
