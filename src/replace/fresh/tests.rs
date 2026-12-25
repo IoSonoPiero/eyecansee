@@ -393,7 +393,7 @@ fn a_file_of_ffmpeg_waits_for_a_free_name() {
         let e = give(&op, "w.mp4", ".w.mp4.eyecansee-paste-0123abcd.mp4").await.unwrap_err();
         assert!(e.0 == "error-detail" && !e.1.contains("eyecansee-paste"), "{e:?}");
 
-        NO_RENAME.lock().unwrap().get_or_insert_default().insert(super::folder(&op, "w.mp4"));
+        takes_none(&op, "w.mp4");
         assert_eq!(hold(&op, "w.mp4").await, Ok(None));
         assert_eq!(crate::replace::write_new(&op, "w.mp4", b"ours".to_vec()).await, Ok(()));
         assert_eq!(crate::replace::write_new(&op, "v.mp4", b"ours".to_vec()).await, Err(taken("v.mp4")));

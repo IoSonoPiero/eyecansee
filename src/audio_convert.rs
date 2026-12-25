@@ -106,6 +106,7 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
     let new_name = out.free_name(taken, &new_name(&name, s));
     let (mut output, r) = loop {
         let output = Output::free(out, dest, &new_name, &name, input.aside).await?;
+        input.placed(std::slice::from_ref(&output));
         let r = made(&probe.program, &input, &output, s).await;
         if !input.again_on_stick(&r) {
             break (output, r);

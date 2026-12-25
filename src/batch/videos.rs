@@ -32,6 +32,7 @@ pub(super) async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
     let (mut output, r) = loop {
         let output = Output::free(out, dest, &new_name, &name, input.aside).await?;
+        input.placed(std::slice::from_ref(&output));
         let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::audio_job::PUT).await;
         if !input.again_on_stick(&r) {
             break (output, r);
