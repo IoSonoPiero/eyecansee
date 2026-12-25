@@ -202,6 +202,17 @@ pub(crate) fn at_release(i: &egui::InputState) -> egui::Modifiers {
     let_go(i).map_or(i.modifiers, |(_, held)| held)
 }
 
+/// Where a drag of `response` is, and Ctrl, Shift and Alt with it: let go in this pass, as then, at
+/// the first button let go (there egui ends a drag). A click after it in the same slow frame is not
+/// of the drag; without a drag that ends, `dragged_to` and `at_release`.
+pub(crate) fn drag_at(ui: &egui::Ui, response: &egui::Response) -> Option<(egui::Pos2, egui::Modifiers)> {
+    let ended = if response.drag_stopped() { ui.input(|i| all_let_go(i).next()) } else { None };
+    match ended {
+        Some((_, at, held)) => Some((at, held)),
+        None => dragged_to(ui, response).map(|at| (at, ui.input(at_release))),
+    }
+}
+
 /// `at_release` for a control that Space and Enter click too.
 pub(crate) fn at_click(i: &egui::InputState) -> egui::Modifiers {
     [Key::Space, Key::Enter].into_iter().find_map(|k| crate::viewer::presses(i, k).last()).unwrap_or_else(|| at_release(i))

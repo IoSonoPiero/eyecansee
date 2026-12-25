@@ -9,7 +9,7 @@ use crate::edit::doc::{Obj, Pt, Shape};
 use crate::edit::geom::{self, Kind};
 use crate::mipmap::Picture;
 use crate::edit::turn;
-use crate::input_hook::{at_release, dragged_to};
+use crate::input_hook::{at_release, drag_at, dragged_to};
 use crate::rotate::{self, Crop};
 
 /// From image pixels (rotated, from the centre of the image) to the screen and back.
@@ -255,9 +255,9 @@ fn objects_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
     {
         drag_started(w, view, s, pan, tol);
     }
-    if let (Some(mut hold), Some(s)) = (w.hold.take(), dragged_to(ui, response)) {
+    if let (Some(mut hold), Some((s, held))) = (w.hold.take(), drag_at(ui, response)) {
         let p = view.doc(s, angle);
-        let square = ui.input(at_release).shift;
+        let square = held.shift;
         match &mut hold {
             // From the object as the drag started, with the preview made since (the one it started
             // with showed the part it came from).
@@ -447,10 +447,10 @@ fn marquee_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
     {
         w.hold = Some(if pan { Hold::Pan { at: view.at, k: view.k, from: s } } else { Hold::Marquee { from: view.doc(s, w.doc.angle), before: w.marquee } });
     }
-    if let Some(s) = dragged_to(ui, response) {
+    if let Some((s, held)) = drag_at(ui, response) {
         match &w.hold {
             Some(Hold::Marquee { from, .. }) => {
-                let square = ui.input(at_release).shift;
+                let square = held.shift;
                 let drawn = geom::drawn(Kind::Rect, *from, view.doc(s, w.doc.angle), w.doc.angle, crate::edit::doc::Style::default(), square);
                 // On whole pixels, as Copy takes it.
                 let size = if let Some(Ok((o, ..))) = &w.original { Some((o.image.width(), o.image.height())) } else { None };
@@ -962,7 +962,7 @@ mod keys {
 
     /// What a drag on the canvas does goes to where the button is let go, also when its last move and
     /// the button let go come in one frame (in Rotate and crop that move was lost), and no further when
-    /// the pointer has gone on before the frame ends.
+    /// the pointer has gone on, or clicked there, before the frame ends.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn let_go_in_the_frame_of_the_last_move() {
@@ -994,7 +994,7 @@ mod keys {
         for (what, tool, on, from, to) in cases {
             // Past egui's threshold, and not on the way straight to the end.
             let half_way = (from + to) / 2.0 + vec2(4.0, -10.0);
-            let mut drag = |last: egui::Vec2, apart: bool, on_after: Option<egui::Vec2>| {
+            let mut drag = |last: egui::Vec2, apart: bool, on_after: Option<egui::Vec2>, click: bool| {
                 let w = h.app.editor.as_mut().unwrap();
                 w.choose(tool);
                 w.set_angle(0.0);
@@ -1007,18 +1007,53 @@ mod keys {
                 let before = [egui::Event::PointerMoved(c + from), button(c + from, true), egui::Event::PointerMoved(c + half_way)];
                 let mut events = vec![egui::Event::PointerMoved(c + last), button(c + last, false)];
                 events.extend(on_after.map(|p| egui::Event::PointerMoved(c + p)));
+                if let Some(p) = on_after.filter(|_| click) {
+                    events.extend([button(c + p, true), button(c + p, false)]);
+                }
                 gesture(&mut h, &before, &events, apart, |w: &Window| format!("{:?}", (w.doc.crop, w.doc.angle, w.view, w.marquee, &w.doc.objects)))
             };
-            let (half, quick) = (drag(half_way, true, None), drag(to, true, None));
+            let (half, quick) = (drag(half_way, true, None, false), drag(to, true, None, false));
             assert!(half != quick, "{what}: the drag did nothing in its second half: {quick}");
             let past = Some(to + vec2(30.0, 20.0));
-            for (how, got) in [("a frame for each event", drag(to, true, past)), ("let go in the frame of the last move", drag(to, false, None)), ("the pointer gone on after it", drag(to, false, past))] {
+            for (how, got) in [("a frame for each event", drag(to, true, past, false)), ("let go in the frame of the last move", drag(to, false, None, false)), ("the pointer gone on after it", drag(to, false, past, false))] {
                 if got != quick {
                     wrong.push(format!("{what}, {how}: {got}, not {quick}"));
                 }
             }
+            let (quick, slow) = (drag(to, true, past, true), drag(to, false, past, true));
+            if slow != quick {
+                wrong.push(format!("{what}, a click after it: {slow}, not {quick}"));
+            }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The eyedropper dragged takes the colour where it is let go, not the one of a click after it in the
+    /// same slow frame.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn colour_taken_where_it_is_let_go() {
+        use egui::vec2;
+        if own_folder("edit_page::canvas::keys::colour_taken_where_it_is_let_go") {
+            return;
+        }
+        let dir = folder("slow-pick-drag", &[]);
+        // Red on the left, blue on the right.
+        image::RgbImage::from_fn(800, 600, |x, _| image::Rgb(if x < 400 { [255, 0, 0] } else { [0, 0, 255] })).save(dir.join("a.png")).unwrap();
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_editor(Some(a), Tool::Select);
+        h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor's picture read");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        h.app.editor.as_mut().unwrap().picking = true;
+        let c = middle(&h);
+        let (red, blue) = (c - vec2(60.0, 0.0), c + vec2(60.0, 0.0));
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for e in [egui::Event::PointerMoved(blue), button(blue, true), egui::Event::PointerMoved(c + vec2(20.0, 0.0))] {
+            h.frame(vec![e]);
+        }
+        h.frame(vec![egui::Event::PointerMoved(red), button(red, false), egui::Event::PointerMoved(blue), button(blue, true), button(blue, false)]);
+        assert_eq!(h.app.editor.as_ref().unwrap().picked, Some([255, 0, 0]));
     }
 
     /// A line by hand goes through every place the pointer went, also when a slow frame brings many
