@@ -137,6 +137,17 @@ pub(super) fn drop_stale_kiod(serial: &str) {
 #[cfg(windows)]
 pub(super) fn drop_stale_kiod(_: &str) {}
 
+impl Phone {
+    /// The phones EyeCanSee has open, at exit: their Phone may never be dropped.
+    pub fn let_go_all() {
+        for (serial, p) in PHONES.lock().unwrap().iter() {
+            if p.upgrade().is_some_and(|p| p.open.initialized()) {
+                drop_stale_kiod(serial);
+            }
+        }
+    }
+}
+
 /// Desktop processes (gvfs, kiod) with the phone's USB file open: (pid, name).
 #[cfg(not(windows))]
 fn holders(serial: &str) -> Vec<(std::ffi::OsString, String)> {
