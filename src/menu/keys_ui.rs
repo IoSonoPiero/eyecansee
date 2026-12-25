@@ -304,6 +304,11 @@ impl App {
     }
 }
 
+/// The bar has the keyboard: one of its menus is lit.
+pub(crate) fn lit_bar(ctx: &egui::Context) -> bool {
+    with_drawn(ctx, |d| d.menu_lit.is_some())
+}
+
 /// The entries lit: in the open menu, and in its submenu.
 fn lit(bar: &Bar, drawn: &[Noted]) -> [Option<(Id, usize)>; 2] {
     let Open { menu, sub, .. } = bar.menus(drawn);

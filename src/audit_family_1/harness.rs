@@ -360,10 +360,9 @@ impl Harness {
         self.frame(vec![ev(true), ev(false)]);
     }
 
-    /// Shift pressed (`down`) or let go, alone in its frame, as the window gives it: the key
-    /// itself, then the modifiers held.
-    pub fn shift(&mut self, down: bool) {
-        self.frame(shift_events(down));
+    /// Shift pressed (`down`) or let go, alone in its frame, as the window gives it (`Order`).
+    pub fn shift(&mut self, down: bool, order: Order) {
+        self.frame(modifier_events(egui::Key::ShiftLeft, egui::Modifiers::SHIFT, down, order));
     }
 
     /// Tab pressed and let go in frames of their own, Shift down meanwhile or not (`shift` before it).
@@ -413,11 +412,23 @@ impl Harness {
     }
 }
 
-/// Shift pressed (`down`) or let go, as `Harness::shift` gives it.
-pub(crate) fn shift_events(down: bool) -> Vec<egui::Event> {
-    let modifiers = |on: bool| if on { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
-    let key = egui::Event::Key { key: egui::Key::ShiftLeft, physical_key: Some(egui::Key::ShiftLeft), pressed: down, repeat: false, modifiers: modifiers(!down) };
-    vec![key, egui::Event::ModifiersChanged(modifiers(down))]
+/// How winit gives a modifier: on Linux the key itself, then the modifiers held; on Windows the
+/// modifiers first, so the key comes with itself among them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Order {
+    Linux,
+    Windows,
+}
+
+/// The modifier `key` alone, `held` once it is down, pressed (`down`) or let go.
+pub(crate) fn modifier_events(key: egui::Key, held: egui::Modifiers, down: bool, order: Order) -> Vec<egui::Event> {
+    let after = if down { held } else { egui::Modifiers::NONE };
+    let before = if down { egui::Modifiers::NONE } else { held };
+    let event = |modifiers| egui::Event::Key { key, physical_key: Some(key), pressed: down, repeat: false, modifiers };
+    match order {
+        Order::Linux => vec![event(before), egui::Event::ModifiersChanged(after)],
+        Order::Windows => vec![egui::Event::ModifiersChanged(after), event(after)],
+    }
 }
 
 /// Tab pressed, then let go, with Shift down or not.

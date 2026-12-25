@@ -3,7 +3,7 @@
 //! come as the window gives them: Shift is a key of its own, held or let go between two presses.
 
 use super::*;
-use crate::audit_family_1::{shift_events, tab_events};
+use crate::audit_family_1::{Order, modifier_events, tab_events};
 
 /// Where the keys are: the control that has the keyboard, and the place in the grid (its item) or
 /// in the panels.
@@ -40,23 +40,27 @@ enum Shift {
     EachTime,
 }
 
-fn back(h: &mut Harness, shift: Shift, times: usize) -> Vec<At> {
+/// Shift+Tab `times` times: where the keys were after each.
+fn back(h: &mut Harness, shift: Shift, order: Order, times: usize) -> Vec<At> {
     let mut seen = Vec::new();
     for i in 0..times {
         if i == 0 || matches!(shift, Shift::EachTime) {
-            h.shift(true);
+            h.shift(true, order);
         }
         h.tab(true);
         if i + 1 == times || matches!(shift, Shift::EachTime) {
-            h.shift(false);
+            h.shift(false, order);
         }
         seen.push(at(h));
     }
     seen
 }
 
+/// Shift held, and pressed anew each time, this as Linux and as Windows give it.
+const SHIFTS: [(Shift, Order); 3] = [(Shift::Held, Order::Linux), (Shift::EachTime, Order::Linux), (Shift::EachTime, Order::Windows)];
+
 /// The round of Tab from where it closes, then Shift+Tab with Shift held, twice round, and pressed
-/// anew each time: the same controls the other way round, and Tab ahead again as before. The round
+/// anew each time (`SHIFTS`): the same controls the other way round, and Tab ahead again as before. The round
 /// has `least` controls at least: it is given back.
 #[track_caller]
 pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) -> Vec<At> {
@@ -70,13 +74,13 @@ pub(crate) fn both_ways(h: &mut Harness, what: &str, least: usize) -> Vec<At> {
     println!("ROUND {what}: {} stops\n  ahead: {}", ahead.len(), named(&ahead));
     assert!(ahead.len() >= least, "{what}: Tab goes through {} controls, not {least}: {}", ahead.len(), named(&ahead));
     let mut wrong = Vec::new();
-    for shift in [Shift::Held, Shift::EachTime] {
+    for (shift, order) in SHIFTS {
         let times = ahead.len() * if matches!(shift, Shift::Held) { 2 } else { 1 };
         let reversed: Vec<At> = ahead[1..].iter().rev().chain(&ahead[..1]).cycle().take(times).cloned().collect();
-        let gone = back(h, shift, times);
-        println!("  back, Shift {shift:?}: {}", named(&gone));
+        let gone = back(h, shift, order, times);
+        println!("  back, Shift {shift:?}, {order:?}: {}", named(&gone));
         if gone != reversed {
-            wrong.push(format!("{what}: Shift+Tab, Shift {shift:?}, does not go back through the round of Tab\n  ahead {}\n  back  {}\n  not   {}", named(&ahead), named(&gone), named(&reversed)));
+            wrong.push(format!("{what}: Shift+Tab, Shift {shift:?}, {order:?}, does not go back through the round of Tab\n  ahead {}\n  back  {}\n  not   {}", named(&ahead), named(&gone), named(&reversed)));
         }
         // From the start of the round again, wherever Shift+Tab went.
         let again = round_ahead(h, what);
@@ -139,12 +143,12 @@ fn controls(h: &Harness) -> Vec<egui::Id> {
 /// of this computer, and may change meanwhile.
 #[track_caller]
 fn ends_meet(h: &mut Harness, what: &str) {
-    for shift in [Shift::Held, Shift::EachTime] {
+    for (shift, order) in SHIFTS {
         let all = controls(h);
         let (first, n) = (all[0], all.len());
         h.ctx.memory_mut(|m| m.request_focus(first));
         h.frame(Vec::new());
-        let gone: Vec<_> = back(h, shift, 2).into_iter().map(|a| a.0).collect();
+        let gone: Vec<_> = back(h, shift, order, 2).into_iter().map(|a| a.0).collect();
         assert_eq!(gone, [Some(all[n - 1]), Some(all[n - 2])], "{what}: Shift+Tab, Shift {shift:?}, from the first control {first:?}, not to the last ones");
         for to in [all[n - 1], first, all[1]] {
             h.tab(false);
@@ -223,13 +227,123 @@ fn a_modifier_alone_leaves_the_button_its_keyboard() {
     h.until(|a| a.zoom_of == Some(1), "b.png shown");
     h.tab(false);
     let button = at(&h).0.expect("Tab gave the keyboard to nothing");
-    let pressed = |key| egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
-    for key in [Key::ShiftLeft, Key::ShiftRight, Key::ControlLeft, Key::ControlRight, Key::AltLeft, Key::AltRight, Key::SuperLeft, Key::SuperRight] {
-        h.frame(vec![pressed(key)]);
-        assert_eq!(at(&h).0, Some(button), "{key:?} alone took the keyboard from the button");
+    let (shift, ctrl, alt, none) = (Modifiers::SHIFT, CTRL, Modifiers::ALT, Modifiers::NONE);
+    let keys = [(Key::ShiftLeft, shift), (Key::ShiftRight, shift), (Key::ControlLeft, ctrl), (Key::ControlRight, ctrl), (Key::AltLeft, alt), (Key::AltRight, alt), (Key::SuperLeft, none), (Key::SuperRight, none)];
+    for order in [Order::Linux, Order::Windows] {
+        for (key, held) in keys {
+            h.frame(modifier_events(key, held, true, order));
+            assert_eq!(at(&h).0, Some(button), "{key:?} alone, {order:?}, took the keyboard from the button");
+            // Something else before it is let go: Alt alone would light the menus.
+            h.frame(vec![egui::Event::WindowFocused(true)]);
+            h.frame(modifier_events(key, held, false, order));
+            assert_eq!(at(&h).0, Some(button), "{key:?} let go, {order:?}, took the keyboard from the button");
+        }
     }
-    h.frame(vec![pressed(Key::Plus)]);
+    h.key(Key::Plus);
     assert_eq!(at(&h).0, None, "+ left the keyboard to the button");
+}
+
+/// Ctrl as the window gives it on Linux and Windows.
+const CTRL: Modifiers = Modifiers { ctrl: true, ..Modifiers::COMMAND };
+
+/// b.png in the viewer, the middle one of three, the keyboard to nothing, to the first button (Back
+/// to the grid) or to the zoom slider, reached with Tab.
+fn on_b(h: &mut Harness, stop: Stop) {
+    h.app.close_viewer();
+    h.app.activate(1);
+    h.until(|a| a.zoom_of == Some(1), "b.png shown");
+    h.blur();
+    h.frame(Vec::new());
+    match stop {
+        Stop::Nothing => {}
+        Stop::Button => h.tab(false),
+        Stop::Slider => {
+            let most = controls(h).len();
+            (0..most).any(|_| {
+                h.tab(false);
+                crate::zoom_bar::slider_focused(&h.ctx)
+            });
+            assert!(crate::zoom_bar::slider_focused(&h.ctx), "Tab did not reach the zoom slider");
+        }
+    }
+    assert_eq!(at(h).0.is_some(), !matches!(stop, Stop::Nothing), "{stop:?}");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    Nothing,
+    Button,
+    Slider,
+}
+
+/// With a button of the bars, or the zoom slider, reached with Tab: Shift, Ctrl or Alt with Enter,
+/// Space, the arrows, Home and End do what they do with nothing focused. They do not press the
+/// button nor move the slider, whose keys are Tab, Enter, Space (← and →) alone.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn keys_with_a_modifier_are_the_viewers() {
+    if own_folder("window_keys::round::keys_with_a_modifier_are_the_viewers") {
+        return;
+    }
+    let mut h = on_grid("round-with-modifiers");
+    let mut did = |stop, order, modifier, held, key| {
+        on_b(&mut h, stop);
+        h.frame(modifier_events(modifier, held, true, order));
+        h.key_with(key, held);
+        let focused = at(&h).0;
+        h.frame(modifier_events(modifier, held, false, order));
+        h.frame(Vec::new());
+        (h.app.viewing, h.app.zoom, focused)
+    };
+    assert_eq!(did(Stop::Nothing, Order::Linux, Key::ShiftLeft, Modifiers::SHIFT, Key::Space).0, Some(2), "Shift + Space: the next file");
+    let mut wrong = Vec::new();
+    for order in [Order::Linux, Order::Windows] {
+        for (modifier, held) in [(Key::ShiftLeft, Modifiers::SHIFT), (Key::ControlLeft, CTRL), (Key::AltLeft, Modifiers::ALT)] {
+            for key in [Key::Enter, Key::Space, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End] {
+                let free = did(Stop::Nothing, order, modifier, held, key);
+                for stop in [Stop::Button, Stop::Slider] {
+                    let now = did(stop, order, modifier, held, key);
+                    if now != free {
+                        wrong.push(format!("{order:?}, {modifier:?} + {key:?}, {stop:?}: {now:?}, not {free:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Alone they stay the button's and the slider's.
+    on_b(&mut h, Stop::Button);
+    h.key(Key::Space);
+    h.frame(Vec::new());
+    assert_eq!(h.app.viewing, None, "Space did not press Back to the grid");
+    on_b(&mut h, Stop::Slider);
+    let zoom = h.app.zoom;
+    h.key(Key::ArrowRight);
+    h.frame(Vec::new());
+    assert!(h.app.viewing == Some(1) && h.app.zoom != zoom, "→ did not move the zoom slider");
+}
+
+/// Alt pressed and let go alone, or F10, lights the bar of the menus, which takes the keys: the
+/// button that had the keyboard is not lit too.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_menus_lit_take_the_keyboard_from_the_button() {
+    if own_folder("window_keys::round::the_menus_lit_take_the_keyboard_from_the_button") {
+        return;
+    }
+    let mut h = on_grid("round-menus-lit");
+    for order in [Some(Order::Linux), Some(Order::Windows), None] {
+        on_b(&mut h, Stop::Button);
+        match order {
+            Some(order) => [true, false].into_iter().for_each(|down| h.frame(modifier_events(Key::AltLeft, Modifiers::ALT, down, order))),
+            None => h.key(Key::F10),
+        }
+        assert!(crate::menu::keys_ui::nav(&h.ctx).on, "{order:?}: the menus not lit");
+        assert_eq!(at(&h).0, None, "{order:?}: the button still lit with the menus");
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(!crate::menu::keys_ui::nav(&h.ctx).on && h.app.viewing == Some(1), "{order:?}: Esc did not let the menus go");
+    }
 }
 
 /// Ctrl + C and Ctrl + X in the viewer with a button of the bars reached with Tab, as the window
@@ -241,10 +355,7 @@ fn copy_and_cut_with_a_button_focused() {
     if own_folder("window_keys::round::copy_and_cut_with_a_button_focused") {
         return;
     }
-    let ctrl = |pressed| {
-        let (before, after) = if pressed { (Modifiers::NONE, Modifiers::COMMAND) } else { (Modifiers::COMMAND, Modifiers::NONE) };
-        vec![egui::Event::Key { key: Key::ControlLeft, physical_key: Some(Key::ControlLeft), pressed, repeat: false, modifiers: before }, egui::Event::ModifiersChanged(after)]
-    };
+    let ctrl = |down| modifier_events(Key::ControlLeft, CTRL, down, Order::Linux);
     for (event, cut) in [(egui::Event::Copy, false), (egui::Event::Cut, true)] {
         let mut h = on_grid(if cut { "round-cut" } else { "round-copy" });
         h.app.activate(1);
@@ -262,8 +373,9 @@ fn copy_and_cut_with_a_button_focused() {
     }
 }
 
-/// Shift+Tab from the first control of the viewer goes to the last one, whenever Shift is let go:
-/// in the frame of Tab itself, or some frames later. egui moves the keyboard back a frame after
+/// Shift+Tab from the first control of the viewer goes to the last one, and from the second to the
+/// first (the last one is also where it goes with nothing focused), whenever Shift is let go: in
+/// the frame of Tab itself, or some frames later. egui moves the keyboard back a frame after
 /// the press, and the menus asked then whether Shift was still down.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -276,25 +388,30 @@ fn shift_let_go_early_or_late() {
     h.until(|a| a.zoom_of == Some(1), "b.png shown");
     let all = controls(&h);
     let last = *all.last().unwrap();
-    for after in [None, Some(0), Some(1), Some(2), Some(5)] {
-        h.ctx.memory_mut(|m| m.request_focus(all[0]));
-        h.frame(Vec::new());
-        let mut events = shift_events(true);
-        events.extend(tab_events(true));
-        match after {
-            None => {
-                events.extend(shift_events(false));
-                h.frame(events);
+    let shift = |down, order| modifier_events(Key::ShiftLeft, Modifiers::SHIFT, down, order);
+    for (from, to) in [(all[0], last), (all[1], all[0])] {
+        for order in [Order::Linux, Order::Windows] {
+            for after in [None, Some(0), Some(1), Some(2), Some(5)] {
+                h.ctx.memory_mut(|m| m.request_focus(from));
+                h.frame(Vec::new());
+                let mut events = shift(true, order);
+                events.extend(tab_events(true));
+                match after {
+                    None => {
+                        events.extend(shift(false, order));
+                        h.frame(events);
+                    }
+                    Some(n) => {
+                        h.frame(events);
+                        (0..n).for_each(|_| h.frame(Vec::new()));
+                        h.shift(false, order);
+                    }
+                }
+                for frame in 0..5 {
+                    h.frame(Vec::new());
+                    assert_eq!(at(&h).0, Some(to), "from {from:?}, {order:?}, Shift let go {after:?} frames after Tab, {frame} frames later");
+                }
             }
-            Some(n) => {
-                h.frame(events);
-                (0..n).for_each(|_| h.frame(Vec::new()));
-                h.shift(false);
-            }
-        }
-        for frame in 0..5 {
-            h.frame(Vec::new());
-            assert_eq!(at(&h).0, Some(last), "Shift let go {after:?} frames after Tab, {frame} frames later");
         }
     }
 }

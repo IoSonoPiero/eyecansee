@@ -102,15 +102,17 @@ impl App {
     }
 
     /// #311 (Piero, 24/11): in the viewer a button of the bars that has the keyboard (reached with
-    /// Tab) keeps only Tab, Enter and Space, and on the zoom slider ← and →; any other key lets it
-    /// go first, so the viewer reads the key as with nothing focused: Esc, the arrows, and the own
-    /// keys of a video, a panorama, a model or a drawing. Before the pass (`raw_input_hook`), so
+    /// Tab) keeps only Tab, Shift+Tab, Enter and Space, and on the zoom slider ← and →; any other
+    /// key, these too with Shift, Ctrl or Alt, lets it go first, so the viewer reads the key as with
+    /// nothing focused: Esc, the arrows, and the own keys of a video, a panorama, a model or a
+    /// drawing. So do the menus lit with Alt or F10, or two would be lit. Before the pass (`raw_input_hook`), so
     /// that egui does not move the keyboard to another button with the arrows.
     pub(crate) fn viewer_bar_keys(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
         let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
         // Not with a page over the viewer (Save as, Find duplicates, Edit pages): its controls keep the keys.
         let page = self.convert.is_some() || self.page_over();
-        if self.viewing.is_none() || self.editor.is_some() || page || modal || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+        let menus = crate::menu::keys_ui::lit_bar(ctx);
+        if self.viewing.is_none() || self.editor.is_some() || page || modal || ctx.text_edit_focused() || (egui::Popup::is_any_open(ctx) && !menus) {
             return;
         }
         let Some(id) = ctx.memory(|m| m.focused()) else { return };
@@ -124,10 +126,11 @@ impl App {
             egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) | egui::Event::PasteImage(_) => true,
             // Shift comes as a key too, before the Tab it goes with: alone it is no key of the viewer.
             egui::Event::Key { key, pressed: true, .. } if crate::menu::keys_ui::is_modifier(*key) => false,
-            egui::Event::Key { key, pressed: true, .. } => !matches!(key, Key::Tab | Key::Enter | Key::Space) && !(slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
+            egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } => !(modifiers.is_none() || modifiers.shift_only()),
+            egui::Event::Key { key, pressed: true, modifiers, .. } => modifiers.any() || !(matches!(key, Key::Enter | Key::Space) || slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
             _ => false,
         });
-        if other {
+        if other || menus {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
     }
