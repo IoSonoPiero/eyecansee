@@ -173,13 +173,18 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
         }
         return r;
     }
+    let mut sides = crate::aside_back::Sides::of(op, path).await;
     let named = match aside(op, path, old).await {
-        Ok(moved) => raw_rename(op, new, path).await.map(|()| moved),
+        Ok(moved) => {
+            sides.aside(op).await;
+            raw_rename(op, new, path).await.map(|()| moved)
+        }
         Err(e) => Err(e),
     };
     match named {
         Err(e) => {
             undo(op, path, new, old).await;
+            sides.back_or_with(op, old).await;
             Err(e)
         }
         Ok(true) => {
@@ -187,10 +192,16 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
             crate::aside_back::tests::in_place();
             if let Err(e) = op.delete(old, source::Deletion::Permanent).await {
                 log!("save {path:?}: original kept as {old:?}: {e:?}");
+                sides.back_or_with(op, old).await;
+            } else {
+                sides.back(op).await;
             }
             Ok(())
         }
-        Ok(false) => Ok(()),
+        Ok(false) => {
+            sides.back(op).await;
+            Ok(())
+        }
     }
 }
 
@@ -213,7 +224,9 @@ pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, sou
 
 /// `from` renamed `to` (a path of the same folder) on a server without reading the folder first to
 /// see whether `to` is free: the server refuses, or is asked for `to` alone (`ftp::Server::rename`).
-async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Error> {
+pub(crate) async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Error> {
+    #[cfg(test)]
+    crate::aside_back::tests::before_a_step();
     match op {
         Store::Sftp(server) => server.rename(from, to).await,
         Store::Ftp(server) => server.rename(from, to).await,

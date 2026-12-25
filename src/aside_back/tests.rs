@@ -14,7 +14,7 @@ use crate::replace::write_whole;
 use crate::sidecar_follow::{Folders, restore};
 use crate::source::{Conflict, Deletion, TRASH_DIR};
 
-/// The copy's work: "restore", "paste" or "move", where (`open`) and the folder there.
+/// The copy's work: "restore", "paste", "paste-raw", "phone" or "move", where (`open`) and the folder there.
 const JOB: &str = "EYECANSEE_TEST_CUT_JOB";
 const WHERE: &str = "EYECANSEE_TEST_CUT_WHERE";
 const FOLDER: &str = "EYECANSEE_TEST_CUT_FOLDER";
@@ -27,6 +27,19 @@ pub(crate) fn in_place() {
         loop {
             std::thread::park();
         }
+    }
+}
+
+thread_local! {
+    /// Run before each rename, move and deletion a job of this thread makes.
+    static STEP: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn before_a_step() {
+    // Out while it runs: what it does itself is no step.
+    if let Some(mut step) = STEP.with(|s| s.borrow_mut().take()) {
+        step();
+        STEP.set(Some(step));
     }
 }
 
@@ -57,6 +70,8 @@ fn cut_halfway_job() {
         match job.as_str() {
             "restore" => drop(restore(&op, &format!("{dir}{TRASH_DIR}/r.CR2"), Conflict::Replace, &mut Folders::new()).await),
             "paste" => drop(crate::replace::write_file(&op, &format!("{dir}x.jpg"), 6, crate::replace::whole(b"pasted".to_vec()), Some(true)).await),
+            "paste-raw" => drop(crate::replace::write_file(&op, &format!("{dir}s.CR2"), 3, crate::replace::whole(b"raw".to_vec()), Some(true)).await),
+            "phone" => println!("moved: {:?}", move_on_a_phone(&place).await),
             _ => {
                 let from = format!("{dir}from/r.CR2");
                 let clip = crate::transfer::Clip { op: op.clone(), base: "made-up://".into(), paths: vec![from.clone()], cut: true, text: String::new() };
@@ -67,6 +82,24 @@ fn cut_halfway_job() {
         }
     });
     println!("over, not stopped halfway");
+}
+
+/// `from/r.CR2` and its sidecar, if any, moved with Replace onto those of `to/`, folders of a phone
+/// (mtp-rs's virtual one, with a made-up serial) whose storage is the folder `root` of this computer.
+async fn move_on_a_phone(root: &str) -> Result<(), Error> {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    let serial = format!("eyecansee-test-aside-back-{}", std::process::id());
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.into(), read_only: false };
+    let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    let device = register_virtual_device(&config);
+    let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+    let (from, base) = ("Internal storage/from/r.CR2".to_string(), format!("mtp://{serial}/"));
+    let clip = crate::transfer::Clip { op: op.clone(), base: base.clone(), paths: vec![from.clone()], cut: true, text: String::new() };
+    let replace = [(from, crate::transfer::Choice::Replace)].into();
+    let (_, r) = crate::transfer::run(&clip, &op, &base, "Internal storage/to/", &replace, &crate::transfer::Progress::default()).await;
+    drop((clip, op));
+    unregister_virtual_device(device.location_id);
+    r
 }
 
 /// The copy of the test program stopped halfway; killed when dropped.
@@ -212,6 +245,188 @@ fn a_paste_cut_halfway() {
     rt.block_on(open(&place).list("up/")).unwrap();
     assert_eq!(new(world.up()), ["x (2).jpg", "x.jpg"]);
     assert_eq!([world.wrote("x (2).jpg"), world.wrote("x.jpg")], [Some(b"there".to_vec()), Some(b"pasted".to_vec())]);
+}
+
+/// XMPINT: a photo restored without a sidecar over one that has it. Closed halfway, the sidecar is
+/// seen again with the photo it is of, never beside the new one; to the end, it stays as it was.
+#[test]
+fn a_restore_cut_halfway_takes_the_sidecar_along() {
+    let rt = runtime();
+    let made = [("lone/r.CR2", "raw there"), ("lone/r.CR2.xmp", "xmp there"), ("lone/.EyeCanSee-trash/r.CR2", "raw")];
+    let (root, op) = disk("lone", &made);
+    let copy = Cut::start("restore", &root.to_string_lossy(), "lone/");
+    assert_eq!(listed(&rt, &op, "lone/"), [REPLACED[0], REPLACED[1], REPLACED[2]], "touched while the other window was at work");
+    copy.kill();
+    assert_eq!(listed(&rt, &op, "lone/"), [SEEN[0], SEEN[1], SEEN[2]]);
+
+    let (_root, op) = disk("lone-whole", &made);
+    let r = rt.block_on(restore(&op, &format!("lone/{TRASH_DIR}/r.CR2"), Conflict::Replace, &mut Folders::new()));
+    assert_eq!((r, rt.block_on(files(&op, "lone/"))), (Ok("lone/r.CR2".to_string()), vec!["r.CR2 = raw".to_string(), "r.CR2.xmp = xmp there".to_string()]));
+}
+
+/// XMPINT: the same with a move on a phone, the photo in its place and its sidecar not yet.
+#[test]
+fn a_move_on_a_phone_cut_halfway_takes_the_sidecar_along() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = runtime();
+    let there = [("to/r.CR2", "raw there"), ("to/r.xmp", "xmp there"), ("from/r.CR2", "raw"), ("from/r.xmp", "xmp")];
+    let (root, op) = disk("phone", &there);
+    Cut::start("phone", &root.to_string_lossy(), "").kill();
+    assert_eq!(listed(&rt, &op, "to/"), ["r (2).CR2 = raw there", "r (2).xmp = xmp there", "r.CR2 = raw"]);
+    assert_eq!(rt.block_on(files(&op, "from/")), ["r.xmp = xmp"]);
+
+    // To the end: with its sidecar, and without one.
+    for (tag, files_there, xmp) in [("phone-whole", &there[..], "r.xmp = xmp"), ("phone-alone", &there[..3], "r.xmp = xmp there")] {
+        let (root, op) = disk(tag, files_there);
+        assert_eq!(rt.block_on(move_on_a_phone(&root.to_string_lossy())), Ok(()));
+        assert_eq!(rt.block_on(files(&op, "to/")), ["r.CR2 = raw", xmp], "{tag}");
+    }
+}
+
+/// XMPINT: a photo pasted on a server that does not rename over a file. A name of its own: `SAVING`,
+/// one for all the tests, goes by the path alone.
+#[test]
+fn a_paste_cut_halfway_takes_the_sidecar_along() {
+    let rt = runtime();
+    let (server, world) = rt.block_on(crate::sftp::tests::fake::start(&[]));
+    let place = crate::sftp::tests::fake::address(&server, &world);
+    let op = Store::Sftp(server);
+    let raw = |names: Vec<String>| names.into_iter().filter(|n| n.contains("CR2")).collect::<Vec<_>>();
+    for (n, text) in [("s.CR2", "raw there"), ("s.CR2.xmp", "xmp there")] {
+        rt.block_on(write_whole(&op, &format!("up/{n}"), text.into())).unwrap();
+    }
+    rt.block_on(crate::replace::write_file(&op, "up/s.CR2", 9, crate::replace::whole(b"raw there".to_vec()), Some(true))).unwrap();
+    assert_eq!(raw(world.up()), ["s.CR2", "s.CR2.xmp"], "to the end");
+    Cut::start("paste-raw", &place, "up/").kill();
+    rt.block_on(open(&place).list("up/")).unwrap();
+    assert_eq!(raw(world.up()), ["s (2).CR2", "s (2).CR2.xmp", "s.CR2"]);
+    let wrote = |n: &str| String::from_utf8(world.wrote(n).unwrap()).unwrap();
+    assert_eq!([wrote("s (2).CR2"), wrote("s (2).CR2.xmp"), wrote("s.CR2")], ["raw there", "xmp there", "raw"]);
+}
+
+/// XMPINT: a sidecar beside the new photo, which may have come with it, stays there; so does one of
+/// two photos of the same name, while one of them is replaced.
+#[test]
+fn a_sidecar_that_may_be_the_new_photos_stays() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = runtime();
+    let (_root, op) = disk("doubt", &[("doubt/r.CR2", "raw"), ("doubt/r.CR2.xmp", "xmp"), ("doubt/.r.CR2.eyecansee-aside", "raw there")]);
+    assert_eq!(listed(&rt, &op, "doubt/"), ["r (2).CR2 = raw there", "r.CR2 = raw", "r.CR2.xmp = xmp"]);
+    let (_root, op) = disk("shared", &[("shared/r.CR2", "raw"), ("shared/r.NEF", "nef"), ("shared/r.xmp", "xmp")]);
+    assert!(rt.block_on(Sides::of(&op, "shared/r.CR2")).paths.is_empty());
+    // Beside a RAW and its JPEG only the one with the whole name is surely of one of them.
+    let (_root, op) = disk("own", &[("own/r.CR2", "raw"), ("own/r.JPG", "jpg"), ("own/r.xmp", "xmp"), ("own/r.CR2.xmp", "xmp")]);
+    assert_eq!(rt.block_on(Sides::of(&op, "own/r.CR2")).paths, ["own/r.CR2.xmp"]);
+    assert!(rt.block_on(Sides::of(&op, "own/r.JPG")).paths.is_empty());
+    let there = [("to/r.CR2", "raw there"), ("to/r.JPG", "jpg there"), ("to/r.xmp", "xmp there"), ("from/r.CR2", "raw")];
+    let (root, op) = disk("own-phone", &there);
+    Cut::start("phone", &root.to_string_lossy(), "").kill();
+    assert_eq!(listed(&rt, &op, "to/"), ["r (2).CR2 = raw there", "r.CR2 = raw", "r.JPG = jpg there", "r.xmp = xmp there"]);
+}
+
+/// XMPINT: the new photo that does not come, its original gone meanwhile, or read only in part,
+/// leaves the one there and its sidecar as they were, nothing hidden.
+#[test]
+fn a_photo_that_does_not_come_leaves_the_two_there() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = runtime();
+    let both = ["r.CR2 = raw there", "r.xmp = xmp there"];
+    let (root, op) = disk("fails", &[("to/r.CR2", "raw there"), ("to/r.xmp", "xmp there"), ("from/r.CR2", "raw"), ("trash/r.CR2", "raw there"), ("trash/r.xmp", "xmp there")]);
+    let gone = root.join("from/r.CR2");
+    let steps = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = steps.clone();
+    // Before the third step, the move itself: the photo there and its sidecar are aside.
+    STEP.set(Some(Box::new(move || {
+        seen.set(seen.get() + 1);
+        if seen.get() == 3 {
+            std::fs::remove_file(&gone).unwrap();
+        }
+    })));
+    let r = rt.block_on(move_on_a_phone(&root.to_string_lossy()));
+    STEP.set(None);
+    assert!(steps.get() > 3, "{r:?} after {} steps", steps.get());
+    assert_eq!(rt.block_on(files(&op, "to/")), both, "{r:?}");
+    let r = rt.block_on(restore(&op, &format!("trash/{TRASH_DIR}/r.CR2"), Conflict::Replace, &mut Folders::new()));
+    assert!(r.is_err());
+    assert_eq!(rt.block_on(files(&op, "trash/")), both, "{r:?}");
+
+    // Cancelled halfway through the bytes, on a server.
+    let (server, world) = rt.block_on(crate::sftp::tests::fake::start(&[]));
+    let op = Store::Sftp(server);
+    for (n, text) in [("c.CR2", "raw there"), ("c.xmp", "xmp there")] {
+        rt.block_on(write_whole(&op, &format!("up/{n}"), text.into())).unwrap();
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(2);
+    tx.try_send(Ok("ra".into())).unwrap();
+    tx.try_send(Err(std::io::Error::other("cancelled"))).unwrap();
+    assert!(rt.block_on(crate::replace::write_file(&op, "up/c.CR2", 3, rx, Some(true))).is_err());
+    assert_eq!([world.wrote("c.CR2"), world.wrote("c.xmp")], [Some(b"raw there".to_vec()), Some(b"xmp there".to_vec())]);
+    assert!(!world.up().iter().any(|n| source::leftover(n)), "{:?}", world.up());
+}
+
+/// The files in a folder, by name.
+type Files = BTreeMap<String, String>;
+
+/// `job` on the folder `to` (a phone's or this computer's, the disk of `root`), closed by force before each of
+/// its steps: what a listing makes of the files as they are then.
+fn at_every_step(root: &std::path::Path, to: &str, job: impl FnOnce()) -> Vec<(Files, Files)> {
+    let snaps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (into, dir) = (snaps.clone(), root.join(to));
+    let look = move || {
+        let files = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().is_file());
+        let files: Files = files.map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect();
+        into.borrow_mut().push(files);
+    };
+    STEP.set(Some(Box::new(look)));
+    job();
+    before_a_step();
+    STEP.set(None);
+    let rt = runtime();
+    let snaps = snaps.take();
+    let after = |i: usize, files: &Files| {
+        let made: Vec<(String, &str)> = files.iter().map(|(n, text)| (format!("step-{i}/{n}"), text.as_str())).collect();
+        let (_root, op) = disk(&format!("step-{i}"), &made.iter().map(|(n, text)| (n.as_str(), *text)).collect::<Vec<_>>());
+        let now = listed(&rt, &op, &format!("step-{i}/"));
+        now.iter().map(|l| l.split_once(" = ").map(|(n, t)| (n.to_string(), t.to_string())).unwrap()).collect()
+    };
+    snaps.iter().enumerate().map(|(i, files)| (files.clone(), after(i, files))).collect()
+}
+
+/// XMPINT: closed by force before any step of a Restore and of a move, with a sidecar and without:
+/// nothing stays hidden, a photo there keeps its sidecar as long as it is there, the sidecar of the
+/// new one is never beside the old one, and of a photo that is still there nothing is lost.
+#[test]
+fn closed_at_any_step_no_sidecar_is_lost_or_changes_photo() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = runtime();
+    for (phone, sided) in [(false, true), (false, false), (true, true), (true, false)] {
+        let from = if phone { "from".to_string() } else { format!("to/{TRASH_DIR}") };
+        let new = [(format!("{from}/r.CR2"), "raw"), (format!("{from}/r.CR2.xmp"), "xmp")];
+        let mut made = vec![("to/r.CR2", "raw there"), ("to/r.CR2.xmp", "xmp there")];
+        made.extend(new.iter().take(1 + usize::from(sided)).map(|(n, text)| (n.as_str(), *text)));
+        let (root, op) = disk(&format!("every-{phone}-{sided}"), &made);
+        let steps = at_every_step(&root, "to", || {
+            if phone {
+                assert_eq!(rt.block_on(move_on_a_phone(&root.to_string_lossy())), Ok(()));
+            } else {
+                rt.block_on(restore(&op, &format!("{from}/r.CR2"), Conflict::Replace, &mut Folders::new())).unwrap();
+            }
+        });
+        assert!(steps.len() > 4, "{steps:?}");
+        for (then, now) in &steps {
+            let case = format!("phone {phone}, sidecar {sided}: {then:?} seen as {now:?}");
+            assert!(!now.keys().any(|n| source::leftover(n)), "hidden: {case}");
+            let of = |text: &str| now.iter().find(|(_, t)| *t == text).map(|(n, _)| n.clone());
+            match of("raw there") {
+                Some(old) => assert_eq!(of("xmp there"), Some(format!("{old}.xmp")), "{case}"),
+                None => assert_eq!(of("raw").as_deref(), Some("r.CR2"), "{case}"),
+            }
+            assert!(of("raw there").is_some() || sided || of("xmp there").as_deref() == Some("r.CR2.xmp"), "{case}");
+            assert!(of("xmp").is_none_or(|n| n == "r.CR2.xmp"), "{case}");
+        }
+        let end = if sided { "xmp" } else { "xmp there" };
+        assert_eq!(steps.last().unwrap().1, [("r.CR2", "raw"), ("r.CR2.xmp", end)].map(|(n, t)| (n.to_string(), t.to_string())).into());
+    }
 }
 
 /// What no window of this computer left on a server may be another computer's work: it stays until

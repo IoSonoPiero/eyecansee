@@ -289,7 +289,7 @@ async fn replaced(op: &Store, path: &str, (dest, own): (&str, &str), (sides, sid
         }
     }
     let moves: Vec<(&str, String)> = std::iter::once((path, target.to_string())).chain(sides.iter().zip(side_names).map(|(s, n)| (s.as_str(), renamed(own, n, target)))).collect();
-    let to = crate::restore_over::put(op, dest, in_way, &moves).await?;
+    let to = crate::restore_over::put(op, dest, in_way, &moves, taken).await?;
     let done: Vec<(String, String)> = moves.iter().zip(to).map(|((from, _), to)| (from.to_string(), to)).collect();
     moved(run, &done);
     Ok(done[0].1.clone())

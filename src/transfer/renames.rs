@@ -120,6 +120,7 @@ async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str,
 /// `renamed_over` with the item at `dest` put aside first.
 async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), p: &Progress) -> Result<(Renamed, bool), Error> {
     let old = aside_name(dest);
+    let mut sides = crate::aside_back::Sides::of(to, dest).await;
     match crate::replace::aside(to, dest, &old).await {
         Ok(true) => {}
         // Gone since it was seen: the name is free.
@@ -131,12 +132,16 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
             return Ok((Renamed::Copy, true));
         }
     }
+    sides.aside(to).await;
     let r = crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), false, p).await;
     if matches!(r, Ok(Renamed::Moved)) {
         #[cfg(test)]
         crate::aside_back::tests::in_place();
         if let Err(e) = to.delete(&old, Deletion::Permanent).await {
             log!("move {src:?}: the file replaced kept as {old:?}: {e:?}");
+            sides.back_or_with(to, &old).await;
+        } else {
+            sides.back(to).await;
         }
         return Ok((Renamed::Moved, false));
     }
@@ -145,7 +150,9 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
     if let Err(e) = to.rename(&old, name(dest)).await {
         log!("move {src:?}: {dest:?} left as {old:?}, its name not given back: {e:?}");
         to.left_aside(&old);
+        sides.back_or_with(to, &old).await;
         return Err(e);
     }
+    sides.back(to).await;
     r.map(|r| (r, true))
 }

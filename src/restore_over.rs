@@ -19,6 +19,7 @@
 //! the item is seen in its place and no longer in the trash; until then it is kept, and looked at
 //! again at the next listing.
 
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 use crate::replace::aside;
@@ -31,6 +32,8 @@ struct Item {
     kind: Kind,
     /// Stepped aside: `old` is there.
     aside: bool,
+    /// A sidecar of the photo replaced that nothing takes the place of: it gets its name back.
+    stays: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,7 +60,7 @@ impl Item {
         } else {
             return Err(("error-detail", std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty).to_string()));
         };
-        Ok(Item { there, kind, aside: false })
+        Ok(Item { there, kind, aside: false, stays: false })
     }
 
     /// Its hidden path while it is aside.
@@ -124,18 +127,28 @@ const PAUSE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test
 
 /// The items `moves` of a trash (path there, name to take in `dest`), a file alone or a photo with
 /// its sidecars, put back into the folder `dest` in place of the items `in_way` there (paths, not
-/// ending in "/", the photo's first). Where each went.
-pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&str, String)]) -> Result<Vec<String>, Error> {
+/// ending in "/", the photo's first), `names` those of `dest`. Where each went. The other sidecars
+/// of the photo replaced are aside too meanwhile, not to stay beside the new one if the program is
+/// closed halfway (`aside_back::Sides`).
+pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&str, String)], names: &HashSet<String>) -> Result<Vec<String>, Error> {
     // Another restore's, still aside there: a file aside is never deleted for another (`aside`).
     settle(op, dest).await;
     if let Some(there) = in_way.iter().find(|t| still_left(op, dest, t)) {
         return Err(("error-exists", name(there).to_string()));
     }
+    let mut stay = match in_way.first() {
+        Some(photo) => crate::aside_back::sides_of(op, photo, names).await,
+        None => Vec::new(),
+    };
+    stay.retain(|s| !in_way.contains(s) && !still_left(op, dest, s));
     // `Store::recover`, at a listing of the folder meanwhile, would give them their names back.
-    let _saving = crate::save_lock::saving(op, in_way.clone());
+    let _saving = crate::save_lock::saving(op, [in_way.as_slice(), &stay].concat());
     let mut items = Vec::new();
     for there in in_way {
         items.push(Item::new(op, there).await?);
+    }
+    if items.first().is_some_and(|i| i.kind == Kind::File) {
+        items.extend(stay.into_iter().map(|there| Item { there, kind: Kind::File, aside: false, stays: true }));
     }
     let mut sizes = Vec::new();
     for (path, _) in moves.iter().filter(|_| op.gvfs(dest)) {
@@ -168,11 +181,19 @@ pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&
 /// `items` aside; then `moves` in their places, into `done`.
 async fn exchange(op: &Store, dest: &str, items: &mut [Item], moves: &[(&str, String)], done: &mut Vec<String>) -> Result<(), Error> {
     for item in items.iter_mut() {
-        if op.gvfs(dest) {
-            aside_in_gvfs(op, dest, item).await?;
+        let r = if op.gvfs(dest) {
+            aside_in_gvfs(op, dest, item).await
         } else {
             // False: gone since the folder was read.
-            item.aside = aside(op, &item.there, &item.old()).await?;
+            aside(op, &item.there, &item.old()).await.map(|there| item.aside = there)
+        };
+        match r {
+            // Nothing takes its place: it can be left where it is.
+            Err(e) if item.stays => {
+                log!("restore: {:?} not aside with its photo: {e:?}", item.there);
+                op.left_aside(&item.old());
+            }
+            r => r?,
         }
     }
     for (path, new) in moves {
@@ -270,6 +291,13 @@ async fn finish(op: &Store, dir: &str, items: Vec<Item>, todo: Todo) -> bool {
         }
         Todo::Delete(_) => {
             for item in items {
+                // With the photo, while that is still there.
+                if item.stays {
+                    if !left.is_empty() || show(op, dir, std::slice::from_ref(&item)).await.is_err() {
+                        left.push(item);
+                    }
+                    continue;
+                }
                 let Err(e) = item.delete(op).await else { continue };
                 log!("restore: {:?}, replaced, still there as {:?}: {e:?}", item.there, item.old());
                 // A folder where something came meanwhile is not deleted: it is shown.

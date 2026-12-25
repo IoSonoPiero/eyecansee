@@ -564,6 +564,8 @@ impl Store {
 
     /// Deletes an image, or a folder (path ending in "/") with everything inside it.
     pub async fn delete(&self, path: &str, how: Deletion) -> Result<(), Error> {
+        #[cfg(test)]
+        crate::aside_back::tests::before_a_step();
         crate::open_copy::forget(self, path);
         let detail = |e: &dyn std::fmt::Display| ("error-detail", e.to_string());
         match (self, how) {
@@ -666,7 +668,7 @@ impl Store {
             Conflict::Replace => {
                 // Deleted only once the item is back (D320).
                 let in_way = vec![format!("{dest}{there}")];
-                crate::restore_over::put(self, &dest, in_way, &[(path, there)]).await.map(|to| to.concat())
+                crate::restore_over::put(self, &dest, in_way, &[(path, there)], &taken).await.map(|to| to.concat())
             }
             Conflict::Merge => {
                 let target = format!("{dest}{there}/");

@@ -10,8 +10,13 @@
 //! (`save_lock::being_saved_at`), or of another computer on a server or a share of the network. A
 //! job of this computer cut short is told there by the mark it left (`save_lock::cut_short`); what
 //! has none waits until it has stayed as it is for a while (`Store::quiet`).
+//!
+//! The sidecars of a photo step aside with it, only while the new one takes its place (`Sides`):
+//! closed by force then, they are seen again together. A sidecar beside the new photo is left
+//! where it is: nothing tells any more whether it came with it.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use crate::source::{self, Error, File, SAVING, Store, aside_name, free_name, is_taken, name, parent};
@@ -79,6 +84,105 @@ pub(crate) fn make_way_here(real: &std::path::Path) -> std::io::Result<()> {
         r?;
     }
     Ok(())
+}
+
+tokio::task_local! {
+    /// The names in the folders a paste replaces photos in, each read once (`Sides::of`).
+    static FOLDERS: RefCell<HashMap<String, HashSet<String>>>;
+}
+
+/// The paste `job`, its folders read once for `Sides::of`.
+pub(crate) async fn folders_once<T>(job: impl Future<Output = T>) -> T {
+    FOLDERS.scope(RefCell::default(), job).await
+}
+
+/// The names of `dir`, read already by the paste on its way (`folders_once`).
+pub(crate) fn folder_read(dir: &str, names: &HashSet<String>) {
+    let _ = FOLDERS.try_with(|f| f.borrow_mut().insert(dir.to_string(), names.clone()));
+}
+
+/// The sidecars that are surely of the photo `path` alone, among `names`, those of its folder
+/// (`sidecar_follow::following`): not an `a.xmp` where another photo is called `a` too, a JPEG
+/// shot with its RAW included.
+pub(crate) async fn sides_of(op: &Store, path: &str, names: &HashSet<String>) -> Vec<String> {
+    let stem = |n: &str| n.rsplit_once('.').map_or(n, |(s, _)| s).to_string();
+    let alone = !names.iter().any(|n| n != name(path) && stem(n) == stem(name(path)) && crate::decode::is_image(n));
+    let mut sides = crate::sidecar_follow::following(op, path, names).await;
+    sides.retain(|s| alone || crate::sidecar::surely(path, s) == Some(true));
+    sides
+}
+
+/// The sidecars of a photo that another one replaces, aside for as long as the photo is.
+#[derive(Default)]
+pub(crate) struct Sides {
+    paths: Vec<String>,
+    /// `Store::recover`, at a listing meanwhile, would give them their names back.
+    saving: Option<crate::save_lock::Saving>,
+}
+
+impl Sides {
+    /// Those of the photo `path` (`sides_of`), still under their names. The folder is read for them only when it had a sidecar with a name
+    /// for this photo as the paste first read it: one come since is not of the photo replaced.
+    pub(crate) async fn of(op: &Store, path: &str) -> Sides {
+        let (dir, own) = (parent(path), name(path));
+        if crate::sidecar::names(own).is_empty() {
+            return Sides::default();
+        }
+        let none = |names: &HashSet<String>| crate::sidecar::among(own, names).is_empty();
+        if let Ok(Some(true)) = FOLDERS.try_with(|f| f.borrow().get(&dir).map(none)) {
+            return Sides::default();
+        }
+        let Ok(names) = op.names(&dir).await else { return Sides::default() };
+        let _ = FOLDERS.try_with(|f| f.borrow_mut().entry(dir).or_insert_with(|| names.clone()).len());
+        if none(&names) {
+            return Sides::default();
+        }
+        Sides { paths: sides_of(op, path, &names).await, saving: None }
+    }
+
+    /// Aside, after their photo: one that cannot stays where it is.
+    pub(crate) async fn aside(&mut self, op: &Store) {
+        if self.paths.is_empty() {
+            return;
+        }
+        self.saving = Some(crate::save_lock::saving(op, self.paths.clone()));
+        for path in std::mem::take(&mut self.paths) {
+            let old = aside_name(&path);
+            match crate::replace::aside(op, &path, &old).await {
+                Ok(true) => self.paths.push(path),
+                Ok(false) => {}
+                Err(e) => {
+                    log!("aside: {path:?} not aside with its photo: {e:?}");
+                    op.left_aside(&old);
+                }
+            }
+        }
+    }
+
+    /// Under their names again: their photo is gone, or has its own.
+    pub(crate) async fn back(self, op: &Store) {
+        for path in &self.paths {
+            let old = aside_name(path);
+            if let Err(e) = crate::replace::raw_rename(op, &old, path).await {
+                log!("aside: {path:?} still {old:?}, its name given back at the next listing: {e:?}");
+                op.left_aside(&old);
+            }
+        }
+    }
+
+    /// `back`, unless their photo is still aside, as `old`: then they wait for the next listing
+    /// with it, which shows them together.
+    pub(crate) async fn back_or_with(self, op: &Store, old: &str) {
+        if self.paths.is_empty() {
+            return;
+        }
+        if !op.exists(old).await && !op.unlisted(old).await {
+            return self.back(op).await;
+        }
+        log!("aside: {:?} stay with {old:?}", self.paths);
+        op.left_aside(old);
+        self.paths.iter().for_each(|p| op.left_aside(&aside_name(p)));
+    }
 }
 
 impl Store {

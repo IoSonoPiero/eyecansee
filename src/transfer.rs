@@ -264,7 +264,7 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let mut clip = clip.clone();
     let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
     clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p));
-    let r = paste(&clip, to, to_base, to_dir, choices, p, &mut gone).await;
+    let r = crate::aside_back::folders_once(paste(&clip, to, to_base, to_dir, choices, p, &mut gone)).await;
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
     (gone, r.and(written))
@@ -321,6 +321,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let same = clip.base == to_base;
     announce(clip, to, to_dir, p);
     let present = Names::read(to, to_dir).await?;
+    crate::aside_back::folder_read(to_dir, present.all());
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
     let sides_of = sidecars(clip).await;
     let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sides_of);
