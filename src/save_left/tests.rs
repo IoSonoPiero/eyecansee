@@ -195,7 +195,8 @@ fn an_original_on_a_drive_that_numbers_no_file_is_kept() {
 }
 
 /// A PDF saved by adding at its end begins with all of the original: the hidden original is no copy
-/// of it, whatever is beside it, and is never deleted for that.
+/// of it, whatever is beside it, and is never deleted for that: with a new file there too, it is seen
+/// again as "a (2).pdf".
 #[test]
 fn an_original_the_new_version_begins_with_is_kept() {
     if own_folder("save_left::tests::an_original_the_new_version_begins_with_is_kept") {
@@ -209,9 +210,12 @@ fn an_original_the_new_version_begins_with_is_kept() {
     p.has(&all[1..], "the Options not known");
     p.put(&all);
     set(as_set(true));
-    p.open();
-    p.open();
-    p.has(&all, "for good");
+    for time in 1..=3 {
+        p.open();
+        p.has(&[all[0], ("a (2).pdf", "pages"), all[2]], &format!("for good, listed {time} times"));
+    }
+    std::fs::remove_file(p.dir.join("a (2).pdf")).unwrap();
+    p.put(&all);
     set(Goes::Into(Deletion::TrashFolder));
     p.open();
     p.has(&all[1..], "the new file first");
@@ -267,9 +271,10 @@ fn stays_when_the_photo_is_not_certain() {
 }
 
 /// The new file, the original and a photo that is not that original, all there: the photo may have
-/// been put there by another program after the save was cut short. Where originals go for good, both
-/// stay, at every listing; with a trash nothing is lost, and the original goes there once the new
-/// file is gone.
+/// been put there by another program after the save was cut short. Where originals go for good, the
+/// original is seen again as "a (2).jpg", once, and the new file, which may be cut, stays hidden at
+/// every listing; one that a later save left goes. With a trash nothing is lost, and the original goes
+/// there once the new file is gone.
 #[test]
 fn an_original_next_to_a_new_file_is_never_lost() {
     if own_folder("save_left::tests::an_original_next_to_a_new_file_is_never_lost") {
@@ -279,9 +284,15 @@ fn an_original_next_to_a_new_file_is_never_lost() {
     let all = [(".a.jpg.eyecansee-new", "saved"), (".a.jpg.eyecansee-old", "original"), ("a.jpg", "another")];
     p.put(&all);
     set(as_set(true));
+    for time in 1..=3 {
+        p.open();
+        p.has(&[all[0], ("a (2).jpg", "original"), all[2]], &format!("for good, listed {time} times"));
+    }
+    p.put(&[(all[0].0, "half of a later save")]);
     p.open();
-    p.open();
-    p.has(&all, "for good");
+    p.has(&[("a (2).jpg", "original"), all[2]], "the new file of a later save");
+    std::fs::remove_file(p.dir.join("a (2).jpg")).unwrap();
+    p.put(&all);
     set(Goes::Into(Deletion::TrashFolder));
     p.open();
     p.has(&all[1..], "the new file first");

@@ -92,7 +92,7 @@ pub(crate) async fn over(op: &Store, path: &str, old: &str) -> Option<PathBuf> {
     Some(at)
 }
 
-/// The name, then the size and the date of the original: a mark left by another save is of another file.
+/// The name, then the size and the date of `old`: a mark left by another save is of another file.
 async fn over_text(op: &Store, path: &str, old: &str) -> Option<String> {
     let stamp = op.stamp(old).await.ok()?;
     (!stamp.modified.is_empty()).then_some(format!("{}/{}/{}", source::name(path), stamp.size?, stamp.modified))
@@ -103,6 +103,20 @@ async fn over_text(op: &Store, path: &str, old: &str) -> Option<String> {
 pub(crate) async fn is_over(op: &Store, path: &str, old: &str) -> bool {
     let Some(marked) = mark_at(op, path).and_then(|m| std::fs::read_to_string(m).ok()) else { return false };
     over_text(op, path, old).await == Some(marked)
+}
+
+/// Remembers, beside the mark of `path`, that its hidden new file `new` is not to be tidied up
+/// (`Store::save_in_doubt`): that file only, as long and as old. `None`: it could not be.
+pub(crate) async fn keep_new(op: &Store, path: &str, new: &str) -> Option<()> {
+    let (at, text) = (mark_at(op, path)?.with_extension("new"), over_text(op, path, new).await?);
+    std::fs::create_dir_all(at.parent()?).ok()?;
+    std::fs::write(at, text).ok()
+}
+
+/// Whether `new` is what `keep_new` remembers of `path`.
+pub(crate) async fn new_kept(op: &Store, path: &str, new: &str) -> bool {
+    let Some(kept) = mark_at(op, path).and_then(|m| std::fs::read_to_string(m.with_extension("new")).ok()) else { return false };
+    over_text(op, path, new).await == Some(kept)
 }
 
 /// What the mark of `path` says of its original (`over`) taken back.

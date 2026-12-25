@@ -185,7 +185,7 @@ impl Work {
             self.after(&["save early"], good, if twice { "original: trash, original: x.jpg" } else { "original: x.jpg" });
         }
         self.after(&["save early", "another program"], false, "another: x.jpg, original: trash");
-        self.after(&["save early", "another program"], true, "another: x.jpg, original: hidden, saved: hidden");
+        self.after(&["save early", "another program"], true, "another: x.jpg, original: x (2).jpg, saved: hidden");
         assert!(self.wrong.is_empty(), "{}:\n{}", self.place, self.wrong.join("\n"));
     }
 }

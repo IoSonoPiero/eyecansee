@@ -99,6 +99,13 @@ impl Store {
             Deletion::Permanent if !crate::save_lock::is_over(self, &photo, old).await => kept(self, &photo),
             how => how,
         };
+        // Its new file is there too, and the photo may be of another program: the original is seen again,
+        // that file stays hidden (`save_in_doubt`), once it is sure to be known at the next listing.
+        if !there(ASIDE) && !there(MOVING) && self.save_in_doubt(dir, own, names).await {
+            let new = format!("{dir}{}", hidden_there(names, own, NEW)?);
+            crate::save_lock::keep_new(self, &photo, &new).await?;
+            return Some(self.shown_again(dir, old, own).await);
+        }
         let key = crate::save_lock::key(self, old);
         if there(NEW) || there(ASIDE) || there(MOVING) || REFUSED.lock().unwrap().get(&key) == Some(&how) || !self.has_content(&photo).await {
             return None;
@@ -122,12 +129,19 @@ impl Store {
     }
 
     /// Whether the new file of a save of `own`, an original and a photo that is not that original are
-    /// all there, and the original would be deleted for good: the photo may be of another program,
-    /// put there after a save cut short, and those two the only ones of their own. Both stay.
+    /// all there, and originals are deleted for good: the photo may be of another program, put there
+    /// after a save cut short, and those two the only ones of their own. The new file stays, also once
+    /// the original is seen again as "name (2)" (`save_lock::keep_new`).
     pub(crate) async fn save_in_doubt(&self, dir: &str, own: &str, names: &HashSet<String>) -> bool {
-        let (Some(old), Some(_), true) = (hidden_there(names, own, OLD), hidden_there(names, own, NEW), names.contains(own)) else { return false };
-        let (old, photo) = (format!("{dir}{old}"), format!("{dir}{own}"));
-        goes(self, &photo) == Some(Deletion::Permanent) && !self.second_name(&old, &photo).await
+        let (Some(new), true) = (hidden_there(names, own, NEW), names.contains(own)) else { return false };
+        let photo = format!("{dir}{own}");
+        if goes(self, &photo) != Some(Deletion::Permanent) {
+            return false;
+        }
+        match hidden_there(names, own, OLD) {
+            Some(old) => !self.second_name(&format!("{dir}{old}"), &photo).await,
+            None => crate::save_lock::new_kept(self, &photo, &format!("{dir}{new}")).await,
+        }
     }
 
     /// Whether the hidden `old` is another name of the file `photo` itself (a hard link). Never by
