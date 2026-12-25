@@ -32,6 +32,10 @@ mod download;
 mod events;
 mod gone;
 mod left;
+#[cfg(not(windows))]
+mod leftover;
+#[cfg(not(windows))]
+mod let_go;
 mod paced;
 #[cfg(test)]
 mod paced_tests;
@@ -95,6 +99,8 @@ pub struct Phone {
     /// waited until the copy ended (4 s for 77 files). Taken around single mtp-rs calls only,
     /// never across our own methods, which call one another.
     turn: tokio::sync::Mutex<()>,
+    /// EyeCanSee is closing: no call takes the turn any more (`take_turn`, `let_go.rs`).
+    closing: AtomicBool,
     /// One windowed download at a time. On Windows WPD keeps one open stream per phone and
     /// cannot seek: two downloads taking turns reopened the file at every window and re-read it
     /// from the start, each window slower than the last (POCO X7 Pro, 2026-10-28: 1.2 s to 3.7 s
@@ -237,21 +243,13 @@ impl Phone {
             read_at: Mutex::default(),
             added: Arc::default(),
             turn: tokio::sync::Mutex::const_new(()),
+            closing: Default::default(),
             downloads: tokio::sync::Mutex::const_new(()),
             trash_turn: tokio::sync::Mutex::const_new(()),
             ranges_slow: Default::default(),
             tidy_at: Mutex::new(Some(std::time::Instant::now())),
             ways: Default::default(),
             not_made: Default::default(),
-        }
-    }
-
-    /// The phones EyeCanSee has open, at exit: their Phone may never be dropped.
-    pub fn let_go_all() {
-        for (serial, p) in PHONES.lock().unwrap().iter() {
-            if p.upgrade().is_some_and(|p| p.open.initialized()) {
-                drop_stale_kiod(serial);
-            }
         }
     }
 

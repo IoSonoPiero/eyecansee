@@ -144,6 +144,17 @@ impl Phone {
         tokio::time::timeout(UNPLUG, left).await.is_ok() || !listed()
     }
 
+    /// The phone's turn, once it comes. With EyeCanSee closing it goes straight to who waits next,
+    /// and the call never starts: the phone's session is being closed (`let_go.rs`).
+    pub(super) async fn take_turn(&self) -> Turn<'_> {
+        let turn = self.turn.lock().await;
+        if self.closing.load(Ordering::Relaxed) {
+            drop(turn);
+            return std::future::pending().await;
+        }
+        turn
+    }
+
     /// Runs one mtp-rs call in its turn (see `turn`). A call that waits or runs for more than
     /// 2 s goes in the log with `what` and `path`: the phone takes one call at a time, and a
     /// slow one holds every other one back.
@@ -157,7 +168,7 @@ impl Phone {
     /// asked meanwhile went first to the phone, which answers nothing until done, and failed.
     pub(super) async fn queued_kept<T: Answer>(&self, what: &str, path: &str, call: impl std::future::Future<Output = T>) -> (T, Turn<'_>) {
         let t = std::time::Instant::now();
-        let turn = self.turn.lock().await;
+        let turn = self.take_turn().await;
         let waited = t.elapsed();
         let mut r = {
             let _waiting = Waiting::start(&self.serial, what, path);
