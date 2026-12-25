@@ -67,12 +67,17 @@ pub(crate) struct Drag {
     /// The pointer left the window in this frame (X11, #448: over a window that covers this one
     /// its positions stay inside).
     pub(crate) gone: bool,
+    /// The frames drawn since it started, up to two: in the first `seen` may lack the folders laid out
+    /// before the cell dragged.
+    frames: u8,
+    /// The place open when `seen` was laid out (`App::base`).
+    place: String,
 }
 
 impl Drag {
     pub(crate) fn new(paths: Vec<String>, base: String) -> Drag {
         REAL.with(|r| r.borrow_mut().clear());
-        Drag { paths, base, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false, gone: false }
+        Drag { paths, place: base.clone(), base, frames: 0, zones: Vec::new(), seen: Vec::new(), hover: None, resolved: None, resolving: None, last: None, told: false, out_failed: false, gone: false }
     }
 }
 
@@ -235,7 +240,8 @@ impl App {
     /// During a drag, the area of `ui` scrolls near its top and bottom edges. Called once its
     /// rows are laid out (`edge_step`).
     pub(crate) fn drag_scroll(&self, ui: &Ui) {
-        if self.drag.now.is_some()
+        // Not in the frame it starts in: its places to drop may not all be known (`drop_target`).
+        if self.drag.now.as_ref().is_some_and(|d| d.frames > 0)
             && let Some(at) = ui.ctx().pointer_interact_pos()
             && ui.clip_rect().contains(at)
         {
@@ -258,6 +264,8 @@ impl App {
         }
         match guided {
             Some(crate::drag_out::Guide::Wait) => {
+                // Those seen when it was let go stay.
+                d.zones.clear();
                 self.drag.now = Some(d);
                 return;
             }
@@ -273,8 +281,7 @@ impl App {
             crate::drag_out::Out::Handed => return,
             out => out == crate::drag_out::Out::Refused,
         };
-        d.seen = std::mem::take(&mut d.zones);
-        let over = pos.and_then(|p| d.seen.iter().rev().find(|(r, _)| r.contains(p))).cloned();
+        let over = self.drop_target(&mut d, pos, released);
         let plan = over.as_ref().map(|(_, t)| self.plan(ctx, &mut d, t, mods.command, mods.shift));
         if released {
             match plan {
@@ -315,6 +322,27 @@ impl App {
         self.drag_label(ctx, pos, d.paths.len(), said);
         self.drag.now = Some(d);
         ctx.request_repaint();
+    }
+
+    /// The folder at `pos` for the drag `d`, and where it is. `released`: let go there in this frame.
+    /// What counts then is what was on the screen, the folders as the frame before laid them out: this
+    /// one is not seen yet, and near an edge it has scrolled, another folder under the pointer than
+    /// the one with the border.
+    fn drop_target(&self, d: &mut Drag, pos: Option<Pos2>, released: bool) -> Option<(Rect, Target)> {
+        let now = std::mem::take(&mut d.zones);
+        let before = std::mem::replace(&mut d.seen, now);
+        let at = |zones: &[(Rect, Target)]| pos.and_then(|p| zones.iter().rev().find(|(r, _)| r.contains(p))).cloned();
+        let over = match released {
+            false => at(&d.seen),
+            // Another place opened in this frame: the folder seen is not of this one.
+            true if d.place != self.base => None,
+            true => at(&before).or_else(|| if d.frames < 2 { at(&d.seen) } else { None }),
+        };
+        d.frames = (d.frames + 1).min(2);
+        if d.place != self.base {
+            d.place.clone_from(&self.base);
+        }
+        over
     }
 
     /// Beside the pointer: how many items, and what letting go here would do.
@@ -595,6 +623,131 @@ pub(crate) mod tests {
             (0..40).for_each(|_| h.frame(Vec::new()));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Let go in the frame after the one the drag starts in, on a folder drawn before the picture: the
+    /// places to drop of the first frame were not all there yet.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_in_the_second_frame() {
+        if own_folder("drag::tests::dropped_in_the_second_frame") {
+            return;
+        }
+        let dir = folder("drag-second", &["a.png", "b.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 2 && a.listing_dirs() == 1, "the folder with sub/ listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        let (from, sub) = (c[1].center(), c[0].center());
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(from + vec2(12.0, 12.0))]] {
+            h.frame(events);
+        }
+        let d = h.app.drag.now.as_ref().expect("the drag did not start");
+        assert!(d.seen.iter().all(|(r, _)| !r.contains(sub)), "sub/ a place to drop already: the test proves nothing");
+        h.frame(vec![Event::PointerMoved(sub), button(sub, false)]);
+        h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && a.files().len() == 1, "a.png moved");
+        assert!(dir.join("sub/a.png").exists() && dir.join("b.png").exists());
+    }
+
+    /// A picture dragged to the top edge of a grid of folders, which scrolls under the pointer, and let
+    /// go in the frame that brings another folder there: it goes into the one with the border around it.
+    /// `system`: the drag was brought back over the window, and the system ends it (`drag_out`).
+    fn dropped_while_it_scrolls(system: bool) {
+        let dir = folder("drag-scroll", &["a.png"]);
+        for n in 0..60 {
+            std::fs::create_dir_all(dir.join(format!("sub{n:02}"))).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 1 && a.listing_dirs() == 60, "the folder listed");
+        // The picture is the last item, at the end of the grid.
+        h.app.focus = crate::Focus::Grid;
+        h.key(eframe::egui::Key::End);
+        (0..40).for_each(|_| h.frame(Vec::new()));
+        let (from, grid) = (cells(&h).last().unwrap().center(), h.app.grid_rect.unwrap());
+        let edge = Pos2::new(grid.left() + 60.0, grid.top() + 10.0);
+        if system {
+            h.app.drag.out_test = Some(Vec::new());
+            drag_to(&mut h, from, from + vec2(40.0, 0.0));
+            assert!(h.app.drag.now.is_some(), "the drag did not start");
+            h.frame(vec![Event::PointerMoved(Pos2::new(1300.0, 300.0))]);
+            assert!(h.app.drag.now.is_none() && h.app.drag.handed.is_some(), "not handed to the system");
+            h.frame(Vec::new());
+            h.app.drag.out_events.push(crate::drag_out::Back::Over(edge.x, edge.y));
+            h.frame(Vec::new());
+        } else {
+            drag_to(&mut h, from, edge);
+        }
+        // The folder with the border: its name, and the top of its cell.
+        let under = |h: &Harness| {
+            let d = h.app.drag.now.as_ref().expect("the drag is over");
+            d.seen.iter().rev().find(|(r, _)| r.contains(edge)).map(|(r, t)| (t.label.clone(), r.top())).expect("no folder under the pointer")
+        };
+        // Until the next frame brings the folder above under the pointer.
+        let (mut last, mut frames) = (under(&h), 0);
+        loop {
+            h.frame(Vec::new());
+            let before = std::mem::replace(&mut last, under(&h));
+            let step = last.1 - before.1;
+            if last.0 == before.0 && step > 0.0 && last.1 + step > edge.y {
+                break;
+            }
+            frames += 1;
+            assert!(frames < 1000, "the grid does not scroll: {last:?}");
+        }
+        if system {
+            h.app.drag.out_events.push(crate::drag_out::Back::Dropped);
+            h.frame(Vec::new());
+        } else {
+            h.frame(vec![Event::PointerButton { pos: edge, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        }
+        h.until(|a| a.drag.now.is_none() && a.transfer.is_none() && a.paste_ask.is_none() && !dir.join("a.png").exists(), "the picture moved");
+        let into: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap()).filter(|e| e.path().join("a.png").exists()).map(|e| e.file_name().into_string().unwrap()).collect();
+        assert_eq!(into, [last.0.trim_end_matches('/')], "not into the folder with the border");
+    }
+
+    /// Near the edge the grid scrolls under the pointer: the items dropped went into the folder that
+    /// the frame being drawn brought there, not into the one with the border around it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_on_the_folder_with_the_border_while_it_scrolls() {
+        if !own_folder("drag::tests::dropped_on_the_folder_with_the_border_while_it_scrolls") {
+            dropped_while_it_scrolls(false);
+        }
+    }
+
+    /// The same for a drag gone out of the window and back, which the system ends (#382).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn dropped_by_the_system_while_it_scrolls() {
+        if !own_folder("drag::tests::dropped_by_the_system_while_it_scrolls") {
+            dropped_while_it_scrolls(true);
+        }
+    }
+
+    /// Another place opened while the drag is over a folder, in the very frame the button is let go:
+    /// that folder is no longer there to drop into, and nothing is moved.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn no_drop_when_the_place_changes() {
+        if own_folder("drag::tests::no_drop_when_the_place_changes") {
+            return;
+        }
+        let dir = folder("drag-place", &["a.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 1 && a.listing_dirs() == 1, "the folder with sub/ listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        drag_to(&mut h, c[1].center(), c[0].center());
+        assert!(h.app.drag.now.as_ref().is_some_and(|d| d.seen.iter().any(|(r, _)| r.contains(c[0].center()))), "not over sub/");
+        // A made-up server.
+        let base = std::mem::replace(&mut h.app.base, "ftp://made-up.invalid/".into());
+        h.frame(vec![Event::PointerButton { pos: c[0].center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        assert!(h.app.drag.now.is_none() && h.app.transfer.is_none() && h.app.paste_ask.is_none(), "dropped into a folder of another place");
+        h.app.base = base;
+        assert!(dir.join("a.png").exists());
     }
 
     /// #362, between places: photos of a server dragged onto a folder of this computer in the left
