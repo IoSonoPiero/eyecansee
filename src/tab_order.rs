@@ -8,6 +8,8 @@ use crate::App;
 use crate::navigation::Go;
 use crate::tree::Focus;
 
+pub(crate) mod said;
+
 /// Before the controls Tab passes over (the menus of the bar) are drawn: one of them that got the
 /// keyboard from Shift+Tab gives it on to the control before the first of them, or to the last of
 /// the window. Not once they are drawn: egui goes back to the control it drew last, and gave the
@@ -39,7 +41,7 @@ const EGUI_NAMES: [(&str, &str); 3] = [("Close window", "notice-close"), ("Color
 /// Once everything is drawn, the names a screen reader has of egui's own controls: in the language
 /// of the program (`EGUI_NAMES`), and the rows after the first of a link on more than one, stops of
 /// Tab of their own that egui leaves without a name, the link's.
-pub(crate) fn name_egui_controls(ctx: &egui::Context, i18n: &crate::i18n::I18n) {
+fn name_egui_controls(ctx: &egui::Context, i18n: &crate::i18n::I18n) {
     use egui::accesskit::Role;
     let layers: Vec<Vec<(egui::Id, bool)>> = ctx.viewport(|v| {
         let asked = v.this_pass.accesskit_state.is_some();

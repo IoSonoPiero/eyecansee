@@ -72,6 +72,7 @@ impl App {
         // away with the page, and a photo opened at start changes page at once.
         let unread = shown.is_none();
         let Some(e) = shown.or_else(|| self.settings_unread()) else { return };
+        crate::tab_order::said::error(ui.ctx(), &e);
         let c = theme::error_bar(ui.visuals());
         let frame = egui::Frame::new().fill(c.fill).inner_margin(egui::Margin { left: 20, right: 12, top: 10, bottom: 10 });
         let (close, copy) = (self.i18n.t("notice-close"), self.i18n.t("notice-copy"));

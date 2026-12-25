@@ -809,7 +809,7 @@ impl eframe::App for App {
         self.panels(ui, &ctx);
         self.windows(&ctx);
         self.start_as_it_closes(&ctx);
-        tab_order::name_egui_controls(&ctx, &self.i18n);
+        self.tell_reader(&ctx);
 
         #[cfg(debug_assertions)]
         self.debug_screenshot(&ctx);

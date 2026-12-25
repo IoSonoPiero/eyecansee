@@ -388,6 +388,9 @@ pub(crate) fn bar_menu<R>(ui: &mut Ui, label: String, content: impl FnOnce(&mut 
     let lit = with_drawn(ui.ctx(), |d| d.menu_lit == Some(d.buttons.len()));
     let (r, _) = MenuButton::from_button(egui::Button::new(text).selected(lit)).ui(ui, content);
     with_drawn(ui.ctx(), |d| d.buttons.push((r.id, letter)));
+    if lit {
+        crate::tab_order::said::lit(&r);
+    }
     r
 }
 
@@ -408,6 +411,7 @@ pub(crate) fn note(ui: &Ui, r: &Response, letter: Option<char>, sub: bool) {
     });
     if lit {
         ui.ctx().highlight_widget(r.id);
+        crate::tab_order::said::lit(r);
     }
 }
 

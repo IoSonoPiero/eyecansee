@@ -186,6 +186,10 @@ pub(crate) struct Harness {
     pub shapes_clip: Vec<egui::Rect>,
     /// What a screen reader is told in the last frame (`nodes`).
     told: Option<egui::accesskit::TreeUpdate>,
+    /// The texts a screen reader says by themselves (`Live`): those of the last frame with their
+    /// nodes, and every one said until now, a node come or with another text (as AccessKit does).
+    live: Vec<(egui::accesskit::NodeId, String)>,
+    pub announced: Vec<String>,
     /// The window's clock given to the next frames, in seconds (egui's `RawInput::time`); `None`:
     /// egui's own, a sixtieth of a second more at each frame.
     pub clock: Option<f64>,
@@ -222,7 +226,7 @@ impl Harness {
     pub fn start_with(address: &str, change: impl FnOnce(&mut Settings)) -> Self {
         let ctx = egui::Context::default();
         let app = Self::app(&ctx, address, change);
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, clock: None, away: false }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, live: Vec::new(), announced: Vec::new(), clock: None, away: false }
     }
 
     /// The app of `start_with` alone, also for a test with a real window.
@@ -275,6 +279,10 @@ impl Harness {
         self.commands = out.viewport_output.values().flat_map(|v| v.commands.iter().cloned()).collect();
         self.copied = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).next_back();
         self.told = out.platform_output.accesskit_update.take();
+        let spoken = |n: &egui::accesskit::Node| n.live().is_some_and(|l| l != egui::accesskit::Live::Off);
+        let live: Vec<_> = self.told.iter().flat_map(|t| &t.nodes).filter(|(_, n)| spoken(n)).map(|(id, n)| (*id, n.label().unwrap_or_default().to_string())).collect();
+        self.announced.extend(live.iter().filter(|l| !self.live.contains(l)).map(|l| l.1.clone()));
+        self.live = live;
         // No painter: the textures are dropped as handled.
         out.textures_delta.clear();
         if self.keep_painted {
@@ -387,6 +395,12 @@ impl Harness {
     /// (`App::reader_on`), which must be told too; `None`: the window alone.
     pub fn heard(&self) -> Option<String> {
         self.heard_node().map(|n| n.label().unwrap_or_default().to_string())
+    }
+
+    /// The name of the window a screen reader is told in the last frame.
+    pub fn window_named(&self) -> Option<&str> {
+        let told = self.told.as_ref().expect("no accessibility tree");
+        told.nodes.iter().find(|(id, _)| *id == egui::accesskit_root_id().accesskit_id()).and_then(|(_, n)| n.label())
     }
 
     /// Whether the item of `heard` is said open or closed; `None`: neither.
