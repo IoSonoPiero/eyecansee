@@ -48,6 +48,8 @@ pub(super) struct Ways {
 }
 
 impl Ways {
+    /// Asked by `let_go.rs`, which Windows does not have.
+    #[cfg(not(windows))]
     pub(super) fn sending(&self) -> bool {
         self.sending.load(Ordering::Relaxed) > 0
     }

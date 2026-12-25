@@ -111,7 +111,12 @@ async fn read_within(op: &Store, path: &str, size: Option<u64>, once: u64, too_l
     // A range past the end is an error (OpenDAL's "RangeNotSatisfied"): the size first.
     let size = match size {
         Some(s) => s,
-        None => op.size(path).await.map_err(NotRead::Failed)?,
+        None => {
+            let size = op.size(path).await.map_err(NotRead::Failed)?;
+            #[cfg(test)]
+            let size = size * crate::test_folders::EACH_BYTE.get();
+            size
+        }
     };
     // A start that cannot be read (the file shorter now than listed): the whole file says.
     if size > once.max(HEAD)
@@ -598,23 +603,23 @@ mod tests {
 
     /// Over `ONCE` (here made small), a picture too large is told from the first `HEAD` bytes
     /// when they hold its header, or when its estimate goes by the size alone (a RAW of 230 MB, of
-    /// bytes at random, as `huge.cr3`): the rest is not read, with or without the size from the
-    /// listing. A TIFF whose tags come after the pixels is read whole first; a picture not too
-    /// large is read whole, after its start.
+    /// bytes at random, as `huge.cr3`; a small file stands for it): the rest is not read, with or
+    /// without the size from the listing. A TIFF whose tags come after the pixels is read whole
+    /// first; a picture not too large is read whole, after its start.
     #[test]
     fn only_the_header_of_one_too_large() {
         let dir = std::env::temp_dir().join(format!("view-memory-head-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let raw = std::fs::File::create(dir.join("huge.cr3")).unwrap();
-        raw.set_len(230 << 20).unwrap();
-        drop(raw);
+        std::fs::write(dir.join("huge.cr3"), vec![0; 2 * HEAD as usize]).unwrap();
+        crate::test_folders::EACH_BYTE.set((230 << 20) / (2 * HEAD));
         let ram = 8 * GIB;
         for size in [Some(230 << 20), None] {
             let (read, r) = bytes_read(&dir, "huge.cr3", size, (ram, ONCE));
             assert_eq!(read, HEAD, "{size:?}");
             assert!(r.is_err_and(|need| need > (230 * 72) << 20), "{size:?}");
         }
+        crate::test_folders::EACH_BYTE.set(1);
         // A PNG of noise, larger than `HEAD` (its header in the first bytes), on a computer
         // with less than twice what it needs.
         let png = noise_png();

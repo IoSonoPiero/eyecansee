@@ -137,7 +137,7 @@ pub fn can_replace(to: &Store, to_dir: &str) -> bool {
 /// sidecar follows the answer for the photo. Each with the name of the item in the way, for the
 /// question (`Names::in_the_way`).
 pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> Result<Vec<(String, String)>, Error> {
-    let taken = Names::read(to, to_dir).await?;
+    let taken = Names::read_there(to, to_dir).await?;
     let sides = sidecars(clip).await;
     let dest = dest_place(clip, to, to_base, to_dir).await;
     for p in clip.paths.iter().filter(|p| p.ends_with('/')) {
@@ -334,7 +334,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     crate::mtp::stay();
     let same = clip.base == to_base;
     announce(clip, to, to_dir, p);
-    let present = Names::read(to, to_dir).await?;
+    let present = Names::read_there(to, to_dir).await?;
     crate::aside_back::folder_read(to_dir, present.all());
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
     let sides_of = sidecars(clip).await;

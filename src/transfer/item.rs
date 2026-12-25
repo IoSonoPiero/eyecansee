@@ -203,3 +203,33 @@ pub(super) fn outcome(read: Result<(), Error>, write: Result<(), Error>, cancel:
         (Ok(()), Ok(())) => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_undo::Did;
+
+    /// A folder of this computer that merges into another, deleted by another program just before the
+    /// folder below it is reached: as with one never there, that folder is made and told to Undo,
+    /// and its files are new. Taken for a folder that cannot be read, Undo left it there, empty.
+    #[test]
+    fn a_folder_of_a_merge_gone_meanwhile_is_empty() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-merge-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("to")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let (p, rt) = (Progress::default(), tokio::runtime::Runtime::new().unwrap());
+        // "album" was there when the paste began.
+        let mut there = Present::new("to/", Names::new(["album".to_string()].into(), false));
+        let (made, file) = rt.block_on(async {
+            let made = make_folder(&op, ("from/album/sub/", "to/album/sub/"), Some((&mut there, true)), &p).await;
+            (made, there.has(&op, "to/album/a.jpg").await)
+        });
+        let made = (made, dir.join("to/album/sub").is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(made, (Ok(true), true));
+        let did = p.did.lock().unwrap();
+        assert!(matches!(&did[..], [Did::Dir { to, .. }] if to == "to/album/sub/"), "Undo is not told of the folder made");
+        assert_eq!(file, Some(false));
+    }
+}

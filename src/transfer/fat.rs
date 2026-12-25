@@ -10,6 +10,8 @@ use crate::crypt::{FAT_MOST, file_system, holds};
 /// place not of this computer, or not known, is tried.
 // ponytail: one disk for the whole paste; another one mounted below the folder of arrival is not told apart
 pub(super) fn fits(to: &Store, dest: &str, size: u64, p: &Progress) -> Result<(), Fail> {
+    #[cfg(test)]
+    let size = size * crate::test_folders::EACH_BYTE.get();
     if size <= FAT_MOST {
         return Ok(());
     }
@@ -33,9 +35,13 @@ mod tests {
     use crate::fault::TOO_LARGE_HERE;
     use crate::file_undo::{Last, Undoing, seal, undo};
     use crate::source::Error;
+    use crate::test_folders::EACH_BYTE;
     use crate::transfer::{Choice, Clip, run};
 
-    /// "from/" with two files of 4 GiB (sparse) and a small one, and "stick/", a FAT disk.
+    /// The length of a file that stands for one of 4 GiB, a byte more than FAT holds.
+    const BIG: usize = 4 << 10;
+
+    /// "from/" with two files that stand for 4 GiB and a small one, and "stick/", a FAT disk.
     fn folders(what: &str) -> (PathBuf, Store) {
         let dir = std::env::temp_dir().join(format!("eyecansee-fat-{what}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -45,8 +51,9 @@ mod tests {
         // As OpenDAL makes its root (`on_stick`).
         let dir = dir.canonicalize().unwrap();
         for big in ["big.mp4", "big2.mp4"] {
-            std::fs::File::create(dir.join("from").join(big)).unwrap().set_len(4 << 30).unwrap();
+            std::fs::write(dir.join("from").join(big), [7; BIG]).unwrap();
         }
+        EACH_BYTE.set(1 << 20);
         std::fs::write(dir.join("from/small.jpg"), b"small, made up").unwrap();
         pretend::mount(&dir.join("stick"), "vfat");
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
@@ -66,6 +73,20 @@ mod tests {
         let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
+    }
+
+    /// The true limit, of files that are not made: 4 GiB less a byte goes on a FAT disk, 4 GiB does
+    /// not, and goes on another disk.
+    #[test]
+    fn four_gib_is_a_byte_too_many() {
+        let (dir, op) = folders("limit");
+        EACH_BYTE.set(1);
+        let on_stick = |size| fits(&op, "stick/made up.mp4", size, &Progress::default());
+        let (under, over) = (on_stick((4 << 30) - 1), on_stick(4 << 30));
+        let elsewhere = fits(&op, "from/made up.mp4", 4 << 30, &Progress::default());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(under.is_ok() && elsewhere.is_ok());
+        assert!(matches!(over, Err(Fail::Stop((TOO_LARGE_HERE, name))) if name == "made up.mp4"));
     }
 
     /// Alone, copied or moved, also over a file there: the copy stops with the disk's own error, not
@@ -109,7 +130,7 @@ mod tests {
         assert_eq!(*p.failed.lock().unwrap(), [large("big.mp4"), large("big2.mp4")]);
         assert_eq!((moved, asked), ((all(&["big.mp4", "big2.mp4"]), all(&["small.jpg"])), 1));
         assert_eq!((report.done, report.left.len()), (1, 0), "{report:?}");
-        assert_eq!((back, sizes), ((all(&["big.mp4", "big2.mp4", "small.jpg"]), Vec::new()), [4 << 30, 4 << 30, 14]));
+        assert_eq!((back, sizes), ((all(&["big.mp4", "big2.mp4", "small.jpg"]), Vec::new()), [BIG as u64, BIG as u64, 14]));
     }
 
     /// Four in a row, more than the files not whole that stop a paste (`not_whole`, D346): the disk is
@@ -118,7 +139,7 @@ mod tests {
     fn many_in_a_row_do_not_stop_the_paste() {
         let (dir, op) = folders("row");
         for big in ["big3.mp4", "big4.mp4"] {
-            std::fs::File::create(dir.join("from").join(big)).unwrap().set_len(4 << 30).unwrap();
+            std::fs::write(dir.join("from").join(big), [7; BIG]).unwrap();
         }
         let p = Progress::default();
         let paths = ["from/big.mp4", "from/big2.mp4", "from/big3.mp4", "from/big4.mp4", "from/small.jpg"];

@@ -1416,21 +1416,33 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
     /// Audit 2.15 (a): a download whose body stops arriving, with the connection left open (a
     /// network that drops without closing it), ends with an error once no byte has come for the
     /// stall time (`STALL`, here 1 s). The server sends the headers of a file of 1 MB, 1000
-    /// bytes of it, then nothing more.
+    /// bytes of it, then nothing more. Another download, begun before from a server as silent, with
+    /// a stall time of an hour, is still waiting then: what ended the first is its stall time, not
+    /// another limit, which would have ended that one before.
     #[test]
     fn audit_2_15_stalled_body() {
-        let url = serve_once(vec![7; 1_000_000], 1000, Duration::from_secs(3600));
         let dir = scratch("stalled");
-        let file = dir.join("file.bin");
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (to, started) = (file.clone(), std::time::Instant::now());
-        std::thread::spawn(move || tx.send(download(&agent_with(Duration::from_secs(1)), &url, &to, "00", MAX_UPDATE, |_| Ok(()))));
-        // The server stays silent for an hour: whatever comes comes from the stall time.
-        let r = rx.recv_timeout(crate::test_wait::limit(60));
-        let elapsed = started.elapsed();
+        // The server is silent until the first of the three is dropped.
+        let get = |name: &str, stall| {
+            let (open, gate) = std::sync::mpsc::channel::<()>();
+            let (file, url) = (dir.join(name), serve_gated(vec![7; 1_000_000], 1000, gate));
+            let to = file.clone();
+            (open, file, std::thread::spawn(move || download(&agent_with(stall), &url, &to, "00", MAX_UPDATE, |_| Ok(()))))
+        };
+        let (open, patient, waiting) = get("patient.bin", Duration::from_secs(3600));
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the patient download begun", || std::fs::metadata(patient.with_extension("part")).is_ok_and(|m| m.len() > 0));
+        let (_open, file, stalled) = get("file.bin", Duration::from_secs(1));
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the stalled download ended", || stalled.is_finished());
+        let still = !waiting.is_finished();
+        let r = stalled.join().unwrap();
         let left = file.with_extension("part").exists() || file.exists();
+        drop(open);
+        let _ = waiting.join();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(r, Ok(Err(crate::update::STALLED.into())), "after {elapsed:.1?}");
+        assert_eq!(r, Err(crate::update::STALLED.into()));
+        assert!(still, "ended by another limit than its stall time");
         assert!(!left, "a stalled download left a file");
     }
 

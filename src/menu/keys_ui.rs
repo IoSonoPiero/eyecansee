@@ -546,6 +546,81 @@ mod tests {
         h.frame(Vec::new());
     }
 
+    /// The Options opened from the menu with the keys close at the first Esc, also with a screen reader,
+    /// and just after an entry of a list is chosen with the keys. Over an open list Esc is the list's, as
+    /// over a menu: the next one closes them.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn one_esc_closes_the_options() {
+        use crate::options_tabs::OptTab;
+        if own_folder("menu::keys_ui::tests::one_esc_closes_the_options") {
+            return;
+        }
+        // As the window gives them: a key let go in a frame of its own.
+        let press = |h: &mut Harness, key| {
+            for pressed in [true, false] {
+                h.frame(vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }]);
+            }
+            h.frame(Vec::new());
+        };
+        let mut h = Harness::new(&folder("menu-keys-options-esc", &["a.png", "b.png"]));
+        let mut wrong = Vec::new();
+        for reader in [false, true] {
+            if reader {
+                h.ctx.enable_accesskit();
+            }
+            options_from_the_keys(&mut h);
+            assert!(h.app.options, "Enter on Options opened them");
+            press(&mut h, Key::Escape);
+            if h.app.options {
+                wrong.push(format!("reader {reader}: open after an Esc"));
+            }
+            h.app.options = false;
+            h.frame(Vec::new());
+        }
+        // The lists are found by what the reader says of them: the name, then the entry chosen, the last
+        // of its list for the unit (GB) in Thumbnails.
+        for (tab, name, other) in [(OptTab::Thumbnails, "opt-copies-space", Key::ArrowUp), (OptTab::Resize, "batch-size", Key::ArrowDown)] {
+            let name = format!("{}, ", h.app.i18n.t(name).trim_end_matches(':'));
+            for choose in [false, true] {
+                options_from_the_keys(&mut h);
+                h.app.options_tab = tab;
+                h.frame(Vec::new());
+                let on = |h: &Harness| h.heard().filter(|n| n.starts_with(&name));
+                for _ in 0..60 {
+                    if on(&h).is_some() {
+                        break;
+                    }
+                    press(&mut h, Key::Tab);
+                }
+                let before = on(&h).unwrap_or_else(|| panic!("{tab:?}: Tab did not reach the list {name:?}"));
+                press(&mut h, Key::Space);
+                assert!(open(&h), "{tab:?}: Space did not open the list");
+                if choose {
+                    press(&mut h, other);
+                    press(&mut h, Key::Enter);
+                    let now = on(&h);
+                    if open(&h) || now.is_none() || now.as_ref() == Some(&before) {
+                        wrong.push(format!("{tab:?}: chosen, list open {}, {before:?} then {now:?}", open(&h)));
+                    }
+                } else {
+                    press(&mut h, Key::Escape);
+                    if open(&h) || !h.app.options {
+                        wrong.push(format!("{tab:?}: Esc over the list: list open {}, Options {}", open(&h), h.app.options));
+                    }
+                }
+                press(&mut h, Key::Escape);
+                if h.app.options {
+                    wrong.push(format!("{tab:?}, chosen {choose}: open after an Esc, list open {}", open(&h)));
+                }
+                egui::Popup::close_all(&h.ctx);
+                h.app.options = false;
+                h.frame(Vec::new());
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// A1 (audit of 6/12): the Enter that chooses an entry reaches nothing else. With a file
     /// highlighted in the grid, Options opens and the file does not open in the viewer.
     #[test]
