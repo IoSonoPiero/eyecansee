@@ -12,6 +12,15 @@ fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().unwrap()
 }
 
+/// Lets the save go on when dropped, also by a panic: held for ever, the test would never end.
+struct LetGo(Arc<tokio::sync::Semaphore>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 /// On this computer: stopped once its file has something in it; the file gone, the one beside kept.
 #[test]
 fn a_file_of_this_computer_is_removed() {
@@ -23,7 +32,7 @@ fn a_file_of_this_computer_is_removed() {
     let (stop, watched) = (Stop::default(), dir.join("p"));
     let raising = stop.clone();
     let go = Arc::new(tokio::sync::Semaphore::new(0));
-    let held = go.clone();
+    let held = LetGo(go.clone());
     let raiser = std::thread::spawn(move || {
         crate::test_wait::Wait::new().until("something written", || {
             let hidden = std::fs::read_dir(&watched).unwrap().flatten().find(|f| crate::trash::is_paste(&f.file_name().to_string_lossy()));
@@ -31,7 +40,7 @@ fn a_file_of_this_computer_is_removed() {
         });
         assert!(!watched.join("a (2).png").exists(), "its name before it is whole");
         raising.raise();
-        held.close();
+        drop(held);
     });
     // Not whole before the stop: held half way until then.
     let r = rt().block_on(crate::source::HALF_WAY.scope(go, write_free(&disk, "p/a.png", vec![7; 4 << 20], &stop)));
