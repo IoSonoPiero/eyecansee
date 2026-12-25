@@ -480,13 +480,24 @@ fn telupl_a_file_come_meanwhile_is_not_deleted() {
 }
 
 /// A copy the phone makes inside itself, under a name a paste saw free (TELCOP): a file that takes
-/// the name before the copy, or while the phone copies, stays, and nothing else is left. In another
-/// folder with the same name and with another one, and in the same folder.
+/// the name before the copy stays, and nothing else is left. In another folder with the same name
+/// and with another one, and in the same folder.
 #[test]
-fn telcop_a_file_come_meanwhile_is_not_replaced() {
-    for (n, (dest, moment)) in [("Pictures/a.jpg", 1), ("Pictures/b.jpg", 1), ("Pictures/b.jpg", 2), ("DCIM/b.jpg", 1), ("DCIM/b.jpg", 2)].into_iter().enumerate() {
+fn telcop_a_file_come_before_the_copy_is_not_replaced() {
+    come_at(1, &["Pictures/a.jpg", "Pictures/b.jpg", "DCIM/b.jpg"]);
+}
+
+/// The same with a file that takes the name while the phone copies.
+#[test]
+fn telcop_a_file_come_while_the_phone_copies_is_not_replaced() {
+    come_at(2, &["Pictures/b.jpg", "DCIM/b.jpg"]);
+}
+
+/// `DCIM/a.jpg` copied as each of `dests`, taken by another file at the look `moment` of the copy.
+fn come_at(moment: usize, dests: &[&str]) {
+    for (n, dest) in dests.iter().enumerate() {
         let what = format!("{dest}, come at look {moment}");
-        let v = Virtual::new(&format!("telcop-{n}"), redmi());
+        let v = Virtual::new(&format!("telcop-{moment}-{n}"), redmi());
         std::fs::create_dir(v.root.join("phone/Pictures")).unwrap();
         std::fs::write(v.on_phone("a.jpg"), b"ours").unwrap();
         let (phone, rt) = (v.open(), rt());
