@@ -12,6 +12,13 @@ use super::*;
 use crate::fault::LONGER_THAN_SAID;
 use crate::sftp::tests::fake;
 
+mod before_going;
+mod before_going_live;
+#[cfg(unix)]
+mod halfway;
+#[cfg(unix)]
+mod not_whole;
+
 const GREW: &str = "error-file-grew";
 /// Two chunks and more: `source::HALF_WAY` holds the copy after the second.
 const BIG: usize = 3 << 20;
@@ -75,8 +82,13 @@ type Done = (Vec<String>, Result<(), Error>, Progress);
 /// `paths` of `from` pasted into the top of `to`; `then` is done once `begun` says so, before the
 /// paste goes on: it is held half way through its first big file of this computer until then.
 async fn pasted(from: Store, to: &Store, paths: &[&str], cut: bool, begun: impl Fn(&Progress) -> bool, then: impl FnOnce()) -> Done {
+    pasted_as(from, to, (paths, cut, crate::replaced::Replaced::Deleted), begun, then).await
+}
+
+/// `pasted`; `replaced`: how a file it replaces goes.
+async fn pasted_as(from: Store, to: &Store, (paths, cut, replaced): (&[&str], bool, crate::replaced::Replaced), begun: impl Fn(&Progress) -> bool, then: impl FnOnce()) -> Done {
     let clip = Clip { op: from, base: "test-spg-a://".into(), paths: paths.iter().map(|p| p.to_string()).collect(), cut, text: String::new() };
-    let (p, choices) = (Progress::default(), HashMap::new());
+    let (p, choices) = (Progress { replaced, ..Default::default() }, HashMap::new());
     let go = Arc::new(tokio::sync::Semaphore::new(0));
     let (gone, r) = {
         let mut pasting = Box::pin(crate::source::HALF_WAY.scope(go.clone(), run(&clip, to, "test-spg-b://", "", &choices, &p)));
@@ -286,14 +298,14 @@ fn spv_a_copy_cut_after_its_end_under_gvfs() {
             Some(n) => std::fs::OpenOptions::new().write(true).open(file).unwrap().set_len(n).unwrap(),
             None => std::fs::remove_file(file).unwrap(),
         };
-        *crate::source::arrived::LATE.lock().unwrap() = Some((to.clone(), Box::new(late)));
-        let (gone, r, _) = rt().block_on(pasted(d.store("from"), &d.store(there), &[name], true, listed, || {}));
-        assert!(crate::source::arrived::LATE.lock().unwrap().is_none(), "{name}: not looked at once closed");
+        crate::source::arrived::LATE.lock().unwrap().push((to.clone(), Box::new(late)));
+        let (gone, r, p) = rt().block_on(pasted(d.store("from"), &d.store(there), &[name], true, listed, || {}));
+        assert!(!crate::source::arrived::LATE.lock().unwrap().iter().any(|(late, _)| *late == to), "{name}: not looked at once closed");
         if name == "whole.jpg" {
             assert_eq!((r, gone, d.read(&from)), (Ok(()), vec![name.to_string()], None));
             continue;
         }
-        assert_eq!((r, gone.len()), (Err(("error-copy-not-whole", name.to_string())), 0));
+        assert_eq!((r, not_read(&p), gone.len()), (Ok(()), vec![(name.to_string(), crate::source::arrived::NOT_WHOLE)], 0));
         assert_eq!(d.text(&from).as_deref(), Some("photo"), "{name}: the original went");
         assert!(!to.exists(), "{name}: cut there");
     }

@@ -66,6 +66,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `restore_all_mtp_live` (src/loader/trash_folders.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `c1b_close_eyecansee_live` (src/mtp/left/closing.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG (Linux: a copy inside the phone left by Close EyeCanSee)
 - `dt_pasted_on_a_phone_live` (src/transfer/dated_phone.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `spb_phone_live` (src/transfer/grown/before_going_live.rs): needs the phone, EYECANSEE_MTP=<serial>, and adb: moves inside the phone, and from the phone with a file that grows once copied
 - `mt42_cancel_to_phone_live` (src/transfer/mt42_live.rs): needs the phone, EYECANSEE_MTP=<serial> MT42_SIZE=<bytes>
 - `closing_a_phone_read_live` (src/video_read.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_big_file_across_live` (src/transfer/through_pc.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
@@ -162,6 +163,8 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `td3_phone_thumbnails_live` (src/thumb_queue/td3_live.rs): a measure of TD3 (the thumbnails of a phone's photos), needs the phone, EYECANSEE_MTP=<serial> and TD3_DIR
 - `merge94_live` (src/transfer/merge94_live.rs): a measure of #94 (a merge where every file is replaced), on a real server or the phone: EYECANSEE_SFTP, or EYECANSEE_MTP=<serial> and MERGE94_DIR
+- `spb_gvfs_live` (src/transfer/grown/before_going_live.rs): a move to a folder mounted by gvfs and back, of a server or of the phone (once each): EYECANSEE_GVFS_DIR
+- `spb_move_speed_live` (src/transfer/grown/before_going_live.rs): a measure of the last look before an original goes (D330), on a real server: EYECANSEE_SFTP or EYECANSEE_FTP
 - `d16d_speed_disk` (src/replace/fresh/speed.rs): a measure of D16D (the new files of a paste written under a hidden name first, beside the time under their own names from the start): 1000 files of 8 KB and 60 of 4 MB, TMPDIR on a real disk: by name, in --release, --nocapture
 - `d16d_speed_sftp` (src/replace/fresh/speed.rs): the same measure on the pretend SFTP server of the tests (nothing to plug in), behind a line with a delay of 0, 5 and 20 ms: in --release, --nocapture
 - `d16d_speed_server_live` (src/replace/fresh/speed.rs): the same measure on a real SFTP server (only the test account), in a new folder that is deleted, with a file of 200 MB too: EYECANSEE_SFTP, in --release, --nocapture

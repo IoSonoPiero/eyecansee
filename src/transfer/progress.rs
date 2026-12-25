@@ -61,11 +61,18 @@ pub struct Progress {
     /// files are to go, and how many went. 0 when not removing: the copy goes on, or it ended.
     pub removing: AtomicUsize,
     pub removed: AtomicUsize,
-    /// Files whose source could not be read, with why, as found: left out, the rest copied, a
+    /// Files whose source could not be read, or that did not arrive whole, with why, as found: left out, the rest copied, a
     /// message at the end names them, and a move keeps them where they were (L17 of 2026-11-21:
     /// a link a server listed as a file stopped the copy, and the files after it were never
     /// copied, with only the error to say so).
     pub failed: Mutex<Vec<(String, Error)>>,
+    /// The last files, one after the other, that did not arrive whole (`not_whole::left_out`; among
+    /// `failed`): one that arrives starts the count again.
+    pub cut_in_a_row: AtomicUsize,
+    /// The files left to copy, not those a rename moves; and how many were left when files that did
+    /// not arrive whole, one after the other, stopped the paste: never tried (D347).
+    pub to_come: AtomicUsize,
+    pub never_tried: AtomicUsize,
     /// Items answered Skip, their name already there (`skips`): said at the end (#356).
     pub skipped: AtomicUsize,
     /// Folders a move took whole, as a change of place (`renames`): among the files in the copy
@@ -73,11 +80,11 @@ pub struct Progress {
     pub folders_moved: AtomicUsize,
     /// Files a move copied without moving them: their folder stays whole, with an item below it
     /// left out for its name (`left_below`), or the original could not go, or the move stopped
-    /// before it went (`originals::delete`); said as copied at the end (audit F.8 of 27/11).
+    /// before it went (`only_copied`, `originals::delete`); said as copied at the end (audit F.8 of 27/11).
     pub kept: AtomicUsize,
-    /// The files of this computer's disks a move copied, with the bytes that arrived: one no
-    /// longer of that size when its original would go stays (`originals::remove_file`, SPG).
-    pub sent: Mutex<std::collections::HashMap<String, u64>>,
+    /// The files a move copied, with the bytes that arrived: one no longer of that size when its
+    /// original would go stays (`originals::remove_file`, SPG; `last_look`).
+    pub last: super::last_look::Last,
     /// Why, on FTP: the first folder of the move that could not be told from a link
     /// (`originals::Links::on_ftp`, `ftp::stopped`); said under their count (NOMSP).
     pub kept_why: OnceLock<Error>,
@@ -118,6 +125,14 @@ impl Progress {
     /// The folder `to` made by a merge for `from` (`file_undo::Did::Dir`).
     pub(super) fn made_dir(&self, from: &str, to: &str) {
         self.did.lock().unwrap().push(crate::file_undo::Did::Dir { from: from.to_string(), to: to.to_string() });
+    }
+
+    /// The files copied of an item of the plan, `before` it so many, when its originals all stay: a
+    /// move (`cut`) stopped half way through a folder said those moved.
+    pub(super) fn only_copied(&self, cut: bool, before: usize) {
+        if cut {
+            self.kept.fetch_add(self.files.load(Ordering::Relaxed) - before, Ordering::Relaxed);
+        }
     }
 
     /// The originals of the folder `from` left where they are by a move that copied it

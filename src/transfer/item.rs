@@ -22,6 +22,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): 
     let left = |i: usize, from: &str, size, was| not_to_come(p, i < photos && !from.ends_with('/'), if i < photos { size + of_sides } else { size }, was);
     for (i, (from, dest, size)) in list.into_iter().enumerate() {
         let was = p.done.load(Ordering::Relaxed);
+        p.to_come.fetch_sub(usize::from(i < photos && !from.ends_with('/')), Ordering::Relaxed);
         if without.iter().any(|dir| from.starts_with(dir)) {
             left(i, &from, size, was);
             continue;
@@ -44,7 +45,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): 
                 None => Some(*exists),
             };
             if let Err(fail) = copy_file(&clip.op, &from, (to, &dest, existed), size, p).await {
-                not_copied(&clip.op, (&from, &dest), fail, p).await?;
+                not_copied(&clip.op, &from, (to, &dest), fail, p).await?;
                 left(i, &from, size, was);
                 // A photo not copied: its sidecars stay with it, not copied either.
                 if i < photos && !sides.is_empty() {
@@ -52,8 +53,9 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): 
                 }
                 continue;
             }
-            if clip.cut && clip.op.local_file(&from).is_some() {
-                p.sent.lock().unwrap().insert(from.clone(), size);
+            p.cut_in_a_row.store(0, Ordering::Relaxed);
+            if clip.cut {
+                p.last.sent(&from, size, (to, &dest, existed != Some(false)));
             }
             keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
             // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.

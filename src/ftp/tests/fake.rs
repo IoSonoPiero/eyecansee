@@ -657,6 +657,8 @@ pub struct Seen {
     pub stored: Mutex<HashMap<String, Vec<u8>>>,
     /// A folder of this computer whose files the server gives as `/disk/<name>` (SIZE, RETR).
     pub disk: Mutex<Option<std::path::PathBuf>>,
+    /// `/disk/` has MLSD and MLST, with the dates of its files.
+    pub disk_dated: std::sync::atomic::AtomicBool,
     /// Control connections the client opened.
     pub connections: AtomicUsize,
     /// The folders of MNT whose fault came once already (`fault`).
@@ -822,6 +824,10 @@ impl Seen {
     /// The lines of MLSD for a folder of `GO` or of `DIALECTS`; `None` elsewhere (no MLSD there).
     fn mlsd(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
+        if dir == "disk" && self.disk_dated.load(Ordering::SeqCst) {
+            let files: String = self.live(&dir)?.iter().filter_map(|(name, _)| self.disk_facts(&format!("/disk/{name}"), name)).collect();
+            return Some(self.mlsd_proftpd(&dir) + &files);
+        }
         if proftpd::faithful(&dir) || self.tells.load(Ordering::SeqCst) {
             return Some(self.mlsd_proftpd(&dir));
         }
@@ -862,6 +868,9 @@ impl Seen {
         if !self.has_mlst(path) {
             return None;
         }
+        if let Some(facts) = self.disk_facts(path, path) {
+            return Some(format!("250-Start of list for {path}\r\n {facts}250 End of list"));
+        }
         if followed::here(&dir) {
             let lines = self.mlsd_followed(&dir);
             let facts = lines.lines().find(|l| l.ends_with(&format!("; {name}")))?;
@@ -873,6 +882,13 @@ impl Seen {
         };
         let unique: String = unique.bytes().map(|b| format!("{b:02x}")).collect();
         Some(format!("250-Start of list for {path}\r\n modify=20261203100000;type=file;unique={unique}; {path}\r\n250 End of list"))
+    }
+
+    /// The facts of the file `path` of `disk`, under `name`.
+    fn disk_facts(&self, path: &str, name: &str) -> Option<String> {
+        let meta = self.disk_file(path)?.metadata().ok()?;
+        let date = jiff::Timestamp::try_from(meta.modified().ok()?).ok()?.strftime("%Y%m%d%H%M%S");
+        Some(format!("type=file;size={};modify={date}; {name}\r\n", meta.len()))
     }
 
     /// Whether `path`, or the folder holding it, has MLSD, and so MLST (`mlst`).
@@ -921,6 +937,9 @@ impl Seen {
 
     /// DELE of a file or a link, RMD of an empty folder: whether it went.
     fn delete(&self, path: &str, folder: bool) -> bool {
+        if let Some(file) = self.disk_file(path) {
+            return !folder && std::fs::remove_file(file).is_ok();
+        }
         if !folder && self.stored.lock().unwrap().remove(path).is_some() {
             return true;
         }

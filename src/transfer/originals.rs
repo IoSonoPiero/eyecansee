@@ -256,14 +256,14 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
 /// (`source_gone`) or its folder cannot be reached either (as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
 /// an FTP server may answer so for a file it does not let go (vsftpd), which is still there then.
 /// On this computer one no longer of the size copied stays too: another program wrote in it since,
-/// and the copy does not have that (SPG, 24/12).
+/// and the copy does not have that (SPG, 24/12); on a server or a phone, `last_look`.
 async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Error> {
     // OpenDAL says "deleted" of a file of this computer that is not there: so it would of every one
     // on a disk taken out, still there with it (D16D). Its folder tells the two apart; the delete is
     // asked all the same, for a link that leads nowhere.
     if from.local_file(path).is_some() {
-        let sent = p.sent.lock().unwrap().get(path).copied();
-        match from.size(path).await {
+        let sent = p.last.size(path);
+        match from.size_now(path).await {
             Err((NOT_FOUND, _)) => {
                 if let Err(gone) = from.check_dir(&parent(path)).await {
                     log!("move: {path:?} not there, nor its folder ({gone:?}): stopping");
@@ -277,8 +277,12 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
             _ => {}
         }
     }
-    let e = match from.delete(path, Deletion::Permanent).await {
-        Ok(()) => return Ok(true),
+    let gone = match from.local_file(path) {
+        Some(_) => from.delete(path, Deletion::Permanent).await.map(|()| true),
+        None => super::last_look::delete(from, path, p).await,
+    };
+    let e = match gone {
+        Ok(went) => return Ok(went),
         Err(e) if e.0 == "error-cancelled" => return Err(e),
         Err((NOT_FOUND, _)) if !from.there(path).await => return Ok(true),
         Err(e) => e,
@@ -298,7 +302,7 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
 /// Whether `e` says the source is gone or answers nothing: nothing more is asked of it, each call
 /// would wait again (a phone, 30 s). Told by the error, not by `check_dir`: a phone's answers from
 /// what is remembered of it (`mtp::Phone::check_dir`), as if it were still there.
-fn source_gone(e: &Error) -> bool {
+pub(super) fn source_gone(e: &Error) -> bool {
     crate::mtp::unanswering(e) || e.0 == SILENT || crate::place_watch::NO_PHONE.contains(&e.0) || crate::place_watch::out_of_reach(e)
 }
 
@@ -319,6 +323,11 @@ impl<'a> Sides<'a> {
             *photos.entry(side.as_str()).or_insert(0) += 1;
         }
         Sides { of, photos, copied: Vec::new() }
+    }
+
+    /// Whether the sidecar `side` is of one photo only.
+    pub(super) fn only(&self, side: &str) -> bool {
+        self.of.values().filter(|of| of.iter().any(|s| s == side)).count() == 1
     }
 
     /// The sidecar `side` was copied whole.
@@ -403,6 +412,7 @@ async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<
     let mut stay = HashSet::new();
     // A photo left out of the copy stays: its sidecars with it (SPX, 24/12).
     let mut held: HashSet<String> = left_out(dir, p).iter().flat_map(|photo| crate::sidecar::names(photo)).collect();
+    p.last.going(others.iter().chain(&sides).copied());
     for file in others.into_iter().chain(sides) {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));

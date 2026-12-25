@@ -23,6 +23,7 @@ mod grown;
 mod item;
 #[cfg(test)]
 mod kept_inside;
+mod last_look;
 mod left_out;
 #[cfg(test)]
 mod move_told;
@@ -34,6 +35,7 @@ mod names;
 pub(crate) use names::folds;
 #[cfg(all(test, unix))]
 mod not_made_live;
+mod not_whole;
 #[cfg(test)]
 mod on_stick;
 mod originals;
@@ -353,10 +355,12 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
 
     let start = Instant::now();
     let lists = lists_after(clip, (to, to_base), &copies, sure, !stops, p).await?;
+    last_look::dates_agree(clip, &lists, p).await;
     // Counted as the files chosen: a photo with its sidecars is one.
     let files = || lists.iter().zip(&copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/'));
     // Added to the renames counted above, if any.
     p.files_total.fetch_add(files().count(), Ordering::Relaxed);
+    p.to_come.store(files().count(), Ordering::Relaxed);
     p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
     *p.looked.lock().unwrap() = (looked + start.elapsed()).as_secs_f64();
     let _ = p.started.set(Instant::now());
@@ -366,9 +370,11 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let mut leaving = synced::Leaving::new(originals::Sides::new(&sides_of, &copies));
     for (item, list) in copies.iter().zip(lists) {
         let size = list.iter().map(|(_, _, size)| size).sum();
+        let before = p.files.load(Ordering::Relaxed);
         let copied = match copy_item(clip, to, item, list, &mut there, p).await {
             Ok(copied) => copied,
             Err(e) => {
+                p.only_copied(clip.cut, before);
                 // Stopped or failed: the originals of the files before it go all the same.
                 let left = leaving.leave(clip, to, p, gone).await;
                 log!("paste stopped at {:?}, the originals before it: {left:?}", item.0);
@@ -391,7 +397,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
         let photo_failed = !src.is_empty() && !src.ends_with('/') && !copied.contains(src);
         if clip.cut && left_below(src, p) {
             p.stayed(src);
-            p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
+            p.only_copied(true, before);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {
             leaving.add(item, copied, size);
@@ -456,10 +462,10 @@ async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], p: &Progress, mak
         } else if src.ends_with('/') {
             folder_items(clip, to, (src, dest, make), p).await?
         } else {
-            vec![(src.clone(), dest.clone(), clip.op.size(src).await?)]
+            vec![(src.clone(), dest.clone(), last_look::size(clip, src, p).await?)]
         };
         for (s, d, _) in sides {
-            list.push((s.clone(), d.clone(), clip.op.size(s).await?));
+            list.push((s.clone(), d.clone(), last_look::size(clip, s, p).await?));
         }
         lists.push(list);
     }

@@ -225,7 +225,7 @@ pub(crate) fn sized(name: &str, size: u64, mut chunks: ChunksIn) -> (ChunksIn, i
 /// has 32 bits for it, mtp-rs asks the true size apart, and a phone that does not answer leaves
 /// the largest (audit 27/11 F.11). It says nothing of the file. A file of exactly this size
 /// is not checked either.
-const NO_TRUE_SIZE: u64 = u32::MAX as u64;
+pub(crate) const NO_TRUE_SIZE: u64 = u32::MAX as u64;
 
 /// What a writer receives: the chunks of `Store::send_chunks`.
 pub(crate) type ChunksIn = tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>;

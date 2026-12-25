@@ -125,9 +125,11 @@ fn in_folder(to: [&str; 2], say: impl Fn(&str) -> String) -> [String; 2] {
 /// The top of the message of a copy (`cut`: a move) into `dir` (Markdown already) stopped by the
 /// error `e`: what was done before it, then the error in its paragraph, its first line in bold (P7 of 26/11: a phone
 /// unplugged; the error bar that said it, a change of place clears). The same with a list under it
-/// (audit F.6 (b) of 27/11: that one said only where). Last, the files a move replaced (`in_trash`).
+/// (audit F.6 (b) of 27/11: that one said only where). Under the count, the files only copied, their
+/// originals still there (D350, `only_copied`). Last, the files a move replaced (`in_trash`).
 fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress) -> String {
-    let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(Done::of(p, cut).kept), p.files_total.load(Ordering::Relaxed));
+    let kept = Done::of(p, cut);
+    let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(kept.kept), p.files_total.load(Ordering::Relaxed));
     let done = if total > 0 {
         let id = if cut { "transfer-moved-before-error" } else { "transfer-done-before-error" };
         i18n.t_args(id, &[("n", &files.to_string()), ("total", &total.to_string()), ("dir", dir)])
@@ -135,7 +137,7 @@ fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &
         i18n.t_args("transfer-to", &[("dir", dir)])
     };
     let error = crate::save_dialogs::headed(&i18n.error_md(id, detail));
-    [done, error].into_iter().chain(in_trash(i18n, cut, p)).collect::<Vec<_>>().join("\n\n")
+    std::iter::once(done).chain(only_copied(i18n, &kept)).chain([error]).chain(in_trash(i18n, cut, p)).collect::<Vec<_>>().join("\n\n")
 }
 
 /// What a move that did not reach its end says of the files already there that it replaced: how many
@@ -155,7 +157,7 @@ fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
 /// copy worked: the log has them otherwise), with the guide's page for F1 (`Notice::help`);
 /// the items left out for their name (`transfer::allowed`: #203, #205); what a move left in its
 /// folders, arrived while it ran (#194); the empty folders it could not remove (FTPVUO), and why
-/// unless `ended_lines` says it; the files that could not be read (L17 of 2026-11-21),
+/// unless `only_copied` says it; the files that could not be read (L17 of 2026-11-21),
 /// each with why in a few words when it is known, the whole sentence in Copy. It was a long error
 /// in the bar (Piero, 20/11: "non si capisce niente"), then a window for each. `None` with
 /// nothing to say, or when it was cancelled (`tell_transfer` then).
@@ -182,13 +184,17 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
     let failed = failed.iter().map(|(path, e)| failing(from, path, i18n.brief(e.0, &e.1).unwrap_or_default(), e));
     let done = Done::of(p, cut);
-    let why = done.why.filter(|_| r.is_err() || done.kept == 0).and_then(|e| crate::ftp::stopped::kept(i18n, e));
+    let why = done.why.filter(|_| done.kept == 0).and_then(|e| crate::ftp::stopped::kept(i18n, e));
+    // Stopped by files that did not arrive whole, one after the other: those not even tried (D347).
+    let untried = Some(p.never_tried.load(Ordering::Relaxed)).filter(|n| *n > 0);
+    let untried = untried.map(|n| i18n.t_args(if cut { "move-stopped-not-whole" } else { "copy-stopped-not-whole" }, &[("n", &n.to_string())]));
     let parts = vec![
         Part::of(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, named(&links)),
         Part::of(i18n, "name-refused-heading", "name-refused-why", named(&names)),
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
-        Part::of(i18n, failed_heading(cut && done.kept == 0, folder), "copy-failed-why", failed.collect()),
+        // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
+        Part::of(i18n, failed_heading(cut && done.kept == 0, folder), "copy-failed-why", failed.collect()).because(untried),
         Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).
@@ -277,16 +283,21 @@ pub(crate) fn ended_lines(i18n: &crate::i18n::I18n, d: &Done, dir: &str) -> Stri
         ]));
     }
     let counted = |id: &str, v: usize| i18n.t_args(id, &[("n", &n(v))]);
-    if d.kept > 0 {
-        let heading = format!("**{}**", md(&counted("transfer-kept-heading", d.kept)));
-        let why = d.why.and_then(|e| crate::ftp::stopped::kept(i18n, e));
-        blocks.push([heading, counted("transfer-kept-why", d.kept)].into_iter().chain(why).collect::<Vec<_>>().join("\n"));
-    }
+    blocks.extend(only_copied(i18n, d));
     let left: Vec<String> = [("transfer-skipped", d.skipped), ("transfer-trash-skipped", d.trash)].into_iter().filter(|(_, v)| *v > 0).map(|(id, v)| counted(id, v)).collect();
     if !left.is_empty() {
         blocks.push(left.join("\n"));
     }
     blocks.join("\n\n")
+}
+
+/// The files of a move copied but not moved, under their heading, and why on FTP (NOMSP); `None`
+/// when there is none.
+fn only_copied(i18n: &crate::i18n::I18n, d: &Done) -> Option<String> {
+    let counted = |id: &str| i18n.t_args(id, &[("n", &d.kept.to_string())]);
+    let heading = (d.kept > 0).then(|| format!("**{}**", md(&counted("transfer-kept-heading"))))?;
+    let why = d.why.and_then(|e| crate::ftp::stopped::kept(i18n, e));
+    Some([heading, counted("transfer-kept-why")].into_iter().chain(why).collect::<Vec<_>>().join("\n"))
 }
 
 #[cfg(test)]

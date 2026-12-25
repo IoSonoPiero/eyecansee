@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::{Clip, Planned, Progress, failed, originals};
+use super::{Clip, Planned, Progress, failed, last_look, originals};
 use crate::source::{Error, NOT_FOUND, Store, name};
 
 /// The most originals that wait to go together, their bytes, and the longest they do: EyeCanSee
@@ -60,9 +60,10 @@ impl<'a> Leaving<'a> {
             let copies = items.as_slice().iter().filter(|((src, ..), _)| !src.is_empty()).filter_map(|((_, dest, ..), _)| to.local_file(dest).filter(|_| !to.gvfs(dest)));
             r = still_there(copies.collect()).await;
         }
+        p.last.going(items.as_slice().iter().flat_map(|((src, _, _, sides), _)| std::iter::once(src).chain(sides.iter().map(|(s, _, _)| s))).map(String::as_str));
         while r.is_ok() {
             let Some((item, copied)) = items.next() else { break };
-            r = self.one(clip, item, &copied, p, gone).await;
+            r = self.one((clip, to), item, &copied, p, gone).await;
         }
         let stay = items.map(|((src, ..), copied)| if src.ends_with('/') { copied.iter().filter(|c| !c.ends_with('/')).count() } else { usize::from(!src.is_empty()) });
         p.kept.fetch_add(stay.sum(), Ordering::Relaxed);
@@ -70,15 +71,23 @@ impl<'a> Leaving<'a> {
         r
     }
 
-    async fn one(&mut self, clip: &Clip, (src, _, _, sides): &'a Planned, copied: &[String], p: &Progress, gone: &mut Vec<String>) -> Result<(), Error> {
+    async fn one(&mut self, (clip, to): (&Clip, &Store), (src, _, _, sides): &'a Planned, copied: &[String], p: &Progress, gone: &mut Vec<String>) -> Result<(), Error> {
         sides.iter().filter(|(s, _, _)| !failed(s, p)).for_each(|(s, _, _)| self.sides.copied(s));
         if !src.is_empty() {
-            if !originals::delete(&clip.op, src, copied, p).await? {
+            let went = originals::delete(&clip.op, src, copied, p).await;
+            let taken_back = last_look::changed(to, p).await;
+            if !went? {
+                // Its sidecars stay with it: nor do their copies stay there alone.
+                for (side, _, _) in sides.iter().filter(|(s, _, _)| taken_back && !src.ends_with('/') && self.sides.only(s)) {
+                    last_look::take_back(to, side, p).await;
+                }
                 return Ok(());
             }
             gone.push(src.clone());
         }
-        self.sides.photo_went(&clip.op, src, p).await
+        let r = self.sides.photo_went(&clip.op, src, p).await;
+        last_look::changed(to, p).await;
+        r
     }
 }
 

@@ -82,11 +82,13 @@ async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(),
 
 /// The file `from`, not copied to `dest` for `fail`: left out, said at the end, and the copy goes
 /// on; an error when it stops there.
-pub(super) async fn not_copied(op: &Store, (from, dest): (&str, &str), fail: Fail, p: &Progress) -> Result<(), Error> {
+pub(super) async fn not_copied(op: &Store, from: &str, (to, dest): (&Store, &str), fail: Fail, p: &Progress) -> Result<(), Error> {
     match fail {
         // The trash refused the file it would replace (#377).
         Fail::Stop(e) if e.0 == crate::fault::REPLACED_TRASH => p.not_replaced.lock().unwrap().push((from.to_string(), dest.to_string(), e)),
         Fail::Stop(e) if left_to_say((from, dest), &e, p) => {}
+        // Not all there once written.
+        Fail::Stop(e) if e.0 == crate::source::arrived::NOT_WHOLE => super::not_whole::left_out(from, (to, dest), e, p).await?,
         Fail::Stop(e) => return Err(e),
         Fail::Source(e) => left_out(op, from, e, p).await?,
     }

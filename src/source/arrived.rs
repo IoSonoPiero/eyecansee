@@ -6,7 +6,10 @@ use std::path::Path;
 
 use opendal::Operator;
 
-use super::{Error, local, name};
+use super::{Error, NOT_FOUND, Store, local, name};
+
+/// The copy of a file, written to its end and closed, is not all there: sent with its name.
+pub(crate) const NOT_WHOLE: &str = "error-copy-not-whole";
 
 /// The file `path`, written with `wrote` bytes and closed: an error when it is not there with all
 /// of them, or cannot be asked. Under gvfs only, one question per file.
@@ -16,15 +19,25 @@ pub(super) async fn whole(op: &Operator, path: &str, wrote: u64) -> Result<(), E
     }
     let file = local::local_path(op, path);
     #[cfg(test)]
-    if let Some(late) = LATE.lock().unwrap().take_if(|(late, _)| *late == file) {
-        late.1();
-    }
+    late(&file);
     let now = tokio::task::spawn_blocking(move || size_there(&file)).await.unwrap_or_else(|e| Err(std::io::Error::other(e)));
     if now.as_ref().is_ok_and(|now| *now == wrote) {
         return Ok(());
     }
     log!("write {path:?}: {wrote} bytes written and closed, there: {now:?}");
-    Err(("error-copy-not-whole", name(path).to_string()))
+    Err((NOT_WHOLE, name(path).to_string()))
+}
+
+impl Store {
+    /// `size`, under gvfs asked of the server too: before a move deletes the original.
+    pub(crate) async fn size_now(&self, path: &str) -> Result<u64, Error> {
+        let Some(file) = self.local_file(path).filter(|_| self.gvfs(path)) else { return self.size(path).await };
+        match tokio::task::spawn_blocking(move || size_there(&file)).await.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
+            Ok(size) => Ok(size),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err((NOT_FOUND, path.to_string())),
+            Err(e) => Err(("error-detail", format!("{path}: {e}"))),
+        }
+    }
 }
 
 /// The size of `file` asked of the server: the system answers with what was written, remembered,
@@ -53,6 +66,18 @@ fn size_there(file: &Path) -> std::io::Result<u64> {
 #[cfg(test)]
 type Late = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
 
-/// Tests: what a server does to a file once gvfs closed it.
+/// Tests: what a server does to these files once gvfs, or a phone, closed them.
 #[cfg(test)]
-pub(crate) static LATE: std::sync::Mutex<Option<Late>> = std::sync::Mutex::new(None);
+pub(crate) static LATE: std::sync::Mutex<Vec<Late>> = std::sync::Mutex::new(Vec::new());
+
+/// What a test wants done to `file`, closed now (`LATE`).
+#[cfg(test)]
+pub(crate) fn late(file: &Path) {
+    let done = {
+        let mut all = LATE.lock().unwrap();
+        all.iter().position(|(late, _)| late == file).map(|i| all.swap_remove(i).1)
+    };
+    if let Some(done) = done {
+        done();
+    }
+}

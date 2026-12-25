@@ -1,0 +1,290 @@
+//! The last look at an original of a server or a phone, just before a move deletes it (D330, 24/12):
+//! a file another program wrote in since its copy was read would go with what the copy does not
+//! have. Its size is asked once more, and its date where a server gives it with
+//! that (`Store::size_dated`; D334): when it is another one, the original stays and is named, and
+//! the copy that no longer is the file goes (`take_back`); when the answer does not come, it stays.
+//! A server is asked for the next original while it deletes the one before, so that a move of many
+//! small files does not wait once more for each; a phone does one request at a time. A copy asks
+//! nothing here. The originals of this computer: `originals::remove_file`.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
+use std::time::SystemTime;
+
+use super::{Clip, Progress, originals, parent};
+use crate::fault::{FILE_CHANGED, FILE_GREW, FILE_SHRANK};
+use crate::file_undo::Did;
+use crate::replaced::{Away, Trash};
+use crate::source::{Deletion, Error, NO_TRUE_SIZE, NOT_FOUND, Store, name};
+
+/// A file a move copied.
+#[derive(Clone)]
+struct Sent {
+    size: u64,
+    /// Its copy; whether that may have taken the place of a file there; its time of change, when
+    /// it is on this computer.
+    to: String,
+    over: bool,
+    made: Option<SystemTime>,
+}
+
+/// An original already looked at, and what was seen.
+type Seen = Option<(String, Look)>;
+
+/// What a move remembers of its files until their originals go.
+#[derive(Default)]
+pub struct Last {
+    sent: Mutex<HashMap<String, Sent>>,
+    /// The dates of the files of a server as they were before their copy (`Store::size_dated`).
+    dates: Mutex<HashMap<String, i64>>,
+    /// The originals about to go, in their order, and what was seen of the first one.
+    going: Mutex<(VecDeque<String>, Seen)>,
+    /// The sizes in a folder of a server without SIZE, read once for the originals `going`.
+    listed: Mutex<Option<(String, HashMap<String, u64>)>>,
+    /// The originals found changed, not handled yet (`changed`).
+    changed: Mutex<Vec<(String, Error)>>,
+}
+
+/// What an original is like since it was copied.
+pub(super) enum Look {
+    Same,
+    Gone,
+    Changed(Error),
+    /// Its server says two different things of it.
+    Unsure,
+}
+
+impl Last {
+    /// The file `from` of `size` bytes was copied to `dest` of `to`; `over`: maybe over a file.
+    pub(super) fn sent(&self, from: &str, size: u64, (to, dest, over): (&Store, &str, bool)) {
+        let made = to.local_file(dest).and_then(|f| f.symlink_metadata().ok()?.modified().ok());
+        self.sent.lock().unwrap().insert(from.to_string(), Sent { size, to: dest.to_string(), over, made });
+    }
+
+    /// The date of the file `path` of a server, before its copy.
+    pub(crate) fn dated(&self, path: &str, date: i64) {
+        self.dates.lock().unwrap().insert(path.to_string(), date);
+    }
+
+    /// The bytes that arrived of `path`.
+    pub(super) fn size(&self, path: &str) -> Option<u64> {
+        self.sent.lock().unwrap().get(path).map(|s| s.size)
+    }
+
+    /// The originals about to go one after the other.
+    pub(super) fn going<'a>(&self, files: impl Iterator<Item = &'a str>) {
+        *self.going.lock().unwrap() = (files.map(String::from).collect(), None);
+        *self.listed.lock().unwrap() = None;
+    }
+
+    /// What was seen of `path` while the original before it went, and the one after it.
+    fn turn(&self, path: &str) -> (Option<Look>, Option<String>) {
+        let mut going = self.going.lock().unwrap();
+        let seen = going.1.take().filter(|(of, _)| of == path).map(|(_, look)| look);
+        if let Some(at) = going.0.iter().position(|f| f == path) {
+            going.0.drain(..=at);
+        }
+        (seen, going.0.front().cloned())
+    }
+}
+
+/// The original `path` of a server or a phone deleted, unless it changed (`Last::changed` then) or
+/// cannot be told: whether it went. The error is the one that kept it there.
+pub(super) async fn delete(from: &Store, path: &str, p: &Progress) -> Result<bool, Error> {
+    let (seen, next) = p.last.turn(path);
+    let seen = match seen {
+        Some(seen) => seen,
+        None => look(from, path, p).await?,
+    };
+    match seen {
+        Look::Same => {}
+        Look::Gone => return Ok(true),
+        Look::Unsure => return Ok(false),
+        Look::Changed(e) => {
+            log!("move: {path:?} copied, but it stays, changed since: {e:?}");
+            p.last.changed.lock().unwrap().push((path.to_string(), e));
+            return Ok(false);
+        }
+    }
+    let Some(next) = next.filter(|_| !matches!(from, Store::Mtp(_))) else {
+        return from.delete(path, Deletion::Permanent).await.map(|()| true);
+    };
+    let (gone, seen) = tokio::join!(from.delete(path, Deletion::Permanent), look(from, &next, p));
+    let mut going = p.last.going.lock().unwrap();
+    match seen {
+        Ok(seen) => going.1 = Some((next, seen)),
+        // Asked again at its turn, alone, and so those after it: a server may take one connection.
+        Err(e) => {
+            log!("move: {next:?} not looked at meanwhile: {e:?}");
+            going.0.clear();
+        }
+    }
+    gone.map(|()| true)
+}
+
+/// The size of the file `path`, about to be copied; for a move with its date (`Last::dated`).
+pub(super) async fn size(clip: &Clip, path: &str, p: &Progress) -> Result<u64, Error> {
+    if !clip.cut || no_dates() {
+        return clip.op.size(path).await;
+    }
+    let (size, date) = clip.op.size_dated(path).await?;
+    date.into_iter().for_each(|date| p.last.dated(path, date));
+    Ok(size)
+}
+
+/// Before a move copies `lists`: the dates its folders were listed with (`Store::walk`) are
+/// forgotten where the server, asked for the first file, says another one. It dates a file in two
+/// ways, and every original would be told changed: their sizes are left to tell.
+pub(super) async fn dates_agree(clip: &Clip, lists: &[super::List], p: &Progress) {
+    if !clip.cut {
+        return;
+    }
+    let first = {
+        let dates = p.last.dates.lock().unwrap();
+        let mut folders = lists.iter().filter(|l| l.first().is_some_and(|(s, _, _)| s.ends_with('/'))).flatten();
+        folders.find_map(|(s, _, size)| Some((s, *size, *dates.get(s)?)))
+    };
+    let Some((path, size, was)) = first else { return };
+    if no_dates() || clip.op.size_dated_now(path, (size, Some(was))).await.is_ok_and(|(_, now)| now.is_some_and(|now| now != was)) {
+        log!("move: {path:?} dated {was} when listed, otherwise when asked: by their sizes alone");
+        p.last.dates.lock().unwrap().clear();
+    }
+}
+
+/// What `path` is like now; an error when nobody says it.
+async fn look(from: &Store, path: &str, p: &Progress) -> Result<Look, Error> {
+    #[cfg(test)]
+    if ASKED.load(Ordering::Relaxed) == NEVER {
+        return Ok(Look::Same);
+    }
+    let Some(size) = p.last.size(path).filter(|s| *s != NO_TRUE_SIZE) else { return Ok(Look::Same) };
+    let was = p.last.dates.lock().unwrap().get(path).copied();
+    let (now, date) = match from.size_dated_now(path, (size, was)).await {
+        Ok(now) => now,
+        Err(e) if originals::source_gone(&e) => return Err(e),
+        // A server without SIZE says it in its listings.
+        Err(e) => match listed(from, path, p).await? {
+            Some(now) => (now, None),
+            None if e.0 == NOT_FOUND && !from.there(path).await => return Ok(Look::Gone),
+            None => return Err(e),
+        },
+    };
+    if now == size || now == NO_TRUE_SIZE {
+        let dated = was.zip(date).is_some_and(|(was, date)| was != date);
+        return Ok(if dated { Look::Changed((FILE_CHANGED, format!("{}\u{1}", name(path)))) } else { Look::Same });
+    }
+    // A server whose answers do not agree: nobody may have touched the file.
+    if !matches!(from, Store::Mtp(_)) && in_listing(from, path).await?.get(path) == Some(&size) {
+        log!("move: {path:?} copied, but it stays: {size} bytes copied and listed, {now} when asked");
+        return Ok(Look::Unsure);
+    }
+    Ok(Look::Changed((if now > size { FILE_GREW } else { FILE_SHRANK }, format!("{}\u{1}", name(path)))))
+}
+
+/// The size of `path` in the listing of its folder on an FTP server, read once for the originals
+/// that go together. ponytail: in a long folder the last ones are told by a listing that old.
+async fn listed(from: &Store, path: &str, p: &Progress) -> Result<Option<u64>, Error> {
+    if !matches!(from, Store::Ftp(_)) {
+        return Ok(None);
+    }
+    let dir = parent(path);
+    if let Some((_, sizes)) = p.last.listed.lock().unwrap().as_ref().filter(|(d, _)| *d == dir) {
+        return Ok(sizes.get(path).copied());
+    }
+    let sizes = in_listing(from, path).await?;
+    let size = sizes.get(path).copied();
+    *p.last.listed.lock().unwrap() = Some((dir, sizes));
+    Ok(size)
+}
+
+/// The sizes of the files in the folder of `path`, as listed now.
+async fn in_listing(from: &Store, path: &str) -> Result<HashMap<String, u64>, Error> {
+    Ok(from.list(&parent(path)).await?.files.into_iter().map(|f| (f.path, f.size)).collect())
+}
+
+/// The originals found changed since the last time: their copies go (`take_back`), and they are
+/// named as files not copied. One whose copy has to stay is only copied, not moved
+/// (`Progress::kept`, counted already). Whether any copy went.
+pub(super) async fn changed(to: &Store, p: &Progress) -> bool {
+    let found = std::mem::take(&mut *p.last.changed.lock().unwrap());
+    let mut went = false;
+    for (path, e) in found {
+        if take_back(to, &path, p).await {
+            p.files.fetch_sub(1, Ordering::Relaxed);
+            p.kept.fetch_sub(1, Ordering::Relaxed);
+            p.failed.lock().unwrap().push((path, e));
+            went = true;
+        }
+    }
+    went
+}
+
+/// The copy of `path` this move made taken away from `to`, and the file it had replaced back in its
+/// place: whether it went. It stays when that file cannot come back (deleted for good, on a phone
+/// or a server), or when what is there is no longer the copy as it was made.
+pub(super) async fn take_back(to: &Store, path: &str, p: &Progress) -> bool {
+    let Some(sent) = p.last.sent.lock().unwrap().get(path).cloned() else { return false };
+    let dest = sent.to.as_str();
+    let away = p.did.lock().unwrap().iter().find_map(|d| match d {
+        Did::Replaced { to, away } if to == dest => Some(away.clone()),
+        _ => None,
+    });
+    if (sent.over && away.is_none()) || !ours(to, &sent).await || !can_return(away.clone()).await {
+        log!("move: the copy {dest:?} of {path:?}, changed since, stays");
+        return false;
+    }
+    match to.delete(dest, Deletion::Permanent).await {
+        Ok(()) | Err((NOT_FOUND, _)) => {}
+        Err(e) => {
+            log!("move: the copy {dest:?} of {path:?}, changed since, not removed: {e:?}");
+            return false;
+        }
+    }
+    let back = match away {
+        Some(away) => tokio::task::spawn_blocking(move || crate::replaced::back_now(&away)).await.unwrap_or(false),
+        None => true,
+    };
+    p.did.lock().unwrap().retain(|d| match d {
+        Did::Item { from, to } => from != path || to != dest,
+        // Still in the trash: Undo brings it back.
+        Did::Replaced { to, .. } => !back || to != dest,
+        _ => true,
+    });
+    p.made.lock().unwrap().retain(|made| made != dest);
+    p.touched.lock().unwrap().push(parent(dest));
+    p.came_into(parent(dest));
+    true
+}
+
+/// Whether what is at the place of the copy `sent` is still that copy, as far as it can be told.
+async fn ours(to: &Store, sent: &Sent) -> bool {
+    let made = to.local_file(&sent.to).and_then(|f| f.symlink_metadata().ok()?.modified().ok());
+    made == sent.made && to.size(&sent.to).await == Ok(sent.size)
+}
+
+/// Whether the replaced file, if there was one, is still in the trash.
+async fn can_return(away: Option<Away>) -> bool {
+    let Some(away) = away else { return true };
+    tokio::task::spawn_blocking(move || crate::replaced::there(&away, &Trash::read(std::iter::once(&away)))).await.unwrap_or(false)
+}
+
+/// Measures only (`spb_move_speed_live`): as the app does, for the sizes alone, or not at all.
+#[cfg(test)]
+pub(super) const AHEAD: usize = 0;
+#[cfg(test)]
+pub(super) const SIZES: usize = 1;
+#[cfg(test)]
+pub(super) const NEVER: usize = 2;
+#[cfg(test)]
+pub(super) static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(AHEAD);
+
+/// Whether a measure leaves the dates out (`ASKED`).
+#[cfg(test)]
+fn no_dates() -> bool {
+    ASKED.load(Ordering::Relaxed) != AHEAD
+}
+#[cfg(not(test))]
+const fn no_dates() -> bool {
+    false
+}

@@ -662,6 +662,10 @@ impl Store {
                     phone.stop_download(&mut download).await;
                     return Err(super::grown::grew(path));
                 }
+                if whole && super::grown::less(download.size(), size) {
+                    phone.stop_download(&mut download).await;
+                    return Err(super::grown::shrank(path));
+                }
                 #[cfg(test)]
                 let mut at = 0;
                 while let Some(chunk) = phone.next_chunk(&mut download).await {
