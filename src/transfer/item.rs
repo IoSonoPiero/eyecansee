@@ -10,9 +10,11 @@ use crate::thumbcache;
 
 /// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
 /// Returns what of it was copied, its sidecars apart: the item, and below a folder each folder and
-/// file found, as `originals::delete` wants them.
-pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, list: Vec<(String, String, u64)>, there: &mut Present, p: &Progress) -> Result<Vec<String>, Error> {
+/// file found, as `originals::delete` wants them; not the files the phone moved (`across::file`).
+pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec<(String, String, u64)>, there: &mut Present, p: &Progress) -> Result<Vec<String>, Error> {
+    let (src, _, exists, sides) = item;
     let merging = src.ends_with('/') && *exists;
+    let (couples, list) = across::Couples::new(clip, to, item, list);
     let photos = list.len() - sides.len();
     let mut copied = Vec::new();
     // The folders whose name the phone does not take: nothing below them is copied.
@@ -27,13 +29,18 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): 
             left(i, &from, size, was);
             continue;
         }
-        if from.ends_with('/') {
+        let moved = if from.ends_with('/') {
             if !make_folder(to, (&from, &dest), merging.then_some((&mut *there, i > 0)), p).await? {
                 without.push(from);
                 continue;
             }
+            false
         } else {
-            if p.cancel.load(Ordering::Relaxed) {
+            let Some(way) = couples.way(&from, i >= photos, p) else {
+                left(i, &from, size, was);
+                continue;
+            };
+            if p.cancel.load(Ordering::Relaxed) && !way.follows {
                 return Err(("error-cancelled", String::new()));
             }
             *p.current.lock().unwrap() = name(&from).to_string();
@@ -44,22 +51,20 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): 
                 None if merging => there.has(to, &dest).await,
                 None => Some(*exists),
             };
-            let done = if across::here(clip, &from, (to, &dest), size, p) {
-                across::copy(to, &from, (&dest, existed), size, p).await
-            } else {
-                copy_file(&clip.op, &from, (to, &dest, existed), size, p).await
-            };
-            if let Err(fail) = done {
-                not_copied(&clip.op, &from, (to, &dest), fail, p).await?;
-                left(i, &from, size, was);
-                // A photo not copied: its sidecars stay with it, not copied either.
-                if i < photos && !sides.is_empty() {
-                    break;
+            let moved = match across::file(clip, &from, (to, &dest, existed), size, way, p).await {
+                Ok(moved) => moved,
+                Err(fail) => {
+                    not_copied(&clip.op, &from, (to, &dest), fail, p).await?;
+                    left(i, &from, size, was);
+                    // A photo not copied: its sidecars stay with it, not copied either.
+                    if i < photos && !sides.is_empty() {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             p.cut_in_a_row.store(0, Ordering::Relaxed);
-            if clip.cut {
+            if clip.cut && !moved {
                 p.last.sent(&from, size, (to, &dest, existed != Some(false)));
             }
             keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
@@ -70,10 +75,13 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): 
             if i < photos {
                 p.files.fetch_add(1, Ordering::Relaxed);
             }
-        }
+            moved
+        };
         p.touched.lock().unwrap().push(parent(&dest));
         p.came_into(parent(&dest));
-        if i < photos {
+        if moved {
+            p.in_place.lock().unwrap().insert(from);
+        } else if i < photos {
             copied.push(from);
         }
     }

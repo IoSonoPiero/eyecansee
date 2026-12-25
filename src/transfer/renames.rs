@@ -109,7 +109,7 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
 /// (`source::aside_name`) and is deleted only once `src` has its name; a rename that fails gives
 /// it its name back (TFD, Piero, 16/12: it was deleted first, and lost when the rename failed).
 /// With whether an item is at `dest` now, for the copy of what the rename did not move.
-async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
+pub(super) async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
     if !there || (to.local_file(dest).is_some() && !to.gvfs(dest)) {
         return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there));
     }

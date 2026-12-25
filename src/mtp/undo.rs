@@ -43,12 +43,22 @@ pub(super) async fn moved_or_named_back(moved: Result<(), Error>, renamed: bool,
     moved
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the phone moves no file whose path ends with this, when set.
+    pub(crate) static NOT_MOVED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
 impl Phone {
     /// Moves into `to_dir` (created if missing) with the name `new_name`: renamed in place first,
     /// MTP moves keep the name; a move that fails gives the old name back (`moved_or_named_back`).
     /// The name must be free in both folders (`Store::delete`, `restore`), and one an item may be
     /// given in each (`named`): refused, nothing is renamed.
     pub async fn move_into(&self, path: &str, to_dir: &str, new_name: &str) -> Result<(), Error> {
+        #[cfg(test)]
+        if NOT_MOVED.get().is_some_and(|end| path.ends_with(end)) {
+            return Err(("error-detail", "not moved".to_string()));
+        }
         self.named(&format!("{to_dir}{new_name}"), Some(path)).await?;
         if new_name != crate::source::name(path) {
             self.named(&format!("{}{new_name}", crate::source::parent(path)), Some(path)).await?;
