@@ -201,6 +201,7 @@ impl Store {
                 log!("aside: {group:?} of {dir:?} on their way: left");
                 continue;
             }
+            group.iter().for_each(|n| crate::save_lock::unsure(self, &at(n)));
             let mut new = if group.iter().any(|n| names.contains(n)) {
                 // Each asked, to be remembered from now.
                 let waiting: BTreeSet<&String> = group.iter().filter(|n| !self.quiet(files[*n], now)).collect();

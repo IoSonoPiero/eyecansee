@@ -161,7 +161,9 @@ impl Op {
         for (path, content) in now.iter().filter(|(p, _)| !p.ends_with('/')) {
             // An original seen again next to the new file that took its name: "x (2).jpg" (D328).
             let second = opened && path.contains(" (2)") && before.get(&path.replace(" (2)", "")) == Some(content);
-            let as_known = second || before.get(path) == Some(content) || done.get(path) == Some(content);
+            // An original in doubt goes to a trash also with the Options that delete for good (SALEDI).
+            let kept = opened && (path.starts_with(IN_TRASH) || path.contains(crate::source::TRASH_DIR)) && before.values().any(|c| c == content);
+            let as_known = second || kept || before.get(path) == Some(content) || done.get(path) == Some(content);
             // The trash takes the name with an empty file first, then renames the item onto it.
             let taking = path.starts_with(IN_TRASH) && content.is_empty();
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
@@ -296,15 +298,17 @@ fn open_again(dir: &Path, left: Option<crate::save_left::Goes>) {
 }
 
 /// The cache of a test is of its process alone (`thumbcache::cache_dir`): what the killed one wrote
-/// down there (`crypt::part`) is given to this one, as EyeCanSee opened again would find it.
+/// down there (`crypt::part`, `save_lock`) is given to this one, as EyeCanSee opened again would find it.
 fn notes_kept() {
     let temp = std::env::temp_dir();
-    let own = crate::thumbcache::cache_dir().unwrap().join("crypt");
-    let below: PathBuf = own.strip_prefix(&temp).unwrap().components().skip(1).collect();
-    std::fs::create_dir_all(&own).unwrap();
-    for other in std::fs::read_dir(&temp).unwrap().flatten().map(|e| e.path().join(&below)).filter(|p| *p != own) {
-        for note in std::fs::read_dir(other).into_iter().flatten().flatten() {
-            std::fs::rename(note.path(), own.join(note.file_name())).unwrap();
+    for notes in ["crypt", "saving"] {
+        let own = crate::thumbcache::cache_dir().unwrap().join(notes);
+        let below: PathBuf = own.strip_prefix(&temp).unwrap().components().skip(1).collect();
+        std::fs::create_dir_all(&own).unwrap();
+        for other in std::fs::read_dir(&temp).unwrap().flatten().map(|e| e.path().join(&below)).filter(|p| *p != own) {
+            for note in std::fs::read_dir(other).into_iter().flatten().flatten() {
+                std::fs::rename(note.path(), own.join(note.file_name())).unwrap();
+            }
         }
     }
 }

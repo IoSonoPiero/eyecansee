@@ -15,11 +15,13 @@ fn photo(dir: &Path) {
     put(dir, &[("p/a.jpg", 1, 900_000)]);
 }
 
-/// What the Options say for `how`; `TrashFolder` itself, which on a disk of Linux no Option gives.
+/// What the Options say for `how`; `TrashFolder` itself, which on a disk of Linux no Option gives, and
+/// elsewhere "for good" itself: an original in doubt goes to a trash, never that of the user.
 fn options(how: Deletion) -> Goes {
     let remote = crate::settings::RemoteDelete::default();
     match how {
         Deletion::TrashFolder => Goes::Into(how),
+        Deletion::Permanent if !cfg!(target_os = "linux") => Goes::Into(how),
         _ => Goes::AsSet { local_permanent: how == Deletion::Permanent, remote },
     }
 }

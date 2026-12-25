@@ -14,6 +14,11 @@
 //! it is made everywhere for one too long for its hidden name, which then does not tell it
 //! (`left_name`, NOM255).
 //!
+//! With the Options that delete for good, the mark says too when the new file of a Save has its name:
+//! only then is the original it left hidden surely replaced, and goes for good too (`over`,
+//! SALEDI). The next job on that file takes this back (`unsure`): two jobs cut short on one file
+//! leave no certainty of which file is which (D353).
+//!
 //! Between the original put away and the new file in its place there is no file of that name for a
 //! moment: a folder read then, or a read of the file, tells of it with a `Watch`, and it is not
 //! taken for a file deleted (SALVGR: the viewer closed during a Save).
@@ -37,7 +42,7 @@ pub(crate) struct Saving {
 pub(crate) fn saving(op: &Store, paths: Vec<String>) -> Saving {
     let keys = paths.iter().map(|p| key(op, p)).collect();
     let locks = paths.iter().filter_map(|p| lock_at(op, p)).filter_map(|l| hold(&l)).collect();
-    let marks = paths.iter().filter(|p| op.aside_key(p).is_some() || long(p)).filter_map(|p| mark(mark_at(op, p)?, p)).collect();
+    let marks = paths.iter().filter_map(|p| first_mark(mark_at(op, p)?, p, op.aside_key(p).is_some())).collect();
     let mut saving = start(locks, keys);
     saving.marks = marks;
     saving
@@ -46,6 +51,16 @@ pub(crate) fn saving(op: &Store, paths: Vec<String>) -> Saving {
 /// Whether the hidden name of `path` does not hold its own whole.
 fn long(path: &str) -> bool {
     crate::trash::hidden_cut(source::name(path))
+}
+
+/// `at`, the mark of `path`, as a job on it begins: made when it is `needed`, or the name is long;
+/// otherwise what an earlier job left there goes.
+fn first_mark(at: PathBuf, path: &str, needed: bool) -> Option<PathBuf> {
+    if needed || long(path) {
+        return mark(at, path);
+    }
+    let _ = std::fs::remove_file(at);
+    None
 }
 
 /// `at`, the mark of `path`, made.
@@ -58,8 +73,45 @@ fn mark(at: PathBuf, path: &str) -> Option<PathBuf> {
 /// `saving` of the item `path` of `phone`.
 pub(crate) fn saving_on_phone(phone: &crate::mtp::Phone, path: &str) -> Saving {
     let mut saving = start(Vec::new(), vec![(phone_place(phone), path.to_string())]);
-    saving.marks = long(path).then(|| mark(on_phone(phone, path)?, path)).flatten().into_iter().collect();
+    saving.marks = on_phone(phone, path).and_then(|at| first_mark(at, path, false)).into_iter().collect();
     saving
+}
+
+impl Saving {
+    /// The new file of `path` of `op` has its name; its original, `old`, is about to be deleted for good.
+    pub(crate) async fn over(&mut self, op: &Store, path: &str, old: &str) {
+        self.marks.extend(over(op, path, old).await);
+    }
+}
+
+/// The mark of `path` made, saying that `old` was surely replaced by a whole Save (`is_over`).
+pub(crate) async fn over(op: &Store, path: &str, old: &str) -> Option<PathBuf> {
+    let (at, text) = (mark_at(op, path)?, over_text(op, path, old).await?);
+    std::fs::create_dir_all(at.parent()?).ok()?;
+    std::fs::write(&at, text).inspect_err(|e| log!("save {path:?}: not marked as over: {e}")).ok()?;
+    Some(at)
+}
+
+/// The name, then the size and the date of the original: a mark left by another save is of another file.
+async fn over_text(op: &Store, path: &str, old: &str) -> Option<String> {
+    let stamp = op.stamp(old).await.ok()?;
+    (!stamp.modified.is_empty()).then_some(format!("{}/{}/{}", source::name(path), stamp.size?, stamp.modified))
+}
+
+/// Whether the hidden original `old` of `path` is surely one that a whole Save replaced, and was to
+/// be deleted for good. No mark, or one that cannot be read: not sure.
+pub(crate) async fn is_over(op: &Store, path: &str, old: &str) -> bool {
+    let Some(marked) = mark_at(op, path).and_then(|m| std::fs::read_to_string(m).ok()) else { return false };
+    over_text(op, path, old).await == Some(marked)
+}
+
+/// What the mark of `path` says of its original (`over`) taken back.
+pub(crate) fn unsure(op: &Store, path: &str) {
+    if let Some(at) = mark_at(op, path).filter(|m| m.exists())
+        && mark(at.clone(), path).is_none()
+    {
+        let _ = std::fs::remove_file(at);
+    }
 }
 
 fn start(locks: Vec<Held>, keys: Vec<Key>) -> Saving {
@@ -311,7 +363,8 @@ fn on_phone(phone: &crate::mtp::Phone, path: &str) -> Option<PathBuf> {
 pub(crate) fn left_name(op: &Store, dir: &str, is: impl Fn(&str) -> bool) -> Option<String> {
     let marks = std::fs::read_dir(crate::thumbcache::cache_dir()?.join("saving")).ok()?;
     marks.flatten().map(|e| e.path()).filter(|m| m.extension().is_some_and(|e| e == "aside")).find_map(|m| {
-        let own = std::fs::read_to_string(&m).ok()?;
+        // No name has a "/": after it, what `over` says.
+        let own = std::fs::read_to_string(&m).ok()?.split('/').next()?.to_string();
         (is(&own) && mark_at(op, &format!("{dir}{own}")).as_ref() == Some(&m)).then_some(own)
     })
 }

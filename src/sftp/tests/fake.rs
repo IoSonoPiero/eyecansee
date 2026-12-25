@@ -36,6 +36,8 @@
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
 //!   file whose name holds `full-` past its first `FULL` bytes is refused with a plain failure,
 //!   as OpenSSH answers a full disk in SFTP v3 [Inference: ENOSPC is not one of v3's codes];
+//! - `/up/.EyeCanSee-trash/`, only when `World::trash` is set (SALEDI): files are made, renamed and
+//!   deleted there as in `/up/`, and from one to the other;
 //! - `/unsaid/`, with `a.jpg` and `sub/b.jpg`, and any file of `start` named `unsaid…`: a
 //!   deletion there is done, and the connection ended instead of the answer (24/12);
 //! - `/wide/`, a folder of `WIDE` files listed in one answer of some 400 KB, more than OpenSSH
@@ -64,6 +66,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use russh_sftp::protocol::{Attrs, Data, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status, StatusCode, Version};
 
 use crate::sftp::{Server, Target};
+use crate::source::TRASH_DIR;
 
 /// Links the kernel follows in one path.
 const LINKS: usize = 40;
@@ -159,7 +162,9 @@ pub struct World {
     drops: Mutex<HashMap<String, usize>>,
     /// The files there opened to be emptied, by real path, with what was written in them since.
     pub written: Mutex<HashMap<String, Vec<u8>>>,
-    /// The names of the files made in `/up/` and not deleted. ponytail: leaked, a few for each
+    /// There is a trash folder in `/up/`.
+    pub trash: std::sync::atomic::AtomicBool,
+    /// The names of the files made in `/up/` and not deleted, those in its trash with its name. ponytail: leaked, a few for each
     /// test, so that they are listed as the other items.
     made: Mutex<HashSet<&'static str>>,
     /// The times `realpath` of `FLAKY` was asked.
@@ -219,14 +224,24 @@ enum Item<'a> {
     FileLink(&'a str, &'a str),
 }
 
+/// Where the real folder `dir` is in `/up/`, "" for that one; `None`: no files are made there.
+fn within(dir: &str) -> Option<&str> {
+    match dir {
+        "up" => Some(""),
+        _ => dir.strip_prefix("up/").filter(|d| *d == TRASH_DIR),
+    }
+}
+
 impl World {
     /// The items of the real folder `dir` not deleted: name and item.
     fn items(&self, dir: &str) -> Vec<(&str, Item<'_>)> {
         let removed = self.removed.lock().unwrap();
         let root = self.files.iter().filter(|_| dir.is_empty()).map(|(n, declared, content)| (n.as_str(), Item::File(*declared, content)));
         let items = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, item)| (*n, *item));
-        let made: Vec<&'static str> = if dir == "up" { self.made.lock().unwrap().iter().copied().collect() } else { Vec::new() };
-        root.chain(items).chain(made.into_iter().map(|n| (n, Item::File(self.wrote(n).map_or(0, |w| w.len() as u64), &[])))).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
+        let made: Vec<&'static str> = self.made.lock().unwrap().iter().copied().filter(|n| n.rsplit_once('/').map_or("", |(d, _)| d) == within(dir).unwrap_or("-")).collect();
+        let made = made.into_iter().map(|n| (n.rsplit('/').next().unwrap_or(n), Item::File(self.wrote(n).map_or(0, |w| w.len() as u64), &[])));
+        let trash = (dir == "up" && self.trash.load(Ordering::SeqCst)).then_some((TRASH_DIR, Item::Dir));
+        root.chain(items).chain(made).chain(trash).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
     }
 
     fn item(&self, dir: &str, name: &str) -> Option<Item<'_>> {
@@ -301,11 +316,11 @@ impl World {
     /// name taken).
     fn make(&self, path: &str) -> Option<String> {
         let (dir, name) = self.split(path).ok()?;
-        if dir != "up" || self.item(&dir, name).is_some() {
+        if within(&dir).is_none() || self.item(&dir, name).is_some() {
             return None;
         }
-        self.made.lock().unwrap().insert(Box::leak(name.to_string().into_boxed_str()));
-        let real = format!("/up/{name}");
+        let real = format!("/{dir}/{name}");
+        self.made.lock().unwrap().insert(Box::leak(real["/up/".len()..].to_string().into_boxed_str()));
         self.written.lock().unwrap().insert(real.clone(), Vec::new());
         Some(real)
     }
@@ -330,16 +345,17 @@ impl World {
             self.made.lock().unwrap().remove(old);
             return Ok(());
         }
-        let there = dir != "up" || self.item("up", new).is_some();
+        let there = within(&dir).is_none() || self.item(&dir, new).is_some();
         if how == Renames::Refused || (there && how != Renames::Over) {
             return Err(StatusCode::Failure);
         }
         let mut made = self.made.lock().unwrap();
         made.remove(old);
-        made.insert(Box::leak(new.to_string().into_boxed_str()));
+        let to = format!("/{dir}/{new}");
+        made.insert(Box::leak(to.strip_prefix("/up/").unwrap_or(new).to_string().into_boxed_str()));
         let mut written = self.written.lock().unwrap();
         let content = written.remove(from).unwrap_or_default();
-        written.insert(to.to_string(), content);
+        written.insert(to, content);
         Ok(())
     }
 
@@ -358,8 +374,9 @@ impl World {
     /// `remove` of a file or a link (`folder` false), `rmdir` of an empty folder.
     fn delete(&self, path: &str, folder: bool) -> Result<(), StatusCode> {
         let (dir, name) = self.split(path)?;
-        if !folder && dir == "up" && self.made.lock().unwrap().remove(name) {
-            self.written.lock().unwrap().remove(&format!("/up/{name}"));
+        let path = format!("/{dir}/{name}");
+        if !folder && within(&dir).is_some() && self.made.lock().unwrap().remove(&path["/up/".len()..]) {
+            self.written.lock().unwrap().remove(&path);
             return Ok(());
         }
         let inside = if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
@@ -706,7 +723,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default() });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

@@ -351,7 +351,6 @@ async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnO
 /// says why (otherwise it stays hidden, and goes at the next start or the next save: `save_left`).
 pub(crate) async fn replace_seen(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool, seen: Option<&Seen>) -> Result<(), source::Error> {
     can_replace(op, path)?;
-    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let data = bytes::Bytes::from(data);
     // One whose pages are not all there does not even leave this computer.
     let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
@@ -375,7 +374,6 @@ pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: 
 /// large to hold in memory.
 pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion, seen: &Seen) -> Result<(), source::Error> {
     can_replace(op, path)?;
-    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| crate::fault::refused_name(&e.to_string()).unwrap_or_else(|| ("error-detail", e.to_string()))) };
     swap(op, path, write, None, how, false, Some((seen, None))).await.map(|_| ())
 }
@@ -404,7 +402,6 @@ pub(crate) async fn replace_checked(op: &Store, path: &str, data: bytes::Bytes, 
 
 async fn replace_read_again(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion, still: Option<Still>) -> Result<Option<crate::replaced::Away>, source::Error> {
     can_replace(op, path)?;
-    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let (size, reread) = (data.len() as u64, Reread::bytes(data.clone(), still));
     swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true, None).await
 }
@@ -482,6 +479,7 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
 /// original is touched, and with its `still` the answer is where the original went. With `seen`, and
 /// the bytes of the new file when they are in memory, only over the file it was made from.
 async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool, seen: Option<(&Seen, Option<bytes::Bytes>)>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    let mut saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let own = source::name(path);
     let (new, old) = source::save_names(path);
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
@@ -509,11 +507,11 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     }
     let watch = still.and_then(|_| went::Watch::new(op, path, how));
     let mut left = leave(op, path, &old, how, strict).await;
-    // An original left by an earlier save cut short after its new version took the name: it goes
-    // where that save would have sent it, then this one leaves. Looked for only when needed: the
+    // An original left by an earlier save cut short after its new version took the name goes first
+    // (`make_room`), then this one leaves. Looked for only when needed: the
     // folder is not read for every save. Asked itself too, where a listing leaves it out (#459).
     if left.is_err() && (op.exists(&old).await || op.unlisted(&old).await) && op.exists(path).await {
-        left = match put_away_leftover(op, &old, own, how, false).await {
+        left = match make_room(op, path, &old, how).await {
             Ok(()) => leave(op, path, &old, how, strict).await,
             Err(e) => Err(e),
         };
@@ -527,6 +525,11 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
         return Err(e);
     }
     let held = watch.as_ref().map(went::Watch::held);
+    if how == source::Deletion::Permanent {
+        saving.over(op, path, &old).await;
+    }
+    #[cfg(test)]
+    crate::aside_back::tests::in_place();
     // The new image is in place: if the original cannot go, it stays hidden until the next start
     // or the next save (`save_left`), or (`strict`) everything goes back as it was.
     if let Err(e) = put_away(op, &old, own, how).await {
@@ -620,6 +623,24 @@ pub(crate) async fn put_away_leftover(op: &Store, old: &str, own: &str, how: sou
         log!("save: {old:?} refused by the trash, hidden again: {back:?}");
     }
     r
+}
+
+/// The original `old`, left by an earlier save of `path` cut short, out of the way of this one, whose
+/// original goes `how`. Never for good: nothing says any more that it was surely replaced
+/// (`save_lock::saving`, SALEDI). With no trash that takes it, it is seen again under a free name.
+async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> Result<(), source::Error> {
+    let own = source::name(path);
+    if how != source::Deletion::Permanent {
+        return put_away_leftover(op, old, own, how, false).await;
+    }
+    if let Err(e) = put_away_leftover(op, old, own, crate::save_left::kept(op, path), false).await {
+        log!("save {path:?}: no trash for {old:?}, left by an earlier save: {e:?}");
+        if op.exists(old).await || op.unlisted(old).await {
+            let shown = op.free_name(&op.names(&source::parent(path)).await?, own);
+            op.rename(old, &shown).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The original, waiting as `old`, goes as `how` says, under its own name `own`. With the system

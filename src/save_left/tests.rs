@@ -31,6 +31,11 @@ impl Place {
         }
     }
 
+    /// The save of `photo` that left its original hidden was whole, and that original to go for good.
+    fn over(&self, photo: &str, old: &str) {
+        self.rt.block_on(crate::save_lock::over(&self.op, &format!("p/{photo}"), &format!("p/{old}"))).unwrap();
+    }
+
     /// The folder listed, as when it is opened.
     fn open(&self) {
         self.rt.block_on(self.op.list("p/")).unwrap();
@@ -56,6 +61,10 @@ impl Place {
 }
 
 fn as_set(local_permanent: bool) -> Goes {
+    // In doubt an original goes to a trash all the same: elsewhere than here that of the user.
+    if local_permanent && !cfg!(target_os = "linux") {
+        return Goes::Into(Deletion::Permanent);
+    }
     Goes::AsSet { local_permanent, remote: RemoteDelete::default() }
 }
 
@@ -94,6 +103,7 @@ fn goes_where_a_deletion_goes() {
     set(as_set(true));
     for old in [hidden(&long, OLD), hidden_in(255, &long, OLD)] {
         p.put(&[(long.as_str(), "long saved"), (old.as_str(), "long")]);
+        p.over(&long, &old);
         p.open();
         p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), ("a.jpg", "a"), (long.as_str(), "long saved")], "for good");
     }
@@ -211,7 +221,8 @@ fn an_original_the_new_version_begins_with_is_kept() {
 
 /// The photo may be cut, is empty, or is no file; a paste's original waits beside it; it is being
 /// saved, by this window or another one: the original stays as it is, also where it would go for good.
-/// The paste's is seen again as "aside (2).jpg" (D328): at the next listing the save's goes as any.
+/// The paste's is seen again as "aside (2).jpg" (D328): from then on the save's goes to a trash, never
+/// for good, though its save was whole (D353).
 #[test]
 fn stays_when_the_photo_is_not_certain() {
     if own_folder("save_left::tests::stays_when_the_photo_is_not_certain") {
@@ -228,6 +239,7 @@ fn stays_when_the_photo_is_not_certain() {
         let here = crate::save_lock::saving(&p.op, vec!["p/here.jpg".into()]);
         // Another window is told by its lock alone.
         let window = crate::save_lock::take(&p.dir.join("window.jpg")).unwrap();
+        p.over("aside.jpg", &olds[0]);
         p.open();
         let kept = |n: &String| p.files().contains(&(n.clone(), "original".into()));
         assert_eq!(olds.iter().filter(|n| !kept(n)).collect::<Vec<_>>(), Vec::<&String>::new(), "{how:?}: gone");
@@ -235,8 +247,20 @@ fn stays_when_the_photo_is_not_certain() {
         assert!(p.files().contains(&("aside (2).jpg".into(), "before".into())), "{how:?}: the paste's own original not seen again");
         // Done: those two go, and the one the paste's was beside.
         drop((window, here));
+        p.over("here.jpg", &olds[4]);
+        p.over("window.jpg", &olds[5]);
+        p.open();
         p.open();
         assert_eq!(olds.iter().filter(|n| kept(n)).collect::<Vec<_>>(), [&olds[2], &olds[3]], "{how:?}");
+        let mut trash: Vec<_> = p.files().into_iter().filter_map(|(n, _)| Some(n.strip_prefix(TRASH_DIR)?.trim_start_matches('/').to_string())).collect();
+        #[cfg(target_os = "linux")]
+        trash.extend(in_the_trash().into_iter().map(|(n, _)| n));
+        let expected: &[&str] = match how {
+            Goes::Into(Deletion::TrashFolder) => &["aside.jpg", "cut.jpg", "here.jpg", "window.jpg"],
+            Goes::Into(_) => &["aside.jpg", "cut.jpg"],
+            Goes::AsSet { .. } => &["aside (3).jpg", "cut (2).jpg"],
+        };
+        assert_eq!(trash, expected, "{how:?}");
         std::fs::remove_dir_all(&p.dir).unwrap();
         std::fs::create_dir_all(&p.dir).unwrap();
     }
@@ -291,6 +315,7 @@ fn a_trash_that_refuses_leaves_it_hidden() {
         p.has(&all[1..], "the trash of the system");
     }
     set(as_set(true));
+    p.over("a.jpg", ".a.jpg.eyecansee-old");
     p.open();
     p.has(&all[2..], "for good, as the Options say now");
 }
@@ -338,6 +363,7 @@ fn as_the_options_of_the_app_say() {
     h.app.settings.local_permanent = true;
     h.frame(Vec::new());
     p.put(&[(".a.jpg.eyecansee-old", "a again")]);
+    p.over("a.jpg", ".a.jpg.eyecansee-old");
     p.open();
     p.has(&[("a.jpg", "a saved")], "left hidden");
     assert_eq!(in_the_trash().len(), 1, "sent to the trash, not deleted");

@@ -4,6 +4,11 @@
 //! (SALKILL, Piero, 25/12): to the trash of the system, to `.EyeCanSee-trash`, or for good. Up to
 //! 0.79.0 it stayed hidden until the next save of the same photo.
 //!
+//! For good only an original that a Save surely replaced, and that was to go so: the mark of that save
+//! says it (`save_lock::over`, SALEDI). With none it goes to a trash, whatever the Options say (`kept`):
+//! the editor's Overwrite promises one, another program may have put its file where a save cut short
+//! had left no photo, and after a paste cut short too which file is which is not certain (D353).
+//!
 //! It stays hidden, as before, whenever something is not certain: a save on its way (of this window,
 //! of another one, of another computer on a server or a share), a photo empty or that may be cut, a
 //! paste's own original still hidden beside it (until it is seen again, `aside_back`: D328), a trash
@@ -52,15 +57,7 @@ pub(crate) fn follow(settings: &Settings) {
     set(Goes::AsSet { local_permanent: settings.local_permanent, remote: settings.remote_delete });
 }
 
-/// ⚠ SALEDI, not done yet: the editor's Overwrite sends the original to a trash even when the Options
-/// say for good (the guide promises it), but nothing here tells its original from one of Save, so it
-/// goes for good too. Only where a save has no second name in the trash of the system (phones,
-/// servers, a Windows disk without a Recycle Bin). A note of how the save was to send it, read here
-/// before the Options, will tell.
-///
-/// ⚠ SALEDI too: an original of Save that had a paste's own original beside it (both cut short on one
-/// name) is never to go for good, only to a trash: which file is which is not certain. Once the
-/// paste's is seen again (`aside_back`) nothing on the disk says there were two: a note is needed.
+/// Where the Options send the original of `photo`.
 fn goes(op: &Store, photo: &str) -> Option<Deletion> {
     let goes = *GOES.lock().unwrap();
     Some(match goes? {
@@ -68,6 +65,16 @@ fn goes(op: &Store, photo: &str) -> Option<Deletion> {
         #[cfg(test)]
         Goes::Into(how) => how,
     })
+}
+
+/// Where the original of `photo` goes when it may be the only one: the trash that a deletion there
+/// uses, or `.EyeCanSee-trash` (phones, servers), also with the Options that delete for good.
+pub(crate) fn kept(op: &Store, photo: &str) -> Deletion {
+    match *GOES.lock().unwrap() {
+        Some(Goes::AsSet { .. }) => op.deletion(photo, false, RemoteDelete::TrashFolder, Check::Keep),
+        // Tests only: never the trash of the user.
+        _ => Deletion::TrashFolder,
+    }
 }
 
 impl Store {
@@ -86,9 +93,12 @@ impl Store {
         }
         // The save was stopped before the original went: the photo is the original, by its other name.
         if self.second_name(old, &photo).await {
-            return Some(self.delete(old, Deletion::Permanent).await);
+            return Some(self.delete(old, Deletion::Permanent).await.inspect(|()| crate::save_lock::settled(self, &photo)));
         }
-        let how = goes(self, &photo)?;
+        let how = match goes(self, &photo)? {
+            Deletion::Permanent if !crate::save_lock::is_over(self, &photo, old).await => kept(self, &photo),
+            how => how,
+        };
         let key = crate::save_lock::key(self, old);
         if there(NEW) || there(ASIDE) || there(MOVING) || REFUSED.lock().unwrap().get(&key) == Some(&how) || !self.has_content(&photo).await {
             return None;
@@ -98,8 +108,6 @@ impl Store {
         if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
             return None;
         }
-        // SALEDI (see `goes`): for good, a photo another program put here since a save cut short is
-        // taken for the new version of that save, and this original was the only one.
         let r = match in_trash {
             true => self.delete(old, Deletion::Permanent).await,
             false => crate::replace::put_away_leftover(self, old, own, how, true).await,
@@ -109,6 +117,7 @@ impl Store {
             REFUSED.lock().unwrap().insert(key, how);
             return None;
         }
+        crate::save_lock::settled(self, &photo);
         Some(r)
     }
 

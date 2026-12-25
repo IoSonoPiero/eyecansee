@@ -14,6 +14,10 @@ use crate::replace::write_whole;
 use crate::sidecar_follow::{Folders, restore};
 use crate::source::{Conflict, Deletion, TRASH_DIR};
 
+/// Linux: elsewhere the trash of the system would be the user's.
+#[cfg(target_os = "linux")]
+mod saves;
+
 /// The copy's work: "restore", "long", "long-early", "paste", "paste-raw", "phone" or "move", where (`open`) and the folder there.
 const JOB: &str = "EYECANSEE_TEST_CUT_JOB";
 const WHERE: &str = "EYECANSEE_TEST_CUT_WHERE";
@@ -116,8 +120,11 @@ struct Phone {
 
 impl Phone {
     fn new(root: &str) -> Phone {
+        Phone::with(root, format!("eyecansee-test-aside-back-{}", std::process::id()))
+    }
+
+    fn with(root: &str, serial: String) -> Phone {
         use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
-        let serial = format!("eyecansee-test-aside-back-{}", std::process::id());
         let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.into(), read_only: false };
         let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
         let location = register_virtual_device(&config).location_id;
@@ -136,10 +143,15 @@ struct Cut(Child);
 
 impl Cut {
     fn start(job: &str, place: &str, dir: &str) -> Cut {
+        Cut::of("aside_back::tests::cut_halfway_job", job, place, dir).unwrap_or_else(|said| panic!("{job} not stopped halfway: {said:?}"))
+    }
+
+    /// The test `name` in a copy of the test program, for `job`: stopped halfway, or what it said to its end.
+    fn of(name: &str, job: &str, place: &str, dir: &str) -> Result<Cut, Vec<String>> {
         let cache = crate::thumbcache::cache_dir().unwrap().parent().unwrap();
         let mut copy = Cut(
             Command::new(std::env::current_exe().unwrap())
-                .args(["aside_back::tests::cut_halfway_job", "--exact", "--nocapture", "--test-threads=1"])
+                .args([name, "--exact", "--nocapture", "--test-threads=1"])
                 .env(JOB, job)
                 .env(WHERE, place)
                 .env(FOLDER, dir)
@@ -151,11 +163,11 @@ impl Cut {
         let mut said = Vec::new();
         for line in BufReader::new(copy.0.stdout.take().unwrap()).lines().map_while(Result::ok) {
             if line.contains(REACHED) {
-                return copy;
+                return Ok(copy);
             }
             said.push(line);
         }
-        panic!("{job} not stopped halfway: {said:?}");
+        Err(said)
     }
 
     fn kill(mut self) {
