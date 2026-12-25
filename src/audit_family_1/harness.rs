@@ -360,6 +360,14 @@ impl Harness {
         self.frame(vec![ev(true), ev(false)]);
     }
 
+    /// Tab pressed and let go in frames of their own, Shift down meanwhile or not.
+    pub fn tab(&mut self, shift: bool) {
+        let [press, release] = tab_events(shift);
+        self.frame(vec![press]);
+        self.frame(vec![release]);
+        self.frame(Vec::new());
+    }
+
     /// Nothing has the keyboard, as after a click on the body of a window.
     pub fn blur(&mut self) {
         self.ctx.memory_mut(|m| {
@@ -387,6 +395,12 @@ impl Harness {
         self.frame(vec![button(false)]);
         self.frame(Vec::new());
     }
+}
+
+/// Tab pressed, then let go, with Shift down or not.
+pub(crate) fn tab_events(shift: bool) -> [egui::Event; 2] {
+    let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+    [true, false].map(|pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: Some(egui::Key::Tab), pressed, repeat: false, modifiers })
 }
 
 /// #311: a window with fields open over the grid (`open`), nothing focused (a click on its

@@ -120,6 +120,10 @@ impl App {
         }
         let slider = crate::zoom_bar::slider_focused(ctx);
         let other = raw.events.iter().any(|e| match e {
+            // Ctrl + C, X and V come as these, not as keys.
+            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) | egui::Event::PasteImage(_) => true,
+            // Shift comes as a key too, before the Tab it goes with: alone it is no key of the viewer.
+            egui::Event::Key { key, pressed: true, .. } if crate::menu::keys_ui::is_modifier(*key) => false,
             egui::Event::Key { key, pressed: true, .. } => !matches!(key, Key::Tab | Key::Enter | Key::Space) && !(slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
             _ => false,
         });

@@ -12,6 +12,7 @@ mod dialogs;
 mod guide;
 mod jobs;
 mod pages;
+mod round;
 
 /// Where the keyboard is: the widget and its layer.
 fn focused(h: &Harness) -> Option<(egui::Id, egui::LayerId)> {

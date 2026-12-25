@@ -250,7 +250,7 @@ fn letter(key: egui::Key) -> Option<char> {
 }
 
 /// Shift, Ctrl, Alt or the Windows key, which egui also sends as keys.
-fn is_modifier(key: egui::Key) -> bool {
+pub(crate) fn is_modifier(key: egui::Key) -> bool {
     use egui::Key as K;
     matches!(key, K::ShiftLeft | K::ShiftRight | K::ControlLeft | K::ControlRight | K::AltLeft | K::AltRight | K::SuperLeft | K::SuperRight)
 }
