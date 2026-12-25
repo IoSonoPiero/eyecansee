@@ -58,8 +58,8 @@ pub(super) fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str
             // A window gone keeps no listening, so a file of a first window closed by force
             // answers `Nobody` above, never this.
             Handover::Silent => first_stuck |= is_first(&dir.join(&id)),
-            // Closing, gone meanwhile, or another user's: the next one.
-            Handover::Again | Handover::Gone | Handover::Foreign => {}
+            // Closing, full, gone meanwhile, or another user's: the next one.
+            Handover::Again | Handover::Full | Handover::Gone | Handover::Foreign => {}
         }
     }
     match (editing, first_stuck) {
