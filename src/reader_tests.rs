@@ -512,6 +512,53 @@ fn how_many_are_selected() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The Options, Save as, Convert and Resize say their title when they open, over the grid and over
+/// the viewer, which says its file again once they close; the editor has its picture in the name
+/// of the window.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn what_opens_says_its_title() {
+    use crate::App;
+    if own_folder("tab_order::reader_tests::what_opens_says_its_title") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let mut h = opened(&folder("reader-opened", &["a.png", "b.png"]), View::Grid);
+    h.key(Key::ArrowRight);
+    let a = h.app.files()[0].path.clone();
+    let open = |app: &mut App, title: &str, path: String| match title {
+        "options-title" => app.options = true,
+        "convert-title" => app.act = Some(crate::actions::Act::Convert(Some(path))),
+        "batch-title" => app.open_batch(Some(path)),
+        _ => app.open_resize(Some(path)),
+    };
+    for viewer in [false, true] {
+        let back: &[&str] = if viewer { &["a.png"] } else { &[] };
+        if viewer {
+            h.app.activate(0);
+            h.until(|a| a.zoom_of == Some(0), "the picture shown");
+            told(&mut h, back, "the viewer", &mut wrong);
+        }
+        for title in ["options-title", "convert-title", "batch-title", "batch-title-resize"] {
+            open(&mut h.app, title, a.clone());
+            let want = h.app.i18n.t(title);
+            told(&mut h, &[&want], &format!("{title}, viewer {viewer}"), &mut wrong);
+            assert!(h.app.options || h.app.convert.is_some() || h.app.batch.is_some(), "{title} not open");
+            (h.app.options, h.app.convert, h.app.batch) = (false, None, None);
+            told(&mut h, back, &format!("{title} closed, viewer {viewer}"), &mut wrong);
+        }
+        h.app.open_editor(Some(a.clone()), crate::edit_page::Tool::Select);
+        h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor's picture read");
+        told(&mut h, &[], "the editor", &mut wrong);
+        if cfg!(target_os = "linux") && h.window_named() != Some("a.png - EyeCanSee") {
+            wrong.push(format!("the editor, viewer {viewer}: the window is {:?}", h.window_named()));
+        }
+        h.app.editor = None;
+        told(&mut h, back, &format!("the editor closed, viewer {viewer}"), &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// An error in the bar is said whole when it comes, once, and again when it comes back; not in a
 /// slideshow. On Linux the window has its title as its name, in the viewer "EyeCanSee".
 #[test]

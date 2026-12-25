@@ -26,6 +26,8 @@ struct Said {
     /// How many items were selected in the grid, and whether that is still to be said.
     marked: usize,
     marked_due: bool,
+    /// The window or page open, by the id of its title (`App::window_opened`).
+    opened: Option<&'static str>,
 }
 
 /// A text said once. Each one is another node than the one before: the same text is said again,
@@ -108,12 +110,13 @@ pub(super) fn lists(ctx: &egui::Context, ids: &[egui::Id]) {
 
 impl App {
     /// The name of the window for a screen reader, on Linux (on Windows it has it from the window
-    /// itself): the title, but in the viewer and the slideshow the program alone, as Orca says each new
-    /// name: the file is said already. Before anything is drawn: it changes in the frame in which the item of
-    /// the grid is no longer the one the keys are on, not in the one before.
+    /// itself): the title, but in the viewer (not in the editor) and the slideshow the program
+    /// alone, as Orca says each new name: the file is said already. Before anything is drawn: it
+    /// changes in the frame in which the item of the grid is no longer the one the keys are on, not
+    /// in the one before.
     pub(crate) fn name_window(&self, ctx: &egui::Context) {
         if cfg!(target_os = "linux") {
-            let name = if self.viewing.is_some() || self.show.is_some() { "EyeCanSee" } else { &self.title };
+            let name = if (self.viewing.is_some() && self.editor.is_none()) || self.show.is_some() { "EyeCanSee" } else { &self.title };
             ctx.accesskit_node_builder(egui::accesskit_root_id(), |window| window.set_label(name));
         }
         with_said(ctx, |s| {
@@ -149,17 +152,37 @@ impl App {
             }
             self.viewer_said(ctx, &mut said, new);
             self.selection_said(ctx, &mut said);
+            let opened = self.window_opened();
+            if let Some(title) = opened.filter(|_| opened != said.opened) {
+                said.line.say(self.i18n.t(title));
+            }
+            said.opened = opened;
         }
         said.error.tell(ctx, accesskit::Role::Alert, accesskit::Live::Assertive);
         said.line.tell(ctx, accesskit::Role::Status, accesskit::Live::Polite);
         ctx.data_mut(|d| d.insert_temp(said_id(), said));
     }
 
+    /// Save as, Convert or Resize, or the Options, open over the grid or the viewer: the title it is
+    /// drawn with. The editor has its picture in the name of the window.
+    fn window_opened(&self) -> Option<&'static str> {
+        if self.options {
+            Some("options-title")
+        } else if self.convert.is_some() {
+            Some("convert-title")
+        } else {
+            // Not once it works, in its box in the corner.
+            self.batch.as_ref().filter(|b| !b.running()).and(self.batch_form.as_ref()).map(|f| f.titles().0)
+        }
+    }
+
     /// The name of the file the viewer went to, or its zoom changed by a key: not by the wheel,
     /// the pinch, a drag, nor by the slider, which says its own. An error come with the file
     /// (`error`) names it already.
     fn viewer_said(&self, ctx: &egui::Context, said: &mut Said, error: bool) {
-        let Some(path) = self.viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone()) else {
+        // Under the editor or a window nothing; closed, the file again.
+        let viewing = self.viewing.filter(|_| self.editor.is_none() && self.window_opened().is_none());
+        let Some(path) = viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone()) else {
             if said.seen.take().is_some() {
                 said.line.text = String::new();
             }

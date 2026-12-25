@@ -360,7 +360,7 @@ fn titles(audio: Option<AudioJob>, drawing: bool, part: Part) -> (&'static str, 
 }
 
 impl Form {
-    fn titles(&self) -> (&'static str, &'static str, &'static str) {
+    pub(crate) fn titles(&self) -> (&'static str, &'static str, &'static str) {
         titles(self.audio, self.drawing, self.part)
     }
 }
