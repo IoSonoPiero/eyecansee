@@ -126,6 +126,52 @@ fn the_row_of_the_panel() {
     }
 }
 
+/// A row of the tree says whether it is open, after → and ← too, and so does a stick in use; an
+/// item of the grid and a stick not in use, which do not open there, say nothing of it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_folder_opened_and_closed() {
+    if own_folder("tab_order::reader_tests::a_folder_opened_and_closed") {
+        return;
+    }
+    let mut h = on_folder("reader-open", View::Grid);
+    let here = h.app.dir.clone();
+    let stick = |name: &str, path: String| Device { name: name.into(), path, phone: false, serial: None, block: None, internal: false };
+    h.until(|a| a.tree_rows.iter().any(|(_, d)| *d == here), "the open folder in the tree");
+    h.key(Key::ArrowRight);
+    says(&mut h, "Lake, Folder", "in the grid");
+    assert_eq!(h.heard_open(), None, "an item of the grid");
+    let mut wrong = Vec::new();
+    for (from, name) in [(Focus::Tree, "reader-open, Folder"), (Focus::Devices(1), "STICK")] {
+        if from != Focus::Tree {
+            h.app.devices = vec![stick("OTHER", "/media/made-up/OTHER/".into()), stick("STICK", format!("/{here}"))];
+            h.app.focus = Focus::Devices(0);
+            says(&mut h, "OTHER", "a stick not in use");
+            assert_eq!(h.heard_open(), None, "a stick not in use");
+        }
+        h.app.focus = from;
+        says(&mut h, name, "before the arrows");
+        // ← on a folder closed goes to the one above: only when it is open.
+        let is_open = |h: &Harness| {
+            let (id, _) = h.app.tree_rows.iter().find(|(_, d)| *d == here).unwrap();
+            egui::collapsing_header::CollapsingState::load(&h.ctx, *id).is_some_and(|s| s.is_open())
+        };
+        if is_open(&h) {
+            h.key(Key::ArrowLeft);
+        }
+        for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight] {
+            h.key(key);
+            says(&mut h, name, &format!("{key:?}"));
+            let open = key == Key::ArrowRight;
+            assert_eq!(is_open(&h), open, "{name}, {key:?}");
+            if h.heard_open() != Some(open) {
+                wrong.push(format!("{name}, {key:?}: said open {:?}", h.heard_open()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A stick in use is a tree in the Devices block: its name, then its folders.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]

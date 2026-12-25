@@ -98,8 +98,11 @@ impl App {
         r.ctx.accesskit_node_builder(r.id, |node| node.set_label(format!("{name}, {}", self.i18n.t("column-folder"))));
     }
 
-    /// The name of a row of the tree, `selected` when its folder is the one open.
-    pub(crate) fn tree_row_said(&self, r: &egui::Response, name: &str, folder: bool, selected: bool) {
+    /// The name of a row of the tree, `selected` when its folder is the one in use, `open` when the
+    /// folders in it are shown (→ and ←): told as a state, which AccessKit gives on to the reader
+    /// on Windows only (nothing of it in accesskit_atspi_common 0.21, for Linux).
+    pub(crate) fn tree_row_said(&self, r: &egui::Response, name: &str, folder: bool, (selected, open): (bool, bool)) {
+        r.ctx.accesskit_node_builder(r.id, |node| node.set_expanded(open));
         if folder {
             self.folder_said(r, name);
         }

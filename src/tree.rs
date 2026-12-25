@@ -586,7 +586,7 @@ impl App {
         ui.ctx().accesskit_node_builder(triangle.id, |node| node.set_expanded(open));
         let name = name.inner;
         let rect = name.rect;
-        self.tree_row_said(&name, label, icon == Icon::Folder, selected);
+        self.tree_row_said(&name, label, icon == Icon::Folder, (selected, open));
         self.drop_zone(ui, rect, To::Here(dir.clone()), label);
         // A click on the name also opens the node (the arrows do not, see above); so does a drag
         // held on it for a moment (#362).
