@@ -149,6 +149,18 @@ impl App {
         self.settings.close_to_grid && self.ending.quitting.is_none()
     }
 
+    /// The ✕ does not close EyeCanSee now, only the page in front: Save as… and the duplicates always,
+    /// the pages of a PDF, the editor and the viewer with "goes back to the grid" on. What is being
+    /// saved goes on.
+    pub(crate) fn x_goes_back(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return self.step_back();
+        }
+        let page = self.show.is_none() && (self.convert.is_some() || self.dup_page_shown());
+        self.ending.quitting.is_none() && page || self.on_close(false).step != Step::Quit
+    }
+
     /// EyeCanSee closes itself: at the end of a copy after "Close EyeCanSee" (CQ), after the
     /// editor or a turned image it waited for. egui gives the close back as a ✕ in the next frame,
     /// and that ✕ went one step back: over the viewer to the grid, EyeCanSee open (CQ2, Piero's

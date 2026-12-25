@@ -62,11 +62,13 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        // One held back too: what it waited for may have ended meanwhile.
+        if !self.close_would_ask() {
+            log!("close while the window is not shown: nothing to ask, closing");
+            self.ending.hidden.held = false;
+            return;
+        }
         if !self.ending.hidden.held {
-            if !self.close_would_ask() {
-                log!("close while the window is not shown: nothing to ask, closing");
-                return;
-            }
             log!("close while the window is not shown: held back, the window asked to come up");
             self.ending.hidden.held = true;
             come_up(ctx, frame);

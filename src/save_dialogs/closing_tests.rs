@@ -200,8 +200,9 @@ fn save_in_the_grid(h: &mut Harness) {
     h.click(at);
 }
 
-/// The ✕ over the photo still shown, whatever it does there, and the second one after "Save" to the
-/// question of the first: it waits too, and the picture stays till the end.
+/// The ✕ over the photo still shown. With "goes back to the grid" on it does that, nothing asked, the
+/// save going on: the next one, which would close EyeCanSee, asks. Off, it asks at once, also the one
+/// after "Save" to the question of the first, and the picture stays till the end.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn the_x_over_the_photo() {
@@ -221,10 +222,73 @@ fn the_x_over_the_photo() {
         } else {
             save_shown(&mut h)
         };
-        assert!(!h.close() && viewed(&h).as_deref() == Some("a.png"), "{how}: closed, or left, with the photo half written");
+        if how == "to-grid" {
+            back_a_step(&mut h, how);
+            assert!(h.app.viewing.is_none(), "the photo not left");
+        }
+        assert!(!h.close(), "{how}: closed with the photo half written");
+        assert_eq!(viewed(&h).as_deref(), (how != "to-grid").then_some("a.png"), "{how}");
         close_eyecansee(&mut h, "phone", 1);
         write.go();
         closes(&mut h);
+        assert_eq!(size(&dir.join("a.png")), (6, 8), "{how}");
+    }
+}
+
+/// The ✕ over a page it only closes, a file being saved: nothing asked, EyeCanSee open, the save on.
+#[track_caller]
+fn back_a_step(h: &mut Harness, how: &str) {
+    assert!(!h.close() && !h.app.ending.quit_jobs.asks() && h.app.after_turn.is_none(), "{how}: closed, or something asked");
+    frames(h);
+    assert!(!closing(h) && h.app.saving.len() == 1, "{how}: closing, or the save gone");
+}
+
+/// The same over the other pages, a photo left being written: the editor of another photo, with the
+/// option on; Save as… and the duplicates, whose ✕ closes only them, with it on or off. The editor
+/// with it off, where EyeCanSee would close, asks.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_x_over_another_page() {
+    if own_folder("save_dialogs::closing_tests::the_x_over_another_page") {
+        return;
+    }
+    for (page, to_grid) in [("editor", true), ("editor", false), ("save-as", true), ("save-as", false), ("duplicates", true), ("duplicates", false)] {
+        let how = format!("{page}-{to_grid}");
+        let (dir, mut h, write) = writing(&format!("closing-page-{how}"));
+        h.key(Key::Escape);
+        h.app.settings.close_to_grid = to_grid;
+        let other = h.app.files()[1].path.clone();
+        let there = |a: &crate::App| match page {
+            "editor" => a.editor.is_some(),
+            "save-as" => a.convert.is_some(),
+            _ => a.dup_page_shown(),
+        };
+        match page {
+            "editor" => {
+                h.app.open_editor(Some(other), crate::edit_page::Tool::Select);
+                h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the picture in the editor");
+            }
+            "save-as" => {
+                h.app.open_convert(Some(other));
+                h.until(|a| a.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "the picture encoded");
+            }
+            _ => {
+                h.app.open_duplicates(None);
+                frames(&mut h);
+                h.key(enter());
+                h.until(|a| a.dup_page_shown() && !a.duplicates.as_ref().is_some_and(crate::dup_page::Window::searching), "the duplicates shown");
+            }
+        }
+        frames(&mut h);
+        if (page, to_grid) == ("editor", false) {
+            assert!(!h.close() && h.app.ending.quit_jobs.asking && there(&h.app), "{how}: not asked");
+        } else {
+            back_a_step(&mut h, &how);
+            assert!(!there(&h.app), "{how}: the page not closed");
+            assert!(!h.close() && h.app.ending.quit_jobs.asking, "{how}: the ✕ over the grid did not ask");
+        }
+        write.go();
+        h.until(|a| a.saving.is_empty(), "the photo written");
         assert_eq!(size(&dir.join("a.png")), (6, 8), "{how}");
     }
 }
@@ -255,6 +319,7 @@ fn a_save_that_fails_calls_the_close_off() {
         if how == "left" {
             h.key(Key::Escape);
         }
+        h.app.settings.close_to_grid = false;
         assert!(!h.close(), "{how}: closed with the photo half written");
         close_eyecansee(&mut h, if how == "grid" { "many" } else { "phone" }, writes.len());
         let other = changed_meanwhile(&dir.join("a.png"));
@@ -383,12 +448,14 @@ fn the_save_ends_with_the_window_not_shown() {
     if own_folder("save_dialogs::closing_tests::the_save_ends_with_the_window_not_shown") {
         return;
     }
-    for how in ["left", "shown", "deleting", "fails"] {
+    for how in ["left", "shown", "deleting", "again", "fails"] {
         let (dir, mut h, write) = writing(&format!("closing-unseen-{how}"));
-        (h.app.watcher, h.app.settings.close_to_grid) = (None, false);
+        h.app.watcher = None;
         if how != "shown" {
             h.key(Key::Escape);
         }
+        assert_eq!(h.app.viewing.is_some(), how == "shown");
+        h.app.settings.close_to_grid = false;
         h.clock = Some(1000.0);
         assert!(!h.close());
         close_eyecansee(&mut h, "phone", 1);
@@ -403,6 +470,12 @@ fn the_save_ends_with_the_window_not_shown() {
             let (commands, _) = pass_not_drawn(&mut h, &mut frame, time, false);
             assert!(commands.is_empty(), "{how}: {commands:?} with the photo half written");
         }
+        if how == "again" {
+            // The ✕ again, from the task bar: held, the photo not written yet.
+            time += 0.1;
+            let (commands, closes_now) = pass_not_drawn(&mut h, &mut frame, time, true);
+            assert!(!closes_now && commands.contains(&ViewportCommand::Focus), "{commands:?}");
+        }
         if how == "fails" {
             changed_meanwhile(&dir.join("a.png"));
         }
@@ -413,7 +486,7 @@ fn the_save_ends_with_the_window_not_shown() {
             std::thread::sleep(std::time::Duration::from_millis(5));
             time += 0.1;
             let (commands, _) = pass_not_drawn(&mut h, &mut frame, time, false);
-            if !commands.is_empty() {
+            if commands.iter().any(|c| matches!(c, ViewportCommand::Close | ViewportCommand::Focus)) {
                 break commands;
             }
         };
@@ -490,7 +563,8 @@ pub(crate) fn press_close_anyway(h: &mut Harness) {
         h.key(Key::ArrowLeft);
         h.key(Key::Enter);
     };
-    h.keep_painted = true;
+    // The ✕ closes EyeCanSee from every page.
+    (h.keep_painted, h.app.settings.close_to_grid) = (true, false);
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ did not ask");
     press(h);
     asks_again(h);

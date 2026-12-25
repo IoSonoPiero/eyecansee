@@ -247,6 +247,11 @@ impl App {
         if self.jobs_let_go(&jobs) || others || !ctx.input(|i| i.viewport().close_requested()) {
             return false;
         }
+        // A file being saved over itself does not hold the ✕ that only closes a page (Piero's rule,
+        // D393): asked once EyeCanSee would close.
+        if jobs == [Job::Write] && !self.ending.quit_jobs.waits() && self.x_goes_back() {
+            return false;
+        }
         let q = &mut self.ending.quit_jobs;
         if q.answered.is_none() {
             log!("close during a job: {jobs:?}, asking first");
