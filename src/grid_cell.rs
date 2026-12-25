@@ -324,12 +324,13 @@ impl App {
     /// `true` if it was double-clicked. The items move while the mouse is busy with one (a folder
     /// read again, the order by resolution): `response` is of `path`, not of the position, so the
     /// menu open and the button held stay with it, and of a double click both must be on it. By
-    /// position, Delete went to the file that had taken its place.
+    /// position, Delete went to the file that had taken its place. On a slow computer both clicks
+    /// may come in one frame, where egui tells only the last (CLIUNO): there the presses tell.
     pub(crate) fn cell_clicks(&mut self, ui: &mut Ui, response: &egui::Response, i: usize, path: &String) -> bool {
         let mut opened = false;
         if response.clicked() {
             let before = self.grid_shown.clicked.replace(path.clone());
-            opened = response.double_clicked() && before.as_ref() == Some(path);
+            opened = response.double_clicked() && (before.as_ref() == Some(path) || pressed_twice(ui, response.rect));
             let mods = ui.input(crate::input_hook::at_release);
             if mods.shift {
                 self.mark_range(i);
@@ -373,4 +374,10 @@ impl App {
         });
         opened
     }
+}
+
+/// Whether the main button was pressed twice in `rect` in this frame alone.
+fn pressed_twice(ui: &Ui, rect: Rect) -> bool {
+    let here = |e: &&egui::Event| matches!(e, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos));
+    ui.input(|i| i.events.iter().filter(here).count() > 1)
 }

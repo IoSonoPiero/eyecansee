@@ -553,6 +553,59 @@ fn the_mouse_stays_with_its_file() {
     }
 }
 
+/// CLIUNO: a frame so slow that both clicks of a double click are in it. On an item never clicked
+/// before they open it, in both views; not when one is on another item: two rows side by side, or
+/// a press begun on a file that has moved away since.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn two_clicks_in_one_frame_open() {
+    if own_folder("grid_list::tests::two_clicks_in_one_frame_open") {
+        return;
+    }
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let viewing = |h: &Harness| h.app.viewing.map(|i| h.app.files()[i].path.rsplit('/').next().unwrap().to_string());
+    for view in [View::Details, View::Grid] {
+        let dir = folder(&format!("one-frame-{view:?}"), &["m.png", "n.png", "o.png", "p.png"]);
+        let mut h = details(&dir);
+        h.app.set_view(view);
+        settle(&mut h);
+        let grid = h.app.grid_rect.unwrap();
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(t, r)| t == text && grid.contains_rect(*r)).unwrap_or_else(|| panic!("{view:?}: no {text}")).1.center();
+
+        if view == View::Details {
+            // The end of a row and the start of the next, 4 points away: a double click for egui.
+            let edge = row(&h, 1, 100.0) + vec2(0.0, ROW / 2.0);
+            let (above, below) = (edge - vec2(0.0, 2.0), edge + vec2(0.0, 2.0));
+            h.frame(vec![Event::PointerMoved(below)]);
+            h.frame(vec![button(above, true), button(above, false), button(below, true), button(below, false)]);
+            h.frame(Vec::new());
+            assert_eq!(viewing(&h), None, "two rows clicked, one opened");
+            settle(&mut h);
+        }
+
+        // Pressed on n.png; let go, and clicked again, once m.png's place is taken and all moved.
+        let n = at(&h, "n.png");
+        h.frame(vec![Event::PointerMoved(n)]);
+        h.clock = Some(h.ctx.input(|i| i.time));
+        h.frame(vec![button(n, true)]);
+        std::fs::copy(dir.join("p.png"), dir.join("a.png")).unwrap();
+        h.app.relist(h.app.dir.clone());
+        h.until(|a| a.files().len() == 5 && a.listing_pending.is_empty(), "the file that comes first");
+        h.frame(Vec::new());
+        assert_ne!(at(&h, "n.png"), n, "{view:?}: nothing moved");
+        h.frame(vec![button(n, false), button(n, true), button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(viewing(&h), None, "{view:?}: the file that came under the mouse opened");
+
+        h.clock = Some(h.ctx.input(|i| i.time) + 2.0);
+        let o = at(&h, "o.png");
+        h.frame(vec![Event::PointerMoved(o)]);
+        h.frame(vec![button(o, true), button(o, false), button(o, true), button(o, false)]);
+        h.frame(Vec::new());
+        assert_eq!(viewing(&h).as_deref(), Some("o.png"), "{view:?}: a double click in one frame");
+    }
+}
+
 /// The time of a frame with 5000 files, in both views, with no screen reader and with one: the
 /// arrow held down from the middle of the folder. Twice, which also prints what the child says.
 #[test]
