@@ -180,7 +180,8 @@ impl App {
 
     /// Some of those to delete are still there: told, with their note for the next start.
     pub(crate) fn on_originals_kept(&mut self, kept: &[(std::path::PathBuf, Left)]) {
-        log!("crypt: originals not deleted: {kept:?}");
+        // Without their own names, which the note does not have either.
+        log!("crypt: originals not deleted: {:?}", kept.iter().map(|(_, why)| why).collect::<Vec<_>>());
         self.tell_notice(crate::crypt_said::still_there(&self.i18n, kept));
     }
 }

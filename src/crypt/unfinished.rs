@@ -22,7 +22,8 @@
 //! (`disk::volume`), or, where that is not known, by the encrypted file.
 //!
 //! The note has no password, no content, and neither the name that an original had nor the identity of
-//! its disk: only a SHA-256 of each, that finds the file in its folder and tells the disk.
+//! its disk: only a SHA-256 of each, that finds the file in its folder and tells the disk. The log does
+//! not have that name either.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -365,7 +366,7 @@ impl One {
     /// that nobody could tell later whether it is still so.
     fn remaining(&self, note: &Path, path: &Path, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> std::io::Result<Option<Remaining>> {
         let no = |why: &str| {
-            log!("crypt: {path:?} not asked about: {why}");
+            log!("crypt: the original of {:?} not asked about: {why}", self.path);
             Ok(None)
         };
         // Itself, not what a link leads to.
@@ -377,7 +378,7 @@ impl One {
             return no("changed since");
         }
         // It may be open in another program now.
-        let (file, stamp) = list::peek(path).inspect_err(|e| log!("crypt: {path:?} not asked about now: {e}"))?;
+        let (file, stamp) = list::peek(path).inspect_err(|e| log!("crypt: the original of {:?} not asked about now: {e}", self.path))?;
         // The number of a disk can change (`disk::lasting`), not that of a file on it.
         if let (Some((disk, number)), Some((now, n))) = (self.id, disk::lasting(&file))
             && disk == now
@@ -385,7 +386,7 @@ impl One {
         {
             return no("another file");
         }
-        let sealed = sealed().map_err(|why| log!("crypt: {path:?} may be the only copy: {why}")).ok();
+        let sealed = sealed().map_err(|why| log!("crypt: the original of {:?} may be the only copy: {why}", self.path)).ok();
         let disk = disk::volume(path.parent().unwrap_or(Path::new("")));
         Ok(Some(Remaining { path: path.into(), len: self.len, note: note.into(), hidden: self.path.clone(), stamp, disk, sealed }))
     }
@@ -435,7 +436,7 @@ impl Remaining {
             }
             drop(file);
             originals::left_over(&self.path, &stamp, &self.hidden)?;
-            log!("crypt: {:?}, an original of a destruction cut short, deleted as asked", self.path);
+            log!("crypt: the original of {:?}, of a destruction cut short, deleted as asked", self.hidden);
         }
         settle(&self.note, |one| one.path != self.hidden);
         Ok(())

@@ -361,7 +361,7 @@ fn show(path: &Path, hidden: &Path, file: &File, left: Left) -> Left {
     #[cfg(windows)]
     let shown = if disk::is_at(file, path) { Ok(()) } else { give_name(file, path) };
     let Err(e) = shown else { return left };
-    log!("crypt: {path:?} is now {hidden:?}: {e:?}");
+    log!("crypt: an original is now {hidden:?}: {e:?}");
     match left {
         Left::Refused(why) => Left::hidden(hidden, &why),
         _ => Left::hidden(hidden, &format!("{e:?}")),
