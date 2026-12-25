@@ -374,14 +374,20 @@ fn last_move_of_a_drag_on_a_pdf() {
         let state = |h: &Harness| h.app.pdf.places.get(&path).map(|p| vec![p.page as f32, p.into, p.x]).unwrap_or_default();
         wrong.extend(same_end(&mut h, way, (PointerButton::Primary, NONE), |h| h.app.pdf.places.clear(), state).map(|w| format!("{what}, {w}")));
     }
-    // Under the handle, just inside the left edge.
-    let track = Pos2::new(bar.left() + 1.0, bar.bottom() - 30.0);
-    let [start, still, slipped] = [None, Some(track), Some(track - vec2(4.0, 0.0))].map(|to| {
+    // Under the handle, just inside the left edge; and off the bar, near enough for a click.
+    let track = Pos2::new(bar.left() + 0.5, bar.bottom() - 30.0);
+    let off = track - vec2(5.2, 0.0);
+    let slipped = vec![vec![Event::PointerMoved(off)], vec![Event::PointerMoved(off + vec2(0.0, 1.0)), button(off + vec2(0.0, 1.0), false, NONE)]];
+    let [start, still, slipped] = [None, Some(vec![vec![button(track, false, NONE)]]), Some(slipped)].map(|frames| {
         h.app.pdf.places.clear();
         (0..40).for_each(|_| h.frame(Vec::new()));
-        if let Some(to) = to {
-            for e in [Event::PointerMoved(track), button(track, true, NONE), Event::PointerMoved(to), button(to, false, NONE)] {
-                h.frame(vec![e]);
+        if let Some(frames) = frames {
+            h.frame(vec![Event::PointerMoved(track)]);
+            h.frame(vec![button(track, true, NONE)]);
+            let slips = frames.len() > 1;
+            for (n, events) in frames.into_iter().enumerate() {
+                h.frame(events);
+                assert!(!slips || n > 0 || h.ctx.dragged_id().is_some(), "no drag for egui: the test proves nothing");
             }
             h.frame(Vec::new());
         }
