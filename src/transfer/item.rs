@@ -63,18 +63,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
                     continue;
                 }
             };
-            p.cut_in_a_row.store(0, Ordering::Relaxed);
-            if clip.cut && !moved {
-                p.last.sent(&from, size, (to, &dest, existed != Some(false)));
-            }
-            keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
-            // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
-            if merging || i >= photos {
-                p.arrived(&from, &dest);
-            }
-            if i < photos {
-                p.files.fetch_add(1, Ordering::Relaxed);
-            }
+            arrived(clip, to, (&from, &dest, size), (existed, moved), (merging, i >= photos), p);
             moved
         };
         p.touched.lock().unwrap().push(parent(&dest));
@@ -86,6 +75,24 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
         }
     }
     Ok(copied)
+}
+
+/// The file `from` of `size` bytes is whole as `dest` (`existed`: whether something may have been
+/// there), copied or `moved` by the phone: told to the counts, to what deletes the originals and to
+/// Undo. `side`: a sidecar of the photo of the plan.
+fn arrived(clip: &Clip, to: &Store, (from, dest, size): (&str, &str, u64), (existed, moved): (Option<bool>, bool), (merging, side): (bool, bool), p: &Progress) {
+    p.cut_in_a_row.store(0, Ordering::Relaxed);
+    if clip.cut && !moved {
+        p.last.sent(from, size, (to, dest, existed != Some(false)));
+    }
+    keep_thumbnail(thumbcache::stored(&clip.base, from), dest, Some(size));
+    // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
+    if merging || side {
+        p.arrived(from, dest);
+    }
+    if !side {
+        p.files.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// The names already in the destination folders of a merge, each folder read once, when its first
