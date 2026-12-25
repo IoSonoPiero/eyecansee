@@ -1278,6 +1278,32 @@ mod tests {
         assert!(part.copy.starts_with("2 file copiati in /to/.\n\n") && part.copy.contains("\n\n2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano."), "{}", part.copy);
     }
 
+    /// D350: a move on an FTP server stopped by an error, some files only copied: why their originals
+    /// stayed is said right under them, before the error, and once; also with a list of files not
+    /// copied below. Made-up folder and names.
+    #[test]
+    fn a_stopped_move_says_why_its_originals_stayed() {
+        let gone: Result<(), Error> = Err(("error-phone-disconnected", "made up".into()));
+        for (lang, top, kept, why, error) in [
+            ("en", "1 of 5 files moved to /to/ before it stopped.", "2 files not moved\nThey were copied, but the originals stayed where they were.", "Reason: sposta contains “ prova”, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there.", "The phone was disconnected."),
+            ("it", "1 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "Motivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente.", "Il telefono è stato scollegato."),
+        ] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let p = crate::transfer::Progress::default();
+            p.files.store(3, Ordering::Relaxed);
+            p.files_total.store(5, Ordering::Relaxed);
+            p.kept.store(2, Ordering::Relaxed);
+            let _ = p.kept_why.set((crate::ftp::stopped::NAME, "sposta\u{1} prova".into()));
+            let wanted = format!("{top}\n\n{kept}\n{why}\n\n{error}");
+            let alone = super::quiet_copy(&i18n, true, ["/to/"; 2], &gone, &p).copy.replace(crate::human::NBSP, " ");
+            assert_eq!(alone, wanted, "{lang}: alone");
+            p.failed.lock().unwrap().push(("sposta/a.jpg".into(), ("error-source", "made up".into())));
+            let listed = super::transfer_notice(&i18n, true, ["Made-up", "/to/"], &gone, &p).unwrap().copy.unwrap().replace(crate::human::NBSP, " ");
+            assert!(listed.starts_with(&format!("{wanted}\n\n")) && listed.contains("a.jpg"), "{lang}: {listed}");
+            assert_eq!(listed.matches(why).count(), 1, "{lang}: said again: {listed}");
+        }
+    }
+
     /// FINOP: the triangle and "partly" only when something asked was not done: an item answered
     /// Skip and a copy the user cancelled have neither; one stopped by an error has the triangle.
     #[test]
