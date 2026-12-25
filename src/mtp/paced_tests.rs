@@ -479,6 +479,46 @@ fn telupl_a_file_come_meanwhile_is_not_deleted() {
     }
 }
 
+/// A copy the phone makes inside itself, under a name a paste saw free (TELCOP): a file that takes
+/// the name before the copy, or while the phone copies, stays, and nothing else is left. In another
+/// folder with the same name and with another one, and in the same folder.
+#[test]
+fn telcop_a_file_come_meanwhile_is_not_replaced() {
+    for (n, (dest, moment)) in [("Pictures/a.jpg", 1), ("Pictures/b.jpg", 1), ("Pictures/b.jpg", 2), ("DCIM/b.jpg", 1), ("DCIM/b.jpg", 2)].into_iter().enumerate() {
+        let what = format!("{dest}, come at look {moment}");
+        let v = Virtual::new(&format!("telcop-{n}"), redmi());
+        std::fs::create_dir(v.root.join("phone/Pictures")).unwrap();
+        std::fs::write(v.on_phone("a.jpg"), b"ours").unwrap();
+        let (phone, rt) = (v.open(), rt());
+        let path = format!("Internal storage/{dest}");
+        let (theirs, teller, at) = (v.root.join("phone").join(dest), phone.clone(), path.clone());
+        let looks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = looks.clone();
+        part::HELD.with(|held| {
+            *held.borrow_mut() = Some(Box::new(move |asked| {
+                if asked == at {
+                    count.set(count.get() + 1);
+                    if count.get() == moment {
+                        std::fs::write(&theirs, b"theirs").unwrap();
+                        // As its event does: no folder stays read whole.
+                        super::cache::added(&mut teller.complete.lock().unwrap());
+                    }
+                }
+                false
+            }))
+        });
+        let copied = rt.block_on(phone.copy_inside_new(&format!("{DCIM}a.jpg"), &path, &std::sync::atomic::AtomicBool::new(false)));
+        part::HELD.with(|held| *held.borrow_mut() = None);
+        assert!(looks.get() >= moment, "{what}: the file did not come");
+        assert_eq!(std::fs::read(v.root.join("phone").join(dest)).ok().as_deref(), Some(&b"theirs"[..]), "{what}: {copied:?}");
+        assert_eq!(copied, Err(("error-exists", crate::source::name(&path).to_string())), "{what}");
+        assert_eq!(std::fs::read(v.on_phone("a.jpg")).unwrap(), b"ours", "{what}: the original");
+        let mut all = v.names();
+        all.extend(std::fs::read_dir(v.root.join("phone/Pictures")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()));
+        assert_eq!(all, ["a.jpg", crate::source::name(&path)], "{what}: left");
+    }
+}
+
 /// CARFAN: a folder too far down for the phone's disk, its name a good one, is not asked for: a phone
 /// lists it for good, though it did not make it (`not_made` has each one asked for and refused). It
 /// is said not made, as before; one still within what the disk takes is made, and the empty file
