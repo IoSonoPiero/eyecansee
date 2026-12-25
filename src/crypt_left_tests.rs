@@ -47,7 +47,7 @@ fn note_of(dir: &Path, name: &str, files: &[String], sealed: bool) -> PathBuf {
     let notes = crate::component::dir().unwrap().with_file_name("originals");
     std::fs::create_dir_all(&notes).unwrap();
     let note = notes.join(format!("{}.originals", name.trim_start_matches('.')));
-    std::fs::write(&note, format!("EyeCanSee originals 4\0{}\0{}\0{}\0{}\0{}end", age.display(), SEALED.len(), sum(SEALED), files.len(), files.concat())).unwrap();
+    std::fs::write(&note, format!("EyeCanSee originals 4\0{}\0{}\0{}\0{}\0{}0\00\0end", age.display(), SEALED.len(), sum(SEALED), files.len(), files.concat())).unwrap();
     note
 }
 

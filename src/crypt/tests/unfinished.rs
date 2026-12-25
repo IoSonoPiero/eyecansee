@@ -69,9 +69,9 @@ fn kept_when_anything_is_in_doubt() {
         std::fs::write(note, how(text.split('\0').map(String::from).collect()).join("\0")).unwrap();
     };
     // Of a note with one file: start, encrypted file, size, SHA-256, count, path, size, identity,
-    // date, name, disk, end.
+    // date, name, disk, day, days waited, end.
     let field = |n: usize, to: &'static str| move |mut f: Vec<String>| {
-        assert_eq!(f.len(), 12, "{f:?}");
+        assert_eq!(f.len(), 14, "{f:?}");
         f[n] = to.into();
         f
     };
@@ -340,7 +340,8 @@ fn the_note_waits_for_the_others() {
     let text = std::fs::read_to_string(&note).unwrap();
     let mut said: Vec<&str> = text.split('\0').collect();
     said[4] = "2";
-    let end = said.len() - 1;
+    // Before the day, the days waited and the end.
+    let end = said.len() - 3;
     let away = away.to_str().unwrap();
     said.splice(end..end, [away, "3", "", "", "", ""]);
     std::fs::write(&note, said.join("\0")).unwrap();
@@ -524,8 +525,10 @@ fn the_note_waits_for_its_own_disk() {
     let at = d.at("in");
     disk::pretend::connect(&at, Some("made-up disk one"));
     let (hidden, others, note) = five(&d);
-    let text = std::fs::read_to_string(&note).unwrap();
-    assert!(!text.contains("made-up disk"), "{text:?}");
+    // Without the day it was followed: it can change meanwhile.
+    let said = || std::fs::read_to_string(&note).ok().map(|text| text.split('\0').rev().skip(3).map(String::from).collect::<Vec<_>>());
+    let text = said();
+    assert!(text.is_some() && !format!("{text:?}").contains("made-up disk"), "{text:?}");
     let dates = others.iter().map(|p| p.metadata().unwrap().modified().unwrap()).collect::<Vec<_>>();
     std::fs::rename(&at, d.at("unplugged")).unwrap();
     std::fs::create_dir(&at).unwrap();
@@ -539,7 +542,7 @@ fn the_note_waits_for_its_own_disk() {
         }
         let left = tidy_in(&d.at("notes"));
         assert!(left.is_empty(), "full {full}: {left:?}");
-        assert_eq!(std::fs::read_to_string(&note).ok().as_ref(), Some(&text), "full {full}: the note");
+        assert_eq!(said(), text, "full {full}: the note");
     }
     std::fs::rename(&at, d.at("two")).unwrap();
     std::fs::rename(d.at("unplugged"), &at).unwrap();
@@ -572,4 +575,71 @@ fn on_a_disk_not_known_the_encrypted_file_tells() {
     assert!(tidy_in(&d.at("notes")).is_empty() && note.exists(), "forgotten");
     std::fs::rename(&away, &sealed).unwrap();
     assert!(tidy_in(&d.at("notes")).is_empty() && !note.exists(), "never forgotten");
+}
+
+/// The day the notes of the tests below are written, made up.
+const WRITTEN: i64 = 20_000;
+
+/// `five` on a disk taken out since, its note written on the day `WRITTEN`.
+fn five_away(d: &Dir) -> (PathBuf, Vec<PathBuf>, PathBuf) {
+    disk::pretend::connect(&d.at("in"), Some("made-up disk"));
+    let five = five(d);
+    let mut said: Vec<String> = std::fs::read_to_string(&five.2).unwrap().split('\0').map(String::from).collect();
+    let day = said.len() - 3;
+    said[day] = WRITTEN.to_string();
+    std::fs::write(&five.2, said.join("\0")).unwrap();
+    std::fs::rename(d.at("in"), d.at("unplugged")).unwrap();
+    five
+}
+
+/// What a start on the day `day` finds to ask.
+fn start_on(day: i64, note: &Path) -> Vec<PathBuf> {
+    let mut left = Vec::new();
+    unfinished::finish_on(day, note, &mut left);
+    paths(&left)
+}
+
+/// A disk that never comes back: its note goes after a year, not a day before, and nothing else. Back
+/// once, the year begins again.
+#[test]
+fn a_note_waits_a_year_for_its_disk() {
+    let d = Dir::new("a-year");
+    let (_, others, note) = five_away(&d);
+    let mut day = WRITTEN;
+    let mut almost_a_year = || {
+        for days in [1, 0, 29, 100, 100, 100, 34] {
+            day += days;
+            assert!(start_on(day, &note).is_empty() && note.exists(), "day {}", day - WRITTEN);
+        }
+        day
+    };
+    let day = almost_a_year();
+    std::fs::rename(d.at("unplugged"), d.at("in")).unwrap();
+    assert_eq!(start_on(day + 1, &note), others);
+    std::fs::rename(d.at("in"), d.at("unplugged")).unwrap();
+    for days in [100, 200, 300, 364] {
+        assert!(start_on(day + 1 + days, &note).is_empty() && note.exists(), "{days} days again");
+    }
+    assert!(start_on(day + 1 + 365, &note).is_empty() && !note.exists(), "kept for more than a year");
+    assert_eq!(tree_names(&d.at("unplugged")).len(), others.len());
+}
+
+/// A clock ten years ahead or behind, at one start or at every other one, takes no note away before
+/// its time, and none is kept for good by it.
+#[test]
+fn a_wrong_clock_costs_no_note_and_keeps_none() {
+    const WRONG: i64 = 3650;
+    for wrong in [WRONG, -WRONG] {
+        let d = Dir::new(&format!("clock-{wrong}"));
+        let (.., note) = five_away(&d);
+        for day in 0..50 {
+            for clock in [WRITTEN + day + wrong, WRITTEN + day] {
+                assert!(start_on(clock, &note).is_empty() && note.exists(), "clock wrong by {wrong}: forgotten on the day {day}");
+            }
+        }
+        // Wrong at the last start, right from then on.
+        start_on(WRITTEN + 50 + wrong, &note);
+        let gone = (50..=WRONG).step_by(10).find(|day| { start_on(WRITTEN + day, &note); !note.exists() });
+        assert!(gone.is_some_and(|day| (250..=420).contains(&day)), "clock wrong by {wrong}: gone on the day {gone:?}");
+    }
 }
