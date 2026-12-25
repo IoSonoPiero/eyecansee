@@ -110,8 +110,8 @@ pub(crate) struct Remaining {
     note: PathBuf,
     /// The hidden name that the note has for it: `path`, unless its turn had not come.
     hidden: PathBuf,
-    /// As it was found; `None`: it could not be opened then.
-    stamp: Option<Stamp>,
+    /// As it was found.
+    stamp: Stamp,
     /// The encrypted file, as it was found whole. `None`: it was not, and this may be the only copy.
     sealed: Option<(PathBuf, Stamp)>,
 }
@@ -245,26 +245,30 @@ pub(super) fn finish(note: &Path, left: &mut Vec<Remaining>) {
     let mut sealed = || read.get_or_insert_with(|| said.sealed_now()).clone().map(|stamp| (said.sealed.clone(), stamp));
     let mut folders: HashMap<&Path, Names> = HashMap::new();
     let mut waiting = HashSet::new();
+    let mut ask = |found: std::io::Result<Option<Remaining>>| match found {
+        Ok(one) => one.map(|one| left.push(one)).is_some(),
+        // Not known how it is: at another start.
+        Err(_) => true,
+    };
     for one in &said.files {
         let dir = one.path.parent().unwrap_or(Path::new(""));
-        let asked = left.len();
         let waits = if !part::folder_there(&one.path) {
             // Its disk not connected now: at another start.
             true
         } else if part::gone(&one.path) {
             // Deleted, or its turn had not come.
             let names = folders.entry(dir).or_insert_with(|| names(dir, &said.print));
-            left.extend(names.as_ref().and_then(|n| n.get(&one.name)).and_then(|own| one.remaining(note, own, &mut sealed)));
-            names.is_none()
+            let own = names.as_ref().and_then(|n| n.get(&one.name));
+            own.is_some_and(|own| ask(one.remaining(note, own, &mut sealed))) || names.is_none()
         } else if let Err(why) = one.delete(&mut sealed) {
             log!("crypt: {:?}, an original whose deletion was cut short, left as it is: {why}", one.path);
-            left.extend(one.remaining(note, &one.path, &mut sealed));
+            ask(one.remaining(note, &one.path, &mut sealed));
             true
         } else {
             log!("crypt: {:?}, an original whose deletion was cut short, deleted", one.path);
             false
         };
-        if waits || left.len() > asked {
+        if waits {
             waiting.insert(&one.path);
         }
     }
@@ -333,11 +337,12 @@ impl One {
     }
 
     /// What to ask about it, not deleted and at `path`, its hidden name or its own; `None`, and the log
-    /// says why: it is not the file written down.
-    fn remaining(&self, note: &Path, path: &Path, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> Option<Remaining> {
+    /// says why: it is not the file written down. An error: how it is cannot be known now, and without
+    /// that nobody could tell later whether it is still so.
+    fn remaining(&self, note: &Path, path: &Path, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> std::io::Result<Option<Remaining>> {
         let no = |why: &str| {
             log!("crypt: {path:?} not asked about: {why}");
-            None
+            Ok(None)
         };
         // Itself, not what a link leads to.
         let Some(meta) = path.symlink_metadata().ok().filter(|meta| meta.is_file() && meta.len() == self.len) else {
@@ -348,16 +353,16 @@ impl One {
             return no("changed since");
         }
         // It may be open in another program now.
-        let file = list::open(path).ok();
+        let (file, stamp) = list::peek(path).inspect_err(|e| log!("crypt: {path:?} not asked about now: {e}"))?;
         // The number of a disk can change (`disk::lasting`), not that of a file on it.
-        if let (Some((disk, number)), Some((now, n))) = (self.id, file.as_ref().and_then(|(file, _)| disk::lasting(file)))
+        if let (Some((disk, number)), Some((now, n))) = (self.id, disk::lasting(&file))
             && disk == now
             && number != n
         {
             return no("another file");
         }
         let sealed = sealed().map_err(|why| log!("crypt: {path:?} may be the only copy: {why}")).ok();
-        Some(Remaining { path: path.into(), len: self.len, note: note.into(), hidden: self.path.clone(), stamp: file.map(|(_, stamp)| stamp), sealed })
+        Ok(Some(Remaining { path: path.into(), len: self.len, note: note.into(), hidden: self.path.clone(), stamp, sealed }))
     }
 }
 
@@ -378,7 +383,7 @@ impl Remaining {
     pub(crate) fn delete(&self) -> Result<(), Left> {
         if !part::gone(&self.path) {
             let (file, stamp) = list::open(&self.path).map_err(|e| Left::Refused(e.to_string()))?;
-            if stamp.len != self.len || self.stamp.as_ref().is_some_and(|found| *found != stamp) {
+            if stamp != self.stamp {
                 return Err(Left::Changed);
             }
             if let Some((path, whole)) = &self.sealed

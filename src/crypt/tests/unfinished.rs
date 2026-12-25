@@ -455,3 +455,51 @@ fn one_deleted_as_asked_and_cut_short_is_ended_too() {
     assert_eq!(paths(&tidy_in(&d.at("notes"))), others[1..]);
     assert!(tree_names(&d.at("in")).len() == 3 && note.exists());
 }
+
+/// One that could not be opened at the start, and was changed since, as long as before: it stays. What
+/// it was like is known all the same, and one that did not change goes.
+#[test]
+fn one_that_could_not_be_opened_is_looked_at_again() {
+    #[cfg(unix)]
+    crate::test_skip::as_a_user();
+    let d = Dir::new("not-opened");
+    let (_, others, note) = five(&d);
+    // Open in another program, which lets no other have it (Windows); not to be read (Linux).
+    let mut how = std::fs::File::options();
+    how.read(true).write(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut how, 0);
+    let mut open = how.open(&others[0]).unwrap();
+    #[cfg(unix)]
+    let mode = |mode| std::fs::set_permissions(&others[0], std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    mode(0o000);
+    assert!(std::fs::File::open(&others[0]).is_err());
+    let left = tidy_in(&d.at("notes"));
+    assert_eq!(paths(&left), others);
+    let changed = b"MADE-UP PHOTO 1";
+    let later = open.metadata().unwrap().modified().unwrap() + Duration::from_secs(5);
+    open.write_all(changed).unwrap();
+    open.set_modified(later).unwrap();
+    drop(open);
+    #[cfg(unix)]
+    mode(0o600);
+    assert_eq!(left[0].delete(), Err(crate::crypt::Left::Changed));
+    assert!(std::fs::read(&others[0]).unwrap() == changed && note.exists());
+    assert_eq!(left[1].delete(), Ok(()));
+    assert_eq!(paths(&tidy_in(&d.at("notes"))), others[2..]);
+}
+
+/// As it is told without opening it to read is as it is told with.
+#[test]
+fn looked_at_or_opened_the_same() {
+    let d = Dir::new("looked-at");
+    let file = d.put("a", b"made up");
+    assert_eq!(list::peek(&file).unwrap().1, list::open(&file).unwrap().1);
+    assert!(list::peek(&d.0).is_err() && list::peek(&d.at("none")).is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&file, d.at("link")).unwrap();
+        assert!(list::peek(&d.at("link")).is_err());
+    }
+}
