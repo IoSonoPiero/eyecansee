@@ -800,6 +800,27 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The same steps on mtp-rs's virtual phone, made of a folder of this computer: its dates too are
+    /// to the second, as a server's.
+    #[cfg(unix)]
+    #[test]
+    fn edit_steps_on_the_virtual_phone() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-kept-virtual-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("phone/DCIM")).unwrap();
+        let serial = format!("eyecansee-test-kept-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let location = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() }).location_id;
+        let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(edit_live(&root.join("kept"), &op, "Internal storage/DCIM/edit-test/", &format!("mtp://{serial}/")));
+        drop((op, runtime));
+        unregister_virtual_device(location);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The server of EYECANSEE_SFTP or EYECANSEE_FTP, the test folder in its home, its address
     /// without the password.
     pub(crate) async fn server_dir(secs: u64) -> (Store, String, String) {
@@ -863,14 +884,15 @@ pub(crate) mod tests {
             let trashed: Vec<String> = op.names(&format!("{dir}{}/", crate::trash::TRASH_DIR)).await.unwrap().into_iter().collect();
             println!("trash after two overwrites and an update: {trashed:?}");
             assert!(!trashed.iter().any(|n| n.contains("edited") || n.contains("new")), "{trashed:?}");
-            // Only over the file seen: another one of the name stays, with its bytes and its date.
+            // Only over the file seen: another one of the name stays, with its bytes and its date. Of
+            // another length: written in the same second, one as long is the file seen (`Seen::same`).
             let seen = Seen::of(op, &format!("{dir}a.jpg")).await.with(crate::tiff_file::mark::sha256(b"newer"));
             println!("{url}: {:?}", seen.stamp);
             let over = async |seen: &Seen| send_in(Some(root.to_path_buf()), op, url, &format!("{dir}a.jpg"), b"seen".to_vec(), source::Deletion::Permanent, Send::Replace, Some(seen)).await;
             op.rename(&format!("{dir}a.jpg"), "c.jpg").await.unwrap();
-            put(format!("{dir}a.jpg"), b"other").await;
+            put(format!("{dir}a.jpg"), b"another one").await;
             assert_eq!(over(&seen).await.unwrap_err().0.0, "save-changed-meanwhile");
-            assert_eq!((op.read(&format!("{dir}a.jpg")).await.unwrap(), op.read(&format!("{dir}c.jpg")).await.unwrap()), (b"other".to_vec(), b"newer".to_vec()));
+            assert_eq!((op.read(&format!("{dir}a.jpg")).await.unwrap(), op.read(&format!("{dir}c.jpg")).await.unwrap()), (b"another one".to_vec(), b"newer".to_vec()));
             op.delete(&format!("{dir}a.jpg"), source::Deletion::Permanent).await.unwrap();
             op.rename(&format!("{dir}c.jpg"), "a.jpg").await.unwrap();
             over(&seen).await.unwrap_or_else(|e| panic!("{:?}", e.0));
