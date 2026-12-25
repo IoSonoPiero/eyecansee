@@ -308,6 +308,30 @@ fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
+/// Tests: the disk has no hard links, as FAT.
+#[cfg(test)]
+pub(crate) static NO_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A second name `to`, never one taken, for the file `from`: a hard link, or a copy where the disk has
+/// none (FAT, exFAT). The copy is made as `hidden` and has the name only once whole: killed in the
+/// middle, half of it was taken for the original of a save (`save_left`, 25/12).
+pub(super) fn link_or_copy(from: &Path, to: &Path, hidden: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let link = || {
+        #[cfg(test)]
+        if NO_LINKS.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        std::fs::hard_link(from, to)
+    };
+    link().or_else(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => std::fs::copy(from, hidden).and_then(|_| rename_free(hidden, to)).inspect_err(|_| _ = std::fs::remove_file(hidden)),
+    })
+}
+
 /// The names in the folder `dir` written to the disk: whether they surely are. Windows is asked with
 /// each rename (`rename_free`), here nothing is known; a disk that cannot (some FUSE and network
 /// ones) is no error.

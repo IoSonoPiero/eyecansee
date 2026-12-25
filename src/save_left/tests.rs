@@ -109,9 +109,9 @@ fn goes_where_a_deletion_goes() {
     }
 }
 
-/// To the trash of the system: one that is there already, by another name of the same file, as a
-/// save sends it before the new file has the name, only loses its hidden name; any other goes, also
-/// a copy of one there (FAT), and can be put back.
+/// To the trash of the system: one that is there already, by another name of the same file or, on a
+/// disk without them (FAT), as a whole copy, as a save sends it before the new file has the name, only
+/// loses its hidden name; any other goes, also one as long as what is there, and can be put back.
 #[cfg(target_os = "linux")]
 #[test]
 fn to_the_trash_of_the_system_once() {
@@ -120,21 +120,61 @@ fn to_the_trash_of_the_system_once() {
     }
     let p = Place::new();
     set(as_set(false));
-    // Both ways a save makes the second name.
-    for (n, link) in [("link.jpg", true), ("copy.jpg", false)] {
+    // Both ways a save makes the second name, and one that is neither.
+    for (n, link) in [("link.jpg", true), ("copy.jpg", false), ("other.jpg", false)] {
         p.put(&[(n, "original")]);
         let (photo, old) = (p.dir.join(n), p.dir.join(hidden(n, OLD)));
         if link { std::fs::hard_link(&photo, &old).unwrap() } else { std::fs::copy(&photo, &old).map(drop).unwrap() }
+        if n == "other.jpg" {
+            std::fs::write(&old, "originaL").unwrap();
+        }
         ::trash::delete(&photo).unwrap();
         p.put(&[(n, "saved")]);
     }
     p.open();
-    p.has(&[("copy.jpg", "saved"), ("link.jpg", "saved")], "left hidden");
+    p.has(&[("copy.jpg", "saved"), ("link.jpg", "saved"), ("other.jpg", "saved")], "left hidden");
     let one = |n: &str| (n.to_string(), "original".to_string());
-    assert_eq!(in_the_trash(), [one("copy (2).jpg"), one("copy.jpg"), one("link.jpg")]);
-    let items = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.name.to_string_lossy() == "copy (2).jpg");
+    assert_eq!(in_the_trash(), [one("copy.jpg"), one("link.jpg"), ("other (2).jpg".into(), "originaL".into()), one("other.jpg")]);
+    let items = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.name.to_string_lossy() == "other (2).jpg");
     ::trash::os_limited::restore_all(items).unwrap();
-    p.has(&[("copy (2).jpg", "original"), ("copy.jpg", "saved"), ("link.jpg", "saved")], "put back");
+    p.has(&[("copy.jpg", "saved"), ("link.jpg", "saved"), ("other (2).jpg", "originaL"), ("other.jpg", "saved")], "put back");
+}
+
+/// Without hard links the hidden original is a copy of the photo: it goes only when they are the same to
+/// the last byte, over a piece too; one that differs there, that is a part of the photo, or empty as
+/// it, is never deleted, also where originals go for good.
+#[test]
+fn a_copy_of_the_photo_only_goes_when_whole() {
+    if own_folder("save_left::tests::a_copy_of_the_photo_only_goes_when_whole") {
+        return;
+    }
+    let p = Place::new();
+    let whole = "0123456789".repeat(150_000);
+    let (mut last, part) = (whole.clone(), &whole[..700_000]);
+    last.replace_range(last.len() - 1.., "x");
+    for how in [None, Some(Goes::Into(Deletion::TrashFolder)), Some(as_set(true))] {
+        how.into_iter().for_each(set);
+        p.put(&["a.jpg", ".a.jpg.eyecansee-old"].map(|n| (n, whole.as_str())));
+        p.open();
+        assert!(p.files() == [("a.jpg".to_string(), whole.clone())], "{how:?}: the same");
+        for old in [last.as_str(), part] {
+            p.put(&[(".a.jpg.eyecansee-old", old)]);
+            p.open();
+            assert!(p.files().iter().any(|(n, c)| n != "a.jpg" && c == old) || trashed(old), "{how:?}: {} bytes gone", old.len());
+        }
+        let _ = std::fs::remove_dir_all(p.dir.join(TRASH_DIR));
+        p.put(&[("a.jpg", ""), (".a.jpg.eyecansee-old", "")]);
+        p.open();
+        p.has(&[(".a.jpg.eyecansee-old", ""), ("a.jpg", "")], &format!("{how:?}: empty"));
+    }
+}
+
+/// Whether the trash of the system has a file with this content: the test's, on Linux only.
+fn trashed(content: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    return in_the_trash().iter().any(|(_, c)| c == content);
+    #[cfg(not(target_os = "linux"))]
+    return content.is_empty();
 }
 
 /// Stopped before the original went anywhere: the photo is still the original, and the hidden one
