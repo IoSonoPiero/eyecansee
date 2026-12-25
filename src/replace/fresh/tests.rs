@@ -238,6 +238,29 @@ fn d16d_sftp_a_name_taken_meanwhile_stays_as_it_is() {
     });
 }
 
+/// On an SFTP server, a file that waits for its name (`stage`, `call`): hidden and whole until then; a
+/// name taken meanwhile stays as it is, also where the server renames over a file, and the hidden
+/// file waits for another one. A name taken before it is written: nothing hidden left.
+#[test]
+fn sftp_a_file_waits_for_its_name() {
+    use crate::replace::{call, stage};
+    rt().block_on(async {
+        let (server, world) = fake::start(&[]).await;
+        let op = Store::Sftp(server);
+        assert_eq!(stage(&op, "up/a.jpg", 4, crate::replace::whole(b"ours".to_vec())).await, Err(taken("a.jpg")));
+        assert!(!world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
+        *world.renames.lock().unwrap() = Renames::Over;
+        let hidden = stage(&op, "up/b.obj", 4, crate::replace::whole(b"ours".to_vec())).await.unwrap().unwrap();
+        assert_eq!((world.wrote(source::name(&hidden)).unwrap(), world.wrote("b.obj")), (b"ours".to_vec(), None));
+        op.write_chunks_as("up/b.obj", 6, crate::replace::whole(b"theirs".to_vec()), true, None).await.unwrap();
+        assert_eq!(call(&op, "up/b.obj", &hidden).await, Err(taken("b.obj")));
+        assert_eq!(world.wrote("b.obj").unwrap(), b"theirs");
+        call(&op, "up/c.obj", &hidden).await.unwrap();
+        assert_eq!(world.wrote("c.obj").unwrap(), b"ours");
+        assert!(!world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
+    });
+}
+
 /// On an SFTP server, a hidden name that is taken already is not ours: that file stays as it is, and
 /// the chunks are given back.
 #[test]

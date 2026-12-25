@@ -136,9 +136,12 @@ async fn begin(op: &Store, path: &str, hidden: &str) -> Result<bool, Error> {
     }
 }
 
-/// On this computer, the file whole as `hidden` renamed `path`, never over an item there ("already
-/// exists", `hidden` left as it is); or why it could not be, though the name is free.
+/// The file whole as `hidden` renamed `path`, never over an item there ("already exists", `hidden`
+/// left as it is); or why it could not be, though the name is free.
 async fn named(op: &Store, path: &str, hidden: &str) -> Result<Option<Error>, Error> {
+    if let Store::Sftp(server) = op {
+        return server.name_hidden(path, hidden, server.absent(path).await).await;
+    }
     let gone = || ("error-detail", source::name(path).to_string());
     let (file, temp) = (op.local_file(path).ok_or_else(gone)?, op.local_file(hidden).ok_or_else(gone)?);
     let to = file.clone();
@@ -161,14 +164,62 @@ pub(crate) async fn hold(op: &Store, path: &str) -> Result<Option<String>, Error
     Ok(begin(op, path, &hidden).await?.then_some(hidden))
 }
 
-/// The file of `hold`, whole and closed, written to the disk and given its name `path`. That name
-/// taken: "already exists", and `hidden` stays, for another name. At any other error it is gone.
-pub(crate) async fn give(op: &Store, path: &str, hidden: &str) -> Result<(), Error> {
-    let done = async {
-        if let Some(file) = op.local_file(hidden) {
-            let written = file.clone();
-            off(move || std::fs::File::options().write(true).open(written)?.sync_all()).await.map_err(super::local::at(&file, "write"))?;
+/// The new file `path`, of `size` bytes, from `chunks`, written whole under a hidden name, which it
+/// keeps until `call`: for files that are nothing one without the other (a 3D model with its
+/// pictures). `None` where it is written under its own name (`hides`), and has it already.
+pub(crate) async fn stage(op: &Store, path: &str, size: u64, chunks: ChunksIn) -> Result<Option<String>, Error> {
+    op.exact(path)?;
+    let hidden = crate::trash::paste_name(path);
+    let (mut chunks, relay) = source::sized(source::name(path), size, chunks);
+    let written = async {
+        if hides(op, path) {
+            let made = match op {
+                Store::Sftp(server) => match crate::place_watch::writing(op.place(path), server.hide(path, &hidden, &mut chunks)).await? {
+                    Some(false) => {
+                        cleared(op, path, &hidden).await;
+                        return Err(taken(path));
+                    }
+                    free => free.is_some(),
+                },
+                _ => begin(op, path, &hidden).await?,
+            };
+            if made {
+                if op.local_file(&hidden).is_some() {
+                    op.write_chunks(&hidden, size, chunks).await?;
+                }
+                return Ok(Some(hidden.clone()));
+            }
         }
+        named_first(op, path, size, chunks).await.map(|()| None)
+    };
+    // As in `write`: refused before the end, the rest is not waited for.
+    let (mut written, mut relay) = (std::pin::pin!(written), std::pin::pin!(relay));
+    let r = tokio::select! {
+        r = &mut written => r,
+        () = &mut relay => written.await,
+    };
+    r.map_err(|(id, detail)| (id, detail.replace(source::name(&hidden), source::name(path))))
+}
+
+/// The file of `hold`, whole and closed, written to the disk and given its name `path` (`call`), the
+/// name written to the disk too.
+pub(crate) async fn give(op: &Store, path: &str, hidden: &str) -> Result<(), Error> {
+    if let Some(file) = op.local_file(hidden) {
+        let written = file.clone();
+        if let Err(e) = off(move || std::fs::File::options().write(true).open(written)?.sync_all()).await {
+            cleared(op, path, hidden).await;
+            return Err(super::local::at(&op.local_file(path).unwrap_or(file), "write")(e));
+        }
+    }
+    call(op, path, hidden).await?;
+    on_disk(op, path).await;
+    Ok(())
+}
+
+/// The file whole as `hidden` (`stage`) given its name `path`. That name taken: "already exists", and
+/// `hidden` stays, for another name. At any other error it is gone.
+pub(crate) async fn call(op: &Store, path: &str, hidden: &str) -> Result<(), Error> {
+    let done = async {
         match named(op, path, hidden).await? {
             Some(e) => copy(op, path, hidden, e).await.map(|()| true),
             None => Ok(false),
@@ -180,9 +231,6 @@ pub(crate) async fn give(op: &Store, path: &str, hidden: &str) -> Result<(), Err
         // Renamed, nothing is left of it; or it waits for another name.
         Ok(false) | Err(("error-exists", _)) => {}
         Ok(true) | Err(_) => cleared(op, path, hidden).await,
-    }
-    if r.is_ok() {
-        on_disk(op, path).await;
     }
     r.map(drop).map_err(|(id, detail)| (id, detail.replace(source::name(hidden), source::name(path))))
 }

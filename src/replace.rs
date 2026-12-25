@@ -27,7 +27,7 @@ mod like {
 
 #[cfg(windows)]
 pub(crate) use local::by_handle;
-pub(crate) use fresh::{Made, give, hold, on_disk, taken};
+pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
 pub(crate) use local::{closed_folder, copy_in_place};
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program

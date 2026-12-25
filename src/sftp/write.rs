@@ -34,6 +34,21 @@ impl Server {
     /// asked with the opening and with the closing, so that it costs no time: SFTP v3 says that a
     /// rename does not replace, and OpenSSH does not, but some servers do.
     pub(crate) async fn write_hidden(&self, path: &str, hidden: &str, mut chunks: ChunksIn) -> Result<Made, Error> {
+        let Some(free) = self.hide(path, hidden, &mut chunks).await? else { return Ok(Made::Not(chunks)) };
+        match self.name_hidden(path, hidden, free).await {
+            Ok(None) => Ok(Made::Named),
+            Ok(Some(e)) => Ok(Made::Hidden(e)),
+            Err(e) => {
+                let gone = self.delete(hidden).await;
+                log!("new file {path:?}: not renamed ({e:?}), the hidden file deleted: {gone:?}");
+                Err(e)
+            }
+        }
+    }
+
+    /// The first half of `write_hidden`: `hidden` written whole for `path`, and whether that name was
+    /// still free at the end; `None` when it could not be made, nothing read of the chunks.
+    pub(crate) async fn hide(&self, path: &str, hidden: &str, chunks: &mut ChunksIn) -> Result<Option<bool>, Error> {
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
         let (there, mut opened) = tokio::join!(self.lstat(path), self.open_file(hidden, flags));
         // Made, and the answer lost with the connection: asked again, its name was taken, by itself.
@@ -53,20 +68,22 @@ impl Server {
                     drop(opened);
                     let _ = self.delete(hidden).await;
                 }
-                return if there.is_ok() { Err(taken(path)) } else { Ok(Made::Not(chunks)) };
+                return if there.is_ok() { Err(taken(path)) } else { Ok(None) };
             }
         };
-        let free = self.fill(f, hidden, &mut chunks, Some(path)).await?;
-        let Err(e) = (if free { self.rename(hidden, path).await } else { Err(taken(path)) }) else { return Ok(Made::Named) };
+        self.fill(f, hidden, chunks, Some(path)).await.map(Some)
+    }
+
+    /// The other half: `hidden` renamed `path`, a name just seen `free`; or why it could not be, though
+    /// the name is free. At an error, "already exists" too, `hidden` is left as it is.
+    pub(crate) async fn name_hidden(&self, path: &str, hidden: &str, free: bool) -> Result<Option<Error>, Error> {
+        let Err(e) = (if free { self.rename(hidden, path).await } else { Err(taken(path)) }) else { return Ok(None) };
         match self.lstat(path).await {
             // The rename was done, its answer lost with the connection.
-            Ok(_) if self.absent(hidden).await => Ok(Made::Named),
-            Err((NOT_FOUND, _)) => Ok(Made::Hidden(e)),
-            there => {
-                let gone = self.delete(hidden).await;
-                log!("paste {path:?}: not renamed ({e:?}), the hidden file deleted: {gone:?}");
-                Err(if there.is_ok() { taken(path) } else { e })
-            }
+            Ok(_) if self.absent(hidden).await => Ok(None),
+            Err((NOT_FOUND, _)) => Ok(Some(e)),
+            Ok(_) => Err(taken(path)),
+            Err(_) => Err(e),
         }
     }
 
