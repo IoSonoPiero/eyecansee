@@ -179,10 +179,9 @@ const TAKEN: &str = "error-exists\u{1}";
 /// `data` written as the new file `to` in pieces, telling how far along `span` of the model's
 /// part; at Cancel the file is removed, as a write that fails (`replace::write_file`), and the
 /// error is `CANCELLED`. A file that took `to` since its name was found free is never written
-/// over (D17): the name is taken on the spot (`replace::take_name`), then a write that fails on
-/// a file there; the error starts with `TAKEN`.
+/// over (D17), and `to` is there only once whole (`replace::write_replacing`): the error starts with
+/// `TAKEN`.
 async fn write(op: &Store, to: &str, data: bytes::Bytes, p: &Arc<Progress>, span: (f32, f32)) -> Result<(), String> {
-    crate::replace::take_name(op, to).await.map_err(|(id, detail)| format!("{id}\u{1}{detail}"))?;
     let size = data.len() as u64;
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     let feed = async move {
@@ -205,12 +204,15 @@ async fn write(op: &Store, to: &str, data: bytes::Bytes, p: &Arc<Progress>, span
         }
         false
     };
-    let (written, cancelled) = tokio::join!(crate::replace::write_file(op, to, size, rx, Some(false)), feed);
+    let (written, cancelled) = tokio::join!(Box::pin(crate::replace::write_replacing(op, to, size, rx, Some(false), None, None)), feed);
     match written {
         Err(_) if cancelled => Err(CANCELLED.to_string()),
         Err((id @ "error-exists", detail)) => Err(format!("{id}\u{1}{detail}")),
         Err((_, detail)) => Err(detail),
-        Ok(()) => Ok(()),
+        Ok(_) => {
+            crate::replace::on_disk(op, to).await;
+            Ok(())
+        }
     }
 }
 
@@ -307,7 +309,13 @@ mod tests {
     fn progress_from_the_first_to_the_last() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        let (got, files, p) = export("progress", &["a", "b", "c"], move |p| log.lock().unwrap().push((p.current.lock().unwrap().clone(), p.fraction())));
+        let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-progress", std::process::id()));
+        let (got, files, p) = export("progress", &["a", "b", "c"], move |p| {
+            let model = p.current.lock().unwrap().clone();
+            // Nor has it its name before it is whole (25/12).
+            assert!(!dir.join(model.replace(".stl", ".obj")).exists(), "{model}: half written under its name");
+            log.lock().unwrap().push((model, p.fraction()));
+        });
         assert!(got.iter().all(Result::is_ok), "{got:?}");
         assert_eq!(files, ["a.obj", "a.stl", "b.obj", "b.stl", "c.obj", "c.stl"]);
         let seen = seen.lock().unwrap();

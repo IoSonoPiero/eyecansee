@@ -3,14 +3,14 @@
 //! original is never touched: Save as… always writes a new file. A phone must be given the whole
 //! file, so a save to one is never stopped (`quit_jobs::SaveAs::phone`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::sync::watch;
 
-use crate::replace::{BESIDE_TRIES, take_name, write_file};
+use crate::replace::{BESIDE_TRIES, on_disk, write_replacing};
 use crate::source::{Deletion, Error, Store, free_name, name, parent};
 
 /// The error of a save stopped here; any other is the save's own.
@@ -57,14 +57,20 @@ fn stopped() -> Error {
 }
 
 tokio::task_local! {
-    /// The write under way has made its file: what is under the name is ours (`opened`).
-    static OPENED: Arc<AtomicBool>;
+    /// The files the write under way has made: what is there is ours (`opened`).
+    static OPENED: Arc<Mutex<Vec<String>>>;
 }
 
-/// The writer has made its file, under a name that was free: told by the writers of the stores.
-/// Nothing outside a save of this module.
-pub(crate) fn opened() {
-    let _ = OPENED.try_with(|o| o.store(true, Ordering::Relaxed));
+/// The writer has made its file `path`, under a name that was free, or the hidden one it has until
+/// it is whole (`replace::fresh`): told by the writers of the stores. Nothing outside a save of
+/// this module.
+pub(crate) fn opened(path: &str) {
+    let _ = OPENED.try_with(|o| {
+        let mut o = o.lock().unwrap();
+        if !o.iter().any(|p| p == path) {
+            o.push(path.to_string());
+        }
+    });
 }
 
 /// `write_beside` under the first name free beside `path`, the folder's names read again.
@@ -101,11 +107,8 @@ async fn write_new(op: &Store, path: &str, data: &Bytes, stop: &Stop) -> Result<
     if stop.raised() {
         return Err(stopped());
     }
-    take_name(op, path).await?;
     let (tx, rx) = tokio::sync::mpsc::channel(1);
-    // On this computer the name was just taken with an empty file of ours (`take_name`).
-    let claimed = op.local_file(path).is_some() && !op.gvfs(path);
-    let (opened, all_sent) = (Arc::new(AtomicBool::new(claimed)), AtomicBool::new(false));
+    let (opened, all_sent) = (Arc::<Mutex<Vec<String>>>::default(), AtomicBool::new(false));
     let feed = async {
         for at in (0..data.len()).step_by(PIECE) {
             #[cfg(test)]
@@ -123,7 +126,9 @@ async fn write_new(op: &Store, path: &str, data: &Bytes, stop: &Stop) -> Result<
         all_sent.store(!stop.raised(), Ordering::Relaxed);
         drop(tx);
     };
-    let write = OPENED.scope(opened.clone(), async { tokio::join!(write_file(op, path, data.len() as u64, rx, Some(false)), feed).0 });
+    // Apart, for the stack: a debug build keeps every future waited for on it.
+    let written = Box::pin(write_replacing(op, path, data.len() as u64, rx, Some(false), None, None));
+    let write = OPENED.scope(opened.clone(), async { tokio::join!(written, feed).0 });
     let let_go = async {
         stop.wait().await;
         if !all_sent.load(Ordering::Relaxed) {
@@ -134,19 +139,22 @@ async fn write_new(op: &Store, path: &str, data: &Bytes, stop: &Stop) -> Result<
         biased;
         r = write => return match r {
             // The file was whole: it stays.
-            Ok(()) => Ok(()),
+            Ok(_) => {
+                on_disk(op, path).await;
+                Ok(())
+            }
             // Its name taken meanwhile is no end of ours; the caller stops before another one.
             Err(e) if stop.raised() => {
                 log!("save as {path:?}: stopped, removed by its writer ({e:?})");
                 Err(stopped())
             }
-            e => e,
+            Err(e) => Err(e),
         },
         () = let_go => {}
     }
-    if opened.load(Ordering::Relaxed) {
-        remove(op, path).await;
-    } else {
+    let made = opened.lock().unwrap().clone();
+    futures_util::future::join_all(made.iter().map(|made| remove(op, made))).await;
+    if made.is_empty() {
         // What is there, if anything, may be someone else's.
         log!("save as {path:?}: stopped before its file was seen made, nothing removed");
     }

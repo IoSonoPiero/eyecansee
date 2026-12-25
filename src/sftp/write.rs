@@ -25,7 +25,7 @@ impl Server {
             Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
             Err(e) => return Err(e),
         };
-        crate::save_stop::opened();
+        crate::save_stop::opened(path);
         self.fill(f, path, &mut chunks, None).await.map(drop)
     }
 
@@ -41,6 +41,9 @@ impl Server {
         let ours = opened.is_ok() || self.size(hidden).await == Ok(0);
         if ours && opened.is_err() {
             opened = self.open_file(hidden, OpenFlags::WRITE).await;
+        }
+        if ours {
+            crate::save_stop::opened(hidden);
         }
         let f = match (there, opened) {
             (Err((NOT_FOUND, _)), Ok(f)) => f,

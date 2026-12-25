@@ -1,6 +1,8 @@
 //! The files FFmpeg works on, all on this computer: a video or an audio file of a phone or a
 //! server is copied into a temporary file first, the new files are written into temporary files
 //! and sent there at the end, and every temporary file is removed, also after an error or Cancel.
+//! A new file of this computer is written under a hidden name, and gets its own once whole, as one
+//! pasted (`replace::hold`, `replace::give`).
 //! Shared by the conversion of videos (`batch::video`), the audio jobs (`audio_job`) and the
 //! conversion of audio files (`audio_convert`). Without the interface.
 
@@ -16,8 +18,7 @@ use crate::source::{self, Store};
 /// can read it). Nothing of `name` but its extension, which FFmpeg reads: a name from a Linux
 /// server may not be made on Windows (`:` or `?`). FFmpeg writes into it with `-y`.
 pub(crate) fn temp(what: &str, name: &str) -> std::io::Result<PathBuf> {
-    let ext = name.rsplit_once('.').map(|(_, e)| e).filter(|e| (1..=10).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()));
-    crate::temp_file::create(&format!("{}-{what}-", crate::test_copy::NAME), ext.unwrap_or("tmp")).map(|(path, _)| path)
+    crate::temp_file::create(&format!("{}-{what}-", crate::test_copy::NAME), crate::trash::plain_ext(name).unwrap_or("tmp")).map(|(path, _)| path)
 }
 
 /// The error of a file of the job: its name and what went wrong, said in the user's language
@@ -86,36 +87,50 @@ pub(crate) struct Output {
     pub(crate) file: PathBuf,
     /// `file` is a temporary file, sent to `to` at the end.
     remote: bool,
+    /// The hidden path in the destination that `file` is until it is whole; `None` for a file of
+    /// this computer written under its own name (gvfs, a folder that takes no hidden file).
+    hidden: Option<String>,
     _writing: Writing,
 }
 
 impl Output {
-    /// The new file `to` of `out`: the file itself on this computer, otherwise a temporary file
-    /// with the extension of `temp_name`.
+    /// The new file `to` of `out`, written under its own name on this computer.
+    #[cfg(test)]
     pub(crate) fn new(out: &Store, to: String, temp_name: &str) -> std::io::Result<Output> {
-        let (file, remote) = match out.local_file(&to) {
+        Self::written_as(out, to, None, temp_name)
+    }
+
+    /// The new file `to` of `out`: on this computer the file itself, or its `hidden` one, otherwise
+    /// a temporary file with the extension of `temp_name`.
+    fn written_as(out: &Store, to: String, hidden: Option<String>, temp_name: &str) -> std::io::Result<Output> {
+        let (file, remote) = match out.local_file(hidden.as_ref().unwrap_or(&to)) {
             Some(f) => (f, false),
             None => (temp("out", temp_name)?, true),
         };
         let _writing = Writing::start(file.clone());
-        Ok(Output { to, file, remote, _writing })
+        Ok(Output { to, file, remote, hidden, _writing })
     }
 
     /// `new` for the file `name` in `dest` of `out`, a name free in the names read at the start
-    /// of the job. On this computer it is taken first (`replace::take_name`): FFmpeg's `-y` then
-    /// writes only over the empty file made here, and an item that took the name since (another
-    /// program or computer, D17) is neither written over nor deleted after an error; the new file
-    /// gets the first name free then. A phone or a server is asked as the file is sent (`send`).
+    /// of the job. On this computer FFmpeg's `-y` writes over an empty hidden file made here
+    /// (`replace::hold`), or, where there can be none, over the empty file that takes the name
+    /// (`replace::take_name`): an item that took the name since (another program or computer, D17)
+    /// is neither written over nor deleted after an error; the new file gets the first name free
+    /// then, and again at the end (`send`). A phone or a server is asked as the file is sent.
     pub(crate) async fn free(out: &Store, dest: &str, name: &str, temp_name: &str) -> Result<Output, source::Error> {
         let mut to = format!("{dest}{name}");
         for _ in 0..crate::replace::BESIDE_TRIES {
-            match crate::replace::take_name(out, &to).await {
+            let begun = match crate::replace::hold(out, &to).await {
+                Ok(None) => crate::replace::take_name(out, &to).await.map(|()| None),
+                hidden => hidden,
+            };
+            match begun {
                 Err(("error-exists", _)) => {
                     let taken = out.names(dest).await?;
                     to = format!("{dest}{}", source::free_name(&taken, name));
                 }
                 Err(e) => return Err(e),
-                Ok(()) => return Output::new(out, to, temp_name).map_err(|e| crate::fault::job_failed(name, &e.to_string())),
+                Ok(hidden) => return Output::written_as(out, to, hidden, temp_name).map_err(|e| crate::fault::job_failed(name, &e.to_string())),
             }
         }
         Err(("error-exists", name.to_string()))
@@ -146,9 +161,9 @@ impl Output {
 }
 
 impl Drop for Output {
-    /// A temporary file not sent (an error before `send`) does not stay.
+    /// A temporary or hidden file not sent (an error before `send`) does not stay.
     fn drop(&mut self) {
-        if self.remote {
+        if self.remote || self.hidden.is_some() {
             let _ = std::fs::remove_file(&self.file);
         }
     }
@@ -162,13 +177,13 @@ pub(crate) async fn deliver<E>(out: &Store, output: &mut Output, phases: &Phases
     send(out, std::slice::from_mut(output), phases, r, failed).await
 }
 
-/// The new files sent to their phone or server while `r` is good (Cancel stops an upload),
-/// `failed` making the error of an upload; then the temporary ones removed, and every one after
-/// an error: nothing half written stays. A name taken there since the job read the names is
-/// never written over: the file goes under the first name free then, in `to` (D17).
+/// The new files, whole, sent to their phone or server, or given their names on this computer, while
+/// `r` is good (Cancel stops an upload), `failed` making the error; then the temporary ones removed,
+/// and every one after an error: nothing half written stays. A name taken there since the job read
+/// the names is never written over: the file goes under the first name free then, in `to` (D17).
 pub(crate) async fn send<E>(out: &Store, outputs: &mut [Output], phases: &Phases, mut r: Result<(), E>, failed: impl Fn(String) -> E) -> Result<(), E> {
     for o in outputs.iter_mut() {
-        if r.is_ok() && o.remote {
+        if r.is_ok() && (o.remote || o.hidden.is_some()) {
             r = send_one(out, o, phases).await.map_err(|e| failed(e.to_string()));
         }
     }
@@ -180,24 +195,41 @@ pub(crate) async fn send<E>(out: &Store, outputs: &mut [Output], phases: &Phases
     r
 }
 
-/// The temporary file of `o` sent as its `to`, or, taken there since, under the first name free
-/// then; its kept thumbnail goes with it (`keep_thumbnail`), not to the other file.
+/// The temporary file of `o` sent as its `to`, or its hidden one renamed so; that name taken there
+/// since, under the first name free then; its kept thumbnail goes with it (`keep_thumbnail`), not to
+/// the other file.
 async fn send_one(out: &Store, o: &mut Output, phases: &Phases) -> std::io::Result<()> {
     for _ in 0..crate::replace::BESIDE_TRIES {
-        let (ph, last, p) = (phases.clone(), phases.count - 1, phases.p.clone());
-        match upload_as(out, &o.to, &o.file, true, move || p.cancel.load(Ordering::Relaxed), move |f| ph.set(last, f)).await {
+        let done = match &o.hidden {
+            Some(hidden) => crate::replace::give(out, &o.to, hidden).await.map_err(|(id, d)| match id {
+                "error-exists" => std::io::Error::new(std::io::ErrorKind::AlreadyExists, d),
+                _ => std::io::Error::other(d),
+            }),
+            None => {
+                let (ph, last, p) = (phases.clone(), phases.count - 1, phases.p.clone());
+                upload_as(out, &o.to, &o.file, true, move || p.cancel.load(Ordering::Relaxed), move |f| ph.set(last, f)).await
+            }
+        };
+        match done {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 let (dir, name) = (source::parent(&o.to), o.name().to_string());
                 let taken = out.names(&dir).await.map_err(|(_, d)| std::io::Error::other(d))?;
                 let to = format!("{dir}{}", source::free_name(&taken, &name));
-                log!("convert: {:?} taken since the start, sent as {to:?}", o.to);
+                log!("convert: {:?} taken since the start, now {to:?}", o.to);
                 let size = std::fs::metadata(&o.file).map_or(0, |m| m.len());
                 if let Some(thumb) = crate::thumbcache::take(&o.to, size) {
                     crate::thumbcache::keep(&to, size, thumb);
                 }
                 o.to = to;
             }
-            r => return r,
+            Ok(()) => {
+                // Removed under its own name, if one after it fails.
+                if let Some(file) = o.hidden.take().and_then(|_| out.local_file(&o.to)) {
+                    o.file = file;
+                }
+                return Ok(());
+            }
+            Err(e) => return Err(e),
         }
     }
     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, o.name().to_string()))
@@ -318,6 +350,72 @@ mod tests {
         assert_eq!((here, ours), (("out/v (2).mkv".to_string(), Err("ffmpeg failed".to_string())), false), "this computer");
         assert_eq!(there, ("loop/a (2).jpg".to_string(), Ok(())), "the server");
         assert_eq!(*seen.stors.lock().unwrap(), ["/loop/a (2).jpg"], "the server: written over");
+    }
+
+    /// 25/12: on this computer FFmpeg writes under a hidden name with the extension of the new file,
+    /// which has its own only once whole, with the permissions of any new file. A name taken while
+    /// FFmpeg works stays as it is, and the new file goes beside it. When the second of two fails,
+    /// or nothing is sent, neither a file nor a hidden one is left.
+    #[test]
+    fn a_new_file_has_its_name_only_once_whole() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let (op, out) = (local(&dir), dir.join("out"));
+        let left = || {
+            let mut names: Vec<_> = std::fs::read_dir(&out).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        let phases = Phases { p: progress(), count: 1 };
+        let longest = format!("{}.mkv", "x".repeat(251));
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for name in ["v.mkv", &longest] {
+                let mut output = Output::free(&op, "out/", name, "v.mp4").await.unwrap();
+                std::fs::write(&output.file, b"half").unwrap();
+                let hidden = left();
+                assert!(hidden.len() == 1 && crate::trash::is_paste(&hidden[0]) && hidden[0].ends_with(".mkv"), "{hidden:?}");
+                std::fs::write(&output.file, b"the whole video").unwrap();
+                send(&op, std::slice::from_mut(&mut output), &phases, Ok::<(), String>(()), |e| e).await.unwrap();
+                drop(output);
+                assert_eq!((left(), std::fs::read(out.join(name)).unwrap()), (vec![name.to_string()], b"the whole video".to_vec()));
+                std::fs::write(out.join("plain"), b"").unwrap();
+                let permissions = |n: &str| std::fs::metadata(out.join(n)).unwrap().permissions();
+                assert_eq!(permissions(name), permissions("plain"));
+                std::fs::remove_file(out.join("plain")).unwrap();
+                std::fs::remove_file(out.join(name)).unwrap();
+            }
+
+            let mut output = Output::free(&op, "out/", "v.mkv", "v.mp4").await.unwrap();
+            std::fs::write(&output.file, b"ours").unwrap();
+            std::fs::write(out.join("v.mkv"), b"theirs").unwrap();
+            send(&op, std::slice::from_mut(&mut output), &phases, Ok::<(), String>(()), |e| e).await.unwrap();
+            assert_eq!((output.to.as_str(), left()), ("out/v (2).mkv", vec!["v (2).mkv".to_string(), "v.mkv".into()]));
+            assert_eq!((std::fs::read(out.join("v.mkv")).unwrap(), std::fs::read(out.join("v (2).mkv")).unwrap()), (b"theirs".to_vec(), b"ours".to_vec()));
+
+            let mut two = Output::free_all(&op, "out/", &["a.m4a".to_string(), "b.m4a".into()]).await.unwrap();
+            std::fs::remove_file(&two[1].file).unwrap();
+            assert!(send(&op, &mut two, &phases, Ok::<(), String>(()), |e| e).await.is_err());
+            assert_eq!(left(), ["v (2).mkv", "v.mkv"], "left of two of which one failed");
+            drop(Output::free(&op, "out/", "c.mkv", "c.mp4").await.unwrap());
+            assert_eq!(left(), ["v (2).mkv", "v.mkv"], "left of one never sent");
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 25/12: a new file sent to an SFTP server has its name there only once whole, as a paste.
+    #[test]
+    fn sent_to_sftp_under_a_hidden_name_first() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (server, world) = crate::sftp::tests::fake::start(&[]).await;
+            let (op, before) = (Store::Sftp(server), world.up().len());
+            let mut output = Output::free(&op, "up/", "new.mkv", "v.mp4").await.unwrap();
+            std::fs::write(&output.file, b"the whole video").unwrap();
+            let phases = Phases { p: progress(), count: 1 };
+            send(&op, std::slice::from_mut(&mut output), &phases, Ok::<(), String>(()), |e| e).await.unwrap();
+            assert_eq!(world.wrote("new.mkv").unwrap(), b"the whole video");
+            assert_eq!((world.renamed.lock().unwrap().len(), world.up().len()), (1, before + 1), "{:?}", world.up());
+        });
     }
 
     /// `Output::free_all` with a name that cannot be taken (its folder is not there): the empty

@@ -1,18 +1,22 @@
-//! A file pasted under a name that is free (D16D, 24/12): it is written under a hidden name next to
-//! its place (`trash::paste_name`) and gets its own only once whole, by a rename that never replaces
-//! an item. Written under its own name from the start, as before, it stayed there cut short, looking
-//! whole, when EyeCanSee was killed or crashed, the power went, or the disk or the server went away;
-//! pasting again found a name taken, and Skip kept the half file. Now what is left is the hidden
-//! file, which the grid does not show and `Store::recover` does not touch.
+//! A new file under a name that is free, pasted (D16D, 24/12), saved with Save as…, converted or
+//! exported (25/12): it is written under a hidden name next to its place (`trash::paste_name`) and
+//! gets its own only once whole, by a rename that never replaces an item. Written under its own name
+//! from the start, as before, it stayed there cut short, looking whole, when EyeCanSee was killed or
+//! crashed, the power went, or the disk or the server went away; pasting again found a name taken,
+//! and Skip kept the half file. Now what is left is the hidden file, which the grid does not show
+//! and `Store::recover` does not touch.
 //!
 //! On this computer's disks, the shares mounted there and SFTP servers. Not under gvfs (a rename
 //! there can lose a file, #45), on phones and on FTP servers (a rename may replace the file there,
 //! and a hidden name may never be listed again): there `replace::write_here`, as before.
 //!
-//! What could be pasted before still can: where the hidden file cannot be made (a disk with shorter
+//! What could be written before still can: where the hidden file cannot be made (a disk with shorter
 //! names, a server that refuses names with a dot), the file is written under its own name; where it
 //! cannot be renamed (a folder where files can be made and nothing else, an antivirus holding it),
 //! it is copied under its own name.
+//!
+//! FFmpeg writes its files by itself: it is given the hidden one to write (`hold`), which gets its
+//! name in the same way at the end (`give`).
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -34,12 +38,12 @@ pub(crate) enum Made {
     Not(ChunksIn),
 }
 
-/// The answer to a paste whose name is taken.
+/// The answer to a new file whose name is taken.
 pub(crate) fn taken(path: &str) -> Error {
     ("error-exists", source::name(path).to_string())
 }
 
-/// Whether a file pasted as `path`, a name that is free, is written here (`write`).
+/// Whether a new file `path`, a name that is free, is written here (`write`).
 pub(super) fn hides(op: &Store, path: &str) -> bool {
     let here = match op {
         Store::Sftp(_) => true,
@@ -95,8 +99,27 @@ async fn named_first(op: &Store, path: &str, size: u64, chunks: ChunksIn) -> Res
 
 /// `write` on this computer.
 async fn local(op: &Store, path: &str, hidden: &str, size: u64, chunks: ChunksIn) -> Result<Made, Error> {
-    let (Some(file), Some(temp)) = (op.local_file(path), op.local_file(hidden)) else { return Ok(Made::Not(chunks)) };
-    let (to, new) = (file.clone(), temp.clone());
+    if !begin(op, path, hidden).await? {
+        return Ok(Made::Not(chunks));
+    }
+    op.write_chunks(hidden, size, chunks).await?;
+    match named(op, path, hidden).await {
+        Ok(None) => Ok(Made::Named),
+        Ok(Some(e)) => Ok(Made::Hidden(e)),
+        Err(e) => {
+            let gone = op.delete(hidden, Deletion::Permanent).await;
+            log!("new file {path:?}: its name taken meanwhile, the hidden file deleted: {gone:?}");
+            Err(e)
+        }
+    }
+}
+
+/// On this computer, the empty hidden file `hidden` made for `path`, whose name must be free
+/// ("already exists"); `false` when it cannot be made.
+async fn begin(op: &Store, path: &str, hidden: &str) -> Result<bool, Error> {
+    let (Some(to), Some(new)) = (op.local_file(path), op.local_file(hidden)) else { return Ok(false) };
+    // Before it is made: stopped meanwhile, a save would leave it.
+    crate::save_stop::opened(hidden);
     let free = off(move || match to.symlink_metadata() {
         Ok(_) => Ok(false),
         // Never seen before the end otherwise: a name too long, as the hidden one is cut to fit.
@@ -104,23 +127,72 @@ async fn local(op: &Store, path: &str, hidden: &str, size: u64, chunks: ChunksIn
         Err(_) => std::fs::OpenOptions::new().write(true).create_new(true).open(new).map(|_| true),
     });
     match free.await {
-        Ok(true) => {}
-        Ok(false) => return Err(taken(path)),
+        Ok(true) => Ok(true),
+        Ok(false) => Err(taken(path)),
         Err(e) => {
-            log!("paste {path:?}: no hidden file ({e}), written under its own name");
-            return Ok(Made::Not(chunks));
+            log!("new file {path:?}: no hidden file ({e}), written under its own name");
+            Ok(false)
         }
     }
-    op.write_chunks(hidden, size, chunks).await?;
+}
+
+/// On this computer, the file whole as `hidden` renamed `path`, never over an item there ("already
+/// exists", `hidden` left as it is); or why it could not be, though the name is free.
+async fn named(op: &Store, path: &str, hidden: &str) -> Result<Option<Error>, Error> {
+    let gone = || ("error-detail", source::name(path).to_string());
+    let (file, temp) = (op.local_file(path).ok_or_else(gone)?, op.local_file(hidden).ok_or_else(gone)?);
     let to = file.clone();
     match off(move || source::rename_free(&temp, &to)).await {
-        Ok(()) => Ok(Made::Named),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let gone = op.delete(hidden, Deletion::Permanent).await;
-            log!("paste {path:?}: its name taken meanwhile, the hidden file deleted: {gone:?}");
-            Err(taken(path))
+        Ok(()) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(taken(path)),
+        Err(e) => Ok(Some(super::local::at(&file, "rename")(e))),
+    }
+}
+
+/// The hidden file, made here empty, that another program (FFmpeg) writes for the new file `path` of
+/// this computer: its path, with the extension of `path`. `None` where a new file is written under
+/// its own name (`hides`). A name that is taken: "already exists".
+pub(crate) async fn hold(op: &Store, path: &str) -> Result<Option<String>, Error> {
+    op.exact(path)?;
+    if op.local_file(path).is_none() || !hides(op, path) {
+        return Ok(None);
+    }
+    let hidden = crate::trash::paste_name_ending(path, crate::trash::plain_ext(source::name(path)));
+    Ok(begin(op, path, &hidden).await?.then_some(hidden))
+}
+
+/// The file of `hold`, whole and closed, written to the disk and given its name `path`. That name
+/// taken: "already exists", and `hidden` stays, for another name. At any other error it is gone.
+pub(crate) async fn give(op: &Store, path: &str, hidden: &str) -> Result<(), Error> {
+    let done = async {
+        if let Some(file) = op.local_file(hidden) {
+            let written = file.clone();
+            off(move || std::fs::File::options().write(true).open(written)?.sync_all()).await.map_err(super::local::at(&file, "write"))?;
         }
-        Err(e) => Ok(Made::Hidden(super::local::at(&file, "rename")(e))),
+        match named(op, path, hidden).await? {
+            Some(e) => copy(op, path, hidden, e).await.map(|()| true),
+            None => Ok(false),
+        }
+    };
+    let r = done.await;
+    crate::open_copy::forget(op, path);
+    match r {
+        // Renamed, nothing is left of it; or it waits for another name.
+        Ok(false) | Err(("error-exists", _)) => {}
+        Ok(true) | Err(_) => cleared(op, path, hidden).await,
+    }
+    if r.is_ok() {
+        on_disk(op, path).await;
+    }
+    r.map(drop).map_err(|(id, detail)| (id, detail.replace(source::name(hidden), source::name(path))))
+}
+
+/// The name `path`, just given to a whole file of this computer, written to the disk, as the paste
+/// does for all its files together (`transfer::synced`): a power cut would leave the hidden one.
+pub(crate) async fn on_disk(op: &Store, path: &str) {
+    let Some(dir) = op.local_file(path).filter(|_| !op.gvfs(path)).and_then(|f| Some(f.parent()?.to_path_buf())) else { return };
+    if let Err(e) = off(move || source::folder_on_disk(&dir)).await {
+        log!("new file {path:?}: its name may not be on the disk yet: {e}");
     }
 }
 
@@ -132,7 +204,22 @@ async fn off<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 
 /// The file whole as `hidden`, which could not be renamed (`e`), copied as `path`, and `hidden`
 /// deleted. Its size is asked: a phone does not always tell the true one.
 async fn copied(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Error> {
-    log!("paste {path:?}: the hidden file cannot be renamed, copied: {e:?}");
+    let r = copy(op, path, hidden, e).await;
+    cleared(op, path, hidden).await;
+    r
+}
+
+/// The hidden file deleted; where it cannot be, no other is made in that folder (`NO_RENAME`).
+async fn cleared(op: &Store, path: &str, hidden: &str) {
+    if let Err(left) = op.delete(hidden, Deletion::Permanent).await {
+        log!("new file {path:?}: {hidden:?} left: {left:?}");
+        NO_RENAME.lock().unwrap().get_or_insert_default().insert(folder(op, path));
+    }
+}
+
+/// `copied`, `hidden` left where it is.
+async fn copy(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Error> {
+    log!("new file {path:?}: the hidden file cannot be renamed, copied: {e:?}");
     let r = async {
         let size = op.size(hidden).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(4);
@@ -141,13 +228,9 @@ async fn copied(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Er
         written.and(read)
     }
     .await;
-    if let Err(left) = op.delete(hidden, Deletion::Permanent).await {
-        log!("paste {path:?}: {hidden:?} left: {left:?}");
-        NO_RENAME.lock().unwrap().get_or_insert_default().insert(folder(op, path));
-    }
     match r {
         Err(other) if other.0 != "error-exists" => {
-            log!("paste {path:?}: not copied either: {other:?}");
+            log!("new file {path:?}: not copied either: {other:?}");
             Err(e)
         }
         r => r,
