@@ -413,8 +413,8 @@ fn unicop_the_same_merge_after_a_cancel_puts_all_together() {
     }
 }
 
-/// Cancel while a photo is written to the other storage: the `.xmp` of a small one goes after it; a
-/// big one is only copied, and its original stays with its `.xmp`. The photo after them stays with its own.
+/// Cancel while a photo is written to the other storage: its `.xmp` goes after it, and a small one is
+/// moved, a big one only copied, its original there with its `.xmp`. The photo after them stays with its own.
 #[test]
 fn sposd_cancel_never_parts_a_photo_from_its_xmp() {
     for size in [4096, 33 << 20] {
@@ -442,7 +442,7 @@ fn sposd_cancel_never_parts_a_photo_from_its_xmp() {
         });
         let all = ["sposd-p.jpg", "sposd-p.jpg.xmp", "sposd-q.jpg", "sposd-q.jpg.xmp"];
         let small = size < crate::transfer::through_pc::BIG as usize;
-        let (went, there, here, kept) = if small { (&paths[..1], &all[..2], &all[2..], 0) } else { (&paths[..0], &all[..1], &all[..], 1) };
+        let (went, there, here, kept) = if small { (&paths[..1], &all[..2], &all[2..], 0) } else { (&paths[..0], &all[..2], &all[..], 1) };
         assert_eq!((r.map_err(|e| e.0), &gone[..]), (Err("error-cancelled"), went), "{size}");
         assert_eq!((all_in(&card.0), all_in(&inner)), (there.iter().map(|f| f.to_string()).collect(), here.iter().map(|f| f.to_string()).collect()), "{size}");
         assert_eq!((p.files.load(Ordering::Relaxed), p.kept.load(Ordering::Relaxed)), (1, kept), "{size}");

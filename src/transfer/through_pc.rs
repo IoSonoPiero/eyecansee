@@ -15,6 +15,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc::{Receiver, Sender};
 
 use super::Progress;
+use super::across::Went;
 use super::item::{original_date, outcome};
 use super::left_out::Fail;
 use crate::source::arrived::NOT_WHOLE;
@@ -311,16 +312,16 @@ async fn counted(mut from: Receiver<std::io::Result<Bytes>>, to: Sender<std::io:
 }
 
 /// `src` of the phone `from` to `dest` of the same phone `to` (`existed`: whether something is
-/// there, `replace::write_file`), `size` bytes, through this computer. Cancel stops the reading at
-/// once; the writing, at the end of the file (a phone must receive a file whole, `copy_file`).
+/// there, `replace::write_file`), `size` bytes, through this computer. `cancel` stops the reading at
+/// once; the writing, at the end of the file (a phone must receive a file whole, `copy_until`).
 /// The copy must be there with all its bytes, or it is an error, and a move keeps its original.
-pub(super) async fn copy(from: &Store, src: &str, to: (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
+pub(super) async fn copy(from: &Store, src: &str, to: (&Store, &str, Option<bool>), size: u64, cancel: &AtomicBool, p: &Progress) -> Result<Went, Fail> {
     let dir = folder().ok_or(Fail::Stop(("error-pc-space", name(src).to_string())))?;
-    copy_via(&dir, from, src, to, size, p).await
+    copy_via(&dir, from, src, to, size, cancel, p).await
 }
 
 /// `copy`, through a file of `dir`.
-async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
+async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, cancel: &AtomicBool, p: &Progress) -> Result<Went, Fail> {
     let shown = name(src);
     let staged = Staged::new(dir, (size, free_space(dir)), shown).map_err(Fail::Stop)?;
     if let Store::Mtp(phone) = to
@@ -335,9 +336,9 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     let unused = AtomicU64::new(0);
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
-    let (read, first, write) = tokio::join!(from.send_whole(src, size, tx, &unused, &p.cancel), counted(rx, relay, &p.done, false), staged.store.write_chunks(&staged.name, size, chunks));
+    let (read, first, write) = tokio::join!(from.send_whole(src, size, tx, &unused, cancel), counted(rx, relay, &p.done, false), staged.store.write_chunks(&staged.name, size, chunks));
     let undo = |n: u64| p.done.fetch_sub(n, Ordering::Relaxed);
-    if let Err(e) = outcome(read, write, &p.cancel) {
+    if let Err(e) = outcome(read, write, cancel) {
         undo(first);
         return Err(e);
     }
@@ -350,9 +351,7 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     let (read, second, write) = tokio::join!(staged.store.send_chunks(&staged.name, size, tx, &unused, &never), counted(rx, relay, &p.done, true), crate::replace::write_dated(to, dest, size, chunks, existed, dated));
     drop(staged);
     #[cfg(test)]
-    if let Some(file) = to.local_file(dest) {
-        crate::source::arrived::late(&file);
-    }
+    crate::source::arrived::late(&to.local_file(dest).unwrap_or_else(|| dest.into()));
     let whole = match outcome(read, write, &never) {
         Ok(()) => to.size(dest).await.map_err(Fail::Stop).and_then(|s| if s == size { Ok(()) } else { Err(Fail::Stop((NOT_WHOLE, shown.to_string()))) }),
         Err(e) => Err(e),
@@ -368,12 +367,7 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
         return Err(e);
     }
     log!("paste: {src:?} through this computer in {:.1} s", t.elapsed().as_secs_f32());
-    // Cancel pressed while it was written: the file is whole, and the copy stops after it.
-    if p.cancel.load(Ordering::Relaxed) {
-        p.files.fetch_add(1, Ordering::Relaxed);
-        return Err(Fail::Stop(("error-cancelled", String::new())));
-    }
-    Ok(())
+    Ok(Went::to_a_phone(p))
 }
 
 #[cfg(test)]
@@ -564,9 +558,9 @@ mod tests {
         let run = |src: &str, dest: &str, cancel: bool| {
             let p = Progress::default();
             p.cancel.store(cancel, Ordering::Relaxed);
-            let r = rt.block_on(copy_via(&stage, &from, src, (&to, dest, Some(false)), size, &p));
+            let r = rt.block_on(copy_via(&stage, &from, src, (&to, dest, Some(false)), size, &p.cancel, &p));
             let what = match r {
-                Ok(()) => "copied",
+                Ok(_) => "copied",
                 Err(Fail::Source(_)) => "source",
                 Err(Fail::Stop(e)) if e.0 == "error-cancelled" => "cancelled",
                 Err(Fail::Stop(_)) => "stopped",
@@ -604,7 +598,7 @@ mod tests {
         // Why, and whether the paste goes on without it.
         let copy = |dest: &str, there: bool, size: u64| {
             let p = Progress::default();
-            let r = rt.block_on(copy_via(&dir.join("stage"), &from, "a.jpg", (&to, dest, Some(there)), size, &p));
+            let r = rt.block_on(copy_via(&dir.join("stage"), &from, "a.jpg", (&to, dest, Some(there)), size, &p.cancel, &p));
             assert_eq!((files_in(&dir.join("stage")), p.done.load(Ordering::Relaxed)), (0, 0), "{dest}");
             let Err(fail) = r else { panic!("{dest}: copied") };
             match fail {
@@ -722,7 +716,7 @@ mod tests {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 p.cancel.store(true, Ordering::Relaxed);
             };
-            let (r, ()) = tokio::join!(copy(&phone, &big, (&phone, &dest, Some(false)), size, &p), cancel);
+            let (r, ()) = tokio::join!(copy(&phone, &big, (&phone, &dest, Some(false)), size, &p.cancel, &p), cancel);
             assert!(matches!(r, Err(Fail::Stop((id, _))) if id == "error-cancelled"), "{:?}", r.err().map(|(Fail::Stop(e) | Fail::Source(e))| e));
             let listed = tokio::time::timeout(std::time::Duration::from_secs(20), phone.list(&crate::source::parent(&big))).await;
             assert!(matches!(listed, Ok(Ok(_))), "the phone did not answer after Cancel: {:?}", listed.map(|l| l.map(|l| l.files.len())));
@@ -742,7 +736,7 @@ mod tests {
     /// nothing left on this computer, the phone answering.
     async fn live_copy(phone: &Store, what: &str, src: &str, dest: &str, size: u64) -> Result<(), String> {
         let p = Progress::default();
-        let copied = async { copy(phone, src, (phone, dest, Some(false)), size, &p).await.map_err(|(Fail::Stop(e) | Fail::Source(e))| e) };
+        let copied = async { copy(phone, src, (phone, dest, Some(false)), size, &p.cancel, &p).await.map_err(|(Fail::Stop(e) | Fail::Source(e))| e) };
         step(what, copied).await?;
         let there = step(&format!("{what}: the size there"), phone.size(dest)).await?;
         let left = std::fs::read_dir(folder().unwrap()).unwrap().count();

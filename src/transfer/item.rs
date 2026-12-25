@@ -2,10 +2,13 @@
 //! a merge puts them (`Present`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::across::Went;
 use super::left_out::{Fail, make_folder, not_copied, not_to_come};
 use super::{Clip, Error, Names, Planned, Progress, Store, across, keep_thumbnail, name, parent, through_pc};
+use crate::paste_stop::CANCELLED;
 use crate::thumbcache;
 
 /// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
@@ -14,7 +17,7 @@ use crate::thumbcache;
 pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec<(String, String, u64)>, there: &mut Present, p: &Progress) -> Result<Vec<String>, Error> {
     let (src, _, exists, sides) = item;
     let merging = src.ends_with('/') && *exists;
-    let (couples, list) = across::Couples::new(clip, to, item, list);
+    let (mut couples, list) = across::Couples::new(clip, to, item, list);
     let photos = list.len() - sides.len();
     let mut copied = Vec::new();
     // The folders whose name the phone does not take: nothing below them is copied.
@@ -22,7 +25,12 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
     let of_sides: u64 = list[photos..].iter().map(|(_, _, size)| size).sum();
     // The item `i` left out, a photo with its sidecars.
     let left = |i: usize, from: &str, size, was| not_to_come(p, i < photos && !from.ends_with('/'), if i < photos { size + of_sides } else { size }, was);
+    // Cancel, pressed while a phone was given a file: the paste stops after it and its `.xmp`.
+    let mut stopping = false;
     for (i, (from, dest, size)) in list.into_iter().enumerate() {
+        if stopping && !couples.follows(&from, i >= photos) {
+            return Err(CANCELLED);
+        }
         let was = p.done.load(Ordering::Relaxed);
         p.to_come.fetch_sub(usize::from(i < photos && !from.ends_with('/')), Ordering::Relaxed);
         if without.iter().any(|dir| from.starts_with(dir)) {
@@ -41,7 +49,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
                 continue;
             };
             if p.cancel.load(Ordering::Relaxed) && !way.follows {
-                return Err(("error-cancelled", String::new()));
+                return Err(CANCELLED);
             }
             *p.current.lock().unwrap() = name(&from).to_string();
             // Whether a file is already where it goes: a file pasted over one, or one of a
@@ -51,8 +59,8 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
                 None if merging => there.has(to, &dest).await,
                 None => Some(*exists),
             };
-            let moved = match across::file(clip, &from, (to, &dest, existed), size, way, p).await {
-                Ok(moved) => moved,
+            let went = match across::file(clip, &from, (to, &dest, existed), size, way, p).await {
+                Ok(went) => went,
                 Err(fail) => {
                     not_copied(&clip.op, &from, (to, &dest), fail, p).await?;
                     left(i, &from, size, was);
@@ -63,19 +71,10 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
                     continue;
                 }
             };
-            p.cut_in_a_row.store(0, Ordering::Relaxed);
-            if clip.cut && !moved {
-                p.last.sent(&from, size, (to, &dest, existed != Some(false)));
-            }
-            keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
-            // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
-            if merging || i >= photos {
-                p.arrived(&from, &dest);
-            }
-            if i < photos {
-                p.files.fetch_add(1, Ordering::Relaxed);
-            }
-            moved
+            stopping |= went == Went::Last;
+            couples.arrived(&from);
+            arrived(clip, to, (&from, &dest, size), (existed, went == Went::Moved), (merging, i >= photos), p);
+            went == Went::Moved
         };
         p.touched.lock().unwrap().push(parent(&dest));
         p.came_into(parent(&dest));
@@ -85,7 +84,27 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
             copied.push(from);
         }
     }
-    Ok(copied)
+    if stopping { Err(CANCELLED) } else { Ok(copied) }
+}
+
+/// The file `from` of `size` bytes is whole as `dest` (`existed`: whether something may have been
+/// there), copied or `moved` by the phone: told to the counts, to what deletes the originals and to
+/// Undo. `side`: a sidecar of the photo of the plan.
+fn arrived(clip: &Clip, to: &Store, (from, dest, size): (&str, &str, u64), (existed, moved): (Option<bool>, bool), (merging, side): (bool, bool), p: &Progress) {
+    p.cut_in_a_row.store(0, Ordering::Relaxed);
+    if clip.cut && !moved {
+        p.last.sent(from, size, (to, dest, existed != Some(false)));
+    }
+    keep_thumbnail(thumbcache::stored(&clip.base, from), dest, Some(size));
+    // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
+    if merging || side {
+        p.arrived(from, dest);
+    }
+    if !side {
+        p.files.fetch_add(1, Ordering::Relaxed);
+    }
+    #[cfg(test)]
+    crate::source::arrived::late(&std::path::Path::new(dest).join("arrived"));
 }
 
 /// The names already in the destination folders of a merge, each folder read once, when its first
@@ -128,8 +147,9 @@ pub(super) fn writing_guard(to: &Store, dest: &str) -> Option<crate::batch::Writ
 
 /// A file of `size` bytes from `src` of `from` to `dest` of `to`; `existed`: whether something is
 /// already there (`replace::write_file`): a copy that fails leaves nothing, and a file it was
-/// replacing as it was (#90).
-pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
+/// replacing as it was (#90). `cancel`: the Cancel it heeds, not that of the paste for an `.xmp`
+/// whose photo is there already (`across::file`).
+pub(super) async fn copy_until(from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, cancel: &Arc<AtomicBool>, p: &Progress) -> Result<Went, Fail> {
     super::fat::fits(to, dest, size, p)?;
     // Inside the same phone: copied by the phone itself. Through the computer the upload would
     // hold the phone while waiting for the download of the same file from it.
@@ -138,13 +158,13 @@ pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&St
     {
         // A big one through the computer, with a bar and Cancel (`through_pc`).
         if through_pc::by_computer(size, src, dest, a.alone_limit(dest)) {
-            return through_pc::copy(from, src, (to, dest, existed), size, p).await;
+            return through_pc::copy(from, src, (to, dest, existed), size, cancel, p).await;
         }
         p.by_phone.begin(name(src), size);
         // Cancel while the phone copies inside one storage: the phone ends the file, then the copy
         // it made goes and the paste stops there (`by_phone::undone`, #354).
         let never = AtomicBool::new(false);
-        let cancel: &AtomicBool = if p.by_phone.undone(src, dest) { &p.cancel } else { &never };
+        let cancel: &AtomicBool = if p.by_phone.undone(src, dest) { cancel } else { &never };
         let r = match existed {
             Some(false) => a.copy_inside_new(src, dest, cancel).await,
             _ => a.copy_inside(src, dest, cancel).await,
@@ -156,32 +176,42 @@ pub(super) async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&St
         r.map_err(Fail::Stop)?;
         p.by_phone.end(size);
         p.done.fetch_add(size, Ordering::Relaxed);
-        return Ok(());
+        return Ok(Went::Copied);
     }
     // A phone must receive a file whole: an upload broken off halfway left it answering nothing
     // ("operation timed out" for every listing, POCO X7 Pro, 2026-10-22). There Cancel waits for
-    // the end of the file being copied, which stays.
+    // the end of the file being copied, which stays, and of its `.xmp` (`Went::Last`).
     let to_phone = matches!(to, Store::Mtp(_));
     let never = AtomicBool::new(false);
-    let cancel: &AtomicBool = if to_phone { &never } else { &p.cancel };
+    let reading: &AtomicBool = if to_phone { &never } else { cancel };
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let writing = writing_guard(to, dest);
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
     // A phone takes the date only with the file, never after it (`keep_date`).
     let dated = if to_phone { original_date(from, src, p).await } else { None };
-    let write = crate::paste_stop::heeded(&p.cancel, crate::replace::write_replacing(to, dest, size, rx, existed, away, dated));
-    let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, cancel), write).await;
+    let write = crate::paste_stop::heeded(cancel, crate::replace::write_replacing(to, dest, size, rx, existed, away, dated));
+    let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, reading), write).await;
     let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
     if read.is_ok() && write.is_ok() {
         keep_date(from, src, (to, dest), p).await;
     }
     drop(writing);
-    if to_phone && read.is_ok() && write.is_ok() && p.cancel.load(Ordering::Relaxed) {
-        p.files.fetch_add(1, Ordering::Relaxed);
-        return Err(Fail::Stop(("error-cancelled", String::new())));
+    #[cfg(test)]
+    if to_phone {
+        crate::source::arrived::late(std::path::Path::new(dest));
     }
-    outcome(read, write, &p.cancel)
+    outcome(read, write, cancel)?;
+    Ok(if to_phone { Went::to_a_phone(p) } else { Went::Copied })
+}
+
+/// `copy_until` of a file alone, as the tests ask it: what stops the paste after it is an error.
+#[cfg(test)]
+pub(super) async fn copy_file(from: &Store, src: &str, to: (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
+    match copy_until(from, src, to, size, &p.cancel, p).await? {
+        Went::Last => Err(Fail::Stop(CANCELLED)),
+        _ => Ok(()),
+    }
 }
 
 /// The copy `dest` of `to`, on this computer's disks, gets the modification date of `src` of
