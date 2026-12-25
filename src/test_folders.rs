@@ -6,6 +6,13 @@
 
 use std::path::PathBuf;
 
+thread_local! {
+    /// How many bytes each one of a file stands for, on the thread of the test, where a size counts
+    /// (`transfer::fat`, `file_undo::back_with`, `view_memory::read_within`): on Windows a file made as
+    /// long as those, even empty, takes all its room on the disk.
+    pub(crate) static EACH_BYTE: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
 /// Set on a copy of the test program whose `XDG_CONFIG_HOME`/`XDG_DATA_HOME` (Windows `APPDATA`/
 /// `LOCALAPPDATA`) are folders of its test: those are used, as with `AUDIT_ENV` (`own_folder`).
 pub(crate) const FROM_ENV: &str = "EYECANSEE_TEST_FOLDERS_FROM_ENV";

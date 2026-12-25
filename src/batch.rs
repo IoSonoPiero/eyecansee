@@ -1494,7 +1494,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let size = crate::thumb_memory::ram() / 64;
         assert!(size > crate::view_memory::ONCE, "read from its start");
-        std::fs::File::create(dir.join("huge.cr3")).unwrap().set_len(size).unwrap();
+        // A small file stands for it: on Windows one of that size takes its room on the disk.
+        let small = 2 * crate::view_memory::HEAD;
+        std::fs::write(dir.join("huge.cr3"), vec![0; small as usize]).unwrap();
+        crate::test_folders::EACH_BYTE.set(size.div_ceil(small));
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([x as u8, y as u8, 9])));
         std::fs::write(dir.join("a.png"), file(&img, image::ImageFormat::Png)).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());

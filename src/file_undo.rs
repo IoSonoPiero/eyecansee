@@ -412,6 +412,8 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     u.size.fetch_add(was.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).sum(), Ordering::Relaxed);
     // Back on a FAT disk, a file too large for it: refused now, in the system's words, not after 4 GB.
     let most = was.0.iter().filter_map(|(_, f)| f.map(|f| f.0)).max().unwrap_or(0);
+    #[cfg(test)]
+    let most = most * crate::test_folders::EACH_BYTE.get();
     if from.parent().is_some_and(|dir| !crate::crypt::holds(crate::crypt::file_system(dir).as_deref(), most)) {
         return Err(failed(std::io::Error::from_raw_os_error(if cfg!(windows) { 223 } else { 27 })));
     }
@@ -1237,21 +1239,29 @@ mod tests {
         assert_eq!((back.as_deref(), new.as_deref()), (Some("moved, made up"), Some("theirs, made up")));
     }
 
-    /// A moved file of 4 GiB (sparse) going back to a disk that is FAT now: refused before a byte
-    /// is written, nothing made there, the file stays where it was put. Made-up names.
+    /// A moved file of 4 GiB (a small one that stands for it) going back to a disk that is FAT now:
+    /// refused before a byte is written, nothing made there, the file stays where it was put. One a
+    /// little shorter goes back. The limit to the byte: `four_gib_is_a_byte_too_many`. Made-up names.
     #[test]
     fn too_large_for_fat_refused_before_the_copy_back() {
         let dir = folder("fat").canonicalize().unwrap();
         let (from, to) = (dir.join("fat/big.mp4"), dir.join("b/big.mp4"));
-        std::fs::File::create(&to).unwrap().set_len(4 << 30).unwrap();
+        crate::test_folders::EACH_BYTE.set(1 << 20);
+        std::fs::write(&to, [7; 4 << 10]).unwrap();
         crate::crypt::pretend::mount(&dir.join("fat"), "vfat");
         let u = Undoing::default();
-        let r = back_with(&from, &to, &u, |_, _| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices)));
+        let other_disk = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        let r = back_with(&from, &to, &u, other_disk);
         let (there, left, written) = (to.exists(), std::fs::read_dir(dir.join("fat")).unwrap().count(), u.bytes.load(Ordering::Relaxed));
+        std::fs::write(&to, [7; (4 << 10) - 1]).unwrap();
+        let shorter = back_with(&from, &to, &Undoing::default(), other_disk);
+        let back = (from.metadata().map_or(0, |m| m.len()), to.exists());
         let _ = std::fs::remove_dir_all(&dir);
         let Err(Some(Why::Failed(why))) = r else { panic!("{r:?}") };
         assert!(matches!(crate::fault::recognise(&why), Some((crate::fault::Kind::TooLarge, _))), "{why}");
         assert_eq!((there, left, written), (true, 0, 0));
+        assert!(shorter.is_ok(), "{shorter:?}");
+        assert_eq!(back, ((4 << 10) - 1, false));
     }
 
     /// D15 (audit of 16/12): another program makes an item with the item's name at its place

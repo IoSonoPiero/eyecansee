@@ -11,7 +11,7 @@ use crate::crypt::{FAT_MOST, file_system, holds};
 // ponytail: one disk for the whole paste; another one mounted below the folder of arrival is not told apart
 pub(super) fn fits(to: &Store, dest: &str, size: u64, p: &Progress) -> Result<(), Fail> {
     #[cfg(test)]
-    let size = size * tests::EACH_BYTE.get();
+    let size = size * crate::test_folders::EACH_BYTE.get();
     if size <= FAT_MOST {
         return Ok(());
     }
@@ -35,13 +35,8 @@ mod tests {
     use crate::fault::TOO_LARGE_HERE;
     use crate::file_undo::{Last, Undoing, seal, undo};
     use crate::source::Error;
+    use crate::test_folders::EACH_BYTE;
     use crate::transfer::{Choice, Clip, run};
-
-    thread_local! {
-        /// How many bytes each one of a file pasted on this thread stands for (`folders`): on Windows
-        /// files of 4 GiB, even empty, would take all their room on the disk.
-        pub(super) static EACH_BYTE: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
-    }
 
     /// The length of a file that stands for one of 4 GiB, a byte more than FAT holds.
     const BIG: usize = 4 << 10;

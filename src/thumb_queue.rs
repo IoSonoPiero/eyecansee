@@ -947,7 +947,8 @@ pub(super) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let size = 230 << 20;
-        std::fs::File::create(dir.join("huge.cr3")).unwrap().set_len(size).unwrap();
+        // Shorter than listed: only its start may be read, and on Windows 230 MB take their room.
+        std::fs::write(dir.join("huge.cr3"), vec![0; 2 * crate::view_memory::HEAD as usize]).unwrap();
         let file = File { path: "huge.cr3".into(), size, modified: String::new() };
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         source::BYTES_READ.with(|n| n.set(0));
