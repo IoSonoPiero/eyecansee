@@ -44,11 +44,16 @@ fn shift_tab_goes_back_through_the_bars() {
     }
     let (mut h, ..) = open_pdf("pdf-tab");
     crate::window_keys::both_ways(&mut h, "viewer, a PDF", 5);
-    // Its pages in the strip are named too.
+    crate::window_keys::file_named(&mut h, "b.pdf");
+    // Its pages in the strip, and its scroll bars: both once it is zoomed.
+    h.app.zoom_bar.ask = Some(crate::zoom::Ask::To(3.0));
+    h.frame(Vec::new());
     let names: Vec<String> = h.names().into_values().collect();
-    for name in ["b.pdf".to_string(), h.app.i18n.t_args("pages-page", &[("n", "2")])] {
+    let i18n = &h.app.i18n;
+    for name in [i18n.t_args("pages-page", &[("n", "2")]), i18n.t("pdf-scroll-down"), i18n.t("pdf-scroll-across")] {
         assert!(names.contains(&name), "{name} not among {names:?}");
     }
+    crate::window_keys::file_named(&mut h, "b.pdf");
     h.blur();
     h.key_with(Key::F, Modifiers::COMMAND);
     h.frame(Vec::new());

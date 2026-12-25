@@ -130,7 +130,8 @@ fn the_file_shown_has_its_name() {
     }
 }
 
-/// One stop of the round of Tab is called `name`, the file shown, and none is without a name.
+/// One stop of the round of Tab is called `name`, the file shown, and none is without a name (it
+/// would be called by its kind).
 #[track_caller]
 pub(crate) fn file_named(h: &mut Harness, name: &str) {
     h.ctx.enable_accesskit();
@@ -138,7 +139,7 @@ pub(crate) fn file_named(h: &mut Harness, name: &str) {
     let names = h.names();
     let called: Vec<_> = round.iter().filter_map(|a| names.get(&a.0?.accesskit_id())).collect();
     assert_eq!(called.iter().filter(|n| **n == name).count(), 1, "{name}: not named once: {called:?}");
-    assert!(called.iter().all(|n| *n != "Unknown"), "{name}: a control without a name: {called:?}");
+    assert!(called.iter().all(|n| !["Unknown", "Slider", "ScrollBar"].contains(&n.as_str())), "{name}: a control without a name: {called:?}");
 }
 
 /// A 3D model and a drawing in the viewer, with their own bars; then Measure on.

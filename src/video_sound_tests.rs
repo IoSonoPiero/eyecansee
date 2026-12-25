@@ -78,6 +78,8 @@ fn shift_tab_goes_back_through_the_bar_with_the_volume() {
     assert!(round.iter().all(|(id, _)| id.is_some()), "Tab gives the keyboard to nothing");
     let volume = crate::video_bar::volume_id(&h.ctx).expect("no volume drawn");
     assert!(round.iter().all(|(id, _)| *id != Some(volume)), "Tab stops on the volume");
+    crate::window_keys::file_named(&mut h, "a.mp4");
+    assert!(h.names().values().any(|n| n == "Playback position"), "the timeline without its name");
     h.app.video = None;
     assert!(crate::mpv::wait_closed(Duration::from_secs(PLAYER_SECS)), "a player still closing");
 }

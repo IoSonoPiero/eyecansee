@@ -68,7 +68,7 @@ impl App {
         f.window = column::window(size, place.layout(&f).wide(f.window[0]));
         let window = f.window;
         let view = egui::Rect::from_min_size(rect.min, window.into());
-        if let Some(mv) = scroll_bars(ui, rect, &place.layout(&f), &place, window) {
+        if let Some(mv) = scroll_bars(ui, rect, &place.layout(&f), &place, window, &self.i18n) {
             place.go(&f, mv);
         }
         let b = f.bounds();
@@ -234,24 +234,26 @@ fn column_input(ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> I
 /// The scroll bar at the right of `rect`, and the one at its bottom when the pages are wider than
 /// the window: drawn, and where they take the view when dragged or clicked (a click on the track
 /// moves by a window).
-fn scroll_bars(ui: &egui::Ui, rect: egui::Rect, l: &Layout, place: &Place, window: [f32; 2]) -> Option<Move> {
+fn scroll_bars(ui: &egui::Ui, rect: egui::Rect, l: &Layout, place: &Place, window: [f32; 2], i18n: &crate::i18n::I18n) -> Option<Move> {
     let [width, height] = window;
     let wide = l.wide(width);
     let right = egui::Rect::from_min_max(egui::pos2(rect.right() - BAR, rect.top()), egui::pos2(rect.right(), rect.bottom() - if wide { BAR } else { 0.0 }));
     let bottom = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - BAR), egui::pos2(rect.right() - BAR, rect.bottom()));
-    let down = bar(ui, right, 1, [height, l.total, place.top(l)]).map(Move::Top);
-    let across = if wide { bar(ui, bottom, 0, [width, l.width(width), place.left(l, width)]).map(Move::Left) } else { None };
+    let down = bar(ui, right, 1, [height, l.total, place.top(l)], &i18n.t("pdf-scroll-down")).map(Move::Top);
+    let across = if wide { bar(ui, bottom, 0, [width, l.width(width), place.left(l, width)], &i18n.t("pdf-scroll-across")).map(Move::Left) } else { None };
     down.or(across)
 }
 
 /// One scroll bar in `track` along `axis` (1 down, 0 across) for a window `view` long over a column
 /// `content` long at `offset`: the offset it asks for. Always drawn, in the colours of
-/// `theme::viewer_bar`, the thumb lighter under the pointer and while dragged.
-fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [f32; 3]) -> Option<f32> {
+/// `theme::viewer_bar`, the thumb lighter under the pointer and while dragged. `name`: for a screen
+/// reader.
+fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [f32; 3], name: &str) -> Option<f32> {
     let along = |r: egui::Rect| if axis == 1 { (r.top(), r.height()) } else { (r.left(), r.width()) };
     let (start, len) = along(track);
     let (at, thumb) = column::thumb(len, view, content, offset)?;
     let r = ui.interact(track, egui::Id::unique(("pdf-scroll-bar", axis)), egui::Sense::click_and_drag());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, name));
     let thumb_rect = if axis == 1 {
         egui::Rect::from_min_size(egui::pos2(track.left() + 2.0, start + at), egui::vec2(track.width() - 4.0, thumb))
     } else {

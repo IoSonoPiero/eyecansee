@@ -263,7 +263,7 @@ fn timeline(ui: &mut egui::Ui, player: &mpv::Player, (pos, length): (f64, f64), 
     let mut sought = false;
     ui.spacing_mut().slider_width = width;
     let mut at = pos;
-    let r = crate::ticked::styled(ui, |ui| ui.add(egui::Slider::new(&mut at, 0.0..=length.max(0.001)).show_value(false)));
+    let r = crate::ticked::styled(ui, |ui| ui.add(egui::Slider::new(&mut at, 0.0..=length.max(0.001)).show_value(false))).accessible_name(i18n.t("video-timeline"));
     // The part of the bar the handle's centre runs on (egui's `SliderCore::position_range`).
     let track = egui::Rangef::new(r.rect.left(), r.rect.right()).shrink(r.rect.height() / 2.5);
     let id = r.id.with("target");
