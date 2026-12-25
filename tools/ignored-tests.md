@@ -286,6 +286,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release
 - `same_as_whole_live` (src/meta_read/tests.rs): files of your own: EYECANSEE_SAMPLES
 - `samples` (src/decode.rs): files of your own: EYECANSEE_SAMPLES
+- `save_live_convert_on_a_stick` (src/ffmpeg_files/on_stick.rs): needs FFmpeg and a USB stick: EYECANSEE_STICK
 - `save_live_dir` (src/loader.rs): needs a folder on a stick: EYECANSEE_SAVE_DIR
 - `save_live_excluded` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_lossless` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT

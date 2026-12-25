@@ -121,8 +121,9 @@ pub(crate) async fn upload(out: &Store, to: &str, file: &std::path::Path, cancel
 }
 
 /// `upload`; `new`: under a name seen free, so an item that took it since is never replaced
-/// (`Store::write_chunks_as`): an error of the kind `AlreadyExists` (D17). A name the phone refuses
-/// keeps its id in the text of the error (`fault::refused_name`); any other error is its detail alone.
+/// (`replace::write_replacing`, which gives the file its name only once whole where it can): an error
+/// of the kind `AlreadyExists` (D17). A name the phone refuses keeps its id in the text of the error
+/// (`fault::refused_name`); any other error is its detail alone.
 pub(crate) async fn upload_as(out: &Store, to: &str, file: &std::path::Path, new: bool, cancelled: impl Fn() -> bool + Send + 'static, progress: impl Fn(f32) + Send + 'static) -> std::io::Result<()> {
     use std::io::Read;
     let size = std::fs::metadata(file)?.len();
@@ -152,7 +153,11 @@ pub(crate) async fn upload_as(out: &Store, to: &str, file: &std::path::Path, new
             progress(sent as f32 / size.max(1) as f32);
         }
     });
-    let r = out.write_chunks_as(to, size, rx, new, None).await.map_err(|(id, d)| match id {
+    let written = match new {
+        true => Box::pin(crate::replace::write_replacing(out, to, size, rx, Some(false), None, None)).await.map(drop),
+        false => out.write_chunks_as(to, size, rx, false, None).await,
+    };
+    let r = written.map_err(|(id, d)| match id {
         "error-exists" => std::io::Error::new(std::io::ErrorKind::AlreadyExists, d),
         _ if crate::fault::REFUSED_NAME.contains(&id) => std::io::Error::other(format!("{id}\u{1}{d}")),
         _ => std::io::Error::other(d),

@@ -146,22 +146,35 @@ pub fn is_part(name: &str) -> bool {
 /// The hidden path a new file pasted as `path` is written under until it is whole (D16D,
 /// `replace::fresh`): ".name.eyecansee-paste-" and 8 digits, others for each file and each run, so
 /// that one left by a crash, or being written by another window or computer, is not in the way. Not one of `ENDS`:
-/// `Store::recover` would give a half file its name.
+/// `Store::recover` would give a half file its name. So is any other new file (Save as…, Convert).
 pub fn paste_name(path: &str) -> String {
+    paste_name_ending(path, None)
+}
+
+/// `paste_name` with `.ext` after it (at most 10 letters and digits), for a file FFmpeg writes: it
+/// picks the kind of the file by its extension.
+pub fn paste_name_ending(path: &str, ext: Option<&str>) -> String {
     use std::hash::{BuildHasher, RandomState};
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: std::sync::LazyLock<AtomicU32> = std::sync::LazyLock::new(|| AtomicU32::new(RandomState::new().hash_one(std::process::id()) as u32));
-    format!("{}{}", parent(path), hidden(name(path), &format!("{PASTE}{:08x}", NEXT.fetch_add(1, Ordering::Relaxed))))
+    let ext = ext.map(|e| format!(".{e}")).unwrap_or_default();
+    format!("{}{}", parent(path), hidden(name(path), &format!("{PASTE}{:08x}{ext}", NEXT.fetch_add(1, Ordering::Relaxed))))
+}
+
+/// The extension of `name` when it is a plain one: at most 10 letters and digits.
+pub fn plain_ext(name: &str) -> Option<&str> {
+    name.rsplit_once('.').map(|(_, e)| e).filter(|e| (1..=10).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// The name pasted under the hidden name `name` (its beginning and a hash, when it was cut);
-/// `None` when it is not one of `paste_name`.
+/// `None` when it is not one of `paste_name`, or of `paste_name_ending`.
 fn pasted(name: &str) -> Option<&str> {
-    let (own, digits) = name.strip_prefix('.')?.rsplit_once(PASTE)?;
+    let (own, end) = name.strip_prefix('.')?.rsplit_once(PASTE)?;
+    let digits = plain_ext(end).map_or(end, |e| &end[..end.len() - e.len() - 1]);
     (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then_some(own)
 }
 
-/// Whether `name` is one of `paste_name`.
+/// Whether `name` is one of `paste_name`, or of `paste_name_ending`.
 pub fn is_paste(name: &str) -> bool {
     pasted(name).is_some()
 }

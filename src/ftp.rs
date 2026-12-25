@@ -629,7 +629,7 @@ impl Server {
             with!(self, path, transfer |c| async {
                 let mut d = waited(self.data(&mut c.s, format!("STOR {}", abs(path)), 0)).await?;
                 once(&began)?;
-                crate::save_stop::opened();
+                crate::save_stop::opened(path);
                 while let Some(chunk) = chunks.recv().await {
                     match chunk {
                         Ok(chunk) => {

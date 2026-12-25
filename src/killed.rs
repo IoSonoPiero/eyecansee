@@ -8,7 +8,8 @@
 //! 2. nothing is replaced but by something whole;
 //! 3. a file cut short never has a real name;
 //! 4. what was left, a file or a folder, is found again, or tidied up; but the hidden piece of a
-//!    paste, which stays.
+//!    paste, which stays;
+//! 5. files that are nothing without another (`Op::main`) are not there before that one is whole.
 //!
 //! With `EYECANSEE_KILLED_SAY` set each kill is said, with what it left: of a test that passes too.
 //! The originals of an encryption destroyed halfway: `crypt::tests::unfinished`.
@@ -65,11 +66,14 @@ pub(crate) struct Op {
     pub(crate) part: fn(&str) -> bool,
     /// How the Options of the EyeCanSee opened again send the original a save left (`save_left`).
     left: Option<crate::save_left::Goes>,
+    /// The new file the other new ones are nothing without: they are seen only when it is there, or
+    /// whole and about to get its name.
+    pub(crate) main: Option<&'static str>,
 }
 
 impl Op {
     pub(crate) fn new(test: &'static str, before: fn(&Path), work: fn(&Path)) -> Self {
-        Op { test, before, work, whole: |_, _| false, part: |_| false, left: None }
+        Op { test, before, work, whole: |_, _| false, part: |_| false, left: None, main: None }
     }
 
     /// The Options are those the work was done with: the originals of its saves go `how`.
@@ -163,6 +167,10 @@ impl Op {
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
                 wrong.push(format!("{when}{path} is cut short under a real name ({} bytes)", content.len()));
             }
+        }
+        if let Some(main) = self.main.filter(|m| !now.iter().any(|(p, c)| done.get(*m) == Some(c) && (p == m || hidden(p)))) {
+            let alone = now.keys().filter(|p| !p.ends_with('/') && !hidden(p) && !before.contains_key(*p));
+            wrong.extend(alone.map(|p| format!("{when}{p} is there without {main}")));
         }
         // A folder too: an empty one left hidden is found again as little as a file.
         for path in now.keys().filter(|p| opened && hidden(p) && !crate::trash::is_paste(crate::source::name(p))) {

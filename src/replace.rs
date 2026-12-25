@@ -27,7 +27,7 @@ mod like {
 
 #[cfg(windows)]
 pub(crate) use local::by_handle;
-pub(crate) use fresh::{Made, taken};
+pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
 pub(crate) use local::{closed_folder, copy_in_place};
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program
@@ -40,13 +40,14 @@ pub(crate) async fn write_whole(op: &Store, path: &str, data: Vec<u8>) -> Result
 
 /// Writes a new file whole under a name seen free, from a listing that may be old: an item that
 /// took the name since (another computer, after the folder was read) is never replaced, the
-/// answer is "already exists" (D17, 16/12; Q42 for a paste). Asked where the file goes, at the
-/// moment of writing: on this computer the name is taken first (`claim`); servers and phones
-/// refuse a name taken (`Store::write_chunks_as`); under gvfs the name is only asked first.
+/// answer is "already exists" (D17, 16/12; Q42 for a paste). As a paste, it has its name only
+/// once whole, where that can be done (`write_replacing`).
 pub(crate) async fn write_new(op: &Store, path: &str, data: Vec<u8>) -> Result<(), source::Error> {
-    take_name(op, path).await?;
     let size = data.len() as u64;
-    write_file(op, path, size, whole(data), Some(false)).await
+    // Apart, for the stack: a debug build keeps every future waited for on it.
+    Box::pin(write_replacing(op, path, size, whole(data), Some(false), None, None)).await?;
+    on_disk(op, path).await;
+    Ok(())
 }
 
 /// On this computer, `path` taken for a new file while it is free, as the disk tells (an empty
@@ -56,7 +57,11 @@ pub(crate) async fn take_name(op: &Store, path: &str) -> Result<(), source::Erro
     if op.gvfs(path) && op.exists(path).await {
         return Err(("error-exists", source::name(path).to_string()));
     }
-    crate::transfer::claim(op, path)
+    crate::transfer::claim(op, path)?;
+    if op.local_file(path).is_some() && !op.gvfs(path) {
+        crate::save_stop::opened(path);
+    }
+    Ok(())
 }
 
 /// How many times `write_beside` looks for another name, each taken as it wrote.
@@ -102,7 +107,7 @@ pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks
     write_here(op, path, size, chunks, existed, None, None).await.map(drop)
 }
 
-/// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
+/// `write_file` for a paste (#377), and for any new file (`existed` false): a file of this computer replaced goes `away` (to the trash),
 /// and where it went is returned; `None` deletes it for good, as `write_file`. `modified`: the
 /// original's date, which a phone takes only with the file (DT; `Store::write_chunks_as`).
 /// A new file never has its name before it is whole, where that can be done (`fresh`, D16D);

@@ -775,7 +775,7 @@ mod tests {
     }
 
     /// D17 (16/12): a video and an audio file converted by the real FFmpeg through `run`, on this
-    /// computer: each new file is first taken empty with `create_new` (`Output::free`, its handle
+    /// computer: each new file is first made empty and hidden with `create_new` (`Output::free`, its handle
     /// closed before FFmpeg starts, as Windows needs), and FFmpeg's `-y` writes it whole. Clips
     /// made here by FFmpeg (a test pattern and a tone).
     /// `cargo test --release convert_through_names_taken_first_live -- --ignored --nocapture`
@@ -861,11 +861,19 @@ mod tests {
         let p = Arc::new(Progress::default());
         let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
-            let output = Output::free(op, "out/", new, new).await.unwrap();
+            let mut output = Output::free(op, "out/", new, new, input.aside).await.unwrap();
+            let hidden = output.file.to_string_lossy().into_owned();
             let tracks = crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &input.file);
-            run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap()
+            let kept = run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap();
+            // Closed by `tags_not_written_lose_nothing`: only while the tags are written.
+            std::fs::set_permissions(dir.join("out"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            crate::ffmpeg_files::send(op, std::slice::from_mut(&mut output), &input.phases, Ok::<(), String>(()), |e| e).await.unwrap();
+            (kept, hidden, output.file.to_string_lossy().into_owned())
         });
-        (preview, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(String::from).collect())
+        // The hidden file FFmpeg wrote, told by the name it got once whole.
+        let (kept, hidden, file) = preview;
+        assert!(hidden.contains(".eyecansee-paste-") && hidden != file, "{hidden}");
+        (kept, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(|a| if a == hidden { file.clone() } else { a.to_string() }).collect())
     }
 
     /// `converted_with` the preview written as Convert writes it.
@@ -1151,12 +1159,12 @@ mod tests {
         let job = Job { video: Some(v.clone()), ..Default::default() };
         let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
-            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4").await.unwrap();
+            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4", input.aside).await.unwrap();
             let put = crate::audio_job::Put { data: crate::mp4_data::tests::cancelled, ..crate::audio_job::PUT };
             let r = run_ffmpeg(&probe, &v, &job, &input, &output, (&[], &Default::default()), put).await;
             send(&op, std::slice::from_mut(&mut output), &input.phases, r.map(|_| ()), |e| e).await
         });
-        let left = dir.join("out/a.mp4").exists();
+        let left = std::fs::read_dir(dir.join("out")).unwrap().count() > 0;
         std::fs::remove_dir_all(&dir).unwrap();
         // The copy's own error: that of an FFmpeg run again and stopped would be "cancelled".
         assert_eq!(r, Err(std::io::Error::from(std::io::ErrorKind::Interrupted).to_string()));
@@ -1233,9 +1241,9 @@ mod tests {
         // Turned by our own code: the FFmpeg of the CI, 4.4, has no `-display_rotation`.
         let mut phone = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("phone.mp4")).unwrap();
         assert!(crate::mp4::turn_file(&mut phone, 1).unwrap());
-        // FFmpeg, then the folder closed to new files.
+        // FFmpeg, then the folder closed to new files, and whether it is.
         let closing = dir.join("closing");
-        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\nchmod 555 '{}'\nexit $r\n", dir.join("out").display())).unwrap();
+        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\ncd '{}'\nchmod 555 out\n[ -w out ] || echo closed > closed\nexit $r\n", dir.display())).unwrap();
         std::fs::set_permissions(&closing, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(dir.join("ran"), "").unwrap();
         probe.program = closing;
@@ -1243,8 +1251,7 @@ mod tests {
         for (new, container) in [("a.mp4", 0), ("b.mov", 3)] {
             let v = Video { container, encoder: "copy", quality: Quality::Medium, audio: true, meta: true };
             converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
-            let closed = std::fs::File::create(dir.join("out/other")).is_err();
-            std::fs::set_permissions(dir.join("out"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let closed = std::fs::remove_file(dir.join("closed")).is_ok();
             let file = dir.join("out").join(new);
             let (about, whole) = read_by_ffmpeg(&file);
             let classic = std::fs::read(&file).unwrap().windows(4).any(|w| w == b"\xA9nam");

@@ -29,7 +29,8 @@
 //! - as a slow server that goes on sending (audit 15/12 T.1): files of `start` named `slow-…`,
 //!   every read answered when the test says so (`World::steps`), and `/slow/`, listed as
 //!   `/endless/`, each answer so; every write of a file `slow-…` too, as on a slow line out (16/12
-//!   D2); of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms;
+//!   D2); of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms, and `held-…` or
+//!   `.held-…` when the test says so;
 //! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
 //!   are there. A file made there is listed and read as it was written, and can be renamed, never
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
@@ -504,7 +505,7 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, StatusCode> {
         let handle = text(&handle);
-        if handle.starts_with("/slow-") {
+        if handle.starts_with("/slow-") || (handle.starts_with("/up/") && handle.contains("held-")) {
             self.world.steps.take().await;
         } else if handle.starts_with("/up/") && handle.contains("slow-") {
             tokio::time::sleep(std::time::Duration::from_millis(2)).await;

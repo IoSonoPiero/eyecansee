@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
-use crate::replace::{whole, write_file, write_new, write_replacing};
+use crate::replace::{take_name, whole, write_file, write_replacing};
 
 /// How the files are written.
 #[derive(Clone, Copy, PartialEq)]
@@ -32,7 +32,8 @@ async fn pasted(op: &Store, dir: &str, tag: &str, (files, size): (usize, usize),
         if way != Way::Own {
             write_replacing(op, &path, size as u64, whole(data), Some(false), None, None).await.unwrap();
         } else if op.local_file(&path).is_some() {
-            write_new(op, &path, data).await.unwrap();
+            take_name(op, &path).await.unwrap();
+            write_file(op, &path, size as u64, whole(data), Some(false)).await.unwrap();
         } else {
             write_file(op, &path, size as u64, whole(data), Some(false)).await.unwrap();
         }

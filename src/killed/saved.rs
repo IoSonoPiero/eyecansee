@@ -86,6 +86,22 @@ fn convert_a_picture() {
     Op::new("killed::saved::convert_a_picture", picture, work).killed_at_each_moment();
 }
 
+/// A model with a picture exported as OBJ: the picture and the `.mtl` never stay there while the
+/// model is still to be written.
+#[test]
+fn export_a_model() {
+    use crate::model_export::{Kind, export, tests::pictured};
+    fn model(dir: &Path) {
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        std::fs::write(dir.join("p/m.glb"), export(&pictured(), Kind::Glb)).unwrap();
+    }
+    fn work(dir: &Path) {
+        let jobs = vec![("p/m.glb".to_string(), "p/m.obj".to_string())];
+        block_on(crate::model_export_job::run(store(dir), jobs, Kind::Obj, Default::default(), |r| assert!(r.is_ok(), "{r:?}")));
+    }
+    Op { main: Some("p/m.obj"), ..Op::new("killed::saved::export_a_model", model, work) }.killed_at_each_moment();
+}
+
 /// FFmpeg is killed with the program: left alone it could still end the file.
 #[test]
 #[ignore = "needs FFmpeg"]
