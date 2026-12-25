@@ -215,7 +215,7 @@ impl App {
             self.turn_undo_keys(ctx, current);
         }
         // Up and down the volume, M sound off and on, as in the players.
-        let (up, down, mute) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), i.key_pressed(Key::M) && !i.modifiers.command));
+        let (up, down, mute) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), plain_press(i, Key::M)));
         if up || down {
             self.video_volume(if up { 1 } else { -1 });
         }
@@ -710,10 +710,18 @@ fn wheel_events(events: &[egui::Event], wheel_zoom: bool) -> (f32, f32, f32) {
     (wheel, next, pinch)
 }
 
-/// `key` pressed in this pass without Ctrl, which with +, − and 0 is the size of the interface. Ctrl
-/// as it was at the press: at the end of a slow frame it may be up already.
+/// The presses of `key` in this pass, each with Ctrl, Shift and Alt as they were at the press: at
+/// the end of a slow frame (`InputState::modifiers`) they may be up already, or down for the next key.
+pub(crate) fn presses(i: &egui::InputState, key: Key) -> impl Iterator<Item = egui::Modifiers> {
+    i.events.iter().filter_map(move |e| match e {
+        egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key => Some(*modifiers),
+        _ => None,
+    })
+}
+
+/// `key` pressed in this pass without Ctrl, which with +, − and 0 is the size of the interface.
 pub(crate) fn plain_press(i: &egui::InputState, key: Key) -> bool {
-    i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && !modifiers.command))
+    presses(i, key).any(|m| !m.command)
 }
 
 /// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points.

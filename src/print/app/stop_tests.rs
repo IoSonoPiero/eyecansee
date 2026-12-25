@@ -130,6 +130,43 @@ fn print_esc_gives_up_the_wait_for_a_pdf() {
     assert_eq!(h.app.viewing, None, "the next Esc");
 }
 
+/// CTRLAL: Esc is Esc alone as it was at its press, not as Ctrl is when a slow frame ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn print_esc_in_a_slow_frame() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::print_esc_in_a_slow_frame") {
+        return;
+    }
+    use egui::{Event, Modifiers};
+    let mut h = files(false);
+    choose(&mut h, ".png");
+    let esc = |modifiers| [true, false].map(|pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers });
+    let changed = |m| vec![Event::ModifiersChanged(m)];
+    let ctrl_first = [changed(Modifiers::COMMAND), esc(Modifiers::COMMAND).to_vec(), changed(Modifiers::NONE)].concat();
+    let ctrl_after = [esc(Modifiers::NONE).to_vec(), changed(Modifiers::COMMAND)].concat();
+    let ctx = h.ctx.clone();
+    let mut wrong = Vec::new();
+    for (what, events, runs) in [("Esc, then Ctrl down before the slow frame ends", ctrl_after, false), ("Ctrl + Esc, Ctrl up before the slow frame ends", ctrl_first, true)] {
+        let held = HOLD.lock().unwrap();
+        h.app.ask_print(&ctx);
+        h.frame(Vec::new());
+        assert!(h.app.print.running, "{what}: nothing counted");
+        h.frame(events);
+        if h.app.print.running != runs {
+            wrong.push(format!("{what}: counting {}, not {runs}", h.app.print.running));
+        }
+        h.frame(changed(Modifiers::NONE));
+        // Given up here where the key did not: the next one is asked from the start.
+        if h.app.print.running {
+            h.key(Key::Escape);
+        }
+        assert!(!h.app.print.running, "{what}: Esc alone did not stop it");
+        drop(held);
+        settle(&mut h);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Esc is the print's only while the sheets are counted: not with the system's print window open
 /// or the pages being made, nor with a window of EyeCanSee over the grid, whose Esc it is.
 #[test]

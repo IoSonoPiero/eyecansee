@@ -423,6 +423,18 @@ mod slow_frame {
         // `true`: the model turned.
         check(&mut h, cases, |h| h.app.model.view = crate::render3d::View::default(), |h| h.app.model.view.turned != start);
         assert_eq!(h.app.viewing, shown, "the model is still the one shown");
+        // By as much as in a frame that keeps up, however long this one was.
+        let step = h.ctx.input(|i| i.predicted_dt) * crate::model_view::TURN_SPEED;
+        let mut one = crate::render3d::View::default();
+        one.turn(step, 0.0);
+        let mut now = h.ctx.input(|i| i.time);
+        for late in [step.into(), 0.3, 5.0] {
+            h.app.model.view = crate::render3d::View::default();
+            now += late;
+            h.clock = Some(now);
+            h.frame(slow(Key::ArrowRight, NONE).remove(0));
+            assert_eq!(h.app.model.view.turned, one.turned, "a tap in a frame {late} s after the one before");
+        }
     }
 
     /// The grid on a folder of three pictures, the keyboard on the first.
@@ -486,5 +498,139 @@ mod slow_frame {
             ("→, then Shift down before the slow frame ends".to_string(), then(k, SHIFT), (1, 0)),
         ];
         check(&mut h, cases, first, |h| (h.app.selected, h.app.marked.len()));
+    }
+
+    /// Shift and End as Shift and the arrows, read with them.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn shift_and_end_in_the_grid() {
+        if own_folder("viewer_keys_tests::slow_frame::shift_and_end_in_the_grid") {
+            return;
+        }
+        let mut h = grid("slow-shift-end");
+        let cases = vec![
+            ("Shift + End".to_string(), quick(Key::End, SHIFT), (2, 3)),
+            ("Shift + End, Shift up before the slow frame ends".to_string(), slow(Key::End, SHIFT), (2, 3)),
+            ("End, then Shift down before the slow frame ends".to_string(), then(Key::End, SHIFT), (2, 0)),
+        ];
+        check(&mut h, cases, first, |h| (h.app.selected, h.app.marked.len()));
+    }
+
+    /// Delete asks for the trash, Shift + Delete for good: what the window that asks says. Nothing
+    /// is deleted: it is never answered.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn delete_and_shift_delete() {
+        if own_folder("viewer_keys_tests::slow_frame::delete_and_shift_delete") {
+            return;
+        }
+        let mut h = grid("slow-delete");
+        // The harness deletes for good with Delete too.
+        h.app.settings.local_permanent = false;
+        // Whether it asks for good; `None`: it does not ask.
+        let cases = vec![
+            ("Delete".to_string(), quick(Key::Delete, NONE), Some(false)),
+            ("Delete, in a slow frame".to_string(), slow(Key::Delete, NONE), Some(false)),
+            ("Delete, then Shift down before the slow frame ends".to_string(), then(Key::Delete, SHIFT), Some(false)),
+            ("Shift + Delete".to_string(), quick(Key::Delete, SHIFT), Some(true)),
+            ("Shift + Delete, Shift up before the slow frame ends".to_string(), slow(Key::Delete, SHIFT), Some(true)),
+        ];
+        let reset = |h: &mut Harness| {
+            h.app.delete_restore.delete_confirm = None;
+            first(h);
+        };
+        check(&mut h, cases, reset, |h| h.app.delete_restore.delete_confirm.as_ref().map(|d| d.how() == crate::source::Deletion::Permanent));
+        h.app.delete_restore.delete_confirm = None;
+        assert_eq!(h.app.files().len(), 3, "a picture is gone");
+    }
+
+    /// F5 reads the folder again and keeps the thumbnails; Shift + F5 in the grid takes them from the
+    /// cache, to make them again. How many the cache holds after the key, as in `shift_f5_in_the_viewer`.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn f5_and_shift_f5() {
+        if own_folder("viewer_keys_tests::slow_frame::f5_and_shift_f5") {
+            return;
+        }
+        let mut h = grid("slow-f5");
+        let mut wrong = Vec::new();
+        for (what, frames, wanted) in [
+            ("F5, in a slow frame", slow(Key::F5, NONE), 3),
+            ("F5, then Shift down before the slow frame ends", then(Key::F5, SHIFT), 3),
+            ("Shift + F5, Shift up before the slow frame ends", slow(Key::F5, SHIFT), 0),
+        ] {
+            h.until(|_| crate::thumbcache::stats().0 == 3, "the three thumbnails in the cache");
+            h.frame(frames[0].clone());
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::thumbcache::forget("", Vec::new(), move || {
+                let _ = tx.send(());
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(crate::test_wait::SECS)).expect("the cache's writer done");
+            let got = crate::thumbcache::stats().0;
+            if got != wanted {
+                wrong.push(format!("{what}: {got} thumbnails left, not {wanted}"));
+            }
+            h.frame(vec![Event::ModifiersChanged(NONE)]);
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Ctrl + 2 the list; AltGr + 2 (Ctrl + Alt on Windows) writes a character on some keyboards, and
+    /// is no key of the grid.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_2_in_the_grid() {
+        use crate::grid_list::View;
+        if own_folder("viewer_keys_tests::slow_frame::ctrl_2_in_the_grid") {
+            return;
+        }
+        let mut h = grid("slow-ctrl-2");
+        let alt_gr = CTRL | Modifiers::ALT;
+        let ctrl_then = |after| vec![vec![Event::ModifiersChanged(CTRL), key(Key::Num2, true, CTRL), key(Key::Num2, false, CTRL), Event::ModifiersChanged(after)], vec![Event::ModifiersChanged(NONE)]];
+        let cases = vec![
+            ("Ctrl + 2".to_string(), quick(Key::Num2, CTRL), View::Details),
+            ("Ctrl + 2, Ctrl up before the slow frame ends".to_string(), slow(Key::Num2, CTRL), View::Details),
+            ("Ctrl + 2, then Shift down before the slow frame ends".to_string(), ctrl_then(SHIFT), View::Details),
+            ("2, then Ctrl down before the slow frame ends".to_string(), then(Key::Num2, CTRL), View::Grid),
+            ("AltGr + 2".to_string(), quick(Key::Num2, alt_gr), View::Grid),
+            ("AltGr + 2, AltGr up before the slow frame ends".to_string(), slow(Key::Num2, alt_gr), View::Grid),
+        ];
+        check(&mut h, cases, |h| h.app.settings.view = View::Grid, |h| h.app.settings.view);
+    }
+
+    /// With the box of the letters open ("a"): the arrows go through the names that match, Backspace
+    /// takes a letter back, Esc closes it; with Shift the arrows are the grid's.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn keys_of_the_box_of_the_letters() {
+        if own_folder("viewer_keys_tests::slow_frame::keys_of_the_box_of_the_letters") {
+            return;
+        }
+        let mut h = Harness::new(&folder("slow-letters", &["a1.png", "a2.png", "b.png"]));
+        h.until(|a| a.files().len() == 3, "the three pictures listed");
+        h.frame(Vec::new());
+        let dir = h.app.dir.clone();
+        // On a2: the arrows of the box go round to a1, those of the grid on to b.
+        let reset = |h: &mut Harness| {
+            if h.app.dir != dir {
+                h.app.set_dir(dir.clone());
+                h.until(|a| a.files().len() == 3, "the folder listed again");
+            }
+            first(h);
+            (h.app.selected, h.app.anchor) = (1, 1);
+            h.app.names.jump = Some(crate::name_match::Jump { text: "a".into(), last: h.ctx.input(|i| i.time), ..Default::default() });
+        };
+        // The item selected, how many are marked, whether the box is open and the folder the same.
+        let cases = vec![
+            ("↓".to_string(), quick(Key::ArrowDown, NONE), (0, 0, true, true)),
+            ("↓, then Shift down before the slow frame ends".to_string(), then(Key::ArrowDown, SHIFT), (0, 0, true, true)),
+            ("↑, then Shift down before the slow frame ends".to_string(), then(Key::ArrowUp, SHIFT), (0, 0, true, true)),
+            ("Shift + ↓".to_string(), quick(Key::ArrowDown, SHIFT), (2, 2, true, true)),
+            ("Shift + ↓, Shift up before the slow frame ends".to_string(), slow(Key::ArrowDown, SHIFT), (2, 2, true, true)),
+            ("Esc, then Ctrl down before the slow frame ends".to_string(), then(Key::Escape, CTRL), (1, 0, false, true)),
+            ("Backspace".to_string(), quick(Key::Backspace, NONE), (1, 0, false, true)),
+            ("Backspace, then Shift down before the slow frame ends".to_string(), then(Key::Backspace, SHIFT), (1, 0, false, true)),
+        ];
+        check(&mut h, cases, reset, |h| (h.app.selected, h.app.marked.len(), h.app.names.jump.is_some(), h.app.dir == dir));
     }
 }

@@ -15,7 +15,7 @@ use crate::render_gpu::Gpu;
 pub(crate) mod background;
 
 /// Radians a second while an arrow is held, radians a dragged point.
-const TURN_SPEED: f32 = 1.6;
+pub(crate) const TURN_SPEED: f32 = 1.6;
 const DRAG_TURN: f32 = 0.008;
 /// Long side of the screenshot at least this, whatever the window.
 const SHOT_SIDE: f32 = 1920.0;
@@ -125,7 +125,10 @@ impl App {
             self.section_keys(ctx, mesh.z_up);
         }
         let (dx, dy, zoom, reset) = ctx.input(|i| {
-            let held = |k| if i.key_down(k) && !i.modifiers.command { 1.0 } else { 0.0 };
+            // Pressed without Ctrl and let go, or Ctrl down after it, within a slow frame: that press
+            // still turns the model, as in the frames of a tap.
+            let tapped = |k: Key| i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if *key == k && !modifiers.command));
+            let held = |k| if (i.key_down(k) && !i.modifiers.command) || tapped(k) { 1.0 } else { 0.0 };
             // The real time since the last frame: a frame the system skips makes a longer step, not a slower turn.
             // Not at the press: the frame before may be long ago (nothing to draw), and the model jumped.
             let arrows = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];

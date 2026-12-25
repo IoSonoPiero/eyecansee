@@ -97,7 +97,8 @@ impl App {
         if self.viewing.is_some() || ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer()).is_some() {
             return;
         }
-        let pressed = |key| ctx.input_mut(|i| !i.modifiers.alt && !i.modifiers.shift && i.consume_key(egui::Modifiers::COMMAND, key));
+        let exact = |i: &egui::InputState, key| crate::viewer::presses(i, key).any(|m| m.command && !m.alt && !m.shift);
+        let pressed = |key| ctx.input_mut(|i| exact(i, key) && i.consume_key(egui::Modifiers::COMMAND, key));
         for (key, view) in [(egui::Key::Num1, View::Grid), (egui::Key::Num2, View::Details)] {
             if pressed(key) {
                 self.act = Some(Act::View(view));

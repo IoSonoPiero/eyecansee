@@ -67,8 +67,8 @@ impl App {
         }
         // Copy, cut and paste reach the app as events, not keys. On Windows Shift+Del is a cut
         // for egui: here it is the deletion for good, as everywhere else in EyeCanSee.
-        let mods = ctx.input(|i| i.modifiers);
-        let shift_del = cfg!(windows) && mods.shift && !mods.command;
+        // Shift as it was at the press: `mods` is that of the frame before, and follows the events.
+        let mut mods = ctx.input(|i| i.modifiers);
         // In the editor Ctrl+C copies the object selected, or the result (with Selection, that part),
         // Ctrl+X cuts the part, Ctrl+V pastes the object or the part, or an image copied in another
         // program; no files are cut or pasted there.
@@ -95,6 +95,7 @@ impl App {
             *act = Some(Act::PasteNow(paste_to.clone()));
         }
         raw_input.events.retain(|e| {
+            let shift_del = shift_del(e, &mut mods, cfg!(windows));
             *act = match e {
                 egui::Event::Copy if selected => return true,
                 egui::Event::Copy if pdf => return false,
@@ -129,9 +130,18 @@ impl App {
     }
 }
 
+/// Whether `e` is the cut of Shift + Del (`clip_keys`), with `mods` as the events before it left
+/// them, and after it as it leaves them.
+fn shift_del(e: &egui::Event, mods: &mut egui::Modifiers, windows: bool) -> bool {
+    if let egui::Event::ModifiersChanged(m) = e {
+        *mods = *m;
+    }
+    windows && matches!(e, egui::Event::Cut) && mods.shift && !mods.command
+}
+
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Event;
+    use eframe::egui::{Event, Modifiers};
 
     use crate::audit_family_1::{Harness, folder, own_folder};
 
@@ -151,5 +161,32 @@ mod tests {
         assert!(h.app.clip.is_none() && h.copied.is_none(), "Ctrl+C copied the file: {:?}, the clipboard {:?}", h.app.clip.as_ref().map(|c| &c.paths), h.copied);
         h.frame(vec![Event::Cut]);
         assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && c.cut), "Ctrl+X did not cut b.png");
+    }
+
+    /// CTRLAL: on Windows Shift + Del comes as a cut. In a slow frame, with Shift down and up again
+    /// in it, it cut the files; and Ctrl + X right after Shift was let go asked to delete them for good.
+    #[test]
+    fn shift_del_is_known_in_a_slow_frame() {
+        let changed = Event::ModifiersChanged;
+        let (none, shift, ctrl) = (Modifiers::NONE, Modifiers::SHIFT, Modifiers::COMMAND);
+        let mut wrong = Vec::new();
+        // What was held when the frame started, its events, and whether its cut is Shift + Del.
+        for (what, before, events, wanted) in [
+            ("Shift + Del, a frame each", shift, vec![Event::Cut], true),
+            ("Shift + Del, all in one frame", none, vec![changed(shift), Event::Cut, changed(none)], true),
+            ("Ctrl + X, a frame each", ctrl, vec![Event::Cut], false),
+            ("Ctrl + X, all in one frame", none, vec![changed(ctrl), Event::Cut, changed(none)], false),
+            ("Shift let go, then Ctrl + X", shift, vec![changed(none), changed(ctrl), Event::Cut], false),
+            ("Ctrl + X, then Shift down", ctrl, vec![Event::Cut, changed(none), changed(shift)], false),
+        ] {
+            for windows in [true, false] {
+                let mut mods = before;
+                let got = events.iter().any(|e| super::shift_del(e, &mut mods, windows));
+                if got != (wanted && windows) {
+                    wrong.push(format!("{what}, windows {windows}: {got}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

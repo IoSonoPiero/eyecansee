@@ -256,7 +256,10 @@ pub(crate) const ABOUT: &[&str] = &["menu-save-copy-about", "menu-batch-about", 
 
 impl App {
     pub(crate) fn global_keys(&mut self, ctx: &egui::Context) {
-        let (refresh, delete, shift, rename) = ctx.input(|i| (i.key_pressed(Key::F5), i.key_pressed(Key::Delete), i.modifiers.shift, i.key_pressed(Key::F2)));
+        // F5 and Delete with Shift or without, as it was at their press; the first one of a slow
+        // frame, as the window that asks about it would have taken the next.
+        let shift = |i: &egui::InputState, key| crate::viewer::presses(i, key).next().map(|m| m.shift);
+        let (refresh, delete, rename) = ctx.input(|i| (shift(i, Key::F5), shift(i, Key::Delete), i.key_pressed(Key::F2)));
         // Ctrl+Shift+N, as in the file managers.
         let new_folder = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::N));
         // Nothing into the folder, nor on its items, while the grid turns over it (`list_hidden`).
@@ -305,8 +308,8 @@ impl App {
             }
         }
         if !ctx.egui_wants_keyboard_input() && self.rename.is_none() && self.new_folder.is_none() {
-            if delete {
-                self.run(ctx, Act::Delete(None, shift));
+            if let Some(for_good) = delete {
+                self.run(ctx, Act::Delete(None, for_good));
             }
             if rename {
                 self.run(ctx, Act::Rename(None));
@@ -318,11 +321,11 @@ impl App {
             self.full_screen_act(ctx);
         }
         // In the viewer as F5, where the menu's item is greyed out (#343).
-        if refresh && shift && self.viewing.is_none() {
+        if refresh == Some(true) && self.viewing.is_none() {
             if !hidden {
                 self.redo_all_thumbs(ctx);
             }
-        } else if refresh {
+        } else if refresh.is_some() {
             self.refresh();
         }
     }
