@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::names::{hidden_there, inner};
-use super::{ASIDE, Deletion, INPLACE, MOVING, NEW, OLD, SAVING};
+use super::{ASIDE, Deletion, INPLACE, MOVING, NEW, OLD};
 use crate::source::{local_path, name, parent, Error, File, Store};
 
 /// How long the new file of a save on a server must stay as it is, same size and same date,
@@ -64,7 +64,7 @@ impl Store {
     }
 
     /// `recover`, `now` by this computer's clock. On a server a new file may be another
-    /// computer's save on its way (`SAVING` holds only this process's): it is touched only once
+    /// computer's save on its way (`save_lock::saving_now` tells only this process's): it is touched only once
     /// it has stayed as it is for a while (`settled`), audit 2.29 (h).
     pub(crate) async fn recover_at(&self, dir: &str, leftovers: &[File], now: Instant) -> bool {
         // What a Restore with Replace of this process left aside (D320).
@@ -99,7 +99,7 @@ impl Store {
                 continue;
             };
             let original = original.as_str();
-            if SAVING.lock().unwrap().contains(&format!("{dir}{original}")) {
+            if crate::save_lock::saving_now(self, &format!("{dir}{original}")) {
                 continue;
             }
             // Another window's save (#130, audit 8/12 F.1).

@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use crate::recycle_bin::Check;
 use crate::settings::{RemoteDelete, Settings};
-use crate::source::{Deletion, Error, File, SAVING, Store};
+use crate::source::{Deletion, Error, File, Store};
 use crate::trash::{ASIDE, INPLACE, MOVING, NEW, OLD, hidden_there};
 
 /// Where such an original goes.
@@ -95,7 +95,7 @@ impl Store {
         }
         let in_trash = how == Deletion::SystemTrash && self.in_system_trash(old, &photo).await;
         // Asked again: what is above may have taken a while.
-        if SAVING.lock().unwrap().contains(&photo) || crate::save_lock::being_saved_at(self, &photo) {
+        if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
             return None;
         }
         // SALEDI (see `goes`): for good, a photo another program put here since a save cut short is

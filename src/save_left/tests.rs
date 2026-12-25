@@ -185,18 +185,16 @@ fn stays_when_the_photo_is_not_certain() {
         p.put(&[("aside.jpg", "pasted"), (".aside.jpg.eyecansee-aside", "before"), ("empty.jpg", ""), ("folder.jpg/x.txt", "x"), ("here.jpg", "saved"), ("window.jpg", "saved")]);
         // The rest of a copy into the photo in place: made again, it goes on this time only.
         p.put(&[("cut.jpg", "the new"), (".cut.jpg.eyecansee-inplace", "the new content")]);
-        SAVING.lock().unwrap().insert("p/here.jpg".into());
+        let here = crate::save_lock::saving(&p.op, vec!["p/here.jpg".into()]);
         // Another window is told by its lock alone.
-        let window = crate::save_lock::saving(&p.op, vec!["p/window.jpg".into()]);
-        SAVING.lock().unwrap().remove("p/window.jpg");
+        let window = crate::save_lock::take(&p.dir.join("window.jpg")).unwrap();
         p.open();
         let kept = |n: &String| p.files().contains(&(n.clone(), "original".into()));
         assert_eq!(olds.iter().filter(|n| !kept(n)).collect::<Vec<_>>(), Vec::<&String>::new(), "{how:?}: gone");
         assert!(!p.dir.join(TRASH_DIR).exists());
         assert!(p.files().contains(&("aside (2).jpg".into(), "before".into())), "{how:?}: the paste's own original not seen again");
         // Done: those two go, and the one the paste's was beside.
-        drop(window);
-        SAVING.lock().unwrap().remove("p/here.jpg");
+        drop((window, here));
         p.open();
         assert_eq!(olds.iter().filter(|n| kept(n)).collect::<Vec<_>>(), [&olds[2], &olds[3]], "{how:?}");
         std::fs::remove_dir_all(&p.dir).unwrap();

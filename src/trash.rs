@@ -2,8 +2,7 @@
 //! (`source::Store` methods and the name helpers they share). Local files go to the system trash
 //! (the `trash` crate); phones and servers use `.EyeCanSee-trash/` inside the folder.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
 
 use crate::decode::is_media;
 use crate::settings::RemoteDelete;
@@ -17,9 +16,6 @@ mod recover;
 
 pub use names::*;
 pub(crate) use recover::settled;
-
-/// Images being saved over themselves: `Store::recover` leaves their hidden files alone.
-pub static SAVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// The longest name disks take: 255 bytes on Linux, 255 UTF-16 units on Windows (never more
 /// than the bytes of the same name).
@@ -416,23 +412,20 @@ mod tests {
         let (new, old) = (name(&new).to_string(), name(&old).to_string());
         assert!(new.len() <= HIDDEN_MAX && old.len() <= HIDDEN_MAX && leftover(&new) && leftover(&old), "{new}");
         assert!(long.starts_with(saved_image(&new)) && saved_image(&new).len() > 200);
-        assert_eq!(owner("d/", &new, &HashSet::from([long.clone()])), Some(long.clone()));
-        assert_eq!(owner("d/", &new, &HashSet::new()), None);
+        let none = Store::Dal(Operator::new(services::Memory::default()).unwrap());
+        assert_eq!(owner(&none, "d/", &new, &HashSet::from([long.clone()])), Some(long.clone()));
+        assert_eq!(owner(&none, "d/", &new, &HashSet::new()), None);
         // Cut by a version up to 0.79.0, at 255 bytes: its image is still found.
         let ascii = format!("{}.jpg", "a".repeat(246));
         let before = hidden_in(NAME_MAX, &ascii, OLD);
         assert_eq!((before.len(), save_names(&ascii).1.len()), (255, 254));
-        assert_eq!(owner("d/", &before, &HashSet::from([ascii.clone()])), Some(ascii));
+        assert_eq!(owner(&none, "d/", &before, &HashSet::from([ascii.clone()])), Some(ascii));
         // At most 254, all that a phone takes; those left by 0.79.0, of 255, are told too (NOM255).
         for (own, max) in [("n".repeat(240), HIDDEN_MAX), (long.clone(), NAME_MAX), ("n".repeat(250), NAME_MAX)] {
             assert!(hidden(&own, NEW).len() <= mtp_rs::mtp::MAX_NAME_UNITS, "{own}");
-            assert_eq!(owner("d/", &hidden_in(max, &own, NEW), &[own.clone()].into()), Some(own));
+            assert_eq!(owner(&none, "d/", &hidden_in(max, &own, NEW), &[own.clone()].into()), Some(own));
         }
 
-        // In a folder of its own, as `recover_leftovers`: `SAVING` is shared by the tests running in
-        // parallel and holds paths without their store, and `long_name_replaced` saves the same
-        // long name at the root of its own folder: listed at the root, the cut new file was left
-        // alone whenever that save was running (failed once in a full run, 2026-11-14).
         let root = std::env::temp_dir().join(format!("eyecansee-hidden-names-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("hidden-names");
@@ -604,9 +597,6 @@ mod tests {
     /// What an interrupted "Save" left is tidied up when the folder is read: an original alone
     /// takes its name back, a new file goes; the files of a save still running stay, and here an
     /// original next to its new version too: the app has not said where it goes (`save_left`).
-    ///
-    /// `SAVING` is shared by the tests running in parallel and holds paths without their store: a
-    /// folder no other test uses, or their "p/a.jpg" being saved would keep ".a.jpg.eyecansee-old".
     #[test]
     fn recover_leftovers() {
         let dir = std::env::temp_dir().join(format!("eyecansee-recover-{}", std::process::id()));
@@ -620,9 +610,9 @@ mod tests {
         std::fs::write(p.join("c.jpg"), b"c").unwrap();
         std::fs::write(p.join(".c.jpg.eyecansee-old"), b"c old").unwrap();
         std::fs::write(p.join(".d.jpg.eyecansee-new"), b"writing").unwrap();
-        SAVING.lock().unwrap().insert("recover/d.jpg".into());
+        let save = crate::save_lock::saving(&op, vec!["recover/d.jpg".into()]);
         let l = tokio::runtime::Runtime::new().unwrap().block_on(op.list("recover/")).unwrap();
-        SAVING.lock().unwrap().remove("recover/d.jpg");
+        drop(save);
         assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["recover/a.jpg", "recover/b.jpg", "recover/c.jpg"]);
         assert_eq!(std::fs::read(p.join("a.jpg")).unwrap(), b"a");
         assert!(!p.join(".b.jpg.eyecansee-new").exists() && !p.join(".a.jpg.eyecansee-old").exists());

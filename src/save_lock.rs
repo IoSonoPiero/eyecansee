@@ -1,5 +1,5 @@
 //! The images on this computer a window is saving over themselves, told to the other windows
-//! (#130: each window is a process of its own, and `trash::SAVING` holds only this one's saves):
+//! (#130: each window is a process of its own, and `SAVES` holds only this one's saves):
 //! for each, a lock file in the cache folder, held shared while the save runs. `Store::recover` in
 //! another window leaves the hidden files of such an image alone, as it does for its own saves:
 //! it deleted the new file being written, or gave the original put aside its name back, and the
@@ -23,12 +23,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::proc_lock::Held;
-use crate::source::{self, Listing, Store, SAVING};
+use crate::source::{self, Listing, Store};
 
-/// Images being saved (`SAVING`), and the locks held for those on this computer; both let go
+/// Images being saved (`SAVES`), and the locks held for those on this computer; both let go
 /// when dropped.
 pub(crate) struct Saving {
-    paths: Vec<String>,
     locks: Vec<Held>,
     keys: Vec<Key>,
     marks: Vec<PathBuf>,
@@ -39,7 +38,7 @@ pub(crate) fn saving(op: &Store, paths: Vec<String>) -> Saving {
     let keys = paths.iter().map(|p| key(op, p)).collect();
     let locks = paths.iter().filter_map(|p| lock_at(op, p)).filter_map(|l| hold(&l)).collect();
     let marks = paths.iter().filter(|p| op.aside_key(p).is_some() || long(p)).filter_map(|p| mark(mark_at(op, p)?, p)).collect();
-    let mut saving = start(paths, locks, keys);
+    let mut saving = start(locks, keys);
     saving.marks = marks;
     saving
 }
@@ -58,28 +57,30 @@ fn mark(at: PathBuf, path: &str) -> Option<PathBuf> {
 
 /// `saving` of the item `path` of `phone`.
 pub(crate) fn saving_on_phone(phone: &crate::mtp::Phone, path: &str) -> Saving {
-    let mut saving = start(vec![path.to_string()], Vec::new(), vec![(phone_place(phone), path.to_string())]);
+    let mut saving = start(Vec::new(), vec![(phone_place(phone), path.to_string())]);
     saving.marks = long(path).then(|| mark(on_phone(phone, path)?, path)).flatten().into_iter().collect();
     saving
 }
 
-fn start(paths: Vec<String>, locks: Vec<Held>, keys: Vec<Key>) -> Saving {
-    SAVING.lock().unwrap().extend(paths.iter().cloned());
+fn start(locks: Vec<Held>, keys: Vec<Key>) -> Saving {
     let mut saves = saves();
     for (_, seen) in &mut saves.watches {
         seen.extend(keys.iter().cloned());
     }
     saves.now.extend(keys.iter().cloned());
-    Saving { paths, locks, keys, marks: Vec::new() }
+    Saving { locks, keys, marks: Vec::new() }
+}
+
+#[cfg(test)]
+impl Saving {
+    /// The window closed by force here: only its marks stay.
+    pub(crate) fn killed(mut self) {
+        self.marks.clear();
+    }
 }
 
 impl Drop for Saving {
     fn drop(&mut self) {
-        let mut s = SAVING.lock().unwrap();
-        for p in &self.paths {
-            s.remove(p);
-        }
-        drop(s);
         for m in &self.marks {
             let _ = std::fs::remove_file(m);
         }
@@ -94,20 +95,43 @@ impl Drop for Saving {
     }
 }
 
-/// A file saved over: where it is and its path there. `SAVING` has the path alone, which may be of
-/// another place too. A file of this computer by its whole path.
+/// A file saved over: where it is and its path there, which another place may have too (DUETEL: two
+/// phones with the same folders). A phone is told by its serial and a server by its address, never by
+/// their connection, which is another one once the phone is plugged in again. A file of this computer
+/// by its whole path.
 type Key = (String, String);
 
 pub(crate) fn key(op: &Store, path: &str) -> Key {
     match (op, op.local_file(path)) {
         (_, Some(file)) => (String::new(), file.to_string_lossy().into_owned()),
         (Store::Mtp(phone), _) => (phone_place(phone), path.to_string()),
+        (Store::Sftp(server), _) => (server.place(), path.to_string()),
+        (Store::Ftp(server), _) => (server.place(), path.to_string()),
         _ => (op.place(path).unwrap_or_default(), path.to_string()),
     }
 }
 
 fn phone_place(phone: &crate::mtp::Phone) -> String {
-    format!("phone {phone:p}")
+    format!("phone {}", phone.serial())
+}
+
+/// Whether this window is saving `path` of `op` over itself: `Store::recover` leaves its hidden files
+/// alone.
+pub(crate) fn saving_now(op: &Store, path: &str) -> bool {
+    saves().now.contains(&key(op, path))
+}
+
+/// The names of the items of `dir` of `op` this window is saving.
+pub(crate) fn names_in(op: &Store, dir: &str) -> Vec<String> {
+    saves().now.iter().filter(|k| is_in(op, dir, k)).map(|k| own_name(k).to_string()).collect()
+}
+
+fn own_name(k: &Key) -> &str {
+    k.1.rsplit(std::path::is_separator).next().unwrap_or_default()
+}
+
+fn is_in(op: &Store, dir: &str, k: &Key) -> bool {
+    key(op, &format!("{dir}{}", own_name(k))) == *k
 }
 
 /// The saves of this window on their way, and those each `Watch` has seen.
@@ -165,14 +189,13 @@ impl Watch {
             return false;
         }
         let away = |path: &str| !has(listing, source::name(path));
-        let here = |k: &Key| format!("{dir}{}", k.1.rsplit(std::path::is_separator).next().unwrap_or_default());
-        let ours: Vec<Key> = self.seen().into_iter().filter(|k| key(op, &here(k)) == *k && away(&here(k))).collect();
+        let ours: Vec<Key> = self.seen().into_iter().filter(|k| is_in(op, dir, k) && away(own_name(k))).collect();
         if !ours.is_empty() {
             log!("listing {dir:?}: read while {ours:?} was being saved, to be read again");
             return ended(dir, WAIT, || !ours.iter().any(|k| saves().now.contains(k))).await;
         }
         // Another window's, by the hidden files it has there.
-        let others: Vec<PathBuf> = listing.leftovers.iter().filter_map(|f| crate::trash::image_of(dir, f)).filter(|p| away(p)).filter_map(|p| op.local_file(&p)).collect();
+        let others: Vec<PathBuf> = listing.leftovers.iter().filter_map(|f| crate::trash::image_of(op, dir, f)).filter(|p| away(p)).filter_map(|p| op.local_file(&p)).collect();
         others.iter().any(|f| being_saved(f) || f.exists()) && ended(dir, WAIT_OTHER, || !others.iter().any(|f| being_saved(f))).await
     }
 }
@@ -253,7 +276,7 @@ pub(crate) fn taken_once(file: &Path) -> bool {
 
 /// The lock of `file`, held shared (two windows may save the same image).
 #[cfg(test)]
-fn take(file: &Path) -> Option<Held> {
+pub(crate) fn take(file: &Path) -> Option<Held> {
     hold(&lock_path(file)?)
 }
 
@@ -423,7 +446,7 @@ mod tests {
 
     /// Audit 8/12 F.1: another window saving `a.jpg` (its new file being written) and `b.jpg` (its
     /// original put aside, the new file about to take its name), with nothing of them in this
-    /// window's `SAVING`: a listing here leaves their hidden files alone. Once that window is done
+    /// window's `SAVES`: a listing here leaves their hidden files alone. Once that window is done
     /// (or closed by force), what it left is tidied up as before.
     #[test]
     fn audit_8_12_f1_a_save_in_another_window_left_alone() {
@@ -443,7 +466,7 @@ mod tests {
             n.sort();
             n
         };
-        // The other window: its locks, not this window's `SAVING`.
+        // The other window: its locks, not this window's `SAVES`.
         let other: Vec<_> = ["a.jpg", "b.jpg"].iter().map(|n| take(&op.local_file(&format!("f1-other-window/{n}")).unwrap()).unwrap()).collect();
         rt.block_on(op.list("f1-other-window/")).unwrap();
         assert_eq!(names(), [".a.jpg.eyecansee-new", ".b.jpg.eyecansee-new", ".b.jpg.eyecansee-old", "a.jpg"], "touched while the other window saves");

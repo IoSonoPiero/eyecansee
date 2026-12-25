@@ -6,7 +6,7 @@
 //! "a (2).CR2.xmp"). Nothing is deleted by itself; up to 0.79.0 such a file stayed hidden for good,
 //! or was deleted by the next paste over the same name.
 //!
-//! Not those of a job on its way: of this window (`SAVING`), of another one of this computer
+//! Not those of a job on its way: of this window (`save_lock::saving_now`), of another one of this computer
 //! (`save_lock::being_saved_at`), or of another computer on a server or a share of the network. A
 //! job of this computer cut short is told there by the mark it left (`save_lock::cut_short`); what
 //! has none waits until it has stayed as it is for a while (`Store::quiet`).
@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
-use crate::source::{self, Error, File, SAVING, Store, aside_name, is_taken, name, parent};
+use crate::source::{self, Error, File, Store, aside_name, is_taken, name, parent};
 use crate::trash::Count;
 
 /// `originals` in groups that go together, a photo first and its sidecars after it.
@@ -242,7 +242,7 @@ impl Store {
 
     /// Whether the item aside of `path`, in `dir`, belongs to a job of this computer not over yet.
     fn on_its_way(&self, dir: &str, path: &str) -> bool {
-        SAVING.lock().unwrap().contains(path) || crate::save_lock::being_saved_at(self, path) || crate::restore_over::still_left(self, dir, path)
+        crate::save_lock::saving_now(self, path) || crate::save_lock::being_saved_at(self, path) || crate::restore_over::still_left(self, dir, path)
     }
 }
 

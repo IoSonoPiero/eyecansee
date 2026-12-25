@@ -82,7 +82,7 @@ fn cut_halfway_job() {
                 drop(restore(&op, &format!("{dir}{TRASH_DIR}/{}", long("")), Conflict::Replace, &mut Folders::new()).await)
             }
             "paste" => drop(crate::replace::write_file(&op, &format!("{dir}x.jpg"), 6, crate::replace::whole(b"pasted".to_vec()), Some(true)).await),
-            "paste-raw" => drop(crate::replace::write_file(&op, &format!("{dir}s.CR2"), 3, crate::replace::whole(b"raw".to_vec()), Some(true)).await),
+            "paste-raw" => drop(crate::replace::write_file(&op, &format!("{dir}r.CR2"), 3, crate::replace::whole(b"raw".to_vec()), Some(true)).await),
             "phone" => println!("moved: {:?}", move_on_a_phone(&place).await),
             _ => {
                 let from = format!("{dir}from/r.CR2");
@@ -312,8 +312,7 @@ fn a_move_on_a_phone_cut_halfway_takes_the_sidecar_along() {
     }
 }
 
-/// XMPINT: a photo pasted on a server that does not rename over a file. A name of its own: `SAVING`,
-/// one for all the tests, goes by the path alone.
+/// XMPINT: a photo pasted on a server that does not rename over a file.
 #[test]
 fn a_paste_cut_halfway_takes_the_sidecar_along() {
     let rt = runtime();
@@ -321,16 +320,16 @@ fn a_paste_cut_halfway_takes_the_sidecar_along() {
     let place = crate::sftp::tests::fake::address(&server, &world);
     let op = Store::Sftp(server);
     let raw = |names: Vec<String>| names.into_iter().filter(|n| n.contains("CR2")).collect::<Vec<_>>();
-    for (n, text) in [("s.CR2", "raw there"), ("s.CR2.xmp", "xmp there")] {
+    for (n, text) in [("r.CR2", "raw there"), ("r.CR2.xmp", "xmp there")] {
         rt.block_on(write_whole(&op, &format!("up/{n}"), text.into())).unwrap();
     }
-    rt.block_on(crate::replace::write_file(&op, "up/s.CR2", 9, crate::replace::whole(b"raw there".to_vec()), Some(true))).unwrap();
-    assert_eq!(raw(world.up()), ["s.CR2", "s.CR2.xmp"], "to the end");
+    rt.block_on(crate::replace::write_file(&op, "up/r.CR2", 9, crate::replace::whole(b"raw there".to_vec()), Some(true))).unwrap();
+    assert_eq!(raw(world.up()), ["r.CR2", "r.CR2.xmp"], "to the end");
     Cut::start("paste-raw", &place, "up/").kill();
     rt.block_on(open(&place).list("up/")).unwrap();
-    assert_eq!(raw(world.up()), ["s (2).CR2", "s (2).CR2.xmp", "s.CR2"]);
+    assert_eq!(raw(world.up()), ["r (2).CR2", "r (2).CR2.xmp", "r.CR2"]);
     let wrote = |n: &str| String::from_utf8(world.wrote(n).unwrap()).unwrap();
-    assert_eq!([wrote("s (2).CR2"), wrote("s (2).CR2.xmp"), wrote("s.CR2")], ["raw there", "xmp there", "raw"]);
+    assert_eq!([wrote("r (2).CR2"), wrote("r (2).CR2.xmp"), wrote("r.CR2")], ["raw there", "xmp there", "raw"]);
 }
 
 /// XMPINT: a sidecar beside the new photo, which may have come with it, stays there; so does one of
@@ -519,8 +518,7 @@ fn a_long_name_closed_halfway_on_a_phone_is_not_lost() {
     let phone = Phone::new(&root.to_string_lossy());
     let left = |marked: bool| {
         if marked {
-            std::mem::forget(crate::save_lock::saving(&phone.op, vec![format!("Internal storage/to/{}", long(""))]));
-            SAVING.lock().unwrap().remove(&format!("Internal storage/to/{}", long("")));
+            crate::save_lock::saving(&phone.op, vec![format!("Internal storage/to/{}", long(""))]).killed();
         }
         rt.block_on(phone.op.list("Internal storage/to/")).unwrap();
         rt.block_on(files(&op, "to/"))
@@ -548,6 +546,32 @@ fn a_long_name_closed_halfway_on_a_phone_is_not_lost() {
         assert!(now.contains(&format!("{} = raw there", short(""))) && now.contains(&format!("{} = xmp there", short(".xmp"))), "{now:?}");
     }
     assert!(!now.iter().any(|n| source::leftover(n.split(" = ").next().unwrap())), "{now:?}");
+}
+
+/// DUETEL: two phones open, with a file at the same path of each. A save on one ends, or goes on: only
+/// the hidden files of that phone are left alone, also once it was unplugged and plugged in again.
+#[test]
+fn a_save_on_one_phone_is_not_taken_for_one_on_another() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = runtime();
+    let (root, op) = disk("two-phones", &[("to/x.jpg", "x"), ("to/.x.jpg.eyecansee-new", "being written")]);
+    let here = Phone::new(&root.to_string_lossy());
+    let saving = |phone: &Store| crate::save_lock::saving(phone, vec!["Internal storage/to/x.jpg".into()]);
+    // Never opened: the phone before it was unplugged, another object for the same one, and another phone.
+    let Store::Mtp(open) = &here.op else { unreachable!() };
+    let before = saving(&Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(open.serial()))));
+    let other = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-made-up-other")));
+    let listed = || {
+        rt.block_on(here.op.list("Internal storage/to/")).unwrap();
+        rt.block_on(files(&op, "to/"))
+    };
+    let both = [".x.jpg.eyecansee-new = being written", "x.jpg = x"];
+    assert_eq!(listed(), both, "one on its way there");
+    drop(saving(&other));
+    assert_eq!(listed(), both, "one at the same path of another phone over");
+    let _other = saving(&other);
+    drop(before);
+    assert_eq!(listed(), both[1..], "one at the same path of another phone still on its way");
 }
 
 /// What no window of this computer left on a server may be another computer's work: it stays until

@@ -318,11 +318,6 @@ fn a_second_replace_never_deletes_what_the_first_left_aside() {
 #[cfg(unix)]
 const DCIM: &str = "gvfs/mtp:host=Made_up_phone/DCIM";
 
-/// One test at a time in `DCIM`: a listing leaves alone the files of a job on its way, told by their
-/// path alone (`trash::being_saved`), that of another test too.
-#[cfg(unix)]
-static IN_DCIM: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// `a.jpg` there and another in the trash, under gvfs, which answers `stale`; Replace.
 #[cfg(unix)]
 fn under_gvfs(tag: &str, more: &[(&str, &str)], stale: impl FnMut(&str) -> bool + 'static) -> (Folder, Result<String, crate::source::Error>) {
@@ -342,7 +337,6 @@ fn under_gvfs(tag: &str, more: &[(&str, &str)], stale: impl FnMut(&str) -> bool 
 #[cfg(unix)]
 #[test]
 fn under_gvfs_nothing_goes_onto_a_name_still_said_to_be_there() {
-    let _one = IN_DCIM.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let there = format!("{DCIM}/a.jpg");
     let (f, r) = under_gvfs("gvfs-taken", &[], move |p| p == there);
     assert_eq!(r, Err(("error-exists", "a.jpg".to_string())));
@@ -359,7 +353,6 @@ fn under_gvfs_nothing_goes_onto_a_name_still_said_to_be_there() {
 #[cfg(unix)]
 #[test]
 fn under_gvfs_the_file_aside_goes_only_when_the_new_one_is_seen() {
-    let _one = IN_DCIM.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (f, r) = under_gvfs("gvfs-unsure", &[], |p| p.contains(TRASH_DIR));
     assert_eq!(r, Ok(format!("{DCIM}/a.jpg")));
     assert_eq!(f.files(DCIM), [".a.jpg.eyecansee-aside = there", "a.jpg = from the trash"]);
@@ -372,7 +365,6 @@ fn under_gvfs_the_file_aside_goes_only_when_the_new_one_is_seen() {
 #[cfg(unix)]
 #[test]
 fn under_gvfs_an_earlier_file_aside_is_shown() {
-    let _one = IN_DCIM.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (f, r) = under_gvfs("gvfs-earlier", &[(".a.jpg.eyecansee-aside", "earlier")], |_| false);
     assert_eq!(r, Ok(format!("{DCIM}/a.jpg")));
     assert_eq!(f.files(DCIM), ["a (2).jpg = earlier", "a.jpg = from the trash"]);
@@ -392,18 +384,17 @@ fn a_read_only_file_is_replaced() {
     assert_eq!(f.files("read-only"), ["a.jpg = back"]);
 }
 
-/// On an SFTP server, the item of the trash gone. A name of its own: `SAVING`, one for
-/// all the tests, goes by the path alone.
+/// On an SFTP server, the item of the trash gone.
 #[test]
 fn on_an_sftp_server() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = crate::sftp::tests::fake::start(&[]).await;
         let op = Store::Sftp(server);
-        crate::replace::write_whole(&op, "up/in-way.jpg", b"there".to_vec()).await.unwrap();
+        crate::replace::write_whole(&op, "up/x.jpg", b"there".to_vec()).await.unwrap();
         let before = world.up();
-        let r = restore(&op, &format!("up/{TRASH_DIR}/in-way.jpg"), Conflict::Replace, &mut Folders::new()).await;
+        let r = restore(&op, &format!("up/{TRASH_DIR}/x.jpg"), Conflict::Replace, &mut Folders::new()).await;
         assert!(r.is_err(), "{r:?}");
         assert_eq!(world.up(), before, "{r:?}");
-        assert_eq!(world.wrote("in-way.jpg").as_deref(), Some(&b"there"[..]));
+        assert_eq!(world.wrote("x.jpg").as_deref(), Some(&b"there"[..]));
     });
 }

@@ -1409,7 +1409,7 @@ pub(crate) mod tests {
     /// Audit 2.29 (h): another computer is saving `shared/a.jpg` on the server, and its new
     /// version is on its way as `.a.jpg.eyecansee-new`. This computer opens the folder: the hidden
     /// file looked like the rest of a save cut short, and was deleted (the other computer's save
-    /// failed). `SAVING` knows only the saves of this process. Its date cannot tell: it is the
+    /// failed). `save_lock::saving_now` knows only the saves of this process. Its date cannot tell: it is the
     /// server's clock (LIST: in the server's time zone, to the minute), not this computer's.
     #[test]
     fn audit_2_29_h_upload_of_another_computer_left_alone() {

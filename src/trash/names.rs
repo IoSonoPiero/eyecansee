@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use super::{NAME_MAX, SAVING};
+use super::NAME_MAX;
 use crate::source::{name, parent, File, Store};
 
 /// Endings of the hidden names an image has while it is saved over itself (`loader::replace`):
@@ -194,22 +194,21 @@ pub fn saved_image(name: &str) -> &str {
 }
 
 /// The image the hidden file `own` of `dir` belongs to: its name; for a cut name, the one among
-/// `names` (and the images being saved there) that gives it.
-pub(super) fn owner(dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
+/// `names` (and the images of `op` being saved there) that gives it.
+pub(super) fn owner(op: &Store, dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
     let (n, cut) = inner(own)?;
     if !cut {
         return Some(n.to_string());
     }
     let end = ENDS.into_iter().find(|end| own.ends_with(end))?;
-    let saving: Vec<String> = SAVING.lock().unwrap().iter().filter(|p| parent(p) == dir).map(|p| name(p).to_string()).collect();
-    names.iter().chain(&saving).find(|n| is_hidden(own, n, end)).cloned()
+    names.iter().chain(&crate::save_lock::names_in(op, dir)).find(|n| is_hidden(own, n, end)).cloned()
 }
 
 impl Store {
     /// `owner`, with two more places to find a cut name in: the names the sidecars of the photos
     /// `names` would have, and those of the jobs of this computer cut short (`save_lock::left_name`).
     pub(super) fn owner(&self, dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
-        owner(dir, own, names).or_else(|| {
+        owner(self, dir, own, names).or_else(|| {
             let end = ENDS.into_iter().find(|end| own.ends_with(end))?;
             let is = |n: &str| is_hidden(own, n, end);
             let side = names.iter().flat_map(|n| crate::sidecar::names(n)).find(|n| is(n));
@@ -223,14 +222,14 @@ pub(crate) fn hidden_cut(own: &str) -> bool {
     ENDS.iter().any(|end| 1 + own.len() + end.len() > HIDDEN_MAX)
 }
 
-/// Is the hidden file `file` of `dir` that of an image this process is saving (`SAVING`)?
+/// Is the hidden file `file` of `dir` that of an image this process is saving (`save_lock::saving`)?
 /// `Store::recover` leaves it alone, so a listing need not even look (audit 2.24).
-pub(crate) fn being_saved(dir: &str, file: &File) -> bool {
-    image_of(dir, file).is_some_and(|image| SAVING.lock().unwrap().contains(&image))
+pub(crate) fn being_saved(op: &Store, dir: &str, file: &File) -> bool {
+    image_of(op, dir, file).is_some_and(|image| crate::save_lock::saving_now(op, &image))
 }
 
 /// The path of the image of `dir` whose save made the hidden file `file`; `None` for a cut name
 /// that no save of this process tells (`owner`).
-pub(crate) fn image_of(dir: &str, file: &File) -> Option<String> {
-    owner(dir, name(&file.path), &HashSet::new()).map(|image| format!("{dir}{image}"))
+pub(crate) fn image_of(op: &Store, dir: &str, file: &File) -> Option<String> {
+    owner(op, dir, name(&file.path), &HashSet::new()).map(|image| format!("{dir}{image}"))
 }

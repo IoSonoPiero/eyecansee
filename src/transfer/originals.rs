@@ -130,7 +130,7 @@ async fn links_into(clip: &Clip, (to, server): (&Store, &crate::ftp::Server), sr
 /// original. A source that cannot rename stops too: it cannot be told. A folder `dest` still
 /// listed but no longer to be entered while the original is aside, and again once it is back, is
 /// a link to it (audit F.1 of 27/11): a link stays listed when what it leads to is gone.
-/// Meanwhile the original put aside is held as one being saved (`SAVING`): a listing of its folder
+/// Meanwhile the original put aside is held as one being saved (`save_lock::saving`): a listing of its folder
 /// (the grid reads it again) would give it its name back halfway (`Store::recover`, which puts
 /// back one left by a move stopped there, audit F.7 of 27/11), and it would be told as not the same.
 pub(super) async fn not_the_same(from: &Store, src: &str, to: &Store, dest: &str) -> Result<(), Error> {

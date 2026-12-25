@@ -62,7 +62,7 @@ pub type Chunks = tokio::sync::mpsc::Sender<std::io::Result<Bytes>>;
 /// Size of the chunks read from disks and servers.
 const CHUNK: u64 = 1 << 20;
 
-pub use crate::trash::{android_trashed, aside_name, free_name, free_name_by, in_trash, is_taken, is_trash, leftover, listed_in, of_trash, restore_place, same_name, save_names, saved_image, shown, taken_as, trash_of, Conflict, Deletion, SAVING, TRASH_DIR};
+pub use crate::trash::{android_trashed, aside_name, free_name, free_name_by, in_trash, is_taken, is_trash, leftover, listed_in, of_trash, restore_place, same_name, save_names, saved_image, shown, taken_as, trash_of, Conflict, Deletion, TRASH_DIR};
 
 #[cfg(test)]
 thread_local! {
@@ -301,7 +301,7 @@ mod tests {
 
     /// Audit 2.24: a hidden file of a save in a folder makes a listing read it once more to tidy
     /// up (`recover`), and again only when that changed something. The new file of a save on
-    /// its way (in `SAVING`) is not even looked at; an original that stays hidden (its image is
+    /// its way (`save_lock::saving`) is not even looked at; an original that stays hidden (its image is
     /// there, and here nobody has said where it goes: `save_left`) costs the read of the names, not a second listing.
     #[test]
     fn audit_2_24_hidden_file_of_a_save_read_once() {
@@ -323,9 +323,9 @@ mod tests {
             let l = rt.block_on(op.list(dir)).unwrap();
             (l.files.len(), LISTINGS.with(|n| n.get()) + FOLDERS_READ.with(|n| n.get()))
         };
-        SAVING.lock().unwrap().insert("saving-2-24/a.jpg".into());
+        let save = crate::save_lock::saving(&op, vec!["saving-2-24/a.jpg".into()]);
         let saving = reads("saving-2-24/");
-        SAVING.lock().unwrap().remove("saving-2-24/a.jpg");
+        drop(save);
         let aside = reads("aside-2-24/");
         let cut = reads("cut-2-24/");
         // (files, folder reads): a save on its way, one listing; an original left hidden, a
