@@ -276,8 +276,7 @@ fn objects_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
             }
             Hold::Pan { at, k, from } => w.view = Some((*at - (s - *from) / *k, *k)),
             Hold::Marquee { .. } => {}
-            // By hand: a point more where the pointer went (one every point and a half of the screen).
-            Hold::Draw { kind: Kind::Pen, index: Some(i), .. } => geom::pen_to(&mut w.doc.objects[*i], p, 1.5 / view.k),
+            Hold::Draw { kind: Kind::Pen, from, index } => by_hand(ui, w, view, *from, index, s),
             Hold::Draw { kind, from, index } => match (geom::drawn(*kind, *from, p, angle, w.style(*kind), square), *index) {
                 (Some(o), Some(i)) => w.doc.objects[i] = geom::redrawn(&mut w.doc.objects[i], o),
                 (Some(o), None) => {
@@ -304,6 +303,24 @@ fn objects_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view:
     }
     if response.hovered() {
         wheel(ui, w, view, rect, false);
+    }
+}
+
+/// A line by hand from `from`, the object `index` once it has two points: a point more everywhere the
+/// pointer went in this pass, not only where it is (`s`), one every point and a half of the screen.
+fn by_hand(ui: &egui::Ui, w: &mut Window, view: &View, from: Pt, index: &mut Option<usize>, s: Pos2) {
+    let mut path = ui.input(crate::input_hook::drag_path);
+    if path.is_empty() {
+        path.push(s);
+    }
+    for s in path {
+        let p = view.doc(s, w.doc.angle);
+        if let Some(i) = *index {
+            geom::pen_to(&mut w.doc.objects[i], p, 1.5 / view.k);
+        } else if let Some(o) = geom::drawn(Kind::Pen, from, p, w.doc.angle, w.style(Kind::Pen), false) {
+            w.doc.objects.push(o);
+            *index = Some(w.doc.objects.len() - 1);
+        }
     }
 }
 
@@ -1002,5 +1019,40 @@ mod keys {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A line by hand goes through every place the pointer went, also when a slow frame brings many
+    /// of its moves at once: it cut straight to the last one. No further than where it is let go.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn line_by_hand_in_a_slow_frame() {
+        use crate::edit::doc::Shape;
+        use egui::Event::PointerMoved;
+        if own_folder("edit_page::canvas::keys::line_by_hand_in_a_slow_frame") {
+            return;
+        }
+        let mut h = slow_editor("slow-pen", Tool::Draw(Kind::Pen));
+        let c = middle(&h);
+        // Half a circle.
+        let at = |k: usize| c + 60.0 * egui::Vec2::angled(std::f32::consts::PI * k as f32 / 12.0);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let moves = |from: usize, to: usize| (from..=to).map(|k| PointerMoved(at(k))).collect::<Vec<_>>();
+        let quick: Vec<Vec<egui::Event>> = moves(1, 12).into_iter().map(|e| vec![e]).chain([vec![button(at(12), false)]]).collect();
+        let last = |from| [moves(from, 12), vec![button(at(12), false), PointerMoved(at(0))]].concat();
+        let mut drawn = |frames: Vec<Vec<egui::Event>>| {
+            h.app.editor.as_mut().unwrap().doc.objects.clear();
+            h.frame(vec![PointerMoved(at(0))]);
+            h.frame(vec![button(at(0), true)]);
+            frames.into_iter().for_each(|events| h.frame(events));
+            (0..60).for_each(|_| h.frame(Vec::new()));
+            match h.app.editor.as_ref().unwrap().doc.objects.as_slice() {
+                [o] => if let Shape::Pen(points) = &o.shape { points.clone() } else { panic!("not a line by hand: {o:?}") },
+                other => panic!("not one line: {other:?}"),
+            }
+        };
+        let quick = drawn(quick);
+        assert!(quick.len() >= 12, "the line has {} points", quick.len());
+        assert_eq!(drawn(vec![moves(1, 12), vec![button(at(12), false)]]), quick, "drawn in one frame");
+        assert_eq!(drawn(vec![moves(1, 4), last(5)]), quick, "the last moves in the frame the button is let go");
     }
 }

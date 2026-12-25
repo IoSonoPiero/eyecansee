@@ -165,6 +165,30 @@ pub(crate) fn drag_moved(ui: &egui::Ui, response: &egui::Response) -> Option<egu
     })
 }
 
+/// Where the pointer went in this pass in a drag of the left button, move by move, up to where it was
+/// first let go: a slow frame brings many moves at once, and may go on after the drag.
+pub(crate) fn drag_path(i: &egui::InputState) -> Vec<egui::Pos2> {
+    let (mut path, mut pressed_here) = (Vec::new(), false);
+    for e in &i.events {
+        match e {
+            egui::Event::PointerMoved(at) => path.push(*at),
+            egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, .. } => {
+                path.clear();
+                pressed_here = true;
+            }
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, .. } => {
+                path.push(*pos);
+                // Pressed in this pass too: a click, and the drag may come after it.
+                if !pressed_here {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    path
+}
+
 /// `Response::interact_pointer_pos`, where a button of the mouse was let go in this pass: at the end
 /// of a slow frame (`PointerState::interact_pos`) the pointer may have gone on to somewhere else.
 pub(crate) fn dragged_to(ui: &egui::Ui, response: &egui::Response) -> Option<egui::Pos2> {

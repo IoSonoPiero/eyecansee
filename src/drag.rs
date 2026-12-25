@@ -570,6 +570,35 @@ pub(crate) mod tests {
         assert!(wrong.is_empty(), "not a.png and b.png: {wrong:#?}");
     }
 
+    /// Esc gives up the rectangle, drawn from the edge of a cell as from the empty space: the pointer
+    /// goes on and marks nothing more. From the edge of a cell it went on.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn esc_gives_up_the_rectangle() {
+        if own_folder("drag::tests::esc_gives_up_the_rectangle") {
+            return;
+        }
+        let mut h = Harness::new(&folder("drag-esc", &["a.png", "b.png", "c.png"]));
+        h.until(|a| a.files().len() == 3, "the three pictures listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        let empty = Pos2::new(c[0].left() + 2.0, c[0].bottom() + 60.0);
+        let got = [empty, c[0].left_center() + vec2(2.0, 0.0)].map(|from| {
+            h.app.marked.clear();
+            drag_to(&mut h, from, c[1].center());
+            assert!(h.app.band.is_some() && marked(&h) == ["a.png", "b.png"], "no rectangle from {from:?}: {:?}", marked(&h));
+            h.key(eframe::egui::Key::Escape);
+            let at_esc = (marked(&h), h.app.band.is_some());
+            h.frame(vec![Event::PointerMoved(c[2].center())]);
+            h.frame(vec![Event::PointerButton { pos: c[2].center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+            let end = marked(&h);
+            (0..40).for_each(|_| h.frame(Vec::new()));
+            (at_esc, end)
+        });
+        assert_eq!(got[0], ((got[0].1.clone(), false), got[0].1.clone()), "from the empty space Esc does not give it up");
+        assert_eq!(got[1], got[0], "from the edge of a cell, not as from the empty space");
+    }
+
     /// The items dropped go into the folder under the pointer when the button is let go: not into the
     /// one of the frame before, nor into the one the pointer has gone on to when a slow frame ends.
     #[test]

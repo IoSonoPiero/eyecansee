@@ -202,8 +202,10 @@ impl App {
         // Dragged, it draws a rectangle that selects the cells it touches.
         let background = ui.interact(ui.max_rect(), ui.scope_id().with("grid-background"), Sense::click_and_drag());
         let band = (background.drag_started(), background.dragged(), crate::input_hook::at_move(ui.ctx()).command);
-        // Given up (Esc): let go, it ends once it has marked what it touches (`drag_band`).
-        if background.drag_stopped() && !ui.input(|i| i.pointer.primary_released()) {
+        // Given up (Esc), from the edge of a cell too, whose drag is not of the background: let go, it
+        // ends once it has marked what it touches (`drag_band`).
+        let (esc, let_go) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.pointer.primary_released()));
+        if esc || (background.drag_stopped() && !let_go) {
             self.band = None;
         }
         background.context_menu(|ui| {
