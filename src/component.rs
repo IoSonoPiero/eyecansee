@@ -348,7 +348,7 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
 /// never expands on the disk.
 fn fetch(c: &Component, agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Result<(), String> {
     let what = format!("component {}", c.kind);
-    let body = agent.get(c.url).call().map_err(|e| dl::request(&what, &e))?.into_body().into_reader();
+    let body = agent.get(c.url).call().map_err(|e| dl::request(&what, c.url, &e))?.into_body().into_reader();
     // One byte more than expected is enough to know it is too large.
     let mut hashed = Hashed { inner: body.take(c.size + 1), ctx: ring::digest::Context::new(&ring::digest::SHA256), done };
     let mut out = std::fs::File::create(to).map_err(|e| dl::local(&what, &e))?;

@@ -355,7 +355,7 @@ pub fn check(kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Opt
 /// `check`, the latest release asked at `latest` (the tests' own server).
 fn check_at(latest: &str, kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Option<Ready>, String> {
     let agent = agent();
-    let text = agent.get(latest).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", &e))?;
+    let text = agent.get(latest).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", latest, &e))?;
     let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| dl::other("update: the release", e))?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
     let version = tag.trim_start_matches('v');
@@ -378,11 +378,12 @@ fn check_at(latest: &str, kind: Kind, current: &str, downloading: &AtomicUsize) 
     // It only catches a broken download: whoever can upload the file sets the digest too. The
     // signature is what proves the file comes from the developer.
     let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).ok_or_else(|| said("update-no-sha", name))?;
+    let signature = signature_url(assets, name, tag)?;
     let minisig = agent
-        .get(signature_url(assets, name, tag)?)
+        .get(signature)
         .call()
         .and_then(|mut r| r.body_mut().read_to_string())
-        .map_err(|e| dl::request("update: the signature", &e))?;
+        .map_err(|e| dl::request("update: the signature", signature, &e))?;
     let signed = |path: &Path| {
         let mut f = std::fs::File::open(path).map_err(|e| dl::local("update", &e))?;
         verify_signature(&mut f, &minisig, name, version, PUBLIC_KEYS)
@@ -582,7 +583,7 @@ fn download(
 ) -> Result<(), String> {
     let part = file.with_extension("part");
     let r = (|| {
-        let mut body = agent.get(url).call().map_err(|e| dl::request("update", &e))?.into_body().into_reader();
+        let mut body = agent.get(url).call().map_err(|e| dl::request("update", url, &e))?.into_body().into_reader();
         let mut out = std::fs::File::create(&part).map_err(|e| dl::local("update", &e))?;
         let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
         let mut buf = vec![0; 1 << 16];
