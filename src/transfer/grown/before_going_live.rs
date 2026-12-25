@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::source::Deletion;
-use crate::transfer::last_look::{AHEAD, ALONE, ASKED, NEVER};
+use crate::transfer::last_look::{AHEAD, ASKED, NEVER, SIZES};
 
 /// `paths` moved from `op` into `to`.
 async fn moved(op: &Store, base: &str, paths: &[String], (to, to_base, dir): (&Store, &str, &str), choices: &HashMap<String, Choice>) -> (Result<(), Error>, Progress, Duration) {
@@ -15,9 +15,9 @@ async fn moved(op: &Store, base: &str, paths: &[String], (to, to_base, dir): (&S
     (r, p, start.elapsed())
 }
 
-/// The time of moving `SPB_FILES` (300) files of 20 KB from a real server to this computer, a folder
-/// and files chosen one by one: the originals not looked at, as before D330, each at its turn, and
-/// while the one before goes, `SPB_ROUNDS` (3) times in turn.
+/// The time of moving `SPB_FILES` (300) files of `SPB_SIZE` (20000) bytes from a real server to this
+/// computer, a folder and files chosen one by one: the originals not looked at, as before D330,
+/// looked at for their sizes, and for their dates too (D334), `SPB_ROUNDS` (3) times in turn.
 /// `EYECANSEE_SFTP=sftp://user:password@host:port/folder/` or `EYECANSEE_FTP=ftp://…`
 /// `cargo test spb_move_speed_live -- --ignored --nocapture`
 #[test]
@@ -25,11 +25,11 @@ async fn moved(op: &Store, base: &str, paths: &[String], (to, to_base, dir): (&S
 fn spb_move_speed_live() {
     use futures_util::StreamExt;
     let number = |var: &str, usual: usize| std::env::var(var).map_or(usual, |s| s.parse().unwrap());
-    let (files, rounds) = (number("SPB_FILES", 300), number("SPB_ROUNDS", 3));
+    let (files, rounds, size) = (number("SPB_FILES", 300), number("SPB_ROUNDS", 3), number("SPB_SIZE", 20_000));
     let var = if std::env::var("EYECANSEE_SFTP").is_ok() { "EYECANSEE_SFTP" } else { "EYECANSEE_FTP" };
     let d = Folders::new("speed");
     let mut took: HashMap<(bool, usize), Vec<f64>> = HashMap::new();
-    let ways = [(NEVER, "not looked at"), (ALONE, "each at its turn"), (AHEAD, "while the one before goes")];
+    let ways = [(NEVER, "not looked at"), (SIZES, "their sizes"), (AHEAD, "their sizes and dates")];
     rt().block_on(async {
         let (op, home, _) = crate::kept::tests::server(var).await;
         let top = format!("{home}eyecansee-spb-{}/", std::process::id());
@@ -40,7 +40,7 @@ fn spb_move_speed_live() {
                 let from = format!("{top}{round}-{i}/");
                 op.create_dir(&from).await.unwrap();
                 let paths: Vec<String> = (0..files).map(|n| format!("{from}{n:04}.jpg")).collect();
-                let made: Vec<_> = futures_util::stream::iter(&paths).map(|f| op.write_chunks(f, 20_000, crate::replace::whole(vec![7; 20_000]))).buffer_unordered(4).collect().await;
+                let made: Vec<_> = futures_util::stream::iter(&paths).map(|f| op.write_chunks(f, size as u64, crate::replace::whole(vec![7; size]))).buffer_unordered(4).collect().await;
                 let made = made.into_iter().find_map(Result::err);
                 let to = format!("to/{round}-{i}");
                 std::fs::create_dir_all(d.0.join(&to)).unwrap();
@@ -61,7 +61,7 @@ fn spb_move_speed_live() {
         println!("{top:?} deleted: {}", !op.exists(top.trim_end_matches('/')).await);
     });
     for whole in [true, false] {
-        println!("{var}, {files} files of 20 KB, {}:", if whole { "their folder" } else { "one by one" });
+        println!("{var}, {files} files of {size} bytes, {}:", if whole { "their folder" } else { "one by one" });
         let mean = |way| took[&(whole, way)].iter().sum::<f64>() / took[&(whole, way)].len() as f64;
         for (way, what) in ways {
             println!("  {what}: {:.1?} s, mean {:.2} s ({:+.1}%)", took[&(whole, way)], mean(way), (mean(way) / mean(NEVER) - 1.0) * 100.0);

@@ -6,6 +6,8 @@ use super::*;
 use crate::replaced::Replaced;
 use crate::source::Deletion;
 
+const CHANGED: &str = "error-file-changed";
+
 /// The first file copied, the next one under way.
 fn first_there(p: &Progress) -> bool {
     p.files.load(Ordering::Relaxed) >= 1
@@ -24,6 +26,12 @@ async fn sftp(files: &[(&str, &str)]) -> (Store, Arc<fake::World>) {
 
 fn set(world: &fake::World, name: &str, data: &[u8]) {
     *world.written.lock().unwrap().get_mut(&format!("/up/{name}")).unwrap() = data.to_vec();
+}
+
+/// `set`, with the date of a file written since.
+fn set_dated(world: &fake::World, name: &str, data: &[u8]) {
+    set(world, name, data);
+    world.dates.lock().unwrap().insert(format!("/up/{name}"), 1_700_000_009);
 }
 
 /// Files chosen one by one, their originals going together at the end: the one written longer and
@@ -73,18 +81,19 @@ fn spb_a_file_not_told_stays() {
 }
 
 /// The copy had replaced a file: that one is back from the trash. One deleted for good cannot come
-/// back: the copy stays, and so does the original.
+/// back: the copy stays, and so does the original, counted as copied and not moved. Written longer
+/// since, or as long as before.
 #[test]
 fn spb_the_file_it_replaced_comes_back() {
-    for trash in [true, false] {
-        let d = Folders::new(&format!("back-{trash}"));
+    for (trash, now, why) in [(true, "photo, more", GREW), (false, "photo, more", GREW), (true, "PHOTO", CHANGED), (false, "PHOTO", CHANGED)] {
+        let d = Folders::new(&format!("back-{trash}-{}", now.len()));
         d.write("to/aa.jpg", b"the old one");
         rt().block_on(async {
             let (op, world) = sftp(&[("aa.jpg", "photo"), ("bb.jpg", "other")]).await;
             let how = if trash { Replaced::Into(Deletion::TrashFolder) } else { Replaced::Deleted };
-            let (_, r, p) = pasted_as(op, &d.store("to"), (&["up/aa.jpg", "up/bb.jpg"], true, how), first_there, || set(&world, "aa.jpg", b"photo, more")).await;
-            assert_eq!((r, world.wrote("aa.jpg").as_deref()), (Ok(()), Some(&b"photo, more"[..])));
-            let (left, there) = if trash { (vec![("up/aa.jpg".to_string(), GREW)], "the old one") } else { (vec![], "photo") };
+            let (_, r, p) = pasted_as(op, &d.store("to"), (&["up/aa.jpg", "up/bb.jpg"], true, how), first_there, || set_dated(&world, "aa.jpg", now.as_bytes())).await;
+            assert_eq!((r, world.wrote("aa.jpg").as_deref()), (Ok(()), Some(now.as_bytes())));
+            let (left, there) = if trash { (vec![("up/aa.jpg".to_string(), why)], "the old one") } else { (vec![], "photo") };
             assert_eq!((not_read(&p), d.text("to/aa.jpg").as_deref()), (left, Some(there)));
             assert_eq!((d.names("to"), p.kept.load(Ordering::Relaxed)), (vec!["aa.jpg".to_string(), "bb.jpg".into()], usize::from(!trash)));
         });
@@ -135,22 +144,16 @@ fn spb_a_server_without_size_is_asked_its_listing() {
     assert!(d.read("to/nosize/b.jpg").is_some() && seen.deleted("nosize", "b.jpg"));
 }
 
-const CHANGED: &str = "error-file-changed";
-
 /// Written in after its copy and as long as before, as an `.xmp` whose stars went from 3 to 4: its
-/// date tells it (D334), in a folder and chosen alone, and it stays, named. One the server dates in
-/// two ways, never touched, goes.
+/// date tells it (D334), in a folder and chosen alone, and it stays, named.
 #[test]
 fn spd_a_file_of_the_same_size_changed_stays_on_sftp() {
     for whole in [true, false] {
         let d = Folders::new(&format!("date-{whole}"));
         rt().block_on(async {
-            let (op, world) = sftp(&[("aa.jpg", "photo"), ("aa.jpg.xmp", "stars 3"), ("bb.jpg", "other"), ("odd.jpg", "third")]).await;
+            let (op, world) = sftp(&[("aa.jpg", "photo"), ("aa.jpg.xmp", "stars 3"), ("bb.jpg", "other")]).await;
             let first = world.names("up").iter().filter(|n| ["a.jpg", "full-b.jpg"].contains(&n.as_str())).count();
-            let change = || {
-                set(&world, "aa.jpg.xmp", b"stars 4");
-                world.dates.lock().unwrap().extend([("/up/aa.jpg.xmp".to_string(), 1_700_000_009), ("/up/odd.jpg".into(), 1_700_000_009)]);
-            };
+            let change = || set_dated(&world, "aa.jpg.xmp", b"stars 4");
             let paths: &[&str] = if whole { &["up/"] } else { &["up/aa.jpg", "up/bb.jpg"] };
             // In the folder the sidecar is copied before the second photo counted.
             let begun = |p: &Progress| p.files.load(Ordering::Relaxed) >= if whole { first + 3 } else { 1 };
@@ -160,33 +163,51 @@ fn spd_a_file_of_the_same_size_changed_stays_on_sftp() {
             let there = d.names(if whole { "to/up" } else { "to" });
             assert!(there.contains(&"aa.jpg".to_string()) && !there.contains(&"aa.jpg.xmp".to_string()), "{there:?}");
             assert!(world.wrote("aa.jpg").is_none() && world.wrote("bb.jpg").is_none());
-            assert_eq!(world.wrote("odd.jpg").is_some(), !whole);
         });
     }
 }
 
-/// On an FTP server with MLST, a folder and files chosen one by one.
+/// A server that dates its files in one way in a listing and in another when asked: nobody touched
+/// them, and a folder goes, all of it.
+#[test]
+fn spd_a_server_with_two_dates_for_a_file_is_told_by_the_sizes() {
+    let d = Folders::new("two-dates");
+    rt().block_on(async {
+        let (op, world) = sftp(&[("aa.jpg", "photo"), ("bb.jpg", "other")]).await;
+        world.first_dates.store(true, Ordering::SeqCst);
+        world.dates.lock().unwrap().extend(world.names("up").into_iter().map(|n| (format!("/up/{n}"), 1_700_000_009)));
+        let (gone, r, p) = pasted(op, &d.store("to"), &["up/"], true, first_there, || {}).await;
+        assert_eq!((r, not_read(&p), gone), (Ok(()), vec![], vec!["up/".to_string()]));
+        assert!(world.wrote("aa.jpg").is_none() && world.wrote("bb.jpg").is_none());
+        assert_eq!((d.text("to/up/aa.jpg").as_deref(), p.kept.load(Ordering::Relaxed)), (Some("photo"), 0));
+    });
+}
+
+/// On an FTP server: with MLST, a folder and files chosen one by one, one so small that it may be a
+/// link and one that cannot; without MLST only the size tells, and it goes (D336).
 #[test]
 fn spd_a_file_of_the_same_size_changed_stays_on_ftp() {
-    for whole in [true, false] {
-        let d = Folders::new(&format!("date-ftp-{whole}"));
+    for (whole, long, dated) in [(true, 5, true), (false, 5, true), (true, 5000, true), (false, 5000, true), (false, 5, false), (false, 5000, false)] {
+        let d = Folders::new(&format!("date-ftp-{whole}-{long}-{dated}"));
         std::fs::create_dir(d.0.join("disk")).unwrap();
         let date = |s: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + s);
         for name in ["a.jpg", "b.jpg", "c.jpg"] {
-            d.write(&format!("disk/{name}"), b"photo");
+            d.write(&format!("disk/{name}"), &vec![b'p'; long]);
             crate::source::set_modified(&d.0.join("disk").join(name), date(1)).unwrap();
         }
         let (target, seen) = crate::ftp::tests::fake::start();
         *seen.disk.lock().unwrap() = Some(d.0.join("disk"));
-        [&seen.disk_dated, &seen.tells].iter().for_each(|on| on.store(true, Ordering::SeqCst));
+        [&seen.disk_dated, &seen.tells].iter().for_each(|on| on.store(dated, Ordering::SeqCst));
         let op = Store::Ftp(crate::ftp::Server::shared(target));
         let change = || {
-            d.write("disk/a.jpg", b"PHOTO");
+            d.write("disk/a.jpg", &vec![b'P'; long]);
             crate::source::set_modified(&d.0.join("disk/a.jpg"), date(9)).unwrap();
         };
         let paths: &[&str] = if whole { &["disk/"] } else { &["disk/a.jpg", "disk/b.jpg", "disk/c.jpg"] };
         let (_, r, p) = rt().block_on(pasted(op, &d.store("to"), paths, true, first_there, change));
-        assert_eq!((r, not_read(&p)), (Ok(()), vec![("disk/a.jpg".to_string(), CHANGED)]));
-        assert_eq!((d.names("disk"), d.names(if whole { "to/disk" } else { "to" })), (vec!["a.jpg".to_string()], vec!["b.jpg".to_string(), "c.jpg".into()]));
+        let a = dated.then(|| "a.jpg".to_string());
+        assert_eq!((r, not_read(&p)), (Ok(()), a.iter().map(|a| (format!("disk/{a}"), CHANGED)).collect()));
+        let there: Vec<String> = ["a.jpg", "b.jpg", "c.jpg"].iter().filter(|n| Some(n.to_string()) != a).map(|n| n.to_string()).collect();
+        assert_eq!((d.names("disk"), d.names(if whole { "to/disk" } else { "to" })), (Vec::from_iter(a), there));
     }
 }

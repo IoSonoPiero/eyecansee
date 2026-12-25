@@ -6,16 +6,21 @@ use suppaftp::{FtpError, Status};
 
 use super::listing::fact;
 use super::{Conn, Server, abs, after, error, waited};
-use crate::source::Error;
+use crate::source::{Error, SILENT};
 
 impl Server {
-    /// The size and the date (`size_and_date`) MLST gives in one answer; `None` without it.
-    pub(crate) async fn facts(&self, path: &str) -> Option<(u64, String)> {
+    /// The size and the date (`size_and_date`) MLST gives in one answer; `None` without
+    /// both. An error only when nothing answers at all: SIZE would wait as long again.
+    pub(crate) async fn facts(&self, path: &str) -> Result<Option<(u64, String)>, Error> {
         if self.no_mlst.load(Ordering::Relaxed) {
-            return None;
+            return Ok(None);
         }
-        let line = self.mlst(path).await.ok()??;
-        Some((fact(&line, "size")?.parse().ok()?, fact(&line, "modify")?.to_string()))
+        let line = match self.mlst(path).await {
+            Err(e) if e.0 == SILENT => return Err(e),
+            line => line.ok().flatten(),
+        };
+        let both = |line: String| Some((fact(&line, "size")?.parse().ok()?, fact(&line, "modify")?.to_string()));
+        Ok(line.and_then(both))
     }
 
     /// One command (MLST), or SIZE and MDTM where the server has not that one. No size where it

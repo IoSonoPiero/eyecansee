@@ -96,10 +96,16 @@ fn spt_a_file_arrives_whole() {
 }
 
 /// A file moved, longer once its copy ended, while the one after it is copied: it stays, named, and
-/// nothing of it is left on the other phone (D330); the other goes.
+/// nothing of it is left on the other phone (D330); the other goes. One as long as before goes too:
+/// on a phone the size alone tells (D334).
 #[test]
 fn spt_a_file_grown_after_its_copy_stays() {
-    let v = Phones::new("after");
+    grown_after("after", b"photo, more", true);
+    grown_after("after-same", b"PHOTO", false);
+}
+
+fn grown_after(what: &str, now: &[u8], stays: bool) {
+    let v = Phones::new(what);
     std::fs::create_dir(v.root.join("a/DCIM/f")).unwrap();
     std::fs::write(v.file("a", "f/a.jpg"), b"photo").unwrap();
     std::fs::write(v.file("a", "f/b.mp4"), long()).unwrap();
@@ -113,13 +119,13 @@ fn spt_a_file_grown_after_its_copy_stays() {
             () = async { while p.files.load(std::sync::atomic::Ordering::Relaxed) == 0 { tokio::task::yield_now().await } } => {}
             r = &mut pasting => panic!("ended before its start: {r:?}"),
         }
-        std::fs::write(v.file("a", "f/a.jpg"), b"photo, more").unwrap();
+        std::fs::write(v.file("a", "f/a.jpg"), now).unwrap();
         pasting.await
     });
     let failed: Vec<_> = p.failed.lock().unwrap().iter().map(|(path, e)| (path.clone(), e.0)).collect();
-    assert_eq!((r, failed), (Ok(()), vec![(format!("{DCIM}f/a.jpg"), "error-file-grew")]));
-    assert_eq!(std::fs::read(v.file("a", "f/a.jpg")).ok().as_deref(), Some(&b"photo, more"[..]));
-    assert!(!v.file("a", "f/b.mp4").exists() && v.file("b", "f/b.mp4").exists() && !v.file("b", "f/a.jpg").exists());
+    assert_eq!((r, failed), (Ok(()), if stays { vec![(format!("{DCIM}f/a.jpg"), "error-file-grew")] } else { vec![] }));
+    assert_eq!(std::fs::read(v.file("a", "f/a.jpg")).ok().as_deref(), stays.then_some(now));
+    assert!(!v.file("a", "f/b.mp4").exists() && v.file("b", "f/b.mp4").exists() && v.file("b", "f/a.jpg").exists() != stays);
 }
 
 /// A file that became larger, or smaller, after its size was read, while the one before it is

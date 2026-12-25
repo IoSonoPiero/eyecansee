@@ -27,13 +27,18 @@ impl Store {
     }
 
     /// `size` before a file is copied to be moved, with its date (Unix seconds) where a server gives
-    /// one to the second for no longer wait: SFTP in the same answer, FTP with MLST, asked beside.
+    /// one to the second: SFTP in the same answer, FTP with MLST, which has both. A small one is
+    /// asked its SIZE too: it may be a link, and MLST may give the size of that.
     pub(crate) async fn size_dated(&self, path: &str) -> Result<(u64, Option<i64>), Error> {
         match self {
             Store::Sftp(_) => self.stamp(path).await.map(|s| (s.size.unwrap_or(0), s.modified.parse().ok())),
             Store::Ftp(server) => {
-                let (size, facts) = tokio::join!(self.size(path), server.facts(path));
-                Ok((size?, facts.and_then(|(_, date)| mlst_seconds(&date))))
+                let facts = crate::place_watch::watched(self.place(path), server.facts(path)).await?;
+                let size = match &facts {
+                    Some((size, _)) if *size > crate::ftp::LINK_SIZE => *size,
+                    _ => self.size(path).await?,
+                };
+                Ok((size, facts.and_then(|(_, date)| mlst_seconds(&date))))
             }
             _ => Ok((self.size(path).await?, None)),
         }
@@ -44,7 +49,7 @@ impl Store {
     pub(crate) async fn size_dated_now(&self, path: &str, was: (u64, Option<i64>)) -> Result<(u64, Option<i64>), Error> {
         match self {
             Store::Sftp(_) => self.size_dated(path).await,
-            Store::Ftp(server) if was.1.is_some() => match server.facts(path).await {
+            Store::Ftp(server) if was.1.is_some() => match crate::place_watch::watched(self.place(path), server.facts(path)).await? {
                 Some((size, date)) if size == was.0 => Ok((size, mlst_seconds(&date))),
                 _ => Ok((self.size(path).await?, None)),
             },

@@ -155,6 +155,8 @@ pub struct World {
     pub untold: Mutex<HashSet<String>>,
     /// The dates of the files changed meanwhile, by path.
     pub dates: Mutex<HashMap<String, u32>>,
+    /// The listings give every file its first date, whatever `stat` says.
+    pub first_dates: std::sync::atomic::AtomicBool,
 }
 
 /// The connection in use ended, as by a line that drops: the server still answers on a new one.
@@ -441,8 +443,7 @@ impl russh_sftp::server::Handler for Sftp {
         let items = self.world.items(real.trim_start_matches('/'));
         let files = items.into_iter().map(|(name, item)| match item {
             Item::Dir => File::new(name, attrs(0o040_755, 4096)),
-            // One named "odd…" is listed with its first date, whatever `stat` says.
-            Item::File(declared, _) if name.starts_with("odd") => File::new(name, file_attrs(declared)),
+            Item::File(declared, _) if self.world.first_dates.load(Ordering::SeqCst) => File::new(name, file_attrs(declared)),
             Item::File(declared, _) => File::new(name, FileAttributes { mtime: Some(self.world.date(&format!("/{}/{name}", real.trim_matches('/')))), ..file_attrs(declared) }),
             Item::Link(_) | Item::FileLink(..) => File::new(name, attrs(0o120_777, LINK_SIZE)),
         });
@@ -630,7 +631,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), untold: Mutex::default(), dates: Mutex::default() });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default() });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

@@ -93,8 +93,6 @@ impl Last {
 /// cannot be told: whether it went. The error is the one that kept it there.
 pub(super) async fn delete(from: &Store, path: &str, p: &Progress) -> Result<bool, Error> {
     let (seen, next) = p.last.turn(path);
-    #[cfg(test)]
-    let next = next.filter(|_| ASKED.load(Ordering::Relaxed) == AHEAD);
     let seen = match seen {
         Some(seen) => seen,
         None => look(from, path, p).await?,
@@ -127,12 +125,28 @@ pub(super) async fn delete(from: &Store, path: &str, p: &Progress) -> Result<boo
 
 /// The size of the file `path`, about to be copied; for a move with its date (`Last::dated`).
 pub(super) async fn size(clip: &Clip, path: &str, p: &Progress) -> Result<u64, Error> {
-    if !clip.cut {
+    if !clip.cut || no_dates() {
         return clip.op.size(path).await;
     }
     let (size, date) = clip.op.size_dated(path).await?;
     date.into_iter().for_each(|date| p.last.dated(path, date));
     Ok(size)
+}
+
+/// Before a move copies `lists`: the dates its folders were listed with (`Store::walk`) are
+/// forgotten where the server, asked for the first file, says another one. It dates a file in two
+/// ways, and every original would be told changed: their sizes are left to tell.
+pub(super) async fn dates_agree(clip: &Clip, lists: &[super::List], p: &Progress) {
+    let first = {
+        let dates = p.last.dates.lock().unwrap();
+        let mut folders = lists.iter().filter(|l| l.first().is_some_and(|(s, _, _)| s.ends_with('/'))).flatten();
+        folders.find_map(|(s, _, size)| Some((s, *size, *dates.get(s)?)))
+    };
+    let Some((path, size, was)) = first else { return };
+    if no_dates() || clip.op.size_dated_now(path, (size, Some(was))).await.is_ok_and(|(_, now)| now.is_some_and(|now| now != was)) {
+        log!("move: {path:?} dated {was} when listed, otherwise when asked: by their sizes alone");
+        p.last.dates.lock().unwrap().clear();
+    }
 }
 
 /// What `path` is like now; an error when nobody says it.
@@ -154,14 +168,8 @@ async fn look(from: &Store, path: &str, p: &Progress) -> Result<Look, Error> {
         },
     };
     if now == size || now == NO_TRUE_SIZE {
-        let Some(was) = was.filter(|was| date.is_some_and(|date| date != *was)) else { return Ok(Look::Same) };
-        // As long as before, with another date: unless the listing still has that one, as of a
-        // server that dates a file in two ways.
-        let listed = from.list(&parent(path)).await?.files.into_iter().find(|f| f.path == path);
-        if listed.is_some_and(|f| f.size == size && f.modified.parse() == Ok(was)) {
-            return Ok(Look::Same);
-        }
-        return Ok(Look::Changed((FILE_CHANGED, format!("{}\u{1}", name(path)))));
+        let dated = was.zip(date).is_some_and(|(was, date)| was != date);
+        return Ok(if dated { Look::Changed((FILE_CHANGED, format!("{}\u{1}", name(path)))) } else { Look::Same });
     }
     // A server whose answers do not agree: nobody may have touched the file.
     if !matches!(from, Store::Mtp(_)) && in_listing(from, path).await?.get(path) == Some(&size) {
@@ -258,12 +266,22 @@ async fn can_return(away: Option<Away>) -> bool {
     tokio::task::spawn_blocking(move || crate::replaced::there(&away, &Trash::read(std::iter::once(&away)))).await.unwrap_or(false)
 }
 
-/// Measures only (`spb_move_speed_live`): as the app does, each at its turn, or not at all.
+/// Measures only (`spb_move_speed_live`): as the app does, for the sizes alone, or not at all.
 #[cfg(test)]
 pub(super) const AHEAD: usize = 0;
 #[cfg(test)]
-pub(super) const ALONE: usize = 1;
+pub(super) const SIZES: usize = 1;
 #[cfg(test)]
 pub(super) const NEVER: usize = 2;
 #[cfg(test)]
 pub(super) static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(AHEAD);
+
+/// Whether a measure leaves the dates out (`ASKED`).
+#[cfg(test)]
+fn no_dates() -> bool {
+    ASKED.load(Ordering::Relaxed) != AHEAD
+}
+#[cfg(not(test))]
+const fn no_dates() -> bool {
+    false
+}
