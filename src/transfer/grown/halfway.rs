@@ -97,19 +97,17 @@ fn half_moved_stopped_at_the_third_says_what_went() {
     told_right(&d, &FILES, &done);
 }
 
-/// A photo copied whole whose `.xmp` stops the move: both stay.
+/// A photo copied whole whose `.xmp` stops the move, its name taken meanwhile: both stay. (Cancel waits
+/// for the `.xmp`: `dates::tests::couples`.)
 #[test]
 fn half_moved_a_photo_stopped_at_its_xmp_says_what_went() {
     let d = made("xmp");
     d.write("from/y.jpg", b"made up y");
     d.write("from/y.jpg.xmp", &vec![7; BIG]);
-    let begun = |p: &Progress| {
-        let half = p.files.load(Ordering::Relaxed) == 2;
-        p.cancel.store(half, Ordering::Relaxed);
-        half
-    };
-    let done = rt().block_on(pasted(d.store("from"), &d.store("to"), &["x.jpg", "y.jpg"], true, begun, || {}));
+    let begun = |p: &Progress| p.files.load(Ordering::Relaxed) == 2;
+    let done = rt().block_on(pasted(d.store("from"), &d.store("to"), &["x.jpg", "y.jpg"], true, begun, || d.write("to/y.jpg.xmp", b"another's")));
     let files = ["x.jpg", "y.jpg"];
+    assert_eq!(done.1.as_ref().unwrap_err().0, "error-exists");
     assert_eq!((went(&d, &files), d.read("from/y.jpg.xmp").is_some()), (1, true));
     told_right(&d, &files, &done);
 }

@@ -68,7 +68,8 @@ type Late = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
 
 /// Tests: what a server does to these files once gvfs, or a phone, closed them; to `<file>/opening`,
 /// just before `file` is opened to be written; to `<file>/naming` and `<file>/named`, just before and
-/// after a new file of this computer gets its name (`replace::fresh`).
+/// after a new file of this computer gets its name (`replace::fresh`); to `<file>/arrived`, once a paste
+/// has told it whole, before the next one.
 #[cfg(test)]
 pub(crate) static LATE: std::sync::Mutex<Vec<Late>> = std::sync::Mutex::new(Vec::new());
 
