@@ -210,10 +210,14 @@ fn silence() {
 }
 
 /// STOR `path`: refused in `IN_REFUSED` (TFD) and for a name with `refused-` and the code (ALTFIL),
-/// else received (`receive`); `late-` and the code: taken, then refused, nothing of it kept.
+/// else received (`receive`); `late-` and the code: taken, then refused, nothing of it kept;
+/// `unanswered`: the connection closed instead of an answer.
 fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListener>, path: &str, seen: &Seen) -> std::io::Result<()> {
     if path.trim_start_matches('/').starts_with(&format!("{}/", super::IN_REFUSED)) {
         return say("553 not written");
+    }
+    if path.contains("unanswered") {
+        return Err(std::io::ErrorKind::ConnectionAborted.into());
     }
     let code = |how: &str| path.split_once(how).and_then(|(_, rest)| rest.get(..3)).map(|code| format!("{code} not written"));
     if let Some(answer) = code("refused-") {
@@ -296,8 +300,6 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 }
                 _ => say("550 no such file")?,
             },
-            // The connection closed instead of an answer.
-            "STOR" if path.contains("unanswered") => return Ok(()),
             "STOR" => stor(&mut say, data.take(), path, seen)?,
             "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
             "SIZE" if path.trim_matches('/') == "mute.jpg" => return Ok(()),
