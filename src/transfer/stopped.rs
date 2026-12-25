@@ -271,6 +271,110 @@ fn d16d_a_full_disk_live() {
     assert!(std::process::Command::new("umount").arg(&dir).status().unwrap().success());
 }
 
+/// A paste of a big photo of `size` over the one of a folder where no file can be made (SOSCHI,
+/// Piero, 25/12), stopped by `stop`: the file there stays whole, itself, as it was, and nothing is
+/// left on this computer of the new one. `begin`: done once everything is made, before the paste.
+#[cfg(unix)]
+fn stopped_closed(dir: &Path, stop: Stop, how: How, size: u64, begin: fn()) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let what = format!("{how:?} stopped by {stop:?} in a closed folder");
+    let (closed, from) = (dir.join("closed"), temp("from"));
+    std::fs::create_dir(&closed).unwrap();
+    // Made up: 5 MB, each part unlike the others.
+    let theirs: Vec<u8> = (0..5u32 << 18).flat_map(u32::to_le_bytes).collect();
+    let photo = closed.join("big.jpg");
+    std::fs::write(&photo, &theirs).unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    crate::source::set_modified(&photo, old).unwrap();
+    std::fs::set_permissions(&photo, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::File::create(from.join("big.jpg")).unwrap().set_len(size).unwrap();
+    let mode = |m| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    let is = || std::fs::metadata(&photo).map(|m| (m.ino(), m.mode(), m.uid(), m.gid(), m.modified().unwrap())).unwrap();
+    let before = is();
+    let clip = Clip { op: store(&from), base: "test-stopped-a://".into(), paths: vec!["big.jpg".into()], cut: how == MoveReplace, text: String::new() };
+    let choices = HashMap::from([("big.jpg".to_string(), Choice::Replace)]);
+    let (p, op) = (Progress::default(), store(&closed));
+    let go = std::sync::Arc::new(tokio::sync::Semaphore::new(if stop == Stop::Write { 1 } else { 0 }));
+    let halfway = async {
+        if stop == Stop::Write {
+            return;
+        }
+        // The copy waits after its second piece.
+        let wait = crate::test_wait::Wait::new();
+        while p.done.load(Ordering::Relaxed) == 0 {
+            wait.check(|| "a part of the photo read".into());
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        match stop {
+            Stop::Cancel => p.cancel.store(true, Ordering::Relaxed),
+            _ => std::fs::OpenOptions::new().write(true).open(from.join("big.jpg")).unwrap().set_len(1).unwrap(),
+        }
+        go.close();
+    };
+    begin();
+    let ((gone, r), ()) = rt().block_on(async { tokio::join!(Box::pin(crate::source::HALF_WAY.scope(go.clone(), run(&clip, &op, "test-stopped-b://", "", &choices, &p))), halfway) });
+    let failed = p.failed.lock().unwrap().clone();
+    assert!(if stop == Stop::Read { r.is_ok() && !failed.is_empty() } else { r.is_err() }, "{what}: {r:?}, {failed:?}");
+    assert!(gone.is_empty() && from.join("big.jpg").exists(), "{what}: the original gone");
+    let now = std::fs::read(&photo).unwrap();
+    assert!(now == theirs, "{what}: the file there has {} bytes, not its {}", now.len(), theirs.len());
+    assert_eq!(is(), before, "{what}: the file there");
+    assert_eq!(std::fs::read_dir(&closed).unwrap().count(), 1, "{what}");
+    assert_eq!(through_pc::staged_here(), 0, "{what}: left on this computer");
+    mode(0o755);
+    std::fs::remove_dir_all(&closed).unwrap();
+    std::fs::remove_dir_all(&from).unwrap();
+}
+
+/// Cancel half way, and an original that cannot be read to its end.
+#[cfg(unix)]
+#[test]
+fn soschi_a_paste_stopped_leaves_the_file_of_a_closed_folder() {
+    if crate::audit_family_1::own_folder("transfer::stopped::soschi_a_paste_stopped_leaves_the_file_of_a_closed_folder") {
+        return;
+    }
+    crate::test_skip::as_a_user();
+    let dir = temp("closed");
+    for how in [Replace, MoveReplace] {
+        stopped_closed(&dir, Stop::Cancel, how, 3 << 20, || {});
+        stopped_closed(&dir, Stop::Read, how, 3 << 20, || {});
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A write refused half way, as in `d16d_a_write_refused_leaves_nothing_here`.
+#[cfg(target_os = "linux")]
+#[test]
+fn soschi_a_write_refused_leaves_the_file_of_a_closed_folder() {
+    if crate::audit_family_1::own_folder("transfer::stopped::soschi_a_write_refused_leaves_the_file_of_a_closed_folder") {
+        return;
+    }
+    crate::test_skip::as_a_user();
+    let dir = temp("closed-refused");
+    for how in [Replace, MoveReplace] {
+        stopped_closed(&dir, Stop::Write, how, 16 << 20, || limit(3 << 20));
+        limit(libc::RLIM_INFINITY);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A real disk that fills up while the new photo is written into the one there, as
+/// `d16d_a_full_disk_live`, run the same way.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts a made-up disk: run inside unshare"]
+fn soschi_a_full_disk_live() {
+    let dir = temp("closed-full");
+    let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=8m", "made-up"]).arg(&dir).status().unwrap();
+    assert!(mounted.success(), "inside unshare?");
+    crate::test_skip::as_a_user();
+    for how in [Replace, MoveReplace] {
+        stopped_closed(&dir, Stop::Write, how, 64 << 20, || {});
+    }
+    assert!(std::process::Command::new("umount").arg(&dir).status().unwrap().success());
+}
+
 /// On an SFTP server, also with the connection dropped as the paste stops: what was written goes
 /// over a new one.
 #[test]
