@@ -631,6 +631,9 @@ impl russh_sftp::server::Handler for Sftp {
     async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, StatusCode> {
         self.world.asked_now();
         self.world.rename(&oldpath, &newpath)?;
+        if newpath.contains("named-late") {
+            self.world.steps.take().await;
+        }
         let unanswered = std::mem::take(&mut *self.world.renames.lock().unwrap());
         if matches!(unanswered, Renames::Unanswered | Renames::Vanished) {
             self.hang_up().await;

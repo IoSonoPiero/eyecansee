@@ -183,6 +183,9 @@ fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListe
     let mut got = Vec::new();
     std::io::Read::read_to_end(&mut from, &mut got)?;
     seen.stored.lock().unwrap().insert(path.to_string(), got);
+    if path.contains("answered-late") {
+        seen.steps.take_blocking();
+    }
     say("226 received")
 }
 

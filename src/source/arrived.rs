@@ -67,7 +67,8 @@ fn size_there(file: &Path) -> std::io::Result<u64> {
 type Late = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
 
 /// Tests: what a server does to these files once gvfs, or a phone, closed them; to `<file>/opening`,
-/// just before `file` is opened to be written.
+/// just before `file` is opened to be written; to `<file>/naming` and `<file>/named`, just before and
+/// after a new file of this computer gets its name (`replace::fresh`).
 #[cfg(test)]
 pub(crate) static LATE: std::sync::Mutex<Vec<Late>> = std::sync::Mutex::new(Vec::new());
 

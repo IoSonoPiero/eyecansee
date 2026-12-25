@@ -145,7 +145,16 @@ async fn named(op: &Store, path: &str, hidden: &str) -> Result<Option<Error>, Er
     let gone = || ("error-detail", source::name(path).to_string());
     let (file, temp) = (op.local_file(path).ok_or_else(gone)?, op.local_file(hidden).ok_or_else(gone)?);
     let to = file.clone();
-    match off(move || source::rename_free(&temp, &to)).await {
+    crate::save_stop::naming();
+    let rename = move || {
+        #[cfg(test)]
+        source::arrived::late(&to.join("naming"));
+        let r = source::rename_free(&temp, &to);
+        #[cfg(test)]
+        source::arrived::late(&to.join("named"));
+        r
+    };
+    match off(rename).await {
         Ok(()) => Ok(None),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(taken(path)),
         Err(e) => Ok(Some(super::local::at(&file, "rename")(e))),

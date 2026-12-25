@@ -110,7 +110,8 @@
 //!   `/end-space-two/`, with MLSD too, with `foto.jpg` and `foto.jpg `, another photo;
 //! - for a paste cancelled over a file there (ANNSRV): `/annsrv/slow-up.jpg`, taken slowly as below,
 //!   and `held-up.jpg`: a file sent with that in its name is there from its start, and its bytes
-//!   are taken when the test says so (`Seen::steps`);
+//!   are taken when the test says so (`Seen::steps`); `answered-late`: there whole, and the answer
+//!   comes when the test says so;
 //! - for a name a hidden item has already, which no listing shows (#459; `DOTLESS`):
 //!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
 //!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`

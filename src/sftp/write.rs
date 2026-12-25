@@ -77,6 +77,9 @@ impl Server {
     /// The other half: `hidden` renamed `path`, a name just seen `free`; or why it could not be, though
     /// the name is free. At an error, "already exists" too, `hidden` is left as it is.
     pub(crate) async fn name_hidden(&self, path: &str, hidden: &str, free: bool) -> Result<Option<Error>, Error> {
+        if free {
+            crate::save_stop::naming();
+        }
         let Err(e) = (if free { self.rename(hidden, path).await } else { Err(taken(path)) }) else { return Ok(None) };
         match self.lstat(path).await {
             // The rename was done, its answer lost with the connection.

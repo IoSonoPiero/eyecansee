@@ -159,3 +159,87 @@ fn under_gvfs_only_a_file_really_opened_is_removed() {
     assert!(copied.is_err());
     assert_eq!(theirs.as_deref(), Some(&b"theirs"[..]), "the file there was emptied or deleted");
 }
+
+/// FERMTA, 25/12: on this computer, stopped while the file, whole, gets its name. The name given,
+/// though the save does not know yet: saved, not "stopped" with the file there. Not given yet: the
+/// hidden file goes, and the rename that comes after finds nothing to name.
+#[test]
+fn stopped_as_the_file_gets_its_name() {
+    for (moment, saved) in [("named", true), ("naming", false)] {
+        let dir = std::env::temp_dir().join(format!("eyecansee-save-stop-{moment}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        std::fs::write(dir.join("p/a.png"), b"the original").unwrap();
+        let disk = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let (stop, limit) = (Stop::default(), crate::test_wait::limit(60));
+        let (ended, end) = std::sync::mpsc::channel::<()>();
+        let raising = stop.clone();
+        crate::source::arrived::LATE.lock().unwrap().push((disk.local_file("p/a (2).png").unwrap().join(moment), Box::new(move || {
+            raising.raise();
+            // Held until the save has answered.
+            let _ = end.recv_timeout(limit);
+        })));
+        let rt = rt();
+        let answer = rt.block_on(write_free(&disk, "p/a.png", vec![7; 1000], &stop));
+        drop(ended);
+        rt.shutdown_timeout(limit);
+        let mut left: Vec<_> = std::fs::read_dir(dir.join("p")).unwrap().flatten().map(|f| (f.file_name().to_string_lossy().into_owned(), f.metadata().unwrap().len())).collect();
+        left.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let original = ("a.png".to_string(), 12);
+        if saved {
+            assert_eq!(left, [("a (2).png".to_string(), 1000), original], "{moment}");
+            assert_eq!(answer, Ok("p/a (2).png".to_string()), "{moment}: the file is there, whole");
+        } else {
+            assert_eq!((answer, left), (Err(stopped()), vec![original]), "{moment}");
+        }
+    }
+}
+
+/// The same over SFTP: the rename done, its answer still to come.
+#[test]
+fn stopped_once_renamed_on_an_sftp_server_is_saved() {
+    rt().block_on(async {
+        let (server, world) = crate::sftp::tests::fake::start(&[]).await;
+        let (op, stop, wait) = (Store::Sftp(server), Stop::default(), crate::test_wait::Wait::new());
+        let stopping = async {
+            while !world.steps.held() {
+                wait.check(|| "the file renamed".into());
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            stop.raise();
+            // The save lets its write go before the server answers.
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            world.steps.open();
+        };
+        let (saved, ()) = tokio::join!(write_beside(&op, "up/named-late.png", vec![7; 1000], &stop), stopping);
+        assert_eq!(world.wrote("named-late.png").map(|w| w.len()), Some(1000), "{:?}", world.up());
+        assert!(!world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
+        assert_eq!(saved, Ok("up/named-late.png".to_string()));
+    });
+}
+
+/// The same over FTP, where the file has its own name from the start: the server has all of it, its
+/// answer still to come. A whole file is not deleted.
+#[test]
+fn stopped_once_an_ftp_server_has_it_all_is_saved() {
+    let (target, seen) = crate::ftp::tests::fake::start();
+    let (op, stop) = (Store::Ftp(crate::ftp::Server::shared(target)), Stop::default());
+    let saved = rt().block_on(async {
+        let wait = crate::test_wait::Wait::new();
+        let stopping = async {
+            while !seen.steps.held() {
+                wait.check(|| "the file at the server".into());
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            stop.raise();
+        };
+        tokio::join!(write_beside(&op, "loop/answered-late.png", vec![7; 1000], &stop), stopping).0
+    });
+    seen.steps.open();
+    assert!(seen.deles.lock().unwrap().is_empty(), "deleted: {:?}", seen.deles.lock().unwrap());
+    assert_eq!(seen.stored.lock().unwrap().get("/loop/answered-late.png").map(Vec::len), Some(1000));
+    assert_eq!(saved, Ok("loop/answered-late.png".to_string()));
+}
