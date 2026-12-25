@@ -726,11 +726,11 @@ impl Store {
                     tokio::join!(server.write_chunks(path, chunks, new), relay).0
                 }
                 Store::Mtp(phone) => {
-                    if new {
-                        phone.still_free(path).await?;
+                    let stream = Box::pin(futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) }));
+                    match new {
+                        true => phone.upload_new(path, size, modified, stream).await,
+                        false => phone.upload(path, size, modified, stream).await,
                     }
-                    let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
-                    phone.upload(path, size, modified, Box::pin(stream)).await
                 }
             }
         })

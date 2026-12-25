@@ -62,6 +62,31 @@ impl Phone {
         if there {
             self.delete(path).await?;
         }
+        self.send_new(path, size, modified, data).await
+    }
+
+    /// `upload` under a name the caller saw free: an item that has it by now stays, "already
+    /// exists" (`still_free`). Looked at once: a second look, that of `upload`, took a file come
+    /// in between for the one to replace, and deleted it (TELUPL). What comes after it is never
+    /// deleted either: only the object this upload made goes, by its handle (`name_whole`,
+    /// `not_uploaded`).
+    pub async fn upload_new<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
+    where
+        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+    {
+        self.still_free(path).await?;
+        // In the tests: what happens meanwhile (a file that takes the name).
+        #[cfg(test)]
+        part::answered(path).await;
+        left::taken(&self.serial, path);
+        self.send_new(path, size, modified, data).await
+    }
+
+    /// The end of both: `path`, a free name, written.
+    async fn send_new<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
+    where
+        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+    {
         let (storage, parent) = self.locate(&source::parent(path)).await?;
         // mtp-rs takes each chunk as the phone takes the one before (back pressure).
         let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));

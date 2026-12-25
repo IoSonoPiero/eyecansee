@@ -436,6 +436,49 @@ fn a_walk_looked_at_late_does_not_bring_old_names_back() {
     assert_eq!(v.names(), [""; 0]);
 }
 
+/// TELUPL: a file of someone else that takes the name right after a paste saw it free, told by the
+/// phone as it comes: it stays as it is, with an upload that ends well, and with one that fails; the
+/// paste says "already exists", or why it failed, and nothing of it is left. It was deleted as the
+/// file to replace.
+#[test]
+fn telupl_a_file_come_meanwhile_is_not_deleted() {
+    for fails in [false, true] {
+        let v = Virtual::new(&format!("telupl-{fails}"), redmi());
+        let (phone, rt) = (v.open(), rt());
+        let path = format!("{DCIM}a.mp4");
+        let (theirs, teller, at) = (v.on_phone("a.mp4"), phone.clone(), path.clone());
+        let came = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = came.clone();
+        part::HELD.with(|held| {
+            *held.borrow_mut() = Some(Box::new(move |asked| {
+                if asked == at {
+                    count.set(count.get() + 1);
+                    std::fs::write(&theirs, b"theirs").unwrap();
+                    // As its event does: no folder stays read whole.
+                    super::cache::added(&mut teller.complete.lock().unwrap());
+                }
+                false
+            }))
+        });
+        let (tx, rx) = tokio::sync::mpsc::channel(BIG as usize / MIB as usize);
+        for i in 0..BIG / MIB {
+            let cut = fails && i == 3;
+            tx.try_send(if cut { Err(std::io::Error::other("the reader stopped")) } else { Ok(Bytes::from(vec![7u8; MIB as usize])) }).unwrap();
+            if cut {
+                break;
+            }
+        }
+        drop(tx);
+        let sent = rt.block_on(Store::Mtp(phone).write_chunks_as(&path, BIG, rx, true, None));
+        part::HELD.with(|held| *held.borrow_mut() = None);
+        assert_eq!(came.get(), 1, "the file did not come in between");
+        assert_eq!(std::fs::read(v.on_phone("a.mp4")).ok().as_deref(), Some(&b"theirs"[..]), "fails {fails}: {sent:?}");
+        assert_eq!(v.names(), ["a.mp4"], "fails {fails}");
+        let e = sent.unwrap_err();
+        assert_eq!(e.0 == "error-exists", !fails, "{e:?}");
+    }
+}
+
 /// A phone that does not rename gets the file in one piece, under its own name.
 #[test]
 fn mt62_a_phone_that_does_not_rename_gets_one_piece() {
