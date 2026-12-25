@@ -199,7 +199,7 @@ mod tests {
             ("e.heic", &said(crate::heic_write::NO_FFMPEG, ""), "e.heic: Nessun FFmpeg su questo computer sa salvare in HEIC."),
             ("f.mp4", crate::mpv::CANNOT_PLAY, "f.mp4: Il motore video non riesce a riprodurre questo file."),
             // A name longer than MTP holds (`upload_as`): which file it is, then the sentence.
-            ("j.mp4", "error-name-too-long\u{1}255", "j.mp4: Il nome è troppo lungo per il telefono: 255 caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).\nAccorcialo e riprova; non è stato copiato niente."),
+            ("j.mp4", "error-name-too-long\u{1}255", "j.mp4: Il nome è troppo lungo per il telefono: 255 caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).\nAccorcialo e riprova; sul telefono non è stato scritto niente."),
         ];
         for (name, e, want) in cases {
             assert_eq!(shown(name, e), (want.to_string(), md(want)), "{name} {e}");
