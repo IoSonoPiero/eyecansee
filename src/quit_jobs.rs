@@ -322,6 +322,13 @@ impl App {
         failed
     }
 
+    /// EyeCanSee is closing itself: its close sent, or what it waited for after "Close EyeCanSee" ended.
+    /// The viewer and the grid ask for nothing more: a big photo of a phone, read again once saved,
+    /// held the phone past the limit of its closing (Redmi Note 9 Pro, 25/12, `mtp/let_go.rs`).
+    pub(crate) fn closing_itself(&self) -> bool {
+        self.ending.quitting.is_some() || self.ending.quit_jobs.answered.is_some() && !self.quit_jobs().into_iter().any(Job::waited)
+    }
+
     /// EyeCanSee closes itself over `jobs`, answered already: but not over a save begun since.
     fn jobs_let_go(&self, jobs: &[Job]) -> bool {
         let q = &self.ending.quit_jobs;

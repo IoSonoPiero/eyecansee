@@ -734,6 +734,20 @@ fn a_save_as_to_a_phone_closed_anyway() {
     assert!(!stop.raised(), "a save to a phone stopped");
 }
 
+/// A phone made of the folder "phone" of `root`, `picture` in it as DCIM/a.png: its serial number, made
+/// up (of no phone), and what to unregister it by.
+#[cfg(not(windows))]
+fn virtual_phone(root: &Path, how: &str, picture: &image::RgbImage) -> (String, u64) {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+    let dcim = root.join("phone/DCIM");
+    std::fs::create_dir_all(&dcim).unwrap();
+    picture.save(dcim.join("a.png")).unwrap();
+    let serial = format!("eyecansee-test-closing-{how}-{}", std::process::id());
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+    let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    (serial, register_virtual_device(&config).location_id)
+}
+
 /// "Close anyway" over a big file on its way to a phone (TELCHIU), a Save and a Save as…: EyeCanSee was
 /// gone at once, half a file there and the session open, and GNOME opening the phone next reset it. The
 /// file stops between two windows, what the phone had of it goes, then the session is closed. The
@@ -742,7 +756,7 @@ fn a_save_as_to_a_phone_closed_anyway() {
 #[cfg(not(windows))]
 #[test]
 fn closed_anyway_the_phone_is_let_go() {
-    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    use mtp_rs::virtual_device::unregister_virtual_device;
     if own_folder("save_dialogs::closing_tests::closed_anyway_the_phone_is_let_go") {
         return;
     }
@@ -752,14 +766,9 @@ fn closed_anyway_the_phone_is_let_go() {
     let picture = image::RgbImage::from_fn(2400, 1600, |x, y| image::Rgb([noise(x, y), noise(y, x), noise(x + 7, y + 3)]));
     for how in ["save-as", "save"] {
         let root = folder(&format!("closing-phone-{how}"), &[]);
+        let (serial, device) = virtual_phone(&root, how, &picture);
         let dcim = root.join("phone/DCIM");
-        std::fs::create_dir_all(&dcim).unwrap();
-        picture.save(dcim.join("a.png")).unwrap();
         let before = bytes(&dcim.join("a.png"));
-        // A made-up serial number, of no phone.
-        let serial = format!("eyecansee-test-closing-{how}-{}", std::process::id());
-        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
-        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() });
         let mut h = super::leave_tests::turned_there(Harness::open(&format!("mtp://{serial}/Internal storage/DCIM/")));
         let (path, store) = (h.app.files()[0].path.clone(), h.app.loader.as_ref().unwrap().store());
         let crate::source::Store::Mtp(phone) = &store else { panic!("not the phone") };
@@ -804,6 +813,51 @@ fn closed_anyway_the_phone_is_let_go() {
         assert!(h.app.error.is_none() && h.app.notice.is_none(), "{how}: something said: {:?}", h.app.error);
         assert_eq!(crate::kept::start::State::at_start().to_come(), how == "save", "{how}: the photo kept, offered at the next start");
         drop((h, store));
-        unregister_virtual_device(device.location_id);
+        unregister_virtual_device(device);
+    }
+}
+
+/// "Close EyeCanSee" over a photo of a phone being saved: once it is saved nothing more is read of the
+/// phone, neither its new picture for the viewer nor its thumbnail for the grid. Of a big photo (189 MB
+/// on a Redmi Note 9 Pro, 25/12) that read held the phone past the limit, and its session was never
+/// closed. On mtp-rs's virtual phone, made of folders of this computer.
+#[cfg(not(windows))]
+#[test]
+fn nothing_read_of_the_phone_once_closing() {
+    use mtp_rs::virtual_device::unregister_virtual_device;
+    if own_folder("save_dialogs::closing_tests::nothing_read_of_the_phone_once_closing") {
+        return;
+    }
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for how in ["shown", "left"] {
+        let root = folder(&format!("closing-read-{how}"), &[]);
+        let (serial, device) = virtual_phone(&root, how, &image::RgbImage::new(8, 6));
+        let mut h = super::leave_tests::turned_there(Harness::open(&format!("mtp://{serial}/Internal storage/DCIM/")));
+        let write = save_shown(&mut h);
+        if how == "left" {
+            h.key(Key::Escape);
+        }
+        h.app.settings.close_to_grid = false;
+        assert!(!h.close(), "{how}: closed with the photo half written");
+        close_eyecansee(&mut h, "phone", 1);
+        h.until(|a| a.pending.is_empty(), "nothing being read");
+        write.go();
+        let wait = crate::test_wait::Wait::new();
+        while !closing(&h) {
+            wait.check(|| format!("{how}: not closing: saving {:?}, error {:?}", h.app.saving, h.app.error));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.frame(Vec::new());
+            assert!(h.app.pending.is_empty(), "{how}: the picture read again as EyeCanSee closes");
+        }
+        // The folder read again comes just then: neither the picture nor the thumbnails are asked for.
+        let dir = h.app.dir.clone();
+        let Some(Ok(listing)) = h.app.listings.get(&dir) else { panic!("{how}: not listed") };
+        let again = listing.clone();
+        h.app.swap_listing(&dir, again);
+        assert!(h.close(), "{how}: the close held back");
+        assert!(h.app.pending.is_empty(), "{how}: the picture read again in the last frame");
+        assert!(h.app.thumb_state.thumb_queue_key.is_none(), "{how}: the thumbnails asked for again");
+        drop(h);
+        unregister_virtual_device(device);
     }
 }
